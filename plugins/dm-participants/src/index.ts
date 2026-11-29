@@ -4,10 +4,13 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import {
   acceptPage,
+  createArtifactSession,
+  createArtifactExecution,
+  writeArtifact,
+  type ArtifactSession,
   extractDesignCharts,
   pairDesignCharts,
   sealDelivery,
@@ -37,7 +40,7 @@ import {
   PT_TOPICS,
   PT_TOPIC_MAP,
 } from './knowledge-seeds.js';
-import type { KnowledgeDraft } from '../../../packages/platform-knowledge/src/schema.js';
+import type { SafeCaptureInput } from '../../../packages/platform-knowledge/src/safety.js';
 import type {} from '../../../packages/platform-knowledge/src/cordis.js';
 
 export const name = 'ec-clinical-dm-participants';
@@ -87,10 +90,59 @@ function parseJson<T>(text: string, code: string): T {
   }
 }
 
+/** Interactive capture accepts only the six safe abstraction fields plus the idempotency key. */
+const SAFE_CAPTURE_KEYS = new Set([
+  'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
+]);
+interface SafeCaptureArgs {
+  schemaVersion: number;
+  idempotencyKey: string;
+  applicability: string[];
+  method: string;
+  validationStrategy: string;
+  limitations: string[];
+  syntheticCases: Array<{ input?: string; expected?: string }>;
+  version: string;
+}
+function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
+  if (args.schemaVersion !== 1 || Object.keys(args).some(key => !SAFE_CAPTURE_KEYS.has(key))) {
+    throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  }
+  const syntheticCases = args.syntheticCases.map(item => {
+    if (typeof item?.input !== 'string' || typeof item.expected !== 'string') {
+      throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+    }
+    return { input: item.input, expected: item.expected };
+  });
+  return {
+    schemaVersion: 1,
+    idempotencyKey: args.idempotencyKey,
+    abstraction: {
+      applicability: args.applicability,
+      method: args.method,
+      validationStrategy: args.validationStrategy,
+      limitations: args.limitations,
+      syntheticCases,
+      version: args.version,
+    },
+  };
+}
+
 export function apply(ctx: Context): void {
   const sessions = new Map<object, PtStore>();
   const root = resolve(process.env.DSH_HOME ?? '.runtime/dsh-home', 'dm-participants');
-  ctx.effect(() => () => sessions.clear());
+  const artifactSessions = new Map<object, ArtifactSession>();
+  ctx.effect(() => () => { sessions.clear(); artifactSessions.clear(); });
+  const artifactExecutionOf = (exec: ToolExecution | undefined) => {
+    if (!exec?.agent) throw new VizError('LIVE_AGENT_REQUIRED');
+    const key = exec.agent.session;
+    let session = artifactSessions.get(key);
+    if (!session) {
+      session = createArtifactSession(root);
+      artifactSessions.set(key, session);
+    }
+    return createArtifactExecution(session);
+  };
   const storeOf = (exec: ToolExecution | undefined): PtStore => {
     if (!exec?.agent) throw new VizError('LIVE_AGENT_REQUIRED');
     const key = exec.agent.session;
@@ -110,13 +162,18 @@ export function apply(ctx: Context): void {
       return JSON.stringify(await action());
     } catch (error) {
       if (error instanceof VizError) return JSON.stringify({ ok: false, code: error.code, detail: error.message });
-      if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED')))
-        return JSON.stringify({ ok: false, code: 'CANCELLED' });
-      return JSON.stringify({
-        ok: false,
-        code: 'PT_OPERATION_FAILED',
-        notice: '未知错误正文未直接返回；请在本地查看运行日志。',
-      });
+      if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED'))) {
+        const cancelled = new Error('PT_OPERATION_CANCELLED');
+        cancelled.name = 'AbortError';
+        throw cancelled;
+      }
+      // Infrastructure failures reach the host pipeline without raw diagnostics.
+      // P07: classify by error code so the host can distinguish permission vs IO vs unknown.
+      const code = (error as any)?.code;
+      if (code === 'EACCES' || code === 'EPERM') throw new Error('PT_PERMISSION_DENIED');
+      if (code === 'ENOENT') throw new Error('PT_PATH_NOT_FOUND');
+      if (code === 'EIO' || code === 'ENOSPC') throw new Error('PT_IO_ERROR');
+      throw new Error('PT_OPERATION_FAILED');
     }
   };
   const string = { type: 'string' as const };
@@ -140,6 +197,11 @@ export function apply(ctx: Context): void {
       JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
     ),
   );
+  // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
+  // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
+  // builds its own checker. Without an installed checker importSeeds fails closed
+  // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
+  // plus ordinary tools keep working.
   let ptSeedState: { version: string; result: unknown } | { version: string; error: string };
   try {
     ptSeedState = { version: PT_SEED_VERSION, result: knowledge.importSeeds(PT_PLUGIN_ID, PT_SEED_VERSION, ptSeeds) };
@@ -174,17 +236,29 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'pt_viz_knowledge_capture',
       description:
-        '沉淀已核实的纠错方法候选：前提/反例/来源必填；claims 只写可由已安装验证器复现的窄声明（当前无验证器时留空，保持 CANDIDATE）。不接受 testPassed 或直接 ACTIVE。',
-      parameters: { draftJson: { ...required, description: 'KnowledgeDraft JSON' }, expectedRevision: { type: 'number' } },
+        '沉淀已核实的参与者档案方法候选：只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），不接受项目/来源/原文/运行标识。是否允许写入由部署安装的可信 checker 决定；无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
+      parameters: {
+        schemaVersion: { type: 'number', required: true, description: '固定 1。' },
+        idempotencyKey: { ...required, description: 'UUIDv4 幂等键。' },
+        applicability: { type: 'array', items: { type: 'string' }, required: true, description: '适用条件 1–16 条。' },
+        method: { ...required, description: '去项目化的通用方法，≤4096 字符。' },
+        validationStrategy: { ...required, description: '可复现的窄验证声明，≤512 字符。' },
+        limitations: { type: 'array', items: { type: 'string' }, required: true, description: '不适用边界 1–16 条。' },
+        syntheticCases: {
+          type: 'array',
+          required: true,
+          description: '至少一个合成案例 {input,expected}。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+          },
+        },
+        version: { ...required, description: '语义化版本 x.y.z。' },
+      },
       output,
       async execute(args) {
-        return run(() =>
-          knowledge.capture(
-            { pluginId: PT_PLUGIN_ID },
-            JSON.parse(args.draftJson) as KnowledgeDraft,
-            args.expectedRevision ?? 0,
-          ),
-        );
+        return run(() => knowledge.captureSafeAbstract({ pluginId: PT_PLUGIN_ID }, safeCaptureInput(args as SafeCaptureArgs)));
       },
     }),
   );
@@ -370,9 +444,7 @@ export function apply(ctx: Context): void {
           const store = storeOf(exec);
           if (!store.bundle || !store.live || !store.page) throw new VizError('BUILD_REQUIRED', 'run pt_viz_build first');
           const html = await renderParticipantsPage({ echartsUrl: args.echartsUrl, data: store.page });
-          await mkdir(root, { recursive: true });
-          const path = resolve(root, `${PAGE_ID}.html`);
-          await writeFile(path, html, 'utf8');
+          const path = await writeArtifact(artifactExecutionOf(exec), 'participants.html', html, { signal: exec?.signal });
           return {
             ok: true,
             pageId: PAGE_ID,
@@ -401,11 +473,11 @@ export function apply(ctx: Context): void {
         settleMs: { type: 'number', description: '页面加载后等待渲染的毫秒数，默认 1200。' },
       },
       output,
-      async execute(args) {
+      async execute(args, exec) {
         return run(async () => {
           const executablePath = args.executablePath ?? process.env.DM_VIZ_CHROME;
           if (!executablePath) throw new VizError('DESIGN_BROWSER_REQUIRED', 'set DM_VIZ_CHROME or pass executablePath');
-          const charts = await extractDesignCharts({ url: args.url, executablePath, settleMs: args.settleMs, windowSize: { width: 1680, height: 2000 } });
+          const charts = await extractDesignCharts({ url: args.url, executablePath, settleMs: args.settleMs, windowSize: { width: 1680, height: 2000 }, signal: exec?.signal });
           return {
             ok: true,
             count: charts.length,
@@ -471,9 +543,7 @@ export function apply(ctx: Context): void {
           if (!store.bundle) throw new VizError('BUILD_REQUIRED', 'run pt_viz_build first');
           const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : [];
           const record = acceptPage(store.bundle, pairs);
-          await mkdir(root, { recursive: true });
-          const path = resolve(root, `${PAGE_ID}.acceptance.json`);
-          await writeFile(path, JSON.stringify(record, null, 2), 'utf8');
+          const path = await writeArtifact(artifactExecutionOf(exec), 'acceptance.json', JSON.stringify(record, null, 2), { signal: exec?.signal });
           return { ok: true, path, ...record };
         });
       },
@@ -493,14 +563,16 @@ export function apply(ctx: Context): void {
           const store = storeOf(exec);
           if (!store.bundle || !store.page) throw new VizError('BUILD_REQUIRED', 'run pt_viz_build first');
           const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : [];
-          const result = await sealDelivery(root, store.bundle, pairs);
-          const html = await renderParticipantsPage({ data: store.page });
-          const pagePath = resolve(result.directory, `${PAGE_ID}.html`);
-          const tmpPath = resolve(root, `${PAGE_ID}.tmp.html`);
-          await mkdir(root, { recursive: true });
-          await writeFile(tmpPath, html, 'utf8');
-          await copyFile(tmpPath, pagePath);
-          return { ok: true, pageId: PAGE_ID, ...result, page: pagePath };
+          const bundle = store.bundle;
+          const page = store.page;
+          const execution = artifactExecutionOf(exec);
+          exec?.signal.throwIfAborted();
+          const html = await renderParticipantsPage({ data: page });
+          const result = await sealDelivery(root, bundle, pairs, undefined, {
+            primaryPage: { name: 'participants.html', content: html },
+            execution, signal: exec?.signal,
+          });
+          return { ok: true, pageId: PAGE_ID, ...result, page: result.pagePath };
         });
       },
     }),

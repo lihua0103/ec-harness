@@ -37,6 +37,8 @@ export interface ExtractOptions {
   windowSize?: { width: number; height: number };
   /** 需要在目标 origin 预先写入的 sessionStorage（例如已登录系统的令牌）。 */
   storage?: Record<string, string>;
+  /** 合作取消：调用前/执行中取消都生效（2026-11-30 收口 §6.2）。 */
+  signal?: AbortSignal;
 }
 
 const PROBE = `(function () {
@@ -142,7 +144,9 @@ export async function launchBrowser(
   executablePath: string,
   timeoutMs: number,
   windowSize: { width: number; height: number } = { width: 1680, height: 2000 },
+  signal?: AbortSignal,
 ): Promise<{ wsUrl: string; proc: ChildProcess }> {
+  if (signal?.aborted) throw new VizError('DESIGN_BROWSER_ABORTED');
   const proc = spawn(
     executablePath,
     [
@@ -159,20 +163,28 @@ export async function launchBrowser(
   const wsUrl = await new Promise<string>((resolve, reject) => {
     let buffer = '';
     const timer = setTimeout(() => reject(new VizError('DESIGN_BROWSER_TIMEOUT')), timeoutMs);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new VizError('DESIGN_BROWSER_ABORTED'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     proc.stderr?.on('data', (chunk: Buffer) => {
       buffer += chunk.toString();
       const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(buffer);
       if (match) {
         clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
         resolve(match[1]!);
       }
     });
     proc.on('error', (error) => {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
       reject(new VizError('DESIGN_BROWSER_FAILED', error.message));
     });
     proc.on('exit', (code) => {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
       reject(new VizError('DESIGN_BROWSER_EXITED', String(code)));
     });
   });
@@ -182,7 +194,7 @@ export async function launchBrowser(
 export async function extractDesignCharts(options: ExtractOptions): Promise<DesignChart[]> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const settleMs = options.settleMs ?? 1_200;
-  const { wsUrl, proc } = await launchBrowser(options.executablePath, timeoutMs);
+  const { wsUrl, proc } = await launchBrowser(options.executablePath, timeoutMs, options.windowSize, options.signal);
   const socket = new WebSocket(wsUrl);
   try {
     await new Promise<void>((resolve, reject) => {
@@ -236,7 +248,16 @@ export async function extractDesignCharts(options: ExtractOptions): Promise<Desi
       .sort((a, b) => a.order - b.order);
   } finally {
     socket.close();
-    proc.kill();
+    // 合作取消优先；未取消时先 SIGTERM，超时升级 SIGKILL，等待受控退出（§6.2）。
+    if (options.signal?.aborted) {
+      proc.kill('SIGKILL');
+    } else {
+      proc.kill('SIGTERM');
+      await Promise.race([
+        new Promise<void>((resolve) => proc.once('exit', () => resolve())),
+        delay(2_000).then(() => { proc.kill('SIGKILL'); }),
+      ]);
+    }
   }
 }
 

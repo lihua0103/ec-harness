@@ -79,6 +79,7 @@ export async function extractDesignNotes(options: ExtractOptions): Promise<Desig
     options.executablePath,
     timeoutMs,
     options.windowSize ?? { width: 1920, height: 1400 },
+    options.signal,
   )) as { wsUrl: string; proc: ChildProcess };
   const socket = new WebSocket(wsUrl);
   try {
@@ -103,7 +104,16 @@ export async function extractDesignNotes(options: ExtractOptions): Promise<Desig
     return value as DesignCardNotes[];
   } finally {
     socket.close();
-    proc.kill();
+    // 合作取消优先；否则 SIGTERM 后限时升级 SIGKILL（与 design.ts 同策略，2026-11-30）。
+    if (options.signal?.aborted) {
+      proc.kill('SIGKILL');
+    } else {
+      proc.kill('SIGTERM');
+      await Promise.race([
+        new Promise<void>((resolve) => proc.once('exit', () => resolve())),
+        new Promise<void>((resolve) => setTimeout(() => { proc.kill('SIGKILL'); resolve(); }, 2_000)),
+      ]);
+    }
   }
 }
 

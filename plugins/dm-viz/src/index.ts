@@ -4,10 +4,13 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   acceptPage,
+  createArtifactSession,
+  createArtifactExecution,
+  writeArtifact,
+  type ArtifactSession,
   buildModel,
   CATALOG,
   compileDesignCharts,
@@ -38,7 +41,7 @@ import {
   VIZ_TOPICS,
   VIZ_TOPIC_MAP,
 } from './knowledge-seeds.js';
-import type { KnowledgeDraft } from '../../../packages/platform-knowledge/src/schema.js';
+import type { SafeCaptureInput } from '../../../packages/platform-knowledge/src/safety.js';
 import type {} from '../../../packages/platform-knowledge/src/cordis.js';
 
 export const name = 'ec-clinical-dm-viz';
@@ -77,10 +80,59 @@ function parseJson<T>(text: string, code: string): T {
   }
 }
 
+/** Interactive capture accepts only the six safe abstraction fields plus the idempotency key. */
+const SAFE_CAPTURE_KEYS = new Set([
+  'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
+]);
+interface SafeCaptureArgs {
+  schemaVersion: number;
+  idempotencyKey: string;
+  applicability: string[];
+  method: string;
+  validationStrategy: string;
+  limitations: string[];
+  syntheticCases: Array<{ input?: string; expected?: string }>;
+  version: string;
+}
+function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
+  if (args.schemaVersion !== 1 || Object.keys(args).some(key => !SAFE_CAPTURE_KEYS.has(key))) {
+    throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  }
+  const syntheticCases = args.syntheticCases.map(item => {
+    if (typeof item?.input !== 'string' || typeof item.expected !== 'string') {
+      throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+    }
+    return { input: item.input, expected: item.expected };
+  });
+  return {
+    schemaVersion: 1,
+    idempotencyKey: args.idempotencyKey,
+    abstraction: {
+      applicability: args.applicability,
+      method: args.method,
+      validationStrategy: args.validationStrategy,
+      limitations: args.limitations,
+      syntheticCases,
+      version: args.version,
+    },
+  };
+}
+
 export function apply(ctx: Context): void {
   const sessions = new Map<object, VizStore>();
   const root = resolve(process.env.DSH_HOME ?? '.runtime/dsh-home', 'dm-viz');
-  ctx.effect(() => () => sessions.clear());
+  const artifactSessions = new Map<object, ArtifactSession>();
+  ctx.effect(() => () => { sessions.clear(); artifactSessions.clear(); });
+  const artifactExecutionOf = (exec: ToolExecution | undefined) => {
+    if (!exec?.agent) throw new VizError('LIVE_AGENT_REQUIRED');
+    const key = exec.agent.session;
+    let session = artifactSessions.get(key);
+    if (!session) {
+      session = createArtifactSession(root);
+      artifactSessions.set(key, session);
+    }
+    return createArtifactExecution(session);
+  };
   const storeOf = (exec: ToolExecution | undefined): VizStore => {
     if (!exec?.agent) throw new VizError('LIVE_AGENT_REQUIRED');
     const key = exec.agent.session;
@@ -100,13 +152,18 @@ export function apply(ctx: Context): void {
       return JSON.stringify(await action());
     } catch (error) {
       if (error instanceof VizError) return JSON.stringify({ ok: false, code: error.code, detail: error.message });
-      if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED')))
-        return JSON.stringify({ ok: false, code: 'CANCELLED' });
-      return JSON.stringify({
-        ok: false,
-        code: 'VIZ_OPERATION_FAILED',
-        notice: '未知错误正文未直接返回；请在本地查看运行日志。',
-      });
+      if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED'))) {
+        const cancelled = new Error('VIZ_OPERATION_CANCELLED');
+        cancelled.name = 'AbortError';
+        throw cancelled;
+      }
+      // Infrastructure failures reach the host pipeline without raw diagnostics.
+      // P07: classify by error code so the host can distinguish permission vs IO vs unknown.
+      const code = (error as any)?.code;
+      if (code === 'EACCES' || code === 'EPERM') throw new Error('VIZ_PERMISSION_DENIED');
+      if (code === 'ENOENT') throw new Error('VIZ_PATH_NOT_FOUND');
+      if (code === 'EIO' || code === 'ENOSPC') throw new Error('VIZ_IO_ERROR');
+      throw new Error('VIZ_OPERATION_FAILED');
     }
   };
   const string = { type: 'string' as const };
@@ -130,6 +187,11 @@ export function apply(ctx: Context): void {
       JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
     ),
   );
+  // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
+  // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
+  // builds its own checker. Without an installed checker importSeeds fails closed
+  // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
+  // plus ordinary tools keep working.
   let vizSeedState: { version: string; result: unknown } | { version: string; error: string };
   try {
     vizSeedState = { version: VIZ_SEED_VERSION, result: knowledge.importSeeds(VIZ_PLUGIN_ID, VIZ_SEED_VERSION, vizSeeds) };
@@ -164,17 +226,29 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_viz_knowledge_capture',
       description:
-        '沉淀已核实的纠错方法候选：前提/反例/来源必填；claims 只写可由已安装验证器复现的窄声明（当前无验证器时留空，保持 CANDIDATE）。不接受 testPassed 或直接 ACTIVE。',
-      parameters: { draftJson: { ...required, description: 'KnowledgeDraft JSON' }, expectedRevision: { type: 'number' } },
+        '沉淀已核实的图表方法候选：只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），不接受项目/来源/原文/运行标识。是否允许写入由部署安装的可信 checker 决定；无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
+      parameters: {
+        schemaVersion: { type: 'number', required: true, description: '固定 1。' },
+        idempotencyKey: { ...required, description: 'UUIDv4 幂等键。' },
+        applicability: { type: 'array', items: { type: 'string' }, required: true, description: '适用条件 1–16 条。' },
+        method: { ...required, description: '去项目化的通用方法，≤4096 字符。' },
+        validationStrategy: { ...required, description: '可复现的窄验证声明，≤512 字符。' },
+        limitations: { type: 'array', items: { type: 'string' }, required: true, description: '不适用边界 1–16 条。' },
+        syntheticCases: {
+          type: 'array',
+          required: true,
+          description: '至少一个合成案例 {input,expected}。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+          },
+        },
+        version: { ...required, description: '语义化版本 x.y.z。' },
+      },
       output,
       async execute(args) {
-        return run(() =>
-          knowledge.capture(
-            { pluginId: VIZ_PLUGIN_ID },
-            JSON.parse(args.draftJson) as KnowledgeDraft,
-            args.expectedRevision ?? 0,
-          ),
-        );
+        return run(() => knowledge.captureSafeAbstract({ pluginId: VIZ_PLUGIN_ID }, safeCaptureInput(args as SafeCaptureArgs)));
       },
     }),
   );
@@ -337,8 +411,7 @@ export function apply(ctx: Context): void {
           const specs = parseJson<ChartSpec[]>(args.specsJson, 'SPECS_JSON_INVALID');
           const layout = parseJson<Layout>(args.layoutJson, 'LAYOUT_JSON_INVALID');
           const store = storeOf(exec);
-          store.putSpecs(specs);
-          store.putLayout(layout);
+          store.putPage(specs, layout);
           return {
             ok: true,
             pageId: layout.pageId,
@@ -364,9 +437,7 @@ export function apply(ctx: Context): void {
           const bundle = storeOf(exec).bundle(args.pageId);
           const model = buildModel(bundle);
           const html = renderHtml(model);
-          await mkdir(root, { recursive: true });
-          const path = resolve(root, `${args.pageId}.html`);
-          await writeFile(path, html, 'utf8');
+          const path = await writeArtifact(artifactExecutionOf(exec), 'page.html', html, { signal: exec?.signal });
           return {
             ok: true,
             pageId: model.pageId,
@@ -398,12 +469,12 @@ export function apply(ctx: Context): void {
         storageJson: { type: 'string', description: '可选 JSON：需要在目标 origin 预先写入的 sessionStorage，例如已登录系统的令牌。' },
       },
       output,
-      async execute(args) {
+      async execute(args, exec) {
         return run(async () => {
           const executablePath = args.executablePath ?? process.env.DM_VIZ_CHROME;
           if (!executablePath) throw new VizError('DESIGN_BROWSER_REQUIRED', 'set DM_VIZ_CHROME or pass executablePath');
           const storage = args.storageJson ? parseJson<Record<string, string>>(args.storageJson, 'STORAGE_JSON_INVALID') : undefined;
-          const charts = await extractDesignCharts({ url: args.url, executablePath, settleMs: args.settleMs, storage });
+          const charts = await extractDesignCharts({ url: args.url, executablePath, settleMs: args.settleMs, storage, signal: exec?.signal });
           return {
             ok: true,
             count: charts.length,
@@ -471,9 +542,7 @@ export function apply(ctx: Context): void {
           const bundle = storeOf(exec).bundle(args.pageId);
           const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : [];
           const record = acceptPage(bundle, pairs);
-          await mkdir(root, { recursive: true });
-          const path = resolve(root, `${args.pageId}.acceptance.json`);
-          await writeFile(path, JSON.stringify(record, null, 2), 'utf8');
+          const path = await writeArtifact(artifactExecutionOf(exec), 'acceptance.json', JSON.stringify(record, null, 2), { signal: exec?.signal });
           return { ok: true, path, ...record };
         });
       },
@@ -495,7 +564,9 @@ export function apply(ctx: Context): void {
           if (!/^[A-Za-z0-9._-]{1,120}$/.test(args.pageId)) throw new VizError('PAGE_ID_INVALID', args.pageId);
           const bundle = storeOf(exec).bundle(args.pageId);
           const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : [];
-          const result = await sealDelivery(root, bundle, pairs);
+          const result = await sealDelivery(root, bundle, pairs, undefined, {
+            execution: artifactExecutionOf(exec), signal: exec?.signal,
+          });
           return { ok: true, pageId: args.pageId, ...result };
         });
       },
