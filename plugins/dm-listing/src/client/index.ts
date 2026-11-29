@@ -40,13 +40,30 @@ const labels = {
   persistence:
     '任务恢复：选表、需求与程序修订按会话持久化；重启后可调用 dm_listing_list_tasks 恢复。草稿允许先写，交付必须绑定当前需求版本。',
 };
+const labelsEn: typeof labels = {
+  title: 'DM Listing',
+  close: 'Close',
+  start: 'Insert task',
+  scenario: 'Listing scenario',
+  subtype: 'PK subtype',
+  mode: 'Data entry: prefer the operator-provided local project directory (plugin tools read-only, all sheets including Cover are readable); the built-in synthetic sample is for demonstrating the flow only.',
+  intelligence: 'Harness keeps its autonomous understanding, planning, coding, testing and error-correction; the plugin does not globally restrict tools or network.',
+  privacy: 'Data security is borne by IT at the source / the access API; the plugin does no interception or masking. Until the access API is live this does not claim to meet real data-security requirements.',
+  knowledge:
+    'Experienced methods are retrieved via the platform KnowledgeService (dm_listing_scenario_methods / dm_listing_manual_methods): Medical/Manual share the review channel; PK splits into BE and SAD/MAD; historical seeds are candidates and become ACTIVE only after actual validation.',
+  stale: 'The input has changed; close and retry.',
+  readiness:
+    'Currently available: local project read-only workflow (overview / read_sheet / describe_dataset) and synthetic execution (requires operator R configuration and per-call approval); the real data access API is not yet connected and is not an accepted production data channel.',
+  persistence:
+    'Task recovery: table selection, requirements and program revisions persist per session; on restart call dm_listing_list_tasks to recover. Drafts may be written first; delivery must bind the current requirement version.',
+};
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     ecDmListing: keyof typeof labels;
   }
 }
 export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.locale.register('ecDmListing', { zh: labels, en: labels }));
+  ctx.effect(() => ctx.locale.register('ecDmListing', { zh: labels, en: labelsEn }));
   ctx.slots.inject('plugins.bundle.config', () =>
     ctx.slots.register(
       { name: 'plugins.bundle.config', key: '@ec-clinical/dsh-dm-listing', locale: 'ecDmListing' },

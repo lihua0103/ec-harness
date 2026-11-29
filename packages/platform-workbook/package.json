@@ -12,8 +12,13 @@
   "devDependencies": {
     "@types/node": "22.20.1",
     "@types/yauzl": "2.10.3",
+    "tsx": "4.23.13",
     "typescript": "6.0.3"
   },
   "engines": { "node": ">=24.9.0" },
-  "scripts": { "typecheck": "tsc --noEmit", "verify": "npm run typecheck" }
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node node_modules/tsx/dist/cli.mjs --test tests/*.test.ts",
+    "verify": "npm run typecheck && npm run test"
+  }
 }
