@@ -22,7 +22,7 @@ export type RunEvent =
   | { type: 'dispatch'; launchId: string; fencingToken: number }
   | { type: 'started' }
   | { type: 'barrier'; barrier: CompletionBarrier }
-  | { type: 'finish' }
+  | { type: 'finish'; exitProven?: boolean }
   | { type: 'fail'; reason: string }
   | { type: 'unknown'; reason: string }
   | { type: 'cancel-settled' };
@@ -97,6 +97,11 @@ export function transition(current: RunSnapshot, event: RunEvent): RunSnapshot {
       if (current.cancelRequested) throw new RunError('RUN_CANCEL_PENDING');
       if (!Object.values(current.barrier).every(Boolean)) {
         throw new RunError('RUN_COMPLETION_BARRIER_INCOMPLETE');
+      }
+      // exitProven 是 SUCCEEDED 的硬门禁：调用方必须显式证明执行域已退出。缺省 false 拒绝，
+      // 防止具备 run.finish 权限的 supervisor 只提交 cleanedUp 就把 Run 标成功（2026-11-29 收口）。
+      if (event.exitProven !== true) {
+        throw new RunError('RUN_EXIT_UNPROVEN');
       }
       next.state = 'SUCCEEDED';
       break;

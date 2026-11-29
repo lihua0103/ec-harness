@@ -83,7 +83,7 @@ test('a run is registered, dispatched, completed with all barrier facts, and sur
       run.snapshot.revision,
       serviceActor,
     );
-    run = service.finish(run.runId, run.snapshot.revision, serviceActor);
+    run = service.finish(run.runId, run.snapshot.revision, serviceActor, true);
     assert.equal(run.snapshot.state, 'SUCCEEDED');
     service.close();
 
@@ -285,6 +285,9 @@ test('invalid worker artifacts fail the run instead of leaving it running', asyn
   const executor = new OutcomeExecutor({
     status: 'succeeded',
     exitProven: true,
+    // Synthetic already-cleaned execution domain: this fixture exercises artifact validation, so
+    // the teardown facts a real supervisor must prove are supplied explicitly.
+    cleanedUp: true,
     finishReason: 'completed',
     artifacts: [{ name: '../escape.csv', digest: 'a'.repeat(64), bytes: 1 }],
   });
@@ -386,7 +389,7 @@ test('launch attempts persist dispatch, start and terminal state', async () => {
       run.snapshot.revision,
       serviceActor,
     );
-    run = service.finish(run.runId, run.snapshot.revision, serviceActor);
+    run = service.finish(run.runId, run.snapshot.revision, serviceActor, true);
     const attempt = service.attempts(run.runId, operator)[0];
     assert.equal(attempt.state, 'SUCCEEDED');
     assert.ok(attempt.endedAt);

@@ -4,7 +4,7 @@ import type { ExecutionPlan } from '../../platform-runtime/src/plan.js';
 import type { RunEvent, RunSnapshot } from '../../platform-runtime/src/run.js';
 import { RunError } from '../../platform-runtime/src/run.js';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
   AuthorizationError,
@@ -15,7 +15,10 @@ import {
   type PlatformPolicy,
   type Principal,
 } from './policy.js';
-import { ApplicationRegistry, PlatformError } from './registry.js';
+import { ApplicationRegistry, PlatformError, isWorkerNotStarted } from './registry.js';
+import { readDomainEvidenceSync, requestDomainTerminate, type DomainEvidence } from './execution-domain.js';
+import { writeDataBoundary } from './data-boundary.js';
+import { resolveWorkerAssembly, type InstalledProvider, type WorkerAssembly } from './assembly.js';
 import { RunRepository, runInputDigest } from './runs.js';
 import { WorkRepository, type WorkDraft } from './works.js';
 import { ProjectRepository, type ProjectDraft, type WorkspaceDraft } from './projects.js';
@@ -32,6 +35,7 @@ import type { DeliveryPackageRecord, DeterministicCheck, EvaluationCheckResult, 
 import type { ExecutionDomainRecord, ExecutionDomainState, InputBaselineRecord, WorkSessionBindingRecord } from './store.js';
 // 学习平台 L1/L2/L3：知识权威服务访问面（进程内或 HTTP 实现共用同一合同）与数据合同类型。
 import type { KnowledgeAccess } from '../../platform-knowledge/src/access.js';
+import { parseSafeCapture, type SafeCaptureInput, type SafeCaptureResult } from '../../platform-knowledge/src/safety.js';
 import type { KnowledgePrincipal } from '../../platform-knowledge/src/identity-scope.js';
 import type { KnowledgeContext } from '../../platform-knowledge/src/schema.js';
 import type { KnowledgeReleaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from '../../platform-knowledge/src/learning.js';
@@ -72,25 +76,45 @@ import {
   type ReviewRecord,
   reviewDeliverableDigest,
   type RunRecord,
+  type SpawnPermit,
   type WorkRecord,
   type WorkState,
 } from './store.js';
 import { logger, metrics } from './observability.js';
+import {
+  buildCandidateFreezeManifest,
+  type CandidateFreezeApp,
+  type CandidateFreezeManifest,
+  type CandidateFreezeModelEntry,
+  type CandidateFreezeKnowledgePointer,
+} from './workbench-deploy.js';
 
 const MAX_SEALED_BYTES = 64 * 1024 * 1024;
 const MAX_SEALED_TOTAL_BYTES = 256 * 1024 * 1024;
+/** One path segment: no empty, `.`/`..`, trailing-dot or device-name aliases. The recorded name
+ *  must already be the exact relative path the seal writes — `a/b`, `a/./b` and `a//b` are not
+ *  interchangeable spellings of one target, they are three names for one file and only one may
+ *  exist in the registry. */
+const ARTIFACT_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+/** Case/Unicode-folding filesystems map spellings to one target. Compare what the seal target
+ *  would actually be on this deployment rather than the recorded string alone. */
+const sealTargetKey = (name: string): string =>
+  process.platform === 'win32' || process.platform === 'darwin'
+    ? name.normalize('NFC').toLowerCase()
+    : name.normalize('NFC');
 const OUTBOX_MAX_ATTEMPTS = 5;
 const OUTBOX_CLAIM_TTL_MS = 5 * 60 * 1000;
 const OUTBOX_RETRY_BASE_MS = 15 * 1000;
 // 知识捕获 outbox（T04）：先入队再投递；有限重试 + 死信 + 人工重放。
-const KNOWLEDGE_OUTBOX_MAX_ATTEMPTS = 5;
-const KNOWLEDGE_OUTBOX_CLAIM_TTL_MS = 5 * 60 * 1000;
-const KNOWLEDGE_OUTBOX_RETRY_BASE_MS = 2 * 1000;
-const KNOWLEDGE_OUTBOX_RETRY_MAX_MS = 60 * 1000;
 const OUTBOX_RETRY_MAX_MS = 10 * 60 * 1000;
 const LAUNCH_LEASE_TTL_MS = 2 * 60 * 1000;
+/** Covers the slowest accepted spawn/initialization before the dispatch binding is persisted. */
+const DISPATCH_CLAIM_TTL_MS = 5 * 60 * 1000;
 
 export interface ServiceOptions {
+  /** Bound on supervisor cancellation acknowledgement; expiry is UNKNOWN, not exit proof. */
+  cancelTimeoutMs?: number;
   requireArtifacts?: boolean;
   /** Every run's release must have an ACTIVE deployment approval matching its release digest. */
   requireReleaseApproval?: boolean;
@@ -245,6 +269,8 @@ export interface RunLaunch {
     pid?: number;
     identity?: string;
     mode?: 'in-process' | 'child-process';
+    /** A2: supervisor control file for child domains; persisted on the attempt for restart reads. */
+    domainControlPath?: string;
   };
 }
 export interface RunExecutor {
@@ -299,6 +325,223 @@ export interface KnowledgeCaptureEvent {
   at: string;
 }
 
+/** D14: the deployment-declared installation facts worker assembly may consult. `installed` is
+ *  what this host actually has; `baseBundles` is the engine-owned baseline in its fixed order.
+ *  The control plane never derives either from a plan or a plugin id. */
+export interface WorkerAssemblyCatalog {
+  installed: readonly InstalledProvider[];
+  baseBundles: readonly string[];
+}
+export type WorkerAssemblyCatalogSource = (app: AppRecord) => WorkerAssemblyCatalog | null;
+
+/** D14: current project-membership / data-authorization recheck performed immediately before a
+ *  launch. The deployment supplies a directory-backed implementation (tests inject a synthetic
+ *  double); any throw refuses dispatch. It is additive to policy.authorize, never a substitute. */
+export interface DispatchAuthorizationContext {
+  runId: string;
+  appId: string;
+  appVersion: string;
+  workId: string | null;
+  projectId?: string;
+}
+export type DispatchAuthorizationRecheck = (
+  principal: Principal,
+  context: DispatchAuthorizationContext,
+) => void;
+
+/** D20: 场景准入的服务端判定输入。五个维度全部由控制面解析：插件版本取自已登记发布，
+ *  项目=Work 的服务端归属（请求参数永远不算），角色=身份源给出的主体类别，场景与风险等级
+ *  由服务端调用方在创建时声明（不接受输入正文里的自述）。策略表由部署注入，判定本身永远在
+ *  控制面执行，插件/UI 只能看到结论与原因。 */
+export interface ScenarioAdmissionRequest {
+  appId: string;
+  appVersion: string;
+  /** 发布描述符声明的插件制品身份（pluginId@pluginVersion），去重后按 pluginId 排序。 */
+  plugins: Array<{ pluginId: string; pluginVersion: string }>;
+  scenario: string;
+  projectId?: string;
+  workId?: string;
+  /** 身份源给出的主体类别（Principal.kind）；更细的角色由部署策略自行解析。 */
+  role: Principal['kind'];
+  riskLevel: string;
+  actorId: string;
+}
+export interface ScenarioAdmissionDecision {
+  allowed: boolean;
+  /** 拒绝原因（写入审计，供工作台如实展示）。 */
+  reason?: string;
+}
+export type ScenarioAdmissionPolicy = (request: ScenarioAdmissionRequest) => ScenarioAdmissionDecision;
+/** D20：一次准入判定的完整事实。`denied` 有值即拒绝；request 原样写入审计。 */
+export interface ScenarioAdmissionJudgment {
+  request: ScenarioAdmissionRequest;
+  denied?: string;
+}
+/** D26: retry options. A retry is a NEW Run, so it accepts the same D20 admission declarations
+ *  and idempotency key a fresh creation accepts — plus the optional model choice it always had. */
+export interface RetryRunOptions {
+  modelSelectionId?: string;
+  modelOptions?: unknown;
+  scenario?: string;
+  riskLevel?: string;
+  idempotencyKey?: string;
+}
+
+/** D26: one dispatch-outbox row as the reconciliation view sees it (latest message per Run). */
+export interface OutboxBacklogItem {
+  runId: string;
+  workId: string | null;
+  appId: string;
+  appVersion: string;
+  runState: string;
+  messageId: string;
+  kind: string;
+  state: 'PENDING' | 'CLAIMED' | 'DONE' | 'DEAD';
+  attempts: number;
+  nextAttemptAt: string;
+  claimExpiresAt: string | null;
+  claimedBy: string | null;
+  lastError: string | null;
+  updatedAt: string;
+  /** PENDING and due — stuck instead of dispatched. */
+  overdue: boolean;
+  /** CLAIMED with an expired claim lease — the claimer may have died mid-turn. */
+  staleClaim: boolean;
+  /** PENDING after a failed attempt, backing off. */
+  retrying: boolean;
+}
+/** D26: the bounded reconciliation report. Facts it cannot see are named in `verdict.limits`. */
+export interface OutboxReconciliation {
+  generatedAt: string;
+  window: {
+    scannedRuns: number;
+    totalRuns: number;
+    truncated: boolean;
+    limit: number;
+    messagesPerRun: 'latest-only';
+    note: string;
+  };
+  dispatch: {
+    counts: Record<string, number> | null;
+    countsScope: string;
+    items: OutboxBacklogItem[];
+    deadLetters: OutboxBacklogItem[];
+    overdue: number;
+    staleClaims: number;
+    retrying: number;
+    runsWithoutMessage: number;
+  };
+  knowledgeCapture: {
+    counts: Record<string, number> | null;
+    countsScope: string;
+    note: string;
+  };
+  duplicates: {
+    idempotencyKeys: Array<{ appId: string; idempotencyKey: string; runIds: string[] }>;
+    knowledgeRedeliveries: Array<{ eventId: string; at: string; kind: string }>;
+    note: string;
+  };
+  verdict: { clean: boolean; findings: string[]; limits: string[] };
+}
+
+/** D14: how a knowledge-declaring app must obtain its fixed binding at Run creation.
+ *  - `service`: a synchronous D11 binder is required; absence refuses creation (no file fallback).
+ *  - `development-double`: the read-only file source (KA11) is the explicit development path and
+ *    is audited as such; a missing snapshot stays honestly unbounded.
+ *  - `unconfigured`: no binding source at all — knowledge-declaring apps are refused.
+ *  A service constructed directly (unit tests, embedding) defaults to `development-double`; the
+ *  deployment entrance (bootstrap) is the policy authority and always sets it explicitly. */
+export type KnowledgeBindingPolicy = 'service' | 'development-double' | 'unconfigured';
+
+/** D11 B-01 input, minus the identity fields the control plane derives itself (principal). */
+export interface RunKnowledgeBindingRequest {
+  idempotencyKey: string;
+  appId: string;
+  appVersion: string;
+  releaseDigest: string;
+  pluginId: string;
+  projectId: string;
+  scenario?: string;
+  scope: KnowledgeTenantScope;
+  actorId: string;
+}
+/** D11 B-01 result projected onto the fields a Run must freeze. Any field the binding service
+ *  omitted stays absent here — the control plane never fills a gap with a guess. */
+export interface RunKnowledgeBindingResult {
+  bindId: string;
+  bindDigest: string;
+  bindingEpoch: number;
+  snapshotDigest: string;
+  total: number;
+  issuedAt: string;
+  validUntil: string;
+  pluginId: string;
+  projectId?: string;
+  appId?: string;
+  appVersion?: string;
+  releaseDigest?: string;
+  /** The binding's own declared scope (D05: missing org/region means not bound). */
+  scope?: { orgId?: string; region?: string; projectId?: string; pluginId?: string; scenario?: string };
+  records?: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
+  release?: { releaseId: string; version: number; manifestDigest: string };
+  excluded?: Array<{ knowledgeId: string; revision: number; reason: string }>;
+  audience?: string;
+  declaration?: 'consumes' | 'declared-none';
+}
+/** D11 B-03 result (the control plane only needs the verdict fields). */
+export interface RunKnowledgeRevalidation {
+  valid: boolean;
+  bindingEpoch?: number;
+  currentReleaseVersion?: number;
+  reason?: 'EXPIRED' | 'RELEASE_MOVED' | 'WITHDRAWN_ENTRIES' | 'AUTH_REVOKED';
+  affected?: Array<{ knowledgeId: string; revision: number }>;
+}
+/** D14 seam over D11: acquire a fixed binding at Run creation and (optionally) revalidate the
+ *  same reference before dispatch. `bind` is synchronous because Run creation is synchronous and
+ *  D05 P-01 forbids doing the binding inside the SQLite write transaction; an asynchronous
+ *  (HTTP) binding channel therefore cannot satisfy this seam — the deployment must provide a
+ *  synchronous binder or run in `development-double` explicitly. */
+export interface RunKnowledgeBinder {
+  bind(request: RunKnowledgeBindingRequest): RunKnowledgeBindingResult;
+  revalidate?(
+    binding: { bindId: string; bindDigest: string },
+    request: { actorId: string; pluginId: string; projectId?: string; scope: KnowledgeTenantScope },
+  ): RunKnowledgeRevalidation;
+}
+/** Additive binding fields persisted inside RunRecord.knowledge (JSON body, no schema change). */
+export interface RunKnowledgeBindingFields {
+  bindId?: string;
+  bindDigest?: string;
+  bindingEpoch?: number;
+  declaration?: 'consumes' | 'declared-none';
+  bindingMode?: 'service' | 'file' | 'legacy';
+  validUntil?: string;
+  excluded?: Array<{ knowledgeId: string; revision: number; reason: string }>;
+  audience?: string;
+}
+export type RunKnowledgeRecord = NonNullable<RunRecord['knowledge']> & RunKnowledgeBindingFields;
+/** Read a Run's knowledge binding with its D14 fields (the stored body may carry more than the
+ *  base RunRecord type declares; nothing is added when absent). */
+export const runKnowledgeOf = (run: RunRecord): RunKnowledgeRecord | undefined =>
+  run.knowledge as RunKnowledgeRecord | undefined;
+
+const BIND_DIGEST = /^[a-f0-9]{64}$/;
+const BIND_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+/** D20：场景/风险等级是部署元数据里的短标签，不是自由文本。 */
+const ADMISSION_LABEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+/** D20/D26: the documented default semantics of an admission declaration. Exported so entry
+ *  points can project the *effective* labels they asked for in their response without inventing
+ *  a second rule; the authoritative judgment (and its validation) stays in the service. */
+export const effectiveAdmissionLabels = (options: { scenario?: string; riskLevel?: string }): {
+  scenario: string;
+  riskLevel: string;
+} => ({
+  scenario: options.scenario ?? 'default',
+  riskLevel: options.riskLevel ?? 'standard',
+});
+/** D20：创建方幂等键；同一 app 内唯一，重复提交按既有 Run 拒绝。 */
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+
 export class PlatformControlService {
   private readonly store: PlatformStore;
   private readonly registry: ApplicationRegistry;
@@ -318,6 +561,9 @@ export class PlatformControlService {
   private readonly quotaMaxConcurrentRunsPerProject: number;
   private readonly quotaMaxRunsPerDayPerProject: number;
   private readonly maxConcurrentRuns: number;
+  private readonly cancelTimeoutMs: number;
+  /** Only launches admitted by this live service may receive automatic lease renewal. */
+  private readonly supervisedLaunches = new Map<string, { owner: string; executor: RunExecutor }>();
   private executor: RunExecutor | null;
   /** W3/R6: executors registered for one exact runtime bundle digest. Dispatch resolves the
    *  worker by the RUN's frozen bundle — never by the app's default release — so two different
@@ -331,7 +577,14 @@ export class PlatformControlService {
     options?: { actorId?: string },
   ) => RunRecord['knowledge'] | undefined;
   private knowledgeScope?: KnowledgeDeploymentScope;
-  private knowledgeCaptureSink?: (event: KnowledgeCaptureEvent) => { outcome?: string } | void | Promise<{ outcome?: string } | void>;
+  /** D14: fixed-binding acquisition policy and the synchronous D11 binder (or a test double). */
+  private knowledgeBindingPolicy: KnowledgeBindingPolicy = 'development-double';
+  private knowledgeBinder?: RunKnowledgeBinder;
+  /** D14: installed catalog assembly may consult; absent keeps the legacy single-bundle dispatch. */
+  private workerCatalog?: WorkerAssemblyCatalogSource;
+  private dispatchRecheck?: DispatchAuthorizationRecheck;
+  /** D20: 场景准入策略表（部署注入）；未装配=该部署不做场景准入，不伪造结论。 */
+  private scenarioAdmission?: ScenarioAdmissionPolicy;
   /** L1/L2/L3 知识权威服务访问面（进程内或 HTTP）；未装配时交互端点 503 降级（§5 故障语义）。 */
   private knowledgeAccess?: KnowledgeAccess;
   private closed = false;
@@ -343,6 +596,7 @@ export class PlatformControlService {
   private readonly conversationInputs = new Map<string, Array<{ role: 'user'; text: string; createdAt: string }>>();
   /** Live waiters for SDK user questions; persistence is the durable inbox the UI reads. */
   private readonly interactionWaiters = new Map<string, (result: UserQuestionResult) => void>();
+  private defaultExecutorInstanceId: string;
   private readonly sealRoot: string;
   constructor(
     path: string,
@@ -350,10 +604,16 @@ export class PlatformControlService {
     policy: PlatformPolicy = new LocalOperatorPolicy(),
     options: ServiceOptions = {},
   ) {
+    this.cancelTimeoutMs = options.cancelTimeoutMs ?? 30_000;
+    if (!Number.isSafeInteger(this.cancelTimeoutMs) || this.cancelTimeoutMs < 1 || this.cancelTimeoutMs > 300_000) {
+      throw new PlatformError('CANCEL_TIMEOUT_INVALID');
+    }
     this.store = new PlatformStore(path);
     this.sealRoot = join(dirname(path), 'artifacts');
     this.registry = new ApplicationRegistry(this.store);
     this.runs = new RunRepository(this.store);
+    // L01-C：终态运行把“run→知识版本 + 结局枚举”聚合并推给知识服务（无业务内容）。
+    this.runs.onTerminalRun = (record) => this.pushKnowledgeUsage(record);
     this.works = new WorkRepository(this.store);
     this.projects = new ProjectRepository(this.store);
     this.domains = new ExecutionDomainRepository(this.store);
@@ -363,6 +623,7 @@ export class PlatformControlService {
     this.deliveryPackages = new DeliveryPackageRepository(this.store);
     this.policy = policy;
     this.executor = executor;
+    this.defaultExecutorInstanceId = randomUUID();
     this.requireArtifacts = options.requireArtifacts ?? true;
     this.requireReleaseApproval = options.requireReleaseApproval ?? false;
     this.requireModelHealth = options.requireModelHealth ?? false;
@@ -373,6 +634,9 @@ export class PlatformControlService {
   }
   setExecutor(executor: RunExecutor): void {
     this.executor = executor;
+    // A new physical executor gets a new durable identity. Old default-key launches can
+    // no longer resolve to this instance, so cancel/monitor stay honest across restarts.
+    this.defaultExecutorInstanceId = randomUUID();
   }
   /** Register an executor for one exact runtime bundle digest (W3/R6). The digest must be a
    *  real bundle digest: a typo or placeholder would strand every run queued without an
@@ -386,8 +650,21 @@ export class PlatformControlService {
   /** The executor registered for this exact bundle; a deployment configured with a single
    *  worker (constructor/setExecutor) keeps its prior behavior — that executor's own dispatch
    *  re-checks digest equality (WORKER_RUNTIME_MISMATCH) as the second exactness gate. */
-  private executorFor(runtimeBundleDigest: string): RunExecutor | null {
-    return this.executorsByDigest.get(runtimeBundleDigest) ?? this.executor;
+  private resolveExecutor(app: AppRecord): { executor: RunExecutor | null; executorKey: string; assembly: WorkerAssembly | null } {
+    const assembly = this.assembleWorker(app);
+    const closure = assembly && this.executorsByDigest.get(assembly.closureDigest);
+    if (closure) return { executor: closure, executorKey: `digest:${assembly!.closureDigest}`, assembly };
+    const runtime = this.executorsByDigest.get(app.plan.runtimeBundleDigest);
+    if (runtime) return { executor: runtime, executorKey: `digest:${app.plan.runtimeBundleDigest}`, assembly };
+    return { executor: this.executor, executorKey: `default:${this.executor?.kind ?? 'unavailable'}:${this.defaultExecutorInstanceId}`, assembly };
+  }
+  /** Never fall back when the recorded owner is absent. Registry keys must retain their
+   * deployment identity across restarts; an executor must refuse launches it does not own. */
+  private executorForLaunch(launchId: string): RunExecutor | null {
+    const key = this.store.attemptGet(launchId)?.executorKey;
+    if (key?.startsWith('digest:')) return this.executorsByDigest.get(key.slice(7)) ?? null;
+    if (this.executor && key === `default:${this.executor.kind}:${this.defaultExecutorInstanceId}`) return this.executor;
+    return null;
   }
   /** Deployment seam: an enterprise identity/project-authorization plugin replaces the local policy. */
   setPolicy(policy: PlatformPolicy): void {
@@ -413,6 +690,170 @@ export class PlatformControlService {
   setKnowledgeScope(scope: KnowledgeDeploymentScope | undefined): void {
     this.knowledgeScope = scope;
   }
+  /** D14: choose how knowledge-declaring apps obtain their fixed binding. Set by the deployment
+   *  entrance; the read-only file source is only usable in `development-double`. */
+  setKnowledgeBindingPolicy(policy: KnowledgeBindingPolicy): void {
+    if (policy !== 'service' && policy !== 'development-double' && policy !== 'unconfigured') {
+      throw new PlatformError('KNOWLEDGE_BINDING_POLICY_INVALID', String(policy));
+    }
+    this.knowledgeBindingPolicy = policy;
+  }
+  /** D14: the synchronous D11 binder (service-backed or explicit development double). */
+  setKnowledgeBinder(binder: RunKnowledgeBinder | null): void {
+    this.knowledgeBinder = binder ?? undefined;
+  }
+  /** D14: deployment catalog for closure assembly (installed providers + baseline bundles).
+   *  Absent means this deployment runs one verified runtime bundle; dispatch then selects the
+   *  executor by that bundle as before and records that assembly was not configured. */
+  setWorkerAssemblyCatalog(source: WorkerAssemblyCatalogSource | null): void {
+    this.workerCatalog = source ?? undefined;
+  }
+  /** D14: additive current membership / data-authorization recheck before every launch. */
+  setDispatchAuthorizationRecheck(recheck: DispatchAuthorizationRecheck | null): void {
+    this.dispatchRecheck = recheck ?? undefined;
+  }
+  /** D20: 场景准入策略表。部署注入后，每次 Run 创建先由控制面判定（插件版本×场景×项目×角色×
+   *  风险等级），未命中或拒绝一律不落库并审计；未注入的部署保持既有行为，绝不伪造已判定。 */
+  setScenarioAdmissionPolicy(policy: ScenarioAdmissionPolicy | null): void {
+    this.scenarioAdmission = policy ?? undefined;
+  }
+  /** D26: whether this deployment judges scenario admission at all. Entries project this fact
+   *  so a response never implies a judgment that this deployment does not make. */
+  scenarioAdmissionConfigured(): boolean {
+    return this.scenarioAdmission !== undefined;
+  }
+  /** D14: resolve the fixed knowledge binding a new Run must freeze. Called BEFORE the creation
+   *  transaction (D05 P-01): the binder may touch the knowledge store/service, and a failure here
+   *  must leave no local write behind. A knowledge-declaring app is never created with a silently
+   *  missing binding unless the deployment explicitly chose the development file path. */
+  private planRunKnowledge(
+    app: AppRecord,
+    projectId: string | undefined,
+    principal: Principal,
+    idempotencyKey: string,
+  ): { kind: 'notApplicable' } | { kind: 'absent' } | { kind: 'bound'; knowledge: RunKnowledgeRecord } {
+    const pluginId = app.draft.descriptor.knowledgePluginId;
+    if (!pluginId) return { kind: 'notApplicable' };
+    const policy = this.knowledgeBindingPolicy;
+    if (policy === 'unconfigured') {
+      throw new PlatformError(
+        'RUN_KNOWLEDGE_BINDING_MISSING',
+        `${app.appId}@${app.appVersion}: 未装配知识绑定服务，也未显式启用开发文件绑定`,
+      );
+    }
+    if (projectId === undefined) {
+      if (policy === 'development-double') return { kind: 'absent' };
+      throw new PlatformError(
+        'RUN_KNOWLEDGE_BINDING_MISSING',
+        `${app.appId}@${app.appVersion}: 缺项目作用域，无法取得固定知识绑定`,
+      );
+    }
+    const scope = this.effectiveKnowledgeScope(principal);
+    if (policy === 'service') {
+      if (!this.knowledgeBinder) {
+        // Fail closed: an asynchronous (HTTP) binding channel cannot run inside synchronous Run
+        // creation; the deployment must inject a synchronous binder. Never fall back to the file.
+        throw new PlatformError(
+          'RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE',
+          '已配置知识权威服务，但未装配同步绑定器（异步服务不能退回本地文件口）',
+        );
+      }
+      const binding = this.knowledgeBinder.bind({
+        idempotencyKey,
+        appId: app.appId,
+        appVersion: app.appVersion,
+        releaseDigest: app.releaseDigest,
+        pluginId,
+        projectId,
+        scope,
+        actorId: principal.actorId,
+      });
+      return {
+        kind: 'bound',
+        knowledge: this.validateRunKnowledgeBinding(binding, app, pluginId, projectId, scope),
+      };
+    }
+    // development-double: the explicit read-only file source; absent stays honestly unbounded.
+    const knowledge = this.knowledgeSource
+      ? this.knowledgeSource(app, projectId, scope, { actorId: principal.actorId })
+      : undefined;
+    if (!knowledge) return { kind: 'absent' };
+    const record: RunKnowledgeRecord = {
+      ...knowledge,
+      declaration: 'consumes',
+      bindingMode: 'file',
+    };
+    return { kind: 'bound', knowledge: record };
+  }
+  /** D14: a returned binding must describe THIS app/scope, still be valid, and carry a
+   *  recomputable identity — otherwise it is not a usable fixed binding. */
+  private validateRunKnowledgeBinding(
+    binding: RunKnowledgeBindingResult,
+    app: AppRecord,
+    pluginId: string,
+    projectId: string,
+    scope: KnowledgeTenantScope,
+  ): RunKnowledgeRecord {
+    if (!binding || typeof binding !== 'object') {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${app.appId}@${app.appVersion}: 绑定器未返回绑定`);
+    }
+    if (typeof binding.bindId !== 'string' || !BIND_ID.test(binding.bindId)) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `bindId=${String(binding.bindId)}`);
+    }
+    if (typeof binding.bindDigest !== 'string' || !BIND_DIGEST.test(binding.bindDigest)) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: bindDigest`);
+    }
+    if (!Number.isSafeInteger(binding.bindingEpoch) || binding.bindingEpoch < 0) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: bindingEpoch`);
+    }
+    if (
+      binding.pluginId !== pluginId ||
+      binding.projectId !== projectId ||
+      (binding.appId !== undefined && binding.appId !== app.appId) ||
+      (binding.appVersion !== undefined && binding.appVersion !== app.appVersion) ||
+      (binding.releaseDigest !== undefined && binding.releaseDigest !== app.releaseDigest)
+    ) {
+      throw new PlatformError(
+        'RUN_KNOWLEDGE_BINDING_INVALID',
+        `${binding.bindId}: 绑定作用域与本 Run 不一致（plugin/project/app/release）`,
+      );
+    }
+    if (
+      (scope.orgId !== undefined && binding.scope?.orgId !== scope.orgId) ||
+      (scope.region !== undefined && binding.scope?.region !== scope.region)
+    ) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: 租户作用域不一致`);
+    }
+    const until = Date.parse(binding.validUntil);
+    if (!Number.isFinite(until) || until <= Date.now()) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_EXPIRED', `${binding.bindId}: validUntil=${String(binding.validUntil)}`);
+    }
+    if (typeof binding.snapshotDigest !== 'string' || !BIND_DIGEST.test(binding.snapshotDigest)) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: snapshotDigest`);
+    }
+    if (!Number.isSafeInteger(binding.total) || binding.total < 0) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: total`);
+    }
+    return {
+      snapshotDigest: binding.snapshotDigest,
+      total: binding.total,
+      pluginId,
+      projectId,
+      ...(binding.scope?.orgId !== undefined ? { orgId: binding.scope.orgId } : {}),
+      ...(binding.scope?.region !== undefined ? { region: binding.scope.region } : {}),
+      boundAt: binding.issuedAt,
+      ...(binding.records !== undefined ? { records: binding.records } : {}),
+      ...(binding.release !== undefined ? { release: binding.release } : {}),
+      bindId: binding.bindId,
+      bindDigest: binding.bindDigest,
+      bindingEpoch: binding.bindingEpoch,
+      declaration: binding.declaration ?? 'consumes',
+      bindingMode: 'service',
+      validUntil: binding.validUntil,
+      ...(binding.excluded !== undefined ? { excluded: binding.excluded } : {}),
+      ...(binding.audience !== undefined ? { audience: binding.audience } : {}),
+    };
+  }
   /** WP2: derive the trusted tenant scope for a run creator. Enterprise deployments may only
    *  narrow the configured ceiling — a principal claiming a different org/region is refused as
    *  an escalation. When neither the deployment nor the identity supplies an org/region, run
@@ -437,13 +878,11 @@ export class PlatformControlService {
       ...(region !== undefined ? { region } : {}),
     };
   }
-  /** Deployment seam: a sink may create CANDIDATE knowledge from trusted terminal run facts. It
-   *  receives digests and identifiers only; it never receives run input text, and it can never
-   *  activate knowledge (activation stays with KnowledgeService and its validation receipts). */
+  /** Retired unsafe protocol: reject explicitly, never silently swallow delivery. */
   setKnowledgeCaptureSink(
-    sink: ((event: KnowledgeCaptureEvent) => { outcome?: string } | void | Promise<{ outcome?: string } | void>) | null,
+    _sink: ((event: KnowledgeCaptureEvent) => { outcome?: string } | void | Promise<{ outcome?: string } | void>) | null,
   ): void {
-    this.knowledgeCaptureSink = sink ?? undefined;
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
   /** L1/L2/L3：装配知识权威服务访问面（InProcessKnowledgeAccess 或 HttpKnowledgeAccess）。
    *  未装配时偏好/学习/发布交互端点 503 降级——工作台可按标准呈现继续工作（§5）。 */
@@ -465,15 +904,36 @@ export class PlatformControlService {
     if (!this.knowledgeAccess) throw new PlatformError('KNOWLEDGE_SERVICE_UNAVAILABLE', '知识权威服务未装配');
     return this.knowledgeAccess;
   }
+  /** L01: no incident/project content is persisted by the control plane. The authority
+   * checks the restricted abstraction independently before storage. Retry uses the same UUID. */
+  async captureSafeAbstract(principal: Principal, pluginId: string, input: SafeCaptureInput): Promise<SafeCaptureResult> {
+    this.policy.authorize(principal, 'learning.case.propose');
+    const parsed = parseSafeCapture(input);
+    if (!parsed) return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' };
+    if (!this.knowledgeAccess) return { status: 'UNAVAILABLE', code: 'KNOWLEDGE_SAFETY_UNAVAILABLE' };
+    try {
+      return await this.knowledgeAccess.captureSafeAbstract(this.toKnowledgePrincipal(principal),
+        { pluginId, ...this.effectiveKnowledgeScope(principal) }, parsed);
+    } catch {
+      // Never persist/echo transport diagnostics, which may contain submitted fragments.
+      return { status: 'RETRY', code: 'KNOWLEDGE_CAPTURE_RETRY' };
+    }
+  }
   private toKnowledgePrincipal(principal: Principal): KnowledgePrincipal {
     return {
       actorId: principal.actorId,
+      kind: principal.kind,
       ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
       ...(principal.region !== undefined ? { region: principal.region } : {}),
     };
   }
   /** 学习个案的检索上下文：插件/项目来自调用参数，租户来自可信部署范围（企业模式缺失可诊断失败）。 */
   private learningContext(principal: Principal, input: { pluginId: string; projectId?: string }): KnowledgeContext {
+    // Project membership must be checked before invoking either knowledge transport.
+    // The knowledge service separately checks each case against this exact scope.
+    if (input.projectId !== undefined) {
+      this.policy.authorize(principal, 'project.read', { projectId: input.projectId });
+    }
     const scope = this.effectiveKnowledgeScope(principal);
     return {
       pluginId: input.pluginId,
@@ -529,7 +989,7 @@ export class PlatformControlService {
     input: { pluginId: string; projectId?: string; status?: LearningCaseStatus; limit?: number },
   ) {
     this.policy.authorize(principal, 'learning.case.read');
-    return this.requireKnowledgeAccess().learningCases(this.learningContext(principal, input), {
+    return this.requireKnowledgeAccess().learningCases(this.toKnowledgePrincipal(principal), this.learningContext(principal, input), {
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.limit !== undefined ? { limit: input.limit } : {}),
     });
@@ -539,7 +999,7 @@ export class PlatformControlService {
     input: { pluginId: string; projectId?: string; sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ) {
     this.policy.authorize(principal, 'learning.case.propose');
-    return this.requireKnowledgeAccess().learningCaseOpen(this.learningContext(principal, input), {
+    return this.requireKnowledgeAccess().learningCaseOpen(this.toKnowledgePrincipal(principal), this.learningContext(principal, input), {
       sourceEvent: input.sourceEvent,
       hypothesisKey: input.hypothesisKey,
       ...(input.category !== undefined ? { category: input.category } : {}),
@@ -551,6 +1011,7 @@ export class PlatformControlService {
   ) {
     this.policy.authorize(principal, 'learning.case.propose');
     return this.requireKnowledgeAccess().learningCaseDispose(
+      this.toKnowledgePrincipal(principal),
       this.learningContext(principal, input),
       input.caseId,
       input.disposition,
@@ -1388,8 +1849,9 @@ export class PlatformControlService {
         // W3: resolve this run's own frozen bundle and its registered executor BEFORE any attempt
         // is spent. No registered executor for this exact bundle → release without spending the
         // attempt budget: stays due, stays QUEUED, the reason is recorded on the outbox row.
-        const bundle = this.registry.get(run.appId, run.appVersion).plan.runtimeBundleDigest;
-        if (!this.executorFor(bundle)) {
+        const app = this.registry.get(run.appId, run.appVersion);
+        const bundle = app.plan.runtimeBundleDigest;
+        if (!this.resolveExecutor(app).executor) {
           this.store.outboxRelease(message.messageId, `EXECUTOR_UNAVAILABLE: bundle ${bundle}`);
           metrics.counter('platform_outbox_no_executor');
           result.noExecutor++;
@@ -1400,6 +1862,21 @@ export class PlatformControlService {
         result.dispatched++;
       } catch (error) {
         const code = error instanceof PlatformError || error instanceof RunError ? error.code : 'DISPATCH_FAILED';
+        // dispatchRun may already have settled the run conservatively (UNKNOWN/FAILED/CANCELLED).
+        // A retry here would repeat an unproven launch, so the queue must not re-deliver it.
+        let settled = false;
+        try {
+          const current = this.runs.get(run.runId);
+          settled = ['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(current.snapshot.state) ||
+            current.snapshot.cancelRequested;
+        } catch {
+          settled = true; // The run disappeared: the outbox message has no valid target.
+        }
+        if (settled) {
+          this.store.outboxComplete(message.messageId);
+          result.skipped++;
+          continue;
+        }
         const permanent =
           code === 'APP_RELEASE_NOT_ACTIVE' ||
           code === 'APP_RELEASE_NOT_APPROVED' ||
@@ -1445,6 +1922,205 @@ export class PlatformControlService {
   outboxStatus(principal: Principal): Record<string, number> {
     this.policy.authorize(principal, 'run.read');
     return this.store.outboxCounts();
+  }
+
+  // ── D26: outbox 对账（滞留 / 重复投影）────────────────────────────────────────
+  /**
+   * Server-side reconciliation view over both durable outboxes. It is an HONEST, bounded view,
+   * not a full dump:
+   *  - dispatch outbox: every scanned run contributes its latest message row (the store's read
+   *    surface is per-run), so overdue pending rows, stale claims, retrying rows and dead letters
+   *    are listed with the run they belong to;
+   *  - knowledge capture outbox: the store exposes state counts only — the report says so instead
+   *    of implying a per-row listing it cannot see;
+   *  - duplicate projections: runs sharing one (appId, idempotencyKey) are reported (a unique
+   *    index makes this impossible — a non-empty result is a real integrity finding), and the
+   *    deduplicated knowledge re-enqueue attempts recorded by the capture outbox are listed.
+   * Project-scoped principals only see their own runs and only window-derived counts.
+   */
+  outboxReconciliation(
+    principal: Principal,
+    options: { limit?: number; now?: Date } = {},
+  ): OutboxReconciliation {
+    this.policy.authorize(principal, 'run.reconcile');
+    const now = options.now ?? new Date();
+    const nowIso = now.toISOString();
+    const limit = Math.min(Math.max(options.limit ?? 500, 1), 2_000);
+    const scope = this.visibleProjectIds(principal);
+    const scanned = this.scanRunOutboxMessages(limit, scope ?? undefined);
+    const items: OutboxBacklogItem[] = [];
+    for (const entry of scanned.entries) {
+      const { run, message } = entry;
+      if (!message) continue;
+      const overdue = message.state === 'PENDING' && message.nextAttemptAt <= nowIso;
+      const staleClaim =
+        message.state === 'CLAIMED' &&
+        message.claimExpiresAt !== undefined &&
+        message.claimExpiresAt <= nowIso;
+      items.push({
+        runId: run.runId,
+        workId: run.workId ?? null,
+        appId: run.appId,
+        appVersion: run.appVersion,
+        runState: run.snapshot.state,
+        messageId: message.messageId,
+        kind: message.kind,
+        state: message.state,
+        attempts: message.attempts,
+        nextAttemptAt: message.nextAttemptAt,
+        claimExpiresAt: message.claimExpiresAt ?? null,
+        claimedBy: message.claimedBy ?? null,
+        lastError: message.lastError ?? null,
+        updatedAt: message.updatedAt,
+        overdue,
+        staleClaim,
+        retrying: message.state === 'PENDING' && message.attempts > 0,
+      });
+    }
+    const deadLetters = items.filter((item) => item.state === 'DEAD');
+    const overdue = items.filter((item) => item.overdue);
+    const staleClaims = items.filter((item) => item.staleClaim);
+    const retrying = items.filter((item) => item.retrying);
+    // Duplicate idempotency keys over the scanned window: the store's unique index makes this a
+    // zero-length list; anything else means the ledger diverged and must be reported, not hidden.
+    const byKey = new Map<string, { appId: string; idempotencyKey: string; runIds: string[] }>();
+    for (const run of scanned.runs) {
+      if (!run.idempotencyKey) continue;
+      const key = `${run.appId}\u0000${run.idempotencyKey}`;
+      const group = byKey.get(key) ?? { appId: run.appId, idempotencyKey: run.idempotencyKey, runIds: [] };
+      group.runIds.push(run.runId);
+      byKey.set(key, group);
+    }
+    const duplicateKeys = [...byKey.values()].filter((group) => group.runIds.length > 1);
+    // Deduplicated knowledge projection attempts (same (kind,eventId) re-enqueued): recorded by
+    // the capture outbox as an audit fact; the projection itself was delivered once.
+    const scannedRunIds = new Set(scanned.runs.map((run) => run.runId));
+    const knowledgeRedeliveries = this.store
+      .auditList(0, 100)
+      .items
+      .filter((entry) => entry.action === 'KNOWLEDGE_CAPTURE_DUPLICATE_ENQUEUE')
+      .filter((entry) => scope === null || scannedRunIds.has(entry.target))
+      .map((entry) => ({
+        eventId: entry.target,
+        at: entry.createdAt,
+        kind: String((entry.details as { kind?: unknown } | null)?.kind ?? 'unknown'),
+      }));
+    const knowledgeCounts = scope === null ? this.store.knowledgeOutboxCounts() : null;
+    const dispatchCounts = scope === null ? this.store.outboxCounts() : null;
+    const findings: string[] = [];
+    if (deadLetters.length) findings.push(`派发死信 ${deadLetters.length} 条待人工重放`);
+    if (overdue.length) findings.push(`到期未派发（滞留）${overdue.length} 条`);
+    if (staleClaims.length) findings.push(`认领租约过期（可能半途中断）${staleClaims.length} 条`);
+    if (retrying.length) findings.push(`退避重试中 ${retrying.length} 条`);
+    if (duplicateKeys.length) findings.push(`幂等键重复 ${duplicateKeys.length} 组（唯一索引本应阻止）`);
+    if (knowledgeCounts && (knowledgeCounts.DEAD ?? 0) > 0) findings.push(`知识捕获死信 ${knowledgeCounts.DEAD} 条`);
+    return {
+      generatedAt: nowIso,
+      window: {
+        scannedRuns: scanned.runs.length,
+        totalRuns: scanned.total,
+        truncated: scanned.truncated,
+        limit,
+        messagesPerRun: 'latest-only',
+        note: '派发 outbox 的读面按 Run 取最新一条消息；窗口外 Run 不在本视图内。',
+      },
+      dispatch: {
+        counts: dispatchCounts,
+        countsScope: dispatchCounts ? 'deployment' : 'window-only(项目受限身份)',
+        items,
+        deadLetters,
+        overdue: overdue.length,
+        staleClaims: staleClaims.length,
+        retrying: retrying.length,
+        runsWithoutMessage: scanned.entries.filter((entry) => !entry.message).length,
+      },
+      knowledgeCapture: {
+        counts: knowledgeCounts,
+        countsScope: knowledgeCounts ? 'deployment' : 'unavailable(项目受限身份)',
+        note: '知识捕获 outbox 的持久层只开放状态计数；历史数据隔离保留；旧捕获与重放协议已禁用。',
+      },
+      duplicates: {
+        idempotencyKeys: duplicateKeys,
+        knowledgeRedeliveries,
+        note: '重复投影=同一幂等键被去重记录的事实；去重本身不产生第二次执行或第二次交付。',
+      },
+      verdict: {
+        clean: findings.length === 0,
+        findings,
+        limits: [
+          '知识捕获 outbox 无逐行清单（持久层仅状态计数）',
+          '派发 outbox 只列每个 Run 的最新消息',
+          `窗口扫描上限 ${limit} 个 Run${scanned.truncated ? '（已截断）' : ''}`,
+        ],
+      },
+    };
+  }
+  /**
+   * Operator/service replay of dispatch dead letters. Only the identity allowed to dispatch
+   * ('run.dispatch' — the supervisor/service role) may replay: a replay puts work back on the
+   * dispatch queue, so it must not ride a read/operator authority. The attempt budget is reset to
+   * zero and the replay itself is audited; the previous last_error stays as evidence until the
+   * next attempt overwrites it.
+   */
+  replayDispatchDeadLetters(
+    principal: Principal,
+    options: { limit?: number; now?: Date } = {},
+  ): { replayed: number; skipped: number; items: Array<{ runId: string; messageId: string; previousAttempts: number }> } {
+    this.policy.authorize(principal, 'run.dispatch');
+    const now = options.now ?? new Date();
+    const limit = Math.min(Math.max(options.limit ?? 500, 1), 2_000);
+    const scanned = this.scanRunOutboxMessages(limit, this.visibleProjectIds(principal) ?? undefined);
+    const replayed: Array<{ runId: string; messageId: string; previousAttempts: number }> = [];
+    let skipped = 0;
+    for (const { run, message } of scanned.entries) {
+      if (!message) continue;
+      if (message.state !== 'DEAD') {
+        skipped++;
+        continue;
+      }
+      // outboxRelease decrements the attempt budget while returning the row to PENDING; call it
+      // once per spent attempt so a replayed message gets the full budget back.
+      for (let attempt = 0; attempt < Math.max(1, message.attempts); attempt++) {
+        this.store.outboxRelease(message.messageId, `REPLAYED_BY_OPERATOR:${principal.actorId}`);
+      }
+      this.store.audit(principal.actorId, 'RUN_DISPATCH_REPLAYED', run.runId, {
+        messageId: message.messageId,
+        previousAttempts: message.attempts,
+        previousError: message.lastError ?? null,
+        at: now.toISOString(),
+      });
+      replayed.push({ runId: run.runId, messageId: message.messageId, previousAttempts: message.attempts });
+      metrics.counter('platform_outbox_replayed');
+    }
+    return { replayed: replayed.length, skipped, items: replayed };
+  }
+  /** Bounded scan of runs (server-side project scope applied first) with each run's latest
+   *  dispatch-outbox message. Shared by the reconciliation report and the replay verb so both
+   *  see exactly the same rows. */
+  private scanRunOutboxMessages(
+    limit: number,
+    projectIds: string[] | undefined,
+  ): {
+    runs: RunRecord[];
+    entries: Array<{ run: RunRecord; message: OutboxMessage | undefined }>;
+    total: number;
+    truncated: boolean;
+  } {
+    const pageSize = 200;
+    const runs: RunRecord[] = [];
+    let total = 0;
+    for (let offset = 0; offset < limit; offset += pageSize) {
+      const page = this.store.runList(undefined, offset, Math.min(pageSize, limit - offset), projectIds);
+      total = page.total;
+      runs.push(...page.items);
+      if (page.items.length < Math.min(pageSize, limit - offset)) break;
+    }
+    return {
+      runs,
+      entries: runs.map((run) => ({ run, message: this.store.outboxForRun(run.runId) })),
+      total,
+      truncated: total > runs.length,
+    };
   }
   close(): void {
     this.closed = true;
@@ -1530,6 +2206,129 @@ export class PlatformControlService {
   defaultRelease(appId: string, principal: Principal): AppDefaultReleaseRecord | null {
     this.policy.authorize(principal, 'app.read', { appId });
     return this.store.defaultReleaseGet(appId) ?? null;
+  }
+
+  /**
+   * D26: the candidate-freeze input list. It reads every component from its authoritative
+   * server-side record — ACTIVE releases and their plans from the registry, default pointers and
+   * release approvals from the store, the verified model catalog, and the knowledge release
+   * pointers the apps bind — and hands them to the pure canonical builder. No credential is
+   * read here at all (the builder additionally refuses credential-shaped keys), and no run input
+   * or document body enters the artifact. Re-running against unchanged records recomputes the
+   * same `manifestDigest`; `generatedAt` is outside the digest.
+   */
+  async candidateFreezeManifest(
+    principal: Principal,
+    options: { generatedAt?: string } = {},
+  ): Promise<CandidateFreezeManifest> {
+    this.policy.authorize(principal, 'app.read');
+    this.policy.authorize(principal, 'model.read');
+    const active = this.registry.list('ACTIVE');
+    const revoked = this.registry.list('REVOKED');
+    const apps: CandidateFreezeApp[] = active.map((app) => {
+      const approval = this.store.approvalGet(app.appId, app.appVersion);
+      const pluginId = app.draft.descriptor.knowledgePluginId;
+      return {
+        appId: app.appId,
+        appVersion: app.appVersion,
+        releaseDigest: app.releaseDigest,
+        planDigest: app.plan.planDigest,
+        runtimeBundleDigest: app.plan.runtimeBundleDigest,
+        ...(app.plan.descriptorDigest !== undefined ? { descriptorDigest: app.plan.descriptorDigest } : {}),
+        approval: approval
+          ? {
+              state: approval.state,
+              revision: approval.revision,
+              approvedBy: approval.approvedBy,
+              approvedAt: approval.approvedAt,
+              releaseDigest: approval.releaseDigest,
+              ...(approval.expiresAt !== undefined ? { expiresAt: approval.expiresAt } : {}),
+            }
+          : null,
+        knowledgePluginId: pluginId ?? null,
+        capabilities: app.plan.capabilities.map((capability) => ({
+          capabilityId: capability.capabilityId,
+          version: capability.version,
+          pluginId: capability.pluginId,
+          pluginVersion: capability.pluginVersion,
+          artifactDigest: capability.artifactDigest,
+          protocolVersion: capability.protocolVersion,
+          inputSchemaVersion: capability.inputSchemaVersion,
+          outputSchemaVersion: capability.outputSchemaVersion,
+        })),
+      };
+    });
+    const defaults = this.store.defaultReleaseList().map((pointer) => ({
+      appId: pointer.appId,
+      appVersion: pointer.appVersion,
+      revision: pointer.revision,
+    }));
+    const catalog = this.store.modelCatalogGet();
+    const models = catalog
+      ? {
+          catalogId: catalog.catalogId,
+          catalogDigest: catalog.catalogDigest,
+          runtimeBundleDigest: catalog.runtimeBundleDigest,
+          ...(catalog.defaultSelectionId !== undefined ? { defaultSelectionId: catalog.defaultSelectionId } : {}),
+          entries: catalog.entries.map((entry): CandidateFreezeModelEntry => ({
+            selectionId: entry.selectionId,
+            provider: entry.provider,
+            model: entry.model,
+            adapter: entry.adapter,
+            ...(entry.adapterVersion !== undefined ? { adapterVersion: entry.adapterVersion } : {}),
+            enabled: entry.enabled,
+            verification: entry.verification,
+          })),
+        }
+      : null;
+    // Knowledge pointers: queried only for plugins some ACTIVE app actually binds. An
+    // unconfigured service and an unreachable one are both recorded honestly, never as "no pointer".
+    const pluginIds = [...new Set(active
+      .map((app) => app.draft.descriptor.knowledgePluginId)
+      .filter((pluginId): pluginId is string => typeof pluginId === 'string' && pluginId.length > 0))].sort();
+    const pointers: CandidateFreezeKnowledgePointer[] = [];
+    const absent: string[] = [];
+    const unavailable: string[] = [];
+    let knowledgeNote: string | undefined;
+    if (this.knowledgeAccess === undefined) {
+      knowledgeNote = '知识权威服务未装配：本清单不声明任何知识发布指针';
+    } else if (pluginIds.length > 0) {
+      this.policy.authorize(principal, 'knowledge.release.read');
+      for (const pluginId of pluginIds) {
+        try {
+          const pointer = await this.knowledgeAccess.releasePointerInfo(this.toKnowledgePrincipal(principal), pluginId);
+          if (pointer) {
+            pointers.push({
+              pluginId,
+              releaseId: pointer.releaseId,
+              version: pointer.version,
+              manifestDigest: pointer.manifestDigest,
+            });
+          } else {
+            absent.push(pluginId);
+          }
+        } catch (error) {
+          unavailable.push(pluginId);
+          knowledgeNote = `知识发布指针查询失败：${error instanceof Error ? (error.message.split('\n')[0] ?? '').slice(0, 200) : 'UNKNOWN'}`;
+        }
+      }
+    }
+    return buildCandidateFreezeManifest({
+      apps,
+      defaults,
+      models,
+      knowledge: {
+        configured: this.knowledgeAccess !== undefined,
+        pointers,
+        absent,
+        unavailable,
+        ...(knowledgeNote !== undefined ? { note: knowledgeNote } : {}),
+      },
+      excluded: {
+        revokedReleases: revoked.length,
+        note: '已撤权发布不进候选；记录数量以便 D30/D32 核对范围。',
+      },
+    }, options.generatedAt !== undefined ? { generatedAt: options.generatedAt } : {});
   }
 
   // ── Employee catalog (W2/R2) ────────────────────────────────────────────────
@@ -1686,6 +2485,33 @@ export class PlatformControlService {
       }
     });
     return visible.length === all.length ? null : visible.map((project) => project.projectId);
+  }
+  /** L01-C：跨服务评估的显式读取通道——只推 runId/知识目标/结局枚举的聚合账。
+   *  HTTP 知识通道存在才推；文件口部署没有可写通道，跳过（评估指标留在控制面侧）。 */
+  private pushKnowledgeUsage(record: RunRecord): void {
+    const knowledge = runKnowledgeOf(record);
+    const usages = (knowledge?.records ?? [])
+      .filter((ref) =>
+        typeof (ref as { knowledgeId?: unknown })?.knowledgeId === 'string' &&
+        Number.isSafeInteger((ref as { revision?: unknown })?.revision))
+      .map((ref) => ({
+        knowledgeId: (ref as { knowledgeId: string }).knowledgeId,
+        revision: (ref as { revision: number }).revision,
+      }))
+      .map((ref) => ({
+        knowledgeId: (ref as { knowledgeId: string }).knowledgeId,
+        revision: (ref as { revision: number }).revision,
+        outcome: record.snapshot.state as 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN',
+      }))
+      .filter((usage) => usage.revision >= 1);
+    if (usages.length === 0) return;
+    const access = this.knowledgeAccess;
+    if (!access?.recordRunUsage) return;
+    void access.recordRunUsage({ runId: record.runId, usages }).catch((error: unknown) => {
+      this.store.audit('service:platform-control', 'RUN_KNOWLEDGE_USAGE_PUSH_FAILED', record.runId, {
+        error: error instanceof Error ? error.message.slice(0, 300) : 'UNKNOWN',
+      });
+    });
   }
   /** A run's project is resolved from server-side ownership: the bound workspace when present,
    *  otherwise the Work row. A workspace-less Work still carries its project; a work-less run
@@ -2111,6 +2937,176 @@ export class PlatformControlService {
       sessionId: binding?.sessionId ?? null,
     };
   }
+  // ── D20: 场景准入与幂等创建 ────────────────────────────────────────────────
+  /** 场景/风险等级只接受部署元数据里的短标签；非法值拒绝并审计，绝不静默改写成默认值。 */
+  private admissionLabels(
+    options: { scenario?: string; riskLevel?: string },
+    principal: Principal,
+    context: { target: string; appId: string; appVersion: string; projectId?: string; workId?: string },
+  ): { scenario: string; riskLevel: string } {
+    const checked = (value: unknown, field: string): string | undefined => {
+      if (value === undefined) return undefined;
+      if (typeof value !== 'string' || !ADMISSION_LABEL.test(value)) {
+        this.store.audit(principal.actorId, 'RUN_SCENARIO_ADMISSION_INVALID', context.target, {
+          appId: context.appId,
+          appVersion: context.appVersion,
+          projectId: context.projectId ?? null,
+          workId: context.workId ?? null,
+          field,
+          reason: `${field} 必须是 1..80 位的字母数字/._:- 标签`,
+        });
+        throw new PlatformError('RUN_SCENARIO_ADMISSION_INVALID', field);
+      }
+      return value;
+    };
+    const scenario = checked(options.scenario, 'scenario');
+    const riskLevel = checked(options.riskLevel, 'riskLevel');
+    return effectiveAdmissionLabels({
+      ...(scenario !== undefined ? { scenario } : {}),
+      ...(riskLevel !== undefined ? { riskLevel } : {}),
+    });
+  }
+  /** 幂等键形状校验；拒绝写审计（主体=创建者，对象=Work/发布）。 */
+  private admissionIdempotencyKey(
+    options: { idempotencyKey?: string },
+    principal: Principal,
+    context: { target: string; appId: string; appVersion: string; workId?: string },
+  ): string | undefined {
+    const value = options.idempotencyKey;
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !IDEMPOTENCY_KEY.test(value)) {
+      this.store.audit(principal.actorId, 'RUN_IDEMPOTENCY_KEY_INVALID', context.target, {
+        appId: context.appId,
+        appVersion: context.appVersion,
+        workId: context.workId ?? null,
+        reason: 'idempotencyKey 必须是 1..200 位的字母数字/._:- 标签',
+      });
+      throw new PlatformError('RUN_IDEMPOTENCY_KEY_INVALID', 'idempotencyKey');
+    }
+    return value;
+  }
+  /** D20：控制面执行场景准入判定（插件版本×场景×项目×角色×风险等级）。未装配策略=该部署
+   *  不做场景准入（返回 null，不伪造已判定）；策略缺失/不匹配/抛出均按拒绝处理。 */
+  private judgeScenarioAdmission(
+    app: AppRecord,
+    principal: Principal,
+    context: { scenario: string; riskLevel: string; projectId?: string; workId?: string },
+  ): ScenarioAdmissionJudgment | null {
+    if (!this.scenarioAdmission) return null;
+    const plugins = new Map<string, { pluginId: string; pluginVersion: string }>();
+    for (const provider of app.draft.providers) {
+      const key = `${provider.pluginId}@${provider.pluginVersion}`;
+      if (!plugins.has(key)) {
+        plugins.set(key, { pluginId: provider.pluginId, pluginVersion: provider.pluginVersion });
+      }
+    }
+    const request: ScenarioAdmissionRequest = {
+      appId: app.appId,
+      appVersion: app.appVersion,
+      plugins: [...plugins.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value),
+      scenario: context.scenario,
+      ...(context.projectId !== undefined ? { projectId: context.projectId } : {}),
+      ...(context.workId !== undefined ? { workId: context.workId } : {}),
+      role: principal.kind,
+      riskLevel: context.riskLevel,
+      actorId: principal.actorId,
+    };
+    try {
+      const decision = this.scenarioAdmission(request);
+      if (decision && decision.allowed === true) return { request };
+      return { request, denied: decision?.reason ?? 'SCENARIO_POLICY_MISSING' };
+    } catch (error) {
+      return {
+        request,
+        denied: `SCENARIO_POLICY_ERROR:${error instanceof Error ? error.message.slice(0, 300) : 'UNKNOWN'}`,
+      };
+    }
+  }
+  /** 并发竞态下唯一索引抛出的原始错误映射为可诊断的平台错误码（幂等键仍是硬约束）。 */
+  private classifyCreateRejection(
+    error: unknown,
+    appId: string,
+    idempotencyKey: string | undefined,
+    conflictRunId: string | null,
+  ): { error: unknown; conflictRunId: string | null } {
+    if (error instanceof PlatformError) return { error, conflictRunId };
+    if (idempotencyKey && error instanceof Error && /idempotency_key/i.test(error.message)) {
+      const existing = this.store.runByIdempotencyKey(appId, idempotencyKey);
+      return {
+        error: new PlatformError('RUN_IDEMPOTENCY_CONFLICT', existing?.runId ?? 'unknown'),
+        conflictRunId: conflictRunId ?? existing?.runId ?? null,
+      };
+    }
+    return { error, conflictRunId };
+  }
+  /** 创建被拒绝时补审计。准入/幂等判定发生在冻结事务内，事务回滚会吞掉其中的审计行，
+   *  所以拒绝事实在回滚之后独立落盘（主体、对象、原因齐全）。 */
+  private auditCreateRejection(
+    error: unknown,
+    principal: Principal,
+    context: {
+      target: string;
+      appId: string;
+      appVersion: string;
+      projectId?: string;
+      workId?: string;
+      scenario: string;
+      riskLevel: string;
+      admissionJudgment: ScenarioAdmissionJudgment | null;
+      idempotencyKey?: string;
+      conflictRunId: string | null;
+    },
+  ): void {
+    if (!(error instanceof PlatformError)) return;
+    if (error.code === 'RUN_SCENARIO_ADMISSION_DENIED') {
+      this.store.audit(principal.actorId, 'RUN_SCENARIO_ADMISSION_DENIED', context.target, {
+        ...(context.admissionJudgment?.request ?? {
+          appId: context.appId,
+          appVersion: context.appVersion,
+          scenario: context.scenario,
+          riskLevel: context.riskLevel,
+          projectId: context.projectId ?? null,
+          workId: context.workId ?? null,
+          role: principal.kind,
+          actorId: principal.actorId,
+        }),
+        reason: error.message,
+      });
+      return;
+    }
+    if (error.code === 'RUN_IDEMPOTENCY_CONFLICT') {
+      this.store.audit(
+        principal.actorId,
+        'RUN_IDEMPOTENCY_DUPLICATE_REJECTED',
+        context.conflictRunId ?? context.target,
+        {
+          appId: context.appId,
+          appVersion: context.appVersion,
+          idempotencyKey: context.idempotencyKey ?? null,
+          workId: context.workId ?? null,
+          existingRunId: context.conflictRunId,
+          reason: '同幂等键已存在 Run；重复提交不产生第二次执行',
+        },
+      );
+    }
+  }
+  /** 封禁/停用判定：已请求取消或已终态的 Run 拒绝新的输入与答复；拒绝写审计而非只抛错。 */
+  private assertRunAcceptsUserWrite(run: RunRecord, principal: Principal, kind: 'input' | 'answer'): void {
+    const state = run.snapshot.state;
+    const terminal = ['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(state);
+    if (!terminal && !run.snapshot.cancelRequested) return;
+    const code = terminal
+      ? kind === 'input' ? 'RUN_TERMINAL' : 'INTERACTION_RUN_TERMINAL'
+      : kind === 'input' ? 'RUN_CANCEL_REQUESTED' : 'INTERACTION_RUN_CANCEL_REQUESTED';
+    this.store.audit(principal.actorId, kind === 'input' ? 'RUN_INPUT_REJECTED' : 'RUN_ANSWER_REJECTED', run.runId, {
+      state,
+      cancelRequested: run.snapshot.cancelRequested,
+      code,
+      reason: terminal ? `运行已终态 ${state}` : '运行已请求取消（取消在途），拒绝新的输入/答复',
+    });
+    throw new PlatformError(code, terminal ? state : 'cancel-requested');
+  }
+
   /**
    * W3: the single server-side freeze operation. Every run-creation and rebatch entry converges
    * here: the input's immutable work-level revision (baseline), the Run row, and its durable
@@ -2124,7 +3120,17 @@ export class PlatformControlService {
     workId: string,
     input: unknown,
     principal: Principal,
-    options: { modelSelectionId?: string; modelOptions?: unknown; sourceRef?: string } = {},
+    options: {
+      modelSelectionId?: string;
+      modelOptions?: unknown;
+      sourceRef?: string;
+      /** D20：服务端调用方声明的场景与风险等级（读取自权威元数据，不接受输入正文自述）；
+       *  缺省 default/standard。是否准入由部署注入的策略表在控制面判定。 */
+      scenario?: string;
+      riskLevel?: string;
+      /** D20：创建方幂等键（同一 app 内唯一）。同一键的重复提交按既有 Run 拒绝，不产生第二次执行。 */
+      idempotencyKey?: string;
+    } = {},
   ): RunRecord {
     // Authorization resolves against the Work BEFORE any write: an identity that cannot run this
     // app, or cannot see the Work's project, is refused without opening a transaction or touching
@@ -2137,72 +3143,158 @@ export class PlatformControlService {
     if (scope !== null && (work.projectId === undefined || !scope.includes(work.projectId))) {
       throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED', work.projectId ?? '(no project)');
     }
-    return this.store.transaction(() => {
-      if (work.state !== 'ACTIVE') throw new PlatformError('WORK_ARCHIVED', workId);
-      // Fast fail before the baseline append; runs.create re-checks single-Work admission inside
-      // its own savepoint, so a submission that races an in-flight admit can never dispatch twice.
-      this.works.requireNoActiveRun(workId);
-      const app = this.registry.active(work.appId, work.appVersion);
-      this.requireApproval(app);
-      // E2-3: per-project budget gate, checked before any model resolution or launch.
-      this.requireProjectQuota(work.projectId);
-      // Runs stay persistent when no executor is configured; the workbench must show that truth
-      // and offer configuration, never imply execution has started.
-      const model = this.resolveRunModel(app.plan.runtimeBundleDigest, principal, options);
-      const available = this.availableForApp(app, principal);
-      if (available.entries.some((entry) => entry.enabled) && !model) {
-        throw new PlatformError('MODEL_SELECTION_REQUIRED', '请选择一个可用模型后再开始运行。');
-      }
-      const workspace = work.workspaceId ? this.projects.workspace(work.workspaceId) : undefined;
-      if (workspace) this.policy.authorize(principal, 'workspace.read', {
-        projectId: work.projectId, workspaceId: workspace.workspaceId,
-      });
-      const history = this.runs.forWork(workId, 0, 20);
-      // KA11/WP2：Run 创建时绑定知识快照（只读摘要）与可信租户范围。仅当应用声明知识域时才要求
-      // 企业范围：缺失时以 KNOWLEDGE_SCOPE_UNAVAILABLE 可诊断拒绝，而不是静默绑定跨租户记录；
-      // 本地模式绑定显式的无租户快照（单机部署），不猜测归属。
-      const knowledge = this.knowledgeSource && app.draft.descriptor.knowledgePluginId
-        ? this.knowledgeSource(app, work.projectId, this.effectiveKnowledgeScope(principal), { actorId: principal.actorId })
-        : undefined;
-      // Freeze the input revision and the Run in one transaction: the baseline digest IS the
-      // canonical digest the Run records as inputDigest, so the work ledger and the execution
-      // agree on exactly what was frozen, and a rebatch appends a new revision — it never
-      // mutates the revision an already-admitted run points at.
-      const inputDigest = runInputDigest(input);
-      const baseline = this.inputBaselines.append({
-        workId,
-        sourceRef: options.sourceRef ?? `input:${inputDigest}`,
-        digest: inputDigest,
-      }, principal.actorId);
-      const run = this.runs.create(app, input, principal.actorId, model, workId, {
-        ...(workspace ? { workspace } : {}),
-        ...(knowledge ? { knowledge } : {}),
-        context: {
-          goal: work.goal ?? work.title,
-          previousRuns: history.items.reverse().map((previous) => ({
-            runId: previous.runId, input: previous.input, result: previous.result,
-          })),
-          truncated: history.total > history.items.length,
-        },
-      });
-      if (run.inputDigest !== baseline.digest) {
-        // Unreachable by construction (both derive from runInputDigest(input)); asserted so a
-        // future refactor cannot silently split the ledger from the execution contract.
-        throw new PlatformError('RUN_INPUT_FROZEN_MISMATCH', baseline.digest);
-      }
-      this.store.audit(principal.actorId, 'RUN_INPUT_FROZEN', run.runId, {
-        workId,
-        baselineId: baseline.baselineId,
-        revision: baseline.revision,
-        sourceRef: baseline.sourceRef,
-        digest: baseline.digest,
-        appId: app.appId,
-        appVersion: app.appVersion,
-        releaseDigest: app.releaseDigest,
-        planDigest: app.plan.planDigest,
-      });
-      return run;
+    // D20：场景/风险等级与幂等键的形状在写事务之前校验；拒绝也留审计（主体/对象/原因）。
+    const labels = this.admissionLabels(options, principal, {
+      target: workId, appId: work.appId, appVersion: work.appVersion, projectId: work.projectId, workId,
     });
+    const idempotencyKey = this.admissionIdempotencyKey(options, principal, {
+      target: workId, appId: work.appId, appVersion: work.appVersion, workId,
+    });
+    // D14 / D05 P-01：固定知识绑定必须在写事务之前取得（绑定服务可能读写知识库或走网络）；
+    // 事务内只落引用。知识应用在无可用绑定时由本调用按部署策略拒绝，绝不静默建成无绑定 Run。
+    const knowledgePlan = this.planRunKnowledge(
+      this.registry.active(work.appId, work.appVersion),
+      work.projectId,
+      principal,
+      `bind:work:${workId}`,
+    );
+    // D20：准入判定与幂等检查在冻结事务内执行（拒绝时事务回滚，审计在 catch 中于回滚后落盘）。
+    let admissionJudgment: ScenarioAdmissionJudgment | null = null;
+    let conflictRunId: string | null = null;
+    try {
+      return this.store.transaction(() => {
+        if (work.state !== 'ACTIVE') throw new PlatformError('WORK_ARCHIVED', workId);
+        // Fast fail before the baseline append; runs.create re-checks single-Work admission inside
+        // its own savepoint, so a submission that races an in-flight admit can never dispatch twice.
+        this.works.requireNoActiveRun(workId);
+        const app = this.registry.active(work.appId, work.appVersion);
+        this.requireApproval(app);
+        // D20：场景准入（插件版本×场景×项目×角色×风险等级）先于任何写入；未命中或拒绝不落库。
+        admissionJudgment = this.judgeScenarioAdmission(app, principal, {
+          scenario: labels.scenario,
+          riskLevel: labels.riskLevel,
+          projectId: work.projectId,
+          workId,
+        });
+        if (admissionJudgment?.denied !== undefined) {
+          throw new PlatformError('RUN_SCENARIO_ADMISSION_DENIED', admissionJudgment.denied);
+        }
+        // D20：同一 app 内同幂等键已存在 Run 时拒绝重复创建；唯一索引是并发竞态的兜底。
+        if (idempotencyKey) {
+          const existing = this.store.runByIdempotencyKey(work.appId, idempotencyKey);
+          if (existing) {
+            conflictRunId = existing.runId;
+            throw new PlatformError('RUN_IDEMPOTENCY_CONFLICT', `${existing.runId}:${existing.snapshot.state}`);
+          }
+        }
+        // E2-3: per-project budget gate, checked before any model resolution or launch.
+        this.requireProjectQuota(work.projectId);
+        // Runs stay persistent when no executor is configured; the workbench must show that truth
+        // and offer configuration, never imply execution has started.
+        const model = this.resolveRunModel(app.plan.runtimeBundleDigest, principal, options);
+        const available = this.availableForApp(app, principal);
+        if (available.entries.some((entry) => entry.enabled) && !model) {
+          throw new PlatformError('MODEL_SELECTION_REQUIRED', '请选择一个可用模型后再开始运行。');
+        }
+        const workspace = work.workspaceId ? this.projects.workspace(work.workspaceId) : undefined;
+        if (workspace) this.policy.authorize(principal, 'workspace.read', {
+          projectId: work.projectId, workspaceId: workspace.workspaceId,
+        });
+        const history = this.runs.forWork(workId, 0, 20);
+        // KA11/WP2：知识快照与可信租户范围在事务外取得（见上方 knowledgePlan）。企业范围缺失时
+        // effectiveKnowledgeScope 已在取得绑定时以 KNOWLEDGE_SCOPE_UNAVAILABLE 可诊断拒绝。
+        // Freeze the input revision and the Run in one transaction: the baseline digest IS the
+        // canonical digest the Run records as inputDigest, so the work ledger and the execution
+        // agree on exactly what was frozen, and a rebatch appends a new revision — it never
+        // mutates the revision an already-admitted run points at.
+        const inputDigest = runInputDigest(input);
+        const baseline = this.inputBaselines.append({
+          workId,
+          sourceRef: options.sourceRef ?? `input:${inputDigest}`,
+          digest: inputDigest,
+        }, principal.actorId);
+        let run = this.runs.create(app, input, principal.actorId, model, workId, {
+          ...(workspace ? { workspace } : {}),
+          ...(knowledgePlan.kind === 'bound' ? { knowledge: knowledgePlan.knowledge } : {}),
+          context: {
+            goal: work.goal ?? work.title,
+            previousRuns: history.items.reverse().map((previous) => ({
+              runId: previous.runId, input: previous.input, result: previous.result,
+            })),
+            truncated: history.total > history.items.length,
+          },
+        });
+        if (run.inputDigest !== baseline.digest) {
+          // Unreachable by construction (both derive from runInputDigest(input)); asserted so a
+          // future refactor cannot silently split the ledger from the execution contract.
+          throw new PlatformError('RUN_INPUT_FROZEN_MISMATCH', baseline.digest);
+        }
+        if (idempotencyKey) {
+          this.store.runAttachIdempotencyKey(run.runId, idempotencyKey);
+          run = this.runs.get(run.runId);
+        }
+        // D20：准入结论与创建同事务落审计（主体=创建者，对象=Run，原因=策略表判定依据）。
+        if (admissionJudgment) {
+          this.store.audit(principal.actorId, 'RUN_SCENARIO_ADMISSION_GRANTED', run.runId, admissionJudgment.request);
+        }
+        // D14 例外/缺省记录：未声明知识域=显式「不适用」；开发态无快照=如实缺省，二者都不是绑定。
+        if (knowledgePlan.kind === 'notApplicable') {
+          this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_NOT_APPLICABLE', run.runId, {
+            appId: app.appId,
+            appVersion: app.appVersion,
+            releaseDigest: app.releaseDigest,
+            reason: 'descriptor 未声明 knowledgePluginId',
+          });
+        } else if (knowledgePlan.kind === 'absent') {
+          this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_BINDING_ABSENT', run.runId, {
+            appId: app.appId,
+            appVersion: app.appVersion,
+            pluginId: app.draft.descriptor.knowledgePluginId,
+            bindingPolicy: this.knowledgeBindingPolicy,
+            reason: 'development-double 下无可用快照源，如实缺省',
+          });
+        } else {
+          const knowledge = knowledgePlan.knowledge;
+          this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_BOUND', run.runId, {
+            pluginId: knowledge.pluginId,
+            projectId: knowledge.projectId ?? null,
+            bindingMode: knowledge.bindingMode ?? 'legacy',
+            bindId: knowledge.bindId ?? null,
+            bindDigest: knowledge.bindDigest ?? null,
+            bindingEpoch: knowledge.bindingEpoch ?? null,
+            snapshotDigest: knowledge.snapshotDigest,
+            total: knowledge.total,
+          });
+        }
+        this.store.audit(principal.actorId, 'RUN_INPUT_FROZEN', run.runId, {
+          workId,
+          baselineId: baseline.baselineId,
+          revision: baseline.revision,
+          sourceRef: baseline.sourceRef,
+          digest: baseline.digest,
+          appId: app.appId,
+          appVersion: app.appVersion,
+          releaseDigest: app.releaseDigest,
+          planDigest: app.plan.planDigest,
+        });
+        return run;
+      });
+    } catch (error) {
+      const rejection = this.classifyCreateRejection(error, work.appId, idempotencyKey, conflictRunId);
+      this.auditCreateRejection(rejection.error, principal, {
+        target: workId,
+        appId: work.appId,
+        appVersion: work.appVersion,
+        projectId: work.projectId,
+        workId,
+        scenario: labels.scenario,
+        riskLevel: labels.riskLevel,
+        admissionJudgment,
+        idempotencyKey,
+        conflictRunId: rejection.conflictRunId,
+      });
+      throw rejection.error;
+    }
   }
   /** Register/replace the deployment's verified model catalog snapshot (metadata only). */
   registerModelCatalog(draft: unknown, principal: Principal): ModelCatalogRecord {
@@ -2376,34 +3468,118 @@ export class PlatformControlService {
     appVersion: string,
     input: unknown,
     principal: Principal,
-    options: { modelSelectionId?: string; modelOptions?: unknown } = {},
+    options: {
+      modelSelectionId?: string;
+      modelOptions?: unknown;
+      scenario?: string;
+      riskLevel?: string;
+      idempotencyKey?: string;
+    } = {},
   ): RunRecord {
     this.policy.authorize(principal, 'run.create', { appId });
     const app = this.registry.active(appId, appVersion);
     this.requireApproval(app);
+    const target = `${appId}@${appVersion}`;
+    const labels = this.admissionLabels(options, principal, { target, appId, appVersion });
+    const idempotencyKey = this.admissionIdempotencyKey(options, principal, { target, appId, appVersion });
+    const reject = (error: unknown, conflictRunId: string | null): never => {
+      this.auditCreateRejection(error, principal, {
+        target,
+        appId,
+        appVersion,
+        scenario: labels.scenario,
+        riskLevel: labels.riskLevel,
+        admissionJudgment,
+        idempotencyKey,
+        conflictRunId,
+      });
+      throw error;
+    };
+    // D20：直接创建没有项目作用域；场景准入仍按插件版本×场景×角色×风险等级判定并留审计。
+    const admissionJudgment = this.judgeScenarioAdmission(app, principal, {
+      scenario: labels.scenario,
+      riskLevel: labels.riskLevel,
+    });
+    if (admissionJudgment?.denied !== undefined) {
+      reject(new PlatformError('RUN_SCENARIO_ADMISSION_DENIED', admissionJudgment.denied), null);
+    }
+    // D20：同幂等键的重复提交按既有 Run 拒绝，不产生第二次执行。
+    if (idempotencyKey) {
+      const existing = this.store.runByIdempotencyKey(appId, idempotencyKey);
+      if (existing) {
+        reject(
+          new PlatformError('RUN_IDEMPOTENCY_CONFLICT', `${existing.runId}:${existing.snapshot.state}`),
+          existing.runId,
+        );
+      }
+    }
+    // D14：直接创建没有项目工作作用域，无法取得 D11 固定绑定。严格策略下拒绝而不是静默无绑定；
+    // development-double 保留既有本地语义并如实记录缺省。
+    const knowledgePluginId = app.draft.descriptor.knowledgePluginId;
+    if (knowledgePluginId && this.knowledgeBindingPolicy !== 'development-double') {
+      throw new PlatformError(
+        'RUN_KNOWLEDGE_BINDING_MISSING',
+        `${appId}@${appVersion}: 直接创建无项目作用域，无法取得固定知识绑定`,
+      );
+    }
     const model = this.resolveRunModel(app.plan.runtimeBundleDigest, principal, options);
-    return this.runs.create(app, input, principal.actorId, model);
+    let run: RunRecord;
+    try {
+      run = this.store.transaction(() => {
+        const created = this.runs.create(app, input, principal.actorId, model);
+        if (!idempotencyKey) return created;
+        this.store.runAttachIdempotencyKey(created.runId, idempotencyKey);
+        return this.runs.get(created.runId);
+      });
+    } catch (error) {
+      const rejection = this.classifyCreateRejection(error, appId, idempotencyKey, null);
+      this.auditCreateRejection(rejection.error, principal, {
+        target,
+        appId,
+        appVersion,
+        scenario: labels.scenario,
+        riskLevel: labels.riskLevel,
+        admissionJudgment,
+        idempotencyKey,
+        conflictRunId: rejection.conflictRunId,
+      });
+      throw rejection.error;
+    }
+    if (admissionJudgment) {
+      this.store.audit(principal.actorId, 'RUN_SCENARIO_ADMISSION_GRANTED', run.runId, admissionJudgment.request);
+    }
+    if (!knowledgePluginId) {
+      this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_NOT_APPLICABLE', run.runId, {
+        appId: app.appId,
+        appVersion: app.appVersion,
+        reason: 'descriptor 未声明 knowledgePluginId',
+      });
+    } else {
+      this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_BINDING_ABSENT', run.runId, {
+        appId: app.appId,
+        appVersion: app.appVersion,
+        pluginId: knowledgePluginId,
+        bindingPolicy: this.knowledgeBindingPolicy,
+        reason: '直接创建无项目作用域；development-double 如实缺省',
+      });
+    }
+    return run;
   }
   /** Retry never reuses the old Run/session: it creates a new Run with a fresh home and input marker.
-   *  Without an explicit new choice it keeps the original route and re-validates it. */
-  retryRun(runId: string, principal: Principal): RunRecord {
-    return this.createRetry(runId, principal);
+   *  Without an explicit new choice it keeps the original route and re-validates it. D26: the entry
+   *  may declare the same D20 admission facts a fresh creation declares (scenario/riskLevel) and a
+   *  creation idempotency key; the retried Run is judged like any new Run. */
+  retryRun(runId: string, principal: Principal, options: RetryRunOptions = {}): RunRecord {
+    return this.createRetry(runId, principal, options);
   }
   /** Retry with a user-selected model: the new Run records the new choice explicitly; the old
    *  Run keeps its snapshot. This prevents a UI model change from silently reusing the old route. */
-  retryRunWithModel(
-    runId: string,
-    principal: Principal,
-    options: { modelSelectionId?: string; modelOptions?: unknown } = {},
-  ): RunRecord {
+  retryRunWithModel(runId: string, principal: Principal, options: RetryRunOptions = {}): RunRecord {
     return this.createRetry(runId, principal, options);
   }
-  private createRetry(
-    runId: string,
-    principal: Principal,
-    options: { modelSelectionId?: string; modelOptions?: unknown } = {},
-  ): RunRecord {
+  private createRetry(runId: string, principal: Principal, options: RetryRunOptions = {}): RunRecord {
     const previous = this.runs.get(runId);
+    this.authorizeRunScope(principal, 'run.create', previous);
     if (previous.snapshot.state !== 'FAILED' && previous.snapshot.state !== 'CANCELLED') {
       throw new PlatformError('RUN_RETRY_NOT_TERMINAL_FAILURE', previous.snapshot.state);
     }
@@ -2411,11 +3587,59 @@ export class PlatformControlService {
     const app = this.registry.active(previous.appId, previous.appVersion);
     this.requireApproval(app);
     const workId = previous.workId;
+    let projectId: string | undefined;
     if (workId) {
       const work = this.works.get(workId);
       if (work.state !== 'ACTIVE') throw new PlatformError('WORK_ARCHIVED', workId);
       this.works.requireNoActiveRun(workId);
+      projectId = work.projectId;
     }
+    // D20/D26：重试是新 Run 的创建，场景准入与幂等键按与首次创建相同的语义判定并留审计。
+    const labels = this.admissionLabels(options, principal, {
+      target: previous.runId, appId: app.appId, appVersion: app.appVersion,
+      ...(projectId !== undefined ? { projectId } : {}),
+      ...(typeof workId === 'string' ? { workId } : {}),
+    });
+    const idempotencyKey = this.admissionIdempotencyKey(options, principal, {
+      target: previous.runId, appId: app.appId, appVersion: app.appVersion,
+      ...(typeof workId === 'string' ? { workId } : {}),
+    });
+    let admissionJudgment: ScenarioAdmissionJudgment | null = null;
+    let conflictRunId: string | null = null;
+    const reject = (error: unknown): never => {
+      const rejection = this.classifyCreateRejection(error, app.appId, idempotencyKey, conflictRunId);
+      this.auditCreateRejection(rejection.error, principal, {
+        target: previous.runId,
+        appId: app.appId,
+        appVersion: app.appVersion,
+        ...(projectId !== undefined ? { projectId } : {}),
+        ...(typeof workId === 'string' ? { workId } : {}),
+        scenario: labels.scenario,
+        riskLevel: labels.riskLevel,
+        admissionJudgment,
+        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        conflictRunId: rejection.conflictRunId,
+      });
+      throw rejection.error;
+    };
+    admissionJudgment = this.judgeScenarioAdmission(app, principal, {
+      scenario: labels.scenario,
+      riskLevel: labels.riskLevel,
+      ...(projectId !== undefined ? { projectId } : {}),
+      ...(typeof workId === 'string' ? { workId } : {}),
+    });
+    if (admissionJudgment?.denied !== undefined) {
+      reject(new PlatformError('RUN_SCENARIO_ADMISSION_DENIED', admissionJudgment.denied));
+    }
+    if (idempotencyKey) {
+      const existing = this.store.runByIdempotencyKey(app.appId, idempotencyKey);
+      if (existing) {
+        conflictRunId = existing.runId;
+        reject(new PlatformError('RUN_IDEMPOTENCY_CONFLICT', `${existing.runId}:${existing.snapshot.state}`));
+      }
+    }
+    // D14：重试同样是新 Run 的创建，固定绑定必须重新取得（可命中同一幂等键）。
+    const knowledgePlan = this.planRunKnowledge(app, projectId, principal, `bind:retry:${previous.runId}`);
     let model: ModelConfigSnapshot | null;
     if (options.modelSelectionId !== undefined || !previous.model) {
       model = this.resolveRunModel(app.plan.runtimeBundleDigest, principal, options);
@@ -2426,15 +3650,31 @@ export class PlatformControlService {
         throw new PlatformError('MODEL_CATALOG_RUNTIME_MISMATCH');
       }
       this.requireModelVisible(principal, previous.model.selectionId);
+      this.requireModelApprovalFor(previous.model.selectionId);
       model = retrySnapshot(catalog, previous.model);
     }
-    const created = this.runs.create(
-      app,
-      { retryOf: previous.runId, input: previous.input, inputDigest: previous.inputDigest },
-      principal.actorId,
-      model,
-      workId,
-    );
+    const created = ((): RunRecord => {
+      try {
+        return this.store.transaction(() => {
+          const run = this.runs.create(
+            app,
+            { retryOf: previous.runId, input: previous.input, inputDigest: previous.inputDigest },
+            principal.actorId,
+            model,
+            workId,
+            knowledgePlan.kind === 'bound' ? { knowledge: knowledgePlan.knowledge } : {},
+          );
+          if (!idempotencyKey) return run;
+          this.store.runAttachIdempotencyKey(run.runId, idempotencyKey);
+          return this.runs.get(run.runId);
+        });
+      } catch (error) {
+        return reject(error);
+      }
+    })();
+    if (admissionJudgment) {
+      this.store.audit(principal.actorId, 'RUN_SCENARIO_ADMISSION_GRANTED', created.runId, admissionJudgment.request);
+    }
     this.store.audit(principal.actorId, 'RUN_RETRY_CREATED', created.runId, {
       retryOf: previous.runId,
       appId: created.appId,
@@ -2443,11 +3683,38 @@ export class PlatformControlService {
       modelSelectionId: model?.selectionId ?? null,
       modelSelectionSource: model?.selectionSource ?? null,
     });
+    this.store.audit(
+      principal.actorId,
+      knowledgePlan.kind === 'notApplicable' ? 'RUN_KNOWLEDGE_NOT_APPLICABLE'
+        : knowledgePlan.kind === 'absent' ? 'RUN_KNOWLEDGE_BINDING_ABSENT' : 'RUN_KNOWLEDGE_BOUND',
+      created.runId,
+      knowledgePlan.kind === 'bound'
+        ? {
+            pluginId: knowledgePlan.knowledge.pluginId,
+            projectId: knowledgePlan.knowledge.projectId ?? null,
+            bindingMode: knowledgePlan.knowledge.bindingMode ?? 'legacy',
+            bindId: knowledgePlan.knowledge.bindId ?? null,
+            bindDigest: knowledgePlan.knowledge.bindDigest ?? null,
+            bindingEpoch: knowledgePlan.knowledge.bindingEpoch ?? null,
+            snapshotDigest: knowledgePlan.knowledge.snapshotDigest,
+            total: knowledgePlan.knowledge.total,
+            retryOf: previous.runId,
+          }
+        : {
+            appId: created.appId,
+            appVersion: created.appVersion,
+            pluginId: app.draft.descriptor.knowledgePluginId ?? null,
+            bindingPolicy: this.knowledgeBindingPolicy,
+            retryOf: previous.runId,
+          },
+    );
     return created;
   }
   appendInput(runId: string, input: unknown, principal: Principal): InputCommit {
     const record = this.runs.get(runId);
     this.authorizeRunScope(principal, 'run.input', record);
+    // D20：封禁/停用（已请求取消或已终态）之后不再接纳新输入；拒绝写审计，不静默丢弃。
+    this.assertRunAcceptsUserWrite(record, principal, 'input');
     return this.runs.appendInput(runId, input, principal.actorId);
   }
   inputs(runId: string, offset: number, limit: number, principal: Principal) {
@@ -2663,9 +3930,8 @@ export class PlatformControlService {
     if (!record) throw new PlatformError('INTERACTION_NOT_FOUND');
     const run = this.runs.get(record.runId);
     this.authorizeRunScope(principal, 'run.answer', run);
-    if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(run.snapshot.state)) {
-      throw new PlatformError('INTERACTION_RUN_TERMINAL', run.snapshot.state);
-    }
+    // D20：取消请求/终态之后答复同样被拒绝；拒绝写审计（主体/对象/原因）。
+    this.assertRunAcceptsUserWrite(run, principal, 'answer');
     const normalized = this.normalizeAnswer(record, answer);
     if (!this.store.interactionResolve(interactionId, 'ANSWERED', normalized)) {
       throw new PlatformError('INTERACTION_NOT_PENDING');
@@ -2746,6 +4012,18 @@ export class PlatformControlService {
       })),
     };
   }
+  /** Configuration writes require a dedicated permission, not merely an authenticated connection. */
+  setDataBoundary(principal: Principal, dataSecurity: boolean, file?: string) {
+    this.policy.authorize(principal, 'data-boundary.write');
+    if (typeof dataSecurity !== 'boolean') throw new PlatformError('REQUEST_JSON_INVALID');
+    const state = writeDataBoundary(dataSecurity, file);
+    this.store.audit(principal.actorId, 'DATA_BOUNDARY_CHANGED', 'data-boundary', {
+      dataSecurity: state.dataSecurity,
+      digest: state.digest,
+    });
+    return state;
+  }
+
   /** Open the local operator's native folder dialog; no directory contents cross the API. */
   authorizePick(principal: Principal): void {
     this.policy.authorize(principal, 'fs.pick');
@@ -2790,7 +4068,21 @@ export class PlatformControlService {
 
   async cancelRun(runId: string, expectedRevision: number, principal: Principal): Promise<CancelResult> {
     const record = this.runs.get(runId);
-    this.policy.authorize(principal, 'run.cancel', { appId: record.appId });
+    try {
+      this.authorizeRunScope(principal, 'run.cancel', record);
+    } catch (error) {
+      // A refused cancel has NO effects: no run transition, no attempt, no queue message, no
+      // executor cancel. Revocation is not relaxed — the refusal is only made auditable so an
+      // operator can see what was denied and why.
+      if (error instanceof AuthorizationError) {
+        this.store.audit(principal.actorId, 'RUN_CANCEL_AUTHORIZATION_DENIED', runId, {
+          code: error.code,
+          appId: record.appId,
+          projectId: this.runProjectId(record) ?? null,
+        });
+      }
+      throw error;
+    }
     if (
       record.snapshot.state === 'SUCCEEDED' ||
       record.snapshot.state === 'FAILED' ||
@@ -2803,13 +4095,38 @@ export class PlatformControlService {
     // A stopped run no longer owns pending questions; waiting SDK calls are dismissed.
     this.settleInteractions(runId, 'CANCELLED');
     if (cancelled.snapshot.state === 'CANCELLED') return { record: cancelled, cancelSettled: true };
+    // B02：许可尚未被消费 → 撤销它就是“没有任何进程被允许启动”的持久证据；
+    // 不需要也不能声称杀死了不存在的 worker，可以直接结算 CANCELLED。
+    const permit = this.store.spawnPermitForRun(runId);
+    if (permit?.state === 'GRANTED' &&
+        this.store.spawnPermitRevoke(permit.launchId, new Date().toISOString(), 'RUN_CANCELLED_BEFORE_SPAWN')) {
+      this.store.audit(principal.actorId, 'RUN_SPAWN_PERMIT_REVOKED_BY_CANCEL', runId, {
+        launchId: permit.launchId,
+        spawnProven: false,
+      });
+      const latest = this.runs.get(runId);
+      if (latest.snapshot.state === 'STARTING') {
+        return {
+          record: this.runs.apply(runId, { type: 'cancel-settled' }, latest.snapshot.revision, whichService(principal)),
+          cancelSettled: true,
+        };
+      }
+    }
     const launchId = cancelled.snapshot.launchId;
     if (!launchId) return { record: cancelled, cancelSettled: false };
     // Cancel through the executor this run was dispatched under — its own bundle, never a default.
-    const bundle = this.registry.get(record.appId, record.appVersion).plan.runtimeBundleDigest;
-    const executor = this.executorFor(bundle);
-    if (!executor) return { record: cancelled, cancelSettled: false };
-    const settled = await executor.cancel(launchId);
+    const executor = this.executorForLaunch(launchId);
+    if (!executor) {
+      this.store.audit(principal.actorId, 'RUN_CANCEL_OWNER_UNAVAILABLE', runId, { launchId });
+      return { record: cancelled, cancelSettled: false };
+    }
+    // B02：cancelTimeoutMs 是已配置合同，必须真正约束外部 cancel。超时/拒绝/不可达
+    // 都不得落 CANCELLED；仅 executor 返回 true 且 Run 仍为 CANCELLED/可结算时才结算。
+    const settled = await this.cancelWithTimeout(executor, launchId).catch(() => false);
+    if (settled === 'timeout') {
+      this.store.audit(principal.actorId, 'RUN_CANCEL_TIMEOUT', runId, { launchId, timeoutMs: this.cancelTimeoutMs });
+      return { record: cancelled, cancelSettled: false };
+    }
     if (!settled) return { record: cancelled, cancelSettled: false };
     const latest = this.runs.get(runId);
     if (latest.snapshot.state === 'CANCELLED') return { record: latest, cancelSettled: true };
@@ -2822,6 +4139,99 @@ export class PlatformControlService {
     };
   }
 
+  /** B02: bound an executor's cancel by the configured cancelTimeoutMs. Returns 'timeout' so the
+   *  caller can audit and keep cancelSettled=false instead of hanging or falsely settling. */
+  private async cancelWithTimeout(executor: RunExecutor, launchId: string): Promise<boolean | 'timeout'> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), this.cancelTimeoutMs);
+    });
+    try {
+      return await Promise.race([executor.cancel(launchId).catch(() => false), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /** Ops read model: latest spawn permit for a run. Evidence only — never claims a process exists. */
+  spawnPermitStatus(runId: string, principal: Principal): SpawnPermit | undefined {
+    const run = this.runs.get(runId);
+    this.authorizeRunScope(principal, 'run.read', run);
+    return this.store.spawnPermitForRun(runId);
+  }
+  /** A2: restart-safe evidence read for a run's supervised child domain. */
+  domainEvidence(
+    runId: string,
+    principal: Principal,
+  ): DomainEvidence & { attemptState?: string; processMode?: string } {
+    const run = this.runs.get(runId);
+    this.authorizeRunScope(principal, 'run.read', run);
+    const attempt = run.snapshot.launchId ? this.store.attemptGet(run.snapshot.launchId) : undefined;
+    const meta = {
+      ...(attempt ? { attemptState: attempt.state, processMode: attempt.processMode } : {}),
+    };
+    if (!attempt?.domainControlPath || attempt.processMode !== 'child-process') {
+      return { controlPath: attempt?.domainControlPath, available: false, drainedProven: false, aliveLikely: false, errors: [], ...meta };
+    }
+    return { ...readDomainEvidenceSync(attempt.domainControlPath), ...meta };
+  }
+
+  /** A2: operator takeover of a domain that survived a control restart. Drains the job through the
+   *  supervisor's terminate file and settles the run by OS evidence. The business receipt died with
+   *  the old control process, so a clean drain is `FAILED/WORKER_RESULT_LOST_BY_RESTART` (never a
+   *  fabricated SUCCEEDED) and a requested cancel settles CANCELLED. */
+  async terminateRunDomain(
+    runId: string,
+    principal: Principal,
+    options: { timeoutMs?: number } = {},
+  ): Promise<{ record: RunRecord; drained: boolean; evidence: DomainEvidence }> {
+    const run = this.runs.get(runId);
+    this.authorizeRunScope(principal, 'run.cancel', run);
+    if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(run.snapshot.state)) {
+      throw new PlatformError('RUN_TERMINAL', run.snapshot.state);
+    }
+    const attempt = run.snapshot.launchId ? this.store.attemptGet(run.snapshot.launchId) : undefined;
+    if (!attempt?.domainControlPath || attempt.processMode !== 'child-process') {
+      throw new PlatformError('RUN_DOMAIN_TERMINATE_UNAVAILABLE', '本运行没有已登记的受监督 child 执行域');
+    }
+    let evidence = readDomainEvidenceSync(attempt.domainControlPath);
+    if (!evidence.drainedProven) {
+      await requestDomainTerminate(attempt.domainControlPath);
+      const timeoutMs = options.timeoutMs ?? 15_000;
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
+        evidence = readDomainEvidenceSync(attempt.domainControlPath);
+        if (evidence.drainedProven) break;
+      }
+    }
+    if (!evidence.drainedProven) {
+      throw new PlatformError('RUN_DOMAIN_TERMINATE_TIMEOUT', attempt.domainControlPath);
+    }
+    const latest = this.runs.get(runId);
+    let record = latest;
+    if (latest.snapshot.state === 'STARTING' || latest.snapshot.state === 'RUNNING') {
+      record = latest.snapshot.cancelRequested
+        ? this.runs.apply(runId, { type: 'cancel-settled' }, latest.snapshot.revision, whichService(principal))
+        : this.runs.apply(
+            runId,
+            { type: 'fail', reason: 'WORKER_RESULT_LOST_BY_RESTART' },
+            latest.snapshot.revision,
+            whichService(principal),
+          );
+      this.store.attemptUpdate(attempt.launchId, latest.snapshot.cancelRequested ? 'CANCELLED' : 'FAILED', 'DOMAIN_DRAINED_BY_OPERATOR');
+      this.store.attemptClearLease(attempt.launchId);
+      this.store.audit(principal.actorId, 'RUN_DOMAIN_TERMINATED', runId, {
+        launchId: attempt.launchId,
+        drainedExitCode: evidence.drained?.exitCode ?? null,
+        previousState: latest.snapshot.state,
+        outcome: latest.snapshot.cancelRequested ? 'CANCELLED' : 'FAILED',
+        resultLost: !latest.snapshot.cancelRequested,
+        autoRestart: false,
+      });
+    }
+    return { record, drained: true, evidence };
+  }
   /** Operator-confirmed reconciliation: UNKNOWN stays the historical fact, but no longer reserves work. */
   reconcileUnknown(runId: string, principal: Principal): RunRecord {
     const run = this.runs.get(runId);
@@ -2836,6 +4246,109 @@ export class PlatformControlService {
     return this.getRun(runId, principal);
   }
 
+  /** D14: additive current membership / data-authorization recheck. It runs after
+   *  policy.authorize and before any dispatch claim: a throw refuses the launch and the Run stays
+   *  QUEUED. The deployment supplies a directory-backed implementation; tests inject a synthetic
+   *  double. It never replaces policy.authorize — both must pass. */
+  private recheckDispatchAuthorization(record: RunRecord, principal: Principal): void {
+    if (!this.dispatchRecheck) return;
+    const work = record.workId ? this.works.get(record.workId) : undefined;
+    try {
+      this.dispatchRecheck(principal, {
+        runId: record.runId,
+        appId: record.appId,
+        appVersion: record.appVersion,
+        workId: record.workId,
+        ...(work?.projectId !== undefined ? { projectId: work.projectId } : {}),
+      });
+    } catch (error) {
+      this.store.audit(principal.actorId, 'RUN_DISPATCH_AUTHORIZATION_DENIED', record.runId, {
+        appId: record.appId,
+        workId: record.workId,
+        projectId: work?.projectId ?? null,
+        reason: error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN',
+      });
+      throw error;
+    }
+  }
+  /** D14: assemble the worker profile from the run plan's closure against the deployment catalog.
+   *  No catalog source means a single verified runtime bundle deployment (legacy selection); an
+   *  assembly failure is a PlatformError (ASSEMBLY_*) raised before any dispatch claim. */
+  private assembleWorker(app: AppRecord): WorkerAssembly | null {
+    if (!this.workerCatalog) return null;
+    const catalog = this.workerCatalog(app);
+    if (!catalog) return null;
+    return resolveWorkerAssembly({ plan: app.plan, installed: catalog.installed, baseBundles: catalog.baseBundles });
+  }
+  /** D14: a knowledge-declaring app must carry a usable fixed binding before launch. Missing,
+   *  expired, moved or withdrawn bindings refuse dispatch; a development file binding is allowed
+   *  only because the deployment explicitly chose it, and is recorded as such. */
+  private async assertDispatchKnowledge(record: RunRecord, app: AppRecord, principal: Principal): Promise<void> {
+    const pluginId = app.draft.descriptor.knowledgePluginId;
+    if (!pluginId) return;
+    const knowledge = runKnowledgeOf(record);
+    if (!knowledge) {
+      if (this.knowledgeBindingPolicy === 'development-double') {
+        this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_BINDING_SKIPPED_DEVELOPMENT', record.runId, { pluginId });
+        return;
+      }
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_MISSING', `${record.runId}: ${pluginId}`);
+    }
+    if (!knowledge.bindId) {
+      this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_BINDING_FILE_MODE', record.runId, {
+        pluginId,
+        bindingMode: knowledge.bindingMode ?? 'legacy',
+        snapshotDigest: knowledge.snapshotDigest,
+      });
+      return;
+    }
+    if (!knowledge.bindDigest || !BIND_DIGEST.test(knowledge.bindDigest)) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${record.runId}: ${knowledge.bindId}`);
+    }
+    const scope: KnowledgeTenantScope = {
+      ...(knowledge.orgId !== undefined ? { orgId: knowledge.orgId } : {}),
+      ...(knowledge.region !== undefined ? { region: knowledge.region } : {}),
+    };
+    let result: RunKnowledgeRevalidation;
+    if (this.knowledgeBinder?.revalidate) {
+      result = this.knowledgeBinder.revalidate(
+        { bindId: knowledge.bindId, bindDigest: knowledge.bindDigest },
+        {
+          actorId: principal.actorId,
+          pluginId: knowledge.pluginId,
+          ...(knowledge.projectId !== undefined ? { projectId: knowledge.projectId } : {}),
+          scope,
+        },
+      );
+    } else if (this.knowledgeAccess) {
+      try {
+        result = await this.knowledgeAccess.revalidateBinding(this.toKnowledgePrincipal(principal), {
+          bindId: knowledge.bindId,
+          bindDigest: knowledge.bindDigest,
+          need: 'digest-only',
+        });
+      } catch (error) {
+        throw new PlatformError(
+          'RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE',
+          error instanceof Error ? error.message.slice(0, 500) : String(error),
+        );
+      }
+    } else {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE', `${knowledge.bindId}: 无可用复核通道`);
+    }
+    if (result.valid !== true) {
+      throw new PlatformError(
+        result.reason === 'EXPIRED' ? 'RUN_KNOWLEDGE_BINDING_EXPIRED' : 'RUN_KNOWLEDGE_BINDING_INVALID',
+        `${knowledge.bindId}: ${result.reason ?? 'UNKNOWN'}`,
+      );
+    }
+    this.store.audit(principal.actorId, 'RUN_KNOWLEDGE_BINDING_REVALIDATED', record.runId, {
+      bindId: knowledge.bindId,
+      bindingEpoch: result.bindingEpoch ?? knowledge.bindingEpoch ?? null,
+      currentReleaseVersion: result.currentReleaseVersion ?? null,
+    });
+  }
+
   /** Supervisor-only: launch the worker and bind its launchId/fencing token. Dispatch resolves
    *  the executor by THIS run's exact runtime bundle (never the app's default release), so a
    *  queued run always drains on the artifact it was admitted under. */
@@ -2843,12 +4356,23 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'run.dispatch');
     const record = this.runs.get(runId);
     if (record.snapshot.revision !== expectedRevision) throw new PlatformError('RUN_REVISION_STALE');
+    // A cancelled run keeps its historical reason; the state gate below handles the rest.
     if (record.snapshot.cancelRequested) throw new PlatformError('RUN_CANCEL_REQUESTED');
+    // DP07: a dispatch is legal only from QUEUED. This check runs before any spawn, so a second
+    // dispatcher cannot start a worker for a run that already has a bound launch.
+    if (record.snapshot.state !== 'QUEUED') {
+      throw new PlatformError('RUN_DISPATCH_STATE_INVALID', record.snapshot.state);
+    }
     const app = this.registry.get(record.appId, record.appVersion);
-    const executor = this.executorFor(app.plan.runtimeBundleDigest);
-    if (!executor) throw new PlatformError('EXECUTOR_UNAVAILABLE', app.plan.runtimeBundleDigest);
     if (app.state !== 'ACTIVE')
       throw new PlatformError('APP_RELEASE_NOT_ACTIVE', `${record.appId}@${record.appVersion}`);
+    // D14：派发前补当前项目成员/数据授权复核（异常即拒绝），先于装配、绑定复核与派发槽。
+    this.recheckDispatchAuthorization(record, principal);
+    // D14：按计划闭包装配；摘要不符/闭包冲突在这里失败，Run 保持 QUEUED，不占派发槽。
+    const { assembly, executor, executorKey } = this.resolveExecutor(app);
+    if (!executor) throw new PlatformError('EXECUTOR_UNAVAILABLE', app.plan.runtimeBundleDigest);
+    // D14：固定知识绑定必须在派发前复核；缺失/过期/漂移一律不派发。
+    await this.assertDispatchKnowledge(record, app, principal);
     if (record.model) {
       const catalog = this.store.modelCatalogGet();
       if (!catalog) throw new PlatformError('MODEL_CATALOG_UNAVAILABLE');
@@ -2857,6 +4381,7 @@ export class PlatformControlService {
       }
       // Revalidate availability, never silently refresh the frozen route/options.
       retrySnapshot(catalog, record.model);
+      this.requireModelApprovalFor(record.model.selectionId);
       const entry = findCatalogEntry(catalog, record.model.selectionId);
       if (entry) this.requireHealthy(entry);
     }
@@ -2864,62 +4389,169 @@ export class PlatformControlService {
     // Persist the launch intent BEFORE spawning so a crash between spawn and binding is reconcilable.
     const launchId = `worker-${runId}-${randomUUID()}`;
     const fencingToken = record.snapshot.fencingToken + 1;
-    this.store.attemptInsert({
-      launchId,
-      runId,
-      fencingToken,
-      state: 'STARTING',
-      startedAt: new Date().toISOString(),
-      leaseOwner: principal.actorId,
-      leaseExpiresAt: new Date(Date.now() + LAUNCH_LEASE_TTL_MS).toISOString(),
-    });
-    metrics.counter('platform_run_dispatch_started', { appId: record.appId });
-    let launch;
-    try {
-      launch = await executor.dispatch({
-        run: record,
-        plan: app.plan,
-        inputs,
-        model: record.model,
-        launchId,
-        fencingToken,
-        onUserQuestion: (request, context) => this.awaitQuestion(runId, request, context),
-        onStarted: () => this.markStarted(runId, launchId, fencingToken),
-        onActivity: (activity) => this.recordActivity(runId, activity),
-      });
-    } catch (error) {
-      this.store.attemptUpdate(launchId, 'FAILED', error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN');
-      this.store.attemptClearLease(launchId);
-      metrics.counter('platform_run_dispatch_failed', {
-        code: error instanceof PlatformError || error instanceof RunError ? error.code : 'UNKNOWN',
-      });
-      throw error;
+    // DP07: a run has one dispatch slot. Two scheduler turns or control processes that both saw
+    // QUEUED cannot both spawn; the loser is refused before any process exists.
+    if (!this.store.dispatchClaimAcquire(runId, launchId, fencingToken, new Date().toISOString(), DISPATCH_CLAIM_TTL_MS)) {
+      throw new PlatformError('RUN_DISPATCH_IN_PROGRESS', runId);
     }
-    if (launch.process) this.store.attemptSetProcess(launchId, launch.process);
-    let bound: RunRecord;
+    let claimHeld = true;
+    const releaseClaim = () => {
+      if (!claimHeld) return;
+      claimHeld = false;
+      this.store.dispatchClaimRelease(runId, launchId);
+    };
     try {
-      bound = this.runs.apply(
-        runId,
-        { type: 'dispatch', launchId: launch.launchId, fencingToken: launch.fencingToken },
-        expectedRevision,
-        whichService(principal),
-      );
-    } catch (error) {
-      await executor.cancel(launch.launchId);
-      this.store.attemptUpdate(launchId, 'FAILED', 'DISPATCH_BINDING_FAILED');
-      throw error;
-    }
-    // Record the exact input prefix this dispatch carried; consumption evidence is scoped to it.
-    this.runs.markDispatchedThrough(runId, inputs.at(-1)?.sequence ?? 0);
-    if (launch.outcome) {
-      void this.observeOutcome(runId, launch.launchId, launch.fencingToken, launch.outcome).catch((error: unknown) => {
-        if (this.closed) return;
-        this.store.audit('service:platform-control', 'RUN_OUTCOME_OBSERVER_FAILED', runId, {
-          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+      this.store.transaction(() => {
+        this.runs.apply(runId, { type: 'dispatch', launchId, fencingToken }, expectedRevision, whichService(principal));
+        this.store.attemptInsert({
+          launchId, runId, fencingToken, state: 'STARTING', executorKey,
+          startedAt: new Date().toISOString(),
+          leaseOwner: principal.actorId,
+          leaseExpiresAt: new Date(Date.now() + LAUNCH_LEASE_TTL_MS).toISOString(),
         });
+        // B02：spawn permit 与 launch intent 同事务登记；GRANTED=从未允许任何进程启动。
+        this.store.spawnPermitGrant({
+          permitId: launchId,
+          runId,
+          launchId,
+          fencingToken,
+          grantedAt: new Date().toISOString(),
+        });
+        this.runs.markDispatchedThrough(runId, inputs.at(-1)?.sequence ?? 0);
       });
+      // D14：装配结果写进本次 launch 证据——attempt.detail 供运行期查看，审计台账供事后核对。
+      // attempt.detail 会被终态原因覆盖，台账是持久证据。
+      const executorDigest = executorKey.startsWith('digest:') ? executorKey.slice(7) : app.plan.runtimeBundleDigest;
+      if (assembly) {
+        const evidence = {
+          planDigest: app.plan.planDigest,
+          runtimeBundleDigest: app.plan.runtimeBundleDigest,
+          closureDigest: assembly.closureDigest,
+          executorDigest,
+          bundles: assembly.bundles,
+          plugins: assembly.plugins.map((plugin) => ({
+            pluginId: plugin.pluginId,
+            pluginVersion: plugin.pluginVersion,
+            artifactDigest: plugin.artifactDigest,
+            packageName: plugin.packageName,
+            bundles: plugin.bundles,
+          })),
+        };
+        this.store.attemptUpdate(launchId, 'STARTING', `WORKER_ASSEMBLY ${JSON.stringify(evidence)}`.slice(0, 4000));
+        this.store.audit(principal.actorId, 'RUN_WORKER_ASSEMBLED', runId, { launchId, ...evidence });
+      } else {
+        this.store.audit(principal.actorId, 'RUN_WORKER_ASSEMBLY_NOT_CONFIGURED', runId, {
+          launchId,
+          planDigest: app.plan.planDigest,
+          runtimeBundleDigest: app.plan.runtimeBundleDigest,
+          executorDigest,
+        });
+      }
+      metrics.counter('platform_run_dispatch_started', { appId: record.appId });
+      // B02：spawn 前必须原子消费持久许可。撤销/过期/并发取消意味着任何进程都不允许启动；
+      // 这里失败时绝不调用执行器，并按证据把 Run 落为 CANCELLED（已取消）或 FAILED（许可非法）。
+      if (!this.store.spawnPermitConsume(launchId, new Date().toISOString())) {
+        const latest = this.runs.get(runId);
+        const permit = this.store.spawnPermit(launchId);
+        this.store.audit(principal.actorId, 'RUN_SPAWN_PERMIT_NOT_CONSUMED', runId, {
+          launchId,
+          permitState: permit?.state ?? 'MISSING',
+          cancelRequested: latest.snapshot.cancelRequested,
+          spawnAttempted: false,
+        });
+        try {
+          if (latest.snapshot.cancelRequested) {
+            this.runs.apply(runId, { type: 'cancel-settled' }, latest.snapshot.revision, whichService(principal));
+            this.store.attemptUpdate(launchId, 'CANCELLED', 'SPAWN_PERMIT_REVOKED');
+          } else {
+            this.runs.apply(runId, { type: 'fail', reason: 'RUN_SPAWN_PERMIT_REVOKED' }, latest.snapshot.revision, whichService(principal));
+            this.store.attemptUpdate(launchId, 'FAILED', 'RUN_SPAWN_PERMIT_REVOKED');
+          }
+        } catch {
+          // A concurrent transition owns the run; the permit ledger still proves no spawn happened.
+        }
+        throw new PlatformError('RUN_SPAWN_PERMIT_REVOKED', permit?.state ?? 'MISSING');
+      }
+      let launch;
+      try {
+        launch = await executor.dispatch({
+          run: record,
+          plan: app.plan,
+          inputs,
+          model: record.model,
+          launchId,
+          fencingToken,
+          onUserQuestion: (request, context) =>
+            this.awaitQuestion(runId, request, context, { launchId, fencingToken }),
+          onStarted: () => this.markStarted(runId, launchId, fencingToken),
+          onActivity: (activity) => this.recordActivity(runId, activity, { launchId, fencingToken }),
+        });
+      } catch (error) {
+        const latest = this.runs.get(runId);
+        // A refusal that PROVES nothing started is settled as a diagnostic terminal outcome: no
+        // process exists, so there is no uncertain launch to keep open, and the run is never
+        // re-dispatched automatically (the durable queue entry is cancelled with the terminal state).
+        if (isWorkerNotStarted(error) && latest.snapshot.launchId === launchId &&
+            ['STARTING', 'RUNNING'].includes(latest.snapshot.state)) {
+          const code = error instanceof PlatformError ? error.code : 'WORKER_LAUNCH_REFUSED';
+          const detail = error instanceof Error ? error.message.slice(0, 1000) : '';
+          // A proven-not-started refusal leaves a durable ABORTED permit: the consumed permission
+          // exists, but no process does — restart reconciliation must not treat this as uncertain.
+          this.store.spawnPermitAbort(launchId, new Date().toISOString(), code);
+          if (latest.snapshot.cancelRequested) {
+            this.runs.apply(runId, { type: 'cancel-settled' }, latest.snapshot.revision, whichService(principal));
+            this.store.audit(principal.actorId, 'RUN_LAUNCH_REFUSED_NOT_STARTED', runId, {
+              launchId, code, cancelled: true, autoRedispatch: false,
+            });
+          } else {
+            const reason = `WORKER_LAUNCH_NOT_STARTED:${code}${detail ? `:${detail}` : ''}`.slice(0, 2000);
+            this.runs.apply(runId, { type: 'fail', reason }, latest.snapshot.revision, whichService(principal));
+            this.store.audit(principal.actorId, 'RUN_LAUNCH_REFUSED_NOT_STARTED', runId, {
+              launchId, code, reason, autoRedispatch: false,
+            });
+          }
+          this.store.attemptClearLease(launchId);
+          metrics.counter('platform_run_dispatch_refused_not_started', { code });
+          throw error;
+        }
+        if (latest.snapshot.launchId === launchId && ['STARTING', 'RUNNING'].includes(latest.snapshot.state)) {
+          this.runs.apply(runId, { type: 'unknown', reason: 'DISPATCH_RESPONSE_UNCONFIRMED' }, latest.snapshot.revision, whichService(principal));
+        }
+        this.store.attemptUpdate(launchId, 'UNKNOWN', 'DISPATCH_RESPONSE_UNCONFIRMED');
+        this.store.attemptClearLease(launchId);
+        metrics.counter('platform_run_dispatch_failed', {
+          code: error instanceof PlatformError || error instanceof RunError ? error.code : 'UNKNOWN',
+        });
+        throw error;
+      }
+      if (launch.process) this.store.attemptSetProcess(launchId, launch.process);
+      if (launch.launchId !== launchId || launch.fencingToken !== fencingToken) {
+        await executor.cancel(launch.launchId).catch(() => false);
+        const latest = this.runs.get(runId);
+        if (['STARTING', 'RUNNING'].includes(latest.snapshot.state)) {
+          this.runs.apply(runId, { type: 'unknown', reason: 'DISPATCH_BINDING_MISMATCH' }, latest.snapshot.revision, whichService(principal));
+        }
+        this.store.attemptUpdate(launchId, 'UNKNOWN', 'DISPATCH_BINDING_MISMATCH');
+        throw new PlatformError('DISPATCH_BINDING_MISMATCH');
+      }
+      const bound = this.runs.get(runId);
+      if (bound.snapshot.cancelRequested) await executor.cancel(launchId).catch(() => false);
+      // The run is bound to one launch; the state check above now enforces uniqueness.
+      releaseClaim();
+      // Record the exact input prefix this dispatch carried; consumption evidence is scoped to it.
+      this.runs.markDispatchedThrough(runId, inputs.at(-1)?.sequence ?? 0);
+      if (launch.outcome) {
+        void this.observeOutcome(runId, launch.launchId, launch.fencingToken, launch.outcome).catch((error: unknown) => {
+          if (this.closed) return;
+          this.store.audit('service:platform-control', 'RUN_OUTCOME_OBSERVER_FAILED', runId, {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        });
+      }
+      return bound;
+    } finally {
+      releaseClaim();
     }
-    return bound;
   }
   /** Supervisor-only: one bounded scheduling turn over queued runs. Failures leave the run queued. */
   async dispatchQueued(limit: number, principal: Principal): Promise<RunRecord[]> {
@@ -2961,6 +4593,90 @@ export class PlatformControlService {
       }
       if (run.snapshot.state !== 'STARTING' && run.snapshot.state !== 'RUNNING') continue;
       if (run.snapshot.launchId !== attempt.launchId) continue;
+      const permit = this.store.spawnPermit(attempt.launchId);
+      // GRANTED/ABORTED = 许可从未被消费（或执行器证明未启动）：没有任何进程存在。
+      // 这比 UNKNOWN 更精确：按是否取消落 CANCELLED/FAILED，绝不自动重派。
+      if (permit?.state === 'GRANTED' || permit?.state === 'ABORTED') {
+        try {
+          // GRANTED → EXPIRED（从未消费）；ABORTED 保持，二者都证明没有进程。
+          this.store.spawnPermitExpire(attempt.launchId, now.toISOString(), 'LEASE_EXPIRED_BEFORE_SPAWN');
+          if (run.snapshot.cancelRequested) {
+            this.runs.apply(run.runId, { type: 'cancel-settled' }, run.snapshot.revision, principal.actorId);
+            this.store.attemptUpdate(attempt.launchId, 'CANCELLED', 'SPAWN_NEVER_CONSUMED');
+          } else {
+            this.runs.apply(
+              run.runId,
+              { type: 'fail', reason: 'WORKER_LAUNCH_NOT_STARTED' },
+              run.snapshot.revision,
+              principal.actorId,
+            );
+            this.store.attemptUpdate(attempt.launchId, 'FAILED', 'SPAWN_NEVER_CONSUMED');
+          }
+          this.store.audit(principal.actorId, 'RUN_SPAWN_NEVER_CONSUMED', run.runId, {
+            reason: 'LAUNCH_LEASE_EXPIRED',
+            launchId: attempt.launchId,
+            permitState: permit.state,
+            previousState: run.snapshot.state,
+            outcome: run.snapshot.cancelRequested ? 'CANCELLED' : 'FAILED',
+            autoRestart: false,
+          });
+          reconciled++;
+        } catch {
+          // A concurrent transition owns the run; leave it for its supervisor.
+        } finally {
+          this.store.attemptClearLease(attempt.launchId);
+        }
+        continue;
+      }
+      // A2：child 域优先读监督器控制文件（重启后无 OS 句柄也能对账）。
+      const domainEvidence = attempt.processMode === 'child-process' && attempt.domainControlPath
+        ? readDomainEvidenceSync(attempt.domainControlPath)
+        : undefined;
+      if (domainEvidence?.drainedProven) {
+        try {
+          if (run.snapshot.cancelRequested) {
+            this.runs.apply(run.runId, { type: 'cancel-settled' }, run.snapshot.revision, principal.actorId);
+            this.store.attemptUpdate(attempt.launchId, 'CANCELLED', 'DOMAIN_DRAINED_AFTER_RESTART');
+          } else {
+            this.runs.apply(
+              run.runId,
+              { type: 'fail', reason: 'WORKER_RESULT_LOST_BY_RESTART' },
+              run.snapshot.revision,
+              principal.actorId,
+            );
+            this.store.attemptUpdate(attempt.launchId, 'FAILED', 'DOMAIN_DRAINED_AFTER_RESTART');
+          }
+          this.store.audit(principal.actorId, 'RUN_DOMAIN_DRAINED_AFTER_RESTART', run.runId, {
+            reason: 'LAUNCH_LEASE_EXPIRED',
+            launchId: attempt.launchId,
+            drainedExitCode: domainEvidence.drained?.exitCode ?? null,
+            previousState: run.snapshot.state,
+            outcome: run.snapshot.cancelRequested ? 'CANCELLED' : 'FAILED',
+            autoRestart: false,
+          });
+          reconciled++;
+        } catch {
+          // A concurrent transition owns the run; leave it for its supervisor.
+        } finally {
+          this.store.attemptClearLease(attempt.launchId);
+        }
+        continue;
+      }
+      if (domainEvidence?.aliveLikely) {
+        try {
+          this.store.audit(principal.actorId, 'RUN_DOMAIN_ALIVE_AFTER_RESTART', run.runId, {
+            reason: 'LAUNCH_LEASE_EXPIRED',
+            launchId: attempt.launchId,
+            targetPid: domainEvidence.started?.pid ?? null,
+            supervisorPid: domainEvidence.started?.supervisorPid ?? null,
+            activeProcesses: domainEvidence.latestAccounting?.activeProcesses ?? null,
+            autoRestart: false,
+          });
+        } catch {
+          // Audit-only evidence path.
+        }
+        continue;
+      }
       try {
         this.runs.apply(
           run.runId,
@@ -2969,6 +4685,14 @@ export class PlatformControlService {
           principal.actorId,
         );
         this.store.attemptUpdateOpenByRun(run.runId, 'UNKNOWN', 'LAUNCH_LEASE_EXPIRED');
+        // D20：对账动作留审计（主体/对象/原因）；UNKNOWN 保留，不自动转 FAILED/SUCCEEDED。
+        this.store.audit(principal.actorId, 'RUN_EXPIRED_LAUNCH_RECONCILED', run.runId, {
+          reason: 'LAUNCH_LEASE_EXPIRED',
+          launchId: attempt.launchId,
+          previousState: run.snapshot.state,
+          outcome: 'UNKNOWN',
+          autoRestart: false,
+        });
         reconciled++;
         metrics.counter('platform_launch_lease_expired');
         logger.warn('launch.lease_expired', { runId: run.runId, launchId: attempt.launchId });
@@ -2993,6 +4717,93 @@ export class PlatformControlService {
     let failed = 0;
     for (const run of all) {
       if (run.snapshot.state !== 'STARTING' && run.snapshot.state !== 'RUNNING') continue;
+      const permit = run.snapshot.launchId ? this.store.spawnPermit(run.snapshot.launchId) : undefined;
+      // 重启对账：未消费许可证明重启前没有进程被允许启动，按证据落 CANCELLED/FAILED；
+      // 已消费/无记录的旧运行仍保持 UNKNOWN（可能真有进程存在）。绝不自动重派。
+      if (permit?.state === 'GRANTED' || permit?.state === 'ABORTED') {
+        try {
+          // GRANTED → EXPIRED（从未消费）；ABORTED 保持，二者都证明没有进程。
+          this.store.spawnPermitExpire(permit.launchId, new Date().toISOString(), 'HOST_RESTARTED_BEFORE_SPAWN');
+          if (run.snapshot.cancelRequested) {
+            this.runs.apply(run.runId, { type: 'cancel-settled' }, run.snapshot.revision, principal.actorId);
+            this.store.attemptUpdate(permit.launchId, 'CANCELLED', 'SPAWN_NEVER_CONSUMED');
+          } else {
+            this.runs.apply(
+              run.runId,
+              { type: 'fail', reason: 'WORKER_LAUNCH_NOT_STARTED' },
+              run.snapshot.revision,
+              principal.actorId,
+            );
+            this.store.attemptUpdate(permit.launchId, 'FAILED', 'SPAWN_NEVER_CONSUMED');
+          }
+          this.store.audit(principal.actorId, 'RUN_SPAWN_NEVER_CONSUMED', run.runId, {
+            reason: 'HOST_RESTARTED_RECONCILIATION',
+            launchId: permit.launchId,
+            permitState: permit.state,
+            previousState: run.snapshot.state,
+            outcome: run.snapshot.cancelRequested ? 'CANCELLED' : 'FAILED',
+            autoRestart: false,
+          });
+          failed++;
+        } catch {
+          // A concurrent transition owns the run; leave it for its supervisor.
+        }
+        continue;
+      }
+      // A2：已消费许可的 child 域用监督器控制文件（磁盘上的读模型）判断生死：
+      // drained → 按证据落终态（退出已证明，业务回执随旧进程丢失）；alive → 保持 RUNNING 并留证；
+      // 都不猜、都不自动重派。in-process / 无控制文件的旧运行仍走 UNKNOWN。
+      const attempt = run.snapshot.launchId ? this.store.attemptGet(run.snapshot.launchId) : undefined;
+      const domainEvidence = attempt?.processMode === 'child-process' && attempt.domainControlPath
+        ? readDomainEvidenceSync(attempt.domainControlPath)
+        : undefined;
+      if (domainEvidence?.drainedProven) {
+        try {
+          if (run.snapshot.cancelRequested) {
+            this.runs.apply(run.runId, { type: 'cancel-settled' }, run.snapshot.revision, principal.actorId);
+            this.store.attemptUpdate(attempt!.launchId, 'CANCELLED', 'DOMAIN_DRAINED_AFTER_RESTART');
+          } else {
+            this.runs.apply(
+              run.runId,
+              { type: 'fail', reason: 'WORKER_RESULT_LOST_BY_RESTART' },
+              run.snapshot.revision,
+              principal.actorId,
+            );
+            this.store.attemptUpdate(attempt!.launchId, 'FAILED', 'DOMAIN_DRAINED_AFTER_RESTART');
+          }
+          if (run.snapshot.launchId) this.store.attemptClearLease(run.snapshot.launchId);
+          this.store.audit(principal.actorId, 'RUN_DOMAIN_DRAINED_AFTER_RESTART', run.runId, {
+            reason: 'HOST_RESTARTED_RECONCILIATION',
+            launchId: attempt!.launchId,
+            drainedExitCode: domainEvidence.drained?.exitCode ?? null,
+            previousState: run.snapshot.state,
+            outcome: run.snapshot.cancelRequested ? 'CANCELLED' : 'FAILED',
+            autoRestart: false,
+          });
+          failed++;
+        } catch {
+          // A concurrent transition owns the run; leave it for its supervisor.
+        }
+        continue;
+      }
+      if (domainEvidence?.aliveLikely) {
+        // 域还活着：UNKNOWN 是错的。保持 RUNNING，把 OS 记账写进审计，租约清掉（重启前进程仍在，
+        // 但本进程不持有 stdio；结果回收仍靠监督器记录或操作员接管）。
+        try {
+          this.store.attemptClearLease(run.snapshot.launchId!);
+          this.store.audit(principal.actorId, 'RUN_DOMAIN_ALIVE_AFTER_RESTART', run.runId, {
+            reason: 'HOST_RESTARTED_RECONCILIATION',
+            launchId: attempt!.launchId,
+            targetPid: domainEvidence.started?.pid ?? null,
+            supervisorPid: domainEvidence.started?.supervisorPid ?? null,
+            activeProcesses: domainEvidence.latestAccounting?.activeProcesses ?? null,
+            autoRestart: false,
+          });
+        } catch {
+          // Audit-only evidence path; never blocks the supervisor's own bookkeeping.
+        }
+        continue;
+      }
       try {
         this.runs.apply(
           run.runId,
@@ -3002,6 +4813,16 @@ export class PlatformControlService {
         );
         this.store.attemptUpdateOpenByRun(run.runId, 'UNKNOWN', 'HOST_RESTARTED_RECONCILIATION_REQUIRED');
         if (run.snapshot.launchId) this.store.attemptClearLease(run.snapshot.launchId);
+        // D20 / R1–R3：自动路径只做「置 UNKNOWN + 清租约」并留审计；不重建 Run、不重发输入、
+        // 不把 UNKNOWN 改写成 FAILED/SUCCEEDED。重新开展须由操作者确认旧执行停止后手动新建。
+        this.store.audit(principal.actorId, 'RUN_ORPHAN_RECONCILED', run.runId, {
+          reason: 'HOST_RESTARTED_RECONCILIATION_REQUIRED',
+          launchId: run.snapshot.launchId ?? null,
+          previousState: run.snapshot.state,
+          outcome: 'UNKNOWN',
+          autoRestart: false,
+          requiresOperatorReconcile: !run.reconciledAt,
+        });
         failed++;
       } catch {
         // A concurrent transition owns the run; leave it for its supervisor.
@@ -3020,8 +4841,10 @@ export class PlatformControlService {
   ): RunRecord {
     return this.supervisorEvent(runId, { type: 'barrier', barrier }, expectedRevision, principal, 'run.barrier');
   }
-  finish(runId: string, expectedRevision: number, principal: Principal): RunRecord {
-    return this.supervisorEvent(runId, { type: 'finish' }, expectedRevision, principal, 'run.finish');
+  finish(runId: string, expectedRevision: number, principal: Principal, exitProven: boolean): RunRecord {
+    // supervisor 直连 finish 必须携带 exitProven 证明；缺省 false 会被 runtime 内核拒绝，
+    // 防止绕过 observeOutcome 门禁（2026-11-29 收口）。
+    return this.supervisorEvent(runId, { type: 'finish', exitProven }, expectedRevision, principal, 'run.finish');
   }
   fail(runId: string, expectedRevision: number, reason: string, principal: Principal): RunRecord {
     return this.supervisorEvent(runId, { type: 'fail', reason }, expectedRevision, principal, 'run.fail');
@@ -3168,10 +4991,30 @@ export class PlatformControlService {
     }
   }
   /** Live assistant text, deduplicated; the final result still binds to the settled outcome. */
-  private recordActivity(runId: string, activity: NonNullable<RunOutcome['activities']>[number]): void {
+  private recordActivity(
+    runId: string,
+    activity: NonNullable<RunOutcome['activities']>[number],
+    binding?: { launchId: string; fencingToken: number },
+  ): void {
     if (this.closed) return;
     try {
       const current = this.runs.get(runId);
+      // D20：Run 已绑定 launch/fencing 身份后，只接受当前尝试的写入（R05）。旧尝试的活动
+      // 被拒绝并留审计；绑定之前的早期活动属于正在持槽的本次派发，不误拒。
+      if (
+        binding &&
+        current.snapshot.launchId !== undefined &&
+        (current.snapshot.launchId !== binding.launchId ||
+          current.snapshot.fencingToken !== binding.fencingToken)
+      ) {
+        this.store.audit('service:platform-control', 'RUN_STALE_ACTIVITY_REJECTED', runId, {
+          launchId: binding.launchId,
+          fencingToken: binding.fencingToken,
+          boundLaunchId: current.snapshot.launchId,
+          boundFencingToken: current.snapshot.fencingToken,
+        });
+        return;
+      }
       // Visible model activity is the honest "running" signal, not the dispatch call itself.
       if (current.snapshot.state === 'STARTING') {
         this.runs.apply(runId, { type: 'started' }, current.snapshot.revision, 'service:worker');
@@ -3242,105 +5085,18 @@ export class PlatformControlService {
       }
     }
   }
-  /** Terminal run facts are captured DURABLY: the outbox row is the dedup truth ((kind,eventId)),
-   *  delivery happens via drainKnowledgeCaptureOutbox — a consumer crash loses nothing (T04) and
-   *  a sink failure never changes the run or the review decision. */
-  private captureKnowledge(run: RunRecord): void {
-    const state = run.snapshot.state;
-    const kind: KnowledgeCaptureEvent['kind'] | null =
-      state === 'SUCCEEDED' ? 'run.succeeded'
-        : state === 'FAILED' ? 'run.failed'
-          : state === 'UNKNOWN' ? 'run.unknown'
-            : state === 'CANCELLED' ? 'run.cancelled'
-              : null;
-    if (!kind) return;
-    const event: KnowledgeCaptureEvent = {
-      kind,
-      runId: run.runId,
-      workId: run.workId,
-      appId: run.appId,
-      appVersion: run.appVersion,
-      ...(run.workspace?.projectId ? { projectId: run.workspace.projectId } : {}),
-      ...(run.knowledge?.pluginId ? { pluginId: run.knowledge.pluginId } : {}),
-      inputDigest: run.inputDigest,
-      artifactDigests: this.store.artifacts(run.runId).map((artifact) => artifact.digest),
-      ...(run.snapshot.reason ? { reason: run.snapshot.reason } : {}),
-      at: new Date().toISOString(),
-    };
-    this.enqueueKnowledge(event);
-  }
-  /** M2-02：复核决定（QC）是可信事件。它投影为待分析事实、不直接产生候选，也不改写 Run 状态。 */
-  private captureReviewDecision(run: RunRecord, review: ReviewRecord): void {
-    const event: KnowledgeCaptureEvent = {
-      kind: 'qc.completed',
-      runId: run.runId,
-      workId: run.workId,
-      appId: run.appId,
-      appVersion: run.appVersion,
-      ...(run.workspace?.projectId ? { projectId: run.workspace.projectId } : {}),
-      ...(run.knowledge?.pluginId ? { pluginId: run.knowledge.pluginId } : {}),
-      inputDigest: run.inputDigest,
-      artifactDigests: this.store.artifacts(run.runId).map((artifact) => artifact.digest),
-      review: {
-        reviewId: review.reviewId,
-        decision: review.state === 'APPROVED' ? 'APPROVED' : 'REJECTED',
-        ...(review.note ? { note: review.note } : {}),
-      },
-      at: new Date().toISOString(),
-    };
-    this.enqueueKnowledge(event);
-  }
-  /** T04：先持久入队（消费崩溃不丢失）。幂等键 (kind,eventId)：run 终态用 runId，复核决定用 review:<id>，
-   *  与知识投影合同一致；重复投递由知识服务按同一键去重，业务 Run 状态不受影响。 */
-  private enqueueKnowledge(event: KnowledgeCaptureEvent): void {
-    if (this.closed) return;
-    const eventId = event.kind === 'qc.completed' && event.review ? `review:${event.review.reviewId}` : event.runId;
-    this.store.knowledgeOutboxEnqueue(event.kind, eventId, event, new Date().toISOString());
-  }
-  /** T04 泵：把 outbox 中的可信观测投递给知识捕获 sink。RETRY_REQUIRED（知识服务显式要求重试）
-   *  与 sink 抛错按退避重试；超预算死信并审计。未配置 sink 时如实返回零投递，不丢弃事件。 */
+  /** L01: operational facts stay in operational storage, never in experience queues. */
+  private captureKnowledge(_run: RunRecord): void {}
+  private captureReviewDecision(_run: RunRecord, _review: ReviewRecord): void {}
+  /** Legacy queues are quarantined in place, not migrated or delivered. */
   async drainKnowledgeCaptureOutbox(
-    options: { limit?: number; now?: Date } = {},
+    _options: { limit?: number; now?: Date } = {},
   ): Promise<{ claimed: number; done: number; retried: number; dead: number }> {
-    if (!this.knowledgeCaptureSink) return { claimed: 0, done: 0, retried: 0, dead: 0 };
-    const limit = Math.min(Math.max(options.limit ?? 10, 1), 100);
-    const now = options.now ?? new Date();
-    const claimed = this.store.knowledgeOutboxClaim(now.toISOString(), limit, KNOWLEDGE_OUTBOX_CLAIM_TTL_MS);
-    const result = { claimed: claimed.length, done: 0, retried: 0, dead: 0 };
-    for (const message of claimed) {
-      const event = message.payload as KnowledgeCaptureEvent;
-      try {
-        const outcome = await Promise.resolve(this.knowledgeCaptureSink(event));
-        const code =
-          outcome && typeof outcome === 'object' && 'outcome' in outcome ? String((outcome as { outcome?: unknown }).outcome) : 'DELIVERED';
-        if (code === 'RETRY_REQUIRED') throw new PlatformError('KNOWLEDGE_PROJECTION_RETRY_REQUIRED');
-        this.store.knowledgeOutboxComplete(message.messageId);
-        result.done++;
-      } catch (error) {
-        const reason = `${error instanceof PlatformError ? error.code : 'KNOWLEDGE_DELIVERY_FAILED'}: ${
-          error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN'
-        }`;
-        if (message.attempts >= KNOWLEDGE_OUTBOX_MAX_ATTEMPTS) {
-          this.store.knowledgeOutboxDeadLetter(message.messageId, reason);
-          this.store.audit('service:platform-control', 'KNOWLEDGE_CAPTURE_DEAD_LETTERED', event.runId ?? message.eventId, {
-            messageId: message.messageId,
-            kind: message.kind,
-            attempts: message.attempts,
-          });
-          result.dead++;
-          continue;
-        }
-        const delay = Math.min(KNOWLEDGE_OUTBOX_RETRY_MAX_MS, KNOWLEDGE_OUTBOX_RETRY_BASE_MS * 2 ** (message.attempts - 1));
-        this.store.knowledgeOutboxRetry(message.messageId, reason, new Date(now.getTime() + delay).toISOString());
-        result.retried++;
-      }
-    }
-    return result;
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  /** 人工重放死信（§5：持久游标、有限重试、死信与人工重放）；证据保留，不删 last_error。 */
-  replayKnowledgeCaptureDeadLetters(options: { now?: Date } = {}): { replayed: number } {
-    if (this.closed) return { replayed: 0 };
-    return { replayed: this.store.knowledgeOutboxReplayDead((options.now ?? new Date()).toISOString()) };
+  replayKnowledgeCaptureDeadLetters(principal: Principal, _options: { now?: Date } = {}): { replayed: number } {
+    this.policy.authorize(principal, 'run.reconcile');
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
   knowledgeCaptureOutboxStatus(): Record<string, number> {
     return this.store.knowledgeOutboxCounts();
@@ -3360,11 +5116,12 @@ export class PlatformControlService {
       return;
     }
     if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(current.snapshot.state)) return;
-    if (outcome.exitProven !== true) {
-      // No proof the worker process exited: the outcome is unknown, not a retryable failure.
+    if (outcome.exitProven !== true || outcome.cleanedUp !== true) {
+      // Parent close is not proof that the whole execution domain was cleaned up.
+      // Both facts are required for every terminal outcome, including failure/cancellation.
       this.runs.apply(
         runId,
-        { type: 'unknown', reason: `WORKER_EXIT_UNPROVEN:${outcome.error ?? ''}`.slice(0, 2000) },
+        { type: 'unknown', reason: `${outcome.exitProven !== true ? 'WORKER_EXIT_UNPROVEN' : 'WORKER_CLEANUP_UNPROVEN'}:${outcome.error ?? ''}`.slice(0, 2000) },
         current.snapshot.revision,
         actor,
       );
@@ -3491,7 +5248,9 @@ export class PlatformControlService {
     };
     latest = this.runs.apply(runId, { type: 'barrier', barrier }, latest.snapshot.revision, actor);
     if (Object.values(barrier).every(Boolean)) {
-      this.runs.apply(runId, { type: 'finish' }, latest.snapshot.revision, actor);
+      // exitProven 已在外层门禁校验（:5117），这里显式传递，使 runtime 内核的 finish 校验与
+      // 控制面门禁一致，supervisor 直接调 finish 也无法绕过（2026-11-29 收口）。
+      this.runs.apply(runId, { type: 'finish', exitProven: outcome.exitProven === true }, latest.snapshot.revision, actor);
       return;
     }
     const missing = Object.entries(barrier)
@@ -3513,6 +5272,7 @@ export class PlatformControlService {
     runId: string,
     request: UserQuestionRequest,
     context: { signal: AbortSignal },
+    binding?: { launchId: string; fencingToken: number },
   ): Promise<UserQuestionResult> {
     if (
       !request ||
@@ -3522,6 +5282,28 @@ export class PlatformControlService {
       !request.sessionId
     ) {
       throw new PlatformError('RUN_QUESTION_INVALID');
+    }
+    // D20：取消在途/终态的 Run 不再接受新的原生问题；旧 launch epoch 的问题同样拒绝。
+    // 立即以 cancelled 结算并留审计——旧进程的问题不能把 SDK 或操作者卡在等待上。
+    const currentRun = this.runs.get(runId);
+    const staleQuestion =
+      binding !== undefined &&
+      currentRun.snapshot.launchId !== undefined &&
+      (currentRun.snapshot.launchId !== binding.launchId ||
+        currentRun.snapshot.fencingToken !== binding.fencingToken);
+    if (
+      ['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(currentRun.snapshot.state) ||
+      currentRun.snapshot.cancelRequested ||
+      staleQuestion
+    ) {
+      this.store.audit('service:worker', 'RUN_QUESTION_REJECTED', runId, {
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+        state: currentRun.snapshot.state,
+        cancelRequested: currentRun.snapshot.cancelRequested,
+        stale: staleQuestion,
+      });
+      return { cancelled: true };
     }
     const questions = this.normalizeQuestionRequest(request.questions);
     const interactionId = randomUUID();
@@ -3651,20 +5433,25 @@ export class PlatformControlService {
       this.interactionWaiters.get(record.interactionId)?.({ cancelled: true });
     }
   }
+  /** Seal a whole declared batch, then register it. Validation happens before any write; every
+   *  source is copied into a private staging directory and digest-verified there; the commit uses
+   *  exclusive creation so an existing sealed artifact is never overwritten; and a failed
+   *  registration removes exactly the files this batch created — the ledger and the seal
+   *  directory therefore agree after every outcome (F01/F02). */
   private async recordArtifacts(runId: string, artifacts: RunArtifact[]): Promise<ArtifactRecord[]> {
     if (!Array.isArray(artifacts) || artifacts.length > 100) throw new PlatformError('RUN_ARTIFACTS_INVALID');
     const seen = new Set<string>();
-    const prepared: ArtifactRecord[] = [];
+    const entries: Array<{
+      name: string;
+      digest: string;
+      bytes: number;
+      mediaType?: string;
+      sourcePath?: string;
+    }> = [];
     let totalBytes = 0;
     for (const artifact of artifacts) {
       if (!artifact || typeof artifact !== 'object') throw new PlatformError('RUN_ARTIFACTS_INVALID');
-      if (
-        typeof artifact.name !== 'string' ||
-        !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/.test(artifact.name) ||
-        artifact.name.split('/').includes('..')
-      ) {
-        throw new PlatformError('RUN_ARTIFACTS_INVALID', 'name');
-      }
+      const name = this.canonicalArtifactName(artifact.name);
       if (typeof artifact.digest !== 'string' || !/^[a-f0-9]{64}$/.test(artifact.digest)) {
         throw new PlatformError('RUN_ARTIFACTS_INVALID', 'digest');
       }
@@ -3677,67 +5464,161 @@ export class PlatformControlService {
       ) {
         throw new PlatformError('RUN_ARTIFACTS_INVALID', 'mediaType');
       }
-      if (seen.has(artifact.name)) throw new PlatformError('RUN_ARTIFACTS_INVALID', 'duplicate name');
-      seen.add(artifact.name);
+      const targetKey = sealTargetKey(name);
+      if (seen.has(targetKey)) throw new PlatformError('RUN_ARTIFACTS_INVALID', 'duplicate name');
+      seen.add(targetKey);
       totalBytes += artifact.bytes;
       if (artifact.bytes > MAX_SEALED_BYTES || totalBytes > MAX_SEALED_TOTAL_BYTES) {
         throw new PlatformError('RUN_ARTIFACTS_INVALID', 'too large');
       }
-      // Seal before recording: a control-plane copy the worker can no longer change.
-      const sealed = await this.sealArtifact(runId, artifact);
-      prepared.push({
-        name: artifact.name,
+      entries.push({
+        name,
         digest: artifact.digest,
         bytes: artifact.bytes,
         ...(artifact.mediaType ? { mediaType: artifact.mediaType } : {}),
-        ...sealed,
-        createdAt: new Date().toISOString(),
+        ...(typeof artifact.sourcePath === 'string' ? { sourcePath: artifact.sourcePath } : {}),
       });
     }
-    return this.store.transaction(() => {
-      for (const artifact of prepared) {
-        try {
-          this.store.artifactInsert(runId, artifact);
-        } catch {
-          throw new PlatformError('RUN_ARTIFACT_CONFLICT', artifact.name);
-        }
-        this.store.audit('service:worker', 'RUN_ARTIFACT_REGISTERED', runId, {
-          name: artifact.name,
-          digest: artifact.digest,
-          bytes: artifact.bytes,
-          sealed: Boolean(artifact.sealedAt),
-        });
-      }
-      return this.store.artifacts(runId);
-    });
-  }
-  /** Copy verified bytes into the control-owned seal directory; nothing is recorded until it succeeds. */
-  private async sealArtifact(
-    runId: string,
-    artifact: RunArtifact,
-  ): Promise<{ sealedPath: string; sealedAt: string }> {
-    if (typeof artifact.sourcePath !== 'string' || !isAbsolute(artifact.sourcePath)) {
-      throw new PlatformError('RUN_ARTIFACT_SOURCE_INVALID');
-    }
-    let real: string;
+
+    await mkdir(this.sealRoot, { recursive: true });
+    const staging = await mkdtemp(join(this.sealRoot, '.staging-'));
+    const created: string[] = [];
     try {
-      real = await realpath(artifact.sourcePath);
-      if (!(await stat(real)).isFile()) throw new Error('not a file');
+      // Phase 1 — stage and verify the complete batch before anything reaches its final path.
+      const staged: Array<{ entry: (typeof entries)[number]; stagedPath: string; sealedPath: string; target: string }> = [];
+      for (const [index, entry] of entries.entries()) {
+        const data = await this.verifyArtifactSource(entry);
+        const stagedPath = join(staging, String(index));
+        await writeFile(stagedPath, data, { flag: 'wx' });
+        const sealedPath = join(runId, entry.name);
+        staged.push({ entry, stagedPath, sealedPath, target: join(this.sealRoot, sealedPath) });
+      }
+      // Phase 2 — commit exclusively. A pre-existing file (same run or a case/Unicode alias) is a
+      // conflict, never something to overwrite; files created earlier in this batch are removed
+      // by the catch below when a later commit fails.
+      for (const item of staged) {
+        await mkdir(dirname(item.target), { recursive: true });
+        await this.commitSealedFile(item.stagedPath, item.target, item.entry.name);
+        created.push(item.target);
+      }
+      // Phase 3 — register + audit in one transaction. On failure the catch removes the files
+      // created above, so a database refusal cannot leave unregistered deliverables behind.
+      const sealedAt = new Date().toISOString();
+      const prepared: ArtifactRecord[] = staged.map((item) => ({
+        name: item.entry.name,
+        digest: item.entry.digest,
+        bytes: item.entry.bytes,
+        ...(item.entry.mediaType ? { mediaType: item.entry.mediaType } : {}),
+        sealedPath: item.sealedPath,
+        sealedAt,
+        createdAt: sealedAt,
+      }));
+      const recorded = this.store.transaction(() => {
+        for (const artifact of prepared) {
+          try {
+            this.store.artifactInsert(runId, artifact);
+          } catch {
+            throw new PlatformError('RUN_ARTIFACT_CONFLICT', artifact.name);
+          }
+          this.store.audit('service:worker', 'RUN_ARTIFACT_REGISTERED', runId, {
+            name: artifact.name,
+            digest: artifact.digest,
+            bytes: artifact.bytes,
+            sealed: true,
+          });
+        }
+        return this.store.artifacts(runId);
+      });
+      created.length = 0; // committed: these files now belong to the registry
+      return recorded;
+    } finally {
+      await this.removeSealedFiles(created);
+      await rm(staging, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  /** The recorded name must equal the POSIX-relative seal path. Aliases are refused, not folded. */
+  private canonicalArtifactName(name: unknown): string {
+    if (typeof name !== 'string' || name.length === 0 || name.length > 256) {
+      throw new PlatformError('RUN_ARTIFACTS_INVALID', 'name');
+    }
+    const segments = name.split('/');
+    if (
+      segments.some(
+        (segment) =>
+          !ARTIFACT_SEGMENT.test(segment) ||
+          WINDOWS_DEVICE.test(segment) ||
+          segment.endsWith('.') ||
+          segment.endsWith(' '),
+      )
+    ) {
+      throw new PlatformError('RUN_ARTIFACTS_INVALID', 'name');
+    }
+    return segments.join('/');
+  }
+  /** One open handle for stat + read + digest (R02): the bytes hashed are the bytes counted, and
+   *  the size ceiling is checked before a full buffer is allocated (R03). */
+  private async verifyArtifactSource(entry: {
+    name: string;
+    digest: string;
+    bytes: number;
+    sourcePath?: string;
+  }): Promise<Buffer> {
+    if (typeof entry.sourcePath !== 'string' || !isAbsolute(entry.sourcePath)) {
+      throw new PlatformError('RUN_ARTIFACT_SOURCE_INVALID', entry.name);
+    }
+    let handle;
+    try {
+      handle = await open(entry.sourcePath, 'r');
     } catch {
-      throw new PlatformError('RUN_ARTIFACT_SOURCE_MISSING', artifact.name);
+      throw new PlatformError('RUN_ARTIFACT_SOURCE_MISSING', entry.name);
     }
-    const data = await readFile(real);
-    if (data.byteLength !== artifact.bytes) throw new PlatformError('RUN_ARTIFACT_DIGEST_MISMATCH', 'bytes');
-    if (createHash('sha256').update(data).digest('hex') !== artifact.digest) {
-      throw new PlatformError('RUN_ARTIFACT_DIGEST_MISMATCH', 'digest');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new PlatformError('RUN_ARTIFACT_SOURCE_INVALID', entry.name);
+      if (info.size > MAX_SEALED_BYTES || info.size !== entry.bytes) {
+        throw new PlatformError('RUN_ARTIFACT_DIGEST_MISMATCH', 'bytes');
+      }
+      const data = await handle.readFile();
+      if (data.byteLength !== entry.bytes) throw new PlatformError('RUN_ARTIFACT_DIGEST_MISMATCH', 'bytes');
+      if (createHash('sha256').update(data).digest('hex') !== entry.digest) {
+        throw new PlatformError('RUN_ARTIFACT_DIGEST_MISMATCH', 'digest');
+      }
+      return data;
+    } finally {
+      await handle.close();
     }
-    const sealedPath = join(runId, artifact.name);
-    const target = join(this.sealRoot, sealedPath);
-    await mkdir(dirname(target), { recursive: true });
-    const temporary = `${target}.tmp-${randomUUID()}`;
-    await writeFile(temporary, data);
-    await rename(temporary, target);
-    return { sealedPath, sealedAt: new Date().toISOString() };
+  }
+  /** Exclusive commit: link(2) is atomic and fails with EEXIST instead of replacing a file. On
+   *  filesystems without hard links, fall back to an exclusive create + copy and remove the
+   *  partial target if that copy fails. */
+  private async commitSealedFile(stagedPath: string, target: string, name: string): Promise<void> {
+    try {
+      await link(stagedPath, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') throw new PlatformError('RUN_ARTIFACT_CONFLICT', name);
+      if (!['EPERM', 'ENOTSUP', 'EXDEV', 'EACCES', 'EMLINK'].includes(code ?? '')) {
+        throw new PlatformError('RUN_ARTIFACT_SEAL_FAILED', name);
+      }
+    }
+    try {
+      const handle = await open(target, 'wx');
+      try {
+        await handle.writeFile(await readFile(stagedPath));
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      await rm(target, { force: true }).catch(() => {});
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') throw new PlatformError('RUN_ARTIFACT_CONFLICT', name);
+      throw new PlatformError('RUN_ARTIFACT_SEAL_FAILED', name);
+    }
+  }
+  private async removeSealedFiles(paths: string[]): Promise<void> {
+    for (const path of paths) await rm(path, { force: true }).catch(() => {});
   }
   /** Re-authorized read of a sealed artifact; the digest is verified again at read time. */
   async readArtifact(
@@ -3749,11 +5630,23 @@ export class PlatformControlService {
     const record = this.store.artifacts(runId).find((artifact) => artifact.name === name);
     if (!record) throw new PlatformError('RUN_ARTIFACT_NOT_FOUND');
     if (!record.sealedPath) throw new PlatformError('RUN_ARTIFACT_NOT_SEALED');
-    let data: Buffer;
+    let handle;
     try {
-      data = await readFile(join(this.sealRoot, record.sealedPath));
+      handle = await open(join(this.sealRoot, record.sealedPath), 'r');
     } catch {
       throw new PlatformError('RUN_ARTIFACT_STORAGE_MISSING', record.name);
+    }
+    let data: Buffer;
+    try {
+      const info = await handle.stat();
+      // The registered byte count is the ceiling: refuse an oversized/replaced file before
+      // allocating its contents (R03), and verify the same handle's bytes (R02).
+      if (!info.isFile() || info.size !== record.bytes) {
+        throw new PlatformError('RUN_ARTIFACT_TAMPERED', record.name);
+      }
+      data = await handle.readFile();
+    } finally {
+      await handle.close();
     }
     if (
       data.byteLength !== record.bytes ||

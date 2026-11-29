@@ -3,10 +3,15 @@
  *  纪律：生成物一律候选（CANDIDATE）；UAT 三列（TEST CASE / DM / DBD Comments）永远留空不伪填；
  *  辅助 sheet（Sheet2/分配/Sheet10/WpsReserved）不属于交付结构，不生成。 */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { DvpError } from './parse.js';
 import { serializeXlsx, type XlsxSheet } from './xlsx-out.js';
+import {
+  TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS,
+  transplantToTemplate,
+  type TransplantReceipt,
+} from './template-xlsx.js';
 import { parseWorkbookInputJson, type TemplateOptions, type WorkbookInput } from './input.js';
 
 const PLACEHOLDER = '（由项目团队填写）';
@@ -294,6 +299,8 @@ export interface WriteResult {
   sheets: Array<{ name: string; rows: number }>;
   issues: Record<string, number>;
   notices: string[];
+  /** 母本移植模式（template.templatePath）下的移植回执：母本路径/摘要 + 逐页状态。 */
+  template?: { templatePath: string; sha256: string; receipts: TransplantReceipt[] };
 }
 
 const NOTICES = [
@@ -303,7 +310,25 @@ const NOTICES = [
   'COVER_COMPANY_LAYOUT：Cover/Approval 按公司实物版式生成；项目元数据仅回填调用方显式提供的 project 字段，签署栏永远留空。',
 ];
 
-/** 写出 DVP 草稿工作簿。outputPath 必须落在 directory 内；默认拒绝覆盖已存在文件。 */
+/** 目录内路径归一：拒绝越界。先 realpath 解析 base 与 resolved 的真实路径（含符号链接重解析），
+ *  再比前缀，不能只比字符串（§8 真实路径语义；对齐 dm-listing service.assertDirectory）。 */
+function resolveWithinDirectory(base: string, ref: string, code: string): string {
+  let realBase: string;
+  try { realBase = realpathSync(base); } catch { throw new DvpError(code); }
+  const resolved = resolve(realBase, ref);
+  let realResolved: string;
+  try { realResolved = realpathSync(resolved); } catch {
+    // 目标尚不存在（新文件写出）：对父目录做 realpath 后拼接 basename，防父级符号链接逃逸。
+    const parent = realpathSync(resolve(resolved, '..'));
+    realResolved = resolve(parent, basename(resolved));
+  }
+  const prefix = realBase.endsWith(sep) ? realBase : realBase + sep;
+  if (realResolved !== realBase && !realResolved.startsWith(prefix)) throw new DvpError(code);
+  return realResolved;
+}
+
+/** 写出 DVP 草稿工作簿。outputPath 必须落在 directory 内；默认拒绝覆盖已存在文件。
+ *  template.templatePath 提供时改为母本移植：生成数据行落进公司实物母本（治理页/样式/页可见性逐字节保留）。 */
 export function writeDvpWorkbook(
   directory: string,
   outputPath: string,
@@ -312,9 +337,7 @@ export function writeDvpWorkbook(
 ): WriteResult {
   let base: string;
   try { base = realpathSync(resolve(directory)); } catch { throw new DvpError('DIRECTORY_NOT_FOUND'); }
-  const target = resolve(base, outputPath);
-  const prefix = base.endsWith(sep) ? base : base + sep;
-  if (target !== base && !target.startsWith(prefix)) throw new DvpError('OUTPUT_OUTSIDE_DIRECTORY');
+  const target = resolveWithinDirectory(base, outputPath, 'OUTPUT_OUTSIDE_DIRECTORY');
   if (!/\.xlsx$/i.test(target)) throw new DvpError('OUTPUT_NOT_XLSX');
   const parent = dirname(target);
   let parentOk = false;
@@ -324,16 +347,56 @@ export function writeDvpWorkbook(
 
   const { input, unknownKeys, bulkSources } = parseWorkbookInputJson(documentJson, base);
   const sheets = buildSheets(input);
-  const buffer = serializeXlsx(sheets);
+  let buffer: Buffer;
+  let templateInfo: WriteResult['template'];
+  if (input.template.templatePath !== undefined) {
+    const resolvedTemplate = resolveWithinDirectory(base, input.template.templatePath, 'TEMPLATE_PATH_OUTSIDE_DIRECTORY');
+    if (!/\.xlsx$/i.test(resolvedTemplate)) throw new DvpError('TEMPLATE_NOT_XLSX');
+    let bytes: Buffer;
+    try { bytes = readFileSync(resolvedTemplate); } catch { throw new DvpError('TEMPLATE_FILE_NOT_FOUND'); }
+    const mappings = input.template.templateMapping ?? TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS;
+    const transplanted = transplantToTemplate(new Uint8Array(bytes), sheets, mappings);
+    buffer = transplanted.buffer;
+    templateInfo = {
+      templatePath: resolvedTemplate,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      receipts: transplanted.receipts,
+    };
+  } else {
+    buffer = serializeXlsx(sheets);
+  }
   mkdirSync(parent, { recursive: true });
-  writeFileSync(target, buffer);
+  // 原子提交：写临时文件后 rename，避免写失败留下半成品（§6.2 推荐；对齐 dm-viz writeArtifact）。
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmp, buffer);
+    renameSync(tmp, target);
+  } catch (cause) {
+    try { unlinkSync(tmp); } catch { /* 清理失败不掩盖原错误 */ }
+    throw cause;
+  }
+  const templateNotices = templateInfo
+    ? [
+      `TEMPLATE_TRANSPLANT_SOURCE:${templateInfo.sha256}`,
+      'TEMPLATE_TRANSPLANT：治理页与母本其余内容逐字节保留；数据行克隆母本骨架行（逐格沿用 s= 样式，只换值）。',
+      ...templateInfo.receipts.map((r) => `TEMPLATE_TRANSPLANT:${r.status}:${r.templateSheet}<-${r.generatedSheet}:${r.dataRows ?? 0}rows/${r.columns ?? 0}cols/${r.mappedColumns ?? 0}mapped`),
+      ...(() => {
+        const unmapped = sheets
+          .filter((s) => !templateInfo!.receipts.some((r) => r.generatedSheet === s.name && r.status === 'TRANSPLANTED'))
+          .map((s) => s.name);
+        return unmapped.length ? [`TEMPLATE_TRANSPLANT_UNMAPPED_GENERATED_SHEET:${unmapped.join(',')}`] : [];
+      })(),
+    ]
+    : [];
   return {
     outputPath: target,
     sha256: createHash('sha256').update(buffer).digest('hex'),
     sheets: sheets.map((s) => ({ name: s.name, rows: Math.max(0, s.rows.length - 1) })),
     issues: countIssues(input),
+    ...(templateInfo ? { template: templateInfo } : {}),
     notices: [
       ...NOTICES,
+      ...templateNotices,
       ...bulkSources,
       ...(unknownKeys.length ? [`UNKNOWN_KEYS_IGNORED:${unknownKeys.join(',')}`] : []),
     ],

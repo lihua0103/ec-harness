@@ -170,6 +170,8 @@ export interface RunRecord {
   };
   runId: string;
   workId: string | null;
+  /** D20：创建方声明的幂等键（同一 app 内唯一）。重复提交按现有 Run 拒绝，不产生第二次执行。 */
+  idempotencyKey?: string;
   appId: string;
   appVersion: string;
   releaseDigest: string;
@@ -262,6 +264,8 @@ export interface LaunchAttempt {
   startedAt: string;
   endedAt?: string;
   detail?: string;
+  /** Durable executor registry key selected before dispatch; absent means ownership unknown. */
+  executorKey?: string;
   /** Supervisor that owns the launch lease (a service principal id). */
   leaseOwner?: string;
   /** ISO time after which the lease no longer proves the launch is supervised. */
@@ -274,6 +278,24 @@ export interface LaunchAttempt {
   pid?: number;
   processIdentity?: string;
   processMode?: 'in-process' | 'child-process';
+  /** A2: supervisor control file for child domains — the cross-restart read model. */
+  domainControlPath?: string;
+}
+
+/** B02：spawn permit 是“允许启动”的持久许可。GRANTED 表示尚未消费（没有任何进程被允许启动）；
+ *  CONSUMED 表示启动方已取得许可，spawn 结果可能未知；REVOKED/EXPIRED 表示许可作废但从未消费；
+ *  ABORTED 表示执行器在启动前证明未启动（无进程）。对账只依据这个账本，不靠内存或 PID。 */
+export type SpawnPermitState = 'GRANTED' | 'CONSUMED' | 'REVOKED' | 'EXPIRED' | 'ABORTED';
+export interface SpawnPermit {
+  permitId: string;
+  runId: string;
+  launchId: string;
+  fencingToken: number;
+  state: SpawnPermitState;
+  grantedAt: string;
+  consumedAt?: string;
+  endedAt?: string;
+  reason?: string;
 }
 
 /** Durable dispatch queue. A run and its dispatch message are committed in one transaction, so a
@@ -585,9 +607,23 @@ const decodeAttempt = (row: Record<string, unknown>): LaunchAttempt => ({
   ...(row.lease_owner ? { leaseOwner: String(row.lease_owner) } : {}),
   ...(row.lease_expires_at ? { leaseExpiresAt: String(row.lease_expires_at) } : {}),
   ...(row.heartbeat_at ? { heartbeatAt: String(row.heartbeat_at) } : {}),
+  ...(row.executor_key ? { executorKey: String(row.executor_key) } : {}),
   ...(row.pid !== null && row.pid !== undefined ? { pid: Number(row.pid) } : {}),
   ...(row.process_identity ? { processIdentity: String(row.process_identity) } : {}),
   ...(row.process_mode ? { processMode: String(row.process_mode) as 'in-process' | 'child-process' } : {}),
+  ...(row.domain_control_path ? { domainControlPath: String(row.domain_control_path) } : {}),
+});
+
+const decodeSpawnPermit = (row: Record<string, unknown>): SpawnPermit => ({
+  permitId: String(row.permit_id),
+  runId: String(row.run_id),
+  launchId: String(row.launch_id),
+  fencingToken: Number(row.fencing_token),
+  state: String(row.state) as SpawnPermitState,
+  grantedAt: String(row.granted_at),
+  ...(row.consumed_at ? { consumedAt: String(row.consumed_at) } : {}),
+  ...(row.ended_at ? { endedAt: String(row.ended_at) } : {}),
+  ...(row.reason ? { reason: String(row.reason) } : {}),
 });
 
 const decodeModelHealth = (row: Record<string, unknown>): ModelHealthRecord => ({
@@ -679,6 +715,7 @@ export class PlatformStore {
         CREATE TABLE IF NOT EXISTS runs(
           run_id TEXT PRIMARY KEY,
           work_id TEXT,
+          idempotency_key TEXT,
           dispatched_through INTEGER,
           result_body TEXT,
           app_id TEXT NOT NULL,
@@ -864,6 +901,27 @@ export class PlatformStore {
           CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD')),
           CHECK(kind IN ('run.dispatch'))
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS dispatch_claims(
+          run_id TEXT PRIMARY KEY,
+          launch_id TEXT NOT NULL,
+          fencing_token INTEGER NOT NULL,
+          claimed_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        ) STRICT;
+        -- B02：spawn permit 与 launch attempt 同事务登记；消费/撤销/失败都有持久证据。
+        CREATE TABLE IF NOT EXISTS spawn_permits(
+          permit_id TEXT PRIMARY KEY,
+          run_id TEXT NOT NULL,
+          launch_id TEXT NOT NULL,
+          fencing_token INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('GRANTED','CONSUMED','REVOKED','EXPIRED','ABORTED')),
+          granted_at TEXT NOT NULL,
+          consumed_at TEXT,
+          ended_at TEXT,
+          reason TEXT
+        ) STRICT;
+        CREATE UNIQUE INDEX IF NOT EXISTS spawn_permit_launch ON spawn_permits(launch_id);
+        CREATE INDEX IF NOT EXISTS spawn_permit_run ON spawn_permits(run_id,state);
         CREATE TABLE IF NOT EXISTS knowledge_capture_outbox(
           message_id TEXT PRIMARY KEY,
           kind TEXT NOT NULL,
@@ -968,6 +1026,13 @@ export class PlatformStore {
       if (!runCols.some((column) => column.name === 'result_body')) {
         this.db.exec('ALTER TABLE runs ADD COLUMN result_body TEXT');
       }
+      // D20：幂等键列与同 app 唯一约束（存量库补列；建索引可重入）。
+      if (!runCols.some((column) => column.name === 'idempotency_key')) {
+        this.db.exec('ALTER TABLE runs ADD COLUMN idempotency_key TEXT');
+      }
+      this.db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS runs_idempotency ON runs(app_id, idempotency_key) WHERE idempotency_key IS NOT NULL',
+      );
       // Additive migration for artifacts recorded before sealed copies existed.
       const artifactCols = this.db.prepare('PRAGMA table_info(run_artifacts)').all() as Array<{ name: string }>;
       if (!artifactCols.some((column) => column.name === 'sealed_path')) {
@@ -978,13 +1043,17 @@ export class PlatformStore {
       }
       // Additive migration for launch leases and audit correlation.
       const attemptColsAfter = this.db.prepare('PRAGMA table_info(launch_attempts)').all() as Array<{ name: string }>;
-      for (const column of ['lease_owner', 'lease_expires_at', 'heartbeat_at', 'process_identity', 'process_mode'] as const) {
+      for (const column of ['lease_owner', 'lease_expires_at', 'heartbeat_at', 'process_identity', 'process_mode', 'executor_key'] as const) {
         if (!attemptColsAfter.some((entry) => entry.name === column)) {
           this.db.exec(`ALTER TABLE launch_attempts ADD COLUMN ${column} TEXT`);
         }
       }
       if (!attemptColsAfter.some((entry) => entry.name === 'pid')) {
         this.db.exec('ALTER TABLE launch_attempts ADD COLUMN pid INTEGER');
+      }
+      // A2: the supervisor control file path is the cross-restart read model for child domains.
+      if (!attemptColsAfter.some((entry) => entry.name === 'domain_control_path')) {
+        this.db.exec('ALTER TABLE launch_attempts ADD COLUMN domain_control_path TEXT');
       }
       const auditCols = this.db.prepare('PRAGMA table_info(audit_events)').all() as Array<{ name: string }>;
       if (!auditCols.some((column) => column.name === 'correlation_id')) {
@@ -1305,12 +1374,13 @@ export class PlatformStore {
   runInsert(run: RunRecord): void {
     this.db
       .prepare(
-        `INSERT INTO runs(run_id,work_id,dispatched_through,result_body,app_id,app_version,release_digest,plan_digest,state,revision,input_digest,input_body,body,created_at,updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO runs(run_id,work_id,idempotency_key,dispatched_through,result_body,app_id,app_version,release_digest,plan_digest,state,revision,input_digest,input_body,body,created_at,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         run.runId,
         run.workId,
+        run.idempotencyKey ?? null,
         run.dispatchedThrough,
         run.result === null ? null : JSON.stringify(run.result),
         run.appId,
@@ -1329,6 +1399,23 @@ export class PlatformStore {
   runGet(runId: string): RunRecord | undefined {
     const row = this.db.prepare('SELECT * FROM runs WHERE run_id=?').get(runId);
     return row ? this.decodeRun(row as Record<string, unknown>) : undefined;
+  }
+  /** D20：同一 app 内按创建方声明的幂等键查找既有 Run。唯一索引保证这里最多命中一行。 */
+  runByIdempotencyKey(appId: string, idempotencyKey: string): RunRecord | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM runs WHERE app_id=? AND idempotency_key=?')
+      .get(appId, idempotencyKey);
+    return row ? this.decodeRun(row as Record<string, unknown>) : undefined;
+  }
+  /** D20：在创建事务内把幂等键写入列与记录体，使唯一约束与读出的 Run 记录一致。 */
+  runAttachIdempotencyKey(runId: string, idempotencyKey: string): void {
+    const current = this.runGet(runId);
+    if (!current) throw new Error('RUN_NOT_FOUND');
+    const next: RunRecord = { ...current, idempotencyKey };
+    const update = this.db
+      .prepare('UPDATE runs SET idempotency_key=?, body=? WHERE run_id=?')
+      .run(idempotencyKey, canonical(next), runId);
+    if (Number(update.changes) !== 1) throw new Error('RUN_NOT_FOUND');
   }
   runList(appId: string | undefined, offset: number, limit: number, projectIds?: string[]): { items: RunRecord[]; total: number } {
     const clauses: string[] = [];
@@ -1511,10 +1598,73 @@ export class PlatformStore {
       .run(result === null ? null : JSON.stringify(result), new Date().toISOString(), runId);
     if (Number(update.changes) !== 1) throw new Error('RUN_NOT_FOUND');
   }
+  /** DP07: one dispatch claim per run, taken before any worker is spawned. A concurrent
+   *  dispatcher (another scheduler turn or control process) sees the claim and refuses; an
+   *  expired claim left by a crashed dispatcher is reclaimable. */
+  dispatchClaimAcquire(runId: string, launchId: string, fencingToken: number, nowIso: string, ttlMs: number): boolean {
+    return this.transaction(() => {
+      this.db.prepare('DELETE FROM dispatch_claims WHERE run_id=? AND expires_at<=?').run(runId, nowIso);
+      const result = this.db
+        .prepare(
+          'INSERT OR IGNORE INTO dispatch_claims(run_id,launch_id,fencing_token,claimed_at,expires_at) VALUES(?,?,?,?,?)',
+        )
+        .run(runId, launchId, fencingToken, nowIso, new Date(Date.parse(nowIso) + ttlMs).toISOString());
+      return Number(result.changes) === 1;
+    });
+  }
+  dispatchClaimRelease(runId: string, launchId: string): void {
+    this.db.prepare('DELETE FROM dispatch_claims WHERE run_id=? AND launch_id=?').run(runId, launchId);
+  }
+  spawnPermitGrant(value: { permitId: string; runId: string; launchId: string; fencingToken: number; grantedAt: string }): void {
+    this.db
+      .prepare('INSERT INTO spawn_permits(permit_id,run_id,launch_id,fencing_token,state,granted_at) VALUES(?,?,?,?,?,?)')
+      .run(value.permitId, value.runId, value.launchId, value.fencingToken, 'GRANTED', value.grantedAt);
+  }
+  spawnPermit(launchId: string): SpawnPermit | undefined {
+    const row = this.db.prepare('SELECT * FROM spawn_permits WHERE launch_id=?').get(launchId);
+    return row ? decodeSpawnPermit(row as Record<string, unknown>) : undefined;
+  }
+  spawnPermitForRun(runId: string): SpawnPermit | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM spawn_permits WHERE run_id=? ORDER BY granted_at DESC, permit_id DESC LIMIT 1')
+      .get(runId);
+    return row ? decodeSpawnPermit(row as Record<string, unknown>) : undefined;
+  }
+  /** CAS：只有 GRANTED 的许可能被消费；消费失败必须阻止 spawn。 */
+  spawnPermitConsume(launchId: string, at: string): boolean {
+    const result = this.db
+      .prepare("UPDATE spawn_permits SET state='CONSUMED', consumed_at=? WHERE launch_id=? AND state='GRANTED'")
+      .run(at, launchId);
+    return Number(result.changes) === 1;
+  }
+  /** 撤销仅对未消费许可生效；返回 false 表示已消费或已作废（调用方按 UNKNOWN 对账）。 */
+  spawnPermitRevoke(launchId: string, at: string, reason: string): boolean {
+    const result = this.db
+      .prepare("UPDATE spawn_permits SET state='REVOKED', ended_at=?, reason=? WHERE launch_id=? AND state='GRANTED'")
+      .run(at, reason, launchId);
+    return Number(result.changes) === 1;
+  }
+  spawnPermitAbort(launchId: string, at: string, reason: string): boolean {
+    const result = this.db
+      .prepare("UPDATE spawn_permits SET state='ABORTED', ended_at=?, reason=? WHERE launch_id=? AND state='CONSUMED'")
+      .run(at, reason, launchId);
+    return Number(result.changes) === 1;
+  }
+  spawnPermitExpire(launchId: string, at: string, reason: string): boolean {
+    const result = this.db
+      .prepare("UPDATE spawn_permits SET state='EXPIRED', ended_at=?, reason=? WHERE launch_id=? AND state='GRANTED'")
+      .run(at, reason, launchId);
+    return Number(result.changes) === 1;
+  }
+  spawnPermitsOpen(): SpawnPermit[] {
+    return (this.db
+      .prepare("SELECT * FROM spawn_permits WHERE state IN ('GRANTED','CONSUMED') ORDER BY granted_at")
+      .all() as Array<Record<string, unknown>>).map(decodeSpawnPermit);
+  }
   attemptInsert(attempt: LaunchAttempt): void {
     this.db
       .prepare(
-        'INSERT INTO launch_attempts(launch_id,run_id,fencing_token,state,started_at,lease_owner,lease_expires_at,heartbeat_at,pid,process_identity,process_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO launch_attempts(launch_id,run_id,fencing_token,state,started_at,lease_owner,lease_expires_at,heartbeat_at,pid,process_identity,process_mode,executor_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         attempt.launchId,
@@ -1528,6 +1678,7 @@ export class PlatformStore {
         attempt.pid ?? null,
         attempt.processIdentity ?? null,
         attempt.processMode ?? null,
+        attempt.executorKey ?? null,
       );
   }
   /** Record the host process that actually runs a launch; identity is never just a reusable pid. */
@@ -1535,10 +1686,11 @@ export class PlatformStore {
     pid?: number;
     identity?: string;
     mode?: 'in-process' | 'child-process';
+    domainControlPath?: string;
   }): void {
     this.db
-      .prepare('UPDATE launch_attempts SET pid=?, process_identity=?, process_mode=? WHERE launch_id=?')
-      .run(process.pid ?? null, process.identity ?? null, process.mode ?? null, launchId);
+      .prepare('UPDATE launch_attempts SET pid=?, process_identity=?, process_mode=?, domain_control_path=? WHERE launch_id=?')
+      .run(process.pid ?? null, process.identity ?? null, process.mode ?? null, process.domainControlPath ?? null, launchId);
   }
   attemptGet(launchId: string): LaunchAttempt | undefined {
     const row = this.db.prepare('SELECT * FROM launch_attempts WHERE launch_id=?').get(launchId) as
@@ -1553,6 +1705,13 @@ export class PlatformStore {
       .run(state, terminal ? new Date().toISOString() : null, detail ?? null, launchId);
   }
   /** Take or replace the supervision lease for an open launch. */
+  /** A2: persist the supervisor control file path for cross-restart evidence reads. */
+  attemptSetDomain(launchId: string, domainControlPath: string): void {
+    const result = this.db
+      .prepare('UPDATE launch_attempts SET domain_control_path=? WHERE launch_id=?')
+      .run(domainControlPath, launchId);
+    if (Number(result.changes) !== 1) throw new Error('LAUNCH_ATTEMPT_NOT_FOUND');
+  }
   attemptSetLease(launchId: string, owner: string, expiresAt: string): boolean {
     const result = this.db
       .prepare('UPDATE launch_attempts SET lease_owner=?, lease_expires_at=?, heartbeat_at=? WHERE launch_id=?')
@@ -1846,6 +2005,9 @@ export class PlatformStore {
     return {
       ...body,
       workId: body.workId ?? (row.work_id ? String(row.work_id) : null),
+      ...(body.idempotencyKey === undefined && row.idempotency_key
+        ? { idempotencyKey: String(row.idempotency_key) }
+        : {}),
       model: body.model ?? null,
       dispatchedThrough:
         row.dispatched_through === null || row.dispatched_through === undefined
@@ -2160,87 +2322,41 @@ export class PlatformStore {
     return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.count)]));
   }
 
-  // ── Knowledge capture outbox (L3/T04)：先持久入队，泵投递；消费崩溃不丢失 ──────────────
-  /** 同一 (kind, eventId) 只占一条：重复终态/重投幂等；已 DONE 不复活，未 DONE 保持原状态与预算。 */
-  knowledgeOutboxEnqueue(kind: string, eventId: string, payload: unknown, at: string): 'new' | 'existing' | 'done' {
-    const messageId = `kcap:${kind}:${eventId}`;
-    const result = this.db
-      .prepare(
-        "INSERT OR IGNORE INTO knowledge_capture_outbox(message_id,kind,event_id,state,attempts,next_attempt_at,payload,created_at,updated_at) VALUES(?,?,?,'PENDING',0,?,?,?,?)",
-      )
-      .run(messageId, kind, eventId, at, JSON.stringify(payload ?? null), at, at);
-    if (Number(result.changes) === 1) return 'new';
-    const row = this.db.prepare('SELECT state FROM knowledge_capture_outbox WHERE message_id=?').get(messageId) as
-      | { state: string }
-      | undefined;
-    return row && row.state === 'DONE' ? 'done' : 'existing';
+  // Legacy incident queue is quarantined in place. No unchecked writes or replay.
+  knowledgeOutboxEnqueue(_kind: string, _eventId: string, _payload: unknown, _at: string): 'new' | 'existing' | 'done' {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  knowledgeOutboxReclaimStale(nowIso: string): void {
-    this.db
-      .prepare(
-        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
-      )
-      .run(nowIso, nowIso);
+  knowledgeOutboxReclaimStale(_nowIso: string): void {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  knowledgeOutboxClaim(nowIso: string, limit: number, claimTtlMs: number): KnowledgeOutboxMessage[] {
-    return this.transaction(() => {
-      this.knowledgeOutboxReclaimStale(nowIso);
-      const due = this.db
-        .prepare(
-          "SELECT * FROM knowledge_capture_outbox WHERE state='PENDING' AND next_attempt_at<=? ORDER BY next_attempt_at, created_at LIMIT ?",
-        )
-        .all(nowIso, limit) as Array<Record<string, unknown>>;
-      const expires = new Date(Date.parse(nowIso) + claimTtlMs).toISOString();
-      const claimed: KnowledgeOutboxMessage[] = [];
-      const claim = this.db.prepare(
-        "UPDATE knowledge_capture_outbox SET state='CLAIMED', claimed_by='knowledge-pump', claim_expires_at=?, attempts=attempts+1, updated_at=? WHERE message_id=? AND state='PENDING'",
-      );
-      for (const row of due) {
-        const result = claim.run(expires, nowIso, String(row.message_id));
-        if (Number(result.changes) === 1) {
-          const claimedRow = this.db.prepare('SELECT * FROM knowledge_capture_outbox WHERE message_id=?').get(String(row.message_id));
-          if (claimedRow) claimed.push(decodeKnowledgeOutbox(claimedRow as Record<string, unknown>));
-        }
-      }
-      return claimed;
-    });
+  knowledgeOutboxClaim(_nowIso: string, _limit: number, _claimTtlMs: number): KnowledgeOutboxMessage[] {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  knowledgeOutboxComplete(messageId: string): void {
-    this.db
-      .prepare(
-        "UPDATE knowledge_capture_outbox SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=?",
-      )
-      .run(new Date().toISOString(), messageId);
+  knowledgeOutboxComplete(_messageId: string): void {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  knowledgeOutboxRetry(messageId: string, error: string, nextAttemptAt: string): void {
-    this.db
-      .prepare(
-        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, last_error=?, next_attempt_at=?, updated_at=? WHERE message_id=?",
-      )
-      .run(error.slice(0, 2000), nextAttemptAt, new Date().toISOString(), messageId);
+  knowledgeOutboxRetry(_messageId: string, _error: string, _nextAttemptAt: string): void {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  knowledgeOutboxDeadLetter(messageId: string, error: string): void {
-    this.db
-      .prepare(
-        "UPDATE knowledge_capture_outbox SET state='DEAD', claimed_by=NULL, claim_expires_at=NULL, last_error=?, updated_at=? WHERE message_id=?",
-      )
-      .run(error.slice(0, 2000), new Date().toISOString(), messageId);
+  knowledgeOutboxDeadLetter(_messageId: string, _error: string): void {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
-  /** 人工重放（§5 故障语义）：死信回到队列并重置预算；证据不删（last_error 保留）。 */
-  knowledgeOutboxReplayDead(nowIso: string): number {
-    const result = this.db
-      .prepare(
-        "UPDATE knowledge_capture_outbox SET state='PENDING', attempts=0, next_attempt_at=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='DEAD'",
-      )
-      .run(nowIso, nowIso);
-    return Number(result.changes);
+  knowledgeOutboxReplayDead(_nowIso: string): number {
+    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
   }
   knowledgeOutboxCounts(): Record<string, number> {
-    const rows = this.db.prepare('SELECT state, COUNT(*) AS count FROM knowledge_capture_outbox GROUP BY state').all() as Array<{
-      state: string;
-      count: number;
-    }>;
-    return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.count)]));
+    // Legacy queue is retired; the table may not exist in a migrated/fresh DB. Counts are
+    // diagnostic only, so a missing table yields an empty map rather than throwing and
+    // breaking status endpoints (2026-11-29 收口).
+    try {
+      const rows = this.db.prepare('SELECT state, COUNT(*) AS count FROM knowledge_capture_outbox GROUP BY state').all() as Array<{
+        state: string;
+        count: number;
+      }>;
+      return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.count)]));
+    } catch {
+      return {};
+    }
   }
   /** 发布撤回影响面（T06）：绑定该发布的 Run 待复核清单（不重写运行事实）。 */
   runsBoundToRelease(releaseId: string): string[] {
