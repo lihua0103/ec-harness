@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
+import { dataBoundaryStatusFile } from '../src/data-boundary.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 
@@ -72,4 +73,45 @@ test('写入保留文件里的其他键', async (t) => {
   const saved = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
   assert.equal(saved.custom, 'keep-me');
   assert.equal(saved.dataSecurity, false);
+});
+
+test('F03/F10: 保存值只是「已保存」；执行端状态文件摘要一致才算「已确认」', async (t) => {
+  const { root, file, service, api } = await setup();
+  t.after(async () => { await api.close(); service.close(); await rm(root, { recursive: true, force: true }); });
+
+  const saved = await call(api, 'PUT', '/api/data-boundary', { dataSecurity: false });
+  assert.equal(saved.status, 200);
+  assert.equal(typeof saved.body.digest, 'string', '保存值带文件摘要');
+  const confirmation = saved.body.confirmation as { confirmed: boolean; reason: string | null };
+  assert.deepEqual(confirmation, { confirmed: false, reason: 'CONSUMER_STATUS_MISSING' }, '未上报执行端时不得显示已生效');
+  assert.equal(saved.body.restartRequired, true, 'restartRequired 只是提示');
+
+  const status = {
+    schemaVersion: 1,
+    pluginId: 'ec-clinical-dm-dvp',
+    pluginVersion: '0.0.0-test',
+    mode: 'full',
+    dataSecurity: false,
+    source: 'default',
+    file,
+    fileDigest: saved.body.digest,
+    fileSavedAt: saved.body.savedAt,
+    loadedAt: new Date().toISOString(),
+    modeOverride: null,
+  };
+  await writeFile(dataBoundaryStatusFile(file), JSON.stringify(status));
+  const confirmed = await call(api, 'GET', '/api/data-boundary');
+  assert.deepEqual(confirmed.body.confirmation, { confirmed: true, reason: null });
+  assert.equal((confirmed.body.consumer as { mode?: string }).mode, 'full');
+
+  // Changing the saved value invalidates the old consumer status; the UI must not say 生效中.
+  const changed = await call(api, 'PUT', '/api/data-boundary', { dataSecurity: true });
+  assert.deepEqual(changed.body.confirmation, { confirmed: false, reason: 'CONSUMER_RELOAD_REQUIRED' });
+
+  // A consumer reporting a different file is a source mismatch, not a reload.
+  await writeFile(dataBoundaryStatusFile(file), JSON.stringify({ ...status, file: join(root, 'elsewhere.json') }));
+  assert.deepEqual((await call(api, 'GET', '/api/data-boundary')).body.confirmation, {
+    confirmed: false,
+    reason: 'CONSUMER_FILE_MISMATCH',
+  });
 });

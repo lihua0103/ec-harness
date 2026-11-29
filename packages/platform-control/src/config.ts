@@ -1,7 +1,7 @@
 /** Bundle configuration: deployment-varying paths, worker launch and local policy are validated at assembly. */
 import { isAbsolute, resolve } from 'node:path';
 import { PlatformError } from './registry.js';
-import type { WorkerConfig } from './worker.js';
+import type { WorkerConfig, WorkerReleaseEnvelopeConfig } from './worker.js';
 import type { KnowledgeDeploymentScope } from './policy.js';
 
 export interface Config {
@@ -38,7 +38,58 @@ export interface Config {
    *  token 只校验通道；主体/租户由上游认证方转发（x-dsh-subject 头），合同见 ADR-0004。 */
   knowledgeServiceUrl?: string;
   knowledgeServiceToken?: string;
+  /** 服务间路由凭据（DSH-006）：/binding/*、发布写、/receipt/issue|outcome 走该凭据，
+   *  不再使用员工通道 token；主体来自服务端凭据映射。必须与 knowledgeServiceToken 不同值。 */
+  knowledgeServiceRouteToken?: string;
+  /** /receipt/apply 凭据（DSH-006/007）：必须是签发时分配的 validator 执行实例
+   *  （issuedTo 匹配由服务端裁决）。必须与 knowledgeServiceToken/routeToken 不同值。 */
+  knowledgeServiceValidatorToken?: string;
 }
+
+const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.releaseEnvelope');
+  }
+  const spec = value as Record<string, unknown>;
+  for (const key of Object.keys(spec)) {
+    if (!['path', 'engineCheckout', 'patches', 'overlays', 'dependenciesLock'].includes(key)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.releaseEnvelope.${key}`);
+    }
+  }
+  if (typeof spec.path !== 'string' || !isAbsolute(spec.path)) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.releaseEnvelope.path');
+  }
+  for (const key of ['engineCheckout', 'dependenciesLock'] as const) {
+    if (spec[key] !== undefined && (typeof spec[key] !== 'string' || !isAbsolute(spec[key] as string))) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.releaseEnvelope.${key}`);
+    }
+  }
+  const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+  const maps: Partial<Record<'patches' | 'overlays', Record<string, string>>> = {};
+  for (const key of ['patches', 'overlays'] as const) {
+    const map = spec[key];
+    if (map === undefined) continue;
+    if (!map || typeof map !== 'object' || Array.isArray(map)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.releaseEnvelope.${key}`);
+    }
+    const out: Record<string, string> = {};
+    for (const [id, file] of Object.entries(map as Record<string, unknown>)) {
+      if (!idPattern.test(id) || typeof file !== 'string' || !isAbsolute(file)) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.releaseEnvelope.${key}.${id}`);
+      }
+      out[id] = file;
+    }
+    maps[key] = out;
+  }
+  return {
+    path: spec.path,
+    ...(spec.engineCheckout !== undefined ? { engineCheckout: String(spec.engineCheckout) } : {}),
+    ...(spec.dependenciesLock !== undefined ? { dependenciesLock: String(spec.dependenciesLock) } : {}),
+    ...(maps.patches !== undefined ? { patches: maps.patches } : {}),
+    ...(maps.overlays !== undefined ? { overlays: maps.overlays } : {}),
+  };
+};
 
 const validateWorker = (value: unknown): WorkerConfig => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -64,6 +115,14 @@ const validateWorker = (value: unknown): WorkerConfig => {
           'runnerPath',
           'killTimeoutMs',
           'pluginArtifactPaths',
+          'isolateRunHome',
+          'envAllowlist',
+          'releaseEnvelope',
+          'executionDomain',
+          'osDomainPolicy',
+          'workspaceAclGuard',
+          'egressAllowlist',
+          'credentialLease',
         ].includes(key)
       ) {
         throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.${key}`);
@@ -114,13 +173,120 @@ const validateWorker = (value: unknown): WorkerConfig => {
   if (worker.killTimeoutMs !== undefined && (!Number.isSafeInteger(worker.killTimeoutMs) || Number(worker.killTimeoutMs) < 100)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.killTimeoutMs');
   }
+  if (worker.isolateRunHome !== undefined && typeof worker.isolateRunHome !== 'boolean') {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.isolateRunHome');
+  }
+  let envAllowlist: string[] | undefined;
+  if (worker.envAllowlist !== undefined) {
+    if (!Array.isArray(worker.envAllowlist) || worker.envAllowlist.some((name) =>
+      typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name.toUpperCase() === 'DSH_HOME')) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.envAllowlist');
+    }
+    envAllowlist = [...worker.envAllowlist];
+  }
+  // D15：受管 child-process 部署必须显式收口——每 Run 独立 home 与最小环境白名单缺一不可，
+  // 未声明即配置拒绝。开发替身 developmentDouble 不走 validateConfig（不在允许键内），故部署
+  // 数据无法把它混进受管放行链路。
+  if (worker.mode === 'child-process') {
+    if (worker.isolateRunHome !== true) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.isolateRunHome: 受管 child-process 部署必须显式 isolateRunHome=true');
+    }
+    if (envAllowlist === undefined) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.envAllowlist: 受管 child-process 部署必须显式声明环境白名单（可为空数组）');
+    }
+  } else if (envAllowlist !== undefined || worker.isolateRunHome === true) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.mode: isolation options require child-process');
+  }
+  const releaseEnvelope = validateReleaseEnvelope(worker.releaseEnvelope);
+  // D15/R2: a declared OS execution domain binds a native supervisor before the runner starts.
+  // Only the Windows Job Object supervisor exists; a missing helper is a fail-closed launch refusal,
+  // never an "assume it stopped" fallback.
+  let executionDomain: WorkerConfig['executionDomain'];
+  if (worker.executionDomain !== undefined) {
+    if (worker.mode !== 'child-process') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.executionDomain: 仅 child-process 模式可声明执行域');
+    }
+    const spec = worker.executionDomain;
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.executionDomain');
+    }
+    const domain = spec as Record<string, unknown>;
+    for (const key of Object.keys(domain)) {
+      if (!['kind', 'helperPath', 'startTimeoutMs'].includes(key)) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.executionDomain.${key}`);
+      }
+    }
+    if (domain.kind !== 'windows-job' && domain.kind !== 'posix-process-group') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.executionDomain.kind');
+    }
+    if (domain.kind === 'windows-job') {
+      if (domain.helperPath !== undefined && (typeof domain.helperPath !== 'string' || !isAbsolute(domain.helperPath))) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.executionDomain.helperPath');
+      }
+      if (domain.startTimeoutMs !== undefined &&
+          (!Number.isSafeInteger(domain.startTimeoutMs) || Number(domain.startTimeoutMs) <= 0)) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.executionDomain.startTimeoutMs');
+      }
+      executionDomain = {
+        kind: 'windows-job',
+        ...(domain.helperPath !== undefined ? { helperPath: String(domain.helperPath) } : {}),
+        ...(domain.startTimeoutMs !== undefined ? { startTimeoutMs: Number(domain.startTimeoutMs) } : {}),
+      };
+    } else {
+      // posix-process-group: no helper, no extra options; the host must be POSIX.
+      for (const key of Object.keys(domain)) {
+        if (key !== 'kind') throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.executionDomain.${key}`);
+      }
+      executionDomain = { kind: 'posix-process-group' };
+    }
+  }
+  // D15/R2：OS 执行域策略必须显式声明（无默认）。required 只接受 child-process + executionDomain；
+  // development-double 明确承认 in-process/无域仅用于开发与测试。缺失即配置拒绝，避免静默放行。
+  const osDomainPolicy = worker.osDomainPolicy;
+  if (osDomainPolicy !== 'required' && osDomainPolicy !== 'development-double') {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.osDomainPolicy: 必须显式声明 required 或 development-double');
+  }
+  let egressAllowlist: string[] | undefined;
+  if (worker.egressAllowlist !== undefined) {
+    if (!Array.isArray(worker.egressAllowlist) || !worker.egressAllowlist.length ||
+        worker.egressAllowlist.some((host) => typeof host !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$/.test(host))) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.egressAllowlist');
+    }
+    egressAllowlist = [...worker.egressAllowlist];
+  }
+  if (worker.workspaceAclGuard !== undefined && typeof worker.workspaceAclGuard !== 'boolean') {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.workspaceAclGuard');
+  }
+  let credentialLease: { envVar: string; ttlMs: number } | undefined;
+  if (worker.credentialLease !== undefined) {
+    const lease = worker.credentialLease;
+    const envVar = (lease as { envVar?: unknown })?.envVar;
+    const ttlMs = (lease as { ttlMs?: unknown })?.ttlMs;
+    if (!lease || typeof lease !== 'object' || Array.isArray(lease) ||
+        typeof envVar !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envVar) || envVar.toUpperCase() === 'DSH_HOME' ||
+        !Number.isSafeInteger(ttlMs) || Number(ttlMs) < 1000) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.credentialLease');
+    }
+    credentialLease = { envVar, ttlMs: Number(ttlMs) };
+  }
+  if (osDomainPolicy === 'required') {
+    if (worker.mode !== 'child-process') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.osDomainPolicy=required 需要 mode=child-process');
+    }
+    if (executionDomain === undefined) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.osDomainPolicy=required 需要 executionDomain');
+    }
+  }
   let pluginArtifactPaths: Record<string, string> | undefined;
   if (worker.pluginArtifactPaths !== undefined) {
     if (!worker.pluginArtifactPaths || typeof worker.pluginArtifactPaths !== 'object' || Array.isArray(worker.pluginArtifactPaths)) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.pluginArtifactPaths');
     }
+    const entries = Object.entries(worker.pluginArtifactPaths as Record<string, unknown>);
+    // A declaration is a coverage contract; an empty map would look configured while verifying nothing.
+    if (entries.length === 0) throw new PlatformError('PLATFORM_CONFIG_INVALID', 'worker.pluginArtifactPaths');
     pluginArtifactPaths = {};
-    for (const [pluginId, path] of Object.entries(worker.pluginArtifactPaths as Record<string, unknown>)) {
+    for (const [pluginId, path] of entries) {
       if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(pluginId) || typeof path !== 'string' || !isAbsolute(path)) {
         throw new PlatformError('PLATFORM_CONFIG_INVALID', `worker.pluginArtifactPaths.${pluginId}`);
       }
@@ -144,6 +310,14 @@ const validateWorker = (value: unknown): WorkerConfig => {
     ...(worker.runnerPath !== undefined ? { runnerPath: String(worker.runnerPath) } : {}),
     ...(worker.killTimeoutMs !== undefined ? { killTimeoutMs: Number(worker.killTimeoutMs) } : {}),
     ...(pluginArtifactPaths !== undefined ? { pluginArtifactPaths } : {}),
+    ...(worker.isolateRunHome !== undefined ? { isolateRunHome: worker.isolateRunHome } : {}),
+    ...(envAllowlist !== undefined ? { envAllowlist } : {}),
+    ...(releaseEnvelope !== undefined ? { releaseEnvelope } : {}),
+    ...(executionDomain !== undefined ? { executionDomain } : {}),
+    osDomainPolicy,
+    ...(worker.workspaceAclGuard !== undefined ? { workspaceAclGuard: worker.workspaceAclGuard } : {}),
+    ...(egressAllowlist !== undefined ? { egressAllowlist } : {}),
+    ...(credentialLease !== undefined ? { credentialLease } : {}),
   };
 };
 
@@ -231,6 +405,8 @@ export function validateConfig(value: unknown): Config {
         'knowledgeScope',
         'knowledgeServiceUrl',
         'knowledgeServiceToken',
+        'knowledgeServiceRouteToken',
+        'knowledgeServiceValidatorToken',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
@@ -304,6 +480,32 @@ export function validateConfig(value: unknown): Config {
   if (config.knowledgeServiceToken !== undefined && (typeof config.knowledgeServiceToken !== 'string' || !config.knowledgeServiceToken)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeServiceToken');
   }
+  // DSH-006/007：通道隔离在装配时强制——员工通道 token 与服务/验证凭据同值会让普通 token
+  // 进入服务专属路由，与知识服务端 resolveHttpConfig 的封闭校验一致地拒绝。
+  const knowledgeTokens: Array<[keyof Config, unknown]> = [
+    ['knowledgeServiceRouteToken', config.knowledgeServiceRouteToken],
+    ['knowledgeServiceValidatorToken', config.knowledgeServiceValidatorToken],
+  ];
+  for (const [key, value] of knowledgeTokens) {
+    if (value !== undefined && (typeof value !== 'string' || !value)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
+    }
+  }
+  {
+    const employee = config.knowledgeServiceToken as string | undefined;
+    const route = config.knowledgeServiceRouteToken as string | undefined;
+    const validator = config.knowledgeServiceValidatorToken as string | undefined;
+    const shared: Array<[string, string | undefined, string | undefined]> = [
+      ['knowledgeServiceRouteToken', employee, route],
+      ['knowledgeServiceValidatorToken', employee, validator],
+      ['knowledgeServiceValidatorToken', route, validator],
+    ];
+    for (const [key, left, right] of shared) {
+      if (left !== undefined && right !== undefined && left === right) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `${key}: 必须与员工/其他服务通道凭据不同值`);
+      }
+    }
+  }
   const allowedApps = Array.isArray(config.allowedApps) ? [...config.allowedApps] : undefined;
   return {
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
@@ -342,6 +544,12 @@ export function validateConfig(value: unknown): Config {
     ...(config.knowledgeScope !== undefined ? { knowledgeScope: validateKnowledgeScope(config.knowledgeScope) } : {}),
     ...(config.knowledgeServiceUrl !== undefined ? { knowledgeServiceUrl: String(config.knowledgeServiceUrl) } : {}),
     ...(config.knowledgeServiceToken !== undefined ? { knowledgeServiceToken: String(config.knowledgeServiceToken) } : {}),
+    ...(config.knowledgeServiceRouteToken !== undefined
+      ? { knowledgeServiceRouteToken: String(config.knowledgeServiceRouteToken) }
+      : {}),
+    ...(config.knowledgeServiceValidatorToken !== undefined
+      ? { knowledgeServiceValidatorToken: String(config.knowledgeServiceValidatorToken) }
+      : {}),
   };
 }
 

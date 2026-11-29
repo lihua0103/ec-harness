@@ -1,6 +1,7 @@
 export * from './store.js';
 export * from './registry.js';
 export * from './release-manifest.js';
+export * from './assembly.js';
 export * from './runs.js';
 export * from './policy.js';
 export * from './service.js';

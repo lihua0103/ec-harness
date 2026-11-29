@@ -87,6 +87,7 @@ test('worker configuration problems are reported as failures, not hidden', async
         runtimeBundleDigest: 'b'.repeat(64),
         mode: 'child-process',
         runnerPath: join(root, 'missing-runner.mjs'),
+        osDomainPolicy: 'development-double',
       },
     });
     assert.equal(report.ok, false);

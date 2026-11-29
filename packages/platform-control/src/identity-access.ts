@@ -23,6 +23,11 @@ import {
 export interface ProjectAccessDirectory {
   /** Throws (or returns false) when this principal may not access this project. */
   allows(principal: Principal, projectId: string): boolean | void;
+  /** D09/ID-01: the exact set of project ids this principal may LIST, or null when the source
+   *  cannot enumerate. The control plane applies it to list/search before pagination so an
+   *  unauthorized project never becomes a result row and its existence is not leaked. When absent
+   *  the service falls back to probing `allows` per known project. */
+  visibleProjects?(principal: Principal): string[] | null;
 }
 
 export interface DirectoryAccessPolicyOptions {
@@ -68,5 +73,27 @@ export class DirectoryAccessPolicy implements PlatformPolicy {
       throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED', projectId);
     }
     if (allowed === false) throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED', projectId);
+  }
+
+  /** D09: directory enumeration for list/search. When the directory cannot enumerate (no method),
+   *  return null so the service falls back to per-project `authorize` probes — never an implicit
+   *  "show everything". A directory that throws is a denial (`IDENTITY_DIRECTORY_UNAVAILABLE`),
+   *  not an empty/whole listing. */
+  visibleProjects(principal: Principal): string[] | null {
+    if (typeof this.directory.visibleProjects !== 'function') return null;
+    let visible: string[] | null;
+    try {
+      visible = this.directory.visibleProjects(principal);
+    } catch (error) {
+      if (error instanceof AuthorizationError) throw error;
+      throw new AuthorizationError('IDENTITY_DIRECTORY_UNAVAILABLE');
+    }
+    return visible;
+  }
+
+  /** D09/enterprise gate: a test directory must never be presented as enterprise SSO (D03 F13).
+   *  A deployment calls this once at startup for the enterprise identity mode. */
+  requireEnterprise(): void {
+    if (this.testAdapter) throw new AuthorizationError('IDENTITY_TEST_ADAPTER_FORBIDDEN');
   }
 }

@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import { PlatformError } from '../src/registry.js';
 import { configureControlService } from '../src/bootstrap.js';
-import { KnowledgeService } from '../../platform-knowledge/src/index.js';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge/src/index.js';
+import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/src/safety.js';
 import type { Config } from '../src/config.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
@@ -31,18 +32,26 @@ interface Ctx {
   knowledge: KnowledgeService;
 }
 
+const safeSeed = (id: string): SafeSeed => ({
+  knowledgeId: id,
+  topics: ['row-logic'],
+  abstraction: {
+    applicability: ['Run learning binding synthetic fixture'],
+    method: 'Mark each synthetic duplicate member by an explicit key without filtering other rows.',
+    validationStrategy: 'narrow claim',
+    limitations: ['Synthetic only; not a clinical claim.'],
+    syntheticCases: [{ input: 'A,A,B', expected: 'true,true,false' }],
+    version: '1.0.0',
+  },
+});
+
 const activate = (knowledge: KnowledgeService, id: string) => {
-  const context = { pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'acme', region: 'eu' };
-  const captured = knowledge.capture(context, {
-    knowledgeId: id, scope: 'plugin', pluginId: 'kn-p', kind: 'technical_method',
-    title: '重复标记保留所有行', problemSignal: '标记被当作筛选', cause: '混淆行条件与标记',
-    method: '按明确键标记每个重复成员', scenarios: ['review'], edc: [], topics: ['row-logic'],
-    preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
-    claims: ['narrow claim'],
-  });
+  const context = { pluginId: 'kn-p', orgId: 'acme', region: 'eu' };
+  const captured = knowledge.capture(context, safeSeed(id));
+  assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
   knowledge.registerValidator('kn-p', {
     id: `suite-${id}`, version: '1', knowledgeIds: [id],
-    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: ['narrow claim'] }],
+    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: [...captured.claims] }],
     cases: [
       { id: 'pos', group: 'positive', input: 1, expected: 1 },
       { id: 'neg', group: 'negative', input: 2, expected: 2 },
@@ -56,7 +65,12 @@ const activate = (knowledge: KnowledgeService, id: string) => {
 const setup = async (config: Config = {}): Promise<Ctx> => {
   const root = await mkdtemp(join(tmpdir(), 'platform-binding-'));
   const knowledgePath = join(root, 'platform', 'knowledge.sqlite');
-  const knowledge = new KnowledgeService(knowledgePath);
+  const knowledge = new KnowledgeService(knowledgePath, {
+    safetyChecker: createApprovedAbstractionChecker([{
+      abstraction: safeSeed('acme.method').abstraction,
+      topics: safeSeed('acme.method').topics,
+    }]),
+  });
   await activate(knowledge, 'acme.method');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
   configureControlService(service, { ...config, knowledgeStorePath: knowledgePath });

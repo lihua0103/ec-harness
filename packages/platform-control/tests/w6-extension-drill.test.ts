@@ -13,7 +13,7 @@ import { PlatformControlService, type RunExecutor, type RunLaunch } from '../src
 import { PlatformError } from '../src/registry.js';
 import { buildAppReleaseDraft } from '../src/release-manifest.js';
 import type { Principal } from '../src/policy.js';
-import type { ExecutionPlan } from '../../platform-runtime/src/plan.js';
+import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { InputCommit, RunRecord } from '../src/store.js';
 import { draft } from './helpers.js';
 

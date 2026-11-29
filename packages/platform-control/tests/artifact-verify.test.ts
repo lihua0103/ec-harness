@@ -9,8 +9,11 @@ import { PlatformControlService } from '../src/service.js';
 import { DshProfileExecutor, type WorkerConfig, type WorkerHarnessFactory } from '../src/worker.js';
 import { runDoctor } from '../src/doctor.js';
 import { directoryDigest } from '../src/release-manifest.js';
+import { EMPTY_DIRECTORY_DIGEST, verifyInstalledArtifacts } from '../src/artifact-verify.js';
+import { resolveExecutionPlan } from '@ec-clinical/platform-runtime';
 import { draft, provider } from './helpers.js';
 import type { Principal } from '../src/policy.js';
+import { PlatformError } from '../src/registry.js';
 
 const operator: Principal = { actorId: 'session:artifact', kind: 'operator' };
 const supervisor: Principal = { actorId: 'service:artifact', kind: 'service' };
@@ -163,5 +166,127 @@ test('doctor precheck verifies installed bytes against the approved plan in the 
   } finally {
     env.service.close();
     await rm(env.root, { recursive: true, force: true });
+  }
+});
+
+const artifactError = (code: string) => (error: unknown) =>
+  error instanceof PlatformError && error.code === code;
+
+/** DP03: a declared install map is a coverage contract. Both entrances share this module. */
+test('DP03: a non-empty declaration must cover every capability, and a managed entrance demands one', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-artifact-coverage-'));
+  try {
+    const listingDir = join(root, 'listing');
+    const workbookDir = join(root, 'workbook');
+    await mkdir(listingDir, { recursive: true });
+    await mkdir(workbookDir, { recursive: true });
+    await writeFile(join(listingDir, 'index.js'), 'listing');
+    await writeFile(join(workbookDir, 'index.js'), 'workbook');
+    const plan = resolveExecutionPlan({
+      appId: 'app-coverage', version: '1.0.0', runtimeBundleDigest: 'b'.repeat(64),
+      requiredCapabilities: [
+        { capabilityId: 'listing', version: '1.0.0' },
+        { capabilityId: 'workbook', version: '2.0.0' },
+      ],
+      providers: [
+        { ...provider('listing', '1.0.0'), artifactDigest: directoryDigest(listingDir) },
+        { ...provider('workbook', '2.0.0'), artifactDigest: directoryDigest(workbookDir) },
+      ],
+    });
+
+    // Managed entrance: no declaration is itself a refusal.
+    assert.throws(
+      () => verifyInstalledArtifacts(plan, undefined, { requirePaths: true }),
+      artifactError('WORKER_ARTIFACT_PATHS_MISSING'),
+    );
+    assert.throws(
+      () => verifyInstalledArtifacts(plan, {}, { requirePaths: true }),
+      artifactError('WORKER_ARTIFACT_PATHS_MISSING'),
+    );
+    // A partial map cannot verify only the plugins it happens to list.
+    assert.throws(
+      () => verifyInstalledArtifacts(plan, { 'plugin-listing': listingDir }),
+      artifactError('WORKER_ARTIFACT_PATH_UNDECLARED'),
+    );
+    // A complete map passes; an unrelated extra entry does not change the closure.
+    verifyInstalledArtifacts(plan, { 'plugin-listing': listingDir, 'plugin-workbook': workbookDir }, { requirePaths: true });
+    verifyInstalledArtifacts(plan, {
+      'plugin-listing': listingDir, 'plugin-workbook': workbookDir, 'plugin-unrelated': join(root, 'absent'),
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('DP03: empty installs and tampered bytes are rejected, and an absent map stays optional for non-managed callers', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-artifact-bytes-'));
+  try {
+    const libDir = join(root, 'lib');
+    const emptyDir = join(root, 'empty');
+    await mkdir(libDir, { recursive: true });
+    await mkdir(emptyDir, { recursive: true });
+    await writeFile(join(libDir, 'index.js'), 'first');
+    const digest = directoryDigest(libDir);
+    const plan = resolveExecutionPlan({
+      appId: 'app-bytes', version: '1.0.0', runtimeBundleDigest: 'b'.repeat(64),
+      requiredCapabilities: [{ capabilityId: 'listing', version: '1.0.0' }],
+      providers: [{ ...provider('listing', '1.0.0'), artifactDigest: digest }],
+    });
+    assert.throws(
+      () => verifyInstalledArtifacts(plan, { 'plugin-listing': emptyDir }),
+      artifactError('WORKER_ARTIFACT_MISSING'),
+    );
+    assert.equal(directoryDigest(emptyDir), EMPTY_DIRECTORY_DIGEST);
+    await writeFile(join(libDir, 'index.js'), 'second');
+    assert.throws(
+      () => verifyInstalledArtifacts(plan, { 'plugin-listing': libDir }),
+      artifactError('WORKER_ARTIFACT_MISMATCH'),
+    );
+    // The in-process development entrance keeps the legacy no-declaration behavior.
+    verifyInstalledArtifacts(plan, undefined);
+    assert.throws(
+      () => verifyInstalledArtifacts(plan, {}, { requirePaths: true }),
+      artifactError('WORKER_ARTIFACT_PATHS_MISSING'),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('DP03: the doctor reports an active plan capability with no declared install path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-artifact-doctor-coverage-'));
+  try {
+    const libDir = join(root, 'installed', 'plugin-listing', 'lib');
+    await mkdir(libDir, { recursive: true });
+    await writeFile(join(libDir, 'index.js'), 'listing');
+    const registered = draft();
+    registered.requiredCapabilities.push({ capabilityId: 'workbook', version: '1.0.0' });
+    registered.providers = [
+      { ...provider('listing', '1.0.0'), artifactDigest: directoryDigest(libDir) },
+      provider('workbook', '1.0.0'),
+    ];
+    const service = new PlatformControlService(join(root, 'control.sqlite'));
+    try {
+      service.registerApp(registered, operator);
+      service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
+    } finally {
+      service.close();
+    }
+    const report = await runDoctor({
+      storePath: join(root, 'control.sqlite'),
+      checkSdk: false,
+      worker: {
+        profile: 'worker', dshHome: root, workspace: root, runtimeBundleDigest: 'b'.repeat(64),
+        pluginArtifactPaths: { 'plugin-listing': libDir },
+        osDomainPolicy: 'development-double',
+      },
+    });
+    const artifacts = report.checks.find((check) => check.name === 'worker.artifacts');
+    assert.ok(artifacts);
+    assert.equal(artifacts.status, 'fail');
+    assert.match(artifacts.detail, /未声明安装路径/);
+    assert.match(artifacts.detail, /plugin-workbook/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

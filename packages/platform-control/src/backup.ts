@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
+import { AuthorizationError, type PlatformPolicy, type Principal } from './policy.js';
 import { PlatformError } from './registry.js';
 
 export interface BackupManifest {
@@ -157,4 +158,57 @@ export async function restoreBackup(options: { backupDir: string; targetStorePat
     await cp(join(resolve(options.backupDir), 'artifacts'), artifactsRoot, { recursive: true });
   }
   return verification;
+}
+
+/** One audit event emitted for every dead-letter replay attempt (allowed or refused). */
+export interface OpsReplayAudit {
+  action: 'DEAD_LETTER_REPLAY';
+  actorId: string;
+  kind: Principal['kind'];
+  allowed: boolean;
+  reason: string;
+  at: string;
+}
+
+/**
+ * D27 ops gate: replaying dead letters is a privileged administrative operation. This gate mirrors
+ * the production service-layer rule (`PlatformControlService.replayKnowledgeCaptureDeadLetters`
+ * authorizes the operator-only `run.reconcile` action) so the synthetic drill exercises the same
+ * authority model, and it additionally emits an audit event for **both** allowed and refused
+ * attempts through the caller-supplied `audit` sink — the service only audits successful replays,
+ * so a refused attempt would otherwise leave no trail.
+ *
+ * Returns the authorized identity on success and throws `PLATFORM_AUTHORIZATION_DENIED` on refusal
+ * (after the audit event). A service or any other non-operator principal is refused because
+ * `run.reconcile` is an operator-only action.
+ *
+ * Scope note (D27): this ticket may not edit service/store/http, so the production HTTP route
+ * (`POST /api/learning/capture-outbox`) is wired to the service method by the concurrent ticket that
+ * owns those files; this gate is the D27 drill/test surface and is used by
+ * `scripts/drill-backup-restore.cjs`.
+ */
+export function authorizeOpsReplay(
+  policy: PlatformPolicy,
+  principal: Principal,
+  audit: (event: OpsReplayAudit) => void,
+  now: Date = new Date(),
+): { actorId: string; kind: Principal['kind'] } {
+  let allowed = true;
+  let reason = 'AUTHORIZED';
+  try {
+    policy.authorize(principal, 'run.reconcile');
+  } catch (error) {
+    allowed = false;
+    reason = error instanceof AuthorizationError ? error.code : 'POLICY_DENIED';
+  }
+  audit({
+    action: 'DEAD_LETTER_REPLAY',
+    actorId: principal.actorId,
+    kind: principal.kind,
+    allowed,
+    reason,
+    at: now.toISOString(),
+  });
+  if (!allowed) throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED', `dead-letter.replay:${reason}`);
+  return { actorId: principal.actorId, kind: principal.kind };
 }

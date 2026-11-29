@@ -441,7 +441,11 @@ test('dispatch rejects a run model route implemented by a different worker adapt
       (error: unknown) =>
         error instanceof Error && 'code' in error && error.code === 'WORKER_MODEL_ROUTE_MISMATCH',
     );
-    assert.equal(service.getRun(run.runId, operator).snapshot.state, 'QUEUED');
+    // The route mismatch is detected before the runtime factory is created: a provable
+    // "not started" refusal settles as a diagnostic failure and is never retried automatically.
+    const settled = service.getRun(run.runId, operator).snapshot;
+    assert.equal(settled.state, 'FAILED');
+    assert.match(settled.reason ?? '', /WORKER_LAUNCH_NOT_STARTED:WORKER_MODEL_ROUTE_MISMATCH/);
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });

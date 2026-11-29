@@ -20,7 +20,7 @@ import { PlatformError } from '../src/registry.js';
 import { runInputDigest } from '../src/runs.js';
 import { workerPrompt } from '../src/worker.js';
 import { AuthorizationError, LocalOperatorPolicy, type PlatformAction, type PlatformPolicy, type Principal, type ResourceScope } from '../src/policy.js';
-import type { ExecutionPlan } from '../../platform-runtime/src/plan.js';
+import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { InputCommit, RunRecord } from '../src/store.js';
 import { draft, dvpDraft } from './helpers.js';
 

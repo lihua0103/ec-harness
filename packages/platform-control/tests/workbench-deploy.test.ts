@@ -51,3 +51,27 @@ test('the hosted entry only admits allow-listed browser origins', () => {
   const local = validateDeployment({ mode: 'local', home: 'C:/h', workspace: 'C:/w', port: 3083 });
   assert.equal(originAllowed(local, 'https://w.i'), false);
 });
+
+test('F09: the entry descriptor can name the control execution config explicitly', () => {
+  const local = validateDeployment({
+    mode: 'local',
+    home: 'C:/h',
+    workspace: 'C:/w',
+    port: 3083,
+    controlDeployment: 'C:/cfg/control.deployment.json',
+  });
+  assert.equal(local.controlDeployment, 'C:/cfg/control.deployment.json');
+  const hosted = validateDeployment({
+    mode: 'hosted',
+    controlUrl: 'https://c.i:8443',
+    allowedOrigins: ['https://w.i'],
+    domains: [{ domainId: 'd', controlUrl: 'https://d.i:9000' }],
+    port: 8443,
+    controlDeployment: 'C:/cfg/control.deployment.json',
+  });
+  assert.equal(hosted.controlDeployment, 'C:/cfg/control.deployment.json');
+  assert.throws(
+    () => validateDeployment({ mode: 'local', home: 'C:/h', workspace: 'C:/w', port: 3083, controlDeployment: 'relative.json' }),
+    isPlatformError('DEPLOYMENT_INVALID'),
+  );
+});

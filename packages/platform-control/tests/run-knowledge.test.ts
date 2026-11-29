@@ -7,10 +7,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
 import { draft } from './helpers.js';
-import { computeSnapshotDigest, readSnapshot, KnowledgeService } from '../../platform-knowledge/src/index.js';
+import { computeSnapshotDigest, readSnapshot, KnowledgeService } from '@ec-clinical/platform-knowledge/src/index.js';
+import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/src/safety.js';
 import type { Principal } from '../src/policy.js';
 
 const operator: Principal = { actorId: 'session:knowledge-test', kind: 'operator' };
+const runBoundSeed: SafeSeed = {
+  knowledgeId: 'dm-listing.run-bound',
+  topics: ['run-bound'],
+  abstraction: {
+    applicability: ['Run knowledge binding synthetic fixture'],
+    method: 'Validate one synthetic claim against a fixed positive, negative and boundary suite.',
+    validationStrategy: 'run-bound claim',
+    limitations: ['Not a clinical or production claim.'],
+    syntheticCases: [{ input: '1,2,3', expected: '1,2,3' }],
+    version: '1.0.0',
+  },
+};
+const checker = createApprovedAbstractionChecker([{
+  abstraction: runBoundSeed.abstraction,
+  topics: runBoundSeed.topics,
+}]);
 
 class NoopExecutor implements RunExecutor {
   readonly kind = 'noop';
@@ -61,17 +78,13 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
     assert.ok(service.runsForWork(work.workId, 0, 10, operator).items[0].knowledge);
 
     // 知识更新后：旧 Run 的绑定不变（在途不漂移），新 Run 绑定新摘要
-    const knowledge = new KnowledgeService(knowledgePath);
+    const knowledge = new KnowledgeService(knowledgePath, { safetyChecker: checker });
     try {
-      const captured = knowledge.capture({ pluginId: 'dm-listing', projectId: 'SYN-001' }, {
-        knowledgeId: 'dm-listing.run-bound', scope: 'project', pluginId: 'dm-listing', projectId: 'SYN-001',
-        kind: 'scenario_method', title: '窄声明', problemSignal: 'p', cause: 'c', method: 'm',
-        scenarios: [], edc: [], topics: [], preconditions: ['p'], notApplicable: ['n'],
-        counterexamples: ['c'], sources: ['s'], claims: ['run-bound claim'],
-      });
+      const captured = knowledge.capture({ pluginId: 'dm-listing' }, runBoundSeed);
+      assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
       knowledge.registerValidator('dm-listing', {
         id: 'run-bound-suite', version: '1', knowledgeIds: ['dm-listing.run-bound'],
-        coverage: [{ knowledgeId: 'dm-listing.run-bound', candidateDigest: captured.contentDigest, claims: ['run-bound claim'] }],
+        coverage: [{ knowledgeId: 'dm-listing.run-bound', candidateDigest: captured.contentDigest, claims: [...captured.claims] }],
         cases: [
           { id: 'pos', group: 'positive', input: 1, expected: 1 },
           { id: 'neg', group: 'negative', input: 2, expected: 2 },
@@ -79,7 +92,7 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
         ],
         execute: async (_r, c) => c.input,
       });
-      const receipt = await knowledge.validate({ pluginId: 'dm-listing', projectId: 'SYN-001' }, 'dm-listing.run-bound', captured.revision, 'run-bound-suite');
+      const receipt = await knowledge.validate({ pluginId: 'dm-listing' }, 'dm-listing.run-bound', captured.revision, 'run-bound-suite');
       assert.equal(receipt.state, 'ACTIVE', '前置：窄声明候选已激活');
     } finally {
       knowledge.close();

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
-import { ChildProcessWorkerExecutor } from '../src/child-worker.js';
+import { ChildProcessWorkerExecutor, type ChildWorkerConfig } from '../src/child-worker.js';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
@@ -57,6 +57,11 @@ const waitForTerminal = async (service: PlatformControlService, runId: string): 
   throw new Error('run did not reach a terminal state');
 };
 
+// Synthetic no-descendant runner ONLY. This injection proves the exit-evidence contract for the
+// fixtures below; it is NOT OS isolation. Real Job-Object supervision is covered by
+// execution-domain.test.ts. Tests that omit it keep the fail-closed UNKNOWN assertion.
+const syntheticProof: NonNullable<ChildWorkerConfig['verifyTreeStopped']> = async ({ launchId }) => ({ launchId, stopped: true });
+
 const setup = async (mode: string) => {
   const root = await mkdtemp(join(tmpdir(), 'platform-child-'));
   const workspace = join(root, 'work');
@@ -73,8 +78,12 @@ const setup = async (mode: string) => {
     workspace,
     runtimeBundleDigest: 'b'.repeat(64),
     runnerPath,
+    // Synthetic harness: no installed business artifact exists for this fixture, so the
+    // development-double marker is explicit. Managed deployments cannot set it (DP03).
+    developmentDouble: true,
     timeoutMs: 20_000,
     killTimeoutMs: 3000,
+    verifyTreeStopped: syntheticProof,
   }, {
     record: (launchId, proven) => service.recordExitEvidence(launchId, proven),
     read: (launchId) => service.readExitEvidence(launchId),
@@ -166,6 +175,7 @@ test('a missing runner fails the launch instead of reporting success', async () 
       runtimeBundleDigest: 'b'.repeat(64),
       runnerPath: join(root, 'does-not-exist.mjs'),
       killTimeoutMs: 1000,
+      developmentDouble: true,
     }, {
       record: (launchId, proven) => service.recordExitEvidence(launchId, proven),
       read: (launchId) => service.readExitEvidence(launchId),
@@ -176,7 +186,97 @@ test('a missing runner fails the launch instead of reporting success', async () 
       service.dispatchRun(run.runId, run.snapshot.revision, supervisor),
       (error: unknown) => error instanceof PlatformError && error.code === 'WORKER_RUNNER_MISSING',
     );
-    assert.equal(service.getRun(run.runId, operator).snapshot.state, 'QUEUED');
+    // A runner that does not exist is a provable pre-spawn refusal: the launch settles as a
+    // diagnostic terminal failure (never a silent retry) instead of UNKNOWN.
+    const settled = service.getRun(run.runId, operator).snapshot;
+    assert.equal(settled.state, 'FAILED');
+    assert.match(settled.reason ?? '', /WORKER_LAUNCH_NOT_STARTED:WORKER_RUNNER_MISSING/);
+    assert.equal(service.attempts(run.runId, operator)[0].state, 'FAILED');
+    assert.equal(await service.dispatchRun(run.runId, settled.revision, supervisor).then(() => true, () => false), false);
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('a child launch without OS domain supervision or injected proof stays UNKNOWN', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-child-unproven-'));
+  const workspace = join(root, 'work');
+  const dshHome = join(root, 'worker-home');
+  await mkdir(workspace, { recursive: true });
+  await mkdir(dshHome, { recursive: true });
+  const runnerPath = join(root, 'runner.mjs');
+  await writeFile(runnerPath, RUNNER);
+  process.env.FAKE_CHILD_MODE = 'success';
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: true });
+  try {
+    service.setExecutor(new ChildProcessWorkerExecutor({
+      profile: 'worker', dshHome, workspace, runtimeBundleDigest: 'b'.repeat(64),
+      runnerPath, developmentDouble: true, timeoutMs: 20_000, killTimeoutMs: 3000,
+    }));
+    service.registerApp(draft(), operator);
+    const run = service.createRun('listing', '1.0.0', {}, operator);
+    await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
+    assert.equal(await waitForTerminal(service, run.runId), 'UNKNOWN');
+    assert.match(service.getRun(run.runId, operator).snapshot.reason ?? '', /WORKER_CLEANUP_UNPROVEN/);
+    assert.equal(service.attempts(run.runId, operator)[0].state, 'UNKNOWN');
+    // The work itself did run; only the teardown proof is missing.
+    assert.equal(await readFile(join(workspace, run.runId, 'out.txt'), 'utf8'), 'hello');
+  } finally {
+    delete process.env.FAKE_CHILD_MODE;
+    service.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('the managed child entrance refuses a plan without an installed-artifact declaration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-child-paths-'));
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: true });
+  try {
+    service.setExecutor(new ChildProcessWorkerExecutor({
+      profile: 'worker', dshHome: root, workspace: root, runtimeBundleDigest: 'b'.repeat(64),
+      runnerPath: join(root, 'runner.mjs'), killTimeoutMs: 1000,
+    }));
+    service.registerApp(draft(), operator);
+    const run = service.createRun('listing', '1.0.0', { goal: 'input' }, operator);
+    await assert.rejects(
+      service.dispatchRun(run.runId, run.snapshot.revision, supervisor),
+      (error: unknown) => error instanceof PlatformError && error.code === 'WORKER_ARTIFACT_PATHS_MISSING',
+    );
+    const attempts = service.attempts(run.runId, operator);
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].state, 'FAILED');
+    // Provably not started: diagnostic terminal failure, and the input was never consumed.
+    const settled = service.getRun(run.runId, operator).snapshot;
+    assert.equal(settled.state, 'FAILED');
+    assert.match(settled.reason ?? '', /WORKER_LAUNCH_NOT_STARTED:WORKER_ARTIFACT_PATHS_MISSING/);
+    assert.equal(service.inputs(run.runId, 0, 20, operator).items[0].state, 'PENDING');
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('a partial artifact declaration cannot verify only the plugins it lists', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-child-partial-'));
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: true });
+  try {
+    service.setExecutor(new ChildProcessWorkerExecutor({
+      profile: 'worker', dshHome: root, workspace: root, runtimeBundleDigest: 'b'.repeat(64),
+      runnerPath: join(root, 'runner.mjs'), killTimeoutMs: 1000,
+      pluginArtifactPaths: { 'plugin-unrelated': root },
+    }));
+    service.registerApp(draft(), operator);
+    const run = service.createRun('listing', '1.0.0', {}, operator);
+    await assert.rejects(
+      service.dispatchRun(run.runId, run.snapshot.revision, supervisor),
+      (error: unknown) => error instanceof PlatformError && error.code === 'WORKER_ARTIFACT_PATH_UNDECLARED',
+    );
+    assert.equal(service.attempts(run.runId, operator)[0].state, 'FAILED');
+    assert.match(
+      service.getRun(run.runId, operator).snapshot.reason ?? '',
+      /WORKER_LAUNCH_NOT_STARTED:WORKER_ARTIFACT_PATH_UNDECLARED/,
+    );
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

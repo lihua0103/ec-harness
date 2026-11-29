@@ -189,6 +189,66 @@ test('the model-approval HTTP surface grants, reads, revokes and lists', async (
   }
 });
 
+test('B04 explicit model swap on retry is allowed when the target is approved, refused when not', async () => {
+  const { root, service, work } = await setup({ requireModelApproval: true });
+  try {
+    // Two approved models in the catalog.
+    service.registerModelCatalog({
+      ...catalogDraft(),
+      entries: [entry(), entry({ selectionId: 'model.slow', model: 'deepseek-slow', displayName: 'Slow' })],
+    }, operator);
+    service.approveModel({ selectionId: 'model.flash' }, operator);
+    service.approveModel({ selectionId: 'model.slow' }, operator);
+    const run = service.createWorkRun(work.workId, { goal: '原模型', modelSelectionId: 'model.flash' }, operator);
+    service.cancelRun(run.runId, run.snapshot.revision, operator);
+    // Revoke the original model only; the swap target stays approved.
+    service.revokeModelApproval('model.flash', 'provider revoked', operator);
+    const retried = service.retryRun(run.runId, operator, { modelSelectionId: 'model.slow' });
+    assert.ok(retried, 'approved swap creates a retry run');
+    // Cancel the retry so the work has no active run, then revoke the swap target.
+    service.cancelRun(retried.runId, retried.snapshot.revision, operator);
+    service.revokeModelApproval('model.slow', 'provider revoked', operator);
+    // The default model is still revoked, so create an explicit run on the (now revoked) slow
+    // model is impossible; instead reuse the cancelled original run for the negative retry.
+    const before2 = (service as any).store.runCounts();
+    assert.throws(() => service.retryRun(run.runId, operator, { modelSelectionId: 'model.slow' }), isPlatformError('MODEL_APPROVAL_REQUIRED'));
+    assert.deepEqual((service as any).store.runCounts(), before2);
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('B04 queued run dispatch rechecks approval expiry between create and dispatch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-model-gov-'));
+  // No executor: dispatch fails at the model-approval gate before any executor is needed.
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, {
+    requireArtifacts: false,
+    requireModelApproval: true,
+  });
+  try {
+    service.registerApp(draft(), operator);
+    service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
+    service.registerModelCatalog(catalogDraft(), operator);
+    service.approveModel({ selectionId: 'model.flash' }, operator);
+    const work = service.createWork({ projectId: 'SYN-001', appId: 'listing', appVersion: '1.0.0', title: 'queued' }, operator);
+    const run = service.createWorkRun(work.workId, { goal: 'queued' }, operator);
+    assert.equal(run.snapshot.state, 'QUEUED');
+    service.revokeModelApproval('model.flash', 'expired', operator);
+    const beforeAttempts = (service as any).store.attempts(run.runId).length;
+    // Provide a no-op executor so dispatch reaches the model-approval gate (which runs after
+    // executor resolution but before any spawn); the gate must reject before any attempt.
+    service.setExecutor({ kind: 'noop', async dispatch() { throw new Error('must not dispatch'); }, async cancel() { return false; } });
+    await assert.rejects(
+      service.dispatchRun(run.runId, run.snapshot.revision, { actorId: 'service:dispatch', kind: 'service' }),
+      (error: unknown) => error instanceof Error && (error as any).code === 'MODEL_APPROVAL_REQUIRED',
+    );
+    assert.equal((service as any).store.attempts(run.runId).length, beforeAttempts);
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test('pendingTodos surfaces an unapproved model only when the deployment gates on approval', async () => {
   const gated = await setup({ requireModelApproval: true });
   try {

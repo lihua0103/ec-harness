@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveExecutionPlan } from '../../platform-runtime/src/plan.js';
+import { resolveExecutionPlan } from '@ec-clinical/platform-runtime';
 import { PlatformStore } from '../src/store.js';
 import { ApplicationRegistry, PlatformError, releaseDigestOf, releaseOf } from '../src/registry.js';
 import { draft, provider } from './helpers.js';

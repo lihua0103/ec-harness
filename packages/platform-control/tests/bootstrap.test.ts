@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor, type RunLaunch } from '../src/service.js';
 import { PlatformError } from '../src/registry.js';
 import { configureControlService, startControlRuntime } from '../src/bootstrap.js';
-import { readSnapshot } from '../../platform-knowledge/src/snapshot-readonly.js';
-import { KnowledgeService } from '../../platform-knowledge/src/index.js';
+import { readSnapshot } from '@ec-clinical/platform-knowledge/src/snapshot-readonly.js';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge/src/index.js';
+import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/src/safety.js';
 import type { Config } from '../src/config.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
@@ -22,6 +23,19 @@ const operator = (orgId?: string, region?: string): Principal => ({
   ...(region !== undefined ? { region } : {}),
 });
 const serviceActor: Principal = { actorId: 'service:bootstrap', kind: 'service' };
+
+const safeSeed = (id: string): SafeSeed => ({
+  knowledgeId: id,
+  topics: ['row-logic'],
+  abstraction: {
+    applicability: ['Bootstrap tenant-scope synthetic fixture'],
+    method: 'Mark each synthetic duplicate member by an explicit key without filtering other rows.',
+    validationStrategy: 'narrow claim',
+    limitations: ['Synthetic only; no project or clinical claim.'],
+    syntheticCases: [{ input: 'A,A,B', expected: 'true,true,false' }],
+    version: '1.0.0',
+  },
+});
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
@@ -58,20 +72,21 @@ interface Ctx {
 const setup = async (config: Config = {}, executor?: RunExecutor): Promise<Ctx> => {
   const root = await mkdtemp(join(tmpdir(), 'platform-bootstrap-'));
   const knowledgePath = join(root, 'platform', 'knowledge.sqlite');
-  const knowledge = new KnowledgeService(knowledgePath);
-  const base = (id: string) => ({
-    knowledgeId: id, scope: 'plugin' as const, pluginId: 'kn-p', kind: 'technical_method' as const,
-    title: '重复标记保留所有行', problemSignal: '标记被当作筛选', cause: '混淆行条件与标记',
-    method: '按明确键标记每个重复成员', scenarios: ['review'], edc: [], topics: ['row-logic'],
-    preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
-    claims: ['narrow claim'],
+  const knowledge = new KnowledgeService(knowledgePath, {
+    safetyChecker: createApprovedAbstractionChecker([{
+      abstraction: safeSeed('synthetic').abstraction,
+      topics: safeSeed('synthetic').topics,
+    }]),
   });
   const activate = async (id: string, orgId: string, region: string) => {
-    const context = { pluginId: 'kn-p', projectId: 'SYN-001', orgId, region };
-    const captured = knowledge.capture(context, base(id));
+    const context = { pluginId: 'kn-p', orgId, region };
+    const captured = knowledge.capture(context, safeSeed(id));
+    // SafeSeed capture always derives at least the validationStrategy claim; the record type
+    // keeps it optional for historical rows, so narrow here instead of spreading `undefined`.
+    assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
     knowledge.registerValidator('kn-p', {
       id: `suite-${orgId}`, version: '1', knowledgeIds: [id],
-      coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: ['narrow claim'] }],
+      coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: [...captured.claims] }],
       cases: [
         { id: 'pos', group: 'positive', input: 1, expected: 1 },
         { id: 'neg', group: 'negative', input: 2, expected: 2 },
@@ -226,6 +241,7 @@ test('a worker-configured runtime assembles its scheduler and stops it idempoten
         dshHome: root,
         workspace: root,
         runtimeBundleDigest: 'b'.repeat(64),
+        osDomainPolicy: 'development-double' as const,
       },
       scheduler: { enabled: true, intervalMs: 3_600_000 },
     };

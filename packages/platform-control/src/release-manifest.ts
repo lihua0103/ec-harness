@@ -6,9 +6,10 @@
  *  Version axes are independent (R1): appVersion and pluginVersion come from package.json,
  *  capabilityVersion must be declared by application.json (`capabilityVersion`) — the
  *  conversion never substitutes one version for another, and returns the explicit mapping. */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { PlatformError, identifier } from './registry.js';
 import type { AppReleaseDraft } from './store.js';
 
@@ -161,5 +162,339 @@ export function buildAppReleaseDraft(
   return {
     draft,
     versions: { appId, appVersion: manifest.version, capabilityId, capabilityVersion, pluginId, pluginVersion: manifest.version, artifactDigest },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// D08 release envelope: two separately digested segments.
+//
+// - `source` answers "where did these bytes come from": the locked upstream engine checkout's
+//   commit and package version, the upstream package versions the profile mounts, and the
+//   generator's own non-secret input declarations.
+// - `effective` answers "which bytes will the worker mount": profile identity and bundle order,
+//   every enabled patch/overlay by logical id (the deployment supplies the install paths at
+//   verification time), the SDK/adapter versions, the dependency lock, the plugin package bodies
+//   and the non-secret model route.
+//
+// The envelope is path-independent on purpose: only logical ids are hashed, so two install
+// locations holding the same bytes recompute the same envelope. Credentials are never part of it;
+// a route names the environment variable its adapter reads, not its value.
+
+export interface EnvelopeEngineIdentity {
+  /** Directory name of the engine checkout, never an absolute install path. */
+  checkout: string;
+  /** 40-hex commit of the engine checkout, or 'unknown' only for an explicit development double. */
+  commit: string;
+  package: string;
+  version: string;
+}
+export interface EnvelopePackageVersion { name: string; version: string; }
+export interface EnvelopeFileLock { id: string; digest: string; }
+export interface EnvelopePluginLock { packageId: string; lib: string; }
+export interface EnvelopeDependencyLock { id: string; digest: string; }
+export interface EnvelopeModelRoute {
+  provider: string; model: string; baseURL: string;
+  /** Environment variable NAME only — the value never enters the envelope. */
+  apiKeyEnv: string;
+  adapter: string; adapterVersion: string;
+}
+export interface ReleaseEnvelopeSource {
+  engine: EnvelopeEngineIdentity;
+  packages: EnvelopePackageVersion[];
+  generator: { script: string; inputs: Record<string, unknown> };
+  developmentDouble: boolean;
+  digest: string;
+}
+export interface ReleaseEnvelopeEffective {
+  profile: string;
+  runtimeBundleDigest: string;
+  bundles: string[];
+  patches: EnvelopeFileLock[];
+  overlays: EnvelopeFileLock[];
+  sdk: { client: string; version: string };
+  dependencies: { lock: EnvelopeDependencyLock | null };
+  plugins: EnvelopePluginLock[];
+  model: { defaultSelectionId: string; routes: EnvelopeModelRoute[] };
+  digest: string;
+}
+export interface ReleaseEnvelope {
+  envelopeVersion: '1';
+  source: ReleaseEnvelopeSource;
+  effective: ReleaseEnvelopeEffective;
+}
+export interface ReleaseEnvelopeInput {
+  source: Omit<ReleaseEnvelopeSource, 'digest' | 'developmentDouble'> & { developmentDouble?: boolean };
+  effective: Omit<ReleaseEnvelopeEffective, 'digest'>;
+}
+
+const DIGEST_HEX = /^[a-f0-9]{64}$/;
+const COMMIT_HEX = /^[0-9a-f]{40}$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Any field that could carry a secret is refused by name; `apiKeyEnv` is the sole exception
+ *  because it holds an environment variable name, not a value. */
+const CREDENTIAL_KEY = /(api[_-]?key|secret|token|password|credential|access[_-]?key|private[_-]?key|authorization)/i;
+
+const invalid = (field: string): never => {
+  throw new PlatformError('WORKER_ENVELOPE_INVALID', field);
+};
+const closedObject = (
+  value: unknown,
+  allowed: readonly string[],
+  field: string,
+): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid(field);
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (allowed.includes(key)) continue;
+    if (key !== 'apiKeyEnv' && CREDENTIAL_KEY.test(key)) {
+      throw new PlatformError('WORKER_ENVELOPE_CREDENTIAL_FIELD', `${field}.${key}`);
+    }
+    throw new PlatformError('WORKER_ENVELOPE_UNKNOWN_FIELD', `${field}.${key}`);
+  }
+  return record;
+};
+const text = (value: unknown, field: string, max = 200): string => {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) return invalid(field);
+  return value;
+};
+const digestText = (value: unknown, field: string): string => {
+  if (typeof value !== 'string' || !DIGEST_HEX.test(value)) return invalid(field);
+  return value;
+};
+const labelList = (value: unknown, field: string): string[] => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 200) return invalid(field);
+  const list = value.map((entry, index) => text(entry, `${field}.${index}`, 160));
+  if (new Set(list).size !== list.length) return invalid(`${field} (duplicate)`);
+  return list;
+};
+const fileLocks = (value: unknown, field: string): EnvelopeFileLock[] => {
+  if (!Array.isArray(value) || value.length > 200) return invalid(field);
+  const seen = new Set<string>();
+  return value.map((entry, index) => {
+    const record = closedObject(entry, ['id', 'digest'], `${field}.${index}`);
+    const id = text(record.id, `${field}.${index}.id`, 160);
+    if (seen.has(id)) return invalid(`${field} duplicate ${id}`);
+    seen.add(id);
+    return { id, digest: digestText(record.digest, `${field}.${id}`) };
+  });
+};
+const pluginLocks = (value: unknown, field: string): EnvelopePluginLock[] => {
+  if (!Array.isArray(value) || value.length > 200) return invalid(field);
+  return value.map((entry, index) => {
+    const record = closedObject(entry, ['packageId', 'lib'], `${field}.${index}`);
+    return {
+      packageId: text(record.packageId, `${field}.${index}.packageId`),
+      lib: digestText(record.lib, `${field}.${index}.lib`),
+    };
+  });
+};
+const modelRoutes = (value: unknown, field: string): EnvelopeModelRoute[] => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 10) return invalid(field);
+  return value.map((entry, index) => {
+    const record = closedObject(
+      entry,
+      ['provider', 'model', 'baseURL', 'apiKeyEnv', 'adapter', 'adapterVersion'],
+      `${field}.${index}`,
+    );
+    const baseURL = text(record.baseURL, `${field}.${index}.baseURL`, 500);
+    // A URL with embedded userinfo would carry credentials into the envelope.
+    if (baseURL.includes('@')) {
+      throw new PlatformError('WORKER_ENVELOPE_CREDENTIAL_FIELD', `${field}.${index}.baseURL`);
+    }
+    const apiKeyEnv = text(record.apiKeyEnv, `${field}.${index}.apiKeyEnv`, 100);
+    if (!ENV_NAME.test(apiKeyEnv)) return invalid(`${field}.${index}.apiKeyEnv`);
+    return {
+      provider: text(record.provider, `${field}.${index}.provider`),
+      model: text(record.model, `${field}.${index}.model`),
+      baseURL,
+      apiKeyEnv,
+      adapter: text(record.adapter, `${field}.${index}.adapter`),
+      adapterVersion: text(record.adapterVersion, `${field}.${index}.adapterVersion`),
+    };
+  });
+};
+/** Free-form generator declarations may not smuggle a credential under a nested key. */
+const assertNoCredentialFields = (value: unknown, path: string): void => {
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => assertNoCredentialFields(entry, `${path}[${index}]`));
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    if (key !== 'apiKeyEnv' && CREDENTIAL_KEY.test(key)) {
+      throw new PlatformError('WORKER_ENVELOPE_CREDENTIAL_FIELD', `${path}.${key}`);
+    }
+    assertNoCredentialFields(nested, `${path}.${key}`);
+  }
+};
+const envelopeDigest = (body: unknown, segment: string): string => {
+  try {
+    return sha256Buffer(Buffer.from(canonical(body), 'utf8'));
+  } catch (error) {
+    if (error instanceof PlatformError) return invalid(`${segment} body is not plain JSON`);
+    throw error;
+  }
+};
+
+function sourceFacts(input: unknown): Omit<ReleaseEnvelopeSource, 'digest'> {
+  const record = closedObject(input, ['engine', 'packages', 'generator', 'developmentDouble', 'digest'], 'source');
+  const engineRecord = closedObject(record.engine, ['checkout', 'commit', 'package', 'version'], 'source.engine');
+  const developmentDouble = record.developmentDouble;
+  if (typeof developmentDouble !== 'boolean') return invalid('source.developmentDouble');
+  const commit = engineRecord.commit;
+  const commitValid = typeof commit === 'string' &&
+    (COMMIT_HEX.test(commit) || (developmentDouble === true && commit === 'unknown'));
+  if (!commitValid) return invalid('source.engine.commit');
+  if (!Array.isArray(record.packages) || record.packages.length > 200) return invalid('source.packages');
+  const packages = record.packages.map((entry, index) => {
+    const pkg = closedObject(entry, ['name', 'version'], `source.packages.${index}`);
+    return {
+      name: text(pkg.name, `source.packages.${index}.name`),
+      version: text(pkg.version, `source.packages.${index}.version`, 100),
+    };
+  });
+  const generatorRecord = closedObject(record.generator, ['script', 'inputs'], 'source.generator');
+  const inputs = generatorRecord.inputs;
+  if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) return invalid('source.generator.inputs');
+  const body = {
+    engine: {
+      checkout: text(engineRecord.checkout, 'source.engine.checkout', 160),
+      commit: commit as string,
+      package: text(engineRecord.package, 'source.engine.package'),
+      version: text(engineRecord.version, 'source.engine.version', 100),
+    },
+    packages,
+    generator: {
+      script: text(generatorRecord.script, 'source.generator.script', 300),
+      inputs: inputs as Record<string, unknown>,
+    },
+    developmentDouble,
+  };
+  assertNoCredentialFields(body.generator.inputs, 'source.generator.inputs');
+  return body;
+}
+
+function envelopeSourceBody(input: unknown): ReleaseEnvelopeSource {
+  const record = closedObject(input, ['engine', 'packages', 'generator', 'developmentDouble', 'digest'], 'source');
+  const body = sourceFacts(record);
+  const digest = digestText(record.digest, 'source.digest');
+  if (envelopeDigest(body, 'source') !== digest) {
+    throw new PlatformError('WORKER_ENVELOPE_SOURCE_DIGEST_MISMATCH', 'source');
+  }
+  return { ...body, digest };
+}
+
+function effectiveFacts(input: unknown): Omit<ReleaseEnvelopeEffective, 'digest'> {
+  const record = closedObject(
+    input,
+    ['profile', 'runtimeBundleDigest', 'bundles', 'patches', 'overlays', 'sdk', 'dependencies', 'plugins', 'model', 'digest'],
+    'effective',
+  );
+  const sdkRecord = closedObject(record.sdk, ['client', 'version'], 'effective.sdk');
+  const dependenciesRecord = closedObject(record.dependencies, ['lock'], 'effective.dependencies');
+  let lock: EnvelopeDependencyLock | null = null;
+  if (dependenciesRecord.lock !== null) {
+    const lockRecord = closedObject(dependenciesRecord.lock, ['id', 'digest'], 'effective.dependencies.lock');
+    lock = {
+      id: text(lockRecord.id, 'effective.dependencies.lock.id', 300),
+      digest: digestText(lockRecord.digest, 'effective.dependencies.lock.digest'),
+    };
+  }
+  const modelRecord = closedObject(record.model, ['defaultSelectionId', 'routes'], 'effective.model');
+  const body = {
+    profile: text(record.profile, 'effective.profile', 160),
+    runtimeBundleDigest: digestText(record.runtimeBundleDigest, 'effective.runtimeBundleDigest'),
+    bundles: labelList(record.bundles, 'effective.bundles'),
+    patches: fileLocks(record.patches, 'effective.patches'),
+    overlays: fileLocks(record.overlays, 'effective.overlays'),
+    sdk: {
+      client: text(sdkRecord.client, 'effective.sdk.client'),
+      version: text(sdkRecord.version, 'effective.sdk.version', 100),
+    },
+    dependencies: { lock },
+    plugins: pluginLocks(record.plugins, 'effective.plugins'),
+    model: {
+      defaultSelectionId: text(modelRecord.defaultSelectionId, 'effective.model.defaultSelectionId', 300),
+      routes: modelRoutes(modelRecord.routes, 'effective.model.routes'),
+    },
+  };
+  return body;
+}
+
+function envelopeEffectiveBody(input: unknown): ReleaseEnvelopeEffective {
+  const record = closedObject(
+    input,
+    ['profile', 'runtimeBundleDigest', 'bundles', 'patches', 'overlays', 'sdk', 'dependencies', 'plugins', 'model', 'digest'],
+    'effective',
+  );
+  const body = effectiveFacts(record);
+  const digest = digestText(record.digest, 'effective.digest');
+  if (envelopeDigest(body, 'effective') !== digest) {
+    throw new PlatformError('WORKER_ENVELOPE_EFFECTIVE_DIGEST_MISMATCH', 'effective');
+  }
+  return { ...body, digest };
+}
+
+/** Seal and validate an envelope. No digest is accepted from the caller: both segment digests are
+ *  recomputed here, so a hand-edited field never survives construction. */
+export function buildReleaseEnvelope(input: ReleaseEnvelopeInput): ReleaseEnvelope {
+  const source = sourceFacts({ ...input.source, developmentDouble: input.source.developmentDouble ?? false });
+  const effective = effectiveFacts(input.effective);
+  return assertReleaseEnvelope({
+    envelopeVersion: '1',
+    source: { ...source, digest: envelopeDigest(source, 'source') },
+    effective: { ...effective, digest: envelopeDigest(effective, 'effective') },
+  });
+}
+
+/** Verify a stored envelope's structure and both segment digests. The effective-byte recomputation
+ *  against installed files lives in `artifact-verify.ts`; this is the pure record check. */
+export function assertReleaseEnvelope(value: unknown): ReleaseEnvelope {
+  const record = closedObject(value, ['envelopeVersion', 'source', 'effective'], 'envelope');
+  if (record.envelopeVersion !== '1') return invalid('envelopeVersion');
+  return {
+    envelopeVersion: '1',
+    source: envelopeSourceBody(record.source),
+    effective: envelopeEffectiveBody(record.effective),
+  };
+}
+
+/** Read the locked upstream engine identity from its own checkout. `upstream/` is not a git
+ *  repository, so a query against it silently resolves to the enclosing company repository
+ *  (D08 defect: 5e69596 reported instead of the engine's 9c2670d). This function only accepts a
+ *  checkout that resolves to itself and carries a package.json; anything else refuses. */
+export function readEngineIdentity(checkoutDir: string): EnvelopeEngineIdentity {
+  let commit = '';
+  try {
+    commit = execFileSync('git', ['-C', checkoutDir, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    commit = '';
+  }
+  let manifest: { name?: unknown; version?: unknown } | undefined;
+  try {
+    manifest = JSON.parse(readFileSync(join(checkoutDir, 'package.json'), 'utf8'));
+  } catch {
+    manifest = undefined;
+  }
+  if (
+    !COMMIT_HEX.test(commit) ||
+    typeof manifest?.name !== 'string' ||
+    typeof manifest?.version !== 'string' ||
+    !manifest.name ||
+    !manifest.version
+  ) {
+    throw new PlatformError(
+      'WORKER_ENVELOPE_ENGINE_UNKNOWN',
+      `${checkoutDir} (git HEAD and package.json are both required)`,
+    );
+  }
+  return {
+    checkout: basename(checkoutDir),
+    commit,
+    package: manifest.name,
+    version: manifest.version,
   };
 }

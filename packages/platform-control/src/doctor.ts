@@ -134,6 +134,7 @@ const inspectArtifacts = (
   }
   try {
     const planned = new Map<string, { digest: string; app: string }>();
+    const uncovered = new Set<string>();
     const rows = db.prepare("SELECT app_id, app_version, body FROM app_releases WHERE state='ACTIVE'").all() as Array<{
       app_id: string;
       app_version: string;
@@ -147,13 +148,18 @@ const inspectArtifacts = (
         continue;
       }
       for (const provider of plan?.capabilities ?? []) {
-        if (provider.pluginId && paths[provider.pluginId] !== undefined) {
-          planned.set(provider.pluginId, { digest: String(provider.artifactDigest), app: `${row.app_id}@${row.app_version}` });
+        if (!provider.pluginId) continue;
+        if (paths[provider.pluginId] === undefined) {
+          // A declared installation path map is a coverage contract, not a sample.
+          uncovered.add(`${row.app_id}@${row.app_version}:${provider.pluginId}`);
+          continue;
         }
+        planned.set(provider.pluginId, { digest: String(provider.artifactDigest), app: `${row.app_id}@${row.app_version}` });
       }
     }
     const problems: string[] = [];
     const verified: string[] = [];
+    for (const item of uncovered) problems.push(`计划能力未声明安装路径：${item}`);
     for (const [pluginId, path] of Object.entries(paths)) {
       const installed = directoryDigest(path);
       if (installed === EMPTY_DIRECTORY_DIGEST) {
@@ -258,6 +264,15 @@ export async function runDoctor(options: {
         status: (await exists(runner)) ? 'ok' : 'fail',
         detail: runner,
       });
+      // DP03: the managed entrance refuses a plan without installed-byte coverage, so startup
+      // reports the same gap instead of surfacing it only at the first dispatch.
+      if (!worker.pluginArtifactPaths || Object.keys(worker.pluginArtifactPaths).length === 0) {
+        checks.push({
+          name: 'worker.artifacts',
+          status: 'fail',
+          detail: '受管 child-process 入口必须声明 worker.pluginArtifactPaths（覆盖执行计划的每个能力）',
+        });
+      }
     }
     if (worker.pluginArtifactPaths && Object.keys(worker.pluginArtifactPaths).length > 0) {
       checks.push(inspectArtifacts(resolve(storePath), worker.pluginArtifactPaths));

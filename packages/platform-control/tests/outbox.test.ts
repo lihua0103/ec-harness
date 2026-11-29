@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor, type RunLaunch } from '../src/service.js';
-import { PlatformError } from '../src/registry.js';
+import { PlatformError, WorkerNotStartedError } from '../src/registry.js';
 import { PlatformStore } from '../src/store.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
@@ -16,11 +16,13 @@ class FlakyExecutor implements RunExecutor {
   readonly kind = 'flaky';
   launches: string[] = [];
   failures = 0;
-  constructor(private readonly failTimes = 0) {}
+  constructor(private readonly failTimes = 0, private readonly notStarted = false) {}
   async dispatch(input: { launchId?: string; fencingToken?: number }): Promise<RunLaunch> {
     if (this.failures < this.failTimes) {
       this.failures++;
-      throw new PlatformError('WORKER_TEMPORARY');
+      throw this.notStarted
+        ? new WorkerNotStartedError('WORKER_TEMPORARY')
+        : new PlatformError('WORKER_TEMPORARY');
     }
     const launchId = input.launchId ?? `launch-${this.launches.length + 1}`;
     this.launches.push(launchId);
@@ -31,9 +33,9 @@ class FlakyExecutor implements RunExecutor {
   }
 }
 
-const setup = async (failTimes = 0) => {
+const setup = async (failTimes = 0, notStarted = false) => {
   const root = await mkdtemp(join(tmpdir(), 'platform-outbox-'));
-  const executor = new FlakyExecutor(failTimes);
+  const executor = new FlakyExecutor(failTimes, notStarted);
   const service = new PlatformControlService(join(root, 'control.sqlite'), executor);
   service.registerApp(draft(), operator);
   return { root, executor, service };
@@ -77,29 +79,25 @@ test('a cancelled queued run leaves the outbox without dispatching', async () =>
   }
 });
 
-test('transient dispatch failures back off, then succeed on a later attempt', async () => {
+test('an uncertain dispatch failure becomes UNKNOWN and is never automatically redispatched', async () => {
   const { root, service, executor } = await setup(1);
   try {
     const run = service.createRun('listing', '1.0.0', {}, operator);
     const now = new Date();
     const first = await service.dispatchOutbox(supervisor, { limit: 1, now });
-    assert.equal(first.retried, 1);
-    const afterFailure = service.outboxForRun(run.runId, operator);
-    assert.equal(afterFailure?.state, 'PENDING');
-    assert.equal(afterFailure?.attempts, 1);
-    assert.ok(Date.parse(afterFailure!.nextAttemptAt) > now.getTime());
-
-    // Still backing off: not claimed now.
-    const immediate = await service.dispatchOutbox(supervisor, { limit: 1, now });
-    assert.equal(immediate.claimed, 0);
+    assert.equal(first.claimed, 1);
+    const afterFailure = service.getRun(run.runId, operator);
+    assert.equal(afterFailure.snapshot.state, 'UNKNOWN', 'the response cannot prove that the worker did not start');
+    assert.equal(service.outboxForRun(run.runId, operator)?.state, 'DONE');
+    assert.equal(executor.launches.length, 0);
 
     const later = await service.dispatchOutbox(supervisor, {
       limit: 1,
       now: new Date(Date.now() + 60_000),
     });
-    assert.equal(later.dispatched, 1);
-    assert.equal(executor.launches.length, 1);
-    assert.equal(service.outboxForRun(run.runId, operator)?.state, 'DONE');
+    assert.equal(later.claimed, 0, 'an uncertain launch is never replayed automatically');
+    assert.equal(executor.launches.length, 0);
+    assert.equal(service.getRun(run.runId, operator).snapshot.state, 'UNKNOWN');
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -123,18 +121,21 @@ test('a permanent release failure is dead-lettered instead of retried forever', 
   }
 });
 
-test('retryable failures stop after the attempt budget with a dead letter', async () => {
-  const { root, service } = await setup(99);
+test('a proven pre-spawn refusal is terminal and never automatically redispatched', async () => {
+  const { root, service, executor } = await setup(99, true);
   try {
     const run = service.createRun('listing', '1.0.0', {}, operator);
-    let now = Date.now();
-    for (let attempt = 0; attempt < 6; attempt++) {
-      now += 11 * 60 * 1000;
-      await service.dispatchOutbox(supervisor, { limit: 1, now: new Date(now) });
-    }
-    const message = service.outboxForRun(run.runId, operator);
-    assert.equal(message?.state, 'DEAD');
-    assert.ok((message?.attempts ?? 0) >= 5);
+    await service.dispatchOutbox(supervisor, { limit: 1 });
+    const state = service.getRun(run.runId, operator).snapshot;
+    assert.equal(state.state, 'FAILED');
+    assert.match(state.reason ?? '', /WORKER_LAUNCH_NOT_STARTED:WORKER_TEMPORARY/);
+    assert.equal(service.outboxForRun(run.runId, operator)?.state, 'DONE');
+    assert.equal(service.attempts(run.runId, operator)[0]?.state, 'FAILED');
+    assert.equal(executor.launches.length, 0);
+
+    const later = await service.dispatchOutbox(supervisor, { limit: 1 });
+    assert.equal(later.claimed, 0);
+    assert.equal(executor.failures, 1, 'the refused launch is not attempted again');
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });

@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   PlatformControlService,
-  type KnowledgeCaptureEvent,
   type RunExecutor,
   type RunOutcome,
 } from '../src/service.js';
@@ -217,51 +216,32 @@ test('a succeeded run can request and record one review decision, but no further
   }
 });
 
-test('a terminal run hands digests to the knowledge sink exactly once', async () => {
+test('a terminal run cannot revive the retired knowledge projection', async () => {
   const failed: RunOutcome = { status: 'failed', error: 'WORKER_FAILED', exitProven: true, cleanedUp: true };
   const { root, service } = await setup(failed);
-  const events: KnowledgeCaptureEvent[] = [];
   try {
-    service.setKnowledgeCaptureSink((event) => { events.push(event) });
     const run = service.createRun('listing', '1.0.0', { goal: 'synthetic' }, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'FAILED');
-    // T04：终端事实已持久入队，泵投递给 sink；重复泵不重复交付（幂等键 (kind,eventId)）。
-    const drained = await service.drainKnowledgeCaptureOutbox();
-    assert.equal(drained.done, 1);
-    const again = await service.drainKnowledgeCaptureOutbox();
-    assert.equal(again.claimed, 0);
-    assert.equal(events.length, 1);
-    assert.equal(events[0].kind, 'run.failed');
-    assert.equal(events[0].runId, run.runId);
-    assert.equal(events[0].inputDigest, run.inputDigest);
-    assert.deepEqual(events[0].artifactDigests, []);
-    assert.equal(events[0].projectId, undefined);
+    assert.throws(() => service.setKnowledgeCaptureSink(() => undefined), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
+    await assert.rejects(service.drainKnowledgeCaptureOutbox(), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
+    assert.equal(Object.values(service.knowledgeCaptureOutboxStatus()).reduce((a, b) => a + b, 0), 0);
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test('a throwing knowledge sink never changes the run outcome', async () => {
+test('a legacy sink refusal never changes the run outcome', async () => {
   const failed: RunOutcome = { status: 'failed', error: 'WORKER_FAILED', exitProven: true, cleanedUp: true };
   const { root, service } = await setup(failed);
   try {
-    service.setKnowledgeCaptureSink(() => { throw new Error('sink-down') });
     const run = service.createRun('listing', '1.0.0', {}, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'FAILED');
-    // T04：消费崩溃（sink 抛错）不丢事件——退避重试直到预算耗尽死信并审计；Run 状态不受影响。
-    let last = { claimed: 0, done: 0, retried: 0, dead: 0 };
-    for (let attempt = 0; attempt < 5; attempt++) {
-      last = await service.drainKnowledgeCaptureOutbox({ now: new Date(Date.now() + (attempt + 1) * 60_000) });
-    }
-    assert.equal(last.dead, 1, '预算耗尽后死信');
-    assert.ok(
-      service.audit(0, 50, operator).items.some((entry) => entry.action === 'KNOWLEDGE_CAPTURE_DEAD_LETTERED'),
-      '死信被审计留痕',
-    );
-    assert.equal((await waitFor(service, run.runId)) ?? 'FAILED', 'FAILED', 'Run 状态不因 sink 失败改变');
+    assert.throws(() => service.setKnowledgeCaptureSink(() => { throw new Error('sink-down') }), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
+    assert.equal(service.getRun(run.runId, operator).snapshot.state, 'FAILED');
+    assert.equal(Object.values(service.knowledgeCaptureOutboxStatus()).reduce((a, b) => a + b, 0), 0);
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -354,35 +334,24 @@ test('a release registered without provenance keeps a stable digest across resta
   }
 });
 
-test('a review decision is projected to the knowledge sink as qc.completed exactly once', async () => {
+test('a review decision remains auditable without projecting into experience storage', async () => {
   const { root, service } = await setup(succeeded, true);
-  const events: KnowledgeCaptureEvent[] = [];
   try {
-    service.setKnowledgeCaptureSink((event) => { events.push(event) });
     const run = service.createRun('listing', '1.0.0', { goal: 'review-knowledge' }, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'SUCCEEDED');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const before = events.filter((event) => event.kind === 'qc.completed').length;
+    assert.throws(() => service.setKnowledgeCaptureSink(() => undefined), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
     const review = service.requestReview(run.runId, operator, '请复核');
-    assert.equal(events.filter((event) => event.kind === 'qc.completed').length, before, '请求复核还不是 QC 完成的可信事实');
     const approved = service.recordReviewDecision(
       review.reviewId, 'APPROVED', '已核对', 1, review.deliverable?.manifestDigest, operator,
     );
-    await service.drainKnowledgeCaptureOutbox();
-    const qc = events.filter((event) => event.kind === 'qc.completed');
-    assert.equal(qc.length, 1, '一次复核决定只投影一次');
-    assert.equal(qc[0].review?.reviewId, approved.reviewId);
-    assert.equal(qc[0].review?.decision, 'APPROVED');
-    assert.equal(qc[0].runId, run.runId);
-    assert.ok(qc[0].artifactDigests.length > 0, 'QC 事件携带已封存工件摘要');
-    // 同一复核的第二份决定被拒绝，也不产生第二条事件
+    assert.equal(approved.state, 'APPROVED');
     assert.throws(
       () => service.recordReviewDecision(review.reviewId, 'REJECTED', '翻案', 2, review.deliverable?.manifestDigest, operator),
       isPlatformError('RUN_REVIEW_NOT_OPEN'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(events.filter((event) => event.kind === 'qc.completed').length, 1);
+    assert.equal(Object.values(service.knowledgeCaptureOutboxStatus()).reduce((a, b) => a + b, 0), 0);
+    assert.equal(service.reviewsForRun(run.runId, operator)[0]?.state, 'APPROVED');
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
