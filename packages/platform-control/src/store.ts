@@ -1616,6 +1616,8 @@ export class PlatformStore {
     this.db.prepare('DELETE FROM dispatch_claims WHERE run_id=? AND launch_id=?').run(runId, launchId);
   }
   spawnPermitGrant(value: { permitId: string; runId: string; launchId: string; fencingToken: number; grantedAt: string }): void {
+    // launch_id 有唯一索引，重复 grant 同一 launch 会抛 UNIQUE 约束错误——这是幂等保证：
+    // 并发 dispatch 不会产生第二份 GRANTED permit（2026-11-29 收口）。
     this.db
       .prepare('INSERT INTO spawn_permits(permit_id,run_id,launch_id,fencing_token,state,granted_at) VALUES(?,?,?,?,?,?)')
       .run(value.permitId, value.runId, value.launchId, value.fencingToken, 'GRANTED', value.grantedAt);
