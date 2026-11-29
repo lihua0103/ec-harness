@@ -105,7 +105,7 @@ const BASE_CSS = `
 .ec-wb ::-webkit-scrollbar { width: 9px; height: 9px; }
 .ec-wb ::-webkit-scrollbar-thumb { background: #c2d1d4; border: 2px solid transparent; border-radius: 5px; background-clip: content-box; }
 .ec-wb ::-webkit-scrollbar-track { background: transparent; }
-.ec-wb[data-density="compact"] { --ec-gap: 10px; --ec-pad: 12px; font-size: 12px; }
+.ec-wb[data-density="compact"] { --ec-gap: 10px; --ec-pad: 12px; font-size: 13px; }
 /* Expert diagnostics: raw infrastructure facts (paths, session ids, digests) stay hidden from the
    business-facing view until the employee turns on expert mode. A display preference, not a gate. */
 .ec-wb:not([data-expert="on"]) .ec-wb-expert-only { display: none; }
@@ -470,6 +470,10 @@ const BASE_CSS = `
 .ec-wb .ec-wb-badge[data-tone="warn"] { background: var(--ec-amber-weak); color: var(--ec-amber); }
 .ec-wb .ec-wb-badge[data-tone="error"] { background: var(--ec-danger-weak); color: var(--ec-danger); }
 .ec-wb .ec-wb-badge[data-tone="muted"] { background: var(--ec-line-soft); color: var(--ec-secondary); }
+/* D28 四态徽标：字形承担含义（data-icon），长文案在窄屏换行而不是被裁掉；不再叠加色点。 */
+.ec-wb .ec-wb-badge.ec-wb-deliverable { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.ec-wb .ec-wb-badge.ec-wb-deliverable::before { content: none; }
+.ec-wb .ec-wb-deliverable-icon { flex: none; font-variant-numeric: normal; line-height: 1; }
 .ec-wb .ec-wb-empty { color: var(--ec-muted); font-size: 12px; padding: 12px 2px; line-height: 1.7; }
 .ec-wb .ec-wb-status { min-height: 1px; color: var(--ec-muted); font-size: 12px; }
 .ec-wb .ec-wb-error {
@@ -706,6 +710,8 @@ const BASE_CSS = `
 .ec-wb .ec-wb-freshness button { border: 0; background: none; color: var(--ec-primary); font: inherit; cursor: pointer; text-decoration: underline; }
 .ec-wb .ec-wb-console-center { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .ec-wb .ec-wb-console-center > .ec-wb-console-thread { flex: 1; min-height: 0; }
+.ec-wb .ec-wb-run-unavailable { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--ec-danger); background: var(--ec-danger-weak); color: var(--ec-ink); border-radius: 8px; padding: 8px 12px; font-size: 12px; }
+.ec-wb .ec-wb-run-unavailable strong { color: var(--ec-danger); }
 .ec-wb .ec-wb-bind-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }
 .ec-wb .ec-wb-bind-steps li { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ec-muted); border: 1px solid var(--ec-line); border-radius: 999px; padding: 2px 9px; }
 .ec-wb .ec-wb-bind-steps li[data-state="done"] { color: var(--ec-primary); border-color: var(--ec-line-strong); }

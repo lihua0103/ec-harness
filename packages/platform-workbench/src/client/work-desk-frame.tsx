@@ -82,13 +82,15 @@ export function DeskPanel({ open, onClose, label, children }: DeskPanelProps) {
 export interface DeskToolsMenuProps {
   open: boolean
   onOpenChange(open: boolean): void
+  /** Accessible name of the tools menu (localized by the caller). */
+  label: string
   /** Named actions (plan §2: 刷新/紧凑/专家诊断 keep named entries, never deleted). */
   actions: Array<{ id: string; label: string; checked?: boolean; onSelect(): void }>
 }
 
 /** 顶栏右侧有名称的工具菜单（方案 B §2）：宽度充足时与基准图一致只显全局搜索，
  *  刷新/紧凑/专家诊断收进菜单而不是删除。Escape/点击外部关闭，焦点还给触发按钮。 */
-export function DeskToolsMenu({ open, onOpenChange, actions }: DeskToolsMenuProps) {
+export function DeskToolsMenu({ open, onOpenChange, label, actions }: DeskToolsMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!open) return undefined
@@ -117,15 +119,15 @@ export function DeskToolsMenu({ open, onOpenChange, actions }: DeskToolsMenuProp
         className="ec-wb-desk-tools-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="更多工具"
-        title="更多工具"
+        aria-label={label}
+        title={label}
         onClick={() => onOpenChange(!open)}
       >
         <span aria-hidden="true">⋯</span>
       </button>
       {open
         ? (
-          <div ref={menuRef} className="ec-wb-desk-tools-menu" role="menu" aria-label="更多工具" tabIndex={-1} data-window-drag-exclude>
+          <div ref={menuRef} className="ec-wb-desk-tools-menu" role="menu" aria-label={label} tabIndex={-1} data-window-drag-exclude>
             {actions.map((action) => (
               <button
                 key={action.id}

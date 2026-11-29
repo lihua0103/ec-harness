@@ -62,14 +62,15 @@ export interface WorkBriefProps {
   onEnter(workId: string): void
   onDetail(work: WorkbenchItem, runId?: string): void
   onOpenPending(workId: string, runId: string): void
-  onDownload(runId: string, name: string): Promise<void> | void
+  /** D28：验证过的下载会带回核对证据，卡片只关心成败，证据由调用方记录。 */
+  onDownload(runId: string, name: string): Promise<unknown> | void
 }
 
 export function WorkBrief({ api, row, work, todos, todosKnown, opening, onEnter, onDetail, onOpenPending, onDownload }: WorkBriefProps) {
   const { locale } = usePreferences()
   const [runState, setRunState] = useState<RunState>({ status: 'loading' })
-  const [artifacts, setArtifacts] = useState<{ status: 'loading' | 'ready' | 'error'; items: ArtifactItem[]; error: string }>({ status: 'loading', items: [], error: '' })
-  const [events, setEvents] = useState<{ status: 'loading' | 'ready' | 'error'; items: RunEventItem[]; error: string }>({ status: 'loading', items: [], error: '' })
+  const [artifacts, setArtifacts] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; items: ArtifactItem[]; error: string }>({ status: 'idle', items: [], error: '' })
+  const [events, setEvents] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; items: RunEventItem[]; error: string }>({ status: 'idle', items: [], error: '' })
   const [showAllArtifacts, setShowAllArtifacts] = useState(false)
   const [downloading, setDownloading] = useState('')
   const [downloadError, setDownloadError] = useState('')
@@ -103,8 +104,10 @@ export function WorkBrief({ api, row, work, todos, todosKnown, opening, onEnter,
   // The located run's files and first-screen activity. Each area fails and retries alone.
   useEffect(() => {
     if (!run) {
-      setArtifacts({ status: 'loading', items: [], error: '' })
-      setEvents({ status: 'loading', items: [], error: '' })
+      // 没有运行记录是空态，不是加载态：把 events/artifacts 置为 idle，避免内部状态机
+      // 与 UI 的「暂无运行记录」自相矛盾（2026-11-29 收口）。
+      setArtifacts({ status: 'idle', items: [], error: '' })
+      setEvents({ status: 'idle', items: [], error: '' })
       return undefined
     }
     let live = true

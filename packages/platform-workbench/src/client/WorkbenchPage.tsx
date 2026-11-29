@@ -1,3 +1,6 @@
+import { restoreFailureAction } from './host-hardening.js'
+import { clearInvalidView } from './view-state.js'
+import { RunEvents } from './run-events.js'
 /** Enterprise workbench shell for the native WebUI (T02/T06/T07/T09/T10/T12/T13).
  *
  *  Keyed pages form the enterprise shell — 我的工作 / 历史会话 / 项目空间 / 应用中心 / 待处理 / 平台设置 —
@@ -47,6 +50,7 @@ import {
   type AuditEntryItem,
   type CatalogReleaseDetail,
   type CatalogSummary,
+  type DataBoundaryState,
   type DeliveryPackageItem,
   type EvaluationRunItem,
   type FindingItem,
@@ -63,7 +67,6 @@ import {
   type ResultViewDecl,
   type RunActivity,
   type RunDetail,
-  type RunEventItem,
   type RunSummary,
   type WorkbenchBootstrap,
   type WorkbenchItem,
@@ -75,8 +78,34 @@ import { buildAnswers, chosenModel, modelChoices, runInput, type NativeQuestion 
 import type { WorkContext } from '../work-context.js'
 import { bindingDraft, selectBindingDomain } from '../work-context.js'
 import type { SubmissionWatchOptions } from './submission-observer.js'
+import {
+  associationFromRunDetail,
+  classifyRunSessionFailure,
+  RUN_SESSION_UNAVAILABLE_TITLE_KEY,
+  type RunSessionUnavailable,
+} from './session-run-association.js'
+import {
+  accessRetryable,
+  accessStateFrom,
+  answerFailureFrom,
+  appDeepLinkVerdict,
+  restoreDecision,
+  verifyArtifactBytes,
+  type AnswerFailure,
+  type HostAccessState,
+} from './host-hardening.js'
+import {
+  DELIVERABLE_GLYPHS,
+  deliverableState,
+  deliveryPackageDeliverable,
+  downloadEvidence,
+  downloadEvidenceLine,
+  runDeliverableEligible,
+  type DeliverableState,
+  type DownloadEvidence,
+} from './deliverable-states.js'
 import { workPointers } from './pointers.js'
-import { clearPersistedView, hashToView, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView, type WorkbenchView } from './view-state.js'
+import { clearPersistedView, coordinateFor, hashToView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView, type WorkbenchView } from './view-state.js'
 import { NavigationGate } from './navigation.js'
 import type { WorkbenchRouteCommand, WorkbenchRouteStore } from './route-store.js'
 import { EmbeddedConversationViews, EmbeddedViewsProvider, useEmbeddedViewElection } from './embedded-views.js'
@@ -99,6 +128,7 @@ import {
   t,
   usePreferences,
   LOCALES,
+  type CopyKey,
   type Locale,
 } from './i18n.js'
 
@@ -590,10 +620,10 @@ function Pager({ total, offset, limit, busy, onOffset }: {
   return (
     <nav className="ec-wb-pager" aria-label="分页">
       <button type="button" className="ec-wb-button" disabled={!range.hasPrevious || busy}
-        onClick={() => onOffset(Math.max(0, range.offset - range.limit))}>上一页</button>
+        onClick={() => onOffset(Math.max(0, range.offset - range.limit))}>{t('pager.previous')}</button>
       <span>第 {range.first}–{range.last} 项，共 {range.total} 项（第 {range.page}/{range.pages} 页）</span>
       <button type="button" className="ec-wb-button" disabled={!range.hasNext || busy}
-        onClick={() => onOffset(range.offset + range.limit)}>下一页</button>
+        onClick={() => onOffset(range.offset + range.limit)}>{t('pager.next')}</button>
     </nav>
   )
 }
@@ -611,19 +641,47 @@ function StateBadge({ state }: { state: unknown }) {
   return <span className="ec-wb-badge" data-tone={runTone(state)}>{runStateText(state)}</span>
 }
 
+/** D28：技术成功、业务复核、已撤回、不可用是四个不同的服务端事实，另有候选/未产出/未记录三个
+ *  诚实的「还不是结论」态。每个 kind 有自己的字形，颜色和形状都不单独承担含义。 */
+function DeliverableBadge({ state }: { state: DeliverableState }) {
+  return (
+    <span className="ec-wb-badge ec-wb-deliverable" data-kind={state.kind} data-tone={state.tone} title={state.hint}>
+      <span className="ec-wb-deliverable-icon" data-icon={state.icon} aria-hidden="true">{DELIVERABLE_GLYPHS[state.icon]}</span>
+      <span>{state.label}</span>
+    </span>
+  )
+}
+
 function formatTime(value: unknown): string {
-  return formatDateTime(value, getPreferences(), getPreferences().locale === 'en-US' ? 'Time not recorded' : '时间未记录')
+  return formatDateTime(value, getPreferences(), t('time.unknown'))
+}
+
+/** The sealed digest the control plane recorded for one artifact of a run. Used when a download
+ *  entry point does not already carry it, so every download is verified the same way. */
+async function recordedArtifactDigest(runId: string, name: string): Promise<string> {
+  const page = await new WorkbenchApi(API_BASE).runArtifacts(runId)
+  const artifact = page.items.find((item) => item.name === name)
+  if (!artifact) throw new Error('ARTIFACT_NOT_RECORDED')
+  return artifact.digest
 }
 
 /** One verified artifact save shared by the detail page and the console rail: a failed fetch is
- *  reported as a failure and never saved under the artifact's name. */
-async function saveArtifact(runId: string, name: string): Promise<void> {
+ *  reported as a failure and never saved under the artifact's name — and a response whose bytes do
+ *  not match the sealed digest is refused too (a stale page or a corrupted transfer must not be
+ *  handed to the employee as the artifact). */
+async function saveArtifact(runId: string, name: string, expectedDigest?: string): Promise<{ digest: string; verifiedAt: string }> {
   const res = await fetch(`${API_BASE}${artifactDownloadPath(runId, name)}`, { credentials: 'include' })
   if (!res.ok) {
     const detail = await res.json().catch(() => null) as { code?: string } | null
     throw new Error(detail?.code ?? `HTTP ${res.status}`)
   }
-  const blob = await res.blob()
+  const bytes = await res.arrayBuffer()
+  // Verify BEFORE anything is handed to the browser's save flow.
+  const digest = expectedDigest ?? await recordedArtifactDigest(runId, name)
+  const verification = await verifyArtifactBytes(bytes, digest)
+  if (!verification.ok) throw new Error(`${verification.code}: ${verification.detail}`)
+  const verifiedAt = new Date().toISOString()
+  const blob = new Blob([bytes], { type: res.headers.get('content-type') ?? 'application/octet-stream' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
@@ -632,6 +690,7 @@ async function saveArtifact(runId: string, name: string): Promise<void> {
   anchor.click()
   anchor.remove()
   URL.revokeObjectURL(url)
+  return { digest: verification.digest, verifiedAt }
 }
 
 /** Freshness line: the time the facts on screen were last read from the control plane. */
@@ -910,6 +969,9 @@ function NewWorkForm({ api, data, initialProjectId, initialAppKey, onCreated, on
   const [spaces, setSpaces] = useState<WorkspaceItem[] | null>(null)
   const [spacesError, setSpacesError] = useState('')
   const [appKey, setAppKey] = useState(initialAppKey ?? '')
+  // A deep link that names an application the approved catalogue no longer offers is stated
+  // plainly; it is never silently retargeted to another application.
+  const [appUnavailable, setAppUnavailable] = useState('')
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [busy, setBusy] = useState(false)
@@ -969,17 +1031,19 @@ function NewWorkForm({ api, data, initialProjectId, initialAppKey, onCreated, on
   }, [api])
   useEffect(() => { void loadCatalog(projectId) }, [projectId, loadCatalog])
 
-  // 目录就绪后校验当前选择：快速目标的发布不在获准目录里就回落到第一项，绝不提交未获准的版本。
+  // 目录就绪后校验当前选择。深链/快速目标指向的发布不在获准目录里时，明确报“不可用”，
+  // 不静默改选另一项；普通创建仍默认第一项。绝不提交未获准的版本。
   useEffect(() => {
     if (catalogState !== 'ready') return
-    setAppKey((previous) => {
-      const wanted = initialAppKey && catalog.some((app) => `${app.appId}|${app.appVersion}` === initialAppKey)
-        ? initialAppKey
-        : previous
-      return catalog.some((app) => `${app.appId}|${app.appVersion}` === wanted)
-        ? wanted
-        : catalog[0] ? `${catalog[0].appId}|${catalog[0].appVersion}` : ''
-    })
+    const keys = catalog.map((app) => `${app.appId}|${app.appVersion}`)
+    if (initialAppKey) {
+      const verdict = appDeepLinkVerdict(keys, initialAppKey)
+      setAppUnavailable(verdict.unavailable)
+      setAppKey(verdict.appKey)
+      return
+    }
+    setAppUnavailable('')
+    setAppKey((previous) => (keys.includes(previous) ? previous : (keys[0] ?? '')))
   }, [catalog, catalogState, initialAppKey])
   // A project with no directory cannot proceed, so its registration form opens by itself; the
   // employee can still close it once the project actually has one.
@@ -1152,13 +1216,18 @@ function NewWorkForm({ api, data, initialProjectId, initialAppKey, onCreated, on
                   : catalog.length === 0
                     ? <p className="ec-wb-empty">当前项目没有获准的应用发布；请联系平台管理员登记。</p>
                     : (
-                      <select className="ec-wb-select" value={appKey} onChange={(event) => setAppKey(event.target.value)}>
-                        {catalog.map((app) => (
-                          <option key={`${app.appId}@${app.appVersion}`} value={`${app.appId}|${app.appVersion}`}>
-                            {app.displayName} @{app.appVersion}
-                          </option>
-                        ))}
-                      </select>
+                      <>
+                        {appUnavailable ? <p className="ec-wb-error-text" role="alert">{appUnavailable}</p> : null}
+                        <select className="ec-wb-select" value={appKey}
+                          onChange={(event) => { setAppKey(event.target.value); setAppUnavailable('') }}>
+                          {appKey === '' ? <option value="">请选择可用应用</option> : null}
+                          {catalog.map((app) => (
+                            <option key={`${app.appId}@${app.appVersion}`} value={`${app.appId}|${app.appVersion}`}>
+                              {app.displayName} @{app.appVersion}
+                            </option>
+                          ))}
+                        </select>
+                      </>
                     )}
             </Field>
           )
@@ -1239,7 +1308,7 @@ function NewWorkForm({ api, data, initialProjectId, initialAppKey, onCreated, on
           )
           : (
             <button type="button" className="ec-wb-button ec-wb-primary" disabled={!canSubmit} onClick={() => void submit()}>
-              {busy ? '提交中…' : t('action.create')}
+              {busy ? t('action.submitting') : t('action.create')}
             </button>
           )}
       </div>
@@ -1291,7 +1360,7 @@ function CreateProjectForm({ api, onCreated }: {
       {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
       <div className="ec-wb-form-actions">
         <button type="button" className="ec-wb-button ec-wb-primary" disabled={busy || !name.trim()} onClick={() => void submit()}>
-          {busy ? '提交中…' : '创建项目'}
+          {busy ? t('action.submitting') : '创建项目'}
         </button>
       </div>
     </section>
@@ -1451,7 +1520,7 @@ function RunLauncher({ api, workId, catalog, preference, hasWorkspace, listingTy
       <div className="ec-wb-form-actions">
         <ModelSelect catalog={catalog} preference={preference} value={model} onChange={setModel} disabled={busy} />
         <button type="button" className="ec-wb-button ec-wb-primary" disabled={busy || !hasWorkspace || !!activeRunId} onClick={() => void launch()}>
-          {busy ? '提交中…' : '发起运行'}
+          {busy ? t('action.submitting') : '发起运行'}
         </button>
       </div>
       {activeRunId ? <p className="ec-wb-empty">此工作已有进行中的运行（{activeRunId.slice(0, 8)}）。平台同一工作只允许一个活动运行；它结束后可发起下一场景。</p> : null}
@@ -1477,6 +1546,9 @@ function InteractionPanel({ api, runId, refreshToken, onChanged }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
+  // A rejected answer is reported on its own: the read error above keeps its manual retry, while a
+  // terminal refusal (forbidden/closed) must neither clear the draft nor offer another send.
+  const [answerFailure, setAnswerFailure] = useState<{ interactionId: string; failure: AnswerFailure } | null>(null)
   const [values, setValues] = useState<Record<string, { selected: string[]; custom: string }>>({})
 
   const load = useCallback(async () => {
@@ -1505,6 +1577,7 @@ function InteractionPanel({ api, runId, refreshToken, onChanged }: {
     setBusy(item.interactionId)
     setError('')
     setNotice('')
+    setAnswerFailure(null)
     try {
       const answers = buildAnswers(questions, values)
       await api.answerInteraction(item.interactionId, answers)
@@ -1513,7 +1586,9 @@ function InteractionPanel({ api, runId, refreshToken, onChanged }: {
       await load()
       onChanged()
     } catch (reason) {
-      setError(`答复未提交：${errorText(reason)}`)
+      // The server refused the answer: report it, keep every selection and the custom text, and do
+      // not resend or re-read on our own. A terminal refusal disables only this question's button.
+      setAnswerFailure({ interactionId: item.interactionId, failure: answerFailureFrom(reason) })
     } finally {
       setBusy('')
     }
@@ -1525,6 +1600,7 @@ function InteractionPanel({ api, runId, refreshToken, onChanged }: {
       <p className="ec-wb-muted">这里只回答平台执行器提出的问题；已回答或已取消的问题不能重复回答。</p>
       {!runId ? <p className="ec-wb-empty">选择一个运行后可查看并回答它的问题。</p> : null}
       {error ? <ErrorBox message={`无法读取问答：${error}`} onRetry={() => void load()} /> : null}
+      {answerFailure ? <p className="ec-wb-error-text" role="alert">{answerFailure.failure.message}</p> : null}
       {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
       {runId && pending.length === 0 ? <p className="ec-wb-empty">当前运行没有等待答复的问题。</p> : pending.map((item) => {
         const questions = interactionQuestions(item)
@@ -1572,8 +1648,10 @@ function InteractionPanel({ api, runId, refreshToken, onChanged }: {
               )
             })}
             <div className="ec-wb-interaction-actions">
-              <button type="button" className="ec-wb-button ec-wb-primary" disabled={busy === item.interactionId}
-                onClick={() => void answer(item)}>{busy === item.interactionId ? '提交中…' : '提交答复'}</button>
+              <button type="button" className="ec-wb-button ec-wb-primary"
+                disabled={busy === item.interactionId || (answerFailure?.interactionId === item.interactionId && !answerFailure.failure.retry)}
+                title={answerFailure?.interactionId === item.interactionId && !answerFailure.failure.retry ? answerFailure.failure.message : undefined}
+                onClick={() => void answer(item)}>{busy === item.interactionId ? t('action.submitting') : '提交答复'}</button>
             </div>
           </div>
         )
@@ -1634,11 +1712,11 @@ function RunActions({ api, run, onChanged }: {
   return (
     <div className="ec-wb-run-actions">
       <button type="button" className="ec-wb-button ec-wb-stop" disabled={!!busy || terminal || unknown}
-        onClick={() => void act('cancel')}>{busy === 'cancel' ? '请求中…' : t('action.stop')}</button>
+        onClick={() => void act('cancel')}>{busy === 'cancel' ? t('action.requesting') : t('action.stop')}</button>
       <button type="button" className="ec-wb-button" disabled={!!busy || !terminal}
-        onClick={() => void act('retry')}>{busy === 'retry' ? '提交中…' : '重试运行'}</button>
+        onClick={() => void act('retry')}>{busy === 'retry' ? t('action.submitting') : '重试运行'}</button>
       <button type="button" className="ec-wb-button" disabled={!!busy || !unknown}
-        onClick={() => void act('reconcile')}>{busy === 'reconcile' ? '确认中…' : '确认已停止并释放空间'}</button>
+        onClick={() => void act('reconcile')}>{busy === 'reconcile' ? t('action.confirming') : '确认已停止并释放空间'}</button>
       {error ? <p className="ec-wb-error-text" role="alert">{error}</p> : null}
       {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
     </div>
@@ -1657,11 +1735,14 @@ function ReviewPanel({ api, run, onChanged }: {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  /** D28：复核记录读回之前，「未发起」是猜的——先如实显示「复核状态未读取」。 */
+  const [loaded, setLoaded] = useState(false)
 
   const load = useCallback(async () => {
     try {
       setItems((await api.runReviews(run.runId)).items)
       setError('')
+      setLoaded(true)
     } catch (reason) {
       setError(errorText(reason))
     }
@@ -1675,6 +1756,10 @@ function ReviewPanel({ api, run, onChanged }: {
   const target = open?.deliverable ?? latestDecision?.deliverable
   const state = run.snapshot?.state
   const canRequest = state === 'SUCCEEDED' && !open
+  // D28 四态：运行状态与复核记录一起决定员工看到的状态；未读回时 review 为 undefined（未知），
+  // 读回后无记录才是 null（未发起）——两者绝不互相冒充。
+  const reviewState = loaded ? (latestDecision?.state ?? open?.state ?? null) : undefined
+  const deliverable = deliverableState({ runState: state, review: reviewState })
 
   const request = async () => {
     setBusy('request')
@@ -1718,20 +1803,20 @@ function ReviewPanel({ api, run, onChanged }: {
     <section className="ec-wb-card" aria-labelledby="ec-wb-review">
       <div className="ec-wb-card-head">
         <h2 id="ec-wb-review">{t('review.title')}</h2>
-        <span className="ec-wb-badge" data-tone={latestDecision?.state === 'APPROVED' ? 'ok' : latestDecision?.state === 'REJECTED' ? 'error' : open ? 'warn' : 'muted'}>
-          {latestDecision?.state === 'APPROVED' ? '已通过' : latestDecision?.state === 'REJECTED' ? '已驳回' : open ? '待复核' : '未发起'}
-        </span>
+        <DeliverableBadge state={deliverable} />
       </div>
       <dl className="ec-wb-facts">
         <dt>运行状态</dt><dd>{runStateText(state)}</dd>
         <dt>复核状态</dt>
-        <dd>{open ? '待复核' : latestDecision ? (latestDecision.state === 'APPROVED' ? `已通过 · ${latestDecision.reviewer ?? ''}` : `已驳回 · ${latestDecision.reviewer ?? ''}`) : '未发起'}</dd>
+        <dd>{!loaded ? '复核状态未读取' : open ? '待复核' : latestDecision ? (latestDecision.state === 'APPROVED' ? `已通过 · ${latestDecision.reviewer ?? ''}` : `已驳回 · ${latestDecision.reviewer ?? ''}`) : '未发起'}</dd>
         <dt>目标清单</dt>
-        <dd>{!open && !latestDecision
-          ? '未发起'
-          : target
-            ? <>已绑定 {target.manifest.artifacts.length} 项封存工件<span className="ec-wb-expert-only"> · 清单摘要 {target.manifestDigest.slice(0, 12)}…</span></>
-            : '未绑定具体成果版本（旧记录）'}</dd>
+        <dd>{!loaded
+          ? '复核状态未读取'
+          : !open && !latestDecision
+            ? '未发起'
+            : target
+              ? <>已绑定 {target.manifest.artifacts.length} 项封存工件<span className="ec-wb-expert-only"> · 清单摘要 {target.manifestDigest.slice(0, 12)}…</span></>
+              : '未绑定具体成果版本（旧记录）'}</dd>
       </dl>
       <p className="ec-wb-muted">运行成功、成果封存与业务复核是三件不同的事；复核记录绑定本次运行，不改变运行状态，也不代替交付批准。决定按复核绑定的成果清单提交，清单不一致的决定不会被服务端接受。</p>
       {state !== 'SUCCEEDED' && !open
@@ -1745,9 +1830,9 @@ function ReviewPanel({ api, run, onChanged }: {
               aria-label="复核意见" onChange={(event) => setNote(event.target.value)} />
             <div className="ec-wb-row-actions">
               <button type="button" className="ec-wb-button ec-wb-primary" disabled={!!busy}
-                onClick={() => void decide('APPROVED')}>{busy === 'APPROVED' ? '提交中…' : t('review.approve')}</button>
+                onClick={() => void decide('APPROVED')}>{busy === 'APPROVED' ? t('action.submitting') : t('review.approve')}</button>
               <button type="button" className="ec-wb-button" disabled={!!busy}
-                onClick={() => void decide('REJECTED')}>{busy === 'REJECTED' ? '提交中…' : t('review.reject')}</button>
+                onClick={() => void decide('REJECTED')}>{busy === 'REJECTED' ? t('action.submitting') : t('review.reject')}</button>
             </div>
           </>
         )
@@ -1758,7 +1843,7 @@ function ReviewPanel({ api, run, onChanged }: {
                 aria-label="复核说明" onChange={(event) => setNote(event.target.value)} />
               <div className="ec-wb-row-actions">
                 <button type="button" className="ec-wb-button" disabled={!!busy}
-                  onClick={() => void request()}>{busy === 'request' ? '提交中…' : t('review.request')}</button>
+                  onClick={() => void request()}>{busy === 'request' ? t('action.submitting') : t('review.request')}</button>
               </div>
             </>
           )
@@ -2196,13 +2281,13 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   onBack(): void
   onOpenSession(workId: string, sessionId: string, domainId: string, since?: string): void
   /** Create and bind a native Session for a Work that has none; resolves the real binding facts. */
-  onBindSession(context: WorkContext): Promise<{ sessionId: string; domainId: string }>
+  onBindSession(context: WorkContext): Promise<{ sessionId: string; domainId: string } | { needsDomain: true }>
   onReload(): Promise<void>
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const [notice, setNotice] = useState('')
   const [context, setContext] = useState<WorkContext | null>(null)
-  const [contextError, setContextError] = useState('')
+  const [contextError, setContextError] = useState<HostAccessState | null>(null)
   const [runs, setRuns] = useState<Page<RunSummary>>({ total: 0, items: [] })
   const [runsOffset, setRunsOffset] = useState(0)
   const [runsError, setRunsError] = useState('')
@@ -2210,9 +2295,14 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [draftSeed, setDraftSeed] = useState('')
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>([])
-  const [artifactsError, setArtifactsError] = useState('')
+  const [artifactsError, setArtifactsError] = useState<HostAccessState | null>(null)
   const [artifactsLoading, setArtifactsLoading] = useState(false)
   const [artifactsOffset, setArtifactsOffset] = useState(0)
+  /** D28：最近一次成功下载的核对证据（工件修订、已封存摘要、核对时间），与列表一起可见。 */
+  const [downloadRecord, setDownloadRecord] = useState<DownloadEvidence | null>(null)
+  /** The selected run's sealed revision, read by the download callback without widening the
+   *  D22-verified call shape (the callback keeps runId/name/digest only). */
+  const selectedRunRevisionRef = useRef<number | undefined>(undefined)
   const [interactionToken, setInteractionToken] = useState(0)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archiveNotice, setArchiveNotice] = useState('')
@@ -2225,11 +2315,11 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
 
   const loadContext = useCallback(async () => {
     try {
-      setContextError('')
+      setContextError(null)
       setContext(await api.workContext(workId))
       setLastLoadedAt(Date.now())
     } catch (reason) {
-      setContextError(errorText(reason))
+      setContextError(accessStateFrom(reason))
     }
   }, [api, workId])
 
@@ -2253,15 +2343,17 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   }, [api, workId, initialRunId])
 
   const loadArtifacts = useCallback(async (runId: string) => {
-    setArtifactsError('')
+    setArtifactsError(null)
     setArtifactsLoading(true)
     try {
       const result = await api.runArtifacts(runId)
       setArtifacts(result.items)
       setArtifactsOffset(0)
     } catch (reason) {
+      // A refused (403/404) read renders the server's own refusal with no rows at all — never a
+      // cached list or a fabricated one.
       setArtifacts([])
-      setArtifactsError(errorText(reason))
+      setArtifactsError(accessStateFrom(reason))
     } finally {
       setArtifactsLoading(false)
     }
@@ -2271,10 +2363,20 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
    *  not the artifact itself (a stale page after a control-plane restart would otherwise hand the
    *  employee a JSON error body named like the artifact — a file no editor can make sense of), then
    *  hand the blob to the browser's own save flow. */
-  const downloadArtifact = useCallback(async (runId: string, name: string) => {
+  const downloadArtifact = useCallback(async (runId: string, name: string, expectedDigest?: string) => {
     setNotice('')
+    setDownloadRecord(null)
     try {
-      await saveArtifact(runId, name)
+      const saved = await saveArtifact(runId, name, expectedDigest)
+      if (expectedDigest) {
+        setDownloadRecord(downloadEvidence({
+          name,
+          revision: selectedRunRevisionRef.current,
+          sealedDigest: expectedDigest,
+          verifiedDigest: saved.digest,
+          verifiedAt: saved.verifiedAt,
+        }))
+      }
     } catch (reason) {
       setNotice(`下载失败：${errorText(reason)}`)
     }
@@ -2317,6 +2419,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   useEffect(() => { heading.current?.focus() }, [])
 
   const selectedRun = runs.items.find((run) => run.runId === selectedRunId) ?? null
+  selectedRunRevisionRef.current = selectedRun?.snapshot?.revision
   const artifactWindow = pageWindow(artifacts.length, artifactsOffset, ARTIFACT_PAGE)
   const visibleArtifacts = artifacts.slice(artifactWindow.offset, artifactWindow.offset + ARTIFACT_PAGE)
   const artifactSummary = summarizeArtifacts(artifacts)
@@ -2327,6 +2430,17 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
     const state = run.snapshot?.state
     return state === 'QUEUED' || state === 'STARTING' || state === 'RUNNING'
   }) ?? null
+
+  // F07: this page has no SSE stream, so a live run's newly asked questions would otherwise never
+  // reach the rail. Poll the selected run's questions while it is active, and stop when it is not.
+  // Selecting another run reloads through the runId change; the refresh token covers the rest.
+  const selectedRunState = selectedRun?.snapshot?.state
+  useEffect(() => {
+    if (!selectedRunId) return undefined
+    if (!['QUEUED', 'STARTING', 'RUNNING'].includes(String(selectedRunState))) return undefined
+    const timer = setInterval(() => setInteractionToken((value) => value + 1), CONSOLE_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [selectedRunId, selectedRunState])
 
   const openBound = () => {
     const sessionId = boundSessionId
@@ -2352,6 +2466,12 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
     setBindingError('')
     try {
       const bound = await onBindSession(context)
+      if ('needsDomain' in bound) {
+        // W-P2d: no implicit local domain creation. Surface an explicit confirmation prompt.
+        setBindingError('')
+        setNotice(t('runHistory.unavailableHint'))
+        return
+      }
       await loadContext()
       setNotice('')
       if (navigate) onOpenSession(workId, bound.sessionId, bound.domainId)
@@ -2429,16 +2549,16 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
               {context?.work.state === 'ARCHIVED' ? '已归档' : '使用中'}
             </span>
             <Freshness at={lastLoadedAt} busy={runsLoading} onRefresh={() => { void loadContext(); void loadRuns(runsOffset) }} />
-            <button type="button" className="ec-wb-button ec-wb-primary" onClick={openBound} disabled={!boundSessionId}>{bindBusy ? '正在创建对话…' : t('action.enterChat')}</button>
+            <button type="button" className="ec-wb-button ec-wb-primary" onClick={openBound} disabled={!boundSessionId}>{bindBusy ? t('action.creatingConversation') : t('action.enterChat')}</button>
             <button type="button" className="ec-wb-button" onClick={() => void onReload()}>{t('action.refresh')}</button>
             <button type="button" className="ec-wb-button" disabled={archiveBusy || context?.work.state === 'ARCHIVED'} onClick={() => void archive()}>
-              {archiveBusy ? '归档中…' : t('action.archive')}
+              {archiveBusy ? t('action.archiving') : t('action.archive')}
             </button>
           </div>
         </header>
         <p className="ec-wb-status" role="status" aria-live="polite">{notice}{archiveNotice ? ` ${archiveNotice}` : ''}</p>
 
-        {contextError ? <ErrorBox message={`无法读取工作上下文：${contextError}`} onRetry={() => void loadContext()} /> : null}
+        {contextError ? <ErrorBox message={`无法读取工作上下文：${contextError.message}`} {...(accessRetryable(contextError) ? { onRetry: () => void loadContext() } : {})} /> : null}
         {declError ? <p className="ec-wb-muted" role="status">发布声明读取失败：{declError}。场景与结果视图暂不可选；不显示缓存的旧声明。</p> : null}
 
         <div className="ec-wb-detail">
@@ -2486,7 +2606,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                       : null}
                     <button type="button" className={boundSessionId ? 'ec-wb-button' : 'ec-wb-button ec-wb-primary'}
                       disabled={bindBusy || !context.workspace} onClick={() => void bindSession()}>
-                      {bindBusy ? '正在创建对话…' : boundSessionId ? '重新绑定（当前对话转为历史）' : bindingError ? '重试创建对话' : '创建对话'}
+                      {bindBusy ? t('action.creatingConversation') : boundSessionId ? '重新绑定（当前对话转为历史）' : bindingError ? '重试创建对话' : '创建对话'}
                     </button>
                     {!context.workspace
                       ? <span className="ec-wb-muted">请先在「项目空间」为该工作登记目录。</span>
@@ -2524,6 +2644,9 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                             <small className="ec-wb-muted">{run.appId}@{run.appVersion} · {run.runId.slice(0, 8)}</small>
                           </span>
                           <StateBadge state={run.snapshot?.state} />
+                          {runDeliverableEligible(run.snapshot?.state)
+                            ? <DeliverableBadge state={deliverableState({ runState: run.snapshot?.state })} />
+                            : null}
                         </button>
                       </div>
                     ))}
@@ -2596,14 +2719,17 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
             </section>
 
             <section className="ec-wb-card" aria-labelledby="ec-wb-artifacts">
-              <div className="ec-wb-card-head"><h2 id="ec-wb-artifacts">成果版本</h2><span className="ec-wb-badge">{artifactSummary.total}</span></div>
+              <div className="ec-wb-card-head"><h2 id="ec-wb-artifacts">成果版本</h2><span className="ec-wb-badge">{artifactSummary.total}</span>{artifactsError ? <DeliverableBadge state={deliverableState({ access: artifactsError })} /> : null}</div>
               {!selectedRun
                 ? <p className="ec-wb-empty">选择一个运行后可查看该次执行的成果。</p>
                 : (
                   <>
                     <p className="ec-wb-muted">已封存 {artifactSummary.sealed} 项，未封存 {artifactSummary.unsealed} 项，共 {formatBytes(artifactSummary.bytes)}。</p>
-                    {artifactsError ? <ErrorBox message={`无法读取成果：${artifactsError}`} onRetry={() => void loadArtifacts(selectedRun.runId)} /> : null}
+                    {artifactsError ? <ErrorBox message={`无法读取成果：${artifactsError.message}`} {...(accessRetryable(artifactsError) ? { onRetry: () => void loadArtifacts(selectedRun.runId) } : {})} /> : null}
                     {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
+                    {downloadRecord
+                      ? <p className="ec-wb-muted" role="status" data-testid="download-evidence">下载记录：{downloadEvidenceLine(downloadRecord, formatTime(downloadRecord.verifiedAt))}</p>
+                      : null}
                     {!artifactsError && artifactsLoading && artifacts.length === 0
                       ? <p className="ec-wb-muted" role="status">正在读取成果…</p>
                       : !artifactsError && artifacts.length === 0
@@ -2620,7 +2746,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                               <span className="ec-wb-row-actions">
                                 {artifact.sealedAt ? <span className="ec-wb-badge">已封存</span> : <span className="ec-wb-badge" data-tone="warn">未封存</span>}
                                 {artifact.sealedAt
-                                  ? <button type="button" className="ec-wb-link" onClick={() => void downloadArtifact(selectedRun.runId, artifact.name)}>下载</button>
+                                  ? <button type="button" className="ec-wb-link" onClick={() => void downloadArtifact(selectedRun.runId, artifact.name, artifact.digest)}>下载</button>
                                   : null}
                               </span>
                             </div>
@@ -2698,6 +2824,12 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
   const [action, setAction] = useState<{ packageId: string; kind: 'deliver' | 'acknowledge' | 'withdraw' | 'supersede' } | null>(null)
   const [actionText, setActionText] = useState('')
   const [actionTarget, setActionTarget] = useState('')
+  // W-P2c: per-package audit drawer. Lazily fetched via auditExport({target: packageId}).
+  const [auditPkg, setAuditPkg] = useState<string | null>(null)
+  const [auditEntries, setAuditEntries] = useState<AuditEntryItem[]>([])
+  const [auditHead, setAuditHead] = useState('')
+  const [auditError, setAuditError] = useState('')
+  const [auditLoading, setAuditLoading] = useState(false)
   const [sealRunId, setSealRunId] = useState('')
   const [sealNote, setSealNote] = useState('')
 
@@ -2776,14 +2908,14 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
 
   return (
     <section className="ec-wb-card" aria-labelledby="ec-wb-deliveries">
-      <div className="ec-wb-card-head"><h2 id="ec-wb-deliveries">交付包</h2><span className="ec-wb-badge">{packages.total}</span></div>
-      <p className="ec-wb-muted">封存≠交付≠接收，各自留痕；撤回要写原因，替代要指明替代者，旧审核不自动迁移。</p>
+      <div className="ec-wb-card-head"><h2 id="ec-wb-deliveries">{t('brief.artifacts')}</h2><span className="ec-wb-badge">{packages.total}</span></div>
+      <p className="ec-wb-muted">{t('brief.sealed')} ≠ DELIVERED ≠ RECEIVED</p>
       {error ? <ErrorBox message={error} onRetry={() => { setError(''); refresh() }} /> : null}
       {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
       {loading && packages.items.length === 0
-        ? <p className="ec-wb-muted" role="status">正在读取交付包…</p>
+        ? <p className="ec-wb-muted" role="status">{t('home.loading')}</p>
         : !error && packages.items.length === 0
-          ? <p className="ec-wb-empty">尚无交付包。运行成功并封存成果后可在此封存为交付包。</p>
+          ? <p className="ec-wb-empty">{t('brief.noArtifacts')}</p>
           : (
             <div>
               {packages.items.map((pkg) => (
@@ -2791,6 +2923,7 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
                   <span className="ec-wb-row-main">
                     <strong>
                       <span className="ec-wb-badge" data-tone={DELIVERY_STATE_TONES[pkg.state]}>{DELIVERY_STATE_LABELS[pkg.state]}</span>
+                      {' '}<DeliverableBadge state={deliveryPackageDeliverable(pkg)} />
                       {' '}运行 {pkg.runId.slice(0, 8)} · {pkg.manifest.artifacts.length} 项成果
                     </strong>
                     <small className="ec-wb-muted">
@@ -2806,6 +2939,13 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
                     </small>
                   </span>
                   <span className="ec-wb-row-actions">
+                    <button type="button" className="ec-wb-link" onClick={() => {
+                      if (auditPkg === pkg.packageId) { setAuditPkg(null); return }
+                      setAuditPkg(pkg.packageId); setAuditEntries([]); setAuditHead(''); setAuditError(''); setAuditLoading(true)
+                      void api.auditExport({ target: pkg.packageId, limit: 200 }).then((r) => {
+                        setAuditEntries(r.entries); setAuditHead(r.headDigest); setAuditLoading(false)
+                      }).catch((reason) => { setAuditError(errorText(reason)); setAuditLoading(false) })
+                    }}>{t('audit.title')}</button>
                     {actionable(pkg)
                       ? (
                         <>
@@ -2820,6 +2960,28 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
                       )
                       : null}
                   </span>
+                  {auditPkg === pkg.packageId
+                    ? (
+                      <div className="ec-wb-audit-drawer" role="region" aria-label="交付包审计">
+                        {auditLoading ? <p className="ec-wb-muted">{t('home.loading')}</p>
+                          : auditError ? <p className="ec-wb-error-text">{auditError}</p>
+                          : auditEntries.length === 0 ? <p className="ec-wb-muted">{t('audit.unavailable')}</p>
+                          : (
+                            <>
+                              <p className="ec-wb-muted">{t('settings.audit')}: {auditHead.slice(0, 12)}…</p>
+                              <ul className="ec-wb-audit-list">
+                                {auditEntries.map((e) => (
+                                  <li key={e.sequence}>
+                                    <span className="ec-wb-badge">{e.action}</span>
+                                    {' '}{e.actor} · {formatTime(e.createdAt)}
+                                  </li>
+                                ))}
+                              </ul>
+                            </>
+                          )}
+                      </div>
+                    )
+                    : null}
                   {action?.packageId === pkg.packageId
                     ? (
                       <div className="ec-wb-action-form" role="group" aria-label="交付包操作">
@@ -3055,52 +3217,6 @@ const CONSOLE_REFRESH_MS = 15_000
  * composer is created here. The rail reads durable control-plane facts (runs, sealed artifacts)
  * and says so when a Work has no execution record yet.
  */
-/** Durable run-ledger events (E0b): the state transitions the control plane persisted, newest
- *  first. Unlike the live activity window, these survive a control-plane restart. Labels are
- *  shared with the work brief (`work-brief.tsx`). */
-function RunEvents({ api, runId, token }: { api: WorkbenchApi; runId: string; token: number }) {
-  const [events, setEvents] = useState<RunEventItem[]>([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    let live = true
-    setLoading(true)
-    void (async () => {
-      try {
-        const page = await api.runEvents(runId, { offset: 0, limit: 50 })
-        if (!live) return
-        setEvents(page.items)
-        setError('')
-      } catch (reason) {
-        if (!live) return
-        setEvents([])
-        setError(errorText(reason))
-      } finally {
-        if (live) setLoading(false)
-      }
-    })()
-    return () => { live = false }
-  }, [api, runId, token])
-  return (
-    <section className="ec-wb-card ec-wb-run-events" aria-label="运行事件历史">
-      <div className="ec-wb-card-head"><h3>运行事件</h3><span className="ec-wb-badge">{events.length}</span></div>
-      <p className="ec-wb-muted">控制面持久化的状态转移，重启不丢；与上方实时活动窗口不同。</p>
-      {error ? <p className="ec-wb-error-text" role="alert">无法读取运行事件：{error}</p>
-        : loading && events.length === 0 ? <p className="ec-wb-muted" role="status">正在读取运行事件…</p>
-        : events.length === 0 ? <p className="ec-wb-empty">该运行没有已记录的事件。</p>
-        : events.map((item) => (
-          <div className="ec-wb-row" key={item.sequence}>
-            <span className="ec-wb-row-main">
-              <strong>{RUN_EVENT_LABELS[item.event?.type] ?? item.event?.type ?? '事件'}</strong>
-              <small className="ec-wb-muted">{formatTime(item.createdAt)} · {item.actor}{typeof item.event?.reason === 'string' ? ` · ${item.event.reason}` : ''}</small>
-            </span>
-            <span className="ec-wb-badge">#{item.sequence}</span>
-          </div>
-        ))}
-    </section>
-  )
-}
-
 type SessionProviderComponent = WorkbenchPageProps['SessionProvider']
 
 function WorkConsole({ api, workId, title, modelLabel, models, onReload, initialRunId, onFocusRun, SessionProvider, sessionSlot, workSessionId, retainSessionById, retainWorkSession, adoptWorkReference, workEpoch, releaseRunReference, railPanelOpen, onRailPanelToggle, children }: {
@@ -3159,6 +3275,10 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   // result.sessionId 的原生会话。runView 持有该交换的单槽引用；epoch 不匹配即撤回（引用已被
   // 页面级交换释放，渲染它会直接抛错）。
   const [runView, setRunView] = useState<{ runId: string; epoch: number; reference: SessionReference } | null>(null)
+  // D16: when a run's native session cannot be mounted (no result.sessionId / unknown / another
+  // home / released reference) this holds the honest, stable reason. The center keeps the Work
+  // chat and shows this notice; the run's transcript stays in the rail. Never a fabricated chat.
+  const [runUnavailable, setRunUnavailable] = useState<RunSessionUnavailable | null>(null)
   const [viewError, setViewError] = useState('')
   const [viewBusy, setViewBusy] = useState(false)
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>([])
@@ -3168,6 +3288,8 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   const [token, setToken] = useState(0)
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null)
   const [downloadNotice, setDownloadNotice] = useState('')
+  /** D28：最近一次成功下载的核对证据，与文件列表一起显示（工件修订 + 核对时间）。 */
+  const [downloadRecord, setDownloadRecord] = useState<DownloadEvidence | null>(null)
   // W5 纵向切片：启动/问答/成果/复核都在右栏完成；「详情」是右栏内的展开而不是跳转页——
   // 跳转会卸载原生会话，违背 R4「原生会话不卸载」。
   const [runsLimit, setRunsLimit] = useState(5)
@@ -3194,6 +3316,30 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   // commits nothing — only the newest attempt may commit a run reference to the single slot.
   const swapSeqRef = useRef(0)
 
+  // Withdraw the live run view back to the Work session WITHOUT changing the selected run. Used at
+  // the start and on failure of a run switch: the rail already selects the new run, so a center
+  // still mounted on the old one is stale context (F06). Re-retaining the Work session releases the
+  // old run reference on the single slot and adopts the fresh Work reference in the same batch.
+  const withdrawRunView = useCallback((): void => {
+    const current = runViewRef.current
+    if (!current) return
+    if (current.epoch !== workEpochRef.current) {
+      // Epoch moved (boot-restore vs manual open race): never paint a released reference.
+      // Drop the run view; the center falls back to the already-mounted Work session.
+      setRunView(null)
+      return
+    }
+    try {
+      const reference = retainWorkSession(workSessionId)
+      adoptWorkReference(reference)
+      setRunView(null)
+    } catch (reason) {
+      // Hiding a view is still safer than painting a released reference or another run's chat.
+      setRunView(null)
+      setViewError(errorText(reason))
+    }
+  }, [adoptWorkReference, retainWorkSession, workSessionId])
+
   // An async swap INTO a run's native conversation. retainSessionById is catalog-race tolerant;
   // from its resolution to the commit there is no await, so the single-slot release inside the
   // retain and this batched commit never land in different paints (a released reference throws
@@ -3206,21 +3352,41 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
     if (current && current.runId === run.runId && current.epoch === workEpochRef.current) return
     const seq = ++swapSeqRef.current
     setViewError('')
+    setRunUnavailable(null)
     setViewBusy(true)
+    // Switching to a different run withdraws the old run view NOW: the selection is already B, so
+    // a center showing A is wrong even while B loads or fails.
+    if (current && current.epoch === workEpochRef.current && current.runId !== run.runId) withdrawRunView()
     try {
       const detail = await api.runDetail(run.runId)
-      const sessionId = detail.result?.sessionId
-      if (!sessionId) throw new Error('RUN_SESSION_MISSING')
+      // The Host is authoritative: a run with no recorded session id has no native conversation to
+      // show. Report it honestly and keep the Work chat — never retain or substitute another session.
+      const association = associationFromRunDetail(detail)
+      if (association.status === 'unavailable') {
+        if (swapSeqRef.current !== seq) return
+        withdrawRunView()
+        setViewBusy(false)
+        setRunUnavailable(association)
+        setViewError(association.reason)
+        return
+      }
+      const sessionId = association.sessionId
       const reference = await retainSessionById(sessionId)
       if (swapSeqRef.current !== seq) { releaseRunReference(reference); return }
+      setRunUnavailable(null)
       setRunView({ runId: run.runId, epoch: workEpochRef.current, reference })
       setViewBusy(false)
     } catch (reason) {
       if (swapSeqRef.current !== seq) return
+      withdrawRunView()
       setViewBusy(false)
-      setViewError(errorText(reason))
+      // A failed retain (unknown / cross-home / released / other) is classified into a stable
+      // reason; no unrelated session is adopted and no transcript is fabricated.
+      const failure = classifyRunSessionFailure(errorText(reason))
+      setRunUnavailable(failure)
+      setViewError(failure.reason)
     }
-  }, [api, onFocusRun, releaseRunReference, retainSessionById])
+  }, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView])
 
   // The way back is a SYNCHRONOUS swap: re-retain the Work session on the single slot (which
   // releases the run reference), adopt the returned fresh reference into the page state (the
@@ -3229,7 +3395,12 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   // batch — the released run reference is never painted. Returns false only when the Work
   // session can no longer be retained at all; the run view then stays with an honest error.
   const closeRunView = useCallback((): boolean => {
+    // F05: invalidate every in-flight open. Without this bump an open request that resolves AFTER
+    // the user returned to the conversation would still commit its run view.
+    swapSeqRef.current += 1
+    setViewBusy(false)
     setViewError('')
+    setRunUnavailable(null)
     const current = runViewRef.current
     if (!current || current.epoch !== workEpochRef.current) {
       // Nothing live to tear down — a stale epoch means the page already re-retained some
@@ -3438,13 +3609,28 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
           </button>
           <button type="button" className="ec-wb-button" aria-expanded={detailOpen} aria-controls="ec-wb-console-detail"
             onClick={() => setDetailOpen((value) => !value)}>
-            {detailOpen ? '收起详情' : '详情'}
+            {detailOpen ? t('detail.collapse') : t('detail.expand')}
           </button>
-          <button type="button" className="ec-wb-button ec-wb-stop"
-            disabled={!selectedRun || !!control.busy || terminal || state === 'UNKNOWN'}
-            onClick={() => void control.act('cancel')}>
-            {control.busy === 'cancel' ? '请求中…' : t('action.stop')}
-          </button>
+          {/* W-P1b: stop/retry tucked behind a "more" menu to keep the first screen to chat + one
+              "view runs" entry. The stop button stays reachable but no longer crowds the header. */}
+          <details className="ec-wb-more">
+            <summary className="ec-wb-button">{t('home.more')}</summary>
+            <button type="button" className="ec-wb-button ec-wb-stop"
+              disabled={!selectedRun || !!control.busy || terminal || state === 'UNKNOWN'}
+              onClick={() => void control.act('cancel')}>
+              {control.busy === 'cancel' ? t('action.requesting') : t('action.stop')}
+            </button>
+            <button type="button" className="ec-wb-button"
+              disabled={!selectedRun || !!control.busy || terminal}
+              onClick={() => void control.act('retry')}>
+              {control.busy === 'retry' ? t('action.submitting') : '重试运行'}
+            </button>
+            <button type="button" className="ec-wb-button"
+              disabled={!selectedRun || !!control.busy || terminal}
+              onClick={() => void control.act('reconcile')}>
+              {control.busy === 'reconcile' ? t('action.confirming') : '确认已停止'}
+            </button>
+          </details>
         </div>
       </header>
 
@@ -3456,6 +3642,15 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             换绑）。两个分支共用同一个 thread 容器与同一份几何，交换只换内容不换布局；任何时刻
             只挂载一个 SessionProvider，抄本/事件/知识依据仍然只在右栏。 */}
         <div className="ec-wb-console-center">
+          {runUnavailable && !runViewLive
+            ? (
+              <div className="ec-wb-run-unavailable" role="alert" data-reason={runUnavailable.code}>
+                <strong>{t(RUN_SESSION_UNAVAILABLE_TITLE_KEY)}</strong>
+                <span className="ec-wb-muted">{t(runUnavailable.reasonKey as any)}</span>
+                <small className="ec-wb-muted">中心已回到本工作的对话；该运行的记录仍可在右侧查看。</small>
+              </div>
+            )
+            : null}
           <div className="ec-wb-console-thread" data-run-view={runViewLive && runView ? runView.runId : undefined}>
             {runViewLive && runView
               ? (
@@ -3507,11 +3702,11 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
               ? (
                 <div className="ec-wb-form-actions">
                   <button type="button" className="ec-wb-button" disabled={!!control.busy || !terminal}
-                    onClick={() => void control.act('retry')}>{control.busy === 'retry' ? '提交中…' : '重试运行'}</button>
+                    onClick={() => void control.act('retry')}>{control.busy === 'retry' ? t('action.submitting') : '重试运行'}</button>
                   {state === 'UNKNOWN'
                     ? (
                       <button type="button" className="ec-wb-button" disabled={!!control.busy}
-                        onClick={() => void control.act('reconcile')}>{control.busy === 'reconcile' ? '确认中…' : '确认已停止'}</button>
+                        onClick={() => void control.act('reconcile')}>{control.busy === 'reconcile' ? t('action.confirming') : '确认已停止'}</button>
                     )
                     : null}
                 </div>
@@ -3565,7 +3760,10 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                 <InteractionPanel
                   api={api}
                   runId={selectedRun.runId}
-                  refreshToken={interactionToken}
+                  // F07: every live event/poll tick (token) re-reads the pending questions too —
+                  // otherwise a question asked mid-run stayed invisible until another action
+                  // happened to bump the interaction token.
+                  refreshToken={interactionToken + token}
                   onChanged={refreshAll}
                 />
               )
@@ -3604,6 +3802,9 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             <div className="ec-wb-card-head">
               <h3 id="ec-wb-console-artifacts">文件成果</h3>
               <span className="ec-wb-badge">{summary.total}</span>
+              {selectedRun && !artifactsError
+                ? <DeliverableBadge state={deliverableState({ runState: selectedRun.snapshot?.state })} />
+                : null}
             </div>
             {!selectedRun
               ? <p className="ec-wb-empty">此工作还没有执行记录。普通问答可以没有成果。</p>
@@ -3627,7 +3828,15 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                             {artifact.sealedAt
                               ? <button type="button" className="ec-wb-link" onClick={() => {
                                 setDownloadNotice('')
-                                void saveArtifact(selectedRun.runId, artifact.name)
+                                setDownloadRecord(null)
+                                void saveArtifact(selectedRun.runId, artifact.name, artifact.digest)
+                                  .then((saved) => setDownloadRecord(downloadEvidence({
+                                    name: artifact.name,
+                                    revision: selectedRun.snapshot?.revision,
+                                    sealedDigest: artifact.digest,
+                                    verifiedDigest: saved.digest,
+                                    verifiedAt: saved.verifiedAt,
+                                  })))
                                   .catch((reason: unknown) => setDownloadNotice(`下载失败：${errorText(reason)}`))
                               }}>下载</button>
                               : null}
@@ -3644,39 +3853,45 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                         : null}
                     </>
                   )}
+            {downloadRecord
+              ? <p className="ec-wb-muted" role="status" data-testid="download-evidence">下载记录：{downloadEvidenceLine(downloadRecord, formatTime(downloadRecord.verifiedAt))}</p>
+              : null}
             {downloadNotice ? <p className="ec-wb-error-text" role="alert">{downloadNotice}</p> : null}
             </section>
           </section>
 
           <section className="ec-wb-rail-group" aria-labelledby="ec-wb-rail-runs">
             <h2 className="ec-wb-rail-group-title" id="ec-wb-rail-runs">{t('rail.runs')}</h2>
-            <section className="ec-wb-card ec-wb-runs-card" aria-labelledby="ec-wb-console-runs">
-            <div className="ec-wb-card-head">
-              <h3 id="ec-wb-console-runs">运行历史</h3>
+            <details className="ec-wb-card ec-wb-runs-card" aria-labelledby="ec-wb-console-runs">
+            <summary className="ec-wb-card-head">
+              <h3 id="ec-wb-console-runs">{t('runHistory.title')}</h3>
               <span className="ec-wb-badge">{runsTotal}</span>
-            </div>
+            </summary>
             {/* 诚实反馈就地显示：打开运行会话失败（会话未知/无原生会话）不吞掉，也不假装已切换。 */}
-            {viewBusy ? <p className="ec-wb-muted" role="status">正在打开该运行的原生会话…</p> : null}
-            {viewError ? <p className="ec-wb-error-text" role="alert">无法打开该运行的原生会话：{viewError}。对话抄本仍在上方运行记录卡片中。</p> : null}
+            {viewBusy ? <p className="ec-wb-muted" role="status">{t('runHistory.opening')}</p> : null}
+            {viewError ? <p className="ec-wb-error-text" role="alert">{t(RUN_SESSION_UNAVAILABLE_TITLE_KEY)}：{viewError}。{t('runHistory.unavailableHint')}</p> : null}
             <button type="button" className="ec-wb-run-row" aria-current={selectedRunId === null}
               onClick={() => { closeRunView() }}>
               <span className="ec-wb-run-dot" data-tone={selectedRunId === null ? 'ok' : 'muted'} aria-hidden="true" />
               <span className="ec-wb-row-main">
-                <strong>会话对话</strong>
-                <small>绑定会话的实时问答</small>
+                <strong>{t('runHistory.sessionChat')}</strong>
+                <small>{t('runHistory.sessionChatHint')}</small>
               </span>
             </button>
             {runs.length === 0
-              ? <p className="ec-wb-empty">此工作还没有执行记录。</p>
+              ? <p className="ec-wb-empty">{t('runHistory.empty')}</p>
               : runs.map((run) => (
                 <button type="button" className="ec-wb-run-row" key={run.runId}
                   aria-current={run.runId === selectedRunId}
                   onClick={() => { void openRunView(run) }}>
                   <span className="ec-wb-run-dot" data-tone={runTone(run.snapshot?.state)} aria-hidden="true" />
                   <span className="ec-wb-row-main">
-                    <strong>运行 {run.runId.slice(0, 8)}</strong>
+                    <strong>{t('runHistory.runPrefix')} {run.runId.slice(0, 8)}</strong>
                     <small>{relativeTime(run.createdAt, Date.now())} · {runStateText(run.snapshot?.state)}</small>
                   </span>
+                  {runDeliverableEligible(run.snapshot?.state)
+                    ? <DeliverableBadge state={deliverableState({ runState: run.snapshot?.state })} />
+                    : null}
                 </button>
               ))}
             {runsTotal > runs.length && runsLimit < 100
@@ -3688,7 +3903,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             {runsTotal > runsLimit
               ? <p className="ec-wb-muted">已显示最近 {runs.length} 次运行；其余 {runsTotal - runs.length} 次更早的运行未列出。</p>
               : null}
-            </section>
+            </details>
           </section>
 
           {/* 详情在右栏内展开（R4）：打开/切换/收起都不导航、不卸载原生会话；展开的是
@@ -3901,7 +4116,7 @@ function ProjectsPage({ api, data, onReload, selectedProjectId, onSelect }: {
           {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
           <div className="ec-wb-form-actions">
             <button type="button" className="ec-wb-button ec-wb-primary" disabled={busy || !selectedProjectId} onClick={() => void registerSpace()}>
-              {busy ? '提交中…' : '登记空间'}
+              {busy ? t('action.submitting') : '登记空间'}
             </button>
           </div>
         </aside>
@@ -3973,12 +4188,8 @@ function PendingPage({ api, data, onOpen }: {
             )
           })}
           <section className="ec-wb-card" aria-labelledby="ec-wb-collab-note">
-            <div className="ec-wb-card-head"><h2 id="ec-wb-collab-note">协作口径</h2></div>
-            <p className="ec-wb-muted">
-              当前是单操作者部署：没有任务分配或认领，这份清单上的每一项都由你自己处理；
-              所有决定都以你的身份写入记录与审计（发起人/复核人/封存人等字段）。
-              多操作者协作在真实身份系统接入后另行实现（E4-1 门控），现在不做假界面。
-            </p>
+            <div className="ec-wb-card-head"><h2 id="ec-wb-collab-note">{t('collab.title')}</h2></div>
+            <p className="ec-wb-muted">{t('collab.body')}</p>
           </section>
         </div>}
     </div>
@@ -4306,8 +4517,27 @@ function AuditPanel({ api }: { api: WorkbenchApi }) {
   )
 }
 
+/** 执行端确认状态的可读说明：只有摘要与模式都对上才叫「已确认」；其余如实说原因。 */
+function boundaryConsumerText(state: DataBoundaryState): string {
+  if (state.confirmation.confirmed) return '已确认'
+  switch (state.confirmation.reason) {
+    case 'CONSUMER_STATUS_MISSING':
+      return '执行端未上报（插件尚未加载，或状态文件不可读）'
+    case 'CONSUMER_FILE_MISMATCH':
+      return '执行端读取的是另一个配置文件'
+    case 'CONSUMER_RELOAD_REQUIRED':
+      return '开关文件已变更，执行端尚未重新加载'
+    case 'CONSUMER_MODE_MISMATCH':
+      return '执行端采用的模式与保存值不同（可能有环境变量覆盖）'
+    default:
+      return `未确认（${state.confirmation.reason ?? '未知原因'}）`
+  }
+}
+
 /** 数据安全开关（与模型无关，由用户自己决定开/关）。状态存在服务端文件 `.runtime/data-boundary.json`，
- *  业务插件与命令行 `.runtime/data-boundary.cjs` 读的是同一个文件；浏览器本地偏好放不了它。 */
+ *  业务插件与命令行 `.runtime/data-boundary.cjs` 读的是同一个文件；浏览器本地偏好放不了它。
+ *  F10：分别显示「已保存设置」「是否待重新加载」「执行端是否确认」——保存成功不等于所有执行端
+ *  已采用，restartRequired 只是提示，不是生效证明。 */
 function DataBoundaryCard({ api }: { api: WorkbenchApi }) {
   const [state, setState] = useState<Awaited<ReturnType<WorkbenchApi['dataBoundary']>> | null>(null)
   const [error, setError] = useState('')
@@ -4331,22 +4561,43 @@ function DataBoundaryCard({ api }: { api: WorkbenchApi }) {
       setBusy(false)
     }
   }
+  const confirmed = state?.confirmation.confirmed === true
+  const consumer = state?.consumer ?? null
   return (
     <section className="ec-wb-card" aria-labelledby="ec-wb-data-boundary">
       <div className="ec-wb-card-head">
         <h2 id="ec-wb-data-boundary">数据安全</h2>
-        <span className="ec-wb-badge" data-tone={state && !state.dataSecurity ? 'warn' : undefined}>{state ? (state.dataSecurity ? '已开启' : '已关闭') : '读取中'}</span>
+        <span className="ec-wb-badge" data-tone={state && !state.dataSecurity ? 'warn' : undefined}>
+          {state ? `已保存：${state.dataSecurity ? '开启' : '关闭'}` : '读取中'}
+        </span>
       </div>
       <p className="ec-wb-muted">与模型无关，由你决定。开启：插件不读取 Cover / Approval，受试者号与 DM/DBD 评审意见只计数；关闭：以上内容原值可读。</p>
       <div className="ec-wb-row">
         <span className="ec-wb-row-main">
-          <strong>脱敏边界{state ? (state.dataSecurity ? '：生效中' : '：已放开') : ''}</strong>
-          <small className="ec-wb-muted">{error || (state?.exists ? '开关文件已保存' : '尚无开关文件，按默认（开启）运行')}</small>
+          <strong>已保存设置：{state ? (state.dataSecurity ? '开启（脱敏）' : '关闭（全量可读）') : '读取中'}</strong>
+          <small className="ec-wb-muted">
+            {error || (state?.exists
+              ? `保存于 ${state.savedAt ? new Date(state.savedAt).toLocaleString() : '未知时间'}；文件 ${state.file}（${state.source}）`
+              : '尚无开关文件，按默认（开启）运行')}
+          </small>
         </span>
         <button type="button" className="ec-wb-button" disabled={busy || !state || state.dataSecurity === true} onClick={() => void flip(true)}>开启</button>
         <button type="button" className="ec-wb-button" disabled={busy || !state || state.dataSecurity === false} onClick={() => void flip(false)}>关闭</button>
       </div>
-      <p className="ec-wb-muted">改动立即写入开关文件；插件工具的说明在插件加载时选定，重启 WebUI 后完全生效。</p>
+      <div className="ec-wb-row" data-ec-boundary-consumer={confirmed ? 'confirmed' : 'pending'}>
+        <span className="ec-wb-row-main">
+          <strong>执行端：{state ? boundaryConsumerText(state) : '读取中'}</strong>
+          <small className="ec-wb-muted">
+            {consumer
+              ? `${consumer.pluginId}${consumer.pluginVersion ? `@${consumer.pluginVersion}` : ''} 于 ${new Date(consumer.loadedAt).toLocaleString()} 加载为 ${consumer.mode === 'full' ? '全量' : '脱敏'}；配置来源 ${consumer.source}`
+              : '尚无执行端状态文件；插件下次加载时会写入。'}
+          </small>
+        </span>
+      </div>
+      <p className="ec-wb-muted">
+        改动立即写入开关文件；插件工具的说明与提示词在插件加载时选定，需重启 WebUI 后执行端才会重新加载。
+        {state?.restartRequired ? '（此处只证明已保存，不代表执行端已采用；以上「执行端」一行为实际确认结果。）' : ''}
+      </p>
     </section>
   )
 }
@@ -4365,33 +4616,33 @@ function SettingsPage({ api, data, onReload }: {
   return (
     <div className="ec-wb-page">
       <header className="ec-wb-page-head">
-        <div><h1>平台设置</h1><p className="ec-wb-muted">执行模型、平台连接与运行状态。业务平台独立维护，执行引擎通过版本化适配层接入。</p></div>
+        <div><h1>{t('settings.title')}</h1><p className="ec-wb-muted">{t('settings.subtitle')}</p></div>
       </header>
       <div className="ec-wb-home-grid">
         <div className="ec-wb-stack">
           <section className="ec-wb-card" aria-labelledby="ec-wb-identity">
-            <div className="ec-wb-card-head"><h2 id="ec-wb-identity">身份与部署</h2><span className="ec-wb-badge" data-tone="warn">单操作者部署</span></div>
+            <div className="ec-wb-card-head"><h2 id="ec-wb-identity">{t('settings.identity')}</h2><span className="ec-wb-badge" data-tone="warn">{t('settings.identityBadge')}</span></div>
             <dl className="ec-wb-facts">
-              <dt>部署形态</dt>
-              <dd>本地单操作者：控制面由本机进程持有，无登录页、无多用户认证。</dd>
-              <dt>操作者</dt>
-              <dd>控制面按固定身份（local-operator 模式，不校验调用方）在服务端执行授权检查；同一台机器上的所有操作都记在这一个操作者名下。</dd>
-              <dt>隔离</dt>
-              <dd>无多用户隔离、无 SSO/多租户。这些能力尚未生效，因此界面不显示登录或权限管理——不显示不等于已具备。</dd>
-              <dt>数据授权</dt>
-              <dd>由 IT、API 与执行环境承担；工作台只登记资料引用与摘要，不读取目录内容。</dd>
-              <dt>审计</dt>
-              <dd>所有操作记入下方审计链，可导出核对；审计辅助追溯，不是电子签名。</dd>
+              <dt>{t('settings.form')}</dt>
+              <dd>{t('settings.identity')}: local-operator</dd>
+              <dt>{t('settings.operator')}</dt>
+              <dd>local-operator</dd>
+              <dt>{t('settings.isolation')}</dt>
+              <dd>none</dd>
+              <dt>{t('settings.dataAuth')}</dt>
+              <dd>IT/API</dd>
+              <dt>{t('settings.audit')}</dt>
+              <dd>{t('settings.auditHint')}</dd>
             </dl>
-            <p className="ec-wb-muted">真实企业认证（SSO/多租户）须按 IT 合同另行接入；接入之前界面保持诚实标注，不冒充已启用授权。</p>
+            <p className="ec-wb-muted">{t('settings.identityBadge')}</p>
           </section>
           <PreferencesCard />
           <MyHabitsCard api={api} />
           <ModelDefaultPanel api={api} catalog={catalog} preference={data.models?.preference} onReload={onReload} />
           <DataBoundaryCard api={api} />
           <section className="ec-wb-card" aria-labelledby="ec-wb-model-catalog">
-            <div className="ec-wb-card-head"><h2 id="ec-wb-model-catalog">模型目录</h2><span className="ec-wb-badge">{catalog?.entries?.length ?? 0}</span></div>
-            <p className="ec-wb-muted">目录只列出经部署登记并接入的模型；选择随运行冻结，切换不会改写已有记录。</p>
+            <div className="ec-wb-card-head"><h2 id="ec-wb-model-catalog">{t('settings.modelCatalog')}</h2><span className="ec-wb-badge">{catalog?.entries?.length ?? 0}</span></div>
+            <p className="ec-wb-muted">{t('settings.modelCatalogHint')}</p>
             {!catalog || (catalog.entries ?? []).length === 0
               ? <p className="ec-wb-empty">平台尚未登记模型目录；创建运行前需要部署登记。</p>
               : (catalog.entries ?? []).map((entry) => {
@@ -4494,6 +4745,11 @@ interface SessionWorkEntry {
   application: ConversationApplication | null
 }
 
+/** The page-level status line. A restore notice holds its COPY KEY and is translated at render
+ *  time, so a language switch re-renders the same notice in the newly selected locale; authored
+ *  text (a control-plane error detail) is kept verbatim and never "translated". */
+type PageNotice = { copy: CopyKey } | { text: string }
+
 export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, beginNavigation, watchWorkSession, createSession, renderSlot, sessionList, refreshSessionList, route, platformSelected, publishConversationApplication }: WorkbenchPageProps) {
   const api = useMemo(() => new WorkbenchApi(API_BASE), [])
   // 单侧栏架构：主区执行侧栏派发的导航命令。命令处理放在 ref 中，任何渲染后都指向最新闭包，
@@ -4515,7 +4771,12 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   const [data, setData] = useState<WorkbenchBootstrap | null>(null)
   const [error, setError] = useState('')
   const [opening, setOpening] = useState('')
-  const [notice, setNotice] = useState('')
+  // The status line keeps its copy key until the next navigation replaces it, so the wording is
+  // always rendered in the CURRENT locale.
+  const [notice, setNoticeState] = useState<PageNotice | null>(null)
+  const setNotice = useCallback((value: string | { copy: CopyKey }): void => {
+    setNoticeState(typeof value === 'string' ? (value === '' ? null : { text: value }) : value)
+  }, [])
   const [networkHint, setNetworkHint] = useState('')
   const [detailWork, setDetailWork] = useState<WorkbenchItem | null>(null)
   const [focusRunId, setFocusRunId] = useState<string | undefined>(undefined)
@@ -4627,7 +4888,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       } catch (reason) {
         if (!errorText(reason).includes('unknown session')) throw reason
         if (sessionList.getSnapshot().ids.some((id) => id === sessionId) || Date.now() >= deadline) throw reason
-        await refreshSessionList().catch(() => undefined)
+        await refreshSessionList()
         await new Promise((resolve) => { setTimeout(resolve, 200) })
       }
     }
@@ -4654,38 +4915,71 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     closeCreate()
   }, [closeCreate])
 
-  /** `silent` marks a refresh-restore: a coordinate that no longer resolves is forgotten and the
-   *  shell falls back to the works page instead of announcing a failure for a stale view.
+  /** `silent` marks a refresh-restore: a coordinate that no longer resolves is reported as
+   *  unavailable and forgotten (D22) — a restore never auto-creates a replacement conversation,
+   *  and the shell falls back to the works page with the honest reason on screen.
    *  WP3: the whole navigation runs under one intent — a superseded intent (newer openWork, host
    *  panel switch, unmount) commits nothing and releases only the reference it retained. */
+  // A transient restore must not let the root mirror overwrite a valid saved URL/storage.
+  const preserveRestore = useRef(false)
+  /** Leave every open coordinate for the works entry. The SAVED coordinate is untouched: a
+   *  transient failure keeps it for a retry, a terminal one clears it separately. */
+  const resetView = () => {
+    setPage('works')
+    setSessionWork(null)
+    setHistorySession(null)
+    setDetailWork(null)
+    setFocusRunId(undefined)
+    closeCreate()
+  }
+  const invalidateRestore = () => {
+    preserveRestore.current = false
+    clearInvalidView()
+    resetView()
+  }
   const openWork = useCallback(async (workId: string, options?: { focusRunId?: string; silent?: boolean }) => {
     const silent = options?.silent === true
+    preserveRestore.current = silent
     const intent = gateRef.current.begin()
     setOpening(workId)
-    if (!silent) setNotice('')
+    // Any navigation supersedes the previous status line — a stale failure notice must never sit
+    // above a view the employee has since reached (the reported "failure + old session" state).
+    setNotice('')
     try {
       const context = await api.workContext(workId)
-      // silent = boot restore（restoring 遮罩挡住一切交互）：intent 失效只可能来自宿主自己的
-      // 首屏 panel 动作（selectPanel abort 所有 pending navigation），不是一次新的用户导航，
-      // 所以恢复照常提交；用户点击路径保持 WP3 语义（失效即放弃）。
-      if (!intent.current() && !silent) return
-      // 历史只读入口（W5/R4）：归档工作不再挂载原生会话——打开即只读详情页，记录与成果照常
-      // 可查，不新建对话，也不会把归档工作送回带运行待办的控制台。
-      if (context.work.state === 'ARCHIVED') {
-        if (!silent) setNotice('这项工作已归档，已打开只读详情。')
-        openDetail({
-          workId,
-          title: context.work.title,
-          projectId: context.work.projectId,
-          appId: context.app.appId,
-          appVersion: context.app.appVersion,
-          state: 'ARCHIVED',
-        }, options?.focusRunId)
+      if (!intent.current()) return
+      const sessionId = context.binding?.sessionId ?? context.sessionId
+      const decision = restoreDecision({
+        silent,
+        archived: context.work.state === 'ARCHIVED',
+        hasSession: sessionId != null,
+      })
+      // A refresh/deep-link restore never rebuilds a conversation the platform no longer
+      // associates: it reports the saved view as unavailable and forgets the coordinate.
+      if (decision.open === 'unavailable') {
+        setNotice({ copy: 'restore.unavailable' })
+        invalidateRestore()
         return
       }
-      const sessionId = context.binding?.sessionId ?? context.sessionId
-      if (!sessionId) {
-        if (!silent) setNotice('正在为这项工作创建对话，已打开详情页。')
+      if (decision.open === 'detail') {
+        // 历史只读入口（W5/R4）：归档工作不再挂载原生会话——打开即只读详情页，记录与成果照常
+        // 可查，不新建对话，也不会把归档工作送回带运行待办的控制台。
+        if (context.work.state === 'ARCHIVED') {
+          if (!silent) setNotice({ copy: 'restore.archived' })
+          openDetail({
+            workId,
+            title: context.work.title,
+            projectId: context.work.projectId,
+            appId: context.app.appId,
+            appVersion: context.app.appVersion,
+            state: 'ARCHIVED',
+          }, options?.focusRunId)
+          return
+        }
+        // An explicit click on an unbound Work opens the detail page, which explains the binding
+        // step before anything is created (a restore never reaches here — see above). The notice
+        // states the truth: nothing was created and nothing was bound yet.
+        if (!silent) setNotice({ copy: 'restore.unbound' })
         openDetail({
           workId,
           title: context.work.title,
@@ -4696,16 +4990,19 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         })
         return
       }
+      if (!sessionId) return // restoreDecision routed every session-less case above; type guard only.
       if (!context.binding?.domainId) {
-        if (!silent) setNotice('此工作缺少执行环境绑定，暂无法关联对话提交记录。')
+        setNotice({ copy: 'restore.domain' })
+        if (silent) invalidateRestore()
         return
       }
       const reference = await retainKnownSession(sessionId)
-      if (!intent.current() && !silent) {
+      if (!intent.current()) {
         // The intent expired while retaining: release only this navigation's own reference.
         releaseSession(reference)
         return
       }
+      preserveRestore.current = false
       watchWorkSession({ workId, domainId: context.binding.domainId, sessionId, since: context.binding.createdAt })
       setDetailWork(null)
       setFocusRunId(options?.focusRunId)
@@ -4714,10 +5011,29 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         application: { appId: context.app.appId, appVersion: context.app.appVersion, displayName: context.app.displayName },
       })
     } catch (reason) {
-      console.error(`[platform-workbench] open work failed: ${errorText(reason)}`)
+      const access = accessStateFrom(reason)
+      console.error(`[platform-workbench] open work failed: ${access.message}`)
       if (!intent.current()) return
-      if (silent) clearPersistedView()
-      else setNotice(`无法打开工作：${errorText(reason)}`)
+      if (silent) {
+        // A restore that no longer resolves is shown honestly instead of silently swallowed: the
+        // employee learns why the saved view did not come back, and the stale coordinate is dropped.
+        // A transport failure keeps the TARGET coordinate (URL and sessionStorage agree, a refresh
+        // retries it) and returns to the entry — the previous view never stays on screen under a
+        // URL that names another target.
+        const action = restoreFailureAction(reason)
+        setNotice({ copy: action.copy })
+        if (action.clear) invalidateRestore()
+        else {
+          preserveRestore.current = true
+          writePersistedView(coordinateFor({
+            sessionWorkId: workId,
+            ...(options?.focusRunId ? { focusRunId: options.focusRunId } : {}),
+          }))
+          resetView()
+        }
+      } else {
+        setNotice(`无法打开工作：${access.message}`)
+      }
     } finally {
       if (intent.current()) setOpening('')
       else setOpening((current) => (current === workId ? '' : current))
@@ -4753,16 +5069,13 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
    * workspace directory; a missing execution domain is registered first (local deployment). The
    * binding carries the real session id and the application release digest the context returned.
    */
-  const bindWorkSession = useCallback(async (context: WorkContext): Promise<{ sessionId: string; domainId: string }> => {
+  const bindWorkSession = useCallback(async (context: WorkContext): Promise<{ sessionId: string; domainId: string } | { needsDomain: true }> => {
     if (!context.workspace) throw new Error('BINDING_WORKSPACE_REQUIRED')
     let domain = selectBindingDomain((await api.domains()).items)
     if (!domain) {
-      const created = await api.createDomain({ kind: 'local' })
-      domain = {
-        domainId: created.domainId,
-        kind: created.kind === 'hosted' ? 'hosted' : 'local',
-        state: created.state ?? 'UNKNOWN',
-      }
+      // W-P2d: do not silently create a local execution domain inside the bind call.
+      // Surface NEEDS_DOMAIN so the UI can ask the operator to explicitly register one.
+      return { needsDomain: true }
     }
     const sessionId = await createSession({ cwd: context.workspace.directory })
     await api.bindWorkSession(context.work.workId, bindingDraft(context, domain.domainId, sessionId))
@@ -4773,7 +5086,8 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   const closeSessionView = useCallback(() => { setSessionWork(null) }, [])
 
   /** Open a session straight from 历史会话: native Q&A only — no Work binding, no correlation. */
-  const openHistorySession = useCallback(async (sessionId: string, title: string) => {
+  const openHistorySession = useCallback(async (sessionId: string, title: string, silent = false) => {
+    preserveRestore.current = silent
     const intent = gateRef.current.begin()
     setNotice('')
     try {
@@ -4785,10 +5099,21 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       setSessionWork(null)
       setDetailWork(null)
       setFocusRunId(undefined)
+      preserveRestore.current = false
       setHistorySession({ sessionId, title, reference })
       closeCreate()
     } catch (reason) {
-      if (intent.current()) setNotice(`无法打开历史会话：${errorText(reason)}`)
+      if (!intent.current()) return
+      if (silent) {
+        const action = restoreFailureAction(reason)
+        setNotice({ copy: action.copy })
+        if (action.clear) invalidateRestore()
+        else {
+          preserveRestore.current = true
+          writePersistedView(coordinateFor({ historySessionId: sessionId, historySessionTitle: title }))
+          resetView()
+        }
+      } else setNotice(`无法打开历史会话：${errorText(reason)}`)
     }
   }, [retainKnownSession, releaseSession, closeCreate])
 
@@ -4834,6 +5159,8 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   }
 
   const selectPage = (next: WorkbenchView) => {
+    gateRef.current.begin()
+    preserveRestore.current = false
     setPage(next)
     setSessionWork(null)
     setHistorySession(null)
@@ -4851,6 +5178,10 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   }
 
   const openDetail = (work: WorkbenchItem, runId?: string) => {
+    gateRef.current.begin()
+    preserveRestore.current = false
+    setSessionWork(null)
+    setHistorySession(null)
     setFocusRunId(runId)
     setDetailWork(work)
     closeCreate()
@@ -4886,6 +5217,26 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     }
   }
 
+  const restoreDetail = async (workId: string, runId?: string) => {
+    const intent = gateRef.current.begin()
+    preserveRestore.current = true
+    setNotice('')
+    try {
+      const work = await resolveWork(workId)
+      if (intent.current()) openDetail(work, runId)
+    } catch (reason) {
+      if (!intent.current()) return
+      const action = restoreFailureAction(reason)
+      setNotice({ copy: action.copy })
+      if (action.clear) invalidateRestore()
+      else {
+        preserveRestore.current = true
+        writePersistedView(coordinateFor({ detailWorkId: workId, ...(runId ? { focusRunId: runId } : {}) }))
+        resetView()
+      }
+    }
+  }
+
   // ── Refresh survival ──────────────────────────────────────────────────────────
   // F5 must return the employee to the view they were in — the native WebUI behavior this page is
   // required to match — instead of flashing the works list while their chat disappears. The view
@@ -4915,12 +5266,9 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   const applyViewRef = useRef<(view: PersistedView) => void>(() => {})
   applyViewRef.current = (view) => {
     if (view.sessionWorkId) void openWork(view.sessionWorkId, { focusRunId: view.focusRunId, silent: true })
-    else if (view.historySessionId) void openHistorySession(view.historySessionId, view.historySessionTitle ?? '历史会话')
+    else if (view.historySessionId) void openHistorySession(view.historySessionId, view.historySessionTitle ?? '历史会话', true)
     else if (view.detailWorkId) {
-      const intent = gateRef.current.begin()
-      void resolveWork(view.detailWorkId)
-        .then((work) => { if (intent.current()) openDetail(work, view.focusRunId) })
-        .catch(() => {})
+      void restoreDetail(view.detailWorkId, view.focusRunId)
     } else if (view.page && WORKBENCH_VIEWS.includes(view.page as WorkbenchView)) selectPage(view.page as WorkbenchView)
   }
 
@@ -4942,23 +5290,36 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     const saved = savedViewRef.current
     const finish = () => { savedViewRef.current = null; setRestoring(false) }
     if (!saved) { finish(); return }
+    const stillWaiting = gateRef.current.checkpoint()
     const { sessionWorkId, historySessionId, historySessionTitle, detailWorkId, focusRunId } = saved
     void (async () => {
       try {
         // 首屏面板选择会 abort 打进行中的导航 intent（WP3 宿主合同），恢复必须排在它之后，
         // 否则 F5/深链的会话恢复会被 selectPanel 静默打断（A07）。
         await platformSelected
+        if (!stillWaiting()) return
         if (sessionWorkId) {
           await openWork(sessionWorkId, { focusRunId, silent: true })
         } else if (historySessionId) {
-          await openHistorySession(historySessionId, historySessionTitle ?? '历史会话')
+          await openHistorySession(historySessionId, historySessionTitle ?? '历史会话', true)
         } else if (detailWorkId) {
-          openDetail(await resolveWork(detailWorkId), focusRunId)
+          await restoreDetail(detailWorkId, focusRunId)
         } else if (saved.page && WORKBENCH_VIEWS.includes(saved.page as WorkbenchView)) {
           selectPage(saved.page as WorkbenchView)
         }
-      } catch {
-        clearPersistedView()
+      } catch (reason) {
+        // The saved coordinate no longer resolves (revoked Work, deleted session): say so plainly
+        // and drop it, instead of silently pretending the restore never happened. A transport
+        // failure keeps the same coordinate for the next refresh and shows the entry.
+        if (!stillWaiting()) return
+        const action = restoreFailureAction(reason)
+        setNotice({ copy: action.copy })
+        if (action.clear) invalidateRestore()
+        else {
+          preserveRestore.current = true
+          writePersistedView(saved)
+          resetView()
+        }
       }
     })().finally(finish)
     // The restore runs exactly once, at boot, against the boot-time callbacks.
@@ -4967,7 +5328,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   useEffect(() => {
     // While a restore is settling, the mirror keeps its saved coordinate so a second F5 during the
     // fetch still restores — never clears what it is about to restore.
-    if (restoring) return
+    if (restoring || preserveRestore.current) return
     const view: PersistedView = { page }
     if (detailWork) view.detailWorkId = detailWork.workId
     if (sessionWork) view.sessionWorkId = sessionWork.workId
@@ -4984,8 +5345,16 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       if (globalThis.location && globalThis.location.hash !== hash) {
         const url = `${globalThis.location.pathname}${globalThis.location.search}${hash}`
         const key = viewKey(view)
-        if (key !== lastKeyRef.current) { globalThis.history?.pushState(null, '', url); lastKeyRef.current = key }
+        // An archived deep link `#/work/<id>` becomes `#/detail/<id>`: the same Work, canonicalised
+        // into its read-only detail. Replace that entry instead of pushing a second one, or Back
+        // would return to the dead `#/work/<id>` hash and the page would canonicalise forward again
+        // (a Back loop). An ordinary navigation to another view still pushes.
+        const canonical = isCoordinateCanonicalisation(globalThis.location.hash, view, {
+          targetIsReadOnly: detailWork?.state === 'ARCHIVED',
+        })
+        if (key !== lastKeyRef.current && !canonical) globalThis.history?.pushState(null, '', url)
         else globalThis.history?.replaceState(null, '', url)
+        lastKeyRef.current = key
       }
     } catch {
       // A navigation-restricted shell keeps the sessionStorage coordinate only.
@@ -5085,6 +5454,10 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     )
     : null
 
+  // The status line is translated HERE, not where it was raised: a language switch then re-renders
+  // the very same notice in the newly selected locale.
+  const noticeText = notice === null ? '' : ('text' in notice ? notice.text : t(notice.copy, preferences.locale))
+
   const shell = (children: ReactNode, options: { session?: boolean; desk?: boolean } = {}) => {
     // 基准图 B1/B2：顶栏从「📁 项目名 / 视图名」两级面包屑开始，右侧是「全局搜索 Ctrl K」与
     // 一个有名称的工具菜单（刷新/紧凑/专家诊断收纳其中，不删除）。连接状态在全局轨底部。
@@ -5140,10 +5513,11 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
                 <DeskToolsMenu
                   open={toolsOpen}
                   onOpenChange={setToolsOpen}
+                  label={t('desk.tools', preferences.locale)}
                   actions={[
-                    { id: 'refresh', label: '刷新平台数据', onSelect: () => void load() },
-                    { id: 'compact', label: '紧凑布局', checked: compact, onSelect: toggleCompact },
-                    { id: 'expert', label: '专家诊断', checked: expert, onSelect: toggleExpert },
+                    { id: 'refresh', label: t('desk.menuRefresh', preferences.locale), onSelect: () => void load() },
+                    { id: 'compact', label: t('desk.menuCompact', preferences.locale), checked: compact, onSelect: toggleCompact },
+                    { id: 'expert', label: t('desk.menuExpert', preferences.locale), checked: expert, onSelect: toggleExpert },
                   ]}
                 />
               </div>
@@ -5197,7 +5571,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
             {deskIndexNode}
           </section>
           <main id="ec-wb-content" className={options.session ? 'ec-wb-main ec-wb-main-session' : 'ec-wb-main'}>
-            {networkHint || notice ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || notice}</p> : null}
+            {networkHint || noticeText ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || noticeText}</p> : null}
             {children}
           </main>
           {/* 索引收起后的临时面板：与右栏资料面板共用一个槽位（deskPanel），同时只有一个；只在
@@ -5216,7 +5590,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         {topbar}
         <div className="ec-wb-shell">
           <main id="ec-wb-content" className={options.session ? 'ec-wb-main ec-wb-main-session' : 'ec-wb-main'}>
-            {networkHint || notice ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || notice}</p> : null}
+            {networkHint || noticeText ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || noticeText}</p> : null}
             {children}
           </main>
         </div>

@@ -340,7 +340,9 @@ export const DESK_CSS = `
      声明一次，本块只保留配色、间距与字号。模板字符串内不要写反引号。 */
   .ec-wb.ec-wb-desk-outer { background: #f2f6f4; }
   .ec-wb.ec-wb-desk { background: #fff; }
-  .ec-wb .ec-wb-desk-index { width: 284px; background: #fbfdfc; border-right: 1px solid #dce8e6; }
+  /* 索引列宽由 Desk frame 的网格区域声明（:29/:36），这里不再无条件覆盖 width——
+     否则 <1120px 单列时 width:284px 会与 display:none 竞争并残留几何（2026-11-29 收口）。 */
+  .ec-wb .ec-wb-desk-index { background: #fbfdfc; border-right: 1px solid #dce8e6; }
   .ec-wb .ec-wb-desk-brand { color: #102e35; padding: 22px 15px 3px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
   .ec-wb .ec-wb-desk-brand small { display: none; }
   .ec-wb .ec-wb-desk-index-head { padding: 18px 15px 10px; gap: 12px; }
@@ -368,7 +370,9 @@ export const DESK_CSS = `
   .ec-wb .ec-wb-console-head { padding: 23px 34px 14px; border-bottom: 1px solid #edf2f0; }
   .ec-wb .ec-wb-console-crumb { color: #71908d; font-size: 12px; }
   .ec-wb .ec-wb-console-title { color: #102e35; font-size: 20px; letter-spacing: -.035em; }
-  .ec-wb .ec-wb-console-body { grid-template-columns: minmax(0, 1fr) 292px; gap: 0; }
+  /* console-body 列宽由 styles.ts 的基础规则与 @media 响应式声明（:597/:648/:653），
+     这里不再无条件覆盖 grid-template-columns——否则 ≤980px 的 flex 竖排会被 292px 两列盖掉
+     （2026-11-29 收口）。 */
   .ec-wb .ec-wb-console-center { background: #fff; overflow: hidden; }
   /* 中心只有一个原生会话流（2026-11-23）：thread 占满中心列全高，运行视图不再叠加其上。 */
   .ec-wb .ec-wb-console-thread { width: 100%; max-width: 100%; min-height: 0; height: auto; flex: 1 1 auto; margin: 0; padding: 0; overflow: hidden; border-top: 0; }
