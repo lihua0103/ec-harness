@@ -3,7 +3,7 @@
  *  来源是已交付的平台文档与实测代码行为：故障排查按症状、配额与模型拒绝码、备份恢复、交付包状态机、
  *  升级迁移。这里只登记可复述的**运行/故障处置契约**，不含任何临床内容，也不把某次演练的偶然现象写成通用规则。
  *  正文单一来源：本文件；knowledge/manifest.json 只登记索引，不复制正文。 */
-import type { KnowledgeDraft } from '../../platform-knowledge/src/schema.js';
+import type { KnowledgeDraft } from '@ec-clinical/platform-knowledge/src/schema.js';
 
 export const CONTROL_PLUGIN_ID = 'ec-platform-control';
 export const CONTROL_SEED_VERSION = '2026.11.20.1';

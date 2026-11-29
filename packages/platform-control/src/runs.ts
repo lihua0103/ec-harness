@@ -1,6 +1,6 @@
 /** Persistent runs: every transition is CAS-checked, evented and audited. */
 import { createHash, randomUUID } from 'node:crypto';
-import { RunLedger, type RunEvent } from '../../platform-runtime/src/run.js';
+import { RunLedger, type RunEvent } from '@ec-clinical/platform-runtime';
 import { PlatformError } from './registry.js';
 import { validateRunInput } from './input-schema.js';
 import { PlatformStore, type AppRecord, type InputCommit, type RunRecord } from './store.js';
@@ -26,6 +26,9 @@ export const runInputDigest = digest;
 const MAX_INPUT_BYTES = 1024 * 1024;
 
 export class RunRepository {
+  /** Optional terminal sink (A/B: knowledge usage aggregate). Called once per apply that lands a
+   *  terminal state, INSIDE the same store transaction; failures must not break the transition. */
+  onTerminalRun?: (record: RunRecord, actor: string) => void;
   constructor(private readonly store: PlatformStore) {}
 
   create(
@@ -118,6 +121,7 @@ export class RunRepository {
   apply(runId: string, event: RunEvent, expectedRevision: number, actor: string): RunRecord {
     return this.store.transaction(() => {
       const current = this.get(runId);
+      const previousState = current.snapshot.state;
       const ledger = RunLedger.fromSnapshot(current.snapshot);
       const snapshot = ledger.apply(event, expectedRevision);
       const next = this.store.runUpdate(snapshot, expectedRevision, event, actor);
@@ -139,6 +143,7 @@ export class RunRepository {
       // reason so an operator can see why it never started.
       if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(snapshot.state)) {
         this.store.outboxCancelRun(runId, `RUN_${snapshot.state}`);
+        if (previousState !== snapshot.state) this.onTerminalRun?.(next, actor);
       }
       metrics.counter('platform_run_transition', { to: snapshot.state });
       return next;

@@ -5,14 +5,14 @@ import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import { PlatformControlService, type ControlStatus } from './service.js';
 import { PlatformError } from './registry.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
-import { RunError } from '../../platform-runtime/src/run.js';
+import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
 import { configureControlService, startControlRuntime } from './bootstrap.js';
 import { publicCatalog } from './models.js';
-import { InProcessKnowledgeAccess } from '../../platform-knowledge/src/access.js';
-import type { KnowledgeService } from '../../platform-knowledge/src/service.js';
-import type { KnowledgeContext } from '../../platform-knowledge/src/schema.js';
-import type { KnowledgeSnapshot } from '../../platform-knowledge/src/snapshot-readonly.js';
+import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
+import type { KnowledgeService } from '@ec-clinical/platform-knowledge/src/service.js';
+import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/src/schema.js';
+import type { KnowledgeSnapshot } from '@ec-clinical/platform-knowledge/src/snapshot-readonly.js';
 import type { AppState, AppReleaseDraft, WorkState } from './store.js';
 
 export type { Config } from './config.js';
@@ -97,43 +97,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
     });
   }
-  // KA12/M2-02：把终端运行事实投影为“待分析”事件——不是候选，也不改写 Run 状态。
-  // 知识智能体随后按同一 eventId 提出候选；重复投递由知识服务按 (eventId, contributor, version) 去重。
-  // T04：控制面已把事件持久入队（knowledge_capture_outbox），本 sink 在泵投递时执行；
-  // 返回 outcome 让泵区分交付成功 / RETRY_REQUIRED / 已记录的显式冲突结局。
-  service.setKnowledgeCaptureSink((event) => {
-    if (event.kind !== 'run.failed' && event.kind !== 'run.unknown' && event.kind !== 'qc.completed') return;
-    if (!event.pluginId || !event.projectId) return;
-    const knowledge = ctx.get('clinicalKnowledge') as
-      | {
-          captureFromProjection: (
-            context: { pluginId: string; projectId: string },
-            input: unknown,
-          ) => { outcome?: string } | void;
-        }
-      | undefined;
-    if (!knowledge) return;
-    // 知识事件合同只认 run.failed / program.revised / qc.completed / business.clarified；
-    // run.unknown 投影为 run.failed（同一去重键与处置），复核决定投影为 qc.completed，事件 ID 用 reviewId。
-    const knowledgeKind = event.kind === 'qc.completed' ? 'qc.completed' : 'run.failed';
-    const eventId = event.kind === 'qc.completed' && event.review
-      ? `review:${event.review.reviewId}`
-      : event.runId;
-    return knowledge.captureFromProjection(
-      { pluginId: event.pluginId, projectId: event.projectId },
-      {
-        event: {
-          eventId,
-          contributor: 'platform-control',
-          projectionVersion: '1',
-          kind: knowledgeKind,
-          runId: event.runId,
-          inputDigest: event.inputDigest,
-        },
-        disposition: 'PENDING_ANALYSIS',
-      },
-    );
-  });
+  // L01: run/QC facts remain in the authorized task domain. Do not install a
+  // legacy projection sink: experience writes use the independently checked API.
   ctx.provide('platformControl', service);
   ctx.effect(() => () => service.close());
   // WP4: identical reconcile-before-schedule ordering as the HTTP entry.
@@ -165,6 +130,33 @@ export function apply(ctx: Context, config: Config = {}): void {
           operator(exec);
           return service.status();
         });
+      },
+    }),
+  );
+  // D26：outbox 对账与候选冻结清单（只读；重放/派发不开放给工具面）。
+  ctx.tools.register(
+    defineTool({
+      name: 'platform_outbox_reconcile',
+      description:
+        '对账两套持久 outbox：列出派发滞留/退避/认领过期/死信（每个 Run 最新一条消息）、知识捕获状态计数、幂等键重复组与去重的知识重投事实。只读，不重放；窗口与读不到的字段在 verdict.limits 中如实标注。',
+      parameters: { limit: { type: 'number', description: '扫描 Run 数上限（1..2000，缺省 500）。' } },
+      output,
+      async execute(args, exec) {
+        return run(() => service.outboxReconciliation(operator(exec), {
+          ...(args.limit !== undefined ? { limit: Math.min(Math.max(Math.trunc(args.limit), 1), 2_000) } : {}),
+        }));
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'platform_candidate_freeze_manifest',
+      description:
+        '生成候选冻结输入清单：ACTIVE 发布与执行计划、默认发布指针、发布审批、模型目录、知识发布指针的版本与摘要，构成可复算的 manifestDigest。不含凭据、运行输入或正文。供 D30/D32 冻结 RC 使用。',
+      parameters: {},
+      output,
+      async execute(_args, exec) {
+        return run(() => service.candidateFreezeManifest(operator(exec)));
       },
     }),
   );
@@ -553,6 +545,9 @@ export function apply(ctx: Context, config: Config = {}): void {
         inputJson: { ...string, required: true, description: '运行输入 JSON；≤1MB。' },
         modelSelectionId: { ...string, description: '平台模型目录中的 selectionId。' },
         modelOptionsJson: { ...string, description: '可选模型参数 JSON。' },
+        scenario: { ...string, description: 'D20 场景标签（部署元数据，1..80 位字母数字/._:-）；缺省 default。' },
+        riskLevel: { ...string, description: 'D20 风险等级标签；缺省 standard。' },
+        idempotencyKey: { ...string, description: 'D20 幂等键（同一 app 内唯一）；同一键重复提交按既有 Run 拒绝。' },
       },
       output,
       async execute(args, exec) {
@@ -566,6 +561,9 @@ export function apply(ctx: Context, config: Config = {}): void {
             service.createWorkRun(args.workId, input, principal, {
               ...(args.modelSelectionId !== undefined ? { modelSelectionId: args.modelSelectionId } : {}),
               ...(modelOptions !== undefined ? { modelOptions } : {}),
+              ...(args.scenario !== undefined ? { scenario: args.scenario } : {}),
+              ...(args.riskLevel !== undefined ? { riskLevel: args.riskLevel } : {}),
+              ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
             }),
           );
         });
@@ -583,6 +581,9 @@ export function apply(ctx: Context, config: Config = {}): void {
         inputJson: { ...string, required: true, description: '运行输入 JSON；≤1MB。' },
         modelSelectionId: { ...string, description: '平台模型目录中的 selectionId；不接受 provider/model 字符串路由。' },
         modelOptionsJson: { ...string, description: '可选模型参数 JSON（如 reasoningEffort/maxTokens）；须在目录项允许范围内。' },
+        scenario: { ...string, description: 'D20 场景标签；缺省 default。直接创建无项目作用域。' },
+        riskLevel: { ...string, description: 'D20 风险等级标签；缺省 standard。' },
+        idempotencyKey: { ...string, description: 'D20 幂等键（同一 app 内唯一）。' },
       },
       output,
       async execute(args, exec) {
@@ -596,6 +597,9 @@ export function apply(ctx: Context, config: Config = {}): void {
             service.createRun(args.appId, args.appVersion, input, principal, {
               ...(args.modelSelectionId !== undefined ? { modelSelectionId: args.modelSelectionId } : {}),
               ...(modelOptions !== undefined ? { modelOptions } : {}),
+              ...(args.scenario !== undefined ? { scenario: args.scenario } : {}),
+              ...(args.riskLevel !== undefined ? { riskLevel: args.riskLevel } : {}),
+              ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
             }),
           );
         });
@@ -606,11 +610,20 @@ export function apply(ctx: Context, config: Config = {}): void {
     defineTool({
       name: 'platform_run_retry',
       description:
-        '从 FAILED/CANCELLED 运行创建新的 QUEUED 运行；不复用旧 Run、旧会话或残留输出。应用发布必须仍为 ACTIVE。',
-      parameters: { runId: { ...string, required: true } },
+        '从 FAILED/CANCELLED 运行创建新的 QUEUED 运行；不复用旧 Run、旧会话或残留输出。应用发布必须仍为 ACTIVE。重试是新 Run，按 D20 语义重新判定场景准入并可带幂等键。',
+      parameters: {
+        runId: { ...string, required: true },
+        scenario: { ...string, description: 'D20 场景标签；缺省 default。' },
+        riskLevel: { ...string, description: 'D20 风险等级标签；缺省 standard。' },
+        idempotencyKey: { ...string, description: 'D20 幂等键；同一键重复重试按既有 Run 拒绝。' },
+      },
       output,
       async execute(args, exec) {
-        return run(() => publicRun(service.retryRun(args.runId, operator(exec))));
+        return run(() => publicRun(service.retryRun(args.runId, operator(exec), {
+          ...(args.scenario !== undefined ? { scenario: args.scenario } : {}),
+          ...(args.riskLevel !== undefined ? { riskLevel: args.riskLevel } : {}),
+          ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
+        })));
       },
     }),
   );

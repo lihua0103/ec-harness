@@ -8,7 +8,8 @@
 import { resolve } from 'node:path';
 import { PlatformControlService } from './service.js';
 import { LocalOperatorPolicy, type Principal } from './policy.js';
-import { startWorkbenchServer } from './http.js';
+import { startWorkbenchServer, type Authenticator } from './http.js';
+import { resolveIdentityAuthenticator } from '@ec-clinical/platform-identity';
 import { runDoctor } from './doctor.js';
 import type { AppReleaseDraft } from './store.js';
 import { readDeployment } from './deployment.js';
@@ -35,6 +36,22 @@ const home = resolveControlHome();
 const deploymentPath = arg('deployment') ?? process.env.PLATFORM_WORKBENCH_DEPLOYMENT;
 const deployment = deploymentPath ? await readDeployment(resolve(deploymentPath)) : null;
 if (deployment && flag('seed')) throw new Error('真实执行配置不能与合成演示目录同时启用。');
+// F09: a declared workspace must be the one the executor actually runs in. The flag is wired by
+// comparing it with the control config (a mismatch refuses the start) instead of being accepted and
+// ignored; without an executor there is no workspace to wire, so the flag is refused.
+const workspaceArg = arg('workspace');
+if (workspaceArg) {
+  const declared = resolve(workspaceArg);
+  const configured = deployment?.config.worker?.workspace;
+  if (!configured) {
+    console.error('--workspace 被拒绝：当前部署没有配置执行器（deployment.config.worker），声明的 workspace 无法接线。');
+    process.exit(1);
+  }
+  if (resolve(configured) !== declared) {
+    console.error(`--workspace 被拒绝：${declared} 与控制配置 worker.workspace ${configured} 不一致。`);
+    process.exit(1);
+  }
+}
 // E0d: one canonical fallback store name. An old `workbench.sqlite` from before the unification
 // stays on disk untouched (no data migration) — it is simply no longer the default entry point.
 const storePath = resolve(arg('store') ?? (deployment ? resolveStorePath(deployment.config) : defaultControlStorePath(home)));
@@ -104,6 +121,52 @@ const syntheticCatalog = {
 };
 
 const deploymentConfig: Config = deployment?.config ?? {};
+
+// D09/F04: identity is resolved and validated BEFORE the store opens, applications register,
+// startup reconciliation runs or the scheduler starts. A rejected identity configuration must not
+// leave business side effects (reconciliation/dispatch) behind just because HTTP later refuses.
+// Enterprise verification requires a deployment-supplied verifier (trusted keys / replay /
+// revocation source) and a real directory (D03 §4.1, BLOCKED) — the JSON CLI path cannot
+// fabricate those, so enterprise refuses to start here rather than downgrade. Local review keeps
+// the fixed principal as an explicit development double; enterprise mode has no implicit
+// fixed-principal fallback (D03 F11). Hosted entries that lack the identity dependency therefore
+// fail before any business initialization.
+type IdentityConfigInput = { mode?: 'local-operator' | 'enterprise'; developmentDouble?: boolean; testAdapter?: boolean };
+const identityInput = (deploymentConfig as Record<string, unknown>).identity as IdentityConfigInput | undefined;
+let authenticate: Authenticator;
+let identityMode: 'local-operator' | 'enterprise';
+try {
+  if (identityInput?.mode === 'enterprise') {
+    const resolved = resolveIdentityAuthenticator({ mode: 'enterprise' });
+    authenticate = resolved.authenticate;
+    identityMode = resolved.mode;
+  } else {
+    const resolved = resolveIdentityAuthenticator({ mode: 'local-operator', developmentDouble: principal });
+    authenticate = resolved.authenticate;
+    identityMode = resolved.mode;
+  }
+} catch (error) {
+  console.error(`身份配置被拒绝（拒绝启动）：${error instanceof Error ? error.message : 'UNKNOWN'}`);
+  process.exit(1);
+}
+// F09: the hosted entry has no local trust boundary. A fixed local principal behind a hosted
+// descriptor is not enterprise authentication, so the control process refuses before the store is
+// opened, runs reconciled or the scheduler starts. A deployment supplies the verifier through its
+// own authenticated entry; this JSON CLI cannot fabricate trusted keys/replay/revocation.
+const entry = arg('entry') ?? 'local';
+if (entry !== 'local' && entry !== 'hosted') {
+  console.error(`未知入口类型：${entry}（只接受 local 或 hosted）。`);
+  process.exit(1);
+}
+if (entry === 'hosted' && identityMode !== 'enterprise') {
+  console.error(
+    'hosted 入口被拒绝（拒绝启动）：缺少可验证的企业身份依赖。' +
+    'hosted 必须由部署的认证入口提供 enterprise 验证器（受信密钥 / replay / 撤销源），' +
+    '不能使用本地开发替身 Principal。',
+  );
+  process.exit(1);
+}
+
 const service = new PlatformControlService(storePath, null, new LocalOperatorPolicy(), {
   requireArtifacts: deploymentConfig.requireArtifacts ?? true,
   requireReleaseApproval: deploymentConfig.requireReleaseApproval ?? false,
@@ -135,16 +198,22 @@ if (flag('seed')) {
   }
 }
 
+// D09/F04: the identity entry was resolved before the store/service/runtime above; nothing to do
+// here. Keeping the validation earlier means a rejected configuration cannot have already
+// reconciled runs, registered applications or started dispatch.
+
 const running = await startWorkbenchServer({
   service,
   appDir,
-  authenticate: () => principal,
+  authenticate,
   workspace: {
     name: process.env.PLATFORM_WORKSPACE_NAME ?? '本地工作区',
-    note: deployment ? '本地操作者模式：使用真实 DeepSeek Harness 执行，尚未接入企业身份服务。' : '本地设置模式：尚未配置执行环境，请先完成环境配置。',
+    note: identityMode === 'enterprise'
+      ? '企业身份模式：断言验证已接入；项目授权由部署目录决定。'
+      : (deployment ? '本地操作者模式（开发替身 Principal）：使用真实 DeepSeek Harness 执行，尚未接入企业身份服务。' : '本地设置模式：尚未配置执行环境，请先完成环境配置。'),
   },
   configuration: {
-    mode: 'local-operator',
+    mode: identityMode,
     worker: { configured: !!deployment?.config.worker, ...(deployment?.config.worker ? {
       profile: deployment.config.worker.profile, workspace: deployment.config.worker.workspace,
     } : {}) },

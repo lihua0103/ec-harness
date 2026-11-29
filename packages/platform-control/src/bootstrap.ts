@@ -9,13 +9,15 @@
  *  dispatch can race the crash reconciliation. [运行合同](../../docs/PLATFORM-RUN-LIFECYCLE-CONTRACT.md)
  */
 import { resolve } from 'node:path';
-import { readActivePreferenceRefs, readReleasePointer, readSnapshot } from '../../platform-knowledge/src/snapshot-readonly.js';
-import { HttpKnowledgeAccess } from '../../platform-knowledge/src/access.js';
-import { resolveControlHome, resolveKnowledgeStorePath, type Config } from './config.js';
-import { ChildProcessWorkerExecutor } from './child-worker.js';
+import { readActivePreferenceRefs, readReleasePointer, readSnapshot } from '@ec-clinical/platform-knowledge/src/snapshot-readonly.js';
+import { HttpKnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
+import type { KnowledgeService } from '@ec-clinical/platform-knowledge/src/service.js';
+import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/src/identity-scope.js';
+import { resolveControlHome, resolveKnowledgeStorePath, validateConfig, type Config } from './config.js';
+import { ChildProcessWorkerExecutor, staticEnvCredentialSource } from './child-worker.js';
 import { DshProfileExecutor } from './worker.js';
 import { RunScheduler } from './scheduler.js';
-import type { PlatformControlService } from './service.js';
+import type { RunKnowledgeBinder, PlatformControlService } from './service.js';
 import type { AppRecord, RunRecord } from './store.js';
 import type { KnowledgeTenantScope } from './policy.js';
 
@@ -56,26 +58,126 @@ export function bindKnowledgeSnapshot(
   };
 }
 
+/** D14: adapt the D11 in-process binding service to the control plane's synchronous creation-time
+ *  binder. Exported so an in-process deployment entrance wires it in one line; the HTTP access
+ *  plane cannot satisfy this seam (no synchronous network), and the control plane refuses rather
+ *  than falling back to the local file source. */
+export function knowledgeServiceBinder(knowledge: KnowledgeService): RunKnowledgeBinder {
+  const principalOf = (request: { actorId: string; scope: { orgId?: string; region?: string } }): KnowledgePrincipal => ({
+    actorId: request.actorId,
+    ...(request.scope.orgId !== undefined ? { orgId: request.scope.orgId } : {}),
+    ...(request.scope.region !== undefined ? { region: request.scope.region } : {}),
+  });
+  return {
+    bind(request) {
+      const bind = knowledge.bindKnowledge(principalOf(request), {
+        pluginId: request.pluginId,
+        projectId: request.projectId,
+        ...(request.scenario !== undefined ? { scenario: request.scenario } : {}),
+        appId: request.appId,
+        appVersion: request.appVersion,
+        releaseDigest: request.releaseDigest,
+        idempotencyKey: request.idempotencyKey,
+      });
+      return {
+        bindId: bind.bindId,
+        bindDigest: bind.bindDigest,
+        bindingEpoch: bind.bindingEpoch,
+        snapshotDigest: bind.snapshot.snapshotDigest,
+        total: bind.snapshot.total,
+        issuedAt: bind.issuedAt,
+        validUntil: bind.validUntil,
+        pluginId: bind.scope.pluginId,
+        projectId: bind.scope.projectId,
+        appId: bind.app.appId,
+        appVersion: bind.app.appVersion,
+        releaseDigest: bind.app.releaseDigest,
+        scope: { ...bind.scope },
+        records: bind.snapshot.records.map((record) => ({
+          knowledgeId: record.knowledgeId,
+          revision: record.revision,
+          contentDigest: record.contentDigest,
+        })),
+        excluded: bind.excluded.map((item) => ({
+          knowledgeId: item.knowledgeId,
+          revision: item.revision,
+          reason: item.reason,
+        })),
+        declaration: bind.policy.declaration,
+        ...(bind.release !== undefined
+          ? {
+              release: {
+                releaseId: bind.release.releaseId,
+                version: bind.release.version,
+                manifestDigest: bind.release.manifestDigest,
+              },
+              audience: bind.release.audience,
+            }
+          : {}),
+      };
+    },
+    revalidate(binding, request) {
+      return knowledge.revalidateBinding(principalOf(request), {
+        bindId: binding.bindId,
+        bindDigest: binding.bindDigest,
+        need: 'digest-only',
+      });
+    },
+  };
+}
+
 /** Register the deployment-scoped executor, tenant scope and knowledge snapshot source on a
  *  freshly constructed service. Both entry points call this instead of duplicating the wiring. */
 export function configureControlService(service: PlatformControlService, config: Config): void {
+  // Validate before mutating the service, including callers that bypass deployment/Cordis parsing.
+  config = validateConfig(config);
   if (config.worker) {
     // Persist exit evidence in launch_attempts so it survives control-process restarts.
     const evidence = {
       record: (launchId: string, proven: boolean) => service.recordExitEvidence(launchId, proven),
       read: (launchId: string) => service.readExitEvidence(launchId),
     };
+    // C3：把声明的本地短时凭据租约装配成派发时的 credentialSource（值只在白名单内进入子进程）。
+    const workerConfig = config.worker.credentialLease
+      ? {
+          ...config.worker,
+          credentialSource: staticEnvCredentialSource({
+            envVar: config.worker.credentialLease.envVar,
+            ttlMs: config.worker.credentialLease.ttlMs,
+          }),
+        }
+      : config.worker;
     service.setExecutor(
-      config.worker.mode === 'child-process'
-        ? new ChildProcessWorkerExecutor(config.worker, evidence)
-        : new DshProfileExecutor(config.worker, undefined, evidence),
+      workerConfig.mode === 'child-process'
+        ? new ChildProcessWorkerExecutor(workerConfig, evidence)
+        : new DshProfileExecutor(workerConfig, undefined, evidence),
     );
   }
   service.setKnowledgeScope(config.knowledgeScope);
   // L1/L2/L3：配置 knowledgeServiceUrl 时控制面经认证 HTTP 访问同一权威服务实例（§3）；
   // 未配置且运行在 DSH bundle 同进程时，由 cordis 装配注入 InProcessKnowledgeAccess。
   if (config.knowledgeServiceUrl) {
-    service.setKnowledgeAccess(new HttpKnowledgeAccess(config.knowledgeServiceUrl, config.knowledgeServiceToken));
+    // DSH-006/007：员工通道与服务间路由分凭据。配置了专用凭据后，服务路由（绑定/发布写/回执）
+    // 只用对应凭据且不携带主体转发头；未配置时回落通道 token（D05 §4 显式开发态）。
+    service.setKnowledgeAccess(
+      new HttpKnowledgeAccess(config.knowledgeServiceUrl, {
+        ...(config.knowledgeServiceToken !== undefined ? { token: config.knowledgeServiceToken } : {}),
+        ...(config.knowledgeServiceRouteToken !== undefined ? { serviceToken: config.knowledgeServiceRouteToken } : {}),
+        ...(config.knowledgeServiceValidatorToken !== undefined
+          ? { validatorToken: config.knowledgeServiceValidatorToken }
+          : {}),
+      }),
+    );
+    // D14：服务模式禁止回落到文件口。异步 HTTP 访问面不能满足同步创建点的绑定，所以部署必须
+    // 注入同步绑定器（knowledgeServiceBinder / InProcessKnowledgeAccess 同进程装配）；否则知识
+    // 应用在创建时以 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 明确拒绝。
+    service.setKnowledgeBindingPolicy('service');
+  } else if (config.knowledgeStorePath !== undefined) {
+    // 显式声明知识库路径 = 显式选择本地只读文件口（开发替身），Run 绑定会记录 bindingMode=file。
+    service.setKnowledgeBindingPolicy('development-double');
+  } else {
+    // 既无服务也无显式文件口：知识应用拒绝创建，不静默无绑定（D14）。
+    service.setKnowledgeBindingPolicy('unconfigured');
   }
   // KA11：默认路径 = DSH_HOME/platform/knowledge.sqlite，与知识 bundle 一致；控制面只读知识库，
   // 知识库唯一写者仍是 KnowledgeService。

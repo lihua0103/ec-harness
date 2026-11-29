@@ -14,6 +14,12 @@
  *  implementation of the resolution rules, not a claim that SSO or the project API is
  *  integrated; a deployment supplies its own directory backed by those services. */
 
+import { IdentityError } from './errors.ts';
+
+export { IdentityError } from './errors.ts';
+export * from './assertion.ts';
+export * from './transport.ts';
+
 export interface IdentityAssertion {
   subject: string;
   orgId: string;
@@ -26,6 +32,8 @@ export interface Principal {
   actorId: string;
   kind: 'operator' | 'service';
   orgId: string;
+  /** Roles asserted by the authenticated identity source; never read from a request body. */
+  roles?: readonly string[];
 }
 
 export interface DataLocation {
@@ -38,13 +46,6 @@ export interface DataAccessGrant {
   roots: DataLocation[];
   grantsDigest: string;
   expiresAt: string;
-}
-
-export class IdentityError extends Error {
-  constructor(readonly code: string, detail?: string) {
-    super(detail ? code + ': ' + detail : code);
-    this.name = 'IdentityError';
-  }
 }
 
 const DIGEST = /^[a-f0-9]{64}$/;

@@ -1,6 +1,6 @@
 /** Approved application releases. Registration is data-only: no application code is imported or run. */
 import { createHash } from 'node:crypto';
-import { resolveExecutionPlan, type ApplicationRelease, type ExecutionPlan } from '../../platform-runtime/src/plan.js';
+import { resolveExecutionPlan, type ApplicationRelease, type ExecutionPlan } from '@ec-clinical/platform-runtime';
 import { PlatformStore, type AppRecord, type AppReleaseDraft, type AppState, type StoredAppBody } from './store.js';
 import { assertClosedSchema } from './input-schema.js';
 
@@ -12,6 +12,42 @@ export class PlatformError extends Error {
     super(message ?? code);
   }
 }
+/** Executor-to-control-plane receipt: the launch was refused before any worker process, runtime
+ *  or execution domain could start. This is the ONLY basis on which a dispatch refusal may be
+ *  settled as a diagnostic terminal failure instead of the conservative UNKNOWN.
+ *
+ *  Contract for executors: raise this only from the pre-spawn path (validation/config/credential/
+ *  supervisor bind) or from a failed spawn where the OS confirms no process was created. Never
+ *  raise it after a process/runtime was created or handed off — an uncertain launch must stay
+ *  UNKNOWN. It proves "not started", never exit or cleanup of an existing domain. */
+export class WorkerNotStartedError extends PlatformError {
+  readonly notStarted = true;
+  constructor(code: string, message?: string) {
+    super(code, message);
+  }
+}
+export const isWorkerNotStarted = (error: unknown): error is WorkerNotStartedError =>
+  error instanceof WorkerNotStartedError && error.notStarted === true;
+/** The opposite receipt: the launch MAY have started and the OS cannot prove it did not run.
+ *  Such an error must never be downgraded to "not started" — it keeps the conservative UNKNOWN. */
+export class WorkerLaunchUncertainError extends PlatformError {
+  readonly uncertain = true;
+}
+export const isWorkerLaunchUncertain = (error: unknown): error is WorkerLaunchUncertainError =>
+  error instanceof WorkerLaunchUncertainError && error.uncertain === true;
+/** Convert a pre-spawn refusal into the receipt while preserving the diagnostic code, so an
+ *  operator sees why nothing ran (e.g. WORKER_RUNNER_MISSING) instead of a generic failure. */
+export const asWorkerNotStartedRefusal = (error: unknown): WorkerNotStartedError => {
+  if (error instanceof WorkerNotStartedError) return error;
+  if (error instanceof WorkerLaunchUncertainError) {
+    throw error; // An uncertain launch is never a "not started" receipt.
+  }
+  if (error instanceof PlatformError) return new WorkerNotStartedError(error.code, error.message);
+  return new WorkerNotStartedError(
+    'WORKER_LAUNCH_REFUSED',
+    error instanceof Error ? error.message.slice(0, 2000) : String(error),
+  );
+};
 export const identifier = (value: unknown): string => {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(value)) {
     throw new PlatformError('PLATFORM_IDENTIFIER_INVALID', String(value));

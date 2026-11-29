@@ -10,17 +10,45 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { PlatformControlService } from './service.js';
+import { PlatformControlService, effectiveAdmissionLabels } from './service.js';
 import { PlatformError } from './registry.js';
 import { AuthorizationError, type Principal } from './policy.js';
-import { RunError } from '../../platform-runtime/src/run.js';
+import { RunError } from '@ec-clinical/platform-runtime';
 import { publicCatalog } from './models.js';
-import { readDataBoundary, writeDataBoundary } from './data-boundary.js';
+import { confirmDataBoundary, readDataBoundary, readDataBoundaryConsumer, writeDataBoundary } from './data-boundary.js';
 import type { DoctorReport } from './doctor.js';
 import type { AppRecord, ArtifactRecord, InputCommit, RunRecord, WorkRecord } from './store.js';
 import { correlationFromHeader, metrics, runWithCorrelation } from './observability.js';
 
 export type Authenticator = (req: IncomingMessage) => Principal | Promise<Principal>;
+
+/** D09: external subject headers a client/gateway might set to impersonate an identity. After the
+ *  trusted authenticator has derived the Principal from the verified assertion, these are stripped
+ *  so no downstream handler, service or proxied knowledge call can treat a client-supplied header as
+ *  an authenticated subject (the gateway owns stripping too; this is defence in depth). */
+const EXTERNAL_PRINCIPAL_HEADERS = [
+  'x-dsh-subject',
+  'x-dsh-actor',
+  'x-dsh-principal',
+  'x-dsh-org',
+  'x-dsh-org-id',
+  'x-dsh-orgid',
+  'x-dsh-region',
+  'x-dsh-roles',
+  'x-dsh-tenant',
+  'x-dsh-scope',
+];
+
+/** Remove client-supplied principal headers from an incoming request (mutates `req.headers`).
+ *  Exported so the behaviour is unit-tested directly rather than only inferred from a handler. */
+export function stripExternalPrincipalHeaders(req: { headers: Record<string, string | string[] | undefined> }): void {
+  for (const name of EXTERNAL_PRINCIPAL_HEADERS) {
+    if (name in req.headers) delete req.headers[name];
+  }
+  for (const key of Object.keys(req.headers)) {
+    if (EXTERNAL_PRINCIPAL_HEADERS.includes(key.toLowerCase())) delete req.headers[key];
+  }
+}
 
 export interface WorkbenchApiOptions {
   service: PlatformControlService;
@@ -80,6 +108,41 @@ export const publicRun = (record: RunRecord) => {
   const { input: _input, context: _context, ...rest } = record;
   return rest;
 };
+/** D26: identity-shaped fields a request body must never carry. The authorization re-review
+ *  context (role/actor/org) is derived from the authenticated Principal by the gateway; a body
+ *  that tries to declare it is refused, not silently ignored. */
+const IDENTITY_BODY_FIELDS = ['role', 'roles', 'actorId', 'actor', 'principal', 'authorizedBy', 'authorization', 'orgId', 'region'] as const;
+const assertNoIdentityInBody = (body: Record<string, unknown>): void => {
+  const declared = IDENTITY_BODY_FIELDS.filter((field) => body[field] !== undefined);
+  if (declared.length > 0) {
+    throw new PlatformError('RUN_AUTHORIZATION_CONTEXT_INVALID', declared.join(','));
+  }
+};
+/** D26: the D20 admission parameters a create/retry entry accepts. Values are passed through
+ *  UNCOERCED so the service's own shape validation rejects a malformed one instead of having the
+ *  entry quietly stringify it into something valid. */
+const admissionOptions = (body: Record<string, unknown>): { scenario?: string; riskLevel?: string; idempotencyKey?: string } => ({
+  ...(body.scenario !== undefined ? { scenario: body.scenario as string } : {}),
+  ...(body.riskLevel !== undefined ? { riskLevel: body.riskLevel as string } : {}),
+  ...(body.idempotencyKey !== undefined ? { idempotencyKey: body.idempotencyKey as string } : {}),
+});
+/** What the entry asked for and what the service does with it — a projection of the already
+ *  judged/audited facts, never a second judgment. Defaults are the service's documented ones. */
+const admissionProjection = (
+  service: PlatformControlService,
+  principal: Principal,
+  body: Record<string, unknown>,
+) => ({
+  ...effectiveAdmissionLabels({
+    ...(typeof body.scenario === 'string' ? { scenario: body.scenario } : {}),
+    ...(typeof body.riskLevel === 'string' ? { riskLevel: body.riskLevel } : {}),
+  }),
+  idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : null,
+  // 授权复核上下文：来自认证主体，不来自请求体。
+  role: principal.kind,
+  actorId: principal.actorId,
+  policyConfigured: service.scenarioAdmissionConfigured(),
+});
 /** Input content belongs to this authorized Work; a digest is not a usable conversation. */
 export const publicInput = (commit: InputCommit) => commit;
 export const publicWork = (work: WorkRecord) => work;
@@ -103,6 +166,8 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
 const errorStatus = (error: unknown): number => {
   if (error instanceof AuthorizationError) return 403;
   if (error instanceof PlatformError) {
+    // Historical capture records remain readable, but the unsafe replay protocol is retired.
+    if (error.code === 'KNOWLEDGE_LEGACY_CAPTURE_DISABLED') return 410;
     if (/_NOT_FOUND$|_NOT_BOUND$/.test(error.code)) return 404;
     if (/_ACCESS_DENIED$|_AUTHORIZATION_DENIED$/.test(error.code)) return 403;
     if (/_TOO_LARGE$/.test(error.code)) return 413;
@@ -322,14 +387,24 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       return;
     }
     // 数据安全开关（与模型无关）：GET 读取，PUT { dataSecurity: boolean } 写入。与 .runtime/data-boundary.cjs
-    // 和 dm-dvp 插件共用同一个文件；工具描述在插件加载时选定，改后需重启 WebUI 才完全生效（响应里如实提示）。
+    // 和 dm-dvp 插件共用同一个文件；保存值不等于执行端已采用——响应同时给出执行端加载状态与
+    // 摘要比对结论（F03/F10），界面据此分别显示「已保存」「待重新加载」「执行端已确认」。
     if (segments[1] === 'data-boundary' && segments.length === 2 && (method === 'GET' || method === 'PUT')) {
+      let state;
       if (method === 'PUT') {
         const body = objectBody(await readBody(req));
         if (typeof body.dataSecurity !== 'boolean') throw new PlatformError('REQUEST_JSON_INVALID');
-        writeDataBoundary(body.dataSecurity, options.dataBoundaryFile);
+        state = service.setDataBoundary(principal, body.dataSecurity, options.dataBoundaryFile);
+      } else {
+        state = readDataBoundary(options.dataBoundaryFile);
       }
-      json(res, 200, { ...readDataBoundary(options.dataBoundaryFile), restartRequired: true });
+      const consumer = readDataBoundaryConsumer(options.dataBoundaryFile);
+      json(res, 200, {
+        ...state,
+        restartRequired: true,
+        consumer,
+        confirmation: confirmDataBoundary(state, consumer),
+      });
       return;
     }
     if (segments[1] === 'models') {
@@ -533,11 +608,31 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
     }
     // ── T04：知识捕获 outbox 状态与死信重放（运维观测面，不记录私有正文） ──
     if (segments[1] === 'learning' && segments[2] === 'capture-outbox' && method === 'POST' && segments.length === 3) {
-      json(res, 200, service.replayKnowledgeCaptureDeadLetters());
+      // D26：重放是写动作；服务端按主体授权（run.reconcile），不再是任何人都能触发的入口。
+      json(res, 200, service.replayKnowledgeCaptureDeadLetters(principal));
       return;
     }
     if (segments[1] === 'learning' && segments[2] === 'capture-outbox' && method === 'GET' && segments.length === 3) {
       json(res, 200, { counts: service.knowledgeCaptureOutboxStatus() });
+      return;
+    }
+    // ── D26：outbox 对账（滞留/重复投影）与派发死信重放 ──
+    if (segments[1] === 'outbox') {
+      if (segments.length === 3 && segments[2] === 'reconciliation' && method === 'GET') {
+        json(res, 200, service.outboxReconciliation(principal, {
+          limit: page(url.searchParams.get('limit'), 500, 2_000),
+        }));
+        return;
+      }
+      if (segments.length === 4 && segments[2] === 'dispatch' && segments[3] === 'replay' && method === 'POST') {
+        // 仅 run.dispatch（监督器/服务身份）可重放：重放会把工作放回派发队列。
+        json(res, 200, service.replayDispatchDeadLetters(principal));
+        return;
+      }
+    }
+    // ── D26：候选冻结输入清单（各成分版本+摘要，不含密钥；可复算） ──
+    if (segments[1] === 'deployment' && segments.length === 3 && segments[2] === 'candidate-freeze' && method === 'GET') {
+      json(res, 200, await service.candidateFreezeManifest(principal));
       return;
     }
     // W2/R6: per-app default release pointer — read for CAS clients, set through the
@@ -777,18 +872,17 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (segments.length === 4 && segments[3] === 'runs' && method === 'POST') {
         const body = objectBody(await readBody(req));
         if (!('input' in body)) throw new PlatformError('REQUEST_JSON_INVALID', 'input');
-        json(
-          res,
-          201,
-          publicRun(
-            service.createWorkRun(segments[2], body.input, principal, {
-              ...(body.modelSelectionId !== undefined
-                ? { modelSelectionId: body.modelSelectionId as string }
-                : {}),
-              ...(body.modelOptions !== undefined ? { modelOptions: body.modelOptions } : {}),
-            }),
-          ),
-        );
+        // D26：D20 的场景/风险等级、幂等键与授权复核上下文在此接线；身份只来自 Principal。
+        assertNoIdentityInBody(body);
+        const admission = admissionOptions(body);
+        const run = service.createWorkRun(segments[2], body.input, principal, {
+          ...(body.modelSelectionId !== undefined
+            ? { modelSelectionId: body.modelSelectionId as string }
+            : {}),
+          ...(body.modelOptions !== undefined ? { modelOptions: body.modelOptions } : {}),
+          ...admission,
+        });
+        json(res, 201, { ...publicRun(run), admission: admissionProjection(service, principal, body) });
         return;
       }
       if (segments.length === 4 && segments[3] === 'binding' && method === 'GET') {
@@ -1210,21 +1304,35 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         res.end(method === 'HEAD' ? undefined : artifact.data);
         return;
       }
+      // A2: restart-safe domain evidence / operator takeover for supervised child domains.
+      if (segments.length === 4 && segments[3] === 'domain' && method === 'GET') {
+        json(res, 200, service.domainEvidence(segments[2], principal));
+        return;
+      }
+      if (segments.length === 5 && segments[3] === 'domain' && segments[4] === 'terminate' && method === 'POST') {
+        const raw = await readBody(req);
+        const body = raw === undefined ? {} : objectBody(raw);
+        const timeoutMs = typeof body.timeoutMs === 'number' && Number.isSafeInteger(body.timeoutMs) && body.timeoutMs > 0
+          ? body.timeoutMs
+          : undefined;
+        const result = await service.terminateRunDomain(segments[2], principal, timeoutMs !== undefined ? { timeoutMs } : {});
+        json(res, 200, { record: publicRun(result.record), drained: result.drained, evidence: result.evidence });
+        return;
+      }
       if (segments.length === 4 && segments[3] === 'retry' && method === 'POST') {
         const raw = await readBody(req);
         const body = raw === undefined ? {} : objectBody(raw);
-        json(
-          res,
-          201,
-          publicRun(
-            service.retryRunWithModel(segments[2], principal, {
-              ...(body.modelSelectionId !== undefined
-                ? { modelSelectionId: body.modelSelectionId as string }
-                : {}),
-              ...(body.modelOptions !== undefined ? { modelOptions: body.modelOptions } : {}),
-            }),
-          ),
-        );
+        // D26：重试是新建 Run，接受与首次创建相同的 D20 声明；身份不来自请求体。
+        assertNoIdentityInBody(body);
+        const admission = admissionOptions(body);
+        const run = service.retryRunWithModel(segments[2], principal, {
+          ...(body.modelSelectionId !== undefined
+            ? { modelSelectionId: body.modelSelectionId as string }
+            : {}),
+          ...(body.modelOptions !== undefined ? { modelOptions: body.modelOptions } : {}),
+          ...admission,
+        });
+        json(res, 201, { ...publicRun(run), admission: admissionProjection(service, principal, body) });
         return;
       }
     }
@@ -1250,6 +1358,9 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
             });
             return;
           }
+          // D09: once the trusted authenticator has produced a Principal, no client-supplied
+          // subject header survives into the handler.
+          stripExternalPrincipalHeaders(req);
           await handleApi(req, res, url, principal);
           return;
         }

@@ -3,14 +3,30 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { ExecutionPlan } from '../../platform-runtime/src/plan.js';
+import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { RunRecord, InputCommit } from './store.js';
-import { PlatformError } from './registry.js';
+import { PlatformError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
 import type { RunActivity, RunArtifact, RunExecutor, RunLaunch, RunOutcome, UserQuestionRequest, UserQuestionResult } from './service.js';
 import type { ModelConfigSnapshot } from './models.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
-import { verifyInstalledArtifacts } from './artifact-verify.js';
+import { verifyInstalledArtifacts, verifyReleaseEnvelope, type ReleaseEnvelopeDeclarations } from './artifact-verify.js';
+import type { ExecutionDomainConfig } from './execution-domain.js';
 
+/** D15: where the deployment sealed its release envelope and where the bytes it sealed actually
+ *  live. The envelope carries logical ids + digests only; these absolute paths are the deployment's
+ *  own declaration of install locations. Supplied by deployment.json (never by the model or plan). */
+export interface WorkerReleaseEnvelopeConfig {
+  /** Absolute path to the deployment-written `release-envelope.json`. */
+  path: string;
+  /** Absolute locked engine checkout; its real HEAD/package/version is re-read. */
+  engineCheckout?: string;
+  /** Logical patch id → absolute mounted patch file. */
+  patches?: Record<string, string>;
+  /** Logical overlay id → absolute overlay file. */
+  overlays?: Record<string, string>;
+  /** Absolute dependency lock the profile installs from. */
+  dependenciesLock?: string;
+}
 export interface WorkerConfig {
   /** Locked DSH profile selected by the application release. */
   profile: string;
@@ -42,10 +58,29 @@ export interface WorkerConfig {
    *  present, dispatch re-verifies the installed bytes against the plan's approved digests. */
   pluginArtifactPaths?: Record<string, string>;
   /** P0-3：子进程环境白名单。只透传运行必需的变量（经批准的模型路由/凭据 + 运行所需），
-   *  绝不展开控制面 process.env。未声明时回退 { ...process.env, DSH_HOME }（仅兼容旧部署）。 */
+   *  显式空数组不继承父环境；未声明时仍继承环境，以兼容普通 Worker。 */
   envAllowlist?: string[];
-  /** P0-4：为 true 时每个 Run 使用独立 dshHome（run-home/<runId>），作业/会话/凭据按 Run 隔离。 */
+  /** P0-4：显式为 true 时每个 Run 使用独立 dshHome（run-home/<runId>）。
+   *  不复制父 home 的 profile/凭据；这不是 OS 安全沙箱。 */
   isolateRunHome?: boolean;
+  /** D15：派发前对其重验的发布封套（D08）。声明后，Worker 入口会复算有效字节并与封套比对，
+   *  不符即报 `WORKER_ENVELOPE_MISMATCH` 拒绝；摘要逻辑复用 artifact-verify，绝不在此重写。 */
+  releaseEnvelope?: WorkerReleaseEnvelopeConfig;
+  /** D15/R2: declared OS execution domain. Only the child-process entrance can bind a supervisor
+   *  (the in-process entrance shares this process and has no separate OS domain to bind). */
+  executionDomain?: ExecutionDomainConfig;
+  /** D15/R2：OS 执行域策略。部署配置（validateConfig）必须显式声明，缺失即拒绝；
+   *  直接构造执行器的测试/嵌入代码可省略。`required` = 生产：必须 child-process + executionDomain；
+   *  `development-double` = 显式承认 in-process/无域仅用于开发与测试。 */
+  osDomainPolicy?: 'required' | 'development-double';
+  /** C1：要求控制面身份**不可写**执行目录（账号分离）。开启后派发前探测；单账号开发环境不要开。 */
+  workspaceAclGuard?: boolean;
+  /** C2：出网白名单（主机名）。声明后，派发前解析 profile 补丁里的 baseURL 主机，未列出即拒绝。
+   *  这是 spawn 时的声明校验，不是防火墙；网络层出网控制仍是部署职责。 */
+  egressAllowlist?: string[];
+  /** C3：本地短时凭据租约（STS 形态的最小等价）。部署配置声明 env 变量名与 TTL；
+   *  每次派发解析出一个到期租约，子进程只经环境白名单拿到该值。配置 JSON 不承载密钥。 */
+  credentialLease?: { envVar: string; ttlMs: number };
 }
 export interface WorkerNotification {
   method: string;
@@ -56,6 +91,8 @@ export interface WorkerHarness {
     prompt: string,
     options?: { signal?: AbortSignal; onNotification?: (notification: WorkerNotification) => void },
   ): Promise<{ sessionId: string; finalResponse: string; finishReason?: string | null; events?: unknown[]; notifications?: WorkerNotification[] }>;
+  /** Resolve only after the complete factory-owned execution domain has stopped.
+   * A shutdown request, parent exit, or unresolved descendant is not sufficient. */
   close(): Promise<void>;
 }
 export interface WorkerHarnessFactory {
@@ -87,6 +124,41 @@ const MAX_TOTAL_ARTIFACT_BYTES = 256 * 1024 * 1024;
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** D15: re-verify the sealed release envelope at the worker entrance before any launch. Only the
+ *  deployment's byte declaration is supplied here; the segment-digest math, engine re-read and
+ *  patch/overlay/lock recomputation all live in artifact-verify.verifyReleaseEnvelope. A recomputed
+ *  byte/envelope divergence surfaces as `WORKER_ENVELOPE_MISMATCH`; a structurally invalid envelope
+ *  keeps its own D08 `WORKER_ENVELOPE_*` code (never silently downgraded). */
+export async function assertWorkerReleaseEnvelope(config: WorkerConfig): Promise<void> {
+  const spec = config.releaseEnvelope;
+  if (!spec) return;
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(await readFile(spec.path, 'utf8'));
+  } catch (error) {
+    throw new PlatformError(
+      'WORKER_ENVELOPE_MISMATCH',
+      `无法读取发布封套：${error instanceof Error ? error.message.slice(0, 300) : 'UNKNOWN'}`,
+    );
+  }
+  const declarations: ReleaseEnvelopeDeclarations = {
+    runtimeBundleDigest: config.runtimeBundleDigest,
+    requireManaged: true,
+    ...(spec.engineCheckout ? { engineCheckout: spec.engineCheckout } : {}),
+    ...(spec.patches ? { patches: spec.patches } : {}),
+    ...(spec.overlays ? { overlays: spec.overlays } : {}),
+    ...(spec.dependenciesLock ? { dependenciesLock: spec.dependenciesLock } : {}),
+  };
+  try {
+    verifyReleaseEnvelope(envelope, declarations);
+  } catch (error) {
+    if (error instanceof PlatformError && /^WORKER_ENVELOPE_.*_MISMATCH$/.test(error.code)) {
+      throw new PlatformError('WORKER_ENVELOPE_MISMATCH', `${error.code}: ${error.message}`.slice(0, 2000));
+    }
+    throw error;
+  }
+}
 
 /** Replay the public durable inbox splices. Only a claim of the exact dispatched text proves
  * consumption; admission, cancellation, completion text and unrelated messages do not. */
@@ -325,14 +397,61 @@ export const sdkHarnessFactory: WorkerHarnessFactory = {
     });
     return {
       run: (prompt, options) => harness.run(prompt, options),
-      close: () => harness.close(),
+      close: async () => {
+        await harness.close();
+        // The SDK observes its runtime process, not an OS-confined complete execution domain.
+        // Until a trusted supervisor is wired, production close cannot certify all descendants.
+        throw new PlatformError('WORKER_TREE_EXIT_UNPROVEN');
+      },
     };
   },
 };
 
+/** Instance-local duplicate protection, not a durable spawn permit or restart recovery log.
+ * Retain used IDs even after settlement; never replay an uncertain launch. */
+export class WorkerLaunchGuard {
+  private readonly used = new Set<string>();
+  private readonly pending = new Map<string, { runId: string; controller: AbortController }>();
+
+  reserve(launchId: string, runId: string, recorded: boolean | null): AbortController {
+    if (this.used.has(launchId) || recorded !== null) throw new PlatformError('WORKER_LAUNCH_DUPLICATE');
+    if ([...this.pending.values()].some((entry) => entry.runId === runId)) {
+      throw new PlatformError('WORKER_PROCESS_TREE_RESIDUAL');
+    }
+    const controller = new AbortController();
+    this.used.add(launchId);
+    this.pending.set(launchId, { runId, controller });
+    return controller;
+  }
+
+  cancel(launchId: string): boolean {
+    const entry = this.pending.get(launchId);
+    entry?.controller.abort();
+    return entry !== undefined;
+  }
+
+  release(launchId: string): void {
+    this.pending.delete(launchId);
+  }
+}
+
+/** Bound observation, not the underlying work. Callers retain ownership until actual settlement. */
+export function observeWithin<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolveObservation, rejectObservation) => {
+    const timer = setTimeout(() => resolveObservation(fallback), ms);
+    work.then((value) => {
+      clearTimeout(timer);
+      resolveObservation(value);
+    }, (error: unknown) => {
+      clearTimeout(timer);
+      rejectObservation(error);
+    });
+  });
+}
+
 interface ActiveWorker {
   controller: AbortController;
-  harness: WorkerHarness;
+  stop: () => Promise<boolean>;
 }
 
 /** Project public session events into the conversation feed the workbench renders. */
@@ -389,6 +508,7 @@ export function sessionActivities(
 export class DshProfileExecutor implements RunExecutor {
   readonly kind = 'dsh-profile';
   private readonly active = new Map<string, ActiveWorker>();
+  private readonly launches = new WorkerLaunchGuard();
   private readonly exitEvidence = new Map<string, boolean>();
   constructor(
     private readonly config: WorkerConfig,
@@ -413,7 +533,25 @@ export class DshProfileExecutor implements RunExecutor {
   private readEvidence(launchId: string): boolean | null {
     return this.evidence ? this.evidence.read(launchId) : (this.exitEvidence.get(launchId) ?? null);
   }
-  async dispatch({
+  async dispatch(input: Parameters<RunExecutor['dispatch']>[0]): Promise<RunLaunch> {
+    const launchId = input.launchId ?? `worker-${input.run.runId}-${randomUUID()}`;
+    const controller = this.launches.reserve(launchId, input.run.runId, this.readEvidence(launchId));
+    const preparation = { started: false };
+    try {
+      return await this.dispatchReserved({ ...input, launchId }, controller, preparation);
+    } catch (error) {
+      // A factory rejection may hide a partially initialized runtime; do not replay it.
+      if (!preparation.started) {
+        this.launches.release(launchId);
+        // Everything refused before the runtime was created is a provable "not started" launch;
+        // an uncertain pre-start fact is not.
+        if (!isWorkerLaunchUncertain(error)) throw asWorkerNotStartedRefusal(error);
+      }
+      throw error;
+    }
+  }
+
+  private async dispatchReserved({
     run,
     plan,
     inputs = [],
@@ -433,7 +571,7 @@ export class DshProfileExecutor implements RunExecutor {
     onUserQuestion?: (request: UserQuestionRequest, context: { signal: AbortSignal }) => Promise<UserQuestionResult>;
     onStarted?: () => void;
     onActivity?: (activity: RunActivity) => void;
-  }): Promise<RunLaunch> {
+  }, controller: AbortController, preparation: { started: boolean }): Promise<RunLaunch> {
     // Runtime binding: the worker environment must implement the exact approved bundle of this plan.
     if (this.config.runtimeBundleDigest !== plan.runtimeBundleDigest) {
       throw new PlatformError(
@@ -459,6 +597,9 @@ export class DshProfileExecutor implements RunExecutor {
     // WP1: installed-byte verification happens before any workspace write or business input is
     // consumed — a tampered or stale install refuses the launch, never silently executes.
     verifyInstalledArtifacts(plan, this.config.pluginArtifactPaths);
+    // D15: re-verify the sealed release envelope (effective bytes vs. sealed digest) at the
+    // in-process entrance too, before any workspace write or business input is consumed.
+    await assertWorkerReleaseEnvelope(this.config);
     const resolvedLaunchId = launchId ?? `worker-${run.runId}-${randomUUID()}`;
     const resolvedFencing = fencingToken ?? run.snapshot.fencingToken + 1;
     // Without a bound project workspace, legacy per-run directories under `workspace` are used.
@@ -487,17 +628,38 @@ export class DshProfileExecutor implements RunExecutor {
     } catch {
       throw new PlatformError('WORKSPACE_NOT_WRITABLE', '工作空间目录不可写；请为该项目的执行身份提供可写目录。');
     }
+    if (controller.signal.aborted) throw new PlatformError('WORKER_CANCELLED_BEFORE_START');
+    preparation.started = true;
     const harness = await this.factory.create(
       this.config,
       run.runId,
       model,
       { cwd, workspace, ...(onUserQuestion ? { onUserQuestion } : {}) },
     );
-    const controller = new AbortController();
-    // Cancellation, timeout and outcome observation share one teardown settlement.
+    // Keep ownership after a bounded observation fails; a late close can still supply evidence.
     let closing: Promise<void> | undefined;
-    const close = (): Promise<void> => closing ??= harness.close();
-    const active: ActiveWorker = { controller, harness: { run: harness.run.bind(harness), close } };
+    const close = (): Promise<void> => closing ??= Promise.resolve().then(() => harness.close()).then(() => {
+      this.recordEvidence(resolvedLaunchId, true);
+      this.active.delete(resolvedLaunchId);
+      this.launches.release(resolvedLaunchId);
+    });
+    const stop = async (): Promise<boolean> => {
+      const proven = await observeWithin(close().then(() => true, () => false),
+        this.config.shutdownTimeoutMs ?? 15_000, false);
+      // Persist uncertainty too, without overwriting an actual late settlement.
+      if (!proven && this.readEvidence(resolvedLaunchId) !== true) {
+        this.recordEvidence(resolvedLaunchId, false);
+      }
+      return proven;
+    };
+    const active: ActiveWorker = { controller, stop };
+    let signalStop!: () => void;
+    const stopping = new Promise<never>((_resolve, reject) => {
+      signalStop = () => { void close().catch(() => {}); reject(new PlatformError('WORKER_CANCELLED')); };
+    });
+    controller.signal.addEventListener('abort', signalStop, { once: true });
+    // Avoid an unhandled rejection when cancellation happened during asynchronous creation.
+    void stopping.catch(() => {});
     const descendants = new Map<string, { parent: string; done: boolean }>();
     let invalidDescendantEvidence = false;
     const toolCallNames = new Map<string, string>();
@@ -550,11 +712,15 @@ export class DshProfileExecutor implements RunExecutor {
       const modelSelections: NonNullable<RunOutcome['modelSelections']> = [];
       const prompt = workerPrompt(run, plan, workspace, inputs);
       try {
+        if (controller.signal.aborted) {
+          signalStop();
+          throw new PlatformError('WORKER_CANCELLED');
+        }
         const result = await withTimeout(
-          harness.run(prompt, {
+          Promise.race([stopping, harness.run(prompt, {
             signal: controller.signal,
             onNotification,
-          }),
+          })]),
           this.config.timeoutMs,
           () => {
             timedOut = true;
@@ -611,7 +777,7 @@ export class DshProfileExecutor implements RunExecutor {
           base = failedForFinish(finishReason);
         } else {
           // Freeze the execution domain before reading/hashing its result files.
-          await close();
+          if (!await stop()) throw new PlatformError('WORKER_CLOSE_UNPROVEN');
           const manifest = await readWorkerManifest(workspace, result.finalResponse);
           if (manifest) {
             base = {
@@ -648,18 +814,12 @@ export class DshProfileExecutor implements RunExecutor {
                 : 'WORKER_FAILED',
         };
       }
-      // Process-exit evidence: a terminal state is only valid once the harness actually closed.
-      let closeError = '';
-      try {
-        await close();
-      } catch (error) {
-        closeError = error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN';
+      const stopped = await stop();
+      controller.signal.removeEventListener('abort', signalStop);
+      if (!stopped) {
+        return { status: 'failed', error: 'WORKER_CLOSE_FAILED:UNPROVEN', exitProven: false, cleanedUp: false };
       }
-      this.recordEvidence(resolvedLaunchId, !closeError);
-      this.active.delete(resolvedLaunchId);
-      if (closeError) {
-        return { status: 'failed', error: `WORKER_CLOSE_FAILED:${closeError}`, exitProven: false };
-      }
+      if (controller.signal.aborted && !timedOut) base = { status: 'cancelled' };
       return {
         ...base,
         exitProven: true,
@@ -680,19 +840,13 @@ export class DshProfileExecutor implements RunExecutor {
     };
   }
   async cancel(launchId: string): Promise<boolean> {
+    const preparing = this.launches.cancel(launchId);
     const active = this.active.get(launchId);
     if (active) {
       active.controller.abort();
-      let ok = true;
-      try {
-        await active.harness.close();
-      } catch {
-        ok = false;
-      }
-      this.recordEvidence(launchId, ok);
-      this.active.delete(launchId);
-      return ok;
+      return active.stop();
     }
+    if (preparing) return false;
     // No live handle: only proven exit evidence may settle a cancel. An unknown or
     // unproven launch must stay cancelSettled:false rather than writing a terminal state.
     return this.readEvidence(launchId) ?? false;

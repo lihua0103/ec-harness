@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ES2023","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"skipLibCheck":true,"types":["node"],"allowImportingTsExtensions":true,"resolveJsonModule":true,"declaration":true,"emitDeclarationOnly":true,"outDir":"lib","rootDir":"src","noEmit":false},"include":["src/**/*.ts"]}

@@ -13,19 +13,35 @@
  *                    {"type":"cancel"}
  *
  *  The parent records the real PID + instance identity on the launch attempt, and a cancel or
- *  timeout terminates the whole process tree (taskkill /T on Windows, process group on POSIX).
- *  Exit evidence is an actual OS exit event; without it the outcome stays unknown.
+ *  timeout requests tree termination (taskkill /T on Windows, process group on POSIX).
+ *  Parent close is not complete-domain teardown; missing supervisor proof stays unknown.
+ *
+ *  D15 SCOPE (NOT_RUN): this file wires the synthetic slice of per-Run identity/authorization,
+ *  short-lived credential injection and process-tree residue detection. It does NOT provide real OS
+ *  isolation. Windows dedicated execution-account + NTFS ACL, Job Object limits, and firewall/
+ *  egress control are all NOT_RUN (target environment belongs to S4/IT). A junction/symlink and a
+ *  separate Node child process are path/supervision constructs, not a sandbox — never claim these
+ *  runs are "isolated" on that basis. Real STS/model-gateway short-lived tokens are also NOT_RUN;
+ *  the credential source here is a synthetic injection point for tests.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ExecutionPlan } from '../../platform-runtime/src/plan.js';
+import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { InputCommit, RunRecord } from './store.js';
-import { PlatformError } from './registry.js';
+import { PlatformError, WorkerNotStartedError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
 import { verifyInstalledArtifacts } from './artifact-verify.js';
+import {
+  DOMAIN_CONTROL_FILE,
+  PosixProcessGroupSupervisor,
+  WindowsJobSupervisor,
+  type DomainLaunch,
+  type DomainProof,
+  type ExecutionDomainConfig,
+} from './execution-domain.js';
 import type {
   RunActivity,
   RunExecutor,
@@ -37,7 +53,10 @@ import type {
 import type { ModelConfigSnapshot } from './models.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import {
+  assertWorkerReleaseEnvelope,
   promptWasConsumed,
+  WorkerLaunchGuard,
+  observeWithin,
   readWorkerManifest,
   sessionActivities,
   workerPrompt,
@@ -46,14 +65,132 @@ import {
   type WorkerNotification,
 } from './worker.js';
 
+/** D15: short-lived per-Run credentials. Values enter the child ONLY through the environment
+ *  allowlist — never the job file, logs, result manifest or release envelope. A real STS/model-
+ *  gateway short-lived-token exchange is NOT_RUN; the trusted supervisor supplies this source
+ *  (never deployment.json), so secrets and logic cannot be smuggled in through configuration data. */
+export type RunCredentials = Record<string, string>;
+export interface RunCredentialLease {
+  values: RunCredentials;
+  /** Epoch ms when this lease expires; an already-expired lease is refused before spawn. */
+  expiresAt?: number;
+}
+export interface RunCredentialRequest {
+  runId: string;
+  launchId: string;
+  model?: ModelConfigSnapshot | null;
+}
+export interface RunCredentialSource {
+  resolve(request: RunCredentialRequest): RunCredentialLease | Promise<RunCredentialLease>;
+}
+
+/** D15: pre-dispatch process-tree residue probe. A managed deployment wires an OS-level probe
+ *  (Windows process enumeration / Job Object accounting); that real OS observation is NOT_RUN. The
+ *  synthetic slice falls back to this executor's own live launches for the run. */
+export interface ProcessResidualReport {
+  /** True when a previous launch for this run is (or may be) still alive. */
+  active: boolean;
+  /** Identity of the leftover launch, when the probe knows it. */
+  launchId?: string;
+  /** PIDs of the leftover processes, when the probe knows them. */
+  pids?: number[];
+}
+export type ProcessResidualProbe = (runId: string) => ProcessResidualReport | Promise<ProcessResidualReport>;
+
 export interface ChildWorkerConfig extends WorkerConfig {
   /** Runner script; defaults to the packaged `scripts/worker-runner.mjs`. */
   runnerPath?: string;
   /** Grace period between tree termination attempts. */
   killTimeoutMs?: number;
+  /** Explicit development-double marker. A managed child-process entrance refuses to start
+   *  without a complete `pluginArtifactPaths` declaration for the plan; only an in-repo test or
+   *  synthetic harness may set this flag, and `validateConfig` never accepts it from deployment
+   *  data, so a deployment cannot smuggle the opt-out into the managed release chain. A development
+   *  double must NOT enter a managed release/放行: it is a synthetic stand-in only. */
+  developmentDouble?: boolean;
+  /** D15: per-Run short-lived credential injection point (env-only, allowlist-gated). */
+  credentialSource?: RunCredentialSource;
+  /** D15: pre-dispatch residue probe; defaults to this executor's live launches for the run. */
+  residualProbe?: ProcessResidualProbe;
+  /** Trusted supervisor evidence for the complete launch domain, established before spawn.
+   * PID alone, parent close and an empty local map are NOT sufficient. Not deployment JSON.
+   * Missing, mismatched, rejected or timed-out evidence never proves teardown. */
+  verifyTreeStopped?: (identity: { runId: string; launchId: string; pid: number }) =>
+    { launchId: string; stopped: boolean } | Promise<{ launchId: string; stopped: boolean }>;
+  /** D15/R2: OS execution-domain supervision for the child tree. When declared, a Windows Job
+   *  Object supervisor is bound BEFORE the runner starts and its drained accounting is the only
+   *  accepted proof that the complete domain stopped. A missing helper, an unconfirmed start or
+   *  missing accounting fails closed (UNKNOWN); it never falls back to "assume it stopped". */
+  executionDomain?: ExecutionDomainConfig;
 }
 
 const RESULT_FILE = 'platform-result.json';
+
+// ── C1: workspace ACL guard ────────────────────────────────────────────────────────────────────
+// A managed child-process worker must run in a directory the CONTROL identity cannot write.
+// Enterprise deployments run the control plane under a different account than the worker; with
+// `workspaceAclGuard` enabled, a project directory the control process CAN write to is refused
+// before spawn (the separation the ACL exists for is absent). Dev single-account setups keep the
+// guard off explicitly. The probe never deletes pre-existing data: it creates a unique file with
+// `wx`, then removes it.
+export async function workspaceWritableByControlIdentity(directory: string): Promise<boolean> {
+  const probePath = join(directory, `.acl-probe-${randomUUID()}`);
+  try {
+    const handle = await open(probePath, 'wx');
+    await handle.close();
+    await rm(probePath, { force: true });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && (error.code === 'EACCES' || error.code === 'EPERM')) return false;
+    throw error;
+  }
+}
+
+// ── C2: egress allowlist (declared endpoints only) ────────────────────────────────────────────
+// The worker's model endpoints come from the profile patch files. With `egressAllowlist` set, the
+// control plane parses every declared `baseURL:` host out of those files and refuses the launch
+// when one of them is not explicitly allowed. This is a fail-closed declaration check at spawn
+// time, NOT an OS firewall — network-level egress control stays a deployment responsibility.
+const BASE_URL_PATTERN = /baseURL:\s*<?"?(https?:\/\/[^\/"'\s>]+)/g;
+export function declaredEgressHosts(patchTexts: ReadonlyArray<string>): string[] {
+  const hosts = new Set<string>();
+  for (const text of patchTexts) {
+    for (const match of text.matchAll(BASE_URL_PATTERN)) {
+      try { hosts.add(new URL(match[1]).host.toLowerCase()); } catch { /* malformed URL: ignore here */ }
+    }
+  }
+  return [...hosts];
+}
+export function assertEgressAllowlist(patchTexts: ReadonlyArray<string>, allowlist: ReadonlyArray<string>): void {
+  if (!allowlist.length) return;
+  const allowed = new Set(allowlist.map((host) => host.toLowerCase()));
+  const offenders = declaredEgressHosts(patchTexts).filter((host) => !allowed.has(host));
+  if (offenders.length) {
+    throw new PlatformError('WORKER_EGRESS_NOT_ALLOWLISTED', offenders.join(','));
+  }
+}
+
+// ── C3: static-env short-lived credential lease (local STS-shaped lease) ───────────────────────
+// Resolves a per-Run lease carrying exactly one allowlisted env var, with an explicit expiry. The
+// child worker refuses expired leases (WORKER_CREDENTIAL_EXPIRED) and non-allowlisted names
+// (WORKER_CREDENTIAL_NOT_ALLOWLISTED), so a lease can never widen the environment boundary.
+export interface StaticEnvCredentialSourceOptions {
+  envVar: string;
+  ttlMs: number;
+  now?: () => number;
+}
+export function staticEnvCredentialSource(options: StaticEnvCredentialSourceOptions): RunCredentialSource {
+  const now = options.now ?? Date.now;
+  return {
+    async resolve(): Promise<{ values: Record<string, string>; expiresAt: number }> {
+      const value = process.env[options.envVar];
+      if (typeof value !== 'string' || value.length === 0) {
+        throw new PlatformError('WORKER_CREDENTIAL_INVALID', `${options.envVar}: 环境变量缺失`);
+      }
+      return { values: { [options.envVar]: value }, expiresAt: now() + options.ttlMs };
+    },
+  };
+}
 
 interface ChildMessage {
   type?: string;
@@ -65,10 +202,11 @@ interface ChildMessage {
 
 interface ActiveChild {
   launchId: string;
+  runId: string;
   pid: number;
   child: ChildProcess;
   exited: Promise<number | null>;
-  cancel: () => void;
+  stop: () => Promise<boolean>;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -85,6 +223,7 @@ const delay = (ms: number): Promise<void> => new Promise((resolveDelay) => setTi
 export class ChildProcessWorkerExecutor implements RunExecutor {
   readonly kind = 'dsh-child-process';
   private readonly active = new Map<string, ActiveChild>();
+  private readonly launches = new WorkerLaunchGuard();
   private readonly evidence: Map<string, boolean>;
   constructor(
     private readonly config: ChildWorkerConfig,
@@ -105,26 +244,113 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     return this.exitEvidence?.read(launchId) ?? this.evidence.get(launchId) ?? null;
   }
 
+  /** D15: detect a live leftover launch for this run before starting a new one. Uses the injected
+   *  OS-level probe when present, else this executor's own live launches. Returns a descriptor of
+   *  the residue (for the UNKNOWN reason) or null. Never terminates or restarts anything here. */
+  private async detectResidual(runId: string): Promise<string | null> {
+    const probe = this.config.residualProbe;
+    if (probe) {
+      const report = await probe(runId);
+      if (report?.active) {
+        const pids = report.pids?.length ? ` pids=${report.pids.join(',')}` : '';
+        return `${report.launchId ?? 'unknown-launch'}${pids}`;
+      }
+    }
+    for (const active of this.active.values()) {
+      if (active.runId === runId) return active.launchId;
+    }
+    return null;
+  }
+
   private runnerPath(): string {
     if (this.config.runnerPath) return resolve(this.config.runnerPath);
     return resolve(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'worker-runner.mjs');
   }
 
-  /** Terminate the whole tree. Windows uses taskkill /T; POSIX kills the process group. */
-  private async killTree(pid: number): Promise<void> {
+  /** A DSH home only boots with its selected profile. The deployed profile is shared read-only
+   *  state (packages, patches), so an isolated run home receives a directory junction/symlink —
+   *  never a copy of executable bytes that could drift from the approved bundle. */
+  private async linkProfile(runHome: string): Promise<void> {
+    const profileDir = join(this.config.dshHome, 'profiles', this.config.profile);
+    const info = await stat(profileDir).catch(() => null);
+    if (!info?.isDirectory()) throw new PlatformError('WORKER_PROFILE_MISSING', profileDir);
+    const target = join(runHome, 'profiles', this.config.profile);
+    await mkdir(dirname(target), { recursive: true });
+    if (await lstat(target).then(() => true).catch(() => false)) {
+      // A dangling link or a non-directory object must not be silently reused as the profile.
+      const usable = await stat(target).then((item) => item.isDirectory()).catch(() => false);
+      if (usable) return;
+      throw new PlatformError('WORKER_PROFILE_LINK_FAILED', `existing profile path is not a directory: ${target}`);
+    }
+    try {
+      await symlink(profileDir, target, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      throw new PlatformError(
+        'WORKER_PROFILE_LINK_FAILED',
+        error instanceof Error ? error.message.slice(0, 300) : 'unknown',
+      );
+    }
+  }
+
+  /** Terminate the whole tree. A bound job supervisor terminates the complete OS domain; without
+   *  one, Windows uses taskkill /T and POSIX kills the process group. */
+  private async killTree(pid: number, stillOwned: () => boolean, domain?: DomainLaunch): Promise<void> {
+    if (pid <= 0 || !stillOwned()) return;
+    if (domain) {
+      // Job-wide termination; the supervisor proves the drain (ActiveProcesses == 0) itself.
+      domain.terminate();
+      return;
+    }
     const timeout = this.config.killTimeoutMs ?? 5000;
     if (process.platform === 'win32') {
       await new Promise<void>((resolveKill) => {
-        execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => resolveKill());
+        execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout }, () => resolveKill());
       });
       return;
     }
     try { process.kill(-pid, 'SIGTERM') } catch { /* already gone */ }
     await delay(Math.min(timeout, 2000));
+    if (!stillOwned()) return;
     try { process.kill(-pid, 'SIGKILL') } catch { /* already gone */ }
   }
 
-  async dispatch({
+  async dispatch(input: Parameters<RunExecutor['dispatch']>[0]): Promise<RunLaunch> {
+    const launchId = input.launchId ?? `worker-${input.run.runId}-${randomUUID()}`;
+    const controller = this.launches.reserve(launchId, input.run.runId, this.readEvidence(launchId));
+    try {
+      return await this.dispatchReserved({ ...input, launchId }, controller);
+    } catch (error) {
+      if (!this.active.has(launchId)) this.launches.release(launchId);
+      throw error;
+    }
+  }
+
+  private async dispatchReserved(input: {
+    run: RunRecord;
+    plan: ExecutionPlan;
+    inputs?: InputCommit[];
+    model?: ModelConfigSnapshot | null;
+    launchId?: string;
+    fencingToken?: number;
+    onUserQuestion?: (request: UserQuestionRequest, context: { signal: AbortSignal }) => Promise<UserQuestionResult>;
+    onStarted?: () => void;
+    onActivity?: (activity: RunActivity) => void;
+  }, controller: AbortController): Promise<RunLaunch> {
+    // Everything before the OS confirms a live target is a PROVABLE "not started" refusal: no
+    // worker process exists, so the control plane may settle a diagnostic failure instead of
+    // UNKNOWN. Once `processStarted` flips, every error keeps the conservative UNKNOWN path.
+    const lifecycle = { processStarted: false };
+    try {
+      return await this.launchReserved(input, controller, lifecycle);
+    } catch (error) {
+      // An uncertain launch (e.g. the supervisor could not confirm or deny the start) must keep the
+      // conservative UNKNOWN path: only a provable pre-start refusal may become diagnostic failure.
+      if (!lifecycle.processStarted && !isWorkerLaunchUncertain(error)) throw asWorkerNotStartedRefusal(error);
+      throw error;
+    }
+  }
+
+  private async launchReserved({
     run,
     plan,
     inputs = [],
@@ -144,7 +370,14 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     onUserQuestion?: (request: UserQuestionRequest, context: { signal: AbortSignal }) => Promise<UserQuestionResult>;
     onStarted?: () => void;
     onActivity?: (activity: RunActivity) => void;
-  }): Promise<RunLaunch> {
+  }, controller: AbortController, lifecycle: { processStarted: boolean }): Promise<RunLaunch> {
+    // C2: declared-endpoint allowlist — refuse before anything runs when a patch declares a host
+    // outside the deployment's egress allowlist. A declaration check at spawn, not a firewall.
+    // Runs INSIDE the provable-refusal window: no target exists yet, so a refusal is terminal.
+    if (this.config.egressAllowlist?.length) {
+      const patchTexts = await Promise.all((this.config.patches ?? []).map((patchPath) => readFile(patchPath, 'utf8')));
+      assertEgressAllowlist(patchTexts, this.config.egressAllowlist);
+    }
     if (this.config.runtimeBundleDigest !== plan.runtimeBundleDigest) {
       throw new PlatformError('WORKER_RUNTIME_MISMATCH', `config=${this.config.runtimeBundleDigest} plan=${plan.runtimeBundleDigest}`);
     }
@@ -157,15 +390,47 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       }
     }
     // WP1: same installed-byte rule as the in-process entrance, before any input is consumed.
-    verifyInstalledArtifacts(plan, this.config.pluginArtifactPaths);
+    // DP03: the managed entrance additionally requires a complete path declaration; a partial
+    // map would otherwise let unlisted capabilities run on unverified bytes.
+    verifyInstalledArtifacts(plan, this.config.pluginArtifactPaths, {
+      requirePaths: this.config.developmentDouble !== true,
+    });
+    // D15: re-verify the sealed release envelope (recomputed effective bytes vs. sealed digest)
+    // before any input is consumed. Structural failures keep their D08 code; a byte/envelope
+    // divergence is reported as WORKER_ENVELOPE_MISMATCH by the shared helper (digest math is never
+    // re-implemented here).
+    await assertWorkerReleaseEnvelope(this.config);
     const resolvedLaunchId = launchId ?? `worker-${run.runId}-${randomUUID()}`;
     const resolvedFencing = fencingToken ?? run.snapshot.fencingToken + 1;
 
-    // P0-4：每个 Run 独立 home，作业/会话/凭据按 Run 隔离。
+    // D15: pre-dispatch process-tree residue probe. A leftover launch for this run (a prior crash/
+    // cancel that never proved exit) means we must NOT start a second writer. Decision-1 R1–R3:
+    // report UNKNOWN and refuse the new launch; never kill, never auto-recover. Returning an outcome
+    // with `exitProven:false` makes the control plane record UNKNOWN (never a retryable FAILED).
+    const residual = await this.detectResidual(run.runId);
+    if (residual) {
+      return {
+        launchId: resolvedLaunchId,
+        fencingToken: resolvedFencing,
+        outcome: Promise.resolve<RunOutcome>({
+          status: 'failed',
+          error: `WORKER_PROCESS_TREE_RESIDUAL:${residual}`.slice(0, 2000),
+          exitProven: false,
+          cleanedUp: false,
+        }),
+      };
+    }
+
+    // P0-4：每个 Run 独立 home，作业/会话/凭据按 Run 隔离。A DSH home without its selected
+    // profile cannot boot, so an isolated home gets a read-only view (junction/symlink) of the
+    // deployed profile instead of silently falling back to the shared home.
     const runHome = this.config.isolateRunHome
       ? join(this.config.dshHome, 'run-home', run.runId)
       : this.config.dshHome;
-    if (this.config.isolateRunHome) await mkdir(runHome, { recursive: true });
+    if (this.config.isolateRunHome) {
+      await mkdir(runHome, { recursive: true });
+      await this.linkProfile(runHome);
+    }
 
     let cwd = resolve(this.config.workspace, run.runId);
     if (!inside(this.config.workspace, cwd)) throw new PlatformError('WORKER_WORKSPACE_INVALID');
@@ -183,6 +448,16 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     await mkdir(workspace, { recursive: true }).catch(() => {
       throw new PlatformError('WORKSPACE_NOT_WRITABLE', '工作空间目录不可写；请为该项目的执行身份提供可写目录。');
     });
+    // C1: managed deployments may require that the CONTROL identity cannot write into the project
+    // directory (account separation between control plane and worker). With the guard on, a
+    // directory the control process CAN write to is refused before spawn — the ACL separation the
+    // deployment claims is absent. Probe uses a unique wx file; pre-existing data is never touched.
+    if (this.config.workspaceAclGuard === true) {
+      const writable = await workspaceWritableByControlIdentity(cwd);
+      if (writable) {
+        throw new PlatformError('WORKER_WORKSPACE_ACL_UNSAFE', `${cwd}: 控制面身份可写执行目录（要求账号分离）`);
+      }
+    }
 
     const jobDir = join(runHome, 'platform-jobs', resolvedLaunchId);
     await mkdir(jobDir, { recursive: true });
@@ -217,30 +492,86 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
         : { ...process.env, DSH_HOME: runHome };
     if (this.config.envAllowlist) {
       for (const name of this.config.envAllowlist) {
+        // Defense at spawn as well as configuration parsing: direct executor callers must
+        // not override the job's home. Windows treats environment keys case-insensitively.
+        if (name.toUpperCase() === 'DSH_HOME') continue;
         const value = process.env[name];
         if (value !== undefined) env[name] = value;
       }
     }
-    const child = spawn(process.execPath, [runner, jobPath], {
-      cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      detached: process.platform !== 'win32',
-    });
-    const started = new Promise<void>((resolveSpawn, rejectSpawn) => {
-      child.once('spawn', () => resolveSpawn());
-      child.once('error', (error) => rejectSpawn(new PlatformError('WORKER_SPAWN_FAILED', error.message.slice(0, 500))));
-    });
-    try {
-      await started;
-    } catch (error) {
-      await this.killTree(child.pid ?? 0);
-      throw error;
+    // Remove inherited case aliases too; Node sorts Windows env keys before spawning.
+    for (const name of Object.keys(env)) {
+      if (name !== 'DSH_HOME' && name.toUpperCase() === 'DSH_HOME') delete env[name];
     }
-    const pid = child.pid ?? 0;
-    if (pid <= 0) throw new PlatformError('WORKER_SPAWN_FAILED', 'no pid');
-    try { onStarted?.(); } catch { /* projection only */ }
+    env.DSH_HOME = runHome;
+    // D15: inject short-lived per-Run credentials ONLY through the declared env allowlist. Values
+    // never touch the job file, logs, result manifest or release envelope. `secrets` feeds the
+    // redactor that scrubs any credential echoed back on stderr before it can reach an error surface.
+    const secrets: string[] = [];
+    if (this.config.credentialSource) {
+      const lease = await this.config.credentialSource.resolve({ runId: run.runId, launchId: resolvedLaunchId, model });
+      if (lease.expiresAt !== undefined && Number(lease.expiresAt) <= Date.now()) {
+        throw new PlatformError('WORKER_CREDENTIAL_EXPIRED', `run=${run.runId}`);
+      }
+      for (const [name, value] of Object.entries(lease.values ?? {})) {
+        if (name.toUpperCase() === 'DSH_HOME') throw new PlatformError('WORKER_CREDENTIAL_INVALID', name);
+        // A credential may enter the child environment only when the deployment already
+        // allowlisted that name; otherwise it would silently widen the boundary.
+        if (!this.config.envAllowlist || !this.config.envAllowlist.includes(name)) {
+          throw new PlatformError('WORKER_CREDENTIAL_NOT_ALLOWLISTED', name);
+        }
+        if (typeof value !== 'string' || value.length === 0) {
+          throw new PlatformError('WORKER_CREDENTIAL_INVALID', name);
+        }
+        env[name] = value;
+        secrets.push(value);
+      }
+    }
+    const redact = (text: string): string => {
+      let out = text;
+      for (const secret of secrets) if (secret) out = out.split(secret).join('[REDACTED]');
+      return out;
+    };
+    if (controller.signal.aborted) {
+      this.recordEvidence(resolvedLaunchId, true); // This permit was revoked before spawn.
+      this.launches.release(resolvedLaunchId);
+      return { launchId: resolvedLaunchId, fencingToken: resolvedFencing,
+        outcome: Promise.resolve({ status: 'cancelled', exitProven: true, cleanedUp: true }) };
+    }
+    const domain = this.config.executionDomain
+      ? (this.config.executionDomain.kind === 'posix-process-group'
+        ? (process.platform === 'win32'
+          // A POSIX domain cannot exist on Windows: refuse before anything starts.
+          ? await (async () => { throw new WorkerNotStartedError('WORKER_DOMAIN_SUPERVISOR_UNSUPPORTED', 'posix-process-group 只在 POSIX 上可用'); })()
+          : new PosixProcessGroupSupervisor())
+        : new WindowsJobSupervisor(this.config.executionDomain))
+      : null;
+    const posixLaunch = domain instanceof PosixProcessGroupSupervisor ? await (domain as PosixProcessGroupSupervisor).launch(process.execPath, [runner, jobPath], { cwd, env }) : undefined;
+    const winLaunch = posixLaunch ? undefined : domain ? await (domain as WindowsJobSupervisor).launch(process.execPath, [runner, jobPath], { cwd, env, controlDir: jobDir }) : undefined;
+    const domainLaunch: DomainLaunch | undefined = posixLaunch ?? winLaunch;
+    const child: ChildProcess = domainLaunch
+      ? domainLaunch.child
+      : spawn(process.execPath, [runner, jobPath], {
+          cwd,
+          env,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+          detached: process.platform !== 'win32',
+        });
+    // Install close/error/stdio observation before yielding, including failed or very fast spawn.
+    let parentExited = false;
+    child.once('exit', () => { parentExited = true; });
+    const exited = new Promise<number | null>((resolveExit) => {
+      child.once('close', (code) => { parentExited = true; resolveExit(code); });
+    });
+    const started = domainLaunch
+      ? Promise.resolve() // the supervisor already reported a live target inside the job
+      : new Promise<void>((resolveSpawn, rejectSpawn) => {
+          child.once('spawn', () => resolveSpawn());
+          child.once('error', (error) => rejectSpawn(new PlatformError('WORKER_SPAWN_FAILED', error.message.slice(0, 500))));
+        });
+    child.stdin?.on('error', () => { /* EPIPE is not exit evidence. */ });
+    const pid = domainLaunch ? domainLaunch.pid : (child.pid ?? 0);
 
     const descendants = new Map<string, { parent: string; done: boolean }>();
     let invalidDescendantEvidence = false;
@@ -284,8 +615,9 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
           write({ type: 'answer', requestId: request.requestId, result: { cancelled: true } });
           return;
         }
-        void onUserQuestion(request, { signal: new AbortController().signal })
-          .then((answer) => write({ type: 'answer', requestId: request.requestId, result: answer }))
+        void Promise.resolve().then(() => controller.signal.aborted ? { cancelled: true as const } :
+          onUserQuestion(request, { signal: controller.signal }))
+          .then((answer) => { if (!controller.signal.aborted) write({ type: 'answer', requestId: request.requestId, result: answer }); })
           .catch(() => write({ type: 'answer', requestId: request.requestId, result: { cancelled: true } }));
         return;
       }
@@ -300,49 +632,93 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       childError = `${childError}${chunk.toString('utf8')}`.slice(-4000);
     });
 
-    const exited = new Promise<number | null>((resolveExit) => {
-      // `close` fires after stdio is drained, so the final result line is never lost to the exit
-      // event ordering.
-      child.once('close', (code) => resolveExit(code));
-    });
-
     let cancelled = false;
     let timedOut = false;
-    const active: ActiveChild = {
-      launchId: resolvedLaunchId,
-      pid,
-      child,
-      exited,
-      cancel: () => { cancelled = true },
+    const killTimeout = this.config.killTimeoutMs ?? 5000;
+    let signalStop!: () => void;
+    const stopping = new Promise<void>((resolveStop) => { signalStop = resolveStop; });
+    let lastDomainProof: DomainProof | undefined;
+    const settle = async (): Promise<boolean> => {
+      // Parent close proves only that process and drained stdio, not arbitrary descendants.
+      // Teardown is proven by the declared OS domain supervisor (job ActiveProcesses == 0) and/or a
+      // trusted external supervisor bound before spawn; with neither, nothing is proven.
+      const proven = await observeWithin(Promise.resolve().then(async () => {
+        let domainProven = true;
+        if (domainLaunch) {
+          lastDomainProof = await domainLaunch.proof();
+          domainProven = lastDomainProof.drained;
+        }
+        let externalProven = true;
+        if (this.config.verifyTreeStopped) {
+          const report = await this.config.verifyTreeStopped({ runId: run.runId, launchId: resolvedLaunchId, pid });
+          externalProven = report?.launchId === resolvedLaunchId && report.stopped === true;
+        }
+        const hasEvidence = domainLaunch !== undefined || this.config.verifyTreeStopped !== undefined;
+        return hasEvidence && domainProven && externalProven;
+      }).catch(() => false), killTimeout, false);
+      this.recordEvidence(resolvedLaunchId, proven);
+      if (proven) {
+        this.active.delete(resolvedLaunchId);
+        this.launches.release(resolvedLaunchId);
+      }
+      return proven;
     };
-    this.active.set(resolvedLaunchId, active);
+    const settled = exited.then(async () => {
+      controller.abort(); // Invalidate any outstanding question callbacks.
+      lines.close();
+      // Read the domain proof BEFORE the job directory (and its control record) is removed.
+      const proven = await settle();
+      void rm(jobDir, { recursive: true, force: true }).catch(() => undefined);
+      return proven;
+    });
+    let killing: Promise<void> | undefined;
+    const stop = async (): Promise<boolean> => {
+      cancelled = true;
+      signalStop();
+      controller.abort();
+      if (!parentExited) {
+        write({ type: 'cancel' });
+        // Never issue a kill against a PID after its owned handle has exited.
+        killing ??= this.killTree(pid, () => !parentExited, domainLaunch).catch(() => {});
+      }
+      const observed = await observeWithin(exited.then(() => true), killTimeout, false);
+      return observed ? settle() : false;
+    };
+    this.active.set(resolvedLaunchId, { launchId: resolvedLaunchId, runId: run.runId, pid, child, exited, stop });
+    try {
+      await started;
+    } catch (error) {
+      this.active.delete(resolvedLaunchId);
+      throw error;
+    }
+    // The OS confirmed a live target: from here on an error is an uncertain launch, never "not started".
+    lifecycle.processStarted = true;
+    if (pid <= 0) throw new PlatformError('WORKER_SPAWN_FAILED', 'no pid');
+    if (controller.signal.aborted) void stop();
+    try { onStarted?.(); } catch { /* projection only */ }
     const timer = this.config.timeoutMs && this.config.timeoutMs > 0
-      ? setTimeout(() => { timedOut = true; write({ type: 'cancel' }); void this.killTree(pid) }, this.config.timeoutMs)
+      ? setTimeout(() => { timedOut = true; void stop(); }, this.config.timeoutMs)
       : undefined;
     timer?.unref?.();
 
     const outcome: Promise<RunOutcome> = (async () => {
       const NO_EXIT: unique symbol = Symbol('no-exit');
-      const killTimeout = this.config.killTimeoutMs ?? 5000;
-      const code = await (timedOut || cancelled
-        ? Promise.race([exited, delay(killTimeout).then(() => NO_EXIT)])
-        : exited);
+      // Cancellation may arrive after outcome observation has already started.
+      const code = await Promise.race([exited,
+        stopping.then(() => observeWithin<number | null | typeof NO_EXIT>(exited, killTimeout, NO_EXIT))]);
       if (timer) clearTimeout(timer);
-      // The job file contains the full prompt; it is only needed until the child has started.
-      void rm(jobDir, { recursive: true, force: true }).catch(() => undefined);
-      this.active.delete(resolvedLaunchId);
       if (code === NO_EXIT) {
-        // The tree did not report an exit within the kill budget: never claim a settlement.
         this.recordEvidence(resolvedLaunchId, false);
-        return {
-          status: 'failed',
-          error: 'WORKER_EXIT_UNPROVEN',
-          exitProven: false,
-          cleanedUp: false,
-        };
+        // Keep ownership and reservation until a late, proven settlement.
+        return { status: 'failed', error: 'WORKER_EXIT_UNPROVEN', exitProven: false, cleanedUp: false };
       }
-      this.recordEvidence(resolvedLaunchId, true);
-      const exitCode: number | null = code as number | null;
+      const cleanedUp = await settled;
+      if (!cleanedUp) {
+        return { status: 'failed', error: 'WORKER_TREE_EXIT_UNPROVEN', exitProven: true, cleanedUp: false };
+      }
+      // In domain mode `code` is the supervisor's exit code; the worker target's code comes from
+      // the OS drain record the supervisor wrote.
+      const exitCode = lastDomainProof?.exitCode ?? code;
       const finalResponse = result?.finalResponse ?? '';
       if (timedOut) return { status: 'failed', error: 'WORKER_TIMEOUT', exitProven: true, cleanedUp: true };
       if (cancelled) {
@@ -352,7 +728,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
         };
       }
       if (!result || exitCode !== 0) {
-        const detail = childError.trim().slice(0, 1800);
+        const detail = redact(childError.trim()).slice(0, 1800);
         return {
           status: 'failed',
           error: `WORKER_EXIT_${exitCode ?? 'UNKNOWN'}${detail ? `:${detail}` : ''}`.slice(0, 2000),
@@ -432,24 +808,23 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       launchId: resolvedLaunchId,
       fencingToken: resolvedFencing,
       outcome,
-      process: { pid, identity: `${pid}:${resolvedLaunchId}`, mode: 'child-process' },
+      process: {
+        pid,
+        identity: `${pid}:${resolvedLaunchId}`,
+        mode: 'child-process',
+        // A2: the supervisor's control file is the cross-restart read model. Persisting its path
+        // lets a restarted control plane read live accounting / drain records without an OS handle.
+        ...(winLaunch ? { domainControlPath: join(jobDir, DOMAIN_CONTROL_FILE) } : {}),
+      },
     };
   }
 
   async cancel(launchId: string): Promise<boolean> {
+    const preparing = this.launches.cancel(launchId);
     const active = this.active.get(launchId);
-    if (!active) return this.readEvidence(launchId) ?? false;
-    active.cancel();
-    try { active.child.stdin?.write(`${JSON.stringify({ type: 'cancel' })}\n`) } catch { /* gone */ }
-    await this.killTree(active.pid);
-    // Wait for the actual exit event; a kill request alone is not proof.
-    const exited = await Promise.race([
-      active.exited.then(() => true),
-      delay(this.config.killTimeoutMs ?? 5000).then(() => false),
-    ]);
-    if (exited) this.recordEvidence(launchId, true);
-    this.active.delete(launchId);
-    return exited;
+    if (active) return active.stop();
+    if (preparing) return false;
+    return this.readEvidence(launchId) ?? false;
   }
 }
 

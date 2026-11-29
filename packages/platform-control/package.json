@@ -19,6 +19,7 @@
     "backup": "node node_modules/tsx/dist/cli.mjs src/backup-cli.ts",
     "doctor": "node node_modules/tsx/dist/cli.mjs src/doctor-cli.ts",
     "test": "tsx --test tests/*.test.ts",
+    "build:job-supervisor": "node scripts/build-job-supervisor.mjs",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm run test && npm run build"
   },
@@ -35,6 +36,9 @@
     "@deepseek-ai/cordis": "link:../../upstream/deepseek-harness-git/vendor/cordis",
     "@deepseek-ai/dsh-tools": "link:../../upstream/deepseek-harness-git/packages/core/tools",
     "@deepseek-ai/dsh-system-prompt": "link:../../upstream/deepseek-harness-git/packages/core/system-prompt",
+    "@ec-clinical/platform-runtime": "link:../platform-runtime",
+    "@ec-clinical/platform-identity": "link:../platform-identity",
+    "@ec-clinical/platform-knowledge": "link:../platform-knowledge",
     "@types/node": "22.20.1",
     "esbuild": "0.28.2",
     "tsx": "4.23.13",

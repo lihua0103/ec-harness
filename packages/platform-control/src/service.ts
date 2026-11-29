@@ -1,8 +1,8 @@
 /** Control-plane service: application registry + persistent runs + supervisor-facing transitions.
  *  It never imports or executes application code; a worker executor is an external dependency. */
-import type { ExecutionPlan } from '../../platform-runtime/src/plan.js';
-import type { RunEvent, RunSnapshot } from '../../platform-runtime/src/run.js';
-import { RunError } from '../../platform-runtime/src/run.js';
+import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
+import type { RunEvent, RunSnapshot } from '@ec-clinical/platform-runtime';
+import { RunError } from '@ec-clinical/platform-runtime';
 import { randomUUID, createHash } from 'node:crypto';
 import { link, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -34,12 +34,12 @@ import { DeliveryPackageRepository, deliveryPackageDigest } from './delivery.js'
 import type { DeliveryPackageRecord, DeterministicCheck, EvaluationCheckResult, EvaluationRunRecord, EvaluationSetRecord } from './store.js';
 import type { ExecutionDomainRecord, ExecutionDomainState, InputBaselineRecord, WorkSessionBindingRecord } from './store.js';
 // 学习平台 L1/L2/L3：知识权威服务访问面（进程内或 HTTP 实现共用同一合同）与数据合同类型。
-import type { KnowledgeAccess } from '../../platform-knowledge/src/access.js';
-import { parseSafeCapture, type SafeCaptureInput, type SafeCaptureResult } from '../../platform-knowledge/src/safety.js';
-import type { KnowledgePrincipal } from '../../platform-knowledge/src/identity-scope.js';
-import type { KnowledgeContext } from '../../platform-knowledge/src/schema.js';
-import type { KnowledgeReleaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from '../../platform-knowledge/src/learning.js';
-import type { PersonalDraftRecord, PersonalSettingRecord } from '../../platform-knowledge/src/preferences.js';
+import type { KnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
+import { parseSafeCapture, type SafeCaptureInput, type SafeCaptureResult } from '@ec-clinical/platform-knowledge/src/safety.js';
+import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/src/identity-scope.js';
+import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/src/schema.js';
+import type { KnowledgeReleaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from '@ec-clinical/platform-knowledge/src/learning.js';
+import type { PersonalDraftRecord, PersonalSettingRecord } from '@ec-clinical/platform-knowledge/src/preferences.js';
 import {
   findCatalogEntry,
   modelCatalogDigest,
