@@ -69,6 +69,12 @@ export class RunScheduler {
         metrics.counter('platform_scheduler_tick_claimed', undefined, result.claimed);
         logger.debug('scheduler.dispatch', result);
       }
+      // A2：重放知识 usage 推送队列（失败不丢、退避重试、超限死信）。
+      const ku = await this.service.replayKnowledgeUsage();
+      if (ku.claimed > 0) {
+        metrics.counter('platform_scheduler_tick_knowledge_usage', undefined, ku.done);
+        logger.debug('scheduler.knowledge_usage', ku);
+      }
       // L01: task dispatch never replays legacy run/QC facts into experience storage.
       // Historical capture rows remain untouched; safe abstractions use the checked API.
     } catch (error) {

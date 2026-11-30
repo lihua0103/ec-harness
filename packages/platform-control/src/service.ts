@@ -2507,11 +2507,40 @@ export class PlatformControlService {
     if (usages.length === 0) return;
     const access = this.knowledgeAccess;
     if (!access?.recordRunUsage) return;
-    void access.recordRunUsage({ runId: record.runId, usages }).catch((error: unknown) => {
-      this.store.audit('service:platform-control', 'RUN_KNOWLEDGE_USAGE_PUSH_FAILED', record.runId, {
-        error: error instanceof Error ? error.message.slice(0, 300) : 'UNKNOWN',
-      });
+    // A2：入队而非 fire-and-forget。后台 replayKnowledgeUsage 周期重放；失败不丢、不阻塞终态。
+    const now = new Date().toISOString();
+    this.store.knowledgeUsageEnqueue({
+      messageId: `ku-${record.runId}-${now}`,
+      runId: record.runId,
+      payload: { runId: record.runId, usages },
+      at: now,
     });
+  }
+  /** A2：重放知识 usage 推送队列。由 scheduler 周期调用；每次认领一批，成功 DONE、失败退避重试、超限死信。 */
+  async replayKnowledgeUsage(nowIso: string = new Date().toISOString()): Promise<{ claimed: number; done: number; retried: number; dead: number }> {
+    const access = this.knowledgeAccess;
+    if (!access?.recordRunUsage) return { claimed: 0, done: 0, retried: 0, dead: 0 };
+    const batch = this.store.knowledgeUsageClaim(nowIso, 32, 60_000);
+    let done = 0, retried = 0, dead = 0;
+    for (const msg of batch) {
+      try {
+        const payload = JSON.parse(msg.payload) as { runId: string; usages: Array<{ knowledgeId: string; revision: number; outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' }> };
+        await access.recordRunUsage({ runId: payload.runId, usages: payload.usages });
+        this.store.knowledgeUsageComplete(msg.messageId, nowIso);
+        done++;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'UNKNOWN';
+        if (msg.attempts >= 5) {
+          this.store.knowledgeUsageDeadLetter(msg.messageId, detail, nowIso);
+          dead++;
+        } else {
+          const next = new Date(Date.parse(nowIso) + 60_000 * Math.pow(2, msg.attempts)).toISOString();
+          this.store.knowledgeUsageRetry(msg.messageId, detail, next, nowIso);
+          retried++;
+        }
+      }
+    }
+    return { claimed: batch.length, done, retried, dead };
   }
   /** A run's project is resolved from server-side ownership: the bound workspace when present,
    *  otherwise the Work row. A workspace-less Work still carries its project; a work-less run

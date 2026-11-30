@@ -938,6 +938,22 @@ export class PlatformStore {
           CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD'))
         ) STRICT;
         CREATE INDEX IF NOT EXISTS kco_due ON knowledge_capture_outbox(state, next_attempt_at);
+        -- A2：知识 usage 推送重试队列。Run 终态时入队，后台周期重放；失败不丢、不阻塞终态。
+        CREATE TABLE IF NOT EXISTS knowledge_usage_outbox(
+          message_id TEXT PRIMARY KEY,
+          run_id TEXT NOT NULL,
+          state TEXT NOT NULL,
+          attempts INTEGER NOT NULL,
+          next_attempt_at TEXT NOT NULL,
+          claimed_by TEXT,
+          claim_expires_at TEXT,
+          payload TEXT NOT NULL,
+          last_error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD'))
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS kuo_due ON knowledge_usage_outbox(state, next_attempt_at);
         CREATE TABLE IF NOT EXISTS release_approvals(
           app_id TEXT NOT NULL,
           app_version TEXT NOT NULL,
@@ -2359,6 +2375,50 @@ export class PlatformStore {
     } catch {
       return {};
     }
+  }
+  // ── A2: knowledge usage push retry queue ──
+  knowledgeUsageEnqueue(value: { messageId: string; runId: string; payload: unknown; at: string }): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO knowledge_usage_outbox(message_id,run_id,state,attempts,next_attempt_at,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(value.messageId, value.runId, 'PENDING', 0, value.at, JSON.stringify(value.payload), value.at, value.at);
+  }
+  knowledgeUsageClaim(nowIso: string, limit: number, claimTtlMs: number): Array<{ messageId: string; runId: string; payload: string; attempts: number }> {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const rows = this.db
+        .prepare("SELECT message_id,run_id,payload,attempts FROM knowledge_usage_outbox WHERE state='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT ?")
+        .all(nowIso, limit) as Array<{ message_id: string; run_id: string; payload: string; attempts: number }>;
+      const claimed: Array<{ messageId: string; runId: string; payload: string; attempts: number }> = [];
+      const until = new Date(Date.parse(nowIso) + claimTtlMs).toISOString();
+      for (const row of rows) {
+        const result = this.db
+          .prepare("UPDATE knowledge_usage_outbox SET state='CLAIMED', claimed_by='worker', claim_expires_at=?, updated_at=? WHERE message_id=? AND state='PENDING'")
+          .run(until, nowIso, row.message_id);
+        if (Number(result.changes) === 1) claimed.push({ messageId: row.message_id, runId: row.run_id, payload: row.payload, attempts: row.attempts });
+      }
+      this.db.exec('COMMIT');
+      return claimed;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  knowledgeUsageComplete(messageId: string, at: string): void {
+    this.db.prepare("UPDATE knowledge_usage_outbox SET state='DONE', updated_at=? WHERE message_id=? AND state='CLAIMED'").run(at, messageId);
+  }
+  knowledgeUsageRetry(messageId: string, error: string, nextAttemptAt: string, at: string): void {
+    this.db
+      .prepare("UPDATE knowledge_usage_outbox SET state='PENDING', attempts=attempts+1, next_attempt_at=?, last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED'")
+      .run(nextAttemptAt, error.slice(0, 300), at, messageId);
+  }
+  knowledgeUsageDeadLetter(messageId: string, error: string, at: string): void {
+    this.db
+      .prepare("UPDATE knowledge_usage_outbox SET state='DEAD', last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED'")
+      .run(error.slice(0, 300), at, messageId);
+  }
+  knowledgeUsageCounts(): Record<string, number> {
+    const rows = this.db.prepare('SELECT state, COUNT(*) AS count FROM knowledge_usage_outbox GROUP BY state').all() as Array<{ state: string; count: number }>;
+    return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.count)]));
   }
   /** 发布撤回影响面（T06）：绑定该发布的 Run 待复核清单（不重写运行事实）。 */
   runsBoundToRelease(releaseId: string): string[] {

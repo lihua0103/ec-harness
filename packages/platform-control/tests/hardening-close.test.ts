@@ -286,7 +286,9 @@ test('B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通
   probe(service).runs.apply(run.runId, { type: 'fail', reason: 'SYNTHETIC_FAILURE' }, probe(service).runs.get(run.runId).snapshot.revision, supervisor.actorId);
 
   await new Promise((done) => setTimeout(done, 50));
-  assert.equal(pushed.length, 1, '终态触发一次推送');
+  // A2：终态入队，replayKnowledgeUsage 重放后才推送（不再 fire-and-forget）。
+  await service.replayKnowledgeUsage();
+  assert.equal(pushed.length, 1, '终态入队后重放触发一次推送');
   assert.equal(pushed[0].runId, run.runId);
   assert.ok(pushed[0].usages.some((u) => u.knowledgeId === 'acme.method' && u.revision === captured.revision && u.outcome === 'FAILED'));
   const report = knowledge.evaluationReport({ ...operator, orgId: 'acme', region: 'eu' }, { pluginId: 'kn-p' });
