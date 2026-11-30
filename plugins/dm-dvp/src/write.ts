@@ -317,10 +317,20 @@ function resolveWithinDirectory(base: string, ref: string, code: string): string
   try { realBase = realpathSync(base); } catch { throw new DvpError(code); }
   const resolved = resolve(realBase, ref);
   let realResolved: string;
-  try { realResolved = realpathSync(resolved); } catch {
-    // 目标尚不存在（新文件写出）：对父目录做 realpath 后拼接 basename，防父级符号链接逃逸。
-    const parent = realpathSync(resolve(resolved, '..'));
-    realResolved = resolve(parent, basename(resolved));
+  try {
+    realResolved = realpathSync(resolved);
+  } catch {
+    // 目标或其父目录尚不存在：向上找最近的存在祖先做 realpath，再拼接剩余路径段，
+    // 防父级符号链接逃逸。找不到任何存在祖先才拒绝。
+    let ancestor = resolved;
+    const tail: string[] = [];
+    while (true) {
+      const parent = resolve(ancestor, '..');
+      if (parent === ancestor) { throw new DvpError(code); }
+      tail.unshift(basename(ancestor));
+      ancestor = parent;
+      try { realResolved = resolve(realpathSync(ancestor), ...tail); break; } catch { /* 继续向上 */ }
+    }
   }
   const prefix = realBase.endsWith(sep) ? realBase : realBase + sep;
   if (realResolved !== realBase && !realResolved.startsWith(prefix)) throw new DvpError(code);

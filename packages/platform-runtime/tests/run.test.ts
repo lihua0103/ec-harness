@@ -32,10 +32,11 @@ test('completion requires every barrier fact and stale writers are rejected', ()
   const ledger = new RunLedger('run-3');
   let snapshot = ledger.apply({ type: 'dispatch', launchId: 'launch-3', fencingToken: 7 }, 1);
   snapshot = ledger.apply({ type: 'started' }, snapshot.revision);
-  code(() => ledger.apply({ type: 'finish' }, snapshot.revision), 'RUN_COMPLETION_BARRIER_INCOMPLETE');
+  code(() => ledger.apply({ type: 'finish', exitProven: true }, snapshot.revision), 'RUN_COMPLETION_BARRIER_INCOMPLETE');
   snapshot = ledger.apply({ type: 'barrier', barrier: { inputsSettled: true, descendantsDone: true, artifactsRegistered: true, cleanedUp: true } }, snapshot.revision);
   const stale = snapshot.revision;
-  snapshot = ledger.apply({ type: 'finish' }, snapshot.revision);
+  code(() => ledger.apply({ type: 'finish' }, snapshot.revision), 'RUN_EXIT_UNPROVEN');
+  snapshot = ledger.apply({ type: 'finish', exitProven: true }, snapshot.revision);
   assert.equal(snapshot.state, 'SUCCEEDED');
   code(() => ledger.apply({ type: 'cancel' }, stale), 'RUN_REVISION_STALE');
   code(() => ledger.apply({ type: 'cancel' }, snapshot.revision), 'RUN_TERMINAL');
