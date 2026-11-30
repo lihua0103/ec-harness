@@ -243,14 +243,40 @@ export interface ModelCatalog {
   entries: ModelEntry[];
 }
 
-/** 数据安全开关状态（GET/PUT /api/data-boundary）。dataSecurity=true：脱敏边界生效。 */
+/** 数据安全开关状态（GET/PUT /api/data-boundary）。dataSecurity=true：脱敏边界生效。
+ *  F03/F10：保存值与执行端实际采用值是两件事，界面必须分开显示。 */
 export interface DataBoundaryState {
   dataSecurity: boolean;
   file: string;
+  /** 开关文件解析来源：显式参数 / EC/DM 环境变量 / 默认仓库路径。 */
+  source: 'argument' | 'env:EC_DATA_BOUNDARY_FILE' | 'env:DM_DATA_BOUNDARY_FILE' | 'default';
   /** 开关文件是否存在；不存在时按开启处理。 */
   exists: boolean;
-  /** 改后需重启 WebUI，插件工具的说明才完全随开关更新。 */
+  /** 保存文件字节的 SHA-256（缺失时 null）；执行端确认以它比对。 */
+  digest: string | null;
+  /** 保存时间（文件 mtime，ISO）；缺失时 null。 */
+  savedAt: string | null;
+  /** 改后需重启 WebUI，插件工具的说明才完全随开关更新。这是提示，不是已生效证明。 */
   restartRequired: boolean;
+  /** 执行端加载时上报的状态；未上报为 null。 */
+  consumer: DataBoundaryConsumer | null;
+  /** 保存值是否已被执行端实际采用；未确认时给出具体原因。 */
+  confirmation: { confirmed: boolean; reason: string | null };
+}
+
+/** 执行端（dm-dvp 插件）加载时写下的实际配置。 */
+export interface DataBoundaryConsumer {
+  schemaVersion: 1;
+  pluginId: string;
+  pluginVersion?: string;
+  mode: 'redacted' | 'full';
+  dataSecurity: boolean;
+  source: string;
+  file: string;
+  fileDigest: string | null;
+  fileSavedAt: string | null;
+  loadedAt: string;
+  modeOverride: 'full' | 'redacted' | null;
 }
 
 /** Saved default model preference of the authenticated employee. */

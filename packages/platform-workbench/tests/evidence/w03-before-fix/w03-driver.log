@@ -1,0 +1,144 @@
+W03 browser verification — 2026-11-27T14:01:53.954Z
+fixture: http://127.0.0.1:52160/
+isolated copy: C:\Users\DING_J~1\AppData\Local\Temp\audit-browser-w03-shw9KV
+  PASS  isolation: fixture serves only 127.0.0.1
+  PASS  isolation: the tested copy is a fresh temp directory
+  PASS  provenance: the tested WorkbenchPage.tsx equals the repository source
+source sha256 (WorkbenchPage.tsx): 180c34369751a033b19ad594da11e784d0b0a014339a0edb1ef37c0fddcaad76
+bundle sha256: d93e7917836a4309f9a3d22b935e6c0f62d0579ac6e85b4eb4ab68d5b7ac8af3
+fixture pid: 5640
+playwright: D:/package/Nvm/nvm/node_global/node_modules/@playwright/cli/node_modules/playwright
+browser: 119.0.6045.124
+
+[scenario] unbound — silent restore of a Work with no session
+  PASS  unbound: URL falls back to the works entry
+  PASS  unbound: invalid coordinate removed from sessionStorage
+  PASS  unbound: no conversation rebuilt
+  PASS  unbound: localized honest notice
+  PASS  unbound: exactly one context read (terminal, no retry)
+  PASS  unbound: no mutation / no auto-bind
+  PASS  unbound: no unimplemented fixture endpoint
+  PASS  unbound: synthetic host never created a session
+  PASS  unbound: no forbidden console/page errors
+
+[scenario] forbidden — silent restore refused with 403
+  PASS  forbidden: URL falls back to the works entry
+  PASS  forbidden: coordinate cleared
+  PASS  forbidden: no row/conversation invented
+  PASS  forbidden: exactly one refused context read
+  PASS  forbidden: no mutation
+  PASS  forbidden: no unimplemented fixture endpoint
+  PASS  forbidden: no forbidden console/page errors
+
+[scenario] missing — silent restore of a Work that no longer exists (404)
+  PASS  missing: URL falls back to the works entry
+  PASS  missing: coordinate cleared
+  PASS  missing: no conversation rebuilt
+  PASS  missing: exactly one 404 context read
+  PASS  missing: no mutation
+  PASS  missing: no unimplemented fixture endpoint
+  PASS  missing: no forbidden console/page errors
+
+[scenario] domain — Work names a session but has no execution-domain binding
+  PASS  domain: URL falls back to the works entry
+  PASS  domain: unusable coordinate cleared
+  PASS  domain: honest binding notice
+  PASS  domain: no conversation rebuilt
+  PASS  domain: exactly one context read
+  PASS  domain: no mutation / no auto-bind
+  PASS  domain: no forbidden console/page errors
+
+[scenario] archived — silent restore opens the read-only detail page
+  PASS  archived: URL is the read-only detail coordinate
+  PASS  archived: sessionStorage mirrors the detail coordinate
+  PASS  archived: read-only detail rendered, no conversation
+  PASS  archived: fixture catalog release served (no unimplemented endpoint)
+  PASS  archived: fixture draft served
+  FAIL  archived: context read 200  — GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/draft -> 200 | GET /platform-workbench/api/evaluations -> 200 | GET /platform-workbench/api/works/archived/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/runs?offset=0&limit=10 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200
+  PASS  archived: runs read 200
+  PASS  archived: catalogue release read 200
+  PASS  archived: draft read 200
+  PASS  archived: no unimplemented fixture endpoint
+  PASS  archived: no forbidden console/page errors
+
+[scenario] valid — normal restore, then a real reload
+  PASS  valid: URL keeps the work coordinate
+  PASS  valid: sessionStorage mirrors the work coordinate
+  PASS  valid: the real WorkbenchPage mounted the embedded session
+  PASS  valid: no restore notice on a clean restore
+  PASS  valid: context read 200
+  PASS  valid: runs read 200
+  PASS  valid: catalogue release read 200
+  PASS  valid: draft read 200
+  PASS  valid: no unimplemented fixture endpoint
+  PASS  valid: no mutation / no auto-bind
+  PASS  valid: synthetic host never created a session
+  — reload —
+  PASS  reload: URL unchanged
+  PASS  reload: sessionStorage unchanged
+  PASS  reload: the saved conversation is re-opened
+  PASS  reload: the page re-resolved the Work context
+  PASS  reload: no unimplemented fixture endpoint
+  PASS  valid: no forbidden console/page errors
+
+[scenario] network — transient failure keeps the coordinate and never invents a view
+  PASS  network: URL keeps the failed target for a retry
+  PASS  network: coordinate retained in sessionStorage
+  PASS  network: no stale session and no fabricated conversation
+  PASS  network: localized transient notice
+  FAIL  network: exactly one context attempt  — GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed
+  FAIL  network: the attempt is the destroyed transport  — GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed
+  PASS  network: no mutation / no auto-bind
+  PASS  network: synthetic host never created a session
+  — reload (retry) —
+  PASS  network reload: the retained coordinate is retried
+  PASS  network reload: still no fabricated conversation
+  PASS  network reload: a second attempt hits the same target
+  PASS  network: no forbidden console/page errors
+
+[scenario] network-from-open-view — the reported dual state (failure notice + old session)
+  FAIL  network from open view: reached the expected state  — timeout after 10000ms: storage {"page":"works","sessionWorkId":"valid"} != {"page":"works","sessionWorkId":"network"}; unexpected "HOST SUBSTITUTE: no native conversation stream"; unexpected "Synthetic valid" | url=#/work/network storage={"page":"works","sessionWorkId":"valid"} text="暂时无法恢复视图；已保留坐标，请刷新重试。\n\nSynthetic project\n·\nSynthetic application\n·\n对话\nSynthetic valid\n尚无运行记录\n最后更新 2026年11月27日 22:01:59\n刷新\n详情\n请求停止\n\nHOST SUBSTITUTE: no native conversation stream\n\n工作资料\n当前运行\n运行状态\n当前状态\n尚无运行记录\n运行编号\n暂无\n开始时间\n暂无\n默认模型\n尚未登记\n工作空间\n未选择\n待处理\n交付包\n0\n\n封存≠交付≠接收，各自留痕；撤回要写原因，替代要指明替代者，旧审核不自动迁移。\n\n尚无交付包。运行成功并封存成果后可在此封存为交付包。\n\n发起执行\n工作草稿\n\n草稿按员工和工作分别保存，带版本检查；它不会自动发起运行。\n\n草稿已保存\n保存草稿\n用于发起运行\n发起运行\n\n运行使用平台控制的执行器；模型在创建时冻结。日常问答请点右上角「进入对话」，无需发起运行。\n\n平台尚未登记模型目录；创建运行前需要部署登记模型，工作台不会编造模型。\n\n发起运行\n\n此工作尚未选择工作空间，不能发起运行。\n\n文件"
+  PASS  network-from-view: URL names the failed target
+  FAIL  network-from-view: storage names the same failed target (no split brain)  — {"page":"works","sessionWorkId":"valid"}
+  FAIL  network-from-view: the previous session is withdrawn, not left under a failed notice  — 
+  PASS  network-from-view: transient notice explains the state
+  FAIL  network-from-view: one context attempt for the new target  — GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed
+  — browser back —
+  FAIL  back to valid: reached the expected state  — timeout after 10000ms: unexpected "暂时无法恢复视图；已保留坐标，请刷新重试。" | url=#/work/valid storage={"page":"works","sessionWorkId":"valid"} text="暂时无法恢复视图；已保留坐标，请刷新重试。\n\nSynthetic project\n·\nSynthetic application\n·\n对话\nSynthetic valid\n尚无运行记录\n最后更新 2026年11月27日 22:02:14\n刷新\n详情\n请求停止\n\nHOST SUBSTITUTE: no native conversation stream\n\n工作资料\n当前运行\n运行状态\n当前状态\n尚无运行记录\n运行编号\n暂无\n开始时间\n暂无\n默认模型\n尚未登记\n工作空间\n未选择\n待处理\n交付包\n0\n\n封存≠交付≠接收，各自留痕；撤回要写原因，替代要指明替代者，旧审核不自动迁移。\n\n尚无交付包。运行成功并封存成果后可在此封存为交付包。\n\n发起执行\n工作草稿\n\n草稿按员工和工作分别保存，带版本检查；它不会自动发起运行。\n\n草稿已保存\n保存草稿\n用于发起运行\n发起运行\n\n运行使用平台控制的执行器；模型在创建时冻结。日常问答请点右上角「进入对话」，无需发起运行。\n\n平台尚未登记模型目录；创建运行前需要部署登记模型，工作台不会编造模型。\n\n发起运行\n\n此工作尚未选择工作空间，不能发起运行。\n\n文件"
+  PASS  back: URL returns to the open work
+  PASS  back: storage follows the restored view
+  PASS  back: the conversation is re-opened
+  FAIL  back: the stale transient notice is gone  — 
+  PASS  back: the context is re-read for the returned coordinate
+  — browser forward —
+  FAIL  forward to network: reached the expected state  — timeout after 10000ms: storage {"page":"works","sessionWorkId":"valid"} != {"page":"works","sessionWorkId":"network"}; unexpected "HOST SUBSTITUTE: no native conversation stream" | url=#/work/network storage={"page":"works","sessionWorkId":"valid"} text="暂时无法恢复视图；已保留坐标，请刷新重试。\n\nSynthetic project\n·\nSynthetic application\n·\n对话\nSynthetic valid\n尚无运行记录\n最后更新 2026年11月27日 22:02:29\n刷新\n详情\n请求停止\n\nHOST SUBSTITUTE: no native conversation stream\n\n工作资料\n当前运行\n运行状态\n当前状态\n尚无运行记录\n运行编号\n暂无\n开始时间\n暂无\n默认模型\n尚未登记\n工作空间\n未选择\n待处理\n交付包\n0\n\n封存≠交付≠接收，各自留痕；撤回要写原因，替代要指明替代者，旧审核不自动迁移。\n\n尚无交付包。运行成功并封存成果后可在此封存为交付包。\n\n发起执行\n工作草稿\n\n草稿按员工和工作分别保存，带版本检查；它不会自动发起运行。\n\n草稿已保存\n保存草稿\n用于发起运行\n发起运行\n\n运行使用平台控制的执行器；模型在创建时冻结。日常问答请点右上角「进入对话」，无需发起运行。\n\n平台尚未登记模型目录；创建运行前需要部署登记模型，工作台不会编造模型。\n\n发起运行\n\n此工作尚未选择工作空间，不能发起运行。\n\n文件"
+  PASS  forward: URL returns to the failed target
+  FAIL  forward: storage matches the URL  — {"page":"works","sessionWorkId":"valid"}
+  FAIL  forward: still no fabricated conversation  — 
+  PASS  network-from-open-view: no forbidden console/page errors
+
+[scenario] back/forward — explicit history sequence valid ↔ archived detail
+  PASS  history: step 1 opens the bound work
+  PASS  history: step 2 opens the archived detail
+  PASS  history: step 2 storage mirrors the detail
+  PASS  history: back returns to the work conversation
+  PASS  history: back storage matches the URL
+  PASS  history: forward returns to the archived detail
+  PASS  history: forward storage matches the URL
+  PASS  history: no forbidden console/page errors
+
+[scenario] language — the restore notice follows every supported locale
+  PASS  language: the notice survives a keyed-page navigation
+  FAIL  english notice: reached the expected state  — timeout after 10000ms: missing "The saved view is unavailable. Nothing was recreated; the in"; unexpected "上次打开的视图不可用；未重建内容，已清除失效坐标。" | url=#/settings storage={"page":"settings"} text="上次打开的视图不可用；未重建内容，已清除失效坐标。\n\n平台设置\n\n执行模型、平台连接与运行状态。业务平台独立维护，执行引擎通过版本化适配层接入。\n\n身份与部署\n单操作者部署\n部署形态\n本地单操作者：控制面由本机进程持有，无登录页、无多用户认证。\n操作者\n控制面按固定身份（local-operator 模式，不校验调用方）在服务端执行授权检查；同一台机器上的所有操作都记在这一个操作者名下。\n隔离\n无多用户隔离、无 SSO/多租户。这些能力尚未生效，因此界面不显示登录或权限管理——不显示不等于已具备。\n数据授权\n由 IT、API 与执行环境承担；工作台只登记资料引用与摘要，不读取目录内容。\n审计\n所有操作记入下方审计链，可导出核对；审计辅助追溯，不是电子签名。\n\n真实企业认证（SSO/多租户）须按 IT 合同另行接入；接入之前界面保持诚实标注，不冒充已启用授权。\n\n显示与时间\n\n界面语言与时区只影响本机显示；记录内容、业务日期和摘要不会因此改变。\n\nLanguage\n简体中文\nEnglish\nTime zone\n本机时区\nUTC\nAsia/Shanghai\n时间点按所选时区显示；仅有日期的"
+  FAIL  language: the same notice re-renders in English  — 
+  PASS  language: the English copy differs from the Chinese copy
+  FAIL  english transient: reached the expected state  — timeout after 10000ms: storage {"page":"settings"} != {"page":"works","sessionWorkId":"network"} | url=#/work/network storage={"page":"settings"} text="The view could not be restored temporarily. Its coordinate is retained; refresh to retry.\n\n平台设置\n\n执行模型、平台连接与运行状态。业务平台独立维护，执行引擎通过版本化适配层接入。\n\n身份与部署\n单操作者部署\n部署形态\n本地单操作者：控制面由本机进程持有，无登录页、无多用户认证。\n操作者\n控制面按固定身份（local-operator 模式，不校验调用方）在服务端执行授权检查；同一台机器上的所有操作都记在这一个操作者名下。\n隔离\n无多用户隔离、无 SSO/多租户。这些能力尚未生效，因此界面不显示登录或权限管理——不显示不等于已具备。\n数据授权\n由 IT、API 与执行环境承担；工作台只登记资料引用与摘要，不读取目录内容。\n审计\n所有操作记入下方审计链，可导出核对；审计辅助追溯，不是电子签名。\n\n真实企业认证（SSO/多租户）须按 IT 合同另行接入；接入之前界面保持诚实标注，不冒充已启用授权。\n\n显示与时间\n\n界面语言与时区只影响本机显示；记录内容、业务日期和摘要不会因此改变。\n\nLanguag"
+  PASS  language: a new transient notice is created in the active locale
+  FAIL  language: the transient notice names the retained coordinate  — #/work/network / {"page":"settings"}
+  PASS  language: no unimplemented fixture endpoint while switching
+  PASS  language: no forbidden console/page errors
+  FAIL  chinese transient: reached the expected state  — timeout after 10000ms: missing "暂时无法恢复视图；已保留坐标，请刷新重试。"; unexpected "The view could not be restored temporarily. Its coordinate i" | url=#/settings storage={"page":"settings"} text="The view could not be restored temporarily. Its coordinate is retained; refresh to retry.\n\n平台设置\n\n执行模型、平台连接与运行状态。业务平台独立维护，执行引擎通过版本化适配层接入。\n\n身份与部署\n单操作者部署\n部署形态\n本地单操作者：控制面由本机进程持有，无登录页、无多用户认证。\n操作者\n控制面按固定身份（local-operator 模式，不校验调用方）在服务端执行授权检查；同一台机器上的所有操作都记在这一个操作者名下。\n隔离\n无多用户隔离、无 SSO/多租户。这些能力尚未生效，因此界面不显示登录或权限管理——不显示不等于已具备。\n数据授权\n由 IT、API 与执行环境承担；工作台只登记资料引用与摘要，不读取目录内容。\n审计\n所有操作记入下方审计链，可导出核对；审计辅助追溯，不是电子签名。\n\n真实企业认证（SSO/多租户）须按 IT 合同另行接入；接入之前界面保持诚实标注，不冒充已启用授权。\n\n显示与时间\n\n界面语言与时区只影响本机显示；记录内容、业务日期和摘要不会因此改变。\n\n界面语言\n简体"
+  FAIL  language: switching back re-renders the retained notice in Chinese  — 
+  PASS  language-final: no forbidden console/page errors
+  PASS  no scenario mutated the synthetic control plane (no POST)
+  PASS  no scenario hit an unimplemented fixture endpoint

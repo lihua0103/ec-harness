@@ -7,6 +7,7 @@ import { runtimeEnvironment } from './runtime-env.js';
 import { verifyArtifacts, type ArtifactCheck } from './artifacts.js';
 import { CHECKER_VERSION, checkSynthetic, type Check } from './checker.js';
 import { ListingError } from './workbook.js';
+import { resolveWithin } from './path-boundary.js';
 import type { Scenario, PkType } from './knowledge.js';
 
 export interface RuntimeSpec { executable: string; kind: 'Rterm' | 'Rscript'; home: string; }
@@ -20,17 +21,41 @@ export interface ExecutionReceipt {
 }
 export const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
-/** File metadata checks detect ordinary replacement, not an adversarial same-user kernel/filesystem. */
-export async function readRegularFile(path: string, limit: number): Promise<Buffer> {
+/**
+ * An optional canonical root bounds project reads, including intermediate links.
+ * Rechecks detect ordinary path/content replacement, not hostile same-user ABA
+ * races. Portable Node lacks an openat-style beneath-root primitive; deployment
+ * isolation is still required against adversarial concurrent directory mutation.
+ */
+export async function readRegularFile(path: string, limit: number, root?: string): Promise<Buffer> {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new ListingError('ARTIFACT_LIMIT_INVALID');
+  const actual = root === undefined ? path : await resolveWithin(root, path);
   const info = await lstat(path);
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > limit) throw new ListingError('ARTIFACT_NOT_REGULAR');
-  const handle = await open(path, 'r');
+  const handle = await open(actual, 'r');
   try {
     const opened = await handle.stat();
-    if (opened.ino !== info.ino || opened.dev !== info.dev || opened.size > limit) throw new ListingError('ARTIFACT_CHANGED');
-    const data = await handle.readFile();
-    if (data.length > limit) throw new ListingError('ARTIFACT_TOO_LARGE');
-    return data;
+    const unchanged = (stat: typeof info) => stat.isFile() && stat.nlink === 1 &&
+      stat.ino === info.ino && stat.dev === info.dev && stat.size === info.size &&
+      stat.mtimeMs === info.mtimeMs && stat.ctimeMs === info.ctimeMs;
+    const checkPath = async () => {
+      if (root !== undefined && await resolveWithin(root, path) !== actual) throw new ListingError('ARTIFACT_CHANGED');
+      if (!unchanged(await lstat(path))) throw new ListingError('ARTIFACT_CHANGED');
+    };
+    if (!unchanged(opened)) throw new ListingError('ARTIFACT_CHANGED');
+    await checkPath();
+    // Read at most the validated size plus one byte, even if the file grows.
+    const data = Buffer.alloc(info.size + 1);
+    let length = 0;
+    while (length < data.length) {
+      const {bytesRead} = await handle.read(data, length, data.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > limit) throw new ListingError('ARTIFACT_TOO_LARGE');
+    if (length !== info.size || !unchanged(await handle.stat())) throw new ListingError('ARTIFACT_CHANGED');
+    await checkPath();
+    return data.subarray(0, length);
   } finally { await handle.close(); }
 }
 

@@ -1,0 +1,4778 @@
+// src/service.ts
+import { randomUUID } from "node:crypto";
+
+// src/safety.ts
+var SAFE_SEED_TOPIC_LIMIT = 16;
+var TOPIC = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/;
+function parseSafeTopics(value) {
+  if (!Array.isArray(value) || value.length > SAFE_SEED_TOPIC_LIMIT) return void 0;
+  const topics = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const topic of value) {
+    if (typeof topic !== "string" || !TOPIC.test(topic) || seen.has(topic)) return void 0;
+    seen.add(topic);
+    topics.push(topic);
+  }
+  return topics;
+}
+function parseSafeSeed(value) {
+  try {
+    if (!exact(value, ["knowledgeId", "topics", "abstraction"]) || typeof value.knowledgeId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(value.knowledgeId)) return void 0;
+    const topics = parseSafeTopics(value.topics);
+    if (!topics) return void 0;
+    const parsed = parseSafeCapture({
+      schemaVersion: 1,
+      idempotencyKey: "00000000-0000-4000-8000-000000000000",
+      abstraction: value.abstraction
+    });
+    return parsed ? Object.freeze({ knowledgeId: value.knowledgeId, topics: Object.freeze(topics), abstraction: parsed.abstraction }) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function exact(value, keys) {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  return Reflect.ownKeys(value).length === keys.length && keys.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key]);
+}
+var text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
+var list = (value) => Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every((item) => text(item, 512));
+function freeze(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+function parseSafeCapture(value) {
+  try {
+    if (!exact(value, ["schemaVersion", "idempotencyKey", "abstraction"]) || value.schemaVersion !== 1 || typeof value.idempotencyKey !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.idempotencyKey)) return void 0;
+    const a = value.abstraction;
+    if (!exact(a, ["applicability", "method", "validationStrategy", "limitations", "syntheticCases", "version"]) || !list(a.applicability) || !text(a.method, 4096) || !text(a.validationStrategy, 512) || !list(a.limitations) || typeof a.version !== "string" || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(a.version) || !Array.isArray(a.syntheticCases) || !a.syntheticCases.length || a.syntheticCases.length > 16 || !a.syntheticCases.every((c) => exact(c, ["input", "expected"]) && text(c.input, 1024) && text(c.expected, 1024))) return void 0;
+    return freeze(structuredClone(value));
+  } catch {
+    return void 0;
+  }
+}
+function checkSafeAbstraction(value, checker, topics = []) {
+  if (!checker) return "UNAVAILABLE";
+  try {
+    const result = checker(freeze(structuredClone(value)), freeze([...topics]));
+    if (result === "ALLOW" || result === "REJECT") return result;
+    if (result instanceof Promise) void result.catch(() => void 0);
+    return "UNAVAILABLE";
+  } catch {
+    return "UNAVAILABLE";
+  }
+}
+
+// src/store.ts
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, lstatSync } from "node:fs";
+import { dirname } from "node:path";
+
+// src/schema.ts
+import { createHash } from "node:crypto";
+var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
+function canonical(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return "{" + Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
+  }
+  throw new Error("KNOWLEDGE_NON_JSON_VALUE");
+}
+function identifier(value) {
+  if (typeof value !== "string" || !value || value.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value))
+    throw new Error("KNOWLEDGE_ID_INVALID");
+}
+function validateContext(context) {
+  identifier(context.pluginId);
+  if (context.projectId !== void 0) identifier(context.projectId);
+  if (context.scenario !== void 0) identifier(context.scenario);
+  if (context.edc !== void 0) identifier(context.edc);
+  if (context.orgId !== void 0) identifier(context.orgId);
+  if (context.region !== void 0) identifier(context.region);
+  if (context.locale !== void 0 && (typeof context.locale !== "string" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(context.locale)))
+    throw new Error("KNOWLEDGE_LOCALE_INVALID");
+}
+function tenantFields(value, result) {
+  if (value.orgId !== void 0) {
+    identifier(value.orgId);
+    result.orgId = value.orgId;
+  }
+  if (value.region !== void 0) {
+    identifier(value.region);
+    result.region = value.region;
+  }
+  if (value.i18n !== void 0) {
+    const i18n = value.i18n;
+    if (!i18n || typeof i18n !== "object" || Array.isArray(i18n)) throw new Error("KNOWLEDGE_I18N_INVALID");
+    if (!/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(i18n.primaryLocale ?? "")) throw new Error("KNOWLEDGE_I18N_INVALID");
+    if (!Array.isArray(i18n.locales) || i18n.locales.length > 32 || i18n.locales.some((l) => typeof l !== "string" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(l)))
+      throw new Error("KNOWLEDGE_I18N_INVALID");
+    if (!i18n.aliases || typeof i18n.aliases !== "object" || Array.isArray(i18n.aliases)) throw new Error("KNOWLEDGE_I18N_INVALID");
+    const aliases = {};
+    for (const [locale, values] of Object.entries(i18n.aliases)) {
+      if (!/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(locale) || !Array.isArray(values) || values.length > 128 || values.some((v) => typeof v !== "string" || !v.trim() || v.length > 256))
+        throw new Error("KNOWLEDGE_I18N_INVALID");
+      aliases[locale] = [...new Set(values)];
+    }
+    result.i18n = { primaryLocale: i18n.primaryLocale, locales: [...new Set(i18n.locales)], aliases };
+    if (i18n.translation !== void 0) {
+      const translation = i18n.translation;
+      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state))
+        throw new Error("KNOWLEDGE_I18N_INVALID");
+      result.i18n.translation = { ...translation };
+    }
+  }
+  if (value.eventRef !== void 0) {
+    const ref = value.eventRef;
+    if (!ref || typeof ref !== "object" || !["run.failed", "program.revised", "qc.completed", "business.clarified"].includes(ref.kind) || typeof ref.runId !== "string" || !ref.runId || ref.runId.length > 160 || ref.inputDigest !== void 0 && !/^[a-f0-9]{64}$/.test(ref.inputDigest) || ref.artifactDigest !== void 0 && !/^[a-f0-9]{64}$/.test(ref.artifactDigest) || ref.at !== void 0 && !Number.isFinite(Date.parse(ref.at)))
+      throw new Error("KNOWLEDGE_EVENT_REF_INVALID");
+    result.eventRef = {
+      kind: ref.kind,
+      runId: ref.runId,
+      ...ref.inputDigest !== void 0 ? { inputDigest: ref.inputDigest } : {},
+      ...ref.artifactDigest !== void 0 ? { artifactDigest: ref.artifactDigest } : {},
+      ...ref.at !== void 0 ? { at: ref.at } : {}
+    };
+  }
+}
+function normalizeDraft(value) {
+  if (!value || typeof value !== "object") throw new Error("KNOWLEDGE_DRAFT_INVALID");
+  identifier(value.knowledgeId);
+  if (!["shared", "plugin", "project"].includes(value.scope) || !["technical_method", "edc_method", "scenario_method", "project_decision"].includes(value.kind))
+    throw new Error("KNOWLEDGE_SCOPE_INVALID");
+  if (value.scope === "shared") {
+    if (value.pluginId !== void 0 || value.projectId !== void 0) throw new Error("KNOWLEDGE_SCOPE_INVALID");
+  } else {
+    identifier(value.pluginId);
+    if (value.scope === "project") identifier(value.projectId);
+    else if (value.projectId !== void 0) throw new Error("KNOWLEDGE_SCOPE_INVALID");
+  }
+  if (value.kind === "project_decision" && value.scope !== "project")
+    throw new Error("KNOWLEDGE_DECISION_SCOPE_INVALID");
+  const result = { knowledgeId: value.knowledgeId, scope: value.scope, kind: value.kind };
+  if (value.pluginId !== void 0) result.pluginId = value.pluginId;
+  if (value.projectId !== void 0) result.projectId = value.projectId;
+  tenantFields(value, result);
+  for (const key of ["title", "problemSignal", "cause", "method"]) {
+    const text2 = value[key];
+    if (typeof text2 !== "string" || !text2.trim() || text2.length > 5e4) throw new Error("KNOWLEDGE_TEXT_INVALID");
+    result[key] = text2;
+  }
+  for (const key of [
+    "scenarios",
+    "edc",
+    "topics",
+    "preconditions",
+    "notApplicable",
+    "counterexamples",
+    "sources"
+  ]) {
+    const list2 = value[key];
+    if (!Array.isArray(list2) || list2.length > 128 || list2.some((v) => typeof v !== "string" || !v.trim() || v.length > 4096))
+      throw new Error("KNOWLEDGE_LIST_INVALID");
+    result[key] = [...new Set(list2)];
+  }
+  if (value.claims !== void 0) {
+    const claims = value.claims;
+    if (!Array.isArray(claims) || claims.length > 64 || claims.some((c) => typeof c !== "string" || !c.trim() || c.length > 512))
+      throw new Error("KNOWLEDGE_CLAIMS_INVALID");
+    const unique = [...new Set(claims.map((c) => c.trim()))];
+    if (unique.length) result.claims = unique;
+  }
+  if (value.derivedFrom !== void 0) {
+    identifier(value.derivedFrom);
+    result.derivedFrom = value.derivedFrom;
+  }
+  if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
+  return result;
+}
+
+// src/store.ts
+var APPLICATION_ID = 1162038091;
+var SCHEMA_VERSION = 10;
+function searchText(record) {
+  const parts = [
+    record.knowledgeId,
+    record.scope,
+    record.kind,
+    record.pluginId,
+    record.projectId,
+    record.title,
+    record.problemSignal,
+    record.cause,
+    record.method,
+    ...record.scenarios,
+    ...record.edc,
+    ...record.topics,
+    ...record.preconditions,
+    ...record.notApplicable,
+    ...record.counterexamples,
+    ...record.sources,
+    ...record.claims ?? [],
+    // 多语言面（KA09）：别名、语言标记进入全文索引，使跨语言查询可召回同一条方法。
+    record.i18n?.primaryLocale,
+    ...record.i18n?.locales ?? [],
+    ...Object.values(record.i18n?.aliases ?? {}).flat()
+  ];
+  return parts.filter((value) => typeof value === "string" && value.length > 0).join("\n").normalize("NFKC").toLocaleLowerCase();
+}
+var TAG_FACETS = ["scenarios", "edc", "topics"];
+function prefixClause(prefixes) {
+  if (!prefixes?.length) return { clause: "", args: [] };
+  return {
+    clause: ` AND (${prefixes.map(() => "doc_path LIKE ? ESCAPE '\\'").join(" OR ")})`,
+    args: prefixes.map((prefix) => `${prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`)
+  };
+}
+function insertTags(write, id, revision, body) {
+  for (const facet of TAG_FACETS) for (const value of body[facet]) write(id, revision, facet, value);
+}
+function decodeProjection(row) {
+  return {
+    projectionKey: String(row.projection_key),
+    pluginId: String(row.plugin_id),
+    eventId: String(row.event_id),
+    contributor: String(row.contributor),
+    projectionVersion: String(row.projection_version),
+    outcome: String(row.outcome),
+    ...row.knowledge_id === null ? {} : { knowledgeId: String(row.knowledge_id) },
+    detail: JSON.parse(String(row.detail)),
+    createdAt: String(row.created_at),
+    ...row.claimed_at !== null && row.claimed_at !== void 0 ? { claimedAt: String(row.claimed_at) } : {},
+    ...row.claimant !== null && row.claimant !== void 0 ? { claimant: String(row.claimant) } : {}
+  };
+}
+function decodeReceipt(row) {
+  return {
+    receiptDigest: String(row.receipt_digest),
+    requestId: String(row.request_id),
+    pluginId: String(row.plugin_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    executorId: String(row.executor_id),
+    outcome: String(row.outcome),
+    validationScope: String(row.validation_scope),
+    detail: JSON.parse(String(row.detail)),
+    appliedAt: String(row.applied_at)
+  };
+}
+function decodeFeedback(row) {
+  return {
+    feedbackId: String(row.feedback_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    pluginId: String(row.plugin_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    kind: String(row.kind),
+    ...row.run_id !== null ? { runId: String(row.run_id) } : {},
+    ...row.correction_code !== null ? { correctionCode: String(row.correction_code) } : {},
+    recordedBy: String(row.recorded_by),
+    recordedAt: String(row.recorded_at)
+  };
+}
+function decodeRevalidation(row) {
+  return {
+    requestId: String(row.request_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    pluginId: String(row.plugin_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    reasonCode: String(row.reason_code),
+    ...row.note !== null && row.note !== void 0 ? { note: String(row.note) } : {},
+    requestedBy: String(row.requested_by),
+    state: String(row.state),
+    createdAt: String(row.created_at),
+    ...row.closed_at !== null && row.closed_at !== void 0 ? { closedAt: String(row.closed_at) } : {}
+  };
+}
+function decodeValidationRequest(row) {
+  return {
+    requestId: String(row.request_id),
+    idempotencyKey: String(row.idempotency_key),
+    pluginId: String(row.plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    ...row.project_id !== null ? { projectId: String(row.project_id) } : {},
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    candidateDigest: String(row.candidate_digest),
+    validatorId: String(row.validator_id),
+    validatorVersion: String(row.validator_version),
+    validatorDigest: String(row.validator_digest),
+    caseSetDigest: String(row.case_set_digest),
+    executionEpoch: Number(row.execution_epoch),
+    issuedAt: String(row.issued_at),
+    body: JSON.parse(String(row.body))
+  };
+}
+function decodeReceiptPermission(row) {
+  return {
+    permissionId: String(row.permission_id),
+    requestId: String(row.request_id),
+    issuedTo: String(row.issued_to),
+    executionEpoch: Number(row.execution_epoch),
+    nonce: String(row.nonce),
+    issuedAt: String(row.issued_at),
+    expiresAt: String(row.expires_at),
+    ...row.consumed_by !== null ? { consumedBy: String(row.consumed_by) } : {},
+    ...row.consumed_at !== null ? { consumedAt: String(row.consumed_at) } : {}
+  };
+}
+function decodeSetting(row) {
+  return {
+    orgId: String(row.org_id),
+    region: String(row.region),
+    owner: String(row.owner),
+    pluginKey: String(row.plugin_key),
+    key: String(row.key),
+    revision: Number(row.revision),
+    value: row.value_json === null ? null : JSON.parse(String(row.value_json)),
+    state: String(row.state),
+    updatedAt: String(row.updated_at)
+  };
+}
+function decodeDraft(row) {
+  const body = JSON.parse(String(row.body));
+  return {
+    draftId: String(row.draft_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    owner: String(row.owner),
+    ...body.pluginId !== void 0 ? { pluginId: body.pluginId } : {},
+    revision: Number(row.revision),
+    title: body.title,
+    body: body.body,
+    digest: String(row.digest),
+    state: String(row.state),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at)
+  };
+}
+function decodeCase(row) {
+  return {
+    caseId: String(row.case_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    pluginId: String(row.plugin_id),
+    ...row.project_id === null ? {} : { projectId: String(row.project_id) },
+    sourceEvent: JSON.parse(String(row.source_event)),
+    hypothesisKey: String(row.hypothesis_key),
+    ...row.category === null || row.category === void 0 ? {} : { category: String(row.category) },
+    status: String(row.status),
+    ...row.proposal === null ? {} : { proposal: JSON.parse(String(row.proposal)) },
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at)
+  };
+}
+function decodeRelease(row) {
+  return {
+    releaseId: String(row.release_id),
+    pluginId: String(row.plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    audience: String(row.audience),
+    entries: JSON.parse(String(row.entries)),
+    manifestDigest: String(row.manifest_digest),
+    ...row.eval_report_ref === null || row.eval_report_ref === void 0 ? {} : { evalReportRef: String(row.eval_report_ref) },
+    approver: String(row.approver),
+    ...row.prev_release_id === null ? {} : { prevReleaseId: String(row.prev_release_id) },
+    state: String(row.state),
+    createdAt: String(row.created_at)
+  };
+}
+var KnowledgeStore = class {
+  db;
+  dbPath;
+  closed = false;
+  /** FTS5 + trigram 是否可用（运行时探测；不可用时检索降级为作用域子串扫描并如实上报）。 */
+  ftsEnabled;
+  /** 文档语料 FTS 是否可用。 */
+  chunksFtsEnabled;
+  constructor(path) {
+    this.dbPath = path;
+    mkdirSync(dirname(path), { recursive: true });
+    let existing = false;
+    try {
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("KNOWLEDGE_STORE_PATH_INVALID");
+      existing = true;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    const identity = (db) => {
+      const version = Number(db.prepare("PRAGMA user_version").get().user_version), id = Number(db.prepare("PRAGMA application_id").get().application_id);
+      if (version === 0 && id === 0 && db.prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all().length === 0)
+        return;
+      if (id !== APPLICATION_ID || version < 1 || version > SCHEMA_VERSION) throw new Error("KNOWLEDGE_STORE_IDENTITY_MISMATCH");
+    };
+    if (existing) {
+      const probe = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+      try {
+        identity(probe);
+      } finally {
+        probe.close();
+      }
+    }
+    this.db = new DatabaseSync(path, { allowExtension: false });
+    try {
+      this.db.exec("PRAGMA busy_timeout=5000");
+      identity(this.db);
+      this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
+      identity(this.db);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS knowledge_revisions(
+        id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,
+        scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
+        PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_events(sequence INTEGER PRIMARY KEY,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_validations(id TEXT PRIMARY KEY,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,candidate_digest TEXT NOT NULL,body TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_seed_imports(plugin_id TEXT NOT NULL,package_version TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(plugin_id,package_version)) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_seed_states(plugin_id TEXT NOT NULL,knowledge_id TEXT NOT NULL,digest TEXT NOT NULL,package_version TEXT NOT NULL,PRIMARY KEY(plugin_id,knowledge_id)) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_snapshots(id TEXT PRIMARY KEY,body TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_projections(
+        projection_key TEXT PRIMARY KEY,
+        plugin_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        contributor TEXT NOT NULL,
+        projection_version TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        knowledge_id TEXT,
+        detail TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS kp_event ON knowledge_projections(plugin_id,event_id,contributor,projection_version);
+      CREATE TABLE IF NOT EXISTS knowledge_receipts(
+        receipt_digest TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        executor_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        validation_scope TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS krq_request ON knowledge_receipts(request_id);
+      CREATE TABLE IF NOT EXISTS knowledge_validation_requests(
+        request_id TEXT PRIMARY KEY,
+        idempotency_key TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        org_id TEXT NOT NULL,
+        region TEXT NOT NULL,
+        project_id TEXT,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        candidate_digest TEXT NOT NULL,
+        validator_id TEXT NOT NULL,
+        validator_version TEXT NOT NULL,
+        validator_digest TEXT NOT NULL,
+        case_set_digest TEXT NOT NULL,
+        execution_epoch INTEGER NOT NULL,
+        issued_at TEXT NOT NULL,
+        body TEXT NOT NULL
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS kvrq_idempotency ON knowledge_validation_requests(idempotency_key);
+      CREATE TABLE IF NOT EXISTS knowledge_receipt_permissions(
+        permission_id TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL,
+        issued_to TEXT NOT NULL,
+        execution_epoch INTEGER NOT NULL,
+        nonce TEXT NOT NULL,
+        issued_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_by TEXT,
+        consumed_at TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krp_request ON knowledge_receipt_permissions(request_id,execution_epoch);
+      CREATE TABLE IF NOT EXISTS knowledge_validation_outcomes(
+        sequence INTEGER PRIMARY KEY,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        candidate_digest TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        receipt_digest TEXT,
+        reason TEXT,
+        detail TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kvo_target ON knowledge_validation_outcomes(knowledge_id,revision);
+      CREATE TABLE IF NOT EXISTS knowledge_citations(
+        run_id TEXT NOT NULL,
+        snapshot_digest TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        cited_by TEXT NOT NULL,
+        cited_at TEXT NOT NULL,
+        PRIMARY KEY(run_id,knowledge_id,revision,digest)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_tags(
+        id TEXT NOT NULL,revision INTEGER NOT NULL,facet TEXT NOT NULL,value TEXT NOT NULL,
+        PRIMARY KEY(id,revision,facet,value)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kr_scope ON knowledge_revisions(scope);
+      CREATE INDEX IF NOT EXISTS kr_plugin ON knowledge_revisions(plugin_id,scope);
+      CREATE INDEX IF NOT EXISTS kr_project ON knowledge_revisions(plugin_id,project_id,scope);
+      CREATE INDEX IF NOT EXISTS kt_lookup ON knowledge_tags(facet,value);`);
+      this.db.exec(`CREATE TABLE IF NOT EXISTS knowledge_chunks(
+        chunk_id INTEGER PRIMARY KEY,
+        doc_path TEXT NOT NULL,
+        doc_digest TEXT NOT NULL,
+        line_start INTEGER NOT NULL,
+        line_end INTEGER NOT NULL,
+        heading TEXT NOT NULL,
+        heading_path TEXT NOT NULL,
+        body TEXT NOT NULL,
+        locale TEXT NOT NULL,
+        indexed_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kc_doc ON knowledge_chunks(doc_path);`);
+      const revisionColumns = new Set(
+        this.db.prepare("PRAGMA table_info(knowledge_revisions)").all().map((row) => row.name)
+      );
+      if (!revisionColumns.has("org_id")) this.db.exec("ALTER TABLE knowledge_revisions ADD COLUMN org_id TEXT");
+      if (!revisionColumns.has("region")) this.db.exec("ALTER TABLE knowledge_revisions ADD COLUMN region TEXT");
+      this.db.exec("CREATE INDEX IF NOT EXISTS kr_tenant ON knowledge_revisions(org_id,region,plugin_id,scope);");
+      const projectionColumns = new Set(
+        this.db.prepare("PRAGMA table_info(knowledge_projections)").all().map((row) => row.name)
+      );
+      if (!projectionColumns.has("claimed_at")) this.db.exec("ALTER TABLE knowledge_projections ADD COLUMN claimed_at TEXT");
+      if (!projectionColumns.has("claimant")) this.db.exec("ALTER TABLE knowledge_projections ADD COLUMN claimant TEXT");
+      this.db.exec(`CREATE TABLE IF NOT EXISTS personal_settings(
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        owner TEXT NOT NULL,
+        plugin_key TEXT NOT NULL DEFAULT '',
+        key TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        value_json TEXT,
+        state TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(org_id,region,owner,plugin_key,key),
+        CHECK(state IN ('ACTIVE','PAUSED','DELETED'))
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS ps_owner ON personal_settings(org_id,region,owner);
+      -- \u79C1\u4EBA\u65B9\u6CD5\u8349\u7A3F\uFF1A\u4EC5\u672C\u4EBA\u53EF\u8BFB\u5199\uFF1B\u4E0D\u5165 knowledge_fts\u3001\u4E0D\u8FDB\u5FEB\u7167\uFF0C\u4E0D\u5F53\u4F5C\u4E8B\u5B9E\u6216\u7EC4\u7EC7\u6807\u51C6\u3002
+      CREATE TABLE IF NOT EXISTS personal_drafts(
+        draft_id TEXT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        owner TEXT NOT NULL,
+        plugin_id TEXT,
+        revision INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(draft_id,revision),
+        CHECK(state IN ('ACTIVE','DELETED'))
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS pd_owner ON personal_drafts(org_id,region,owner,state);
+      -- \u5B66\u4E60\u4E2A\u6848\uFF1A\u540C (tenant, pluginId, eventId, hypothesisKey) \u552F\u4E00\uFF1B\u6765\u6E90\u4E8B\u4EF6\u4E0E\u6295\u5F71\u53F0\u8D26\u540C\u6807\u8BC6\u3002
+      CREATE TABLE IF NOT EXISTS learning_cases(
+        case_id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        plugin_id TEXT NOT NULL,
+        project_id TEXT,
+        event_id TEXT NOT NULL,
+        source_event TEXT NOT NULL,
+        hypothesis_key TEXT NOT NULL,
+        category TEXT,
+        status TEXT NOT NULL,
+        proposal TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK(status IN ('PENDING','NO_REUSABLE','PROPOSED','CONFLICT'))
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS lc_event ON learning_cases(org_id,region,plugin_id,event_id,hypothesis_key);
+      -- \u5B66\u4E60\u63D0\u6848\u5E42\u7B49\u53F0\u8D26\uFF08\xA75\uFF1A\u540C\u5E42\u7B49\u952E\u540C\u5185\u5BB9\u2192\u539F\u56DE\u6267\uFF1B\u4E0D\u540C\u5185\u5BB9\u2192\u51B2\u7A81\uFF0C\u4E0D\u7528\u6700\u540E\u5199\u5165\u8986\u76D6\uFF09\u3002
+      CREATE TABLE IF NOT EXISTS learning_proposals(
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        idempotency_key TEXT NOT NULL,
+        case_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        content_digest TEXT NOT NULL,
+        draft_digest TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(org_id,region,idempotency_key)
+      ) STRICT;
+      -- \u4E0D\u53EF\u53D8\u53D1\u5E03\u6E05\u5355\uFF1A\u884C\u5185\u5BB9\u4E00\u7ECF\u5199\u5165\u4E0D\u53EF\u6539\uFF08manifest \u5185\u5BB9\u5BFB\u5740\uFF09\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_releases(
+        release_id TEXT PRIMARY KEY,
+        plugin_id TEXT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        audience TEXT NOT NULL,
+        entries TEXT NOT NULL,
+        manifest_digest TEXT NOT NULL,
+        eval_report_ref TEXT,
+        approver TEXT NOT NULL,
+        prev_release_id TEXT,
+        state TEXT NOT NULL DEFAULT 'CURRENT',
+        created_at TEXT NOT NULL,
+        CHECK(state IN ('CURRENT','WITHDRAWN'))
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krl_plugin ON knowledge_releases(plugin_id,org_id,region,state);
+      -- \u5F53\u524D\u6307\u9488\uFF1AexpectedVersion \u539F\u5B50\u5207\u6362\uFF08RELEASE_VERSION_STALE\uFF09\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_release_pointers(
+        plugin_id TEXT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        release_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(plugin_id,org_id,region)
+      ) STRICT;
+      -- \u64A4\u56DE\u53F0\u8D26\uFF1A\u64A4\u56DE\u662F\u9010 (release, knowledgeId, revision) \u7684\u663E\u5F0F\u5931\u6548\uFF1B\u56DE\u6EDA\u5207\u6362\u6307\u9488\u4E5F\u4E0D\u590D\u6D3B\u8FD9\u4E9B\u6761\u76EE\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_release_withdrawals(
+        release_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        withdrawn_at TEXT NOT NULL,
+        PRIMARY KEY(release_id,knowledge_id,revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krw_entry ON knowledge_release_withdrawals(knowledge_id,revision);
+      -- L01-B/C\uFF1A\u7ECF\u9A8C\u53CD\u9988\u8D26\u672C\u53EA\u5B58\u679A\u4E3E\u4E0E\u6807\u8BC6\uFF08\u65E0\u81EA\u7531\u6587\u672C\u901A\u9053\uFF09\uFF1B\u540C (tenant,plugin,\u76EE\u6807,kind,run)
+      -- \u5E42\u7B49\uFF0C\u91CD\u590D\u8BB0\u5F55\u8FD4\u56DE\u539F\u884C\u3002VALIDATED \u53EA\u80FD\u7531\u5DF2\u5E94\u7528\u7684 ACTIVE \u56DE\u6267\u6D3E\u751F\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_feedback(
+        feedback_id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('RETRIEVED','USED','VALIDATED','CORRECTED')),
+        run_id TEXT,
+        correction_code TEXT,
+        recorded_by TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      ) STRICT;
+      -- \u5E42\u7B49\u952E\u5305\u542B\u8BB0\u5F55\u8005\uFF1A\u4E0D\u540C\u64CD\u4F5C\u8005\u5BF9\u540C\u4E00\u76EE\u6807\u7684\u72EC\u7ACB\u7EA0\u6B63\u5404\u81EA\u6210\u884C\uFF08\u9608\u503C\u53EC\u56DE\u8BED\u4E49\u4F9D\u8D56\u8FD9\u4E00\u70B9\uFF09\uFF1B
+      -- \u540C\u4E00\u8BB0\u5F55\u8005\u7684\u91CD\u590D\u63D0\u4EA4\u4ECD\u5E42\u7B49\u8FD4\u56DE\u539F\u884C\u3002
+      CREATE UNIQUE INDEX IF NOT EXISTS kfb_idempotency ON knowledge_feedback(
+        org_id,region,plugin_id,knowledge_id,revision,kind,COALESCE(run_id,''),recorded_by);
+      CREATE INDEX IF NOT EXISTS kfb_target ON knowledge_feedback(knowledge_id,revision,kind);
+      -- \u5B66\u4E60\u8FD0\u884C\u65F6\u5F00\u5173\uFF08\u9ED8\u8BA4\u5F00\u542F\uFF1B\u884C\u4E0D\u5B58\u5728=ENABLED\uFF09\u3002\u505C\u7528\u53EA\u5173\u5B66\u4E60\u5199\u5165\uFF0C\u4E0D\u963B\u65AD\u68C0\u7D22/\u9A8C\u8BC1/\u6D88\u8D39\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_runtime_flags(
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL CHECK(value IN ('ENABLED','DISABLED')),
+        code TEXT,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_runtime_flag_events(
+        sequence INTEGER PRIMARY KEY,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        code TEXT,
+        actor TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      -- L01-B/C \u6536\u53E3\uFF1A\u518D\u9A8C\u8BC1\u8BF7\u6C42\uFF08\u6CBB\u7406\u52A8\u4F5C\uFF0C\u9644\u7740\u5230\u5177\u4F53\u4FEE\u8BA2\uFF1B\u65B0\u4FEE\u8BA2\u6FC0\u6D3B\u65F6\u65E7\u8BF7\u6C42\u81EA\u52A8\u5173\u95ED\uFF09\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_revalidation_requests(
+        request_id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        reason_code TEXT NOT NULL CHECK(reason_code IN ('INCORRECT','MISAPPLIED','OUTDATED','SCOPE_MISMATCH','OTHER')),
+        note TEXT,
+        requested_by TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('OPEN','DONE')),
+        created_at TEXT NOT NULL,
+        closed_at TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krr_target ON knowledge_revalidation_requests(knowledge_id,revision,state);
+      -- \u8FD0\u884C\u2192\u77E5\u8BC6\u7248\u672C\u7684\u805A\u5408\u4F7F\u7528\u8D26\uFF08\u53EA\u6709 runId/\u76EE\u6807/\u7ED3\u5C40\u679A\u4E3E\uFF1B\u65E0\u4E1A\u52A1\u5185\u5BB9\u3001\u65E0\u9879\u76EE\u6807\u8BC6\uFF09\u3002
+      -- \u63A7\u5236\u9762\u5728 Run \u7EC8\u6001\u65F6\u63A8\u9001\uFF0C\u8BC4\u4F30\u62A5\u544A\u636E\u6B64\u8BA1\u7B97\u5931\u8D25\u7387\uFF0C\u4E0D\u518D\u8C0E\u79F0\u9700\u8981\u201C\u672A\u8BFB\u7684\u5386\u53F2\u201D\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_run_usage(
+        run_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('SUCCEEDED','FAILED','CANCELLED','UNKNOWN')),
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(run_id,knowledge_id,revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);`);
+      const withdrawalColumns = new Set(
+        this.db.prepare("PRAGMA table_info(knowledge_release_withdrawals)").all().map((row) => row.name)
+      );
+      if (!withdrawalColumns.has("code")) this.db.exec("ALTER TABLE knowledge_release_withdrawals ADD COLUMN code TEXT");
+      const ftsExisted = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='knowledge_fts'").get() !== void 0;
+      let fts = true;
+      try {
+        this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+          id UNINDEXED,revision UNINDEXED,text,tokenize = 'trigram')`);
+      } catch {
+        fts = false;
+      }
+      this.ftsEnabled = fts;
+      let chunksFts = true;
+      try {
+        this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(text, tokenize = 'trigram')`);
+      } catch {
+        chunksFts = false;
+      }
+      this.chunksFtsEnabled = chunksFts;
+      const tagsExisted = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='knowledge_tags'").get() !== void 0;
+      if (fts && !ftsExisted || !tagsExisted) {
+        const rows = this.db.prepare("SELECT id,revision,body FROM knowledge_revisions").all();
+        const insertFts = this.db.prepare("INSERT INTO knowledge_fts(id,revision,text) VALUES(?,?,?)");
+        const tagStmt = this.db.prepare("INSERT OR IGNORE INTO knowledge_tags(id,revision,facet,value) VALUES(?,?,?,?)");
+        const insertTag = (id, revision, facet, value) => tagStmt.run(id, revision, facet, value);
+        for (const row of rows) {
+          const body = normalizeDraft(JSON.parse(String(row.body)));
+          if (fts && !ftsExisted) insertFts.run(row.id, Number(row.revision), searchText(body));
+          if (!tagsExisted) insertTags(insertTag, row.id, Number(row.revision), body);
+        }
+      }
+      this.db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+  close() {
+    if (!this.closed) {
+      this.db.close();
+      this.closed = true;
+    }
+  }
+  /** 库文件路径：快照公式共用（service.createSnapshot 委托 snapshot-readonly.readSnapshot 保证逐字节一致）。 */
+  get path() {
+    return this.dbPath;
+  }
+  transaction(action) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = action();
+      this.db.exec("COMMIT");
+      return r;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  event(id, revision, operation, details) {
+    this.db.prepare("INSERT INTO knowledge_events(id,revision,operation,details,created_at) VALUES(?,?,?,?,?)").run(id, revision, operation, canonical(details), (/* @__PURE__ */ new Date()).toISOString());
+  }
+  decode(row) {
+    const body = normalizeDraft(JSON.parse(String(row.body)));
+    if (digest(body) !== row.digest || body.knowledgeId !== row.id || body.scope !== row.scope || (body.pluginId ?? null) !== row.plugin_id || (body.projectId ?? null) !== row.project_id || (body.orgId ?? null) !== (row.org_id ?? null) || (body.region ?? null) !== (row.region ?? null))
+      throw new Error("KNOWLEDGE_RECORD_CHANGED");
+    return {
+      ...body,
+      revision: Number(row.revision),
+      contentDigest: String(row.digest),
+      state: String(row.state),
+      createdAt: String(row.created_at)
+    };
+  }
+  get(id, revision) {
+    const row = revision === void 0 ? this.db.prepare("SELECT * FROM knowledge_revisions WHERE id=? ORDER BY revision DESC LIMIT 1").get(id) : this.db.prepare("SELECT * FROM knowledge_revisions WHERE id=? AND revision=?").get(id, revision);
+    return row ? this.decode(row) : void 0;
+  }
+  /** Scope filtering occurs in SQL before bodies are loaded or text searched. */
+  scoped(pluginId, projectId, tenant) {
+    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
+    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+    const args = [pluginId, pluginId, projectId ?? ""];
+    if (tenant?.orgId !== void 0) args.push(tenant.orgId);
+    if (tenant?.region !== void 0) args.push(tenant.region);
+    return this.db.prepare(
+      `SELECT r.* FROM knowledge_revisions r WHERE (r.scope='shared' OR
+      (r.plugin_id=? AND r.scope='plugin') OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
+      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC`
+    ).all(...args).map((row) => this.decode(row));
+  }
+  /**
+   * 全文检索：匹配、作用域、状态、标签过滤、按 id 取最新命中修订、排序（作用域级别 → bm25 → id）
+   * 与分页全部在 SQL 内完成；只解码当前页正文。命中语义 = trigram 短语包含于记录字段值
+   * （searchText 覆盖全部字段值，不含 JSON 结构记号）；降级路径保持 v1 的 canonical 子串语义。
+   */
+  ftsPage(match, states, pluginId, projectId, facets, offset, limit, tenant) {
+    if (!this.ftsEnabled) return { items: [], total: 0, refs: [] };
+    const stateList = [...new Set(states)];
+    const args = [match, ...stateList, pluginId, pluginId, projectId ?? ""];
+    const tenantClause = (tenant?.orgId !== void 0 ? " AND (r.org_id=? OR r.org_id IS NULL)" : "") + (tenant?.region !== void 0 ? " AND (r.region=? OR r.region IS NULL)" : "");
+    if (tenant?.orgId !== void 0) args.push(tenant.orgId);
+    if (tenant?.region !== void 0) args.push(tenant.region);
+    const statePlaceholders = stateList.map(() => "?").join(",");
+    const facetClauses = [];
+    for (const facet of TAG_FACETS) {
+      const values = facets[facet];
+      if (!values?.length) continue;
+      const inList = values.map(() => "?").join(",");
+      facetClauses.push(
+        `AND (NOT EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=f.id AND t.revision=f.revision AND t.facet='${facet}')
+          OR EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=f.id AND t.revision=f.revision AND t.facet='${facet}' AND t.value IN (${inList})))`
+      );
+      args.push(...values);
+    }
+    const cte = `WITH matched AS (
+        SELECT f.id AS id, f.revision AS revision, bm25(knowledge_fts) AS rank
+        FROM knowledge_fts f JOIN knowledge_revisions r ON r.id=f.id AND r.revision=f.revision
+        WHERE knowledge_fts MATCH ? AND r.state IN (${statePlaceholders}) AND (
+          r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
+          OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}
+        ${facetClauses.join("\n")}
+      ),
+      newest AS (SELECT id, MAX(revision) AS revision FROM matched GROUP BY id)`;
+    const order = `ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, x.rank, r.id`;
+    const refRows = this.db.prepare(
+      `${cte}
+        SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state
+        FROM matched x JOIN newest n ON x.id=n.id AND x.revision=n.revision
+        JOIN knowledge_revisions r ON r.id=x.id AND r.revision=n.revision
+        ${order}`
+    ).all(...args);
+    const refs = refRows.map((row) => ({
+      id: String(row.id),
+      revision: Number(row.revision),
+      digest: String(row.digest),
+      state: String(row.state)
+    }));
+    const items = refs.slice(offset, offset + limit).map((ref) => this.get(ref.id, ref.revision)).filter((record) => record !== void 0);
+    return { items, total: refs.length, refs };
+  }
+  /** 文档语料：按文档整体替换分片（幂等重导）。FTS rowid 与 chunk_id 对齐。 */
+  replaceDocChunks(docPath, docDigest, chunks) {
+    return this.transaction(() => {
+      this.db.prepare(
+        "DELETE FROM knowledge_chunks_fts WHERE rowid IN (SELECT chunk_id FROM knowledge_chunks WHERE doc_path=?)"
+      ).run(docPath);
+      this.db.prepare("DELETE FROM knowledge_chunks WHERE doc_path=?").run(docPath);
+      const insertChunk = this.db.prepare(
+        "INSERT INTO knowledge_chunks(chunk_id,doc_path,doc_digest,line_start,line_end,heading,heading_path,body,locale,indexed_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+      );
+      const insertFts = this.db.prepare("INSERT INTO knowledge_chunks_fts(rowid,text) VALUES(?,?)");
+      let chunkId = 1 + Number(
+        this.db.prepare("SELECT COALESCE(MAX(chunk_id),0) AS max FROM knowledge_chunks").get().max
+      );
+      const indexedAt = (/* @__PURE__ */ new Date()).toISOString();
+      for (const chunk of chunks) {
+        insertChunk.run(
+          chunkId,
+          docPath,
+          docDigest,
+          chunk.lineStart,
+          chunk.lineEnd,
+          chunk.heading,
+          chunk.headingPath.join(" / "),
+          chunk.body,
+          chunk.locale,
+          indexedAt
+        );
+        if (this.chunksFtsEnabled)
+          insertFts.run(chunkId, `${chunk.heading}
+${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
+        chunkId++;
+      }
+      return { docPath, docDigest, chunks: chunks.length };
+    });
+  }
+  /** 语料当前状态：每文档 digest 与分片数（重导前比对，避免无谓重写）。 */
+  corpusDocState(docPath) {
+    const row = this.db.prepare("SELECT doc_digest, COUNT(*) AS chunks FROM knowledge_chunks WHERE doc_path=? GROUP BY doc_digest").get(docPath);
+    return row ? { docDigest: String(row.doc_digest), chunks: Number(row.chunks) } : void 0;
+  }
+  /** 语料检索：bm25 排序，引用（doc_path/行号/标题路径/digest）随行返回。 */
+  searchChunksFts(match, offset, limit, docPrefixes) {
+    if (!this.chunksFtsEnabled) return { items: [], total: 0 };
+    const prefix = prefixClause(docPrefixes);
+    const rows = this.db.prepare(
+      `SELECT c.*, f.rank AS fts_rank FROM knowledge_chunks_fts f
+        JOIN knowledge_chunks c ON c.chunk_id = f.rowid
+        WHERE knowledge_chunks_fts MATCH ?${prefix.clause}
+        ORDER BY f.rank, c.doc_path, c.line_start LIMIT ? OFFSET ?`
+    ).all(match, ...prefix.args, limit, offset);
+    const total = Number(
+      this.db.prepare(
+        `SELECT COUNT(*) AS total FROM knowledge_chunks_fts f
+            JOIN knowledge_chunks c ON c.chunk_id = f.rowid WHERE knowledge_chunks_fts MATCH ?${prefix.clause}`
+      ).get(match, ...prefix.args).total
+    );
+    return { items: rows, total };
+  }
+  /** 短词降级：SQL LIKE 扫描语料正文（不折叠 NFKC，语义弱于 FTS 路径，searchMode 如实区分）。多词按 AND 组合。 */
+  searchChunksLike(terms, offset, limit, docPrefixes) {
+    if (!terms.length) return { items: [], total: 0 };
+    const clauses = terms.map(() => `lower(body) LIKE ? ESCAPE '\\'`);
+    const args = terms.map((term) => `%${term.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
+    const prefix = prefixClause(docPrefixes);
+    const where = `WHERE ${clauses.join(" AND ")}${prefix.clause}`;
+    const all = [...args, ...prefix.args];
+    const rows = this.db.prepare(`SELECT * FROM knowledge_chunks ${where} ORDER BY doc_path, line_start LIMIT ? OFFSET ?`).all(...all, limit, offset);
+    const total = Number(
+      this.db.prepare(`SELECT COUNT(*) AS total FROM knowledge_chunks ${where}`).get(...all).total
+    );
+    return { items: rows, total };
+  }
+  insert(value, expectedRevision) {
+    const body = normalizeDraft(value), previous = this.get(body.knowledgeId);
+    if ((previous?.revision ?? 0) !== expectedRevision) throw new Error("KNOWLEDGE_REVISION_STALE");
+    if (previous && (previous.scope !== body.scope || previous.pluginId !== body.pluginId || previous.projectId !== body.projectId || previous.orgId !== body.orgId || previous.region !== body.region))
+      throw new Error("KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID");
+    const hash = digest(body);
+    if (previous?.contentDigest === hash) return previous;
+    const revision = expectedRevision + 1, createdAt = (/* @__PURE__ */ new Date()).toISOString();
+    this.db.prepare(
+      "INSERT INTO knowledge_revisions(id,revision,digest,state,scope,plugin_id,project_id,body,created_at,org_id,region) VALUES(?,?,?,'CANDIDATE',?,?,?,?,?,?,?)"
+    ).run(
+      body.knowledgeId,
+      revision,
+      hash,
+      body.scope,
+      body.pluginId ?? null,
+      body.projectId ?? null,
+      canonical(body),
+      createdAt,
+      body.orgId ?? null,
+      body.region ?? null
+    );
+    if (this.ftsEnabled)
+      this.db.prepare("INSERT INTO knowledge_fts(id,revision,text) VALUES(?,?,?)").run(body.knowledgeId, revision, searchText(body));
+    const tagStmt = this.db.prepare("INSERT OR IGNORE INTO knowledge_tags(id,revision,facet,value) VALUES(?,?,?,?)");
+    insertTags((id, revision2, facet, value2) => tagStmt.run(id, revision2, facet, value2), body.knowledgeId, revision, body);
+    this.event(body.knowledgeId, revision, "CANDIDATE_CAPTURED", { contentDigest: hash });
+    return { ...body, revision, contentDigest: hash, state: "CANDIDATE", createdAt };
+  }
+  setState(id, revision, state, details) {
+    const record = this.get(id, revision);
+    if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
+    this.db.prepare("UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=?").run(state, id, revision);
+    this.event(id, revision, state, details);
+  }
+  supersedeActive(id, exceptRevision) {
+    for (const row of this.db.prepare("SELECT revision FROM knowledge_revisions WHERE id=? AND state='ACTIVE' AND revision!=?").all(id, exceptRevision)) {
+      this.setState(id, Number(row.revision), "SUPERSEDED", { replacement: exceptRevision });
+    }
+    this.db.prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?").run((/* @__PURE__ */ new Date()).toISOString(), id, exceptRevision);
+  }
+  validation(id, record, body) {
+    this.db.prepare("INSERT INTO knowledge_validations(id,knowledge_id,revision,candidate_digest,body) VALUES(?,?,?,?,?)").run(id, record.knowledgeId, record.revision, record.contentDigest, canonical(body));
+  }
+  countEvents(id) {
+    const row = this.db.prepare("SELECT COUNT(*) AS total FROM knowledge_events WHERE id=?").get(id);
+    return Number(row?.total ?? 0);
+  }
+  /** Newest-first event feed for one knowledge id; the caller owns visibility checks. */
+  recentEvents(id, offset, limit) {
+    return this.db.prepare("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?").all(id, limit, offset).map((row) => ({
+      sequence: Number(row.sequence),
+      id: String(row.id),
+      revision: Number(row.revision),
+      operation: String(row.operation),
+      details: JSON.parse(String(row.details)),
+      createdAt: String(row.created_at)
+    }));
+  }
+  /** L01-B/C：反馈账本幂等写入；重复 (tenant,plugin,目标,kind,run) 返回原行，不追加第二条事实。 */
+  feedbackInsert(value) {
+    const result = this.db.prepare(
+      "INSERT OR IGNORE INTO knowledge_feedback(feedback_id,org_id,region,plugin_id,knowledge_id,revision,kind,run_id,correction_code,recorded_by,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ).run(
+      value.feedbackId,
+      value.orgId,
+      value.region,
+      value.pluginId,
+      value.knowledgeId,
+      value.revision,
+      value.kind,
+      value.runId ?? null,
+      value.correctionCode ?? null,
+      value.recordedBy,
+      value.recordedAt
+    );
+    if (Number(result.changes) === 1) return { record: value, duplicate: false };
+    const row = this.db.prepare(
+      "SELECT * FROM knowledge_feedback WHERE org_id=? AND region=? AND plugin_id=? AND knowledge_id=? AND revision=? AND kind=? AND COALESCE(run_id,'')=? AND recorded_by=?"
+    ).get(
+      value.orgId,
+      value.region,
+      value.pluginId,
+      value.knowledgeId,
+      value.revision,
+      value.kind,
+      value.runId ?? "",
+      value.recordedBy
+    );
+    if (!row) throw new Error("KNOWLEDGE_FEEDBACK_CONFLICT");
+    return { record: decodeFeedback(row), duplicate: true };
+  }
+  /** Newest-first feedback feed; callers own visibility checks. */
+  feedbackList(knowledgeId, options = {}) {
+    const { revision, offset = 0, limit = 50 } = options;
+    const total = Number(
+      (revision === void 0 ? this.db.prepare("SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?").get(knowledgeId) : this.db.prepare("SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?").get(knowledgeId, revision))?.total ?? 0
+    );
+    const rows = revision === void 0 ? this.db.prepare("SELECT * FROM knowledge_feedback WHERE knowledge_id=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?").all(knowledgeId, limit, offset) : this.db.prepare("SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?").all(knowledgeId, revision, limit, offset);
+    return { items: rows.map((row) => decodeFeedback(row)), total };
+  }
+  feedbackCounts(knowledgeId, revision) {
+    const counts = { RETRIEVED: 0, USED: 0, VALIDATED: 0, CORRECTED: 0 };
+    for (const row of this.db.prepare("SELECT kind, COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=? GROUP BY kind").all(knowledgeId, revision)) {
+      const kind = String(row.kind);
+      if (kind in counts) counts[kind] = Number(row.total);
+    }
+    return counts;
+  }
+  flags(key) {
+    const row = this.db.prepare("SELECT * FROM knowledge_runtime_flags WHERE key=?").get(key);
+    return row ? {
+      value: String(row.value),
+      ...row.code !== null ? { code: String(row.code) } : {},
+      updatedBy: String(row.updated_by),
+      updatedAt: String(row.updated_at)
+    } : void 0;
+  }
+  flagSet(key, value, actor, at, code) {
+    this.db.prepare(
+      "INSERT INTO knowledge_runtime_flags(key,value,code,updated_by,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,code=excluded.code,updated_by=excluded.updated_by,updated_at=excluded.updated_at"
+    ).run(key, value, code ?? null, actor, at);
+    this.db.prepare("INSERT INTO knowledge_runtime_flag_events(key,value,code,actor,created_at) VALUES(?,?,?,?,?)").run(key, value, code ?? null, actor, at);
+  }
+  flagEvents(key, limit = 50) {
+    return this.db.prepare("SELECT * FROM knowledge_runtime_flag_events WHERE key=? ORDER BY sequence DESC LIMIT ?").all(key, limit).map((row) => ({
+      value: String(row.value),
+      ...row.code !== null ? { code: String(row.code) } : {},
+      actor: String(row.actor),
+      createdAt: String(row.created_at)
+    }));
+  }
+  // ── L01-B/C 收口：再验证请求 + 运行使用聚合 ──────────────────────────────
+  revalidationInsert(value) {
+    const existing = this.db.prepare("SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'").get(value.knowledgeId, value.revision);
+    if (existing) return { record: decodeRevalidation(existing), duplicate: true };
+    this.db.prepare("INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(
+      value.requestId,
+      value.orgId,
+      value.region,
+      value.pluginId,
+      value.knowledgeId,
+      value.revision,
+      value.reasonCode,
+      value.note ?? null,
+      value.requestedBy,
+      value.state,
+      value.createdAt
+    );
+    return { record: value, duplicate: false };
+  }
+  revalidationList(knowledgeId, state, limit = 100) {
+    const clauses = [];
+    const args = [];
+    if (knowledgeId !== void 0) {
+      clauses.push("knowledge_id=?");
+      args.push(knowledgeId);
+    }
+    if (state !== void 0) {
+      clauses.push("state=?");
+      args.push(state);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db.prepare(`SELECT * FROM knowledge_revalidation_requests ${where} ORDER BY created_at DESC, request_id DESC LIMIT ?`).all(...args, limit);
+    return rows.map(decodeRevalidation);
+  }
+  /** 'id@rev' keys among the given targets that still have an OPEN request. */
+  revalidationOpenTargets(keys) {
+    const open = /* @__PURE__ */ new Set();
+    const stmt = this.db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'");
+    for (const key of keys) {
+      if (stmt.get(key.knowledgeId, key.revision)) open.add(`${key.knowledgeId}@${key.revision}`);
+    }
+    return open;
+  }
+  revalidationClose(requestId, at) {
+    const result = this.db.prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE request_id=? AND state='OPEN'").run(at, requestId);
+    if (Number(result.changes) !== 1) throw new Error("KNOWLEDGE_REVALIDATION_NOT_OPEN");
+  }
+  runUsageUpsert(rows) {
+    const stmt = this.db.prepare(
+      "INSERT INTO knowledge_run_usage(run_id,knowledge_id,revision,outcome,recorded_at) VALUES(?,?,?,?,?) ON CONFLICT(run_id,knowledge_id,revision) DO UPDATE SET outcome=excluded.outcome, recorded_at=excluded.recorded_at"
+    );
+    for (const row of rows) {
+      stmt.run(row.runId, row.knowledgeId, row.revision, row.outcome, row.recordedAt);
+    }
+  }
+  runUsageFor(knowledgeId, revision) {
+    const counts = { runs: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 };
+    for (const item of this.db.prepare("SELECT outcome, COUNT(*) AS total FROM knowledge_run_usage WHERE knowledge_id=? AND revision=? GROUP BY outcome").all(knowledgeId, revision)) {
+      counts.runs += Number(item.total);
+      if (item.outcome === "SUCCEEDED") counts.succeeded = Number(item.total);
+      else if (item.outcome === "FAILED") counts.failed = Number(item.total);
+      else if (item.outcome === "CANCELLED") counts.cancelled = Number(item.total);
+      else if (item.outcome === "UNKNOWN") counts.unknown = Number(item.total);
+    }
+    counts.failureRate = counts.runs > 0 ? counts.failed / counts.runs : null;
+    return counts;
+  }
+  /** Applied receipts for one target; VALIDATED feedback derives from an ACTIVATED row here. */
+  receiptsFor(knowledgeId, revision) {
+    const rows = revision === void 0 ? this.db.prepare("SELECT * FROM knowledge_receipts WHERE knowledge_id=? ORDER BY applied_at").all(knowledgeId) : this.db.prepare("SELECT * FROM knowledge_receipts WHERE knowledge_id=? AND revision=? ORDER BY applied_at").all(knowledgeId, revision);
+    return rows.map((row) => decodeReceipt(row));
+  }
+  seedImport(pluginId, version, hash) {
+    const row = this.db.prepare("SELECT digest FROM knowledge_seed_imports WHERE plugin_id=? AND package_version=?").get(pluginId, version);
+    if (row) {
+      if (row.digest !== hash) throw new Error("KNOWLEDGE_SEED_VERSION_CHANGED");
+      return "existing";
+    }
+    this.db.prepare("INSERT INTO knowledge_seed_imports(plugin_id,package_version,digest) VALUES(?,?,?)").run(pluginId, version, hash);
+    return "new";
+  }
+  seedState(pluginId, knowledgeId) {
+    const row = this.db.prepare("SELECT digest,package_version FROM knowledge_seed_states WHERE plugin_id=? AND knowledge_id=?").get(pluginId, knowledgeId);
+    return row ? { digest: String(row.digest), packageVersion: String(row.packageVersion) } : void 0;
+  }
+  setSeedState(pluginId, knowledgeId, digest2, packageVersion) {
+    this.db.prepare(
+      "INSERT INTO knowledge_seed_states(plugin_id,knowledge_id,digest,package_version) VALUES(?,?,?,?) ON CONFLICT(plugin_id,knowledge_id) DO UPDATE SET digest=excluded.digest,package_version=excluded.package_version"
+    ).run(pluginId, knowledgeId, digest2, packageVersion);
+  }
+  saveSnapshot(id, body) {
+    const json = canonical(body), previous = this.db.prepare("SELECT body FROM knowledge_snapshots WHERE id=?").get(id);
+    if (previous && previous.body !== json) throw new Error("KNOWLEDGE_SNAPSHOT_IMMUTABLE");
+    if (!previous) this.db.prepare("INSERT INTO knowledge_snapshots(id,body) VALUES(?,?)").run(id, json);
+  }
+  /** Optional lookup distinguishes absence from storage/JSON failures. */
+  optionalSnapshot(id) {
+    const row = this.db.prepare("SELECT body FROM knowledge_snapshots WHERE id=?").get(id);
+    return row ? JSON.parse(String(row.body)) : void 0;
+  }
+  /** Called under BEGIN IMMEDIATE; persisted epochs remain unique across instances/restarts. */
+  nextBindingEpoch(releaseVersion) {
+    const row = this.db.prepare(
+      "SELECT MAX(json_extract(body, '$.bindingEpoch')) AS epoch FROM knowledge_snapshots WHERE id LIKE 'binding:%'"
+    ).get();
+    const epoch = Math.max(Number(row?.epoch ?? 0) + 1, releaseVersion * 1e5 + 1);
+    if (!Number.isSafeInteger(epoch)) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    return epoch;
+  }
+  snapshot(id) {
+    const row = this.db.prepare("SELECT body FROM knowledge_snapshots WHERE id=?").get(id);
+    if (!row) throw new Error("KNOWLEDGE_SNAPSHOT_NOT_FOUND");
+    return JSON.parse(String(row.body));
+  }
+  /** 事件投影台账：同一 (eventId, contributor, projectionVersion) 只产生一个结局。 */
+  projection(key) {
+    const row = this.db.prepare("SELECT * FROM knowledge_projections WHERE projection_key=?").get(key);
+    return row ? decodeProjection(row) : void 0;
+  }
+  /** 按插件的投影台账（M2-02 智能体侧读取）：最近在前，可按结局过滤。 */
+  projectionsFor(pluginId, limit, outcome) {
+    const rows = outcome ? this.db.prepare("SELECT * FROM knowledge_projections WHERE plugin_id=? AND outcome=? ORDER BY created_at DESC, projection_key DESC LIMIT ?").all(pluginId, outcome, limit) : this.db.prepare("SELECT * FROM knowledge_projections WHERE plugin_id=? ORDER BY created_at DESC, projection_key DESC LIMIT ?").all(pluginId, limit);
+    return rows.map((row) => decodeProjection(row));
+  }
+  recordProjection(value) {
+    this.db.prepare(
+      "INSERT INTO knowledge_projections(projection_key,plugin_id,event_id,contributor,projection_version,outcome,knowledge_id,detail,created_at,claimed_at,claimant) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ).run(
+      value.projectionKey,
+      value.pluginId,
+      value.eventId,
+      value.contributor,
+      value.projectionVersion,
+      value.outcome,
+      value.knowledgeId ?? null,
+      canonical(value.detail),
+      value.createdAt,
+      value.claimedAt ?? null,
+      value.claimant ?? null
+    );
+  }
+  /** R5：认领一条待分析投影（幂等：已认领返回原认领，不覆盖）。 */
+  claimProjection(projectionKey, claimant, claimedAt) {
+    const row = this.db.prepare("SELECT claimant FROM knowledge_projections WHERE projection_key=?").get(projectionKey);
+    if (!row) return false;
+    if (row.claimant !== null && row.claimant !== void 0) return true;
+    this.db.prepare("UPDATE knowledge_projections SET claimant=?, claimed_at=? WHERE projection_key=? AND claimant IS NULL").run(claimant, claimedAt, projectionKey);
+    return true;
+  }
+  /** R5 指标：按插件聚合投影台账的投递/待分析/已认领/候选产出/明确不产出计数。 */
+  projectionMetrics(pluginId) {
+    const row = this.db.prepare(
+      `SELECT
+         COUNT(*) AS delivered,
+         SUM(CASE WHEN outcome='PENDING_ANALYSIS' AND claimant IS NULL THEN 1 ELSE 0 END) AS pending_analysis,
+         SUM(CASE WHEN claimant IS NOT NULL THEN 1 ELSE 0 END) AS claimed,
+         SUM(CASE WHEN outcome='CANDIDATE' THEN 1 ELSE 0 END) AS candidate,
+         SUM(CASE WHEN outcome='NO_REUSABLE_CONCLUSION' THEN 1 ELSE 0 END) AS no_reusable
+       FROM knowledge_projections WHERE plugin_id=?`
+    ).get(pluginId);
+    return {
+      delivered: Number(row.delivered ?? 0),
+      pendingAnalysis: Number(row.pending_analysis ?? 0),
+      claimed: Number(row.claimed ?? 0),
+      candidate: Number(row.candidate ?? 0),
+      noReusable: Number(row.no_reusable ?? 0)
+    };
+  }
+  receiptByDigest(receipt) {
+    const row = this.db.prepare("SELECT * FROM knowledge_receipts WHERE receipt_digest=?").get(receipt);
+    return row ? decodeReceipt(row) : void 0;
+  }
+  receiptByRequest(requestId) {
+    const row = this.db.prepare("SELECT * FROM knowledge_receipts WHERE request_id=?").get(requestId);
+    return row ? decodeReceipt(row) : void 0;
+  }
+  recordReceipt(value) {
+    this.db.prepare(
+      "INSERT INTO knowledge_receipts(receipt_digest,request_id,plugin_id,knowledge_id,revision,executor_id,outcome,validation_scope,detail,applied_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+    ).run(
+      value.receiptDigest,
+      value.requestId,
+      value.pluginId,
+      value.knowledgeId,
+      value.revision,
+      value.executorId,
+      value.outcome,
+      value.validationScope,
+      canonical(value.detail),
+      value.appliedAt
+    );
+  }
+  /** V-01：请求签发记录（唯一写者是中心服务；body 为 canonical 的 ValidationRequestV2）。 */
+  validationRequestInsert(value) {
+    this.db.prepare(
+      "INSERT INTO knowledge_validation_requests(request_id,idempotency_key,plugin_id,org_id,region,project_id,knowledge_id,revision,candidate_digest,validator_id,validator_version,validator_digest,case_set_digest,execution_epoch,issued_at,body) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).run(
+      value.requestId,
+      value.idempotencyKey,
+      value.pluginId,
+      value.orgId,
+      value.region,
+      value.projectId ?? null,
+      value.knowledgeId,
+      value.revision,
+      value.candidateDigest,
+      value.validatorId,
+      value.validatorVersion,
+      value.validatorDigest,
+      value.caseSetDigest,
+      value.executionEpoch,
+      value.issuedAt,
+      canonical(value.body)
+    );
+  }
+  validationRequest(requestId) {
+    const row = this.db.prepare("SELECT * FROM knowledge_validation_requests WHERE request_id=?").get(requestId);
+    return row ? decodeValidationRequest(row) : void 0;
+  }
+  validationRequestByKey(idempotencyKey) {
+    const row = this.db.prepare("SELECT * FROM knowledge_validation_requests WHERE idempotency_key=?").get(idempotencyKey);
+    return row ? decodeValidationRequest(row) : void 0;
+  }
+  /** 一次性回执权限：服务端签发、绑定请求与执行实例；consume 只成功一次（UPDATE ... WHERE consumed_by IS NULL）。 */
+  receiptPermissionInsert(value) {
+    this.db.prepare(
+      "INSERT INTO knowledge_receipt_permissions(permission_id,request_id,issued_to,execution_epoch,nonce,issued_at,expires_at) VALUES(?,?,?,?,?,?,?)"
+    ).run(value.permissionId, value.requestId, value.issuedTo, value.executionEpoch, value.nonce, value.issuedAt, value.expiresAt);
+  }
+  receiptPermission(permissionId) {
+    const row = this.db.prepare("SELECT * FROM knowledge_receipt_permissions WHERE permission_id=?").get(permissionId);
+    return row ? decodeReceiptPermission(row) : void 0;
+  }
+  receiptPermissionByRequest(requestId, executionEpoch) {
+    const row = this.db.prepare("SELECT * FROM knowledge_receipt_permissions WHERE request_id=? AND execution_epoch=?").get(requestId, executionEpoch);
+    return row ? decodeReceiptPermission(row) : void 0;
+  }
+  consumeReceiptPermission(permissionId, receiptDigestValue, at) {
+    const result = this.db.prepare("UPDATE knowledge_receipt_permissions SET consumed_by=?,consumed_at=? WHERE permission_id=? AND consumed_by IS NULL").run(receiptDigestValue, at, permissionId);
+    return Number(result.changes) === 1;
+  }
+  /** 结局投影：幂等键唯一，只追加不改写（D05 §3.4）。 */
+  validationOutcomeAppend(value) {
+    const result = this.db.prepare(
+      "INSERT OR IGNORE INTO knowledge_validation_outcomes(idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+    ).run(
+      value.idempotencyKey,
+      value.pluginId,
+      value.knowledgeId,
+      value.revision,
+      value.candidateDigest,
+      value.kind,
+      value.receiptDigest ?? null,
+      value.reason ?? null,
+      canonical(value.detail),
+      value.recordedAt
+    );
+    return Number(result.changes) === 1;
+  }
+  validationOutcomes(knowledgeId, revision) {
+    const rows = revision === void 0 ? this.db.prepare("SELECT * FROM knowledge_validation_outcomes WHERE knowledge_id=? ORDER BY sequence").all(knowledgeId) : this.db.prepare("SELECT * FROM knowledge_validation_outcomes WHERE knowledge_id=? AND revision=? ORDER BY sequence").all(knowledgeId, revision);
+    return rows.map((row) => ({
+      sequence: Number(row.sequence),
+      idempotencyKey: String(row.idempotency_key),
+      pluginId: String(row.plugin_id),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      candidateDigest: String(row.candidate_digest),
+      kind: String(row.kind),
+      ...row.receipt_digest !== null ? { receiptDigest: String(row.receipt_digest) } : {},
+      ...row.reason !== null ? { reason: String(row.reason) } : {},
+      detail: JSON.parse(String(row.detail)),
+      recordedAt: String(row.recorded_at)
+    }));
+  }
+  /** 引用台账：同一 Run 对同一修订的引用幂等。 */
+  recordCitation(value) {
+    const result = this.db.prepare(
+      "INSERT OR IGNORE INTO knowledge_citations(run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at) VALUES(?,?,?,?,?,?,?)"
+    ).run(value.runId, value.snapshotDigest, value.knowledgeId, value.revision, value.contentDigest, value.citedBy, value.citedAt);
+    return Number(result.changes) ? "new" : "existing";
+  }
+  citationsForRun(runId) {
+    return this.db.prepare("SELECT * FROM knowledge_citations WHERE run_id=? ORDER BY knowledge_id,revision").all(runId).map((row) => ({
+      runId: String(row.run_id),
+      snapshotDigest: String(row.snapshot_digest),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      contentDigest: String(row.digest),
+      citedBy: String(row.cited_by),
+      citedAt: String(row.cited_at)
+    }));
+  }
+  // ---------- L2 个人偏好：owner 由服务层从可信身份派生；唯一 (tenant, owner, plugin-or-global, key) ----------
+  personalSetting(tenant, owner, pluginKey, key) {
+    const row = this.db.prepare("SELECT * FROM personal_settings WHERE org_id=? AND region=? AND owner=? AND plugin_key=? AND key=?").get(tenant.orgId ?? "", tenant.region ?? "", owner, pluginKey, key);
+    return row ? decodeSetting(row) : void 0;
+  }
+  /** 未删除（ACTIVE/PAUSED）的全部本人偏好；墓碑不出现。 */
+  personalSettingsForOwner(tenant, owner) {
+    return this.db.prepare(
+      "SELECT * FROM personal_settings WHERE org_id=? AND region=? AND owner=? AND state!='DELETED' ORDER BY plugin_key,key"
+    ).all(tenant.orgId ?? "", tenant.region ?? "", owner).map(decodeSetting);
+  }
+  /** 版本比较更新（§5）：同键不同 expectedRevision 拒绝，不用最后写入覆盖。
+   *  墓碑上的重写是一次显式新选择，必须 expectedRevision=0 从修订 1 重新开始。 */
+  personalSettingUpsert(input, expectedRevision) {
+    return this.transaction(() => {
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      const existing = this.personalSetting(input, input.owner, input.pluginKey, input.key);
+      if (existing) {
+        if (existing.state === "DELETED") {
+          if (expectedRevision !== 0) throw new Error("PREFERENCE_REVISION_STALE");
+        } else if (existing.revision !== expectedRevision) throw new Error("PREFERENCE_REVISION_STALE");
+        const revision = existing.state === "DELETED" ? 1 : existing.revision + 1;
+        this.db.prepare(
+          "UPDATE personal_settings SET revision=?, value_json=?, state='ACTIVE', updated_at=? WHERE org_id=? AND region=? AND owner=? AND plugin_key=? AND key=?"
+        ).run(
+          revision,
+          canonical(input.value),
+          now,
+          input.orgId ?? "",
+          input.region ?? "",
+          input.owner,
+          input.pluginKey,
+          input.key
+        );
+        return {
+          orgId: input.orgId ?? "",
+          region: input.region ?? "",
+          owner: input.owner,
+          pluginKey: input.pluginKey,
+          key: input.key,
+          revision,
+          value: input.value,
+          state: "ACTIVE",
+          updatedAt: now
+        };
+      }
+      if (expectedRevision !== 0) throw new Error("PREFERENCE_REVISION_STALE");
+      this.db.prepare(
+        "INSERT INTO personal_settings(org_id,region,owner,plugin_key,key,revision,value_json,state,updated_at) VALUES(?,?,?,?,?,1,?,'ACTIVE',?)"
+      ).run(input.orgId ?? "", input.region ?? "", input.owner, input.pluginKey, input.key, canonical(input.value), now);
+      return {
+        orgId: input.orgId ?? "",
+        region: input.region ?? "",
+        owner: input.owner,
+        pluginKey: input.pluginKey,
+        key: input.key,
+        revision: 1,
+        value: input.value,
+        state: "ACTIVE",
+        updatedAt: now
+      };
+    });
+  }
+  /** 暂停/恢复保留值与修订；删除写墓碑（state DELETED、值清空、修订+1）。重复同状态幂等返回原记录。 */
+  personalSettingSetState(tenant, owner, pluginKey, key, state) {
+    return this.transaction(() => {
+      const existing = this.personalSetting(tenant, owner, pluginKey, key);
+      if (!existing) throw new Error("PREFERENCE_NOT_FOUND");
+      if (existing.state === state) return existing;
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      if (state === "DELETED") {
+        this.db.prepare(
+          "UPDATE personal_settings SET state='DELETED', value_json=NULL, revision=revision+1, updated_at=? WHERE org_id=? AND region=? AND owner=? AND plugin_key=? AND key=?"
+        ).run(now, tenant.orgId ?? "", tenant.region ?? "", owner, pluginKey, key);
+      } else {
+        this.db.prepare(
+          "UPDATE personal_settings SET state=?, updated_at=? WHERE org_id=? AND region=? AND owner=? AND plugin_key=? AND key=?"
+        ).run(state, now, tenant.orgId ?? "", tenant.region ?? "", owner, pluginKey, key);
+      }
+      return this.personalSetting(tenant, owner, pluginKey, key);
+    });
+  }
+  // ---------- L2 私人方法草稿：仅本人可见；不入检索面、不进快照 ----------
+  personalDraftInsert(input) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    this.db.prepare(
+      "INSERT INTO personal_drafts(draft_id,org_id,region,owner,plugin_id,revision,body,digest,state,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?,'ACTIVE',?,?)"
+    ).run(
+      input.draftId,
+      input.orgId ?? "",
+      input.region ?? "",
+      input.owner,
+      input.pluginId ?? null,
+      canonical({ title: input.title, body: input.body, ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {} }),
+      input.digest,
+      now,
+      now
+    );
+    return this.personalDraftGet(input.draftId);
+  }
+  personalDraftGet(draftId) {
+    const row = this.db.prepare("SELECT * FROM personal_drafts WHERE draft_id=?").get(draftId);
+    return row ? decodeDraft(row) : void 0;
+  }
+  personalDraftsForOwner(tenant, owner) {
+    return this.db.prepare(
+      "SELECT * FROM personal_drafts WHERE org_id=? AND region=? AND owner=? AND state='ACTIVE' ORDER BY updated_at DESC,draft_id"
+    ).all(tenant.orgId ?? "", tenant.region ?? "", owner).map(decodeDraft);
+  }
+  personalDraftUpdate(tenant, draftId, owner, expectedRevision, patch) {
+    return this.transaction(() => {
+      const existing = this.personalDraftGet(draftId);
+      if (!existing || existing.owner !== owner || existing.state !== "ACTIVE" || existing.orgId !== (tenant.orgId ?? "") || existing.region !== (tenant.region ?? "")) throw new Error("PERSONAL_DRAFT_NOT_FOUND");
+      if (existing.revision !== expectedRevision) throw new Error("PERSONAL_DRAFT_REVISION_STALE");
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      const body = canonical({
+        title: patch.title,
+        body: patch.body,
+        ...existing.pluginId !== void 0 ? { pluginId: existing.pluginId } : {}
+      });
+      this.db.prepare("UPDATE personal_drafts SET revision=revision+1, body=?, digest=?, updated_at=? WHERE draft_id=?").run(body, patch.digest, now, draftId);
+      return this.personalDraftGet(draftId);
+    });
+  }
+  /** 删除=墓碑（state DELETED）；重复删除幂等。备份恢复先重放墓碑（T03）。 */
+  personalDraftDelete(tenant, draftId, owner) {
+    return this.transaction(() => {
+      const existing = this.personalDraftGet(draftId);
+      if (!existing || existing.owner !== owner || existing.orgId !== (tenant.orgId ?? "") || existing.region !== (tenant.region ?? "")) throw new Error("PERSONAL_DRAFT_NOT_FOUND");
+      if (existing.state === "DELETED") return existing;
+      this.db.prepare("UPDATE personal_drafts SET state='DELETED', updated_at=? WHERE draft_id=?").run((/* @__PURE__ */ new Date()).toISOString(), draftId);
+      return this.personalDraftGet(draftId);
+    });
+  }
+  // ---------- L3 学习个案：幂等键 (tenant, pluginId, eventId, hypothesisKey) ----------
+  learningCaseInsert(record) {
+    this.db.prepare(
+      "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).run(
+      record.caseId,
+      record.orgId,
+      record.region,
+      record.pluginId,
+      record.projectId ?? null,
+      record.sourceEvent.eventId,
+      canonical(record.sourceEvent),
+      record.hypothesisKey,
+      record.category ?? null,
+      record.status,
+      record.proposal ? canonical(record.proposal) : null,
+      record.createdAt,
+      record.updatedAt
+    );
+  }
+  learningCaseByEventKey(tenant, pluginId, eventId, hypothesisKey) {
+    const row = this.db.prepare("SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND event_id=? AND hypothesis_key=?").get(tenant.orgId ?? "", tenant.region ?? "", pluginId, eventId, hypothesisKey);
+    return row ? decodeCase(row) : void 0;
+  }
+  learningCaseGet(caseId) {
+    const row = this.db.prepare("SELECT * FROM learning_cases WHERE case_id=?").get(caseId);
+    return row ? decodeCase(row) : void 0;
+  }
+  learningCasesList(tenant, pluginId, options = {}) {
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
+    const rows = options.status ? this.db.prepare(
+      "SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND project_id IS ? AND status=? ORDER BY created_at DESC,case_id LIMIT ?"
+    ).all(tenant.orgId ?? "", tenant.region ?? "", pluginId, tenant.projectId ?? null, options.status, limit) : this.db.prepare(
+      "SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND project_id IS ? ORDER BY created_at DESC,case_id LIMIT ?"
+    ).all(tenant.orgId ?? "", tenant.region ?? "", pluginId, tenant.projectId ?? null, limit);
+    return rows.map(decodeCase);
+  }
+  learningCaseUpdateStatus(caseId, status, proposal) {
+    return this.transaction(() => {
+      const existing = this.learningCaseGet(caseId);
+      if (!existing) throw new Error("LEARNING_CASE_NOT_FOUND");
+      this.db.prepare("UPDATE learning_cases SET status=?, proposal=?, updated_at=? WHERE case_id=?").run(status, proposal ? canonical(proposal) : existing.proposal ? canonical(existing.proposal) : null, (/* @__PURE__ */ new Date()).toISOString(), caseId);
+      return this.learningCaseGet(caseId);
+    });
+  }
+  // ---------- L3 提案幂等台账：同幂等键同内容返回原回执，不同内容冲突 ----------
+  learningProposalGet(tenant, idempotencyKey) {
+    const row = this.db.prepare("SELECT * FROM learning_proposals WHERE org_id=? AND region=? AND idempotency_key=?").get(tenant.orgId ?? "", tenant.region ?? "", idempotencyKey);
+    if (!row) return void 0;
+    return {
+      caseId: String(row.case_id),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      contentDigest: String(row.content_digest),
+      draftDigest: String(row.draft_digest)
+    };
+  }
+  learningProposalInsert(input) {
+    this.db.prepare(
+      "INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at) VALUES(?,?,?,?,?,?,?,?,?)"
+    ).run(
+      input.orgId ?? "",
+      input.region ?? "",
+      input.idempotencyKey,
+      input.caseId,
+      input.knowledgeId,
+      input.revision,
+      input.contentDigest,
+      input.draftDigest,
+      (/* @__PURE__ */ new Date()).toISOString()
+    );
+  }
+  // ---------- L3 发布清单：不可变清单 + expectedVersion 指针 + 撤回台账 ----------
+  releaseInsert(record) {
+    this.db.prepare(
+      "INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,eval_report_ref,approver,prev_release_id,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'CURRENT',?)"
+    ).run(
+      record.releaseId,
+      record.pluginId,
+      record.orgId,
+      record.region,
+      record.audience,
+      canonical(record.entries),
+      record.manifestDigest,
+      record.evalReportRef ?? null,
+      record.approver,
+      record.prevReleaseId ?? null,
+      record.createdAt
+    );
+  }
+  releaseGet(releaseId) {
+    const row = this.db.prepare("SELECT * FROM knowledge_releases WHERE release_id=?").get(releaseId);
+    return row ? decodeRelease(row) : void 0;
+  }
+  releasesList(tenant, pluginId, options = {}) {
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
+    const rows = options.state ? this.db.prepare(
+      "SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? AND state=? ORDER BY created_at DESC,release_id LIMIT ?"
+    ).all(tenant.orgId ?? "", tenant.region ?? "", pluginId, options.state, limit) : this.db.prepare(
+      "SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? ORDER BY created_at DESC,release_id LIMIT ?"
+    ).all(tenant.orgId ?? "", tenant.region ?? "", pluginId, limit);
+    return rows.map(decodeRelease);
+  }
+  releasePointer(pluginId, tenant) {
+    const row = this.db.prepare(
+      `SELECT p.release_id AS release_id, p.version AS version, r.manifest_digest AS manifest_digest
+         FROM knowledge_release_pointers p JOIN knowledge_releases r ON r.release_id=p.release_id
+         WHERE p.plugin_id=? AND p.org_id=? AND p.region=?`
+    ).get(pluginId, tenant.orgId ?? "", tenant.region ?? "");
+    if (!row) return void 0;
+    return { releaseId: String(row.release_id), version: Number(row.version), manifestDigest: String(row.manifest_digest) };
+  }
+  /** expectedVersion 原子切换（§4：当前版本指针带 expectedVersion）。无指针时 expectedVersion 必须 0。
+   *  不自开事务：publishRelease 在外层事务内调用；CAS 由 UPDATE ... WHERE version=? 单语句保证。 */
+  releasePointerSwitch(pluginId, tenant, releaseId, manifestDigest2, expectedVersion) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    if (expectedVersion === 0) {
+      const existing = this.releasePointer(pluginId, tenant);
+      if (existing) throw new Error("RELEASE_VERSION_STALE");
+      this.db.prepare("INSERT INTO knowledge_release_pointers(plugin_id,org_id,region,release_id,version,updated_at) VALUES(?,?,?,?,1,?)").run(pluginId, tenant.orgId ?? "", tenant.region ?? "", releaseId, now);
+      return { releaseId, version: 1, manifestDigest: manifestDigest2 };
+    }
+    const result = this.db.prepare(
+      "UPDATE knowledge_release_pointers SET release_id=?, version=version+1, updated_at=? WHERE plugin_id=? AND org_id=? AND region=? AND version=?"
+    ).run(releaseId, now, pluginId, tenant.orgId ?? "", tenant.region ?? "", expectedVersion);
+    if (Number(result.changes) !== 1) throw new Error("RELEASE_VERSION_STALE");
+    return { releaseId, version: expectedVersion + 1, manifestDigest: manifestDigest2 };
+  }
+  /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）。 */
+  releaseWithdraw(releaseId, entries, reason, code = "OTHER") {
+    this.transaction(() => {
+      const withdrawnAt = (/* @__PURE__ */ new Date()).toISOString();
+      this.db.prepare("UPDATE knowledge_releases SET state='WITHDRAWN' WHERE release_id=? AND state='CURRENT'").run(releaseId);
+      const row = this.db.prepare("SELECT state FROM knowledge_releases WHERE release_id=?").get(releaseId);
+      if (!row || String(row.state) !== "WITHDRAWN") throw new Error("RELEASE_WITHDRAW_CONFLICT");
+      const insert = this.db.prepare(
+        "INSERT OR IGNORE INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?)"
+      );
+      for (const entry of entries) insert.run(releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt);
+    });
+  }
+  /** 撤回台账查询：任何发布撤回过该 (knowledgeId, revision) 即失效——同一记录在同一租户内是同一事实。 */
+  releaseWithdrawal(knowledgeId, revision) {
+    const row = this.db.prepare("SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1").get(knowledgeId, revision);
+    return row ? { releaseId: String(row.release_id), reason: String(row.reason), code: row.code === null ? "OTHER" : String(row.code) } : void 0;
+  }
+  /** KA16：事务一致备份到新文件（SQLite VACUUM INTO），不修改源库。 */
+  backup(targetPath) {
+    this.db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
+  }
+};
+
+// src/corpus.ts
+import { createHash as createHash2 } from "node:crypto";
+var HEADING = /^(#{1,6})\s+(.*)$/;
+function detectLocale(text2) {
+  const cjk = text2.match(/[　-鿿豈-﫿＀-￯]/g)?.length ?? 0;
+  const letters = text2.match(new RegExp("\\p{L}", "gu"))?.length ?? 0;
+  return letters > 0 && cjk / letters >= 0.3 ? "zh" : "en";
+}
+function chunkMarkdown(text2) {
+  const lines = text2.split(/\r\n|\r|\n/);
+  const chunks = [];
+  const stack = [];
+  let current = null;
+  let bodyLines = [];
+  const flush = (lineEnd) => {
+    if (current) {
+      const body = bodyLines.join("\n");
+      if (body.trim())
+        chunks.push({
+          heading: current.heading,
+          headingPath: current.path,
+          level: current.level,
+          lineStart: current.lineStart,
+          lineEnd,
+          body
+        });
+    }
+    current = null;
+    bodyLines = [];
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const match = HEADING.exec(line);
+    if (match) {
+      flush(index);
+      const level = match[1].length;
+      while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+      stack.push({ level, heading: match[2].trim() });
+      current = { heading: match[2].trim(), path: stack.map((entry) => entry.heading), level, lineStart: index + 1 };
+      bodyLines = [line];
+    } else if (current) {
+      bodyLines.push(line);
+    } else {
+    }
+  }
+  flush(lines.length);
+  return chunks;
+}
+function documentEntry(docPath, text2) {
+  return {
+    docPath,
+    docDigest: createHash2("sha256").update(text2, "utf8").digest("hex"),
+    chunks: chunkMarkdown(text2).map((chunk) => ({ ...chunk, locale: detectLocale(chunk.body) }))
+  };
+}
+
+// src/snapshot-readonly.ts
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+import { existsSync } from "node:fs";
+function tableExists(db, name) {
+  return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== void 0;
+}
+function visibleRow(row, context) {
+  if (row.org_id !== null && row.org_id !== void 0 && row.org_id !== (context.orgId ?? null)) return false;
+  if (row.region !== null && row.region !== void 0 && row.region !== (context.region ?? null)) return false;
+  return row.scope === "shared" || row.plugin_id === context.pluginId && (row.scope === "plugin" || row.project_id === (context.projectId ?? null));
+}
+function snapshotFromRelease(db, context, tenantKey) {
+  if (!tableExists(db, "knowledge_release_pointers") || !tableExists(db, "knowledge_releases")) return void 0;
+  const pointer = db.prepare("SELECT release_id FROM knowledge_release_pointers WHERE plugin_id=? AND org_id=? AND region=?").get(context.pluginId, tenantKey.orgId, tenantKey.region);
+  if (!pointer) return void 0;
+  const release = db.prepare("SELECT entries FROM knowledge_releases WHERE release_id=?").get(String(pointer.release_id));
+  if (!release) return void 0;
+  let entries;
+  try {
+    entries = JSON.parse(String(release.entries));
+  } catch {
+    return void 0;
+  }
+  if (!Array.isArray(entries)) return void 0;
+  const withdrawnTable = tableExists(db, "knowledge_release_withdrawals");
+  const withdrawn = db.prepare("SELECT 1 FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=?");
+  const byRevision = db.prepare(
+    "SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?"
+  );
+  const refs = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (typeof entry?.knowledgeId !== "string" || !Number.isSafeInteger(entry?.revision)) continue;
+    if (seen.has(entry.knowledgeId)) continue;
+    if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue;
+    const row = byRevision.get(entry.knowledgeId, entry.revision);
+    if (!row) continue;
+    if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
+    if (!visibleRow(row, context)) continue;
+    seen.add(entry.knowledgeId);
+    refs.push({ knowledgeId: row.id, revision: row.revision, contentDigest: row.digest });
+  }
+  if (context.projectId !== void 0 && tableExists(db, "knowledge_revisions")) {
+    const projectRows = db.prepare(
+      `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
+           AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
+           AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+           AND NOT EXISTS (
+             SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
+               AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
+               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
+               AND (newer.region IS NULL OR newer.region=?))
+           ORDER BY r.id`
+    ).all(
+      context.pluginId,
+      context.projectId,
+      tenantKey.orgId,
+      tenantKey.region,
+      tenantKey.orgId,
+      tenantKey.region
+    );
+    for (const row of projectRows) {
+      if (seen.has(String(row.id))) continue;
+      seen.add(String(row.id));
+      refs.push({ knowledgeId: String(row.id), revision: Number(row.revision), contentDigest: String(row.digest) });
+    }
+  }
+  return refs;
+}
+function readSnapshot(path, context) {
+  validateContext(context);
+  if (!existsSync(path)) return void 0;
+  let db;
+  try {
+    db = new DatabaseSync2(path, { readOnly: true, allowExtension: false });
+  } catch {
+    return void 0;
+  }
+  try {
+    if (!tableExists(db, "knowledge_revisions")) return void 0;
+    const tenantKey = { orgId: context.orgId ?? "", region: context.region ?? "" };
+    const releaseRefs = snapshotFromRelease(db, context, tenantKey);
+    if (releaseRefs) {
+      const cleanContext2 = Object.fromEntries(Object.entries(context).filter(([, v]) => v !== void 0));
+      const body2 = { context: cleanContext2, records: releaseRefs };
+      return { snapshotDigest: digest(body2), total: releaseRefs.length, context, records: releaseRefs };
+    }
+    const columns = new Set(
+      db.prepare("PRAGMA table_info(knowledge_revisions)").all().map((row) => row.name)
+    );
+    const tenants = [];
+    const args = [context.pluginId, context.pluginId, context.projectId ?? ""];
+    if (columns.has("org_id") && context.orgId !== void 0) {
+      tenants.push("(r.org_id=? OR r.org_id IS NULL)");
+      args.push(context.orgId);
+    }
+    if (columns.has("region") && context.region !== void 0) {
+      tenants.push("(r.region=? OR r.region IS NULL)");
+      args.push(context.region);
+    }
+    const tenantClause = tenants.length ? `AND ${tenants.join(" AND ")}` : "";
+    const innerTenants = [];
+    const innerArgs = [];
+    if (columns.has("org_id") && context.orgId !== void 0) {
+      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL)");
+      innerArgs.push(context.orgId);
+    }
+    if (columns.has("region") && context.region !== void 0) {
+      innerTenants.push("(newer.region=? OR newer.region IS NULL)");
+      innerArgs.push(context.region);
+    }
+    const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";
+    const rows = db.prepare(
+      `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE' AND (
+          r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
+          OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
+        ${tenantClause}
+        AND NOT EXISTS (
+          SELECT 1 FROM knowledge_revisions newer WHERE newer.id = r.id AND newer.revision > r.revision
+          AND newer.state='ACTIVE' AND (newer.scope='shared' OR (newer.plugin_id=? AND newer.scope='plugin')
+          OR (newer.plugin_id=? AND newer.project_id=? AND newer.scope='project'))
+          ${innerTenantClause})
+        ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, r.id`
+    ).all(
+      ...args,
+      context.pluginId,
+      context.pluginId,
+      context.projectId ?? "",
+      ...innerArgs
+    );
+    const cleanContext = Object.fromEntries(Object.entries(context).filter(([, v]) => v !== void 0));
+    const records = rows.map((row) => ({
+      knowledgeId: String(row.id),
+      revision: Number(row.revision),
+      contentDigest: String(row.digest)
+    }));
+    const body = { context: cleanContext, records };
+    return { snapshotDigest: digest(body), total: rows.length, context, records };
+  } catch {
+    return void 0;
+  } finally {
+    db.close();
+  }
+}
+function verifySnapshotDigest(snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || !Array.isArray(snapshot.records)) return false;
+  const cleanContext = Object.fromEntries(Object.entries(snapshot.context ?? {}).filter(([, v]) => v !== void 0));
+  const body = {
+    context: cleanContext,
+    records: snapshot.records.map((ref) => ({
+      knowledgeId: ref.knowledgeId,
+      revision: ref.revision,
+      contentDigest: ref.contentDigest
+    }))
+  };
+  return digest(body) === snapshot.snapshotDigest;
+}
+
+// src/binding.ts
+function validateBindScope(scope) {
+  identifier(scope.orgId);
+  identifier(scope.region);
+  identifier(scope.projectId);
+  identifier(scope.pluginId);
+  if (scope.scenario !== void 0) identifier(scope.scenario);
+}
+function scopeToContext(scope) {
+  const context = {
+    pluginId: scope.pluginId,
+    projectId: scope.projectId,
+    orgId: scope.orgId,
+    region: scope.region
+  };
+  if (scope.scenario !== void 0) context.scenario = scope.scenario;
+  if (scope.edc !== void 0) context.edc = scope.edc;
+  if (scope.locale !== void 0) context.locale = scope.locale;
+  return context;
+}
+function bindScopeOf(orgId, region, projectId, pluginId, scenario) {
+  const scope = { orgId, region, projectId, pluginId };
+  if (scenario !== void 0) scope.scenario = scenario;
+  return scope;
+}
+function buildBind(input) {
+  validateBindScope(input.scope);
+  identifier(input.app.appId);
+  identifier(input.app.appVersion);
+  if (typeof input.app.releaseDigest !== "string" || !input.app.releaseDigest) {
+    throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+  }
+  const excluded = input.excluded ?? [];
+  const policy = {
+    declaration: input.declaration ?? "consumes",
+    mode: input.snapshot.records.length ? "PINNED" : "EMPTY_PINNED"
+  };
+  const bindDigest = digest({
+    bindId: input.bindId,
+    bindingEpoch: input.bindingEpoch,
+    scope: input.scope,
+    snapshot: {
+      context: input.snapshot.context,
+      records: input.snapshot.records,
+      snapshotDigest: input.snapshot.snapshotDigest,
+      total: input.snapshot.total
+    },
+    ...input.release !== void 0 ? { release: input.release } : {},
+    excluded,
+    policy
+  });
+  const bind = {
+    bindId: input.bindId,
+    bindingEpoch: input.bindingEpoch,
+    bindDigest,
+    issuedAt: input.issuedAt,
+    validUntil: input.validUntil,
+    scope: input.scope,
+    app: input.app,
+    snapshot: input.snapshot,
+    excluded,
+    policy
+  };
+  if (input.release !== void 0) bind.release = input.release;
+  return bind;
+}
+function idempotencyContentDigest(input) {
+  return digest({
+    orgId: input.orgId,
+    region: input.region,
+    pluginId: input.pluginId,
+    projectId: input.projectId,
+    scenario: input.scenario ?? null,
+    appId: input.appId,
+    appVersion: input.appVersion,
+    releaseDigest: input.releaseDigest,
+    expectedReleaseVersion: input.expectedReleaseVersion ?? null,
+    requestedTtlSeconds: input.requestedTtlSeconds ?? 900,
+    declaration: input.declaration ?? "consumes",
+    edc: input.edc ?? null,
+    locale: input.locale ?? null
+  });
+}
+function isExpired(bind, nowMs = Date.now()) {
+  const until = Date.parse(bind.validUntil);
+  return Number.isFinite(until) && nowMs >= until;
+}
+
+// src/manifest.ts
+var KNOWLEDGE_MANIFEST_SCHEMA_VERSION = 2;
+var FEEDBACK_EVENTS = [
+  "run.failed",
+  "run.succeeded",
+  "qc.completed",
+  "program.revised",
+  "business.clarified"
+];
+var TOP_LEVEL = /* @__PURE__ */ new Set([
+  "schemaVersion",
+  "pluginId",
+  "owner",
+  "source",
+  "taxonomy",
+  "seeds",
+  "validators",
+  "capabilities",
+  "noMethodKnowledge",
+  "agent",
+  "feedback",
+  "goldenSet",
+  "corpus",
+  "scope"
+]);
+function fail(code) {
+  throw new Error(code);
+}
+var object = (value, code) => {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype)
+    fail(code);
+  return value;
+};
+var unknownKeys = (value, allowed, code) => {
+  for (const key of Object.keys(value)) if (!allowed.has(key)) fail(`${code}:${key}`);
+};
+var nonEmpty = (value, max = 4096) => {
+  if (typeof value !== "string" || !value.trim() || value.length > max) fail("KNOWLEDGE_MANIFEST_TEXT_INVALID");
+  return value.trim();
+};
+var identifierList = (value, code, max = 128) => {
+  if (!Array.isArray(value) || value.length > max) fail(code);
+  for (const item of value) identifier(item);
+  return [...new Set(value)];
+};
+var identifierValue = (value) => {
+  identifier(value);
+  return value;
+};
+var deepFreeze = (value) => {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+};
+function parseKnowledgeManifest(value) {
+  const raw = object(value, "KNOWLEDGE_MANIFEST_INVALID");
+  unknownKeys(raw, TOP_LEVEL, "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+  if (raw.schemaVersion !== KNOWLEDGE_MANIFEST_SCHEMA_VERSION) fail("KNOWLEDGE_MANIFEST_SCHEMA_UNSUPPORTED");
+  const pluginId = identifierValue(raw.pluginId);
+  const owner = nonEmpty(raw.owner, 200);
+  const source = nonEmpty(raw.source, 512);
+  const taxonomyRaw = object(raw.taxonomy, "KNOWLEDGE_MANIFEST_TAXONOMY_INVALID");
+  unknownKeys(taxonomyRaw, /* @__PURE__ */ new Set(["topics", "scenarioAliases"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+  const topics = identifierList(taxonomyRaw.topics, "KNOWLEDGE_MANIFEST_TOPICS_INVALID");
+  if (!topics.length) fail("KNOWLEDGE_MANIFEST_TOPICS_INVALID");
+  const scenarioAliases = {};
+  if (taxonomyRaw.scenarioAliases !== void 0) {
+    const aliases = object(taxonomyRaw.scenarioAliases, "KNOWLEDGE_MANIFEST_ALIAS_INVALID");
+    for (const [key, values] of Object.entries(aliases)) {
+      identifier(key);
+      scenarioAliases[key] = identifierList(values, "KNOWLEDGE_MANIFEST_ALIAS_INVALID");
+    }
+  }
+  const seedsRaw = raw.seeds;
+  if (!Array.isArray(seedsRaw) || seedsRaw.length > 512) fail("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+  const seeds = [];
+  for (const entry of seedsRaw) {
+    const seed = object(entry, "KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+    unknownKeys(seed, /* @__PURE__ */ new Set(["knowledgeId", "topics", "claims", "validator"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    const knowledgeId = identifierValue(seed.knowledgeId);
+    const seedTopics = identifierList(seed.topics, "KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+    if (seed.claims !== void 0 && (!Number.isSafeInteger(seed.claims) || seed.claims < 0))
+      fail("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+    if (seed.validator !== void 0) identifier(seed.validator);
+    seeds.push({
+      knowledgeId,
+      topics: seedTopics,
+      ...seed.claims !== void 0 ? { claims: seed.claims } : {},
+      ...seed.validator !== void 0 ? { validator: seed.validator } : {}
+    });
+  }
+  if (new Set(seeds.map((seed) => seed.knowledgeId)).size !== seeds.length) fail("KNOWLEDGE_MANIFEST_SEEDS_DUPLICATE");
+  const validatorsRaw = raw.validators;
+  if (!Array.isArray(validatorsRaw) || validatorsRaw.length > 64) fail("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+  const validators = [];
+  for (const entry of validatorsRaw) {
+    const validator = object(entry, "KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+    unknownKeys(validator, /* @__PURE__ */ new Set(["id", "version", "covers"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    const covers = identifierList(validator.covers, "KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+    if (!covers.length) fail("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+    validators.push({
+      id: identifierValue(validator.id),
+      version: identifierValue(validator.version),
+      covers
+    });
+  }
+  if (new Set(validators.map((validator) => validator.id)).size !== validators.length)
+    fail("KNOWLEDGE_MANIFEST_VALIDATORS_DUPLICATE");
+  for (const seed of seeds) {
+    if (!seed.validator) continue;
+    const validator = validators.find((entry) => entry.id === seed.validator);
+    if (!validator || !validator.covers.includes(seed.knowledgeId)) fail("KNOWLEDGE_MANIFEST_VALIDATOR_UNBOUND");
+  }
+  const capabilitiesRaw = raw.capabilities;
+  if (!Array.isArray(capabilitiesRaw) || capabilitiesRaw.length > 128) fail("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+  const capabilities = capabilitiesRaw.map((entry) => {
+    const capability = object(entry, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+    unknownKeys(capability, /* @__PURE__ */ new Set(["tool", "topics"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    return { tool: identifierValue(capability.tool), topics: identifierList(capability.topics, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID") };
+  });
+  const noMethodRaw = raw.noMethodKnowledge ?? [];
+  if (!Array.isArray(noMethodRaw) || noMethodRaw.length > 128) fail("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+  const noMethodKnowledge = noMethodRaw.map((entry) => {
+    const capability = object(entry, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+    unknownKeys(capability, /* @__PURE__ */ new Set(["tool", "reason"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    return { tool: identifierValue(capability.tool), reason: nonEmpty(capability.reason, 512) };
+  });
+  if (!seeds.length && !capabilities.length) fail("KNOWLEDGE_MANIFEST_EMPTY");
+  const agentRaw = object(raw.agent, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  unknownKeys(agentRaw, /* @__PURE__ */ new Set(["id", "version", "owner", "topics", "tools", "noMethodTools"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+  const agentTopics = identifierList(agentRaw.topics, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  if (!agentTopics.length) fail("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  const agentTools = Array.isArray(agentRaw.tools) ? agentRaw.tools.map((entry) => {
+    const tool = object(entry, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
+    unknownKeys(tool, /* @__PURE__ */ new Set(["tool", "topics"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    return { tool: identifierValue(tool.tool), topics: identifierList(tool.topics, "KNOWLEDGE_MANIFEST_AGENT_INVALID") };
+  }) : fail("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  const agentNoMethod = Array.isArray(agentRaw.noMethodTools) ? agentRaw.noMethodTools.map((entry) => {
+    const tool = object(entry, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
+    unknownKeys(tool, /* @__PURE__ */ new Set(["tool", "reason"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    return { tool: identifierValue(tool.tool), reason: nonEmpty(tool.reason, 512) };
+  }) : fail("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  const agent = {
+    id: identifierValue(agentRaw.id),
+    version: identifierValue(agentRaw.version),
+    owner: nonEmpty(agentRaw.owner, 200),
+    topics: agentTopics,
+    tools: agentTools,
+    noMethodTools: agentNoMethod
+  };
+  const feedbackRaw = object(raw.feedback, "KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+  unknownKeys(feedbackRaw, /* @__PURE__ */ new Set(["events", "projectionVersion"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+  if (!Array.isArray(feedbackRaw.events) || !feedbackRaw.events.length) fail("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+  for (const event of feedbackRaw.events) {
+    if (!FEEDBACK_EVENTS.includes(event)) fail("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+  }
+  const feedback = {
+    events: [...new Set(feedbackRaw.events)],
+    projectionVersion: identifierValue(feedbackRaw.projectionVersion)
+  };
+  const goldenRaw = object(raw.goldenSet, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+  unknownKeys(goldenRaw, /* @__PURE__ */ new Set(["id", "version", "cases"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+  if (!Array.isArray(goldenRaw.cases) || !goldenRaw.cases.length || goldenRaw.cases.length > 256)
+    fail("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+  const cases = goldenRaw.cases.map((entry) => {
+    const item = object(entry, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    unknownKeys(item, /* @__PURE__ */ new Set(["query", "expect", "expectEmpty"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    const query = nonEmpty(item.query, 512);
+    const expect = item.expect === void 0 ? [] : identifierList(item.expect, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    const expectEmpty = item.expectEmpty === true;
+    if (!expect.length && !expectEmpty) fail("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    if (expect.length && expectEmpty) fail("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    return { query, expect, ...expectEmpty ? { expectEmpty } : {} };
+  });
+  let corpus;
+  if (raw.corpus !== void 0) {
+    const corpusRaw = object(raw.corpus, "KNOWLEDGE_MANIFEST_CORPUS_INVALID");
+    unknownKeys(corpusRaw, /* @__PURE__ */ new Set(["source", "docPrefixes"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+    const docPrefixes = nonEmptyList(corpusRaw.docPrefixes, "KNOWLEDGE_MANIFEST_CORPUS_INVALID");
+    corpus = { source: nonEmpty(corpusRaw.source, 512), docPrefixes };
+  }
+  const scopeRaw = object(raw.scope, "KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+  unknownKeys(scopeRaw, /* @__PURE__ */ new Set(["orgId", "region", "projects"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
+  const scope = {};
+  if (scopeRaw.orgId !== void 0) scope.orgId = identifierValue(scopeRaw.orgId);
+  if (scopeRaw.region !== void 0) scope.region = identifierValue(scopeRaw.region);
+  if (scopeRaw.projects !== void 0) {
+    if (scopeRaw.projects === "all") scope.projects = "all";
+    else {
+      const projects = identifierList(scopeRaw.projects, "KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+      if (!projects.length) fail("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+      scope.projects = projects;
+    }
+  }
+  if (!scope.orgId && !scope.region && scope.projects === void 0) fail("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+  return deepFreeze({
+    schemaVersion: KNOWLEDGE_MANIFEST_SCHEMA_VERSION,
+    pluginId,
+    owner,
+    source,
+    taxonomy: { topics, ...Object.keys(scenarioAliases).length ? { scenarioAliases } : {} },
+    seeds,
+    validators,
+    capabilities,
+    noMethodKnowledge,
+    agent,
+    feedback,
+    goldenSet: {
+      id: identifierValue(goldenRaw.id),
+      version: identifierValue(goldenRaw.version),
+      cases
+    },
+    ...corpus ? { corpus } : {},
+    scope
+  });
+}
+function nonEmptyList(value, code) {
+  if (!Array.isArray(value) || !value.length || value.length > 64) fail(code);
+  const list2 = value.map((item) => nonEmpty(item, 512));
+  return [...new Set(list2)];
+}
+function manifestDigest(manifest) {
+  return digest(manifest);
+}
+var KnowledgeAgentRegistry = class {
+  versions = /* @__PURE__ */ new Map();
+  active = /* @__PURE__ */ new Map();
+  log = [];
+  register(value, options = {}) {
+    const checked = parseKnowledgeManifest(value);
+    const pluginId = checked.pluginId;
+    const version = checked.agent.version;
+    const hash = manifestDigest(checked);
+    const byVersion = this.versions.get(pluginId) ?? /* @__PURE__ */ new Map();
+    const existing = byVersion.get(version);
+    const at = (/* @__PURE__ */ new Date()).toISOString();
+    if (existing) {
+      if (existing.digest !== hash) throw new Error("KNOWLEDGE_AGENT_VERSION_CONFLICT");
+      this.log.push({ operation: "DUPLICATE_IGNORED", pluginId, version, digest: hash, at });
+      return { pluginId, version, digest: hash, status: "EXISTING" };
+    }
+    byVersion.set(version, { manifest: checked, digest: hash, registeredAt: at });
+    this.versions.set(pluginId, byVersion);
+    this.log.push({ operation: "REGISTERED", pluginId, version, digest: hash, at });
+    if (options.activate !== false && !this.active.has(pluginId)) {
+      this.active.set(pluginId, version);
+      this.log.push({ operation: "ACTIVATED", pluginId, version, at });
+    }
+    return { pluginId, version, digest: hash, status: "REGISTERED" };
+  }
+  /** 显式激活某版本（蓝绿切换）；Run 创建时必须按发布版本显式解析，不能依赖“最新”。 */
+  activate(pluginId, version) {
+    identifier(pluginId);
+    identifier(version);
+    if (!this.versions.get(pluginId)?.has(version)) throw new Error("KNOWLEDGE_AGENT_NOT_REGISTERED");
+    this.active.set(pluginId, version);
+    this.log.push({ operation: "ACTIVATED", pluginId, version, at: (/* @__PURE__ */ new Date()).toISOString() });
+  }
+  unregister(pluginId, version) {
+    identifier(pluginId);
+    const byVersion = this.versions.get(pluginId);
+    if (!byVersion) return 0;
+    const targets = version === void 0 ? [...byVersion.keys()] : (identifier(version), [version]);
+    let removed = 0;
+    for (const target of targets) {
+      if (byVersion.delete(target)) {
+        removed++;
+        this.log.push({ operation: "UNREGISTERED", pluginId, version: target, at: (/* @__PURE__ */ new Date()).toISOString() });
+      }
+      if (this.active.get(pluginId) === target) this.active.delete(pluginId);
+    }
+    if (!byVersion.size) this.versions.delete(pluginId);
+    return removed;
+  }
+  /** 不传版本时只解析“当前激活版本”；没有激活版本就不猜最新。 */
+  resolve(pluginId, version) {
+    const byVersion = this.versions.get(pluginId);
+    if (!byVersion) return void 0;
+    if (version !== void 0) return byVersion.get(version)?.manifest;
+    const active = this.active.get(pluginId);
+    return active === void 0 ? void 0 : byVersion.get(active)?.manifest;
+  }
+  activeVersion(pluginId) {
+    return this.active.get(pluginId);
+  }
+  list() {
+    const rows = [];
+    for (const [pluginId, byVersion] of this.versions) {
+      for (const [version, entry] of byVersion) {
+        rows.push({
+          pluginId,
+          version,
+          digest: entry.digest,
+          active: this.active.get(pluginId) === version,
+          owner: entry.manifest.agent.owner,
+          registeredAt: entry.registeredAt
+        });
+      }
+    }
+    return rows.sort((a, b) => a.pluginId.localeCompare(b.pluginId) || a.version.localeCompare(b.version));
+  }
+  history() {
+    return this.log.map((entry) => ({ ...entry }));
+  }
+};
+
+// src/preferences.ts
+var PREFERENCE_KEYS = [
+  {
+    key: "output.locale",
+    valueType: "enum",
+    allowed: ["zh-CN", "en-US"],
+    pluginScopeAllowed: true,
+    description: "\u8F93\u51FA\u8BED\u8A00\u504F\u597D"
+  },
+  {
+    key: "review.summaryOrder",
+    valueType: "enum",
+    allowed: ["exceptionsFirst", "chronological", "asIs"],
+    pluginScopeAllowed: true,
+    description: "\u590D\u6838\u89C6\u56FE\u6458\u8981\u6392\u5E8F"
+  },
+  {
+    key: "layout.density",
+    valueType: "enum",
+    allowed: ["compact", "comfortable"],
+    pluginScopeAllowed: false,
+    description: "\u754C\u9762\u663E\u793A\u5BC6\u5EA6\uFF08\u4EC5\u5168\u5C40\uFF09"
+  }
+];
+var LOCALE_PATTERN = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/;
+function preferenceSchema(key) {
+  if (typeof key !== "string" || !key || key.length > 160) throw new Error("PREFERENCE_KEY_UNKNOWN");
+  const schema = PREFERENCE_KEYS.find((entry) => entry.key === key);
+  if (!schema) throw new Error("PREFERENCE_KEY_UNKNOWN");
+  return schema;
+}
+function validatePreferenceValue(schema, value) {
+  if (schema.valueType === "boolean") {
+    if (typeof value !== "boolean") throw new Error("PREFERENCE_VALUE_INVALID");
+    return value;
+  }
+  if (typeof value !== "string") throw new Error("PREFERENCE_VALUE_INVALID");
+  const text2 = value.normalize("NFKC");
+  if (schema.valueType === "enum") {
+    if (!schema.allowed?.includes(text2)) throw new Error("PREFERENCE_VALUE_INVALID");
+    return text2;
+  }
+  if (!LOCALE_PATTERN.test(text2) || text2.length > 16) throw new Error("PREFERENCE_VALUE_INVALID");
+  return text2;
+}
+
+// src/learning.ts
+function parseLearningCaseSourceEvent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  const event = value;
+  if (typeof event.eventId !== "string" || typeof event.contributor !== "string" || typeof event.projectionVersion !== "string" || typeof event.runId !== "string" || !["run.failed", "program.revised", "qc.completed", "business.clarified"].includes(String(event.kind)))
+    throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  identifier(event.eventId);
+  identifier(event.contributor);
+  identifier(event.projectionVersion);
+  if (event.runId.length > 160) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (event.inputDigest !== void 0 && !/^[a-f0-9]{64}$/.test(String(event.inputDigest)))
+    throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  return {
+    eventId: event.eventId,
+    contributor: event.contributor,
+    projectionVersion: event.projectionVersion,
+    kind: event.kind,
+    runId: event.runId,
+    ...event.inputDigest !== void 0 ? { inputDigest: String(event.inputDigest) } : {}
+  };
+}
+
+// src/feedback.ts
+var FEEDBACK_KINDS = ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"];
+var CORRECTION_CODES = ["INCORRECT", "MISAPPLIED", "OUTDATED", "SCOPE_MISMATCH", "OTHER"];
+var REVOCATION_CODES = ["INCORRECT", "SUPERSEDED", "SAFETY", "SCOPE_CHANGED", "OPERATOR_REQUEST", "OTHER"];
+var LEARNING_FLAG_CODES = ["OPERATOR_REQUEST", "INCIDENT", "EVALUATION", "OTHER"];
+var FEEDBACK_KEYS = /* @__PURE__ */ new Set(["knowledgeId", "revision", "kind", "runId", "correctionCode"]);
+function validateFeedbackInput(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("FEEDBACK_SHAPE_INVALID");
+  const input = value;
+  for (const key of Object.keys(input)) {
+    if (!FEEDBACK_KEYS.has(key)) throw new Error("FEEDBACK_SHAPE_INVALID");
+  }
+  identifier(input.knowledgeId);
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error("FEEDBACK_REVISION_INVALID");
+  if (!FEEDBACK_KINDS.includes(input.kind)) throw new Error("FEEDBACK_KIND_INVALID");
+  const kind = input.kind;
+  if (input.runId !== void 0) {
+    if (typeof input.runId !== "string") throw new Error("FEEDBACK_RUN_INVALID");
+    identifier(input.runId);
+  }
+  if ((kind === "RETRIEVED" || kind === "USED") && input.runId === void 0) throw new Error("FEEDBACK_RUN_REQUIRED");
+  if (input.correctionCode !== void 0) {
+    if (kind !== "CORRECTED") throw new Error("FEEDBACK_CORRECTION_CODE_UNEXPECTED");
+    if (!CORRECTION_CODES.includes(input.correctionCode)) throw new Error("FEEDBACK_CORRECTION_CODE_INVALID");
+  }
+  if (kind === "CORRECTED" && input.correctionCode === void 0) throw new Error("FEEDBACK_CORRECTION_CODE_REQUIRED");
+  return {
+    knowledgeId: input.knowledgeId,
+    revision: input.revision,
+    kind,
+    ...input.runId !== void 0 ? { runId: input.runId } : {},
+    ...input.correctionCode !== void 0 ? { correctionCode: input.correctionCode } : {}
+  };
+}
+function validateRevocationCode(value) {
+  if (typeof value !== "string" || !REVOCATION_CODES.includes(value))
+    throw new Error("REVOCATION_CODE_INVALID");
+  return value;
+}
+function validateLearningFlagCode(value) {
+  if (typeof value !== "string" || !LEARNING_FLAG_CODES.includes(value))
+    throw new Error("LEARNING_FLAG_CODE_INVALID");
+  return value;
+}
+
+// src/validation-protocol.ts
+var sha = (value) => digest(value);
+function createValidationRequest(args) {
+  const request = { ...args };
+  const idempotencyKey = sha({
+    pluginId: request.pluginId,
+    knowledgeId: request.knowledgeId,
+    revision: request.revision,
+    candidateDigest: request.candidateDigest,
+    validatorId: request.validatorId,
+    validatorVersion: request.validatorVersion,
+    validatorDigest: request.validatorDigest,
+    caseSetDigest: request.caseSetDigest,
+    executionEpoch: request.executionEpoch
+  });
+  request.idempotencyKey = idempotencyKey;
+  return request;
+}
+function requestDigest(request) {
+  const body = { ...request };
+  delete body.idempotencyKey;
+  delete body.duplicate;
+  return sha(body);
+}
+function caseSetDigest(suite) {
+  return sha({ cases: suite.cases, id: suite.id, version: suite.version });
+}
+function validatorDigest(suite) {
+  return sha({ id: suite.id, version: suite.version, knowledgeIds: suite.knowledgeIds, cases: suite.cases });
+}
+function verifyValidationReceipt(request, receipt, allowedExecutors) {
+  if (!allowedExecutors.includes(receipt.executorId)) return { ok: false, reason: "EXECUTOR_NOT_APPROVED" };
+  if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
+    return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
+  if (!Array.isArray(receipt.results) || receipt.results.length === 0) return { ok: false, reason: "RESULTS_EMPTY" };
+  if (receipt.results.some((r) => !r || typeof r.id !== "string" || typeof r.passed !== "boolean" || typeof r.actualDigest !== "string" || typeof r.expectedDigest !== "string" || !["positive", "negative", "boundary"].includes(r.group)))
+    return { ok: false, reason: "RESULTS_INVALID" };
+  return { ok: true };
+}
+function receiptDigest(receipt) {
+  return sha(canonical(receipt));
+}
+function bindRequestCandidate(request, record) {
+  return request.knowledgeId === record.knowledgeId && request.revision === record.revision && request.candidateDigest === record.contentDigest;
+}
+function executionPlanDigest(binding) {
+  return sha({ plan: binding });
+}
+function runtimeBundleDigest(binding) {
+  return sha({
+    bundle: {
+      validatorId: binding.validatorId,
+      validatorVersion: binding.validatorVersion,
+      validatorDigest: binding.validatorDigest,
+      caseSetDigest: binding.caseSetDigest
+    }
+  });
+}
+function isPermissionExpired(permission, nowMs = Date.now()) {
+  const expires = Date.parse(permission.expiresAt);
+  return Number.isFinite(expires) && nowMs >= expires;
+}
+function verifyValidationReceiptV2(request, receipt, nowMs = Date.now()) {
+  const permission = request.receiptPermission;
+  if (!permission || permission.requestId !== request.requestId) return { ok: false, reason: "PERMISSION_BINDING_MISMATCH" };
+  if (isPermissionExpired(permission, nowMs)) return { ok: false, reason: "PERMISSION_EXPIRED" };
+  if (receipt.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch)
+    return { ok: false, reason: "EPOCH_MISMATCH" };
+  if (receipt.executorId !== permission.issuedTo || receipt.permissionId !== permission.permissionId || receipt.nonce !== permission.nonce)
+    return { ok: false, reason: "EXECUTOR_MISMATCH" };
+  if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
+    return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
+  if (!Array.isArray(receipt.results) || receipt.results.length === 0) return { ok: false, reason: "RESULTS_EMPTY" };
+  if (receipt.results.some((r) => !r || typeof r.id !== "string" || typeof r.passed !== "boolean" || typeof r.actualDigest !== "string" || typeof r.expectedDigest !== "string" || !["positive", "negative", "boundary"].includes(r.group)))
+    return { ok: false, reason: "RESULTS_INVALID" };
+  return { ok: true };
+}
+
+// src/service.ts
+var TRUSTED_EVAL_REFERENCE = /^(?:sha256[:/-])?[a-f0-9]{64}$/i;
+function freezeMetadata(value) {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeMetadata(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+function receiptRejectionCode(reason) {
+  switch (reason) {
+    case "PERMISSION_BINDING_MISMATCH":
+      return "KNOWLEDGE_RECEIPT_PERMISSION_ABSENT";
+    case "PERMISSION_EXPIRED":
+      return "KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED";
+    case "EPOCH_MISMATCH":
+      return "KNOWLEDGE_RECEIPT_EPOCH_MISMATCH";
+    case "EXECUTOR_MISMATCH":
+      return "KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH";
+    case "REQUEST_BINDING_MISMATCH":
+      return "KNOWLEDGE_REQUEST_DIGEST_MISMATCH";
+    case "RESULTS_EMPTY":
+      return "KNOWLEDGE_RECEIPT_COVERAGE_EMPTY";
+    default:
+      return `KNOWLEDGE_RECEIPT_REJECTED:${reason}`;
+  }
+}
+var KnowledgeService = class _KnowledgeService {
+  store;
+  contributions = /* @__PURE__ */ new Map();
+  suites = /* @__PURE__ */ new Map();
+  /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
+  agentRegistry = new KnowledgeAgentRegistry();
+  safetyChecker;
+  /** L01-C：纠正阈值自动召回是**显式 opt-in** 的部署策略；未配置时纠正只记账，绝不自动撤回。 */
+  autoRecallThreshold;
+  constructor(path, options = {}) {
+    this.store = new KnowledgeStore(path);
+    this.safetyChecker = options.safetyChecker;
+    const autoRecall = options.feedbackPolicy?.autoRecall;
+    if (autoRecall !== void 0) {
+      const threshold = autoRecall.correctionsThreshold;
+      if (!Number.isSafeInteger(threshold) || threshold < 2 || threshold > 64)
+        throw new Error("KNOWLEDGE_FEEDBACK_POLICY_INVALID");
+      this.autoRecallThreshold = threshold;
+    }
+  }
+  /** Only restricted, independently checked abstractions may enter experience storage.
+   * The checker is trusted installed code, never a request/model-supplied approval. */
+  captureSafeAbstract(context, input) {
+    const invalid = { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFE_SHAPE_INVALID" };
+    let parsed;
+    try {
+      if (!context || Object.keys(context).some((key2) => !["pluginId", "orgId", "region"].includes(key2))) return invalid;
+      validateContext(context);
+      parsed = parseSafeCapture(input);
+    } catch {
+      return invalid;
+    }
+    if (!parsed) return invalid;
+    const decision = checkSafeAbstraction(parsed.abstraction, this.safetyChecker);
+    if (decision === "UNAVAILABLE") return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
+    if (decision !== "ALLOW") return { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFETY_REJECTED" };
+    const a = parsed.abstraction;
+    const key = "safe-capture:" + digest({ pluginId: context.pluginId, orgId: context.orgId ?? "", region: context.region ?? "", key: parsed.idempotencyKey });
+    const fingerprint = digest(a);
+    try {
+      return this.store.transaction(() => {
+        const existing = this.store.optionalSnapshot(key);
+        if (existing) {
+          if (existing.fingerprint !== fingerprint) return invalid;
+          return { status: "DELIVERED", knowledgeId: existing.knowledgeId, revision: existing.revision, duplicate: true };
+        }
+        const body = this.safeDraft(context, randomUUID(), a);
+        const record = this.store.insert(body, 0);
+        this.store.saveSnapshot(key, { fingerprint, knowledgeId: record.knowledgeId, revision: record.revision });
+        return { status: "DELIVERED", knowledgeId: record.knowledgeId, revision: record.revision, duplicate: false };
+      });
+    } catch {
+      return { status: "RETRY", code: "KNOWLEDGE_CAPTURE_RETRY" };
+    }
+  }
+  safeDraft(context, knowledgeId, a, topics = []) {
+    return normalizeDraft({
+      knowledgeId,
+      scope: "plugin",
+      ...context,
+      kind: "technical_method",
+      title: `Safe abstraction ${a.version}`,
+      problemSignal: a.applicability.join("\n"),
+      cause: "Checked reusable abstraction; not a source incident record.",
+      method: a.method,
+      scenarios: [],
+      edc: [],
+      topics: [...topics],
+      preconditions: a.applicability,
+      notApplicable: a.limitations,
+      counterexamples: a.syntheticCases.map((c) => JSON.stringify(c)),
+      // Source category only: never copy incident identifiers or source fragments.
+      // Independent content-bound validation is still required for activation.
+      sources: ["safe-abstraction/synthetic-cases"],
+      claims: [a.validationStrategy]
+    });
+  }
+  get agents() {
+    return this.agentRegistry;
+  }
+  /** 由插件 bundle 在装配时注册自己的 manifest；卸载时只撤销本次注册的版本。 */
+  registerAgentManifest(value) {
+    const result = this.agentRegistry.register(value);
+    return () => {
+      if (result.status === "REGISTERED") this.agentRegistry.unregister(result.pluginId, result.version);
+    };
+  }
+  close() {
+    this.store.close();
+  }
+  /** 库文件路径（快照公式与只读绑定口共用；HTTP /snapshot/resolve 用它读库）。 */
+  get storePath() {
+    return this.store.path;
+  }
+  registerContribution(value) {
+    identifier(value.pluginId);
+    if (this.contributions.has(value.pluginId)) throw new Error("KNOWLEDGE_PLUGIN_ALREADY_REGISTERED");
+    const contribution = structuredClone(value);
+    for (const [key, values] of Object.entries(contribution.scenarioAliases)) {
+      identifier(key);
+      if (!Array.isArray(values)) throw new Error("KNOWLEDGE_ALIAS_INVALID");
+      values.forEach(identifier);
+    }
+    this.contributions.set(value.pluginId, contribution);
+    return () => {
+      if (this.contributions.get(value.pluginId) === contribution) this.contributions.delete(value.pluginId);
+    };
+  }
+  /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON. */
+  registerValidator(pluginId, suite) {
+    identifier(pluginId);
+    identifier(suite.id);
+    identifier(suite.version);
+    const key = `${pluginId}:${suite.id}`;
+    if (this.suites.has(key)) throw new Error("KNOWLEDGE_VALIDATOR_ALREADY_REGISTERED");
+    const cases = structuredClone(suite.cases), knowledgeIds = [...suite.knowledgeIds];
+    if (!knowledgeIds.length) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_REQUIRED");
+    knowledgeIds.forEach(identifier);
+    if (!cases.length || new Set(cases.map((c) => c.id)).size !== cases.length || cases.some((c) => !["positive", "negative", "boundary"].includes(c.group)))
+      throw new Error("KNOWLEDGE_CASES_INVALID");
+    for (const c of cases) {
+      identifier(c.id);
+      canonical(c.input);
+      canonical(c.expected);
+    }
+    const coverage = (suite.coverage ?? []).map((entry) => {
+      identifier(entry.knowledgeId);
+      if (!knowledgeIds.includes(entry.knowledgeId)) throw new Error("KNOWLEDGE_COVERAGE_TARGET_MISMATCH");
+      if (typeof entry.candidateDigest !== "string" || !/^[a-f0-9]{64}$/.test(entry.candidateDigest))
+        throw new Error("KNOWLEDGE_COVERAGE_DIGEST_INVALID");
+      const claims = [...new Set(entry.claims.map((claim) => typeof claim === "string" ? claim.trim() : claim))];
+      if (claims.some((claim) => typeof claim !== "string" || !claim.trim() || claim.length > 512))
+        throw new Error("KNOWLEDGE_COVERAGE_INVALID");
+      const suiteCaseIds = new Set(suite.cases.map((c) => c.id));
+      const evidence = (entry.evidence ?? []).map((item) => {
+        identifier(item.suiteId);
+        if (typeof item.suiteVersion !== "string" || !item.suiteVersion.trim() || item.suiteVersion.length > 64)
+          throw new Error("KNOWLEDGE_CLAIM_EVIDENCE_INVALID");
+        if (!Array.isArray(item.caseIds) || !item.caseIds.length || item.caseIds.length > 128 || item.caseIds.some((caseId) => typeof caseId !== "string" || !suiteCaseIds.has(caseId)))
+          throw new Error("KNOWLEDGE_CLAIM_EVIDENCE_CASE_INVALID");
+        return Object.freeze({ suiteId: item.suiteId, suiteVersion: item.suiteVersion, caseIds: Object.freeze([...new Set(item.caseIds)]) });
+      });
+      if (new Set(evidence.map((item) => item.suiteId)).size !== evidence.length)
+        throw new Error("KNOWLEDGE_CLAIM_EVIDENCE_DUPLICATE");
+      return Object.freeze({
+        knowledgeId: entry.knowledgeId,
+        candidateDigest: entry.candidateDigest,
+        claims: Object.freeze(claims),
+        evidence: Object.freeze(evidence)
+      });
+    });
+    if (new Set(coverage.map((entry) => entry.knowledgeId)).size !== coverage.length)
+      throw new Error("KNOWLEDGE_COVERAGE_DUPLICATE");
+    const registered = freezeMetadata({ ...suite, knowledgeIds, cases, coverage });
+    this.suites.set(key, registered);
+    return () => {
+      if (this.suites.get(key) === registered) this.suites.delete(key);
+    };
+  }
+  visible(context, record) {
+    if (record.orgId !== void 0 && record.orgId !== context.orgId) return false;
+    if (record.region !== void 0 && record.region !== context.region) return false;
+    return record.scope === "shared" || record.pluginId === context.pluginId && (record.scope === "plugin" || record.projectId === context.projectId);
+  }
+  get(context, id, revision) {
+    validateContext(context);
+    identifier(id);
+    if (revision !== void 0 && (!Number.isSafeInteger(revision) || revision < 1))
+      throw new Error("KNOWLEDGE_REVISION_INVALID");
+    const record = this.store.get(id, revision);
+    if (!record || !this.visible(context, record)) throw new Error("KNOWLEDGE_NOT_FOUND");
+    return record;
+  }
+  rejectLegacyExperienceWrite() {
+    throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
+  }
+  capture(context, value, expectedRevision = 0) {
+    this.ensureLearningEnabled(context);
+    const seed = parseSafeSeed(value);
+    if (!seed) throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
+    if (Object.keys(context).some((key) => !["pluginId", "orgId", "region"].includes(key)))
+      throw new Error("KNOWLEDGE_SAFE_SHAPE_INVALID");
+    validateContext(context);
+    const decision = checkSafeAbstraction(seed.abstraction, this.safetyChecker, seed.topics);
+    if (decision === "UNAVAILABLE") throw new Error("KNOWLEDGE_SAFETY_UNAVAILABLE");
+    if (decision !== "ALLOW") throw new Error("KNOWLEDGE_SAFETY_REJECTED");
+    const body = this.safeDraft(context, seed.knowledgeId, seed.abstraction, seed.topics);
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("KNOWLEDGE_REVISION_INVALID");
+    if (body.orgId === void 0 && context.orgId !== void 0) body.orgId = context.orgId;
+    else if (body.orgId !== void 0 && body.orgId !== context.orgId) throw new Error("KNOWLEDGE_CONTEXT_MISMATCH");
+    if (body.region === void 0 && context.region !== void 0) body.region = context.region;
+    else if (body.region !== void 0 && body.region !== context.region) throw new Error("KNOWLEDGE_CONTEXT_MISMATCH");
+    if (!this.visible(context, { ...body, revision: 0, contentDigest: "", state: "CANDIDATE", createdAt: "" }))
+      throw new Error("KNOWLEDGE_CONTEXT_MISMATCH");
+    return this.store.transaction(() => this.store.insert(body, expectedRevision));
+  }
+  /** KA12：从可信运行事件自动提炼候选。事件由平台/Worker 提供，模型只可补充方法语义；
+   *  runId 与摘要不可由模型自报为“已验证”。候选仍为 CANDIDATE，激活仍走 claims/coverage。 */
+  captureFromRunEvent(context, event, draft) {
+    if (!context.orgId || !context.projectId) throw new Error("KNOWLEDGE_EVENT_CONTEXT_REQUIRED");
+    return this.capture(context, {
+      ...draft,
+      eventRef: {
+        kind: event.kind,
+        runId: event.runId,
+        ...event.inputDigest !== void 0 ? { inputDigest: event.inputDigest } : {},
+        ...event.artifactDigest !== void 0 ? { artifactDigest: event.artifactDigest } : {},
+        at: (/* @__PURE__ */ new Date()).toISOString()
+      }
+    });
+  }
+  /** 运行事件投影（M2-02）：同一 (eventId, contributor, projectionVersion) 只产生一个结局。
+   *  重复投递返回原结局；无证据时显式记录待处理/无法提炼；失败只记台账，不改写业务 Run 状态。
+   *  候选仍是 CANDIDATE，激活仍走 claims/coverage 与验证回执。 */
+  captureFromProjection(context, input) {
+    this.rejectLegacyExperienceWrite();
+    validateContext(context);
+    identifier(input.event.eventId);
+    identifier(input.event.contributor);
+    identifier(input.event.projectionVersion);
+    if (!context.projectId) throw new Error("KNOWLEDGE_EVENT_CONTEXT_REQUIRED");
+    const projectionKey = digest({
+      eventId: input.event.eventId,
+      contributor: input.event.contributor,
+      projectionVersion: input.event.projectionVersion
+    });
+    const existing = this.store.projection(projectionKey);
+    if (existing) {
+      return {
+        projectionKey,
+        outcome: existing.outcome,
+        duplicate: true,
+        ...existing.knowledgeId !== void 0 ? { knowledgeId: existing.knowledgeId } : {}
+      };
+    }
+    const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+    const record = (outcome, detail, knowledgeId) => this.store.recordProjection({
+      projectionKey,
+      pluginId: context.pluginId,
+      eventId: input.event.eventId,
+      contributor: input.event.contributor,
+      projectionVersion: input.event.projectionVersion,
+      outcome,
+      ...knowledgeId !== void 0 ? { knowledgeId } : {},
+      detail,
+      createdAt
+    });
+    if (!input.draft) {
+      const outcome = input.disposition ?? "NO_REUSABLE_CONCLUSION";
+      record(outcome, { reason: "NO_DRAFT_SUPPLIED", runId: input.event.runId });
+      return { projectionKey, outcome, duplicate: false };
+    }
+    try {
+      const captured = this.capture(context, {
+        ...input.draft,
+        eventRef: {
+          kind: input.event.kind,
+          runId: input.event.runId,
+          ...input.event.inputDigest !== void 0 ? { inputDigest: input.event.inputDigest } : {},
+          ...input.event.artifactDigest !== void 0 ? { artifactDigest: input.event.artifactDigest } : {},
+          at: createdAt
+        }
+      });
+      record("CANDIDATE", { runId: input.event.runId, revision: captured.revision }, captured.knowledgeId);
+      return { projectionKey, outcome: "CANDIDATE", duplicate: false, knowledgeId: captured.knowledgeId };
+    } catch (error) {
+      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.name || "ERROR" : "ERROR";
+      const reason = code;
+      const outcome = reason.includes("KNOWLEDGE_REVISION_STALE") || reason.includes("KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID") ? "CONFLICT" : "RETRY_REQUIRED";
+      record(outcome, { runId: input.event.runId, reason });
+      return { projectionKey, outcome, duplicate: false, reason };
+    }
+  }
+  /** M2-02 智能体侧链路：按插件读取最近的投影台账，供智能体把 PENDING_ANALYSIS 事故
+   *  提炼为候选（候选仍走 capture/validate，不可由模型自报通过）。只读，按上下文插件过滤。 */
+  listProjections(context, options = {}) {
+    validateContext(context);
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
+    return this.store.projectionsFor(context.pluginId, limit, options.outcome);
+  }
+  /** R5：分析主体认领一条待分析投影（经认证的 principal 派生 claimant，不接受请求体自报）。
+   *  认领后仍需产出候选或显式 NO_REUSABLE_CONCLUSION；outbox delivered 不等于学习完成。 */
+  claimProjection(context, projectionKey, principal) {
+    validateContext(context);
+    identifier(projectionKey);
+    identifier(principal.actorId);
+    const existing = this.store.projection(projectionKey);
+    if (!existing || existing.pluginId !== context.pluginId) return void 0;
+    this.store.claimProjection(projectionKey, principal.actorId, (/* @__PURE__ */ new Date()).toISOString());
+    return this.store.projection(projectionKey);
+  }
+  /** R5 指标：投递数、待分析（未认领）、已认领、候选产出、明确不产出。不把 delivered 当完成。 */
+  projectionMetrics(context) {
+    validateContext(context);
+    return this.store.projectionMetrics(context.pluginId);
+  }
+  importSeeds(pluginId, packageVersion, records) {
+    identifier(pluginId);
+    identifier(packageVersion);
+    if (!Array.isArray(records) || records.length > 1e3) throw new Error("KNOWLEDGE_SAFE_SHAPE_INVALID");
+    const normalized = records.map((value) => {
+      const seed = parseSafeSeed(value);
+      if (!seed) throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
+      const decision = checkSafeAbstraction(seed.abstraction, this.safetyChecker, seed.topics);
+      if (decision === "UNAVAILABLE") throw new Error("KNOWLEDGE_SAFETY_UNAVAILABLE");
+      if (decision !== "ALLOW") throw new Error("KNOWLEDGE_SAFETY_REJECTED");
+      return this.safeDraft({ pluginId }, seed.knowledgeId, seed.abstraction, seed.topics);
+    });
+    if (!this.safetyChecker) throw new Error("KNOWLEDGE_SAFETY_UNAVAILABLE");
+    if (normalized.some((r) => r.scope !== "plugin" || r.pluginId !== pluginId) || new Set(normalized.map((r) => r.knowledgeId)).size !== normalized.length)
+      throw new Error("KNOWLEDGE_SEED_SCOPE_INVALID");
+    const hash = digest(normalized);
+    return this.store.transaction(() => {
+      if (this.store.seedImport(pluginId, packageVersion, hash) === "existing")
+        return { imported: 0, revised: 0, conflicts: [], digest: hash };
+      let imported = 0, revised = 0;
+      const conflicts = [];
+      const conflictsRef = conflicts;
+      for (const record of normalized) {
+        const recordDigest = digest(record);
+        const previous = this.store.get(record.knowledgeId);
+        if (previous?.contentDigest === recordDigest) {
+          this.store.setSeedState(pluginId, record.knowledgeId, recordDigest, packageVersion);
+          continue;
+        }
+        const lastImport = this.store.seedState(pluginId, record.knowledgeId);
+        if (previous && (!lastImport || lastImport.digest !== previous.contentDigest)) {
+          this.store.event(record.knowledgeId, previous.revision, "SEED_CONFLICT_DYNAMIC_REVISION", {
+            packageVersion,
+            seedDigest: recordDigest,
+            currentDigest: previous.contentDigest,
+            seedLastImported: lastImport?.digest ?? null
+          });
+          conflictsRef.push({ knowledgeId: record.knowledgeId, reason: "DYNAMICALLY_REVISED" });
+          continue;
+        }
+        this.store.insert(record, previous ? previous.revision : 0);
+        if (previous) revised++;
+        else imported++;
+        this.store.setSeedState(pluginId, record.knowledgeId, recordDigest, packageVersion);
+      }
+      return { imported, revised, conflicts, digest: hash };
+    });
+  }
+  /** 检索能力标识：FTS5/trigram 可用时为全文召回；否则为作用域子串降级扫描。 */
+  get searchMode() {
+    return this.store.ftsEnabled ? "FTS5_TRIGRAM" : "SCOPED_UNICODE_SUBSTRING";
+  }
+  /** 检索附注：命中修订存在 OPEN 再验证请求时如实标记（调用方可提示“待复核”）。 */
+  withRevalidationFlags(items) {
+    if (items.length === 0) return [...items];
+    const open = this.store.revalidationOpenTargets(items.map((item) => ({ knowledgeId: item.knowledgeId, revision: item.revision })));
+    if (open.size === 0) return [...items];
+    return items.map(
+      (item) => open.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, revalidationPending: true } : item
+    );
+  }
+  search(context, options = {}) {
+    validateContext(context);
+    const { offset = 0, limit = 20 } = options;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new Error("KNOWLEDGE_PAGE_INVALID");
+    const states = options.states ?? ["ACTIVE"];
+    if (!states.length || states.some((s) => !["CANDIDATE", "ACTIVE", "CONFLICT", "SUPERSEDED", "REVOKED"].includes(s)))
+      throw new Error("KNOWLEDGE_STATE_INVALID");
+    const aliases = this.contributions.get(context.pluginId)?.scenarioAliases ?? {};
+    const scenarios = context.scenario ? /* @__PURE__ */ new Set([context.scenario, ...aliases[context.scenario] ?? []]) : void 0;
+    const terms = (options.query ?? "").normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const ftsEligible = this.store.ftsEnabled && terms.length > 0 && terms.every((term) => [...term].length >= 3 && !term.includes('"'));
+    if (ftsEligible) {
+      const match = terms.map((term) => `"${term}"`).join(" ");
+      const facets = {};
+      if (scenarios) facets.scenarios = [...scenarios];
+      if (context.edc) facets.edc = [context.edc];
+      if (options.topics?.length) facets.topics = [...new Set(options.topics)];
+      const page = this.store.ftsPage(
+        match,
+        states,
+        context.pluginId,
+        context.projectId,
+        facets,
+        offset,
+        limit,
+        { orgId: context.orgId, region: context.region }
+      );
+      return {
+        items: this.withRevalidationFlags(page.items),
+        total: page.total,
+        offset,
+        nextOffset: offset + limit < page.total ? offset + limit : null,
+        resultDigest: digest(
+          page.refs.map((r) => ({ id: r.id, revision: r.revision, digest: r.digest, state: r.state }))
+        ),
+        searchMode: "FTS5_TRIGRAM"
+      };
+    }
+    const rows = this.store.scoped(context.pluginId, context.projectId, {
+      orgId: context.orgId,
+      region: context.region
+    });
+    const seen = /* @__PURE__ */ new Set(), matching = [];
+    for (const row of rows) {
+      if (!states.includes(row.state) || seen.has(row.knowledgeId)) continue;
+      if (scenarios && row.scenarios.length && !row.scenarios.some((s) => scenarios.has(s))) continue;
+      if (context.edc && row.edc.length && !row.edc.includes(context.edc)) continue;
+      if (options.topics?.length && !options.topics.some((t) => row.topics.includes(t))) continue;
+      const text2 = canonical(row).normalize("NFKC").toLocaleLowerCase();
+      if (!terms.every((term) => text2.includes(term))) continue;
+      seen.add(row.knowledgeId);
+      matching.push(row);
+    }
+    matching.sort((a, b) => {
+      const rank = (r) => r.scope === "project" ? 0 : r.scope === "plugin" ? 1 : 2;
+      return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
+    });
+    return {
+      items: this.withRevalidationFlags(matching.slice(offset, offset + limit)),
+      total: matching.length,
+      offset,
+      nextOffset: offset + limit < matching.length ? offset + limit : null,
+      resultDigest: digest(
+        matching.map((r) => ({ id: r.knowledgeId, revision: r.revision, digest: r.contentDigest, state: r.state }))
+      ),
+      searchMode: "SCOPED_UNICODE_SUBSTRING"
+    };
+  }
+  /** 绑定快照必须来自同一可信上下文，且摘要可由实际修订集合重新计算。 */
+  boundSnapshot(context, snapshot) {
+    if (!snapshot || typeof snapshot !== "object" || !Array.isArray(snapshot.records))
+      throw new Error("KNOWLEDGE_SNAPSHOT_INVALID");
+    if (!verifySnapshotDigest(snapshot)) throw new Error("KNOWLEDGE_SNAPSHOT_INVALID");
+    const bound = snapshot.context;
+    if (!bound || bound.pluginId !== context.pluginId || (bound.orgId ?? void 0) !== (context.orgId ?? void 0) || (bound.region ?? void 0) !== (context.region ?? void 0) || (bound.projectId ?? void 0) !== (context.projectId ?? void 0))
+      throw new Error("KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH");
+  }
+  /** M1-02：在 Run 创建时绑定的固定修订集合内检索。
+   *  新修订/升级不改变原 Run（原修订照常读取）；撤权（不可见）与撤回（REVOKED/CONFLICT）失败关闭，
+   *  逐条进入 evidence.excluded，绝不改读活库或暗换新版。 */
+  searchPinned(context, snapshot, options = {}) {
+    validateContext(context);
+    this.boundSnapshot(context, snapshot);
+    const { offset = 0, limit = 20 } = options;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new Error("KNOWLEDGE_PAGE_INVALID");
+    const states = options.states;
+    if (states && (!states.length || states.some((s) => !["CANDIDATE", "ACTIVE", "CONFLICT", "SUPERSEDED", "REVOKED"].includes(s))))
+      throw new Error("KNOWLEDGE_STATE_INVALID");
+    const aliases = this.contributions.get(context.pluginId)?.scenarioAliases ?? {};
+    const scenarios = context.scenario ? /* @__PURE__ */ new Set([context.scenario, ...aliases[context.scenario] ?? []]) : void 0;
+    const terms = (options.query ?? "").normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const matching = [];
+    const excluded = [];
+    for (const ref of snapshot.records) {
+      const record = this.store.get(ref.knowledgeId, ref.revision);
+      if (!record) {
+        excluded.push({ ...ref, reason: "UNAVAILABLE" });
+        continue;
+      }
+      if (record.contentDigest !== ref.contentDigest) {
+        excluded.push({ ...ref, reason: "TAMPERED" });
+        continue;
+      }
+      if (!this.visible(context, record)) {
+        excluded.push({ ...ref, reason: "NOT_VISIBLE" });
+        continue;
+      }
+      const latest = this.store.get(ref.knowledgeId);
+      if (latest && (latest.state === "REVOKED" || latest.state === "CONFLICT")) {
+        excluded.push({ ...ref, reason: latest.state });
+        continue;
+      }
+      const withdrawal = this.store.releaseWithdrawal(ref.knowledgeId, ref.revision);
+      if (withdrawal) {
+        excluded.push({ ...ref, reason: "WITHDRAWN" });
+        continue;
+      }
+      if (states && !states.includes(record.state)) continue;
+      if (scenarios && record.scenarios.length && !record.scenarios.some((s) => scenarios.has(s))) continue;
+      if (context.edc && record.edc.length && !record.edc.includes(context.edc)) continue;
+      if (options.topics?.length && !options.topics.some((t) => record.topics.includes(t))) continue;
+      if (terms.length) {
+        const text2 = canonical(record).normalize("NFKC").toLocaleLowerCase();
+        if (!terms.every((term) => text2.includes(term))) continue;
+      }
+      matching.push(record);
+    }
+    matching.sort((a, b) => {
+      const rank = (r) => r.scope === "project" ? 0 : r.scope === "plugin" ? 1 : 2;
+      return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
+    });
+    const returned = matching.map((record) => ({
+      knowledgeId: record.knowledgeId,
+      revision: record.revision,
+      contentDigest: record.contentDigest,
+      state: record.state
+    }));
+    const evidence = {
+      status: excluded.length ? "DEGRADED" : matching.length ? "BOUND" : "EMPTY",
+      snapshot: { digest: snapshot.snapshotDigest, total: snapshot.records.length },
+      returned,
+      excluded
+    };
+    return {
+      items: matching.slice(offset, offset + limit),
+      total: matching.length,
+      offset,
+      nextOffset: offset + limit < matching.length ? offset + limit : null,
+      resultDigest: digest(returned.map((ref) => ({ id: ref.knowledgeId, revision: ref.revision, digest: ref.contentDigest, state: ref.state }))),
+      searchMode: "PINNED_SNAPSHOT",
+      evidence
+    };
+  }
+  /** 服务端按 runRef 解析关联的接缝（§5：不信任客户端自带快照）。由控制面装配注入。
+   *  既支持旧式内嵌快照（{snapshot,context}），也支持引用中心绑定（{bindId,context,...}）。
+   *  未注入或 Run 无关联 → 调用失败，绝不回落到客户端快照或本地文件。 */
+  runBindingResolver;
+  setRunSnapshotResolver(resolver) {
+    this.runBindingResolver = resolver;
+  }
+  /** D11 更明确的别名：注入的是按 runId 返回 Run→绑定关联的解析器（readPinned 使用）。 */
+  setRunBindingResolver(resolver) {
+    this.runBindingResolver = resolver;
+  }
+  /** 调用方上下文与绑定上下文必须逐字段一致（只准收窄，不得跨插件/租户/项目）。 */
+  assertContextMatches(caller, bound, scopeCode, pluginCode) {
+    if (caller.pluginId !== bound.pluginId) throw new Error(pluginCode);
+    if ((caller.orgId ?? void 0) !== (bound.orgId ?? void 0)) throw new Error(scopeCode);
+    if ((caller.region ?? void 0) !== (bound.region ?? void 0)) throw new Error(scopeCode);
+    if ((caller.projectId ?? void 0) !== (bound.projectId ?? void 0)) throw new Error(scopeCode);
+  }
+  /** No cache: only committed bindings can be returned; storage failures propagate. */
+  resolveBinding(bindId) {
+    const raw = this.store.optionalSnapshot(`binding:${bindId}`);
+    if (raw === void 0) return void 0;
+    if (!raw || typeof raw !== "object" || !("bindId" in raw) || raw.bindId !== bindId) {
+      throw new Error("KNOWLEDGE_BIND_STALE");
+    }
+    return raw;
+  }
+  /** 发布感知快照中被剔除的条目（逐条给理由）：与 snapshot-readonly 的过滤规则保持一致。 */
+  computeBindExcluded(context, releaseId) {
+    const release = this.store.releaseGet(releaseId);
+    if (!release) return [];
+    const out = [];
+    for (const entry of release.entries) {
+      if (this.store.releaseWithdrawal(entry.knowledgeId, entry.revision)) {
+        out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "WITHDRAWN" });
+        continue;
+      }
+      const record = this.store.get(entry.knowledgeId, entry.revision);
+      if (!record) {
+        out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "UNAVAILABLE" });
+        continue;
+      }
+      if (record.contentDigest !== entry.contentDigest) {
+        out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "TAMPERED" });
+        continue;
+      }
+      if (record.state !== "ACTIVE") {
+        out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "NON_ACTIVE" });
+        continue;
+      }
+      if (!this.visible(context, record)) {
+        out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "NOT_VISIBLE" });
+      }
+    }
+    return out;
+  }
+  /** 在服务端还原的 Run 绑定快照内检索（legacy 内嵌快照路径）。调用方上下文只能收窄。 */
+  searchPinnedForRun(context, runId, options = {}) {
+    validateContext(context);
+    identifier(runId);
+    const resolved = this.runBindingResolver?.(runId);
+    if (!resolved || !("snapshot" in resolved)) throw new Error("KNOWLEDGE_RUN_BINDING_UNAVAILABLE");
+    const bound = resolved.context;
+    if (bound.pluginId !== context.pluginId || (bound.orgId ?? void 0) !== (context.orgId ?? void 0) || (bound.region ?? void 0) !== (context.region ?? void 0) || (bound.projectId ?? void 0) !== (context.projectId ?? void 0))
+      throw new Error("KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH");
+    return this.searchPinned(bound, resolved.snapshot, options);
+  }
+  frameReadPinned(meta, result) {
+    return { bind: meta, ...result };
+  }
+  /** R-01 readPinned：按 runId 服务端解析绑定，绝不信客户端自带集合；缺失/过期/跨 scope/版本漂移按 D05 拒绝。 */
+  readPinned(context, input, options = {}) {
+    validateContext(context);
+    identifier(input.runId);
+    if (input.pluginId !== void 0 && input.pluginId !== context.pluginId) {
+      throw new Error("KNOWLEDGE_BIND_PLUGIN_MISMATCH");
+    }
+    const resolved = this.runBindingResolver?.(input.runId);
+    if (!resolved) throw new Error("KNOWLEDGE_BIND_RUN_NOT_ASSOCIATED");
+    const merged = {
+      ...options.query !== void 0 ? { query: options.query } : input.query !== void 0 ? { query: input.query } : {},
+      ...options.topics !== void 0 ? { topics: options.topics } : input.topics !== void 0 ? { topics: input.topics } : {},
+      ...options.offset !== void 0 ? { offset: options.offset } : input.offset !== void 0 ? { offset: input.offset } : {},
+      ...options.limit !== void 0 ? { limit: options.limit } : input.limit !== void 0 ? { limit: input.limit } : {}
+    };
+    if (!("snapshot" in resolved)) {
+      const bind = this.resolveBinding(resolved.bindId);
+      if (!bind) throw new Error("KNOWLEDGE_BIND_RUN_NOT_ASSOCIATED");
+      const boundContext = scopeToContext(bind.scope);
+      this.assertContextMatches(resolved.context, boundContext, "KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH", "KNOWLEDGE_BIND_PLUGIN_MISMATCH");
+      this.assertContextMatches(context, boundContext, "KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH", "KNOWLEDGE_BIND_PLUGIN_MISMATCH");
+      if (isExpired(bind)) throw new Error("KNOWLEDGE_BIND_EXPIRED");
+      if (resolved.snapshotDigest !== void 0 && resolved.snapshotDigest !== bind.snapshot.snapshotDigest) {
+        throw new Error("KNOWLEDGE_BIND_STALE");
+      }
+      if (resolved.bindDigest !== void 0 && resolved.bindDigest !== bind.bindDigest) {
+        throw new Error("KNOWLEDGE_BIND_STALE");
+      }
+      const snapshot = {
+        context: boundContext,
+        records: bind.snapshot.records,
+        snapshotDigest: bind.snapshot.snapshotDigest
+      };
+      const result2 = this.searchPinned(boundContext, snapshot, merged);
+      return this.frameReadPinned(
+        {
+          bindId: bind.bindId,
+          bindingEpoch: bind.bindingEpoch,
+          bindDigest: bind.bindDigest,
+          snapshotDigest: bind.snapshot.snapshotDigest,
+          total: bind.snapshot.total
+        },
+        result2
+      );
+    }
+    const bound = resolved.context;
+    this.assertContextMatches(context, bound, "KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH", "KNOWLEDGE_BIND_PLUGIN_MISMATCH");
+    const result = this.searchPinned(bound, resolved.snapshot, merged);
+    return this.frameReadPinned(
+      { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
+      result
+    );
+  }
+  /** B-01 bindKnowledge：受信身份+项目+场景+发布 → 不可变绑定引用（内容寻址、含版本与时效）。 */
+  bindKnowledge(principal, input) {
+    identifier(principal.actorId);
+    const raw = input;
+    const allowed = /* @__PURE__ */ new Set([
+      "pluginId",
+      "projectId",
+      "scenario",
+      "edc",
+      "locale",
+      "appId",
+      "appVersion",
+      "releaseDigest",
+      "idempotencyKey",
+      "requestedTtlSeconds",
+      "expectedReleaseVersion",
+      "declaration"
+    ]);
+    for (const key of Object.keys(raw)) {
+      if (key === "orgId" || key === "region" || key === "actorId") throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
+      if (!allowed.has(key)) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    }
+    const orgId = principal.orgId;
+    const region = principal.region;
+    if (!orgId || !region) throw new Error("KNOWLEDGE_SCOPE_UNAVAILABLE");
+    identifier(orgId);
+    identifier(region);
+    identifier(input.pluginId);
+    identifier(input.projectId);
+    if (input.scenario !== void 0) identifier(input.scenario);
+    if (typeof input.appId !== "string" || !input.appId) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    if (typeof input.appVersion !== "string" || !input.appVersion) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    if (typeof input.releaseDigest !== "string" || !input.releaseDigest) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    const ttl = input.requestedTtlSeconds ?? 900;
+    if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > 86400) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    if (input.expectedReleaseVersion !== void 0 && (!Number.isSafeInteger(input.expectedReleaseVersion) || input.expectedReleaseVersion < 0)) {
+      throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    }
+    if (input.idempotencyKey !== void 0 && (typeof input.idempotencyKey !== "string" || !input.idempotencyKey || input.idempotencyKey.length > 200)) {
+      throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    }
+    if (input.declaration !== void 0 && !["consumes", "declared-none"].includes(input.declaration)) {
+      throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
+    }
+    validateContext({ pluginId: input.pluginId, edc: input.edc, locale: input.locale });
+    const scenario = input.scenario;
+    const contentDigest = idempotencyContentDigest({
+      orgId,
+      region,
+      projectId: input.projectId,
+      pluginId: input.pluginId,
+      ...scenario !== void 0 ? { scenario } : {},
+      appId: input.appId,
+      appVersion: input.appVersion,
+      releaseDigest: input.releaseDigest,
+      requestedTtlSeconds: ttl,
+      declaration: input.declaration ?? "consumes",
+      ...input.edc !== void 0 ? { edc: input.edc } : {},
+      ...input.locale !== void 0 ? { locale: input.locale } : {},
+      ...input.expectedReleaseVersion !== void 0 ? { expectedReleaseVersion: input.expectedReleaseVersion } : {}
+    });
+    const requestKey = input.idempotencyKey === void 0 ? void 0 : `binding-request:${digest({
+      orgId,
+      region,
+      actorId: principal.actorId,
+      key: input.idempotencyKey
+    })}`;
+    return this.store.transaction(() => {
+      if (requestKey !== void 0) {
+        const prior = this.store.optionalSnapshot(requestKey);
+        if (prior !== void 0) {
+          if (!prior || typeof prior !== "object" || !("contentDigest" in prior) || !("bindId" in prior) || typeof prior.bindId !== "string") throw new Error("KNOWLEDGE_BIND_STALE");
+          if (prior.contentDigest !== contentDigest) throw new Error("KNOWLEDGE_BIND_IDEMPOTENCY_CONFLICT");
+          const existing = this.resolveBinding(prior.bindId);
+          if (!existing) throw new Error("KNOWLEDGE_BIND_STALE");
+          return { ...existing, duplicate: true };
+        }
+      }
+      const pointer = this.store.releasePointer(input.pluginId, { orgId, region });
+      if (input.expectedReleaseVersion !== void 0 && (pointer?.version ?? 0) !== input.expectedReleaseVersion) {
+        throw new Error("KNOWLEDGE_BIND_STALE");
+      }
+      const context = {
+        pluginId: input.pluginId,
+        projectId: input.projectId,
+        orgId,
+        region,
+        ...scenario !== void 0 ? { scenario } : {},
+        ...input.edc !== void 0 ? { edc: input.edc } : {},
+        ...input.locale !== void 0 ? { locale: input.locale } : {}
+      };
+      const resolvedSnapshot = input.declaration === "declared-none" ? { context, records: [], total: 0, snapshotDigest: digest({ context, records: [] }) } : readSnapshot(this.store.path, context);
+      if (!resolvedSnapshot) throw new Error("KNOWLEDGE_BIND_SERVICE_UNAVAILABLE");
+      let release;
+      let excluded = [];
+      if (pointer) {
+        const record = this.store.releaseGet(pointer.releaseId);
+        if (record) {
+          release = {
+            releaseId: record.releaseId,
+            version: pointer.version,
+            manifestDigest: record.manifestDigest,
+            audience: record.audience
+          };
+          excluded = this.computeBindExcluded(context, pointer.releaseId);
+        }
+      }
+      const bindingEpoch = this.store.nextBindingEpoch(pointer?.version ?? 0);
+      const issuedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const validUntil = new Date(Date.parse(issuedAt) + ttl * 1e3).toISOString();
+      const scope = bindScopeOf(orgId, region, input.projectId, input.pluginId, scenario);
+      if (input.edc !== void 0) scope.edc = input.edc;
+      if (input.locale !== void 0) scope.locale = input.locale;
+      const declaration = input.declaration ?? "consumes";
+      const bind = buildBind({
+        bindId: randomUUID(),
+        bindingEpoch,
+        issuedAt,
+        validUntil,
+        scope,
+        app: { appId: input.appId, appVersion: input.appVersion, releaseDigest: input.releaseDigest },
+        snapshot: {
+          context: resolvedSnapshot.context,
+          records: resolvedSnapshot.records,
+          snapshotDigest: resolvedSnapshot.snapshotDigest,
+          total: resolvedSnapshot.total
+        },
+        ...release !== void 0 ? { release } : {},
+        excluded,
+        declaration
+      });
+      this.store.saveSnapshot(`binding:${bind.bindId}`, bind);
+      if (requestKey !== void 0) this.store.saveSnapshot(requestKey, { contentDigest, bindId: bind.bindId });
+      return { ...bind, duplicate: false };
+    });
+  }
+  /** B-02 getBinding：只读复核，不延长有效期；跨租户与不存在对无权限方不可区分（404 掩蔽）。 */
+  getBinding(principal, input) {
+    identifier(principal.actorId);
+    if (!input || typeof input.bindId !== "string" || !input.bindId) throw new Error("KNOWLEDGE_BIND_NOT_FOUND");
+    const bind = this.resolveBinding(input.bindId);
+    if (!bind) throw new Error("KNOWLEDGE_BIND_NOT_FOUND");
+    if (bind.scope.orgId !== (principal.orgId ?? "") || bind.scope.region !== (principal.region ?? "")) {
+      throw new Error("KNOWLEDGE_BIND_NOT_FOUND");
+    }
+    if (input.bindDigest !== void 0 && input.bindDigest !== bind.bindDigest) {
+      throw new Error("KNOWLEDGE_BIND_SCOPE_MISMATCH");
+    }
+    return bind;
+  }
+  /** B-03 revalidateBinding：派发前复核“这个绑定现在还能不能按原引用消费”；不改写已绑定 Run 的引用。 */
+  revalidateBinding(principal, input) {
+    const bind = this.getBinding(principal, { bindId: input.bindId, bindDigest: input.bindDigest });
+    if (isExpired(bind)) return { valid: false, reason: "EXPIRED" };
+    const affected = [];
+    for (const ref of bind.snapshot.records) {
+      if (this.store.releaseWithdrawal(ref.knowledgeId, ref.revision)) {
+        affected.push({ knowledgeId: ref.knowledgeId, revision: ref.revision });
+      }
+    }
+    if (affected.length) return { valid: false, reason: "WITHDRAWN_ENTRIES", affected };
+    const current = this.store.releasePointer(bind.scope.pluginId, { orgId: bind.scope.orgId, region: bind.scope.region });
+    return { valid: true, bindingEpoch: bind.bindingEpoch, currentReleaseVersion: current?.version ?? 0 };
+  }
+  /** M1-03：记录答案最终引用了哪些实际返回的修订。引用必须来自同一快照，未引用不冒称采纳。 */
+  cite(context, runId, snapshot, refs, citedBy) {
+    validateContext(context);
+    identifier(runId);
+    this.boundSnapshot(context, snapshot);
+    const actor = citedBy ?? `plugin:${context.pluginId}`;
+    identifier(actor);
+    if (!Array.isArray(refs) || refs.length > 256) throw new Error("KNOWLEDGE_CITATION_INVALID");
+    const byKey = new Map(snapshot.records.map((ref) => [`${ref.knowledgeId}@${ref.revision}`, ref]));
+    const recorded = [];
+    const existing = [];
+    const rejected = [];
+    for (const ref of refs) {
+      if (!ref || typeof ref.knowledgeId !== "string" || !Number.isSafeInteger(ref.revision))
+        throw new Error("KNOWLEDGE_CITATION_INVALID");
+      identifier(ref.knowledgeId);
+      const bound = byKey.get(`${ref.knowledgeId}@${ref.revision}`);
+      if (!bound) {
+        rejected.push({ knowledgeId: ref.knowledgeId, revision: ref.revision, reason: "NOT_IN_SNAPSHOT" });
+        continue;
+      }
+      if (ref.contentDigest !== void 0 && ref.contentDigest !== bound.contentDigest) {
+        rejected.push({ knowledgeId: ref.knowledgeId, revision: ref.revision, reason: "DIGEST_MISMATCH" });
+        continue;
+      }
+      const key = this.store.recordCitation({
+        runId,
+        snapshotDigest: snapshot.snapshotDigest,
+        knowledgeId: bound.knowledgeId,
+        revision: bound.revision,
+        contentDigest: bound.contentDigest,
+        citedBy: actor,
+        citedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+      if (key === "new") recorded.push(bound);
+      else existing.push(bound);
+    }
+    return { recorded, existing, rejected };
+  }
+  citations(context, runId) {
+    validateContext(context);
+    identifier(runId);
+    return this.store.citationsForRun(runId);
+  }
+  // ================= L2 个人记忆（§5 preferences.* 操作合同） =================
+  /** owner 永远从可信身份派生；租户来自身份断言（orgId/region），不从参数取。 */
+  principalTenant(principal) {
+    identifier(principal.actorId);
+    if (principal.orgId !== void 0) identifier(principal.orgId);
+    if (principal.region !== void 0) identifier(principal.region);
+    return {
+      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+      ...principal.region !== void 0 ? { region: principal.region } : {}
+    };
+  }
+  /** 本人偏好清单：乙永远查不到甲的条目——查询键里的 owner 来自身份，API 没有 owner 参数可传。 */
+  preferencesGetMine(principal, options = {}) {
+    const items = this.store.personalSettingsForOwner(this.principalTenant(principal), principal.actorId);
+    if (!options.pluginId) return items;
+    identifier(options.pluginId);
+    return items.filter((item) => item.pluginKey === "" || item.pluginKey === options.pluginId);
+  }
+  /** 保存偏好：值按封闭注册表 schema 校验；版本比较更新（同键过期修订拒绝，不用最后写入覆盖）。
+   *  暂停中的键再次保存即恢复 ACTIVE（本人明确选择）。 */
+  preferencesSetMine(principal, input) {
+    const schema = preferenceSchema(input.key);
+    const value = validatePreferenceValue(schema, input.value);
+    let pluginKey = "";
+    if (input.pluginId !== void 0) {
+      identifier(input.pluginId);
+      if (!schema.pluginScopeAllowed) throw new Error("PREFERENCE_PLUGIN_SCOPE_INVALID");
+      pluginKey = input.pluginId;
+    }
+    if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
+      throw new Error("PREFERENCE_REVISION_INVALID");
+    const tenant = this.principalTenant(principal);
+    return this.store.personalSettingUpsert(
+      { ...tenant, owner: principal.actorId, pluginKey, key: schema.key, value },
+      input.expectedRevision
+    );
+  }
+  preferencesPauseMine(principal, key, pluginId) {
+    return this.preferenceTransition(principal, key, pluginId, "PAUSED");
+  }
+  /** 删除=墓碑（值清理、备份恢复先重放墓碑）；重复删除幂等返回原墓碑。 */
+  preferencesDeleteMine(principal, key, pluginId) {
+    return this.preferenceTransition(principal, key, pluginId, "DELETED");
+  }
+  preferenceTransition(principal, key, pluginId, state) {
+    const schema = preferenceSchema(key);
+    let pluginKey = "";
+    if (pluginId !== void 0) {
+      identifier(pluginId);
+      if (!schema.pluginScopeAllowed) throw new Error("PREFERENCE_PLUGIN_SCOPE_INVALID");
+      pluginKey = pluginId;
+    }
+    return this.store.personalSettingSetState(this.principalTenant(principal), principal.actorId, pluginKey, schema.key, state);
+  }
+  /** 注入 Run 的受限引用：只含 key/pluginKey/revision，永不携带值（LearningBinding §4）。
+   *  仅 ACTIVE 参与（PAUSED/DELETED 不注入）；全局键与插件覆盖都适用。 */
+  preferencesForRunBinding(principal, pluginId) {
+    identifier(pluginId);
+    return this.store.personalSettingsForOwner(this.principalTenant(principal), principal.actorId).filter((item) => item.state === "ACTIVE" && (item.pluginKey === "" || item.pluginKey === pluginId)).map((item) => ({ key: item.key, pluginKey: item.pluginKey, revision: item.revision }));
+  }
+  // ================= L2 私人方法草稿：私有记录，不当作事实或组织标准 =================
+  personalDraftCreate(principal, input) {
+    this.rejectLegacyExperienceWrite();
+    const tenant = this.principalTenant(principal);
+    if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 200)
+      throw new Error("PERSONAL_DRAFT_INVALID");
+    if (typeof input.body !== "string" || !input.body.trim() || input.body.length > 5e4)
+      throw new Error("PERSONAL_DRAFT_INVALID");
+    if (input.pluginId !== void 0) identifier(input.pluginId);
+    const body = {
+      title: input.title,
+      body: input.body,
+      ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {}
+    };
+    return this.store.personalDraftInsert({
+      draftId: randomUUID(),
+      ...tenant,
+      owner: principal.actorId,
+      ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {},
+      title: input.title,
+      body: input.body,
+      digest: digest(body)
+    });
+  }
+  personalDraftsListMine(principal) {
+    return this.store.personalDraftsForOwner(this.principalTenant(principal), principal.actorId);
+  }
+  personalDraftUpdateMine(principal, draftId, expectedRevision, patch) {
+    this.rejectLegacyExperienceWrite();
+    identifier(draftId);
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("PERSONAL_DRAFT_REVISION_INVALID");
+    const existing = this.store.personalDraftGet(draftId);
+    const tenant = this.principalTenant(principal);
+    if (!existing || existing.owner !== principal.actorId || existing.state !== "ACTIVE" || existing.orgId !== (tenant.orgId ?? "") || existing.region !== (tenant.region ?? ""))
+      throw new Error("PERSONAL_DRAFT_NOT_FOUND");
+    const title = patch.title ?? existing.title;
+    const body = patch.body ?? existing.body;
+    if (typeof title !== "string" || !title.trim() || title.length > 200) throw new Error("PERSONAL_DRAFT_INVALID");
+    if (typeof body !== "string" || !body.trim() || body.length > 5e4) throw new Error("PERSONAL_DRAFT_INVALID");
+    return this.store.personalDraftUpdate(tenant, draftId, principal.actorId, expectedRevision, {
+      title,
+      body,
+      digest: digest({
+        title,
+        body,
+        ...existing.pluginId !== void 0 ? { pluginId: existing.pluginId } : {}
+      })
+    });
+  }
+  personalDraftDeleteMine(principal, draftId) {
+    identifier(draftId);
+    return this.store.personalDraftDelete(this.principalTenant(principal), draftId, principal.actorId);
+  }
+  // ================= L3 学习个案与提案（§5 learning.proposeFromCase 行为合同） =================
+  /** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。 */
+  learningCaseOpen(context, input) {
+    this.rejectLegacyExperienceWrite();
+    validateContext(context);
+    const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
+    identifier(input.hypothesisKey);
+    if (input.category !== void 0 && (typeof input.category !== "string" || !input.category.trim() || input.category.length > 160))
+      throw new Error("LEARNING_CASE_INVALID");
+    const existing = this.store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
+    if (existing) return { case: this.learningCaseVisible(context, existing.caseId), duplicate: true };
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const record = {
+      caseId: randomUUID(),
+      orgId: context.orgId ?? "",
+      region: context.region ?? "",
+      pluginId: context.pluginId,
+      ...context.projectId !== void 0 ? { projectId: context.projectId } : {},
+      sourceEvent,
+      hypothesisKey: input.hypothesisKey,
+      ...input.category !== void 0 ? { category: input.category } : {},
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now
+    };
+    try {
+      this.store.learningCaseInsert(record);
+    } catch (error) {
+      const raced = this.store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
+      if (raced) return { case: this.learningCaseVisible(context, raced.caseId), duplicate: true };
+      throw error;
+    }
+    return { case: record, duplicate: false };
+  }
+  /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。 */
+  learningCases(context, options = {}) {
+    validateContext(context);
+    return this.store.learningCasesList(context, context.pluginId, options);
+  }
+  /** 个案处置：无需复用（NO_REUSABLE）与暂挂（PENDING）都是有效结局；已提案个案不可改判。 */
+  learningCaseDispose(context, caseId, disposition, reason) {
+    validateContext(context);
+    identifier(caseId);
+    const record = this.learningCaseVisible(context, caseId);
+    if (record.status === "PROPOSED") throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
+    if (!["NO_REUSABLE", "PENDING", "CONFLICT"].includes(disposition)) throw new Error("LEARNING_DISPOSITION_INVALID");
+    if (disposition === "CONFLICT" && (typeof reason !== "string" || !reason.trim()))
+      throw new Error("LEARNING_DISPOSITION_INVALID");
+    return this.store.learningCaseUpdateStatus(caseId, disposition, record.proposal);
+  }
+  learningCaseVisible(context, caseId) {
+    const record = this.store.learningCaseGet(caseId);
+    if (!record || record.orgId !== (context.orgId ?? "") || record.region !== (context.region ?? "") || record.pluginId !== context.pluginId || record.projectId !== context.projectId)
+      throw new Error("LEARNING_CASE_NOT_FOUND");
+    return record;
+  }
+  /** 从个案提出公共候选：去项目化**新建**记录，不原地改可见性；拒绝直接 ACTIVE、拒绝携带项目身份。
+   *  幂等：同幂等键同内容返回原 candidateRef；同键不同内容返回冲突（不用最后写入覆盖）。
+   *  eventRef 用个案来源事件的真实 runId 与摘要（KA12），候选仍是 CANDIDATE，激活仍走 claims/coverage。 */
+  proposeFromCase(context, principal, input) {
+    validateContext(context);
+    identifier(principal.actorId);
+    identifier(input.idempotencyKey);
+    if (input.contributionConfirmed !== true) throw new Error("LEARNING_CONTRIBUTION_NOT_CONFIRMED");
+    const source = this.learningCaseVisible(context, input.caseId);
+    const raw = input.draft;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("KNOWLEDGE_DRAFT_INVALID");
+    if (raw.state !== void 0) throw new Error("LEARNING_STATE_OVERRIDE_NOT_ALLOWED");
+    if (raw.projectId !== void 0) throw new Error("LEARNING_PROPOSAL_PROJECT_LEAK");
+    if (raw.scope !== void 0 && raw.scope !== "plugin") throw new Error("LEARNING_SCOPE_ESCALATION_NOT_ALLOWED");
+    const normalized = normalizeDraft({
+      ...raw,
+      scope: "plugin",
+      pluginId: context.pluginId
+    });
+    const draftDigest = digest(normalized);
+    const tenant = { orgId: context.orgId, region: context.region };
+    const existing = this.store.learningProposalGet(tenant, input.idempotencyKey);
+    if (existing) {
+      if (existing.draftDigest !== draftDigest) throw new Error("LEARNING_PROPOSAL_CONFLICT");
+      return {
+        knowledgeId: existing.knowledgeId,
+        revision: existing.revision,
+        contentDigest: existing.contentDigest,
+        duplicate: true,
+        caseId: existing.caseId
+      };
+    }
+    if (source.status !== "PENDING") throw new Error(source.status === "PROPOSED" ? "LEARNING_CASE_ALREADY_PROPOSED" : "LEARNING_CASE_NOT_OPEN");
+    const candidate = this.capture(context, {
+      ...normalized,
+      eventRef: {
+        kind: source.sourceEvent.kind,
+        runId: source.sourceEvent.runId,
+        ...source.sourceEvent.inputDigest !== void 0 ? { inputDigest: source.sourceEvent.inputDigest } : {},
+        at: (/* @__PURE__ */ new Date()).toISOString()
+      }
+    });
+    this.store.learningProposalInsert({
+      orgId: context.orgId,
+      region: context.region,
+      idempotencyKey: input.idempotencyKey,
+      caseId: source.caseId,
+      knowledgeId: candidate.knowledgeId,
+      revision: candidate.revision,
+      contentDigest: candidate.contentDigest,
+      draftDigest
+    });
+    this.store.learningCaseUpdateStatus(source.caseId, "PROPOSED", {
+      knowledgeId: candidate.knowledgeId,
+      revision: candidate.revision,
+      proposedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      proposedBy: principal.actorId
+    });
+    return {
+      knowledgeId: candidate.knowledgeId,
+      revision: candidate.revision,
+      contentDigest: candidate.contentDigest,
+      duplicate: false,
+      caseId: source.caseId
+    };
+  }
+  // ================= L3 发布清单（§4 KnowledgeRelease / §5 release.* 行为合同） =================
+  /** 发布：entries 必须是本插件、本租户、当前 ACTIVE 的修订；清单不可变（内容寻址），
+   *  当前指针按 expectedVersion 原子切换。发布角色（授权在控制面）决定目标受众，不凭模型评分放行。 */
+  publishRelease(principal, input) {
+    const tenant = this.principalTenant(principal);
+    identifier(input.pluginId);
+    if (typeof input.audience !== "string" || !input.audience.trim() || input.audience.length > 160)
+      throw new Error("RELEASE_AUDIENCE_INVALID");
+    identifier(input.audience);
+    if (input.evalReportRef !== void 0) {
+      if (typeof input.evalReportRef !== "string" || !input.evalReportRef.trim() || input.evalReportRef.length > 512)
+        throw new Error("RELEASE_EVAL_REF_INVALID");
+      if (!TRUSTED_EVAL_REFERENCE.test(input.evalReportRef.trim())) throw new Error("RELEASE_EVAL_REF_UNTRUSTED");
+    }
+    if (!Array.isArray(input.entries) || !input.entries.length || input.entries.length > 256)
+      throw new Error("RELEASE_ENTRIES_INVALID");
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0)
+      throw new Error("RELEASE_VERSION_INVALID");
+    const entries = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const raw of input.entries) {
+      if (typeof raw?.knowledgeId !== "string" || !Number.isSafeInteger(raw?.revision) || raw.revision < 1)
+        throw new Error("RELEASE_ENTRIES_INVALID");
+      if (seen.has(raw.knowledgeId)) throw new Error("RELEASE_ENTRY_DUPLICATE");
+      seen.add(raw.knowledgeId);
+      const record = this.store.get(raw.knowledgeId, raw.revision);
+      if (!record || record.state !== "ACTIVE") throw new Error("RELEASE_ENTRY_NOT_ACTIVE");
+      if (record.scope !== "plugin" || record.pluginId !== input.pluginId) throw new Error("RELEASE_ENTRY_PLUGIN_MISMATCH");
+      if ((record.orgId ?? "") !== (principal.orgId ?? "") || (record.region ?? "") !== (principal.region ?? ""))
+        throw new Error("RELEASE_ENTRY_TENANT_MISMATCH");
+      entries.push({ knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest });
+    }
+    if (input.evalReportRef !== void 0) {
+      const normalized = input.evalReportRef.trim().replace(/^sha256[:/-]/i, "").toLowerCase();
+      const receipt = this.store.receiptByDigest(normalized);
+      if (!receipt || receipt.pluginId !== input.pluginId || receipt.outcome !== "ACTIVATED")
+        throw new Error("RELEASE_EVAL_REF_UNKNOWN");
+      if (!entries.some((entry) => entry.knowledgeId === receipt.knowledgeId && entry.revision === receipt.revision))
+        throw new Error("RELEASE_EVAL_REF_TARGET_MISMATCH");
+    }
+    const currentPointer = this.store.releasePointer(input.pluginId, tenant);
+    const prevReleaseId = currentPointer?.releaseId;
+    const manifestBody = {
+      schemaVersion: 1,
+      pluginId: input.pluginId,
+      orgId: principal.orgId ?? "",
+      region: principal.region ?? "",
+      audience: input.audience,
+      entries,
+      ...prevReleaseId !== void 0 ? { prevReleaseId } : {}
+    };
+    const manifestDigest2 = digest(manifestBody);
+    const release = {
+      releaseId: randomUUID(),
+      pluginId: input.pluginId,
+      orgId: principal.orgId ?? "",
+      region: principal.region ?? "",
+      audience: input.audience,
+      entries,
+      manifestDigest: manifestDigest2,
+      ...input.evalReportRef !== void 0 ? { evalReportRef: input.evalReportRef } : {},
+      approver: principal.actorId,
+      ...prevReleaseId !== void 0 ? { prevReleaseId } : {},
+      state: "CURRENT",
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    return this.store.transaction(() => {
+      this.store.releaseInsert(release);
+      const pointer = this.store.releasePointerSwitch(input.pluginId, tenant, release.releaseId, manifestDigest2, input.expectedVersion);
+      return { release, pointer };
+    });
+  }
+  /** 撤回：先阻止新取用（台账逐条失效），返回影响范围供控制面列出待复核 Run；不改写历史事实。 */
+  withdrawRelease(principal, releaseId, reason, code = "OTHER") {
+    identifier(principal.actorId);
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 2e3) throw new Error("RELEASE_REASON_INVALID");
+    if (/\d{12,}/.test(reason)) throw new Error("RELEASE_REASON_INVALID");
+    const parsedCode = validateRevocationCode(code);
+    const release = this.store.releaseGet(releaseId);
+    if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? ""))
+      throw new Error("RELEASE_NOT_FOUND");
+    if (release.state !== "CURRENT") throw new Error("RELEASE_ALREADY_WITHDRAWN");
+    this.store.releaseWithdraw(releaseId, release.entries, reason, parsedCode);
+    const withdrawnKeys = new Set(release.entries.map((entry) => `${entry.knowledgeId}@${entry.revision}`));
+    const affectedReleases = this.store.releasesList({ orgId: principal.orgId, region: principal.region }, release.pluginId, { state: "CURRENT" }).filter((other) => other.releaseId !== releaseId && other.entries.some((entry) => withdrawnKeys.has(`${entry.knowledgeId}@${entry.revision}`))).map((other) => other.releaseId);
+    return { releaseId, entries: release.entries, affectedReleases, code: parsedCode };
+  }
+  /** 回滚：只切换到仍获准（CURRENT）的清单；撤回条目不因回滚复活（台账继续生效）。 */
+  rollbackRelease(principal, input) {
+    this.principalTenant(principal);
+    identifier(input.pluginId);
+    if (typeof input.reason !== "string" || !input.reason.trim()) throw new Error("RELEASE_REASON_INVALID");
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) throw new Error("RELEASE_VERSION_INVALID");
+    const tenant = { orgId: principal.orgId, region: principal.region };
+    const current = this.store.releasePointer(input.pluginId, tenant);
+    if (!current) throw new Error("RELEASE_POINTER_MISSING");
+    if (current.version !== input.expectedVersion) throw new Error("RELEASE_VERSION_STALE");
+    let target;
+    if (input.toReleaseId !== void 0) {
+      identifier(input.toReleaseId);
+      target = this.store.releaseGet(input.toReleaseId);
+      if (!target || target.pluginId !== input.pluginId || target.orgId !== (principal.orgId ?? "") || target.region !== (principal.region ?? ""))
+        throw new Error("RELEASE_NOT_FOUND");
+    } else {
+      const currentRelease = this.store.releaseGet(current.releaseId);
+      target = currentRelease?.prevReleaseId !== void 0 ? this.store.releaseGet(currentRelease.prevReleaseId) : void 0;
+    }
+    if (!target) throw new Error("RELEASE_ROLLBACK_TARGET_MISSING");
+    if (target.state !== "CURRENT") throw new Error("RELEASE_ROLLBACK_TARGET_WITHDRAWN");
+    const pointer = this.store.releasePointerSwitch(input.pluginId, tenant, target.releaseId, target.manifestDigest, input.expectedVersion);
+    return { pointer, release: target };
+  }
+  releasesList(principal, input) {
+    identifier(input.pluginId);
+    if (input.state !== void 0 && !["CURRENT", "WITHDRAWN"].includes(input.state)) throw new Error("RELEASE_STATE_INVALID");
+    return this.store.releasesList({ orgId: principal.orgId, region: principal.region }, input.pluginId, {
+      ...input.state !== void 0 ? { state: input.state } : {},
+      ...input.limit !== void 0 ? { limit: input.limit } : {}
+    });
+  }
+  releasePointerInfo(principal, pluginId) {
+    identifier(pluginId);
+    return this.store.releasePointer(pluginId, { orgId: principal.orgId, region: principal.region });
+  }
+  /** 读取单个发布（租户掩蔽：跨租户与不存在对无权限方不可区分）。 */
+  getRelease(principal, releaseId) {
+    identifier(principal.actorId);
+    const release = this.store.releaseGet(releaseId);
+    if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? "")) return void 0;
+    return release;
+  }
+  /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
+   *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
+   *  tool-regression check: its receipt is recorded, but the knowledge stays CANDIDATE.
+   *
+   *  D29 legacy 收口：这是 D23 回执链路之外的进程内激活入口。调用方带 Principal 时按 kind 收口
+   *  （只有独立验证执行域 kind='validator' 可以激活；operator/agent/service 一律
+   *  KNOWLEDGE_ACTIVATION_NOT_ALLOWED，不写任何激活状态）。不带 Principal 的四参调用只保留给
+   *  部署装配的可信进程内代码（唯一写者进程/验收入口脚本）；模型与员工面没有 Principal 可传，
+   *  工具面 platform_knowledge_validate 固定以 agent 主体调用（见 cordis.ts），因此不可能自激活。 */
+  async validate(context, id, revision, validatorId, principal) {
+    if (principal !== void 0) {
+      identifier(principal.actorId);
+      if ((principal.kind ?? "agent") !== "validator") throw new Error("KNOWLEDGE_ACTIVATION_NOT_ALLOWED");
+    }
+    const record = this.get(context, id, revision);
+    if (record.state !== "CANDIDATE" || record.kind === "project_decision")
+      throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
+    if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length)
+      throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+    const suite = this.suites.get(`${context.pluginId}:${validatorId}`);
+    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+    if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
+    if (!["positive", "negative", "boundary"].every((g) => suite.cases.some((c) => c.group === g)))
+      throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
+    const results = [];
+    for (const testCase of suite.cases) {
+      try {
+        const actual = await suite.execute(structuredClone(record), structuredClone(testCase));
+        results.push({
+          id: testCase.id,
+          group: testCase.group,
+          passed: canonical(actual) === canonical(testCase.expected),
+          actualDigest: digest(actual),
+          expectedDigest: digest(testCase.expected)
+        });
+      } catch {
+        results.push({ id: testCase.id, group: testCase.group, passed: false, error: "VALIDATION_EXECUTION_FAILED" });
+      }
+    }
+    const declaredClaims = [...record.claims ?? []];
+    const binding = suite.coverage?.find((entry) => entry.knowledgeId === id);
+    const contentBindingMatches = binding?.candidateDigest === record.contentDigest;
+    const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
+    const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
+    const testsPassed = results.every((r) => r.passed);
+    const evidenceEntries = binding?.evidence ?? [];
+    const passedCaseIds = new Set(results.filter((r) => r.passed).map((r) => r.id));
+    const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+    const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid;
+    const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
+    const receipt = {
+      id: randomUUID(),
+      candidateId: id,
+      revision,
+      candidateDigest: record.contentDigest,
+      validatorId: suite.id,
+      validatorVersion: suite.version,
+      caseDigest: digest(suite.cases),
+      passed: testsPassed,
+      contentBinding: { matched: contentBindingMatches, candidateDigest: record.contentDigest, boundDigest: binding?.candidateDigest ?? null },
+      claimEvidence: { valid: evidenceValid, entries: evidenceEntries },
+      validationScope,
+      claims: { declared: declaredClaims, covered: coveredClaims, uncovered: uncoveredClaims },
+      results,
+      recordedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    this.store.transaction(() => {
+      this.store.validation(receipt.id, record, receipt);
+      const latest = this.get(context, id);
+      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== "CANDIDATE") {
+        this.store.event(id, revision, "VALIDATION_STALE_NOT_ACTIVATED", { receiptId: receipt.id });
+        return;
+      }
+      if (this.suites.get(`${context.pluginId}:${validatorId}`) !== suite) {
+        this.store.event(id, revision, "VALIDATOR_CHANGED_NOT_ACTIVATED", { receiptId: receipt.id });
+        return;
+      }
+      if (!testsPassed) {
+        this.store.event(id, revision, "VALIDATION_FAILED", { receiptId: receipt.id });
+        return;
+      }
+      if (!contentActivation) {
+        this.store.event(id, revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+          receiptId: receipt.id,
+          reason: declaredClaims.length === 0 ? "NO_DECLARED_CLAIMS" : contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
+          declaredClaims,
+          coveredClaims,
+          uncoveredClaims
+        });
+        return;
+      }
+      this.store.supersedeActive(id, revision);
+      this.store.setState(id, revision, "ACTIVE", {
+        receiptId: receipt.id,
+        validationScope,
+        validatedClaims: declaredClaims
+      });
+    });
+    return { ...receipt, state: this.get(context, id, revision).state };
+  }
+  /** KA13：为已安装套件签发跨进程验证请求；候选与套件摘要都从 store 读取，不接受模型自报。 */
+  createValidationRequestFor(context, id, revision, validatorId, actor, executionEpoch = 1) {
+    validateContext(context);
+    identifier(id);
+    identifier(actor);
+    const record = this.get(context, id, revision);
+    if (record.state !== "CANDIDATE" || record.kind === "project_decision") {
+      throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
+    }
+    if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
+      throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+    }
+    const suite = this.suites.get(`${context.pluginId}:${validatorId}`);
+    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+    if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
+    if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((c) => c.group === group))) {
+      throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
+    }
+    if (!Number.isSafeInteger(executionEpoch) || executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
+    return createValidationRequest({
+      requestId: randomUUID(),
+      actor,
+      pluginId: context.pluginId,
+      knowledgeId: id,
+      revision,
+      candidateDigest: record.contentDigest,
+      validatorId: suite.id,
+      validatorVersion: suite.version,
+      validatorDigest: validatorDigest(suite),
+      caseSetDigest: caseSetDigest(suite),
+      executionEpoch,
+      issuedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  /**
+   * Apply an out-of-process validation receipt. The center never trusts the executor's prose: the
+   * request must bind this candidate revision/digest and the installed suite, every declared case
+   * must have exactly one result, and activation follows the same claims/coverage rules as the
+   * in-process path. A receipt is recorded as evidence even when activation is refused.
+   */
+  validateWithReceipt(context, id, revision, request, receipt, allowedExecutors) {
+    validateContext(context);
+    identifier(id);
+    const record = this.get(context, id, revision);
+    const suite = this.suites.get(`${context.pluginId}:${request.validatorId}`);
+    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+    if (request.pluginId !== context.pluginId || request.knowledgeId !== id || request.revision !== revision) {
+      throw new Error("KNOWLEDGE_REQUEST_TARGET_MISMATCH");
+    }
+    if (!bindRequestCandidate(request, record)) throw new Error("KNOWLEDGE_REQUEST_DIGEST_MISMATCH");
+    if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
+      throw new Error("KNOWLEDGE_VALIDATOR_CHANGED");
+    }
+    if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error("KNOWLEDGE_CASE_SET_CHANGED");
+    const verified = verifyValidationReceipt(request, receipt, [...allowedExecutors]);
+    if (!verified.ok) throw new Error(`KNOWLEDGE_RECEIPT_REJECTED:${verified.reason}`);
+    const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
+    if (receipt.results.length !== suite.cases.length) throw new Error("KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH");
+    const seen = /* @__PURE__ */ new Set();
+    const results = receipt.results.map((result) => {
+      const expected = expectedCases.get(result.id);
+      if (!expected || seen.has(result.id)) throw new Error("KNOWLEDGE_RECEIPT_CASE_MISMATCH");
+      seen.add(result.id);
+      if (result.group !== expected.group) throw new Error("KNOWLEDGE_RECEIPT_GROUP_MISMATCH");
+      if (result.expectedDigest !== digest(expected.expected)) throw new Error("KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH");
+      return { ...result };
+    });
+    const declaredClaims = [...record.claims ?? []];
+    const binding = suite.coverage?.find((entry) => entry.knowledgeId === id);
+    const contentBindingMatches = binding?.candidateDigest === record.contentDigest;
+    const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
+    const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
+    const testsPassed = results.every((result) => result.passed);
+    const passedCaseIds = new Set(results.filter((result) => result.passed).map((result) => result.id));
+    const evidenceEntries = binding?.evidence ?? [];
+    const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+    const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid;
+    const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
+    const receiptId = receiptDigest(receipt);
+    const already = this.store.receiptByDigest(receiptId);
+    if (already) {
+      const current = this.get(context, id);
+      return {
+        receiptDigest: receiptId,
+        state: current.state,
+        ...already.outcome === "ACTIVATED" ? {} : { reason: already.outcome },
+        validationScope: already.validationScope,
+        duplicate: true
+      };
+    }
+    if (this.store.receiptByRequest(request.requestId)) throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
+    let state = record.state;
+    let reason;
+    let outcome = "NOT_APPLIED";
+    this.store.transaction(() => {
+      this.store.validation(receiptId, record, {
+        source: "cross-process",
+        requestDigest: receipt.requestDigest,
+        executorId: receipt.executorId,
+        results,
+        validationScope,
+        passed: testsPassed
+      });
+      const latest = this.get(context, id);
+      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== "CANDIDATE") {
+        this.store.event(id, revision, "VALIDATION_RECEIPT_STALE", { receiptId });
+        state = latest.state;
+        reason = "VALIDATION_STALE_NOT_ACTIVATED";
+        outcome = reason;
+        return;
+      }
+      if (!testsPassed) {
+        this.store.event(id, revision, "VALIDATION_FAILED", { receiptId, source: "cross-process" });
+        state = latest.state;
+        reason = "VALIDATION_FAILED";
+        outcome = reason;
+        return;
+      }
+      if (!contentActivation) {
+        this.store.event(id, revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+          receiptId,
+          source: "cross-process",
+          reason: declaredClaims.length === 0 ? "NO_DECLARED_CLAIMS" : contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
+          declaredClaims,
+          coveredClaims,
+          uncoveredClaims
+        });
+        state = latest.state;
+        reason = "VALIDATION_SCOPE_INSUFFICIENT";
+        outcome = reason;
+        return;
+      }
+      this.store.supersedeActive(id, revision);
+      this.store.setState(id, revision, "ACTIVE", {
+        receiptId,
+        source: "cross-process",
+        executorId: receipt.executorId,
+        validationScope,
+        validatedClaims: declaredClaims
+      });
+      state = "ACTIVE";
+      outcome = "ACTIVATED";
+    });
+    this.store.recordReceipt({
+      receiptDigest: receiptId,
+      requestId: request.requestId,
+      pluginId: context.pluginId,
+      knowledgeId: id,
+      revision,
+      executorId: receipt.executorId,
+      outcome,
+      validationScope,
+      detail: reason ? { reason } : {},
+      appliedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    return { receiptDigest: receiptId, state, ...reason ? { reason } : {}, validationScope, duplicate: false };
+  }
+  // ================= V 族：独立验证请求/回执/结局（D23 · D05 §2.4/§3） =================
+  /** 回执权限有效期（D05 V-01：默认 900 秒）；到期不可用，续期=新请求新权限。 */
+  static RECEIPT_PERMISSION_TTL_MS = 9e5;
+  /** 候选与已安装套件都从 store/注册表读取：不接受模型自报摘要、验证器或执行器目录。 */
+  technicalValidationTarget(context, id, revision, validatorId) {
+    const record = this.get(context, id, revision);
+    if (record.state !== "CANDIDATE" || record.kind === "project_decision") {
+      throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
+    }
+    if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
+      throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+    }
+    const suite = this.suites.get(`${context.pluginId}:${validatorId}`);
+    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+    if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
+    if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((testCase) => testCase.group === group))) {
+      throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
+    }
+    return { record, suite };
+  }
+  /** V-01 issueValidationRequest：中心签发请求并附一次性回执权限。
+   *  只有 operator/service（控制面派发或人工操作）可签发；普通 Agent 只能提交候选与学习个案，
+   *  拿不到请求与权限，也就没有自激活通道。同键同内容返回原请求且不重签权限。 */
+  issueValidationRequest(principal, input) {
+    identifier(principal.actorId);
+    const kind = principal.kind ?? "agent";
+    if (kind !== "operator" && kind !== "service") throw new Error("KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED");
+    if (!input || typeof input !== "object") throw new Error("KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED");
+    identifier(input.pluginId);
+    identifier(input.knowledgeId);
+    identifier(input.validatorId);
+    identifier(input.executorId);
+    if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error("KNOWLEDGE_NOT_FOUND");
+    if (!Number.isSafeInteger(input.executionEpoch) || input.executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
+    const orgId = principal.orgId ?? "";
+    const region = principal.region ?? "";
+    const context = {
+      pluginId: input.pluginId,
+      ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
+      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+      ...principal.region !== void 0 ? { region: principal.region } : {}
+    };
+    const { record, suite } = this.technicalValidationTarget(context, input.knowledgeId, input.revision, input.validatorId);
+    const suiteDigest = validatorDigest(suite);
+    const caseDigest = caseSetDigest(suite);
+    const idempotencyKey = digest({
+      pluginId: input.pluginId,
+      orgId,
+      region,
+      projectId: input.projectId ?? null,
+      knowledgeId: input.knowledgeId,
+      revision: input.revision,
+      candidateDigest: record.contentDigest,
+      validatorDigest: suiteDigest,
+      caseSetDigest: caseDigest,
+      executionEpoch: input.executionEpoch,
+      executorId: input.executorId
+    });
+    const prior = this.store.validationRequestByKey(idempotencyKey);
+    if (prior) return { ...prior.body, duplicate: true };
+    const requestId = randomUUID();
+    const issuedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const permission = {
+      permissionId: randomUUID(),
+      issuedTo: input.executorId,
+      requestId,
+      executionEpoch: input.executionEpoch,
+      issuedAt,
+      expiresAt: new Date(Date.parse(issuedAt) + _KnowledgeService.RECEIPT_PERMISSION_TTL_MS).toISOString(),
+      nonce: randomUUID()
+    };
+    const plan = {
+      pluginId: input.pluginId,
+      knowledgeId: input.knowledgeId,
+      revision: input.revision,
+      candidateDigest: record.contentDigest,
+      validatorId: suite.id,
+      validatorVersion: suite.version,
+      validatorDigest: suiteDigest,
+      caseSetDigest: caseDigest,
+      executionEpoch: input.executionEpoch,
+      executorId: input.executorId
+    };
+    const request = {
+      ...createValidationRequest({
+        requestId,
+        actor: principal.actorId,
+        pluginId: input.pluginId,
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
+        candidateDigest: record.contentDigest,
+        validatorId: suite.id,
+        validatorVersion: suite.version,
+        validatorDigest: suiteDigest,
+        caseSetDigest: caseDigest,
+        executionEpoch: input.executionEpoch,
+        issuedAt
+      }),
+      executionPlanDigest: executionPlanDigest(plan),
+      runtimeBundleDigest: runtimeBundleDigest(plan),
+      receiptPermission: permission
+    };
+    this.store.transaction(() => {
+      this.store.validationRequestInsert({
+        requestId,
+        idempotencyKey,
+        pluginId: input.pluginId,
+        orgId,
+        region,
+        ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
+        candidateDigest: record.contentDigest,
+        validatorId: suite.id,
+        validatorVersion: suite.version,
+        validatorDigest: suiteDigest,
+        caseSetDigest: caseDigest,
+        executionEpoch: input.executionEpoch,
+        issuedAt,
+        body: request
+      });
+      this.store.receiptPermissionInsert({
+        permissionId: permission.permissionId,
+        requestId,
+        issuedTo: permission.issuedTo,
+        executionEpoch: permission.executionEpoch,
+        nonce: permission.nonce,
+        issuedAt: permission.issuedAt,
+        expiresAt: permission.expiresAt
+      });
+    });
+    return { ...request, duplicate: false };
+  }
+  /** V-02 applyValidationReceipt：一次性回执核验 + 事务内 CAS 激活。
+   *  提交主体必须是被分配的执行实例（kind='validator'）且与权限 issuedTo 一致；
+   *  普通 Agent/操作者通道没有激活权。请求与权限只从中心签发台账回读，不接受调用方自造。 */
+  applyValidationReceipt(principal, input) {
+    identifier(principal.actorId);
+    if ((principal.kind ?? "agent") !== "validator") throw new Error("KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH");
+    if (!input || typeof input !== "object" || typeof input.requestId !== "string" || !input.requestId) {
+      throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+    }
+    identifier(input.requestId);
+    if (typeof input.permissionId !== "string" || !input.permissionId) throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+    identifier(input.permissionId);
+    if (!Number.isSafeInteger(input.executionEpoch) || input.executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
+    const receipt = input.receipt;
+    if (!receipt || typeof receipt !== "object") throw new Error("KNOWLEDGE_RECEIPT_REJECTED:RECEIPT_INVALID");
+    const stored = this.store.validationRequest(input.requestId);
+    if (!stored || stored.orgId !== (principal.orgId ?? "") || stored.region !== (principal.region ?? "")) {
+      throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+    }
+    const request = stored.body;
+    const permission = this.store.receiptPermission(input.permissionId);
+    if (!permission || permission.requestId !== request.requestId || request.receiptPermission?.permissionId !== permission.permissionId) {
+      throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+    }
+    if (isPermissionExpired(permission)) throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED");
+    if (input.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch) {
+      throw new Error("KNOWLEDGE_RECEIPT_EPOCH_MISMATCH");
+    }
+    if (permission.issuedTo !== principal.actorId || receipt.executorId !== principal.actorId) {
+      throw new Error("KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH");
+    }
+    const receiptId = receiptDigest(receipt);
+    const context = {
+      pluginId: stored.pluginId,
+      ...stored.projectId !== void 0 ? { projectId: stored.projectId } : {},
+      ...stored.orgId ? { orgId: stored.orgId } : {},
+      ...stored.region ? { region: stored.region } : {}
+    };
+    const already = this.store.receiptByDigest(receiptId);
+    if (already) {
+      const current = this.get(context, stored.knowledgeId, stored.revision);
+      return {
+        receiptDigest: receiptId,
+        state: current.state,
+        ...already.outcome === "ACTIVATED" ? {} : { reason: already.outcome },
+        validationScope: already.validationScope,
+        duplicate: true,
+        supersededReceipts: []
+      };
+    }
+    if (this.store.receiptByRequest(request.requestId)) throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
+    const verified = verifyValidationReceiptV2(request, receipt);
+    const emptyResults = !verified.ok && verified.reason === "RESULTS_EMPTY";
+    if (!verified.ok && !emptyResults) throw new Error(receiptRejectionCode(verified.reason));
+    const suite = this.suites.get(`${stored.pluginId}:${request.validatorId}`);
+    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+    if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
+      throw new Error("KNOWLEDGE_VALIDATOR_CHANGED");
+    }
+    if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error("KNOWLEDGE_CASE_SET_CHANGED");
+    const results = [];
+    if (!emptyResults) {
+      const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
+      if (receipt.results.length !== suite.cases.length) throw new Error("KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH");
+      const seen = /* @__PURE__ */ new Set();
+      for (const result of receipt.results) {
+        const expected = expectedCases.get(result.id);
+        if (!expected || seen.has(result.id)) throw new Error("KNOWLEDGE_RECEIPT_CASE_MISMATCH");
+        seen.add(result.id);
+        if (result.group !== expected.group) throw new Error("KNOWLEDGE_RECEIPT_GROUP_MISMATCH");
+        if (result.expectedDigest !== digest(expected.expected)) throw new Error("KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH");
+        results.push({ ...result });
+      }
+    }
+    let state = "CANDIDATE";
+    let reason;
+    let validationScope = "TOOL_REGRESSION_ONLY";
+    let driftReason;
+    let coverageEmpty = emptyResults;
+    const appliedAt = (/* @__PURE__ */ new Date()).toISOString();
+    this.store.transaction(() => {
+      const validated = this.store.get(stored.knowledgeId, stored.revision);
+      const current = this.store.get(stored.knowledgeId);
+      if (!validated || !current) throw new Error("KNOWLEDGE_NOT_FOUND");
+      if (!this.store.consumeReceiptPermission(permission.permissionId, receiptId, appliedAt)) {
+        throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
+      }
+      const withdrawal = this.store.releaseWithdrawal(stored.knowledgeId, stored.revision);
+      const drift = current.revision !== stored.revision || validated.contentDigest !== request.candidateDigest || validated.state !== "CANDIDATE" || current.kind === "project_decision" || validated.kind === "project_decision" || withdrawal !== void 0;
+      const writeEvidence = (scope, passed) => this.store.validation(receiptId, validated, {
+        source: "cross-process",
+        requestId: request.requestId,
+        permissionId: permission.permissionId,
+        requestDigest: receipt.requestDigest,
+        executorId: receipt.executorId,
+        executionEpoch: request.executionEpoch,
+        executionPlanDigest: request.executionPlanDigest,
+        runtimeBundleDigest: request.runtimeBundleDigest,
+        results,
+        passed,
+        validationScope: scope,
+        ...receipt.startedAt !== void 0 ? { startedAt: receipt.startedAt } : {},
+        ...receipt.finishedAt !== void 0 ? { finishedAt: receipt.finishedAt } : {},
+        ...receipt.exit !== void 0 ? { exit: receipt.exit } : {}
+      });
+      const finish = (outcome, scope, projection, why) => {
+        this.store.recordReceipt({
+          receiptDigest: receiptId,
+          requestId: request.requestId,
+          pluginId: stored.pluginId,
+          knowledgeId: stored.knowledgeId,
+          revision: stored.revision,
+          executorId: receipt.executorId,
+          outcome,
+          validationScope: scope,
+          detail: {
+            ...why !== void 0 ? { reason: why } : {},
+            executionEpoch: request.executionEpoch,
+            permissionId: permission.permissionId
+          },
+          appliedAt
+        });
+        this.store.validationOutcomeAppend({
+          idempotencyKey: `validation:${receiptId}:${projection}`,
+          pluginId: stored.pluginId,
+          knowledgeId: stored.knowledgeId,
+          revision: stored.revision,
+          candidateDigest: request.candidateDigest,
+          kind: projection,
+          receiptDigest: receiptId,
+          ...why !== void 0 ? { reason: why } : {},
+          detail: { executionEpoch: request.executionEpoch, permissionId: permission.permissionId, validationScope: scope },
+          recordedAt: appliedAt
+        });
+        state = outcome === "ACTIVATED" ? "ACTIVE" : validated.state;
+        reason = why;
+        validationScope = scope;
+      };
+      if (drift) {
+        driftReason = withdrawal !== void 0 ? "WITHDRAWN" : "REVISION_DRIFT";
+        writeEvidence("TOOL_REGRESSION_ONLY", false);
+        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_RECEIPT_STALE", {
+          receiptId,
+          reason: driftReason,
+          executorId: receipt.executorId
+        });
+        finish(driftReason, "TOOL_REGRESSION_ONLY", "RETRY", "VALIDATION_STALE_NOT_ACTIVATED");
+        return;
+      }
+      const declaredClaims = [...validated.claims ?? []];
+      const binding = suite.coverage?.find((entry) => entry.knowledgeId === validated.knowledgeId);
+      const contentBindingMatches = binding?.candidateDigest === validated.contentDigest;
+      const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
+      const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
+      const testsPassed = results.length > 0 && results.every((result) => result.passed);
+      const passedCaseIds = new Set(results.filter((result) => result.passed).map((result) => result.id));
+      const evidenceEntries = binding?.evidence ?? [];
+      const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+      if (results.length === 0 || declaredClaims.length === 0) {
+        writeEvidence("TOOL_REGRESSION_ONLY", false);
+        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+          receiptId,
+          source: "cross-process",
+          reason: results.length === 0 ? "NO_CASE_RESULTS" : "NO_DECLARED_CLAIMS",
+          declaredClaims,
+          coveredClaims
+        });
+        coverageEmpty = true;
+        finish("COVERAGE_EMPTY", "TOOL_REGRESSION_ONLY", "RETRY", "COVERAGE_EMPTY");
+        return;
+      }
+      if (!testsPassed) {
+        writeEvidence("TOOL_REGRESSION_ONLY", false);
+        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_FAILED", { receiptId, source: "cross-process" });
+        finish("VALIDATION_FAILED", "TOOL_REGRESSION_ONLY", "RETRY", "VALIDATION_FAILED");
+        return;
+      }
+      const contentActivation = contentBindingMatches === true && uncoveredClaims.length === 0 && evidenceValid;
+      if (!contentActivation) {
+        writeEvidence("TOOL_REGRESSION_ONLY", true);
+        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+          receiptId,
+          source: "cross-process",
+          reason: contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
+          declaredClaims,
+          coveredClaims,
+          uncoveredClaims
+        });
+        finish("VALIDATION_SCOPE_INSUFFICIENT", "TOOL_REGRESSION_ONLY", "NO_OUTPUT", "VALIDATION_SCOPE_INSUFFICIENT");
+        return;
+      }
+      writeEvidence("CONTENT_CLAIMS", true);
+      this.store.supersedeActive(stored.knowledgeId, stored.revision);
+      this.store.setState(stored.knowledgeId, stored.revision, "ACTIVE", {
+        receiptId,
+        source: "cross-process",
+        executorId: receipt.executorId,
+        permissionId: permission.permissionId,
+        validationScope: "CONTENT_CLAIMS",
+        validatedClaims: declaredClaims
+      });
+      state = "ACTIVE";
+      finish("ACTIVATED", "CONTENT_CLAIMS", "ANALYSED");
+    });
+    if (driftReason !== void 0) throw new Error("KNOWLEDGE_RECEIPT_REVISION_DRIFT");
+    if (coverageEmpty) throw new Error("KNOWLEDGE_RECEIPT_COVERAGE_EMPTY");
+    return {
+      receiptDigest: receiptId,
+      state,
+      ...reason !== void 0 ? { reason } : {},
+      validationScope,
+      duplicate: false,
+      supersededReceipts: []
+    };
+  }
+  /** V-03 queryValidationOutcome：只增不改的结局投影（ANALYSED/NO_OUTPUT/CANDIDATE/RETRY）。 */
+  queryValidationOutcome(principal, input) {
+    identifier(principal.actorId);
+    identifier(input.pluginId);
+    identifier(input.knowledgeId);
+    if (input.revision !== void 0 && (!Number.isSafeInteger(input.revision) || input.revision < 1)) {
+      throw new Error("KNOWLEDGE_NOT_FOUND");
+    }
+    const context = {
+      pluginId: input.pluginId,
+      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+      ...principal.region !== void 0 ? { region: principal.region } : {}
+    };
+    const record = input.revision === void 0 ? this.get(context, input.knowledgeId) : this.get(context, input.knowledgeId, input.revision);
+    const rows = this.store.validationOutcomes(input.knowledgeId, input.revision);
+    const outcomes = rows.map((row) => ({
+      kind: row.kind,
+      revision: row.revision,
+      at: row.recordedAt,
+      ...row.reason !== void 0 ? { reason: row.reason } : {},
+      ...row.receiptDigest !== void 0 ? { receiptDigest: row.receiptDigest } : {}
+    }));
+    const activation = [...rows].reverse().find((row) => row.kind === "ANALYSED" && row.receiptDigest !== void 0);
+    const activationEpoch = activation?.detail?.executionEpoch;
+    return {
+      knowledgeId: input.knowledgeId,
+      revision: record.revision,
+      candidateDigest: record.contentDigest,
+      outcomes,
+      ...activation !== void 0 && activation.receiptDigest !== void 0 ? {
+        lastActivation: {
+          receiptDigest: activation.receiptDigest,
+          at: activation.recordedAt,
+          ...activationEpoch !== void 0 ? { executionEpoch: activationEpoch } : {}
+        }
+      } : {}
+    };
+  }
+  /** Learning/validation event feed for one knowledge id; visibility is enforced before any row loads. */
+  events(context, knowledgeId, offset = 0, limit = 50) {
+    validateContext(context);
+    identifier(knowledgeId);
+    this.get(context, knowledgeId);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new Error("KNOWLEDGE_PAGE_INVALID");
+    const items = this.store.recentEvents(knowledgeId, offset, limit);
+    return { items, total: this.store.countEvents(knowledgeId), offset };
+  }
+  /** KA14：检查运行快照所绑定的知识引用是否已被撤回/冲突/替代，便于工作台如实提示重新评估。
+   *  不修改快照、不改写历史；运行事实仍由控制面拥有。 */
+  checkSnapshotImpact(context, snapshot) {
+    validateContext(context);
+    const affected = [];
+    let unchanged = 0;
+    for (const ref of snapshot.records ?? []) {
+      if (typeof ref?.knowledgeId !== "string" || !Number.isSafeInteger(ref.revision)) continue;
+      let current;
+      try {
+        current = this.get(context, ref.knowledgeId);
+      } catch {
+        unchanged++;
+        continue;
+      }
+      if (current.state === "REVOKED" || current.state === "CONFLICT" || current.revision > ref.revision)
+        affected.push({
+          knowledgeId: ref.knowledgeId,
+          boundRevision: ref.revision,
+          currentState: current.state,
+          currentRevision: current.revision
+        });
+      else unchanged++;
+    }
+    return { affected, unchanged };
+  }
+  // ================= L01-B/C 经验反馈 / 评估 / 学习运行时开关 =================
+  /** 学习闭环状态：无标志行 = ENABLED（既有部署行为不变）。 */
+  learningState() {
+    const flag = this.store.flags("learning");
+    return {
+      enabled: flag?.value !== "DISABLED",
+      ...flag?.code !== void 0 ? { code: flag.code } : {},
+      ...flag ? { updatedBy: flag.updatedBy, updatedAt: flag.updatedAt } : {},
+      events: this.store.flagEvents("learning", 20)
+    };
+  }
+  /** 停用/恢复学习闭环：仅 operator 主体；停用期间 capture/反馈失败关闭（LEARNING_DISABLED），
+   *  检索、验证、消费、快照与发布继续工作——停用学习不得阻断普通任务。 */
+  setLearningEnabled(principal, enabled, code = "OPERATOR_REQUEST") {
+    if (principal.kind !== "operator") throw new Error("LEARNING_FLAG_PRINCIPAL_INVALID");
+    if (typeof enabled !== "boolean") throw new Error("LEARNING_FLAG_VALUE_INVALID");
+    const parsed = validateLearningFlagCode(code);
+    this.store.transaction(
+      () => this.store.flagSet("learning", enabled ? "ENABLED" : "DISABLED", principal.actorId, (/* @__PURE__ */ new Date()).toISOString(), parsed)
+    );
+  }
+  tenantFlagKey(tenant) {
+    if (tenant.orgId !== void 0) identifier(tenant.orgId);
+    if (tenant.region !== void 0) identifier(tenant.region);
+    if (tenant.orgId === void 0 && tenant.region === void 0) throw new Error("LEARNING_FLAG_TENANT_REQUIRED");
+    return `learning@${tenant.orgId ?? ""}@${tenant.region ?? ""}`;
+  }
+  /** 组织级学习开关：租户键优先于全局键；未设置租户键时回落全局。 */
+  setTenantLearningEnabled(principal, tenant, enabled, code = "OPERATOR_REQUEST") {
+    if (principal.kind !== "operator") throw new Error("LEARNING_FLAG_PRINCIPAL_INVALID");
+    if (typeof enabled !== "boolean") throw new Error("LEARNING_FLAG_VALUE_INVALID");
+    const parsed = validateLearningFlagCode(code);
+    const key = this.tenantFlagKey(tenant);
+    this.store.transaction(
+      () => this.store.flagSet(key, enabled ? "ENABLED" : "DISABLED", principal.actorId, (/* @__PURE__ */ new Date()).toISOString(), parsed)
+    );
+  }
+  tenantLearningState(tenant) {
+    const key = this.tenantFlagKey(tenant);
+    const tenantFlag = this.store.flags(key);
+    if (tenantFlag) {
+      return {
+        enabled: tenantFlag.value !== "DISABLED",
+        scope: "tenant",
+        ...tenantFlag.code !== void 0 ? { code: tenantFlag.code } : {},
+        ...tenantFlag.updatedAt !== void 0 ? { updatedAt: tenantFlag.updatedAt } : {}
+      };
+    }
+    const global = this.store.flags("learning");
+    return {
+      enabled: global?.value !== "DISABLED",
+      scope: "global",
+      ...global?.code !== void 0 ? { code: global.code } : {},
+      ...global?.updatedAt !== void 0 ? { updatedAt: global.updatedAt } : {}
+    };
+  }
+  ensureLearningEnabled(context) {
+    if (context.orgId !== void 0 || context.region !== void 0) {
+      const tenantFlag = this.store.flags(`learning@${context.orgId ?? ""}@${context.region ?? ""}`);
+      if (tenantFlag) {
+        if (tenantFlag.value === "DISABLED") throw new Error("LEARNING_DISABLED");
+        return;
+      }
+    }
+    if (this.store.flags("learning")?.value === "DISABLED") throw new Error("LEARNING_DISABLED");
+  }
+  /** 反馈账本：RETRIEVED/USED 是调用方陈述（必须带 runId 审计引用）；VALIDATED 必须命中该修订
+   *  已应用的独立验证回执（ACTIVATED），工具成功或模型自评无法产生；CORRECTED 仅 operator 可记。
+   *  账本无自由文本通道，敏感失败样本不能借反馈回灌经验库。 */
+  recordFeedback(context, principal, input) {
+    validateContext(context);
+    const parsed = validateFeedbackInput(input);
+    this.ensureLearningEnabled(context);
+    identifier(principal.actorId);
+    this.get(context, parsed.knowledgeId);
+    const target = this.store.get(parsed.knowledgeId, parsed.revision);
+    if (!target || !this.visible(context, target)) throw new Error("KNOWLEDGE_NOT_FOUND");
+    if (parsed.kind === "VALIDATED") {
+      const activated = this.store.receiptsFor(parsed.knowledgeId, parsed.revision).some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === "ACTIVATED");
+      if (!activated) throw new Error("FEEDBACK_VALIDATION_EVIDENCE_REQUIRED");
+    }
+    if (parsed.kind === "CORRECTED" && principal.kind !== "operator")
+      throw new Error("FEEDBACK_CORRECTION_PRINCIPAL_INVALID");
+    const feedback = {
+      feedbackId: randomUUID(),
+      orgId: context.orgId ?? "",
+      region: context.region ?? "",
+      pluginId: context.pluginId,
+      knowledgeId: parsed.knowledgeId,
+      revision: parsed.revision,
+      kind: parsed.kind,
+      ...parsed.runId !== void 0 ? { runId: parsed.runId } : {},
+      ...parsed.correctionCode !== void 0 ? { correctionCode: parsed.correctionCode } : {},
+      recordedBy: principal.actorId,
+      recordedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const outcome = this.store.transaction(() => {
+      const written = this.store.feedbackInsert(feedback);
+      if (!written.duplicate) {
+        this.store.event(parsed.knowledgeId, parsed.revision, `FEEDBACK_${parsed.kind}`, {
+          kind: parsed.kind,
+          ...parsed.runId !== void 0 ? { runId: parsed.runId } : {},
+          ...parsed.correctionCode !== void 0 ? { correctionCode: parsed.correctionCode } : {},
+          recordedBy: principal.actorId
+        });
+      }
+      if (parsed.kind === "CORRECTED" && this.autoRecallThreshold !== void 0 && target.state === "ACTIVE") {
+        const corrections = this.store.feedbackCounts(parsed.knowledgeId, parsed.revision).CORRECTED;
+        if (corrections >= this.autoRecallThreshold) {
+          this.store.setState(parsed.knowledgeId, parsed.revision, "REVOKED", {
+            reason: "AUTO_RECALLED_BY_CORRECTIONS",
+            code: "SAFETY",
+            corrections,
+            threshold: this.autoRecallThreshold
+          });
+          this.store.event(parsed.knowledgeId, parsed.revision, "AUTO_RECALLED", {
+            corrections,
+            threshold: this.autoRecallThreshold,
+            recordedBy: principal.actorId
+          });
+        }
+      }
+      return written;
+    });
+    return { feedback: outcome.record, duplicate: outcome.duplicate };
+  }
+  /** 账本分页：先做可见性判定，再加载任何反馈行。 */
+  feedback(context, knowledgeId, options = {}) {
+    validateContext(context);
+    identifier(knowledgeId);
+    this.get(context, knowledgeId);
+    const { offset = 0, limit = 50 } = options;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new Error("KNOWLEDGE_PAGE_INVALID");
+    if (options.revision !== void 0 && (!Number.isSafeInteger(options.revision) || options.revision < 1))
+      throw new Error("KNOWLEDGE_REVISION_INVALID");
+    const page = this.store.feedbackList(knowledgeId, {
+      ...options.revision !== void 0 ? { revision: options.revision } : {},
+      offset,
+      limit
+    });
+    return { items: page.items, total: page.total, offset };
+  }
+  // ── L01-B/C 收口：再验证请求（治理动作） + 运行使用聚合（跨服务读取的显式通道） ─────────
+  /** 提出再验证请求：附着到具体修订；同一目标的 OPEN 请求幂等。操作者治理动作，agent 不可发起。 */
+  requestRevalidation(context, principal, input) {
+    validateContext(context);
+    if (principal.kind !== "operator") throw new Error("KNOWLEDGE_REVALIDATION_NOT_ALLOWED");
+    identifier(principal.actorId);
+    identifier(input.knowledgeId);
+    if (!CORRECTION_CODES.includes(input.reasonCode)) throw new Error("KNOWLEDGE_REVALIDATION_REASON_INVALID");
+    if (input.note !== void 0 && (typeof input.note !== "string" || input.note.length > 500))
+      throw new Error("KNOWLEDGE_REVALIDATION_NOTE_INVALID");
+    if (input.note !== void 0 && /\d{12,}/.test(input.note)) throw new Error("KNOWLEDGE_REVALIDATION_NOTE_INVALID");
+    const target = this.get(context, input.knowledgeId);
+    const revision = input.revision ?? target.revision;
+    const stored = this.store.get(input.knowledgeId, revision);
+    if (!stored || !this.visible(context, stored)) throw new Error("KNOWLEDGE_NOT_FOUND");
+    const request = {
+      requestId: randomUUID(),
+      orgId: context.orgId ?? "",
+      region: context.region ?? "",
+      pluginId: context.pluginId,
+      knowledgeId: input.knowledgeId,
+      revision,
+      reasonCode: input.reasonCode,
+      ...input.note !== void 0 ? { note: input.note } : {},
+      requestedBy: principal.actorId,
+      state: "OPEN",
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const outcome = this.store.transaction(() => {
+      const written = this.store.revalidationInsert(request);
+      if (!written.duplicate) {
+        this.store.event(input.knowledgeId, revision, "REVALIDATION_REQUESTED", {
+          requestId: written.record.requestId,
+          reasonCode: input.reasonCode,
+          requestedBy: principal.actorId
+        });
+      }
+      return written;
+    });
+    return { request: outcome.record, duplicate: outcome.duplicate };
+  }
+  /** 再验证请求列表：可见性先于加载；行按租户/插件过滤。 */
+  revalidationRequests(context, options = {}) {
+    validateContext(context);
+    if (options.knowledgeId !== void 0) {
+      identifier(options.knowledgeId);
+      this.get(context, options.knowledgeId);
+    }
+    const rows = this.store.revalidationList(options.knowledgeId, options.state);
+    const orgId = context.orgId ?? "";
+    const region = context.region ?? "";
+    return rows.filter((row) => row.pluginId === context.pluginId && row.orgId === orgId && row.region === region);
+  }
+  /** 人工关闭（已人工复核）：仅 operator；目标必须可见。 */
+  resolveRevalidation(context, requestId, principal) {
+    validateContext(context);
+    identifier(requestId);
+    if (principal.kind !== "operator") throw new Error("KNOWLEDGE_REVALIDATION_NOT_ALLOWED");
+    const rows = this.store.revalidationList(void 0, "OPEN");
+    const row = rows.find((item) => item.requestId === requestId) ?? this.store.revalidationList(void 0, "DONE").find((item) => item.requestId === requestId);
+    if (!row) throw new Error("KNOWLEDGE_REVALIDATION_NOT_FOUND");
+    this.get(context, row.knowledgeId);
+    this.store.revalidationClose(requestId, (/* @__PURE__ */ new Date()).toISOString());
+    this.store.event(row.knowledgeId, row.revision, "REVALIDATION_RESOLVED", { requestId, resolvedBy: principal.actorId });
+  }
+  /** 控制面在 Run 终态推送的聚合使用账：只有 runId/目标/结局枚举，绝无业务内容或项目标识。
+   *  这是评估“失败率/纠后使用”所需的跨服务读取通道（L01-C §7.3），以 L01 允许的审计关系形式存在。 */
+  recordRunKnowledgeUsage(principal, input) {
+    identifier(principal.actorId);
+    if (principal.kind !== "service") throw new Error("KNOWLEDGE_RUN_USAGE_NOT_ALLOWED");
+    identifier(input.runId);
+    if (!Array.isArray(input.usages) || input.usages.length === 0 || input.usages.length > 256)
+      throw new Error("KNOWLEDGE_RUN_USAGE_INVALID");
+    const rows = [];
+    for (const usage of input.usages) {
+      identifier(usage.knowledgeId);
+      if (!Number.isSafeInteger(usage.revision) || usage.revision < 1) throw new Error("KNOWLEDGE_RUN_USAGE_INVALID");
+      if (!["SUCCEEDED", "FAILED", "CANCELLED", "UNKNOWN"].includes(usage.outcome))
+        throw new Error("KNOWLEDGE_RUN_USAGE_INVALID");
+      const record = this.store.get(usage.knowledgeId, usage.revision);
+      if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
+      rows.push({
+        runId: input.runId,
+        knowledgeId: usage.knowledgeId,
+        revision: usage.revision,
+        outcome: usage.outcome,
+        recordedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    }
+    this.store.runUsageUpsert(rows);
+    return { recorded: rows.length };
+  }
+  /** 评估报告：只报告账本与回执可度量的事实（采用率、纠正率、验证通过率）。
+   *  同类失败复发率/回归需要控制面 Run 历史与独立评测，本方法不伪造这些指标。 */
+  evaluationReport(principal, input) {
+    const tenant = this.principalTenant(principal);
+    identifier(input.pluginId);
+    const records = this.store.scoped(input.pluginId, void 0, tenant);
+    const latest = /* @__PURE__ */ new Map();
+    for (const record of records) if (!latest.has(record.knowledgeId)) latest.set(record.knowledgeId, record);
+    const totalsFeedback = { RETRIEVED: 0, USED: 0, VALIDATED: 0, CORRECTED: 0 };
+    const totalsUsage = { runs: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 };
+    let receipts = 0;
+    let activated = 0;
+    const items = [...latest.values()].map((record) => {
+      const feedback = this.store.feedbackCounts(record.knowledgeId, record.revision);
+      const applied = this.store.receiptsFor(record.knowledgeId, record.revision);
+      const targetActivated = applied.filter((receipt) => receipt.outcome === "ACTIVATED").length;
+      for (const kind of ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"]) totalsFeedback[kind] += feedback[kind];
+      receipts += applied.length;
+      activated += targetActivated;
+      const usage = this.store.runUsageFor(record.knowledgeId, record.revision);
+      totalsUsage.runs += usage.runs;
+      totalsUsage.succeeded += usage.succeeded;
+      totalsUsage.failed += usage.failed;
+      totalsUsage.cancelled += usage.cancelled;
+      totalsUsage.unknown += usage.unknown;
+      const revalidationOpen = this.store.revalidationOpenTargets([
+        { knowledgeId: record.knowledgeId, revision: record.revision }
+      ]).size > 0;
+      return {
+        knowledgeId: record.knowledgeId,
+        revision: record.revision,
+        state: record.state,
+        feedback,
+        adoptionRate: feedback.RETRIEVED > 0 ? feedback.USED / feedback.RETRIEVED : null,
+        correctionRate: feedback.USED > 0 ? feedback.CORRECTED / feedback.USED : null,
+        validation: {
+          receipts: applied.length,
+          activated: targetActivated,
+          passRate: applied.length > 0 ? targetActivated / applied.length : null
+        },
+        ...revalidationOpen ? { revalidationPending: true } : {},
+        runUsage: usage
+      };
+    });
+    const learning = this.store.flags("learning");
+    return {
+      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      pluginId: input.pluginId,
+      orgId: tenant.orgId ?? "",
+      region: tenant.region ?? "",
+      learning: {
+        enabled: learning?.value !== "DISABLED",
+        ...learning?.code !== void 0 ? { code: learning.code } : {},
+        ...learning?.updatedAt !== void 0 ? { updatedAt: learning.updatedAt } : {}
+      },
+      items,
+      totals: {
+        entries: items.length,
+        feedback: totalsFeedback,
+        adoptionRate: totalsFeedback.RETRIEVED > 0 ? totalsFeedback.USED / totalsFeedback.RETRIEVED : null,
+        correctionRate: totalsFeedback.USED > 0 ? totalsFeedback.CORRECTED / totalsFeedback.USED : null,
+        validation: {
+          receipts,
+          activated,
+          passRate: receipts > 0 ? activated / receipts : null
+        },
+        usage: {
+          ...totalsUsage,
+          failureRate: totalsUsage.runs > 0 ? totalsUsage.failed / totalsUsage.runs : null
+        }
+      },
+      requiresRunHistory: ["recurrenceRate", "regressionRate"]
+    };
+  }
+  /** 替代关系：旧修订置 SUPERSEDED 并记录替代目标；新目标必须可见且 ACTIVE。 */
+  supersede(context, id, expectedRevision, replacementKnowledgeId) {
+    validateContext(context);
+    identifier(id);
+    identifier(replacementKnowledgeId);
+    if (id === replacementKnowledgeId) throw new Error("KNOWLEDGE_SUPERSEDE_INVALID");
+    this.store.transaction(() => {
+      const record = this.get(context, id);
+      if (record.revision !== expectedRevision) throw new Error("KNOWLEDGE_REVISION_STALE");
+      const replacement = this.get(context, replacementKnowledgeId);
+      if (replacement.state !== "ACTIVE") throw new Error("KNOWLEDGE_SUPERSEDE_TARGET_NOT_ACTIVE");
+      this.store.setState(id, expectedRevision, "SUPERSEDED", {
+        replacementKnowledgeId,
+        replacementRevision: replacement.revision
+      });
+    });
+  }
+  setState(context, id, expectedRevision, state, reason, code) {
+    if (!["CONFLICT", "REVOKED", "SUPERSEDED"].includes(state) || !reason.trim())
+      throw new Error("KNOWLEDGE_TRANSITION_INVALID");
+    const parsedCode = code === void 0 ? void 0 : validateRevocationCode(code);
+    this.store.transaction(() => {
+      const record = this.get(context, id);
+      if (record.revision !== expectedRevision) throw new Error("KNOWLEDGE_REVISION_STALE");
+      for (const row of this.store.scoped(context.pluginId, context.projectId, { orgId: context.orgId, region: context.region }).filter((r) => r.knowledgeId === id && (r.state === "ACTIVE" || r.revision === expectedRevision))) {
+        this.store.setState(id, row.revision, state, { reason, ...parsedCode !== void 0 ? { code: parsedCode } : {} });
+      }
+    });
+  }
+  snapshot(context, runId) {
+    validateContext(context);
+    identifier(runId);
+    return this.store.transaction(() => this.createSnapshot(context, runId));
+  }
+  /** 文档语料摄入（KA10）：按文档整体幂等重导；digest 与分片数不变时跳过写入。 */
+  ingestDocument(docPath, text2) {
+    this.rejectLegacyExperienceWrite();
+    if (typeof docPath !== "string" || !docPath || docPath.length > 512 || docPath.startsWith("/") || /^[A-Za-z]:[\\/]/.test(docPath) || docPath.split(/[\\/]/).some((segment) => segment === ".." || segment === ""))
+      throw new Error("KNOWLEDGE_DOC_PATH_INVALID");
+    if (typeof text2 !== "string" || !text2.trim()) throw new Error("KNOWLEDGE_DOC_BODY_INVALID");
+    if (text2.length > 2e6) throw new Error("KNOWLEDGE_DOC_BODY_TOO_LARGE");
+    const entry = documentEntry(docPath, text2);
+    const state = this.store.corpusDocState(docPath);
+    if (state && state.docDigest === entry.docDigest && state.chunks === entry.chunks.length)
+      return { docPath, docDigest: entry.docDigest, chunks: entry.chunks.length, skipped: true };
+    const result = this.store.replaceDocChunks(docPath, entry.docDigest, entry.chunks);
+    return { ...result, skipped: false };
+  }
+  /** 文档语料检索：返回可点击引用（doc_path + 行号 + 标题路径），引用不替代原文。 */
+  searchCorpus(options) {
+    const { offset = 0, limit = 20 } = options;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new Error("KNOWLEDGE_PAGE_INVALID");
+    const terms = (options.query ?? "").normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) throw new Error("KNOWLEDGE_QUERY_REQUIRED");
+    const mapRow = (row) => {
+      const body = String(row.body ?? "");
+      return {
+        docPath: String(row.doc_path),
+        docDigest: String(row.doc_digest),
+        lineStart: Number(row.line_start),
+        lineEnd: Number(row.line_end),
+        heading: String(row.heading),
+        headingPath: String(row.heading_path ?? "").split(" / "),
+        locale: String(row.locale),
+        bodyChars: body.length,
+        excerpt: body.length > 240 ? body.slice(0, 240) + "\u2026" : body,
+        citation: `${String(row.doc_path)}#L${Number(row.line_start)}-L${Number(row.line_end)}`
+      };
+    };
+    const ftsEligible = this.store.chunksFtsEnabled && terms.length > 0 && terms.every((term) => [...term].length >= 3 && !term.includes('"'));
+    if (ftsEligible) {
+      const match = terms.map((term) => `"${term}"`).join(" ");
+      const page2 = this.store.searchChunksFts(match, offset, limit, options.docPrefixes);
+      return {
+        items: page2.items.map(mapRow),
+        total: page2.total,
+        offset,
+        nextOffset: offset + limit < page2.total ? offset + limit : null,
+        searchMode: "FTS5_TRIGRAM"
+      };
+    }
+    const page = this.store.searchChunksLike(terms, offset, limit, options.docPrefixes);
+    return {
+      items: page.items.map(mapRow),
+      total: page.total,
+      offset,
+      nextOffset: offset + limit < page.total ? offset + limit : null,
+      searchMode: "SQL_LIKE"
+    };
+  }
+  createSnapshot(context, runId) {
+    const resolved = readSnapshot(this.store.path, context);
+    if (!resolved) throw new Error("KNOWLEDGE_SNAPSHOT_UNAVAILABLE");
+    const snapshot = { context: resolved.context, records: resolved.records, snapshotDigest: resolved.snapshotDigest };
+    this.store.saveSnapshot(this.snapshotKey(context, runId), snapshot);
+    return snapshot;
+  }
+  snapshotKey(context, runId) {
+    return JSON.stringify([context.pluginId, context.projectId ?? null, context.orgId ?? "", context.region ?? "", runId]);
+  }
+  /** KA16：一致备份（由部署/运维调用；知识服务仍是唯一写者，备份只读源库）。 */
+  backup(targetPath) {
+    if (typeof targetPath !== "string" || !targetPath.trim()) throw new Error("KNOWLEDGE_BACKUP_PATH_INVALID");
+    this.store.backup(targetPath);
+  }
+  readSnapshot(context, runId) {
+    validateContext(context);
+    identifier(runId);
+    return this.store.snapshot(this.snapshotKey(context, runId));
+  }
+};
+export {
+  KnowledgeService
+};
+//# sourceMappingURL=service.js.map

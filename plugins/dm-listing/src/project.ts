@@ -3,6 +3,8 @@ import {readdir,lstat,realpath} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute,sep,dirname} from 'node:path';
 import {Workbook,ListingError,type AlsSheetContent} from './workbook.js';
 import {readRegularFile,sha256} from './runner.js';
+import {isWithin,resolveWithin} from './path-boundary.js';
+export {isWithin} from './path-boundary.js';
 
 const MAX_FILES=5000,MAX_DEPTH=8,MAX_READ=16*1024*1024;
 const LOCK=/^~\$/;
@@ -16,7 +18,7 @@ export interface ProjectScan {
 async function walk(root:string,current:string,depth:number,seenReal:Set<string>,files:ProjectFile[],
   digestLimit:number,inventoryLimit:number):Promise<void> {
   if(depth>MAX_DEPTH)throw new ListingError('PROJECT_DEPTH_LIMIT');
-  const real=await realpath(current);
+  const real=await resolveWithin(root,current);
   if(seenReal.has(real))return;seenReal.add(real);
   for(const name of (await readdir(current)).sort()){
     if(LOCK.test(name)||name.startsWith('.'))continue;
@@ -33,7 +35,8 @@ async function walk(root:string,current:string,depth:number,seenReal:Set<string>
       if(files.length>MAX_FILES)throw new ListingError('PROJECT_FILE_LIMIT');
       continue;
     }
-    const bytes=info.size<=digestLimit?await readRegularFile(path,digestLimit):undefined;
+    await resolveWithin(root,path);
+    const bytes=info.size<=digestLimit?await readRegularFile(path,digestLimit,root):undefined;
     files.push({path:relativePath,name,kind:KIND(name),bytes:info.size,sha256:bytes?sha256(bytes):'',
       ...(bytes?{}:{sha256Skipped:'DIGEST_SIZE_LIMIT'})});
     if(files.length>MAX_FILES)throw new ListingError('PROJECT_FILE_LIMIT');
@@ -68,20 +71,21 @@ export async function scanProject(directory:string,limits?:{digestLimit?:number;
     specWorkbook:unique(candidates.specWorkbook,50),alsWorkbook:unique(candidates.alsWorkbook,50),
     dataDirectories:unique(candidates.dataDirectories,50),programs:unique(candidates.programs,100)}};
 }
-/** Resolve a project-relative path and confirm it stays under the project root. */
+/** Resolve a project-relative path and confirm its actual target stays under the root. */
 async function locate(directory:string,path:string):Promise<{root:string;absolute:string}> {
   if(typeof path!=='string'||!path||path.length>1024||isAbsolute(path))throw new ListingError('PROJECT_PATH_INVALID');
   const root=await realpath(resolve(directory));
   const absolute=resolve(root,path);
   if(!isWithin(root,absolute))throw new ListingError('PROJECT_PATH_OUTSIDE_ROOT');
+  await resolveWithin(root,absolute);
   const info=await lstat(absolute);
   if(!info.isFile()||info.isSymbolicLink())throw new ListingError('PROJECT_FILE_INVALID');
   return {root,absolute};
 }
 /** Read any sheet (Cover included) of a project workbook, with optional row window and integrity metadata. */
 export async function readProjectWorksheet(directory:string,workbookPath:string,sheetId:string,window?:{startRow:number;endRow:number}) {
-  const {absolute}=await locate(directory,workbookPath);
-  const bytes=await readRegularFile(absolute,MAX_READ);
+  const {root,absolute}=await locate(directory,workbookPath);
+  const bytes=await readRegularFile(absolute,MAX_READ,root);
   const digest=sha256(bytes);
   const wb=await Workbook.open(bytes);
   try{
@@ -92,13 +96,9 @@ export async function readProjectWorksheet(directory:string,workbookPath:string,
 }
 /** Read a non-workbook project artifact with size bound, digest and text/二进制分级返回. */
 export async function readProjectArtifact(directory:string,path:string,limit=8*1024*1024) {
-  const {absolute}=await locate(directory,path);
-  const bytes=await readRegularFile(absolute,Math.min(limit,MAX_READ));
+  const {root,absolute}=await locate(directory,path);
+  const bytes=await readRegularFile(absolute,Math.min(limit,MAX_READ),root);
   const isText=/\.(csv|txt|json|md|r|sas|xml|yaml|yml)$/i.test(path);
   return {path,bytes:bytes.length,sha256:sha256(bytes),text:isText?bytes.toString('utf8'):undefined,
     base64:isText?undefined:bytes.toString('base64')};
-}
-export function isWithin(root:string,candidate:string):boolean {
-  const rel=relative(root,candidate);
-  return !isAbsolute(rel)&&!rel.startsWith('..');
 }

@@ -448,3 +448,14 @@ test('index row chips follow the interface language', async () => {
   assert.match(source, /workRowState\(row, latestRuns\.get\(row\.workId\), locale\)/, 'workRowState defaults to zh-CN unless the locale is passed');
   assert.match(source, /\[index\.rows, latestRuns, reviewWorkIds, preferences\.locale\]/, 'the memo recomputes when the language changes');
 });
+
+test('run history is collapsed by default; stop/retry live behind a more menu', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile('src/client/WorkbenchPage.tsx', 'utf8');
+  // The runs card is a <details> (collapsed by default) instead of an always-open <section>.
+  assert.match(source, /<details[^>]*ec-wb-runs-card/);
+  // Stop/retry are inside a <details class="ec-wb-more"> menu, not bare header buttons.
+  assert.match(source, /<details[^>]*ec-wb-more/);
+  assert.ok(!/ec-wb-console-actions[\s\S]{0,400}ec-wb-stop/.test(source),
+    'stop button must not sit directly in the console-actions header');
+});

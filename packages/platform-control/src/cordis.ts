@@ -9,10 +9,10 @@ import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
 import { configureControlService, startControlRuntime } from './bootstrap.js';
 import { publicCatalog } from './models.js';
-import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
-import type { KnowledgeService } from '@ec-clinical/platform-knowledge/src/service.js';
-import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/src/schema.js';
-import type { KnowledgeSnapshot } from '@ec-clinical/platform-knowledge/src/snapshot-readonly.js';
+import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
+import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/schema';
+import type { KnowledgeSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
 import type { AppState, AppReleaseDraft, WorkState } from './store.js';
 
 export type { Config } from './config.js';

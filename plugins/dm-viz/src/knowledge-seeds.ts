@@ -1,10 +1,16 @@
-/** dm-viz 方法知识种子（schemaVersion 1 起步）。一律 CANDIDATE：正文提炼自已交付实战复盘，
- *  在本平台的可复现窄声明与验证器尚未建立，激活前仅作参考，不冒充已验证规则。
- *  内容单一来源：本文件；knowledge/manifest.json 只登记索引，不复制正文。 */
-import type { KnowledgeDraft } from '../../../packages/platform-knowledge/src/schema.js';
+/** dm-viz 方法知识种子：平台知识服务只接受 SafeSeed
+ *  （{knowledgeId, abstraction:{applicability,method,validationStrategy,limitations,syntheticCases,version}}）。
+ *
+ *  独立编写纪律：abstraction 为自包含判据与合成案例，不含项目名、真实数据、运行 ID、路径或可识别信息；
+ *  外部系统只以通用概念出现。knowledgeId 稳定，主题映射由本文件与 knowledge/manifest.json 共同声明
+ *  （SafeSeed 无 topics 字段，平台 safeDraft 生成记录时不分面，主题词面写入正文以便关键词检索）。
+ *  导入是否成功只取决于部署安装的 checker：插件不自造 checker、不自报批准；无 checker 时导入失败关闭，
+ *  由 index.ts 如实记入 seedState 降级，不阻断装配。
+ */
+import type { SafeAbstraction, SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 
 export const VIZ_PLUGIN_ID = 'ec-clinical-dm-viz';
-export const VIZ_SEED_VERSION = '2026.11.17.1';
+export const VIZ_SEED_VERSION = '2026.11.27.1';
 
 export const VIZ_TOPICS = ['selection', 'style', 'acceptance', 'pipeline'] as const;
 export type VizTopic = (typeof VIZ_TOPICS)[number];
@@ -15,94 +21,164 @@ export const VIZ_TOPIC_MAP: Record<VizTopic, string[]> = {
   pipeline: ['pipeline'],
 };
 
-function seed(
-  id: string, title: string, method: string, topics: string[],
-  preconditions: string[], notApplicable: string[], counterexamples: string[], source: string,
-): KnowledgeDraft {
-  return {
-    knowledgeId: id, scope: 'plugin', pluginId: VIZ_PLUGIN_ID, kind: 'scenario_method', title,
-    problemSignal: '设计稿转系统图表交付中反复出现的选型、样式与验收偏差',
-    cause: '把一次性脚本经验当可复用规则，或把适配器差异当通用契约',
-    method, scenarios: ['viz'], edc: [], topics,
-    preconditions, notApplicable, counterexamples,
-    sources: [source, 'Historical source extracted; behavior reproduction in this platform is pending.'],
-  };
+/** knowledgeId → 主题（manifest seeds 的索引口径；主题词面同时写入正文，便于关键词检索）。
+ *  这里的 topics 是插件侧独立编写并随包发布的目录元数据，不是请求/模型产物：
+ *  平台 SafeSeed 要求 {knowledgeId, topics, abstraction}，topics 参与 checker 允许键。 */
+export const VIZ_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
+  'dm-viz.chart.selection': ['selection'],
+  'dm-viz.chart.style': ['style'],
+  'dm-viz.chart.acceptance': ['acceptance'],
+  'dm-viz.design.pipeline': ['pipeline'],
+  'dm-viz.rbqm.render-forensics': ['acceptance'],
+  'dm-viz.rbqm.config-residue': ['style'],
+  'dm-viz.rbqm.ingest-coordination': ['pipeline'],
+};
+
+function seed(knowledgeId: string, abstraction: SafeAbstraction): SafeSeed {
+  return { knowledgeId, topics: [...(VIZ_SEED_TOPICS[knowledgeId] ?? [])], abstraction };
 }
 
-export const vizSeeds: KnowledgeDraft[] = [
-  seed('dm-viz.chart.selection', '图表选型映射与烘焙边界',
-    '按数据形状与意图从目录（CATALOG）确定性选型：分布→直方/箱线，构成→堆叠条/饼（占比维度≤6），'
-    + '趋势→折线（连续时点），比较→分组条，关联→散点；多系列时间数据优先数据驱动而非固定渲染。'
-    + '烘焙（baked）选项只在目录组合形态无法表达设计稿时使用，且必须在交付物中显式标注烘焙原因。'
-    + '选型以数据列类型（number/text/date）为前提；把类别列当数值轴是首要错因。',
-    ['selection'],
-    ['数据集已登记且列类型已确认'], ['设计稿为纯视觉稿且无数据语义时不可机械套用目录'],
-    ['任意视觉相似即选同型图表', '把烘焙当默认路径'],
-    'docs/DM-VIZ-PLUGIN-DESIGN.md §4.1'),
-  seed('dm-viz.chart.style', '样式旋钮语义与已知陷阱',
-    '样式经 ChartSpec.style 公开旋钮（itemColors/seriesColors/stackAll/seriesDash/valueLabels/endLabels/'
-    + 'centerText/legendWithValue/hideLabels/seriesBarWidth/minHeight/yAxisInverse/palette），不是绕过白名单的旁路。'
-    + '折线配色必须双写 lineStyle.color（只染符号点是已知陷阱）；堆叠需声明 stackAll；'
-    + 'RBQM 适配器差异（201/203、10014）只存在于适配器内部，不回流核心、不写进知识当通用规则。',
-    ['style'],
-    ['样式意图可由结构化旋钮表达'], ['需要像素级还原设计稿时不可用旋钮冒充'],
-    ['折线只染符号点不染线', '逐图手改渲染输出替代配置'],
-    'docs/DM-VIZ-PLUGIN-DESIGN.md §4.2'),
-  seed('dm-viz.chart.acceptance', '结构验收与并排证据纪律',
-    '每张图交付前过结构验收（配置可解析、数据槽位闭合、布局无重叠/孤儿）并在设计稿存在时做并排对比证据；'
-    + '验收记录（Acceptance）绑定页 digest 与设计稿 digest，复跑时 digest 不变即视为结构等价。'
-    + '执行成功、结构正确、独立业务验收是不同事实；视觉一致由并排证据说话，不用截图冒充结构验收。',
-    ['acceptance'],
-    ['设计稿或结构合同可用'], ['无设计稿时不编造并排证据'],
-    ['用渲染不报错当验收通过', '验收后改动配置不重新出证据'],
-    'docs/DM-VIZ-PLUGIN-DESIGN.md §6'),
-  seed('dm-viz.design.pipeline', '设计稿→配置→渲染→验收确定性管线',
-    '管线固定五步：design_extract（自包含 HTML 提取图表块与语义）→ design_pair（与已登记数据集配对）→ '
-    + 'plan/build（生成 ChartSpec/Layout 配置，可保存可复跑）→ render（系统图表页）→ verify（结构验收+并排证据）→ '
-    + 'deliver（封存交付）。数据驱动优先：数据更新即图表更新，配置不内嵌数据值；'
-    + '确定性排序与 digest 让同输入必得同配置，复跑不靠人工记忆步骤。',
-    ['pipeline'],
-    ['设计稿为自包含 HTML 且含可提取图表块'], ['纯位图设计稿无法走提取，需人工先行结构化'],
-    ['跳过配对直接手写配置', '交付后不留验收证据'],
-    'docs/DM-VIZ-PLUGIN-DESIGN.md §1.1、§5'),
-  seed('dm-viz.rbqm.render-forensics', '渲染验收三层证据：模型≠画面',
-    'getOption/配置模型正确不等于画面正确：visual 阶段组件可覆盖 itemStyle，运行时管线可改轴向。'
-    + '验收必须三层取证：① 目视核对几何与轴向（水平/竖直、类目在哪根轴、行数齐全），颜色像素 census 只能查色不能查轴向；'
-    + '② zrender displayList 图元摘要（fill/ignore/shape 宽高比 wide/tall）判定实际绘制形态；'
-    + '③ 把活体 option 原样喂同版本 echarts 做 SSR 复渲染对照设计稿，分离"option 错"与"渲染管线错"。'
-    + '裁图须等瓷砖 settle（淡入瞬间会落全白图）并加画布非空门禁；页面加载抖动要轮询重试而非单次定论。'
-    + '先确认服务端口实际服务的代码版本（幽灵 vite/备份副本/第三方 worktree 都可能与 HEAD 不同）：'
-    + '双端口裁图逐字节对照 + 关键模块源码 diff，再下"渲染器 bug/配置 bug"结论。',
-    ['acceptance'],
-    ['能取到活体实例或 displayList，且有同版本 echarts 可做 SSR'],
-    ['只有静态截图时不得断言渲染管线无错'],
-    ['用 getOption 全对推断画面正确', '用颜色 census 通过推断轴向正确', '淡入瞬间全白裁图当渲染失败或当通过'],
-    'VIZ-VERIFY-2026 复盘（交接笔记 2026-11-17 终态段）；docs/DM-VIZ-PLUGIN-DESIGN.md §6'),
-  seed('dm-viz.rbqm.config-residue', '设计残留组件与运行时改轴的配置面应对',
-    '设计稿 option 转动态配置时须普查残留组件：piecewise visualMap 的 dimension 指向动态化后不存在的维时，'
-    + '全部数据落 outOfRange（常为透明）吞掉色带，pieces 错染个别柱，show:true 还会画出冒充 legend 的分段控件；'
-    + '中和=seriesIndex:[] 让控件只当图例 + pieces 色改设计色，系列名/_dataMap 键不动（按名匹配度量列）。'
-    + '第三方/未提交运行时代码可能在 bypass 分支后强改主轴类型（如 alignAxisType 把无 data 的 value 主轴改 category）；'
-    + '配置面 guard=给 value 轴非空 data 使其跳过改写，且 guard 必须同时过 SSR 核 HEAD/原版兼容、'
-    + '耐久化进重建函数（xAxis 归一化为数组再注 guard）并加回归测试，否则再跑复发。'
-    + 'JSON 配置表达力缺口（如 axisLabel.formatter 函数）不可持久化时诚实标注为非回归近似，不伪造函数进 JSON。',
-    ['style'],
-    ['交付 option 源自设计稿整体转换且运行时管线不可改'],
-    ['可改运行时代码时优先修管线而非堆 guard'],
-    ['只修 series.itemStyle 不查 visualMap 残留', 'guard 只讨好改过的代码不核 HEAD 兼容', 'guard 只写服务端不进重建函数'],
-    'VIZ-VERIFY-2026 复盘（交接笔记 2026-11-17 终态段）；docs/DM-VIZ-PLUGIN-DESIGN.md §4.2'),
-  seed('dm-viz.rbqm.ingest-coordination', '摄取失败分层诊断与同账号协调纪律',
-    '上传后 TABLE_MISSING 先分层再行动：fileStatus=5 是解析失败批（查失败文件清单 failureFileList），'
-    + 'fileStatus=1 长时间不动是解析 worker 停摆（服务端问题，客户端重传无用）；两者不可混归一因。'
-    + '单一假说（如"服务端拒 deflate 压缩"）须用同内容 A/B 对照证伪/证实后再写进结论。'
-    + '查表顺序=表 ID 记账直查→树搜索重试→内容指纹扫描兜底（期望行逐列比对）；树延迟导致的批量 TABLE_MISSING 逐卡重试即绿，不盲目重传堆垃圾队列行。'
-    + 'RBQM 同账号单会话：新登录踢旧会话、服务端按账号存当前研究——多会话并发登录/上传会互踢并把上传落错研究；'
-    + '探针循环必须可停、跨会话约定独占窗口与放行回执。服务端清理只按名核对后删，取不到名一律 SKIP，硬保护留档表与他会话资产。',
-    ['pipeline'],
-    ['能读队列 fileStatus 与失败文件清单，且表 ID 记账可用'],
-    ['worker 停摆期间不得以重传代替上报'],
-    ['把 st=1 停摆归因客户端 zip 编码', '树漏表即重传同名表', '多会话共用账号并发登录上传', '按 ID 盲删取不到名的表'],
-    'VIZ-VERIFY-2026 复盘（交接笔记 2026-11-17 终态段）；docs/DM-VIZ-PLUGIN-DESIGN.md §5'),
+export const vizSeeds: SafeSeed[] = [
+  seed('dm-viz.chart.selection', {
+    applicability: [
+      'selection 主题：按数据形状与表达意图从图型目录确定性选型',
+      '列类型已确认（数值 / 文本 / 日期）',
+    ],
+    method:
+      'selection 主题方法：按意图映射图型——分布用直方或箱线，构成用堆叠条或饼（占比维度不超过 6 类），'
+      + '趋势用折线（连续时点），比较用分组条，关联用散点；多系列时间数据优先数据驱动而非固定渲染。'
+      + '选型前提是列类型已知，把类别列当数值轴是首要错因；只有当目录组合无法表达目标形态时才用烘焙选项，'
+      + '并在交付物中标注烘焙原因。',
+    validationStrategy: '合成三类别列加一数值列时选堆叠条，且不把类别列当作数值轴',
+    limitations: [
+      '不适用于只有视觉稿、没有数据语义的输入',
+      '不携带任何项目的图型清单、配色或维度常量',
+    ],
+    syntheticCases: [
+      { input: '合成数据 3 个类别列 + 1 个数值列', expected: '选堆叠条；不把类别列当数值轴' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-viz.chart.style', {
+    applicability: [
+      'style 主题：样式通过公开旋钮表达，不绕过白名单',
+      '渲染器差异只留在适配器内部',
+    ],
+    method:
+      'style 主题方法：样式只经公开旋钮（配色、堆叠、虚线、数值标签、图例、最小高度、轴反转、调色板等）表达；'
+      + '折线配色必须同时写 lineStyle.color 与点色，只染点色是已知陷阱；堆叠需显式声明；'
+      + '渲染器与适配器的差异只在适配器内部消化，不写成通用规则，也不逐图手改渲染输出替代配置。',
+    validationStrategy: '合成折线配置只写了点色时判定为陷阱并补写 lineStyle.color',
+    limitations: [
+      '需要像素级还原视觉稿时不适用旋钮方法',
+      '不携带任何项目的配色、尺寸或渲染器版本',
+    ],
+    syntheticCases: [
+      { input: '合成折线配置只写了点色', expected: '判定为陷阱并补写线色 lineStyle.color' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-viz.chart.acceptance', {
+    applicability: [
+      'acceptance 主题：每张图交付前需要结构验收与并排证据',
+      '验收记录绑定页面摘要与设计稿摘要',
+    ],
+    method:
+      'acceptance 主题方法：交付前过结构验收（配置可解析、数据槽位闭合、布局无重叠与孤儿），'
+      + '并在存在设计稿时生成并排证据；验收记录绑定页面摘要与设计稿摘要，复跑时摘要不变即视为结构等价。'
+      + '执行成功、结构正确与独立业务验收是三件不同的事，不用截图冒充结构验收；'
+      + '验收后再改配置必须重新出证据。',
+    validationStrategy: '合成页面摘要与设计稿摘要一致时结构等价成立；摘要不同则重出并排证据',
+    limitations: [
+      '无设计稿时不编造并排证据',
+      '不携带任何项目的设计稿标识、摘要或页面编号',
+    ],
+    syntheticCases: [
+      { input: '合成页面摘要 D1 与设计稿摘要 D1', expected: '结构等价成立；摘要不同则重出证据' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-viz.design.pipeline', {
+    applicability: [
+      'pipeline 主题：输入为可提取图表块的自包含设计稿',
+      '数据集已登记且列类型已确认',
+    ],
+    method:
+      'pipeline 主题方法：管线固定五步——设计稿提取（自包含 HTML 提取图表块与语义）、与已登记数据集配对、'
+      + '生成图表规格与布局配置、系统图表页渲染、结构验收与并排证据、封存交付。数据驱动优先：'
+      + '配置不内嵌数据值，数据更新即图表更新；确定性排序与摘要保证同输入必得同配置，'
+      + '形成确定性管线，复跑不依赖人工记忆步骤。',
+    validationStrategy: '同一自包含设计稿重复提取时图表块数量与摘要一致',
+    limitations: [
+      '纯位图设计稿无法走提取，需人工先结构化',
+      '不携带任何项目的设计稿路径、页面编号或数据集标识',
+    ],
+    syntheticCases: [
+      { input: '合成自包含设计稿含 1 个图表块', expected: '提取 1 块并进入配对步骤；同输入复跑摘要一致' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-viz.rbqm.render-forensics', {
+    applicability: [
+      'acceptance 主题：配置正确不等于画面正确',
+      '可取到运行实例或图元摘要时适用',
+    ],
+    method:
+      'acceptance 主题方法：渲染验收取三层证据——目视核对几何与轴向（水平或竖直、类目在哪根轴、行数齐全；'
+      + '颜色像素普查只能查色不能查轴向）、读取图元摘要判定实际绘制形态（填充、忽略、宽高比）、'
+      + '把活体配置原样喂同一版本的渲染引擎做服务端复渲染对照设计稿，以区分“配置错”与“渲染管线错”。'
+      + '截图需等画面稳定并加画布非空门禁；页面抖动时轮询重试，不凭单帧下结论；'
+      + '下结论前先确认服务端口实际提供的代码版本。',
+    validationStrategy: '合成配置轴类型与实际图元轴向不一致时判定为渲染管线与配置分离取证',
+    limitations: [
+      '只有静态截图时不得断言渲染管线无错',
+      '不携带任何项目的页面地址、端口、模块名或设计稿标识',
+    ],
+    syntheticCases: [
+      { input: '合成配置轴类型与实际图元轴向不一致', expected: '不以配置正确结案；要求复渲染对照' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-viz.rbqm.config-residue', {
+    applicability: [
+      'style 主题：设计稿整体转配置后可能残留组件',
+      '运行时管线不可改时在配置面处理',
+    ],
+    method:
+      'style 主题方法：把设计稿配置转为动态配置前先普查残留组件——色带组件的维度指向动态化后不存在的维时，'
+      + '全部数据落到范围外而不可见，分段控件还会画出冒充 legend 的控件；中和方式是让控件只当 legend，'
+      + '并把分段配色改为设计色，系列名与数据映射键不动。配置面补丁必须同时通过同版本复渲染与原版兼容核对，'
+      + '并固化进重建函数，否则复跑复发；配置表达力缺口要如实标注，不伪造表达式。',
+    validationStrategy: '合成色带维度指向已删除的维时判定数据落到范围外不可见并给出只当 legend 的中和方案',
+    limitations: [
+      '可改运行时管线时优先修管线而不是堆配置补丁',
+      '不携带任何项目的组件名、维度名或配色常量',
+    ],
+    syntheticCases: [
+      { input: '合成色带维度指向已删除的维', expected: '数据落到范围外不可见；给出只当 legend 的中和方案' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-viz.rbqm.ingest-coordination', {
+    applicability: [
+      'pipeline 主题：上传失败需分层定位后再行动',
+      '可读导入队列状态与失败文件清单时适用',
+    ],
+    method:
+      'pipeline 主题方法：摄取异常分层判断——解析失败批按失败文件清单逐个核对；长时间停在待处理说明解析进程停摆，'
+      + '客户端重传无益，两者不可归为同一原因。单一假说必须用同内容对照证伪或证实后再写进结论。'
+      + '查表顺序为按表标识直查、再按树搜索重试、最后按内容指纹兜底；外部系统按账号保持单一会话，'
+      + '新会话会踢旧会话，跨会话操作需先协调占用并在重登后重新申明目标环境。',
+    validationStrategy: '合成队列行停在待处理且长时间不变时判定为解析进程停摆而非上传格式错误',
+    limitations: [
+      '解析进程停摆期间不以重传代替上报',
+      '不携带任何项目的账号、环境标识、队列行或文件名',
+    ],
+    syntheticCases: [
+      { input: '合成队列行停在待处理且长时间不变', expected: '判为解析进程停摆，不判为上传格式错误' },
+    ],
+    version: '1.0.0',
+  }),
 ];
 
 export const vizKnowledgeContribution = {

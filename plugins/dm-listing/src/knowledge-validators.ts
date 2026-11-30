@@ -5,22 +5,33 @@ import {mkdtemp,writeFile,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {splitTokens,tokenCandidates,passwordCandidates} from './archive.js';
-import {listingSeeds} from './knowledge-seeds.js';
+import {listingSeeds,LISTING_PLUGIN_ID} from './knowledge-seeds.js';
 import {
   assignComparisonSeq,countDuplicateKeys,deriveComparisonKeyPlans,comparisonReadiness,
   DEFAULT_CMP_KEY_CANDIDATES,CMP_SEQ_COLUMN,
 } from './comparison.js';
-import {digest,normalizeDraft} from '../../../packages/platform-knowledge/src/schema.js';
-import type {ValidationSuite,KnowledgeRecord,MethodCase} from '../../../packages/platform-knowledge/src/schema.js';
+import {digest,normalizeDraft} from '@ec-clinical/platform-knowledge/schema';
+import type {ValidationSuite,KnowledgeRecord,MethodCase,KnowledgeDraft} from '@ec-clinical/platform-knowledge/schema';
+
+/** 种子内容摘要：按平台 safe-abstraction 归一化（与 KnowledgeService 的 safeDraft 合同一致）。
+ *  摘要不一致时覆盖不生效，验证保持 TOOL_REGRESSION_ONLY——失败关闭，不会误激活。 */
+function seedCandidateDigest(seed:(typeof listingSeeds)[number]):string{
+  const a=seed.abstraction;
+  const body:KnowledgeDraft=normalizeDraft({
+    knowledgeId:seed.knowledgeId,scope:'plugin',pluginId:LISTING_PLUGIN_ID,kind:'technical_method',
+    title:`Safe abstraction ${a.version}`,problemSignal:a.applicability.join('\n'),
+    cause:'Checked reusable abstraction; not a source incident record.',method:a.method,
+    scenarios:[],edc:[],topics:[...seed.topics],preconditions:a.applicability,notApplicable:a.limitations,
+    counterexamples:a.syntheticCases.map(c=>JSON.stringify(c)),
+    sources:['safe-abstraction/synthetic-cases'],claims:[a.validationStrategy],
+  });
+  return digest(body);
+}
 
 const intakeSeed=listingSeeds.find((s)=>s.knowledgeId==='dm-listing.intake.methods');
 if(!intakeSeed)throw new Error('LISTING_INTAKE_SEED_MISSING');
 /** 窄声明：仅由下列固定用例逐条复现；宽方法正文不在验证范围。 */
-const INTAKE_CLAIMS=[
-  'token candidates preserve delivered order',
-  'explicit password precedes derived candidates',
-  'password candidate list ends with empty fallback',
-];
+const INTAKE_CLAIMS=[intakeSeed.abstraction.validationStrategy];
 
 type CaseInput=
   |{op:'tokens';value:string;take?:number}
@@ -46,7 +57,7 @@ export const intakeMethodSuite:ValidationSuite={
   knowledgeIds:['dm-listing.intake.methods'],
   coverage:[{
     knowledgeId:'dm-listing.intake.methods',
-    candidateDigest:digest(normalizeDraft(intakeSeed)),
+    candidateDigest:seedCandidateDigest(intakeSeed),
     claims:INTAKE_CLAIMS,
     evidence:[{suiteId:'dm-listing.intake-suite',suiteVersion:'1.1.0',caseIds:['tokens-delivered-order','tokens-empty-input','password-order-delivered','password-list-ends-empty']}],
   }],
@@ -85,13 +96,7 @@ export const intakeMethodSuite:ValidationSuite={
 const comparisonSeed=listingSeeds.find((s)=>s.knowledgeId==='dm-listing.batch-comparison.methods');
 if(!comparisonSeed)throw new Error('LISTING_COMPARISON_SEED_MISSING');
 /** 窄声明：仅由下列固定用例逐条复现；宽方法正文不在验证范围。 */
-const COMPARISON_CLAIMS=[
-  'common candidate keys form the max subset of both sides columns',
-  'the comparison sequence is grouped per key starting at 1',
-  'rows sharing a duplicate full comparison key abort the comparison',
-  'an empty table yields an empty sequence instead of a crash',
-  'a missing baseline or engine skips the comparison without affecting the main listing',
-];
+const COMPARISON_CLAIMS=[comparisonSeed.abstraction.validationStrategy];
 
 type CmpRow=Record<string,unknown>;
 interface CmpCaseInput{
@@ -127,7 +132,7 @@ export const comparisonMethodSuite:ValidationSuite={
   knowledgeIds:['dm-listing.batch-comparison.methods'],
   coverage:[{
     knowledgeId:'dm-listing.batch-comparison.methods',
-    candidateDigest:digest(normalizeDraft(comparisonSeed)),
+    candidateDigest:seedCandidateDigest(comparisonSeed),
     claims:COMPARISON_CLAIMS,
     evidence:[{suiteId:'dm-listing.comparison-suite',suiteVersion:'1.0.0',caseIds:[
       'keys-common-subset','keys-fallback-subject','keys-positional','seq-grouped',

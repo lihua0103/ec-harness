@@ -1,0 +1,1626 @@
+{
+  "scope": "Unmodified WorkbenchPage + WorkbenchApi in an isolated temp copy, synthetic HTTP and synthetic host injection",
+  "startedAt": "2026-11-27T18:36:41.463Z",
+  "exitCode": 0,
+  "assertions": {
+    "total": 120,
+    "passed": 120,
+    "failed": 0
+  },
+  "fixture": {
+    "url": "http://127.0.0.1:52086/",
+    "temp": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\audit-browser-w03-qTX5z8",
+    "pid": 26200,
+    "node": "v24.9.0"
+  },
+  "source": {
+    "workbenchPageSha256": "032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb",
+    "testedCopySha256": "032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb",
+    "bundleSha256": "9d0f82db63c36ca834f4385b3f7c1b32116c861b6fa8c7d03c7f11ecee80e68f"
+  },
+  "playwright": {
+    "from": "D:/package/Nvm/nvm/node_global/node_modules/@playwright/cli/node_modules/playwright",
+    "browser": "119.0.6045.124"
+  },
+  "checks": [
+    {
+      "id": "isolation: fixture serves only 127.0.0.1",
+      "ok": true,
+      "detail": "http://127.0.0.1:52086/"
+    },
+    {
+      "id": "isolation: the tested copy is a fresh temp directory",
+      "ok": true,
+      "detail": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\audit-browser-w03-qTX5z8"
+    },
+    {
+      "id": "provenance: the tested WorkbenchPage.tsx equals the repository source",
+      "ok": true,
+      "detail": "032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb != 032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb"
+    },
+    {
+      "id": "unbound: URL falls back to the works entry",
+      "ok": true,
+      "detail": "#/works"
+    },
+    {
+      "id": "unbound: invalid coordinate removed from sessionStorage",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "id": "unbound: no conversation rebuilt",
+      "ok": true
+    },
+    {
+      "id": "unbound: localized honest notice",
+      "ok": true
+    },
+    {
+      "id": "unbound: exactly one context read (terminal, no retry)",
+      "ok": true,
+      "detail": "GET /platform-workbench/api/works/unbound/context -> 200"
+    },
+    {
+      "id": "unbound: no mutation / no auto-bind",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/unbound/context -> 200"
+    },
+    {
+      "id": "unbound: no unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/unbound/context -> 200"
+    },
+    {
+      "id": "unbound: synthetic host never created a session",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "id": "unbound: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "forbidden: URL falls back to the works entry",
+      "ok": true,
+      "detail": "#/works"
+    },
+    {
+      "id": "forbidden: coordinate cleared",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "id": "forbidden: no row/conversation invented",
+      "ok": true
+    },
+    {
+      "id": "forbidden: exactly one refused context read",
+      "ok": true,
+      "detail": "GET /platform-workbench/api/works/forbidden/context -> 403"
+    },
+    {
+      "id": "forbidden: no mutation",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/forbidden/context -> 403"
+    },
+    {
+      "id": "forbidden: no unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/forbidden/context -> 403"
+    },
+    {
+      "id": "forbidden: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "missing: URL falls back to the works entry",
+      "ok": true,
+      "detail": "#/works"
+    },
+    {
+      "id": "missing: coordinate cleared",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "id": "missing: no conversation rebuilt",
+      "ok": true
+    },
+    {
+      "id": "missing: exactly one 404 context read",
+      "ok": true,
+      "detail": "GET /platform-workbench/api/works/missing/context -> 404"
+    },
+    {
+      "id": "missing: no mutation",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/missing/context -> 404"
+    },
+    {
+      "id": "missing: no unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/missing/context -> 404"
+    },
+    {
+      "id": "missing: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "domain: URL falls back to the works entry",
+      "ok": true,
+      "detail": "#/works"
+    },
+    {
+      "id": "domain: unusable coordinate cleared",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "id": "domain: honest binding notice",
+      "ok": true
+    },
+    {
+      "id": "domain: no conversation rebuilt",
+      "ok": true
+    },
+    {
+      "id": "domain: exactly one context read",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/domain/context -> 200"
+    },
+    {
+      "id": "domain: no mutation / no auto-bind",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/domain/context -> 200"
+    },
+    {
+      "id": "domain: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "archived: URL is the read-only detail coordinate",
+      "ok": true,
+      "detail": "#/detail/archived"
+    },
+    {
+      "id": "archived: sessionStorage mirrors the detail coordinate",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"detailWorkId\":\"archived\"}"
+    },
+    {
+      "id": "archived: read-only detail rendered, no conversation",
+      "ok": true
+    },
+    {
+      "id": "archived: the boot canonicalisation replaced the deep-link entry (one history entry)",
+      "ok": true,
+      "detail": "history.length=2"
+    },
+    {
+      "id": "archived: fixture catalog release served (no unimplemented endpoint)",
+      "ok": true
+    },
+    {
+      "id": "archived: fixture draft served",
+      "ok": true
+    },
+    {
+      "id": "archived: context reads 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/draft -> 200 | GET /platform-workbench/api/evaluations -> 200 | GET /platform-workbench/api/works/archived/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/runs?offset=0&limit=10 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "archived: runs read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/draft -> 200 | GET /platform-workbench/api/evaluations -> 200 | GET /platform-workbench/api/works/archived/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/runs?offset=0&limit=10 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "archived: catalogue release read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/draft -> 200 | GET /platform-workbench/api/evaluations -> 200 | GET /platform-workbench/api/works/archived/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/runs?offset=0&limit=10 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "archived: draft read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/draft -> 200 | GET /platform-workbench/api/evaluations -> 200 | GET /platform-workbench/api/works/archived/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/runs?offset=0&limit=10 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "archived: no unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/draft -> 200 | GET /platform-workbench/api/evaluations -> 200 | GET /platform-workbench/api/works/archived/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/archived/input-baselines?offset=0&limit=10 -> 200 | GET /platform-workbench/api/works/archived/context -> 200 | GET /platform-workbench/api/works/archived/runs?offset=0&limit=10 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "archived: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "canonicalisation: the URL is rewritten to the read-only detail",
+      "ok": true,
+      "detail": "#/detail/archived"
+    },
+    {
+      "id": "canonicalisation: the rewrite REPLACED the #/work entry (history did not grow twice)",
+      "ok": true,
+      "detail": "history.length 2 -> 3"
+    },
+    {
+      "id": "canonicalisation: the #/work hash was visited exactly once",
+      "ok": true,
+      "detail": "[\"#/work/archived\"]"
+    },
+    {
+      "id": "back: returns to the entry before the deep link, never to #/work",
+      "ok": true,
+      "detail": "#/works"
+    },
+    {
+      "id": "back: no archived detail is re-opened",
+      "ok": true
+    },
+    {
+      "id": "back: the dead #/work hash was not re-entered",
+      "ok": true,
+      "detail": "[\"#/work/archived\",\"#/works\"]"
+    },
+    {
+      "id": "back: the canonicalisation did not add a history entry",
+      "ok": true,
+      "detail": "history.length 3 -> 3"
+    },
+    {
+      "id": "forward: the canonical detail entry is still reachable",
+      "ok": true
+    },
+    {
+      "id": "forward: the dead #/work hash stayed out of the history sequence",
+      "ok": true,
+      "detail": "[\"#/work/archived\",\"#/works\",\"#/detail/archived\"]"
+    },
+    {
+      "id": "archived canonicalisation: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "valid: URL keeps the work coordinate",
+      "ok": true,
+      "detail": "#/work/valid"
+    },
+    {
+      "id": "valid: sessionStorage mirrors the work coordinate",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"valid\"}"
+    },
+    {
+      "id": "valid: the real WorkbenchPage mounted the embedded session",
+      "ok": true
+    },
+    {
+      "id": "valid: no restore notice on a clean restore",
+      "ok": true
+    },
+    {
+      "id": "valid: context read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: runs read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: catalogue release read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: draft read 200",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: no unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: no mutation / no auto-bind",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: synthetic host never created a session",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "id": "reload: URL unchanged",
+      "ok": true,
+      "detail": "#/work/valid"
+    },
+    {
+      "id": "reload: sessionStorage unchanged",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"valid\"}"
+    },
+    {
+      "id": "reload: the saved conversation is re-opened",
+      "ok": true
+    },
+    {
+      "id": "reload: the page re-resolved the Work context",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "reload: no unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "valid: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "network: URL keeps the failed target for a retry",
+      "ok": true,
+      "detail": "#/work/network"
+    },
+    {
+      "id": "network: coordinate retained in sessionStorage",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"network\"}"
+    },
+    {
+      "id": "network: no stale session and no fabricated conversation",
+      "ok": true
+    },
+    {
+      "id": "network: localized transient notice",
+      "ok": true
+    },
+    {
+      "id": "network: the page attempts the target once (no automatic retry)",
+      "ok": true,
+      "detail": "1 app fetches: GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed"
+    },
+    {
+      "id": "network: the transport attempt was destroyed",
+      "ok": true,
+      "detail": "GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed"
+    },
+    {
+      "id": "network: no mutation / no auto-bind",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed"
+    },
+    {
+      "id": "network: synthetic host never created a session",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "id": "network reload: the retained coordinate is retried",
+      "ok": true,
+      "detail": "#/work/network / {\"page\":\"works\",\"sessionWorkId\":\"network\"}"
+    },
+    {
+      "id": "network reload: still no fabricated conversation",
+      "ok": true
+    },
+    {
+      "id": "network reload: exactly one retry of the same target",
+      "ok": true,
+      "detail": "1 app fetches"
+    },
+    {
+      "id": "network reload: the retry reached the same target",
+      "ok": true,
+      "detail": "GET / -> 200 | GET /app.js -> 200 | GET /platform-workbench/api/workbench -> 200 | GET /platform-workbench/api/works/network/context -> destroyed"
+    },
+    {
+      "id": "network: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "network-from-view: URL names the failed target",
+      "ok": true,
+      "detail": "#/work/network"
+    },
+    {
+      "id": "network-from-view: storage names the same failed target (no split brain)",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"network\"}"
+    },
+    {
+      "id": "network-from-view: the previous session is withdrawn, not left under a failed notice",
+      "ok": true
+    },
+    {
+      "id": "network-from-view: transient notice explains the state",
+      "ok": true
+    },
+    {
+      "id": "network-from-view: the page attempts the new target once",
+      "ok": true,
+      "detail": "1 app fetches"
+    },
+    {
+      "id": "network-from-view: the attempt was destroyed by the fixture transport",
+      "ok": true,
+      "detail": "GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200 | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed | GET /platform-workbench/api/works/network/context -> destroyed"
+    },
+    {
+      "id": "back: URL returns to the open work",
+      "ok": true,
+      "detail": "#/work/valid"
+    },
+    {
+      "id": "back: storage follows the restored view",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"valid\"}"
+    },
+    {
+      "id": "back: the conversation is re-opened",
+      "ok": true
+    },
+    {
+      "id": "back: the stale transient notice is gone",
+      "ok": true
+    },
+    {
+      "id": "back: the context is re-read for the returned coordinate",
+      "ok": true,
+      "detail": "GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/delivery-packages?offset=0&limit=50 -> 200 | GET /platform-workbench/api/works/valid/context -> 200 | GET /platform-workbench/api/works/valid/draft -> 200 | GET /platform-workbench/api/works/valid/runs?offset=0&limit=5 -> 200 | GET /platform-workbench/api/catalog/synthetic-app?projectId=synthetic-project -> 200"
+    },
+    {
+      "id": "forward: URL returns to the failed target",
+      "ok": true,
+      "detail": "#/work/network"
+    },
+    {
+      "id": "forward: storage matches the URL",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"network\"}"
+    },
+    {
+      "id": "forward: still no fabricated conversation",
+      "ok": true
+    },
+    {
+      "id": "forward: the page attempts the target once",
+      "ok": true,
+      "detail": "1 app fetches"
+    },
+    {
+      "id": "network-from-open-view: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "history: step 1 opens the bound work",
+      "ok": true
+    },
+    {
+      "id": "history: step 2 opens the archived detail",
+      "ok": true
+    },
+    {
+      "id": "history: step 2 storage mirrors the detail",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"detailWorkId\":\"archived\"}"
+    },
+    {
+      "id": "history: back returns to the work conversation",
+      "ok": true
+    },
+    {
+      "id": "history: back storage matches the URL",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"sessionWorkId\":\"valid\"}"
+    },
+    {
+      "id": "history: forward returns to the archived detail",
+      "ok": true
+    },
+    {
+      "id": "history: forward storage matches the URL",
+      "ok": true,
+      "detail": "{\"page\":\"works\",\"detailWorkId\":\"archived\"}"
+    },
+    {
+      "id": "history: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "language: the notice survives a keyed-page navigation",
+      "ok": true
+    },
+    {
+      "id": "language: the same notice re-renders in English",
+      "ok": true
+    },
+    {
+      "id": "language: the English copy differs from the Chinese copy",
+      "ok": true
+    },
+    {
+      "id": "language: a new transient notice is created in the active locale",
+      "ok": true
+    },
+    {
+      "id": "language: the transient notice names the retained coordinate",
+      "ok": true,
+      "detail": "#/work/network / {\"page\":\"works\",\"sessionWorkId\":\"network\"}"
+    },
+    {
+      "id": "language: no unimplemented fixture endpoint while switching",
+      "ok": true
+    },
+    {
+      "id": "language: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "language: switching back re-renders the retained notice in Chinese",
+      "ok": true
+    },
+    {
+      "id": "language-final: no forbidden console/page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no scenario mutated the synthetic control plane (no POST)",
+      "ok": true,
+      "detail": "(none)"
+    },
+    {
+      "id": "no scenario hit an unimplemented fixture endpoint",
+      "ok": true,
+      "detail": "(none)"
+    }
+  ],
+  "requests": [
+    {
+      "seq": 1,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 2,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 3,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 4,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/unbound/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 5,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 6,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 7,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 8,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/forbidden/context",
+      "query": "",
+      "status": 403
+    },
+    {
+      "seq": 9,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 10,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 11,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 12,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/missing/context",
+      "query": "",
+      "status": 404
+    },
+    {
+      "seq": 13,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 14,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 15,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 16,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/domain/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 17,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 18,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 19,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 20,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 21,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 22,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 23,
+      "method": "GET",
+      "path": "/platform-workbench/api/evaluations",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 24,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 25,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 26,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 27,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/runs",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 28,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 29,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 30,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 31,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 32,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 33,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 34,
+      "method": "GET",
+      "path": "/platform-workbench/api/evaluations",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 35,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 36,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 37,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 38,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 39,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/runs",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 40,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 41,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 42,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 43,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 44,
+      "method": "GET",
+      "path": "/platform-workbench/api/evaluations",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 45,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 46,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 47,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 48,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/runs",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 49,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 50,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 51,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 52,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 53,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 54,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 55,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 56,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 57,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/runs",
+      "query": "?offset=0&limit=5",
+      "status": 200
+    },
+    {
+      "seq": 58,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 59,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 60,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 61,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 62,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 63,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 64,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 65,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 66,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/runs",
+      "query": "?offset=0&limit=5",
+      "status": 200
+    },
+    {
+      "seq": 67,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 68,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 69,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 70,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 71,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 72,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 73,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 74,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 75,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 76,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 77,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 78,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 79,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 80,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 81,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 82,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 83,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 84,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/runs",
+      "query": "?offset=0&limit=5",
+      "status": 200
+    },
+    {
+      "seq": 85,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 86,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 87,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 88,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 89,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 90,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 91,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 92,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 93,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 94,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 95,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/runs",
+      "query": "?offset=0&limit=5",
+      "status": 200
+    },
+    {
+      "seq": 96,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 97,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 98,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 99,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 100,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 101,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 102,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 103,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 104,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 105,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 106,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 107,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 108,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/runs",
+      "query": "?offset=0&limit=5",
+      "status": 200
+    },
+    {
+      "seq": 109,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 110,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 111,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 112,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 113,
+      "method": "GET",
+      "path": "/platform-workbench/api/evaluations",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 114,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 115,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 116,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/runs",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 117,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 118,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 119,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 120,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 121,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 122,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 123,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/valid/runs",
+      "query": "?offset=0&limit=5",
+      "status": 200
+    },
+    {
+      "seq": 124,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 125,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 126,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 127,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/draft",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 128,
+      "method": "GET",
+      "path": "/platform-workbench/api/evaluations",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 129,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/delivery-packages",
+      "query": "?offset=0&limit=50",
+      "status": 200
+    },
+    {
+      "seq": 130,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 131,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/runs",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 132,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/archived/input-baselines",
+      "query": "?offset=0&limit=10",
+      "status": 200
+    },
+    {
+      "seq": 133,
+      "method": "GET",
+      "path": "/platform-workbench/api/catalog/synthetic-app",
+      "query": "?projectId=synthetic-project",
+      "status": 200
+    },
+    {
+      "seq": 134,
+      "method": "GET",
+      "path": "/",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 135,
+      "method": "GET",
+      "path": "/app.js",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 136,
+      "method": "GET",
+      "path": "/platform-workbench/api/workbench",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 137,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/unbound/context",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 138,
+      "method": "GET",
+      "path": "/platform-workbench/api/preferences",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 139,
+      "method": "GET",
+      "path": "/platform-workbench/api/data-boundary",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 140,
+      "method": "GET",
+      "path": "/platform-workbench/api/ops/panel",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 141,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 142,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 143,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 144,
+      "method": "GET",
+      "path": "/platform-workbench/api/works/network/context",
+      "query": "",
+      "status": "destroyed"
+    },
+    {
+      "seq": 145,
+      "method": "GET",
+      "path": "/platform-workbench/api/preferences",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 146,
+      "method": "GET",
+      "path": "/platform-workbench/api/data-boundary",
+      "query": "",
+      "status": 200
+    },
+    {
+      "seq": 147,
+      "method": "GET",
+      "path": "/platform-workbench/api/ops/panel",
+      "query": "",
+      "status": 200
+    }
+  ]
+}

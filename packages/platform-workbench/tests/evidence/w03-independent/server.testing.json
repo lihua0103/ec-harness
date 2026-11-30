@@ -1,0 +1,16 @@
+{
+  "temp": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\audit-browser-w03-qTX5z8",
+  "url": "http://127.0.0.1:52086/",
+  "pid": 26200,
+  "node": "v24.9.0",
+  "scope": "Unmodified WorkbenchPage + WorkbenchApi, synthetic HTTP and host injection",
+  "cases": [
+    "domain",
+    "unbound",
+    "forbidden",
+    "missing",
+    "archived",
+    "network",
+    "valid"
+  ]
+}

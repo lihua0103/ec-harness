@@ -6,7 +6,9 @@ import Tools from '@deepseek-ai/dsh-tools';
 import Skills from '@deepseek-ai/dsh-skill';
 import Questions from '@deepseek-ai/dsh-user-questions';
 import * as Plugin from '../src/index.ts';
-import * as PlatformKnowledge from '../../../packages/platform-knowledge/src/cordis.ts';
+import * as PlatformKnowledge from '@ec-clinical/platform-knowledge/cordis';
+import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/safety';
+import { listingSeeds } from '../src/knowledge-seeds.ts';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -17,6 +19,9 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
   process.env.DSH_HOME=root;
   try{
     await ctx.plugin(Prompt);await ctx.plugin(Tools);await ctx.plugin(Skills);await ctx.plugin(Questions);
+    ctx.provide('clinicalKnowledgeSafetyChecker',createApprovedAbstractionChecker(
+      listingSeeds.map(seed=>({abstraction:seed.abstraction,topics:seed.topics})),
+    ));
     await ctx.plugin(PlatformKnowledge);
     const fiber=ctx.plugin(Plugin);await fiber;
     assert(ctx.tools.get('dm_listing_open_demo'));

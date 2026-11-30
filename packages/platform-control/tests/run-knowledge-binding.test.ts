@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { PlatformControlService, runKnowledgeOf, type RunExecutor, type RunKnowledgeBinder } from '../src/service.js';
 import { knowledgeServiceBinder } from '../src/bootstrap.js';
 import { PlatformError } from '../src/registry.js';
-import { KnowledgeService } from '@ec-clinical/platform-knowledge/src/index.js';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 

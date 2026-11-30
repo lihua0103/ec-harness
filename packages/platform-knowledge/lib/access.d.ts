@@ -1,0 +1,472 @@
+/** L1 权威服务访问面：进程内与 HTTP 两种实现共享同一合同。
+ *  控制面用它代理工作台的交互操作（偏好/草稿/学习个案/发布清单）；
+ *  Run 创建时的绑定（快照/发布指针/偏好引用）走 snapshot-readonly 只读文件口，保持同步事务语义。
+ *  身份合同（§5）：请求主体、租户和区域来自验证过的身份连接——HTTP 客户端把已认证的主体
+ *  放进转发头（x-dsh-subject/org/region），绝不放进请求体；服务端 authenticator 从连接派生主体。 */
+import type { KnowledgeService } from './service.js';
+import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
+type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>;
+import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
+import type { KnowledgeReleasePointer, KnowledgeReleaseRecord, LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from './learning.js';
+import type { KnowledgePrincipal } from './identity-scope.js';
+import type { KnowledgeContext } from './schema.js';
+import type { BindInput, KnowledgeBind, ReadPinnedInput, RevalidateResult } from './binding.js';
+import type { ValidationReceiptV2, ValidationRequestV2 } from './validation-protocol.js';
+/** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
+export interface ReceiptOutcome {
+    receiptDigest: string;
+    state: 'CANDIDATE' | 'ACTIVE' | 'SUPERSEDED' | 'REVOKED' | 'CONFLICT';
+    reason?: string;
+    validationScope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY';
+    duplicate: boolean;
+    supersededReceipts: string[];
+}
+export interface ValidationOutcomeReport {
+    knowledgeId: string;
+    revision: number;
+    candidateDigest: string;
+    outcomes: Array<{
+        kind: 'ANALYSED' | 'NO_OUTPUT' | 'CANDIDATE' | 'RETRY';
+        revision: number;
+        at: string;
+        reason?: string;
+        receiptDigest?: string;
+    }>;
+    lastActivation?: {
+        receiptDigest: string;
+        at: string;
+        executionEpoch?: number;
+    };
+}
+/** L01-C：控制面在 Run 终态推送的聚合使用账（可选能力；文件口部署可缺省）。 */
+export interface KnowledgeRunUsageInput {
+    runId: string;
+    usages: Array<{
+        knowledgeId: string;
+        revision: number;
+        outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
+    }>;
+}
+export interface KnowledgeAccess {
+    captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
+    preferencesGetMine(principal: KnowledgePrincipal, options?: {
+        pluginId?: string;
+    }): Promise<PersonalSettingRecord[]>;
+    preferencesSetMine(principal: KnowledgePrincipal, input: {
+        key: string;
+        value: unknown;
+        pluginId?: string;
+        expectedRevision: number;
+    }): Promise<PersonalSettingRecord>;
+    preferencesPauseMine(principal: KnowledgePrincipal, key: string, pluginId?: string): Promise<PersonalSettingRecord>;
+    preferencesDeleteMine(principal: KnowledgePrincipal, key: string, pluginId?: string): Promise<PersonalSettingRecord>;
+    personalDraftCreate(principal: KnowledgePrincipal, input: {
+        pluginId?: string;
+        title: string;
+        body: string;
+    }): Promise<PersonalDraftRecord>;
+    personalDraftListMine(principal: KnowledgePrincipal): Promise<PersonalDraftRecord[]>;
+    personalDraftUpdateMine(principal: KnowledgePrincipal, draftId: string, expectedRevision: number, patch: {
+        title?: string;
+        body?: string;
+    }): Promise<PersonalDraftRecord>;
+    personalDraftDeleteMine(principal: KnowledgePrincipal, draftId: string): Promise<PersonalDraftRecord>;
+    learningCaseOpen(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+        sourceEvent: LearningCaseSourceEvent;
+        hypothesisKey: string;
+        category?: string;
+    }): Promise<{
+        case: LearningCaseRecord;
+        duplicate: boolean;
+    }>;
+    learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        status?: LearningCaseStatus;
+        limit?: number;
+    }): Promise<LearningCaseRecord[]>;
+    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
+    proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
+        caseId: string;
+        contributionConfirmed: boolean;
+        idempotencyKey: string;
+        draft: Record<string, unknown>;
+    }): Promise<{
+        knowledgeId: string;
+        revision: number;
+        contentDigest: string;
+        duplicate: boolean;
+        caseId: string;
+    }>;
+    releasesList(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        state?: KnowledgeReleaseRecord['state'];
+        limit?: number;
+    }): Promise<KnowledgeReleaseRecord[]>;
+    publishRelease(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        audience: string;
+        entries: Array<{
+            knowledgeId: string;
+            revision: number;
+        }>;
+        evalReportRef?: string;
+        expectedVersion: number;
+    }): Promise<{
+        release: KnowledgeReleaseRecord;
+        pointer: KnowledgeReleasePointer;
+    }>;
+    withdrawRelease(principal: KnowledgePrincipal, releaseId: string, reason: string): Promise<{
+        releaseId: string;
+        entries: KnowledgeReleaseRecord['entries'];
+        affectedReleases: string[];
+    }>;
+    rollbackRelease(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        expectedVersion: number;
+        toReleaseId?: string;
+        reason: string;
+    }): Promise<{
+        pointer: KnowledgeReleasePointer;
+        release: KnowledgeReleaseRecord;
+    }>;
+    releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+    bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
+        duplicate: boolean;
+    }>;
+    getBinding(principal: KnowledgePrincipal, input: {
+        bindId: string;
+        bindDigest?: string;
+    }): Promise<KnowledgeBind>;
+    recordRunUsage?(input: KnowledgeRunUsageInput): Promise<{
+        recorded: number;
+    }>;
+    revalidateBinding(principal: KnowledgePrincipal, input: {
+        bindId: string;
+        bindDigest: string;
+        need?: 'records' | 'digest-only';
+    }): Promise<RevalidateResult>;
+    readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<unknown>;
+    issueValidationRequest(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        projectId?: string;
+        knowledgeId: string;
+        revision: number;
+        validatorId: string;
+        executionEpoch: number;
+        executorId: string;
+    }): Promise<ValidationRequestV2 & {
+        duplicate: boolean;
+    }>;
+    applyValidationReceipt(principal: KnowledgePrincipal, input: {
+        requestId: string;
+        executionEpoch: number;
+        permissionId: string;
+        receipt: ValidationReceiptV2;
+    }): Promise<ReceiptOutcome>;
+    queryValidationOutcome(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        knowledgeId: string;
+        revision?: number;
+    }): Promise<ValidationOutcomeReport>;
+    close?(): void | Promise<void>;
+}
+/** 进程内适配：DSH bundle 与知识服务同进程时使用（单一写者即本进程）。 */
+export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
+    private readonly service;
+    constructor(service: KnowledgeService);
+    captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
+    preferencesGetMine(principal: KnowledgePrincipal, options?: {
+        pluginId?: string;
+    }): Promise<PersonalSettingRecord[]>;
+    preferencesSetMine(principal: KnowledgePrincipal, input: {
+        key: string;
+        value: unknown;
+        pluginId?: string;
+        expectedRevision: number;
+    }): Promise<PersonalSettingRecord>;
+    preferencesPauseMine(principal: KnowledgePrincipal, key: string, pluginId?: string): Promise<PersonalSettingRecord>;
+    preferencesDeleteMine(principal: KnowledgePrincipal, key: string, pluginId?: string): Promise<PersonalSettingRecord>;
+    personalDraftCreate(principal: KnowledgePrincipal, input: {
+        pluginId?: string;
+        title: string;
+        body: string;
+    }): Promise<PersonalDraftRecord>;
+    personalDraftListMine(principal: KnowledgePrincipal): Promise<PersonalDraftRecord[]>;
+    personalDraftUpdateMine(principal: KnowledgePrincipal, draftId: string, expectedRevision: number, patch: {
+        title?: string;
+        body?: string;
+    }): Promise<PersonalDraftRecord>;
+    personalDraftDeleteMine(principal: KnowledgePrincipal, draftId: string): Promise<PersonalDraftRecord>;
+    learningCaseOpen(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+        sourceEvent: LearningCaseSourceEvent;
+        hypothesisKey: string;
+        category?: string;
+    }): Promise<{
+        case: LearningCaseRecord;
+        duplicate: boolean;
+    }>;
+    learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        status?: LearningCaseStatus;
+        limit?: number;
+    }): Promise<LearningCaseRecord[]>;
+    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
+    proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
+        caseId: string;
+        contributionConfirmed: boolean;
+        idempotencyKey: string;
+        draft: Record<string, unknown>;
+    }): Promise<{
+        knowledgeId: string;
+        revision: number;
+        contentDigest: string;
+        duplicate: boolean;
+        caseId: string;
+    }>;
+    releasesList(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        state?: KnowledgeReleaseRecord['state'];
+        limit?: number;
+    }): Promise<KnowledgeReleaseRecord[]>;
+    publishRelease(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        audience: string;
+        entries: Array<{
+            knowledgeId: string;
+            revision: number;
+        }>;
+        evalReportRef?: string;
+        expectedVersion: number;
+    }): Promise<{
+        release: KnowledgeReleaseRecord;
+        pointer: KnowledgeReleasePointer;
+    }>;
+    withdrawRelease(principal: KnowledgePrincipal, releaseId: string, reason: string): Promise<{
+        releaseId: string;
+        entries: import("./learning.js").KnowledgeReleaseEntry[];
+        affectedReleases: string[];
+        code: import("./feedback.ts").RevocationCode;
+    }>;
+    rollbackRelease(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        expectedVersion: number;
+        toReleaseId?: string;
+        reason: string;
+    }): Promise<{
+        pointer: KnowledgeReleasePointer;
+        release: KnowledgeReleaseRecord;
+    }>;
+    releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+    bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
+        duplicate: boolean;
+    }>;
+    getBinding(principal: KnowledgePrincipal, input: {
+        bindId: string;
+        bindDigest?: string;
+    }): Promise<KnowledgeBind>;
+    revalidateBinding(principal: KnowledgePrincipal, input: {
+        bindId: string;
+        bindDigest: string;
+        need?: 'records' | 'digest-only';
+    }): Promise<RevalidateResult>;
+    readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<{
+        items: import("./schema.js").KnowledgeRecord[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        evidence: import("./evidence.ts").KnowledgeEvidence;
+        bind: {
+            bindId: string | null;
+            bindingEpoch: number;
+            bindDigest: string | null;
+            snapshotDigest: string;
+            total: number;
+        };
+    }>;
+    issueValidationRequest(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        projectId?: string;
+        knowledgeId: string;
+        revision: number;
+        validatorId: string;
+        executionEpoch: number;
+        executorId: string;
+    }): Promise<ValidationRequestV2 & {
+        duplicate: boolean;
+    }>;
+    applyValidationReceipt(principal: KnowledgePrincipal, input: {
+        requestId: string;
+        executionEpoch: number;
+        permissionId: string;
+        receipt: ValidationReceiptV2;
+    }): Promise<{
+        receiptDigest: string;
+        state: import("./schema.js").State;
+        reason?: string;
+        validationScope: "CONTENT_CLAIMS" | "TOOL_REGRESSION_ONLY";
+        duplicate: boolean;
+        supersededReceipts: string[];
+    }>;
+    queryValidationOutcome(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        knowledgeId: string;
+        revision?: number;
+    }): Promise<{
+        knowledgeId: string;
+        revision: number;
+        candidateDigest: string;
+        outcomes: Array<{
+            kind: "ANALYSED" | "NO_OUTPUT" | "CANDIDATE" | "RETRY";
+            revision: number;
+            at: string;
+            reason?: string;
+            receiptDigest?: string;
+        }>;
+        lastActivation?: {
+            receiptDigest: string;
+            at: string;
+            executionEpoch?: number;
+        };
+    }>;
+}
+/** HTTP 客户端凭据选项（DSH-006/007）：员工通道与服务间路由分凭据。
+ *  服务间路由配置专用凭据后绝不使用员工 token，且不携带主体转发头——主体来自服务器端
+ *  凭据映射（credentialAuthenticator），客户端自报的 kind/actor 不被采信。 */
+export interface HttpKnowledgeAccessOptions {
+    /** 员工/模型通道 token（headerIdentityAuthenticator 通道）；主体仍经转发头传递。 */
+    token?: string;
+    /** 服务间路由凭据（/binding/*、发布写、/receipt/issue、/receipt/outcome 等）。 */
+    serviceToken?: string;
+    /** /receipt/apply 凭据：必须是签发时分配的 validator 执行实例（issuedTo 匹配由服务端裁决）。 */
+    validatorToken?: string;
+}
+/** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
+ *  主体放转发头不放请求体；服务端（headerIdentityAuthenticator）从连接派生主体与租户。
+ *  服务间路由（SERVICE_ROUTES）按凭据选项路由：serviceToken/validatorToken 优先，
+ *  未配置专用凭据时回落通道 token（D05 §4 显式开发态；企业态服务端按凭据映射裁决并拒绝）。 */
+export declare class HttpKnowledgeAccess implements KnowledgeAccess {
+    captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
+    recordRunUsage(input: KnowledgeRunUsageInput): Promise<{
+        recorded: number;
+    }>;
+    private readonly baseUrl;
+    private readonly credentials;
+    constructor(baseUrl: string, credentials?: HttpKnowledgeAccessOptions | string);
+    private call;
+    preferencesGetMine(principal: KnowledgePrincipal, options?: {
+        pluginId?: string;
+    }): Promise<PersonalSettingRecord[]>;
+    preferencesSetMine(principal: KnowledgePrincipal, input: {
+        key: string;
+        value: unknown;
+        pluginId?: string;
+        expectedRevision: number;
+    }): Promise<PersonalSettingRecord>;
+    preferencesPauseMine(principal: KnowledgePrincipal, key: string, pluginId?: string): Promise<PersonalSettingRecord>;
+    preferencesDeleteMine(principal: KnowledgePrincipal, key: string, pluginId?: string): Promise<PersonalSettingRecord>;
+    personalDraftCreate(principal: KnowledgePrincipal, input: {
+        pluginId?: string;
+        title: string;
+        body: string;
+    }): Promise<PersonalDraftRecord>;
+    personalDraftListMine(principal: KnowledgePrincipal): Promise<PersonalDraftRecord[]>;
+    personalDraftUpdateMine(principal: KnowledgePrincipal, draftId: string, expectedRevision: number, patch: {
+        title?: string;
+        body?: string;
+    }): Promise<PersonalDraftRecord>;
+    personalDraftDeleteMine(principal: KnowledgePrincipal, draftId: string): Promise<PersonalDraftRecord>;
+    learningCaseOpen(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+        sourceEvent: LearningCaseSourceEvent;
+        hypothesisKey: string;
+        category?: string;
+    }): Promise<{
+        case: LearningCaseRecord;
+        duplicate: boolean;
+    }>;
+    learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        status?: LearningCaseStatus;
+        limit?: number;
+    }): Promise<LearningCaseRecord[]>;
+    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
+    proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
+        caseId: string;
+        contributionConfirmed: boolean;
+        idempotencyKey: string;
+        draft: Record<string, unknown>;
+    }): Promise<{
+        knowledgeId: string;
+        revision: number;
+        contentDigest: string;
+        duplicate: boolean;
+        caseId: string;
+    }>;
+    releasesList(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        state?: KnowledgeReleaseRecord['state'];
+        limit?: number;
+    }): Promise<KnowledgeReleaseRecord[]>;
+    publishRelease(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        audience: string;
+        entries: Array<{
+            knowledgeId: string;
+            revision: number;
+        }>;
+        evalReportRef?: string;
+        expectedVersion: number;
+    }): Promise<{
+        release: KnowledgeReleaseRecord;
+        pointer: KnowledgeReleasePointer;
+    }>;
+    withdrawRelease(principal: KnowledgePrincipal, releaseId: string, reason: string): Promise<{
+        releaseId: string;
+        entries: KnowledgeReleaseRecord["entries"];
+        affectedReleases: string[];
+    }>;
+    rollbackRelease(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        expectedVersion: number;
+        toReleaseId?: string;
+        reason: string;
+    }): Promise<{
+        pointer: KnowledgeReleasePointer;
+        release: KnowledgeReleaseRecord;
+    }>;
+    releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+    bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
+        duplicate: boolean;
+    }>;
+    getBinding(principal: KnowledgePrincipal, input: {
+        bindId: string;
+        bindDigest?: string;
+    }): Promise<KnowledgeBind>;
+    revalidateBinding(principal: KnowledgePrincipal, input: {
+        bindId: string;
+        bindDigest: string;
+        need?: 'records' | 'digest-only';
+    }): Promise<RevalidateResult>;
+    readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<unknown>;
+    issueValidationRequest(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        projectId?: string;
+        knowledgeId: string;
+        revision: number;
+        validatorId: string;
+        executionEpoch: number;
+        executorId: string;
+    }): Promise<ValidationRequestV2 & {
+        duplicate: boolean;
+    }>;
+    applyValidationReceipt(principal: KnowledgePrincipal, input: {
+        requestId: string;
+        executionEpoch: number;
+        permissionId: string;
+        receipt: ValidationReceiptV2;
+    }): Promise<ReceiptOutcome>;
+    queryValidationOutcome(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        knowledgeId: string;
+        revision?: number;
+    }): Promise<ValidationOutcomeReport>;
+}
+export {};

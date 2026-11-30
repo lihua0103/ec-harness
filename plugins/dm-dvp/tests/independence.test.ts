@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Plugin from '../src/index.ts';
-import * as PlatformKnowledge from '../../../packages/platform-knowledge/src/cordis.ts';
+import * as PlatformKnowledge from '@ec-clinical/platform-knowledge/cordis';
+import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/safety';
+import { dvpSeeds } from '../src/knowledge-seeds.ts';
 
 test('dm-dvp mounts with the platform knowledge bundle and no dm-listing package', async () => {
   const ctx = new Context();
@@ -21,6 +23,9 @@ test('dm-dvp mounts with the platform knowledge bundle and no dm-listing package
     await ctx.plugin(Prompt);
     await ctx.plugin(Tools);
     await ctx.plugin(Skills);
+    ctx.provide('clinicalKnowledgeSafetyChecker', createApprovedAbstractionChecker(
+      dvpSeeds.map(seed => ({ abstraction: seed.abstraction, topics: seed.topics })),
+    ));
     await ctx.plugin(PlatformKnowledge);
     const fiber = ctx.plugin(Plugin);
     await fiber;

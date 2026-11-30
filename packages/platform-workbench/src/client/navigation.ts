@@ -48,6 +48,12 @@ export class NavigationGate {
     }
   }
 
+  /** Observe local navigation while waiting for initial host panel selection. */
+  checkpoint(): () => boolean {
+    const epoch = this.epoch
+    return () => !this.disposed && this.epoch === epoch
+  }
+
   /** After the page unmounts, no intent may commit anything. */
   dispose(): void {
     this.disposed = true

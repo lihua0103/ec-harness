@@ -1,0 +1,10 @@
+scope: Unmodified WorkbenchPage + WorkbenchApi in an isolated temp copy, synthetic HTTP and synthetic host injection
+assertions: 120/120 passed, 0 failed
+exit code: 0
+fixture: http://127.0.0.1:53765/
+isolated copy: C:\Users\DING_J~1\AppData\Local\Temp\audit-browser-w03-lei0rl
+WorkbenchPage.tsx sha256: 032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb
+tested copy sha256: 032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb
+bundle sha256: a09e02d8ef6379c6d4d308306adf1665e30073567e780eb2ddd144e9276d9b01
+playwright: D:/package/Nvm/nvm/node_global/node_modules/@playwright/cli/node_modules/playwright (119.0.6045.124)
+requests: 148

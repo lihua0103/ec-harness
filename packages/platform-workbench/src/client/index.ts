@@ -163,6 +163,10 @@ export function apply(ctx: ClientContext): void {
   const retainSession = (sessionId: string): SessionReference => {
     const reference = ctx.sessions.retain(sessionId as never, { source: 'platformWorkbench' })
     void reference.ready.catch((error: unknown) => {
+      // A released/superseded reference rejects `ready` with "is released" by design (navigation,
+      // unmount or page unload). Only an error on the CURRENT view reference is an open failure;
+      // logging the expected release made a normal reload look broken.
+      if (viewReference !== reference) return
       console.error(`[platform-workbench] embedded session ${sessionId} open failed: ${error instanceof Error ? error.message : String(error)}`)
     })
     const previous = viewReference

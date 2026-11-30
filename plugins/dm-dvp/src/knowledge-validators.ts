@@ -4,9 +4,24 @@ import { coerceChangeMark, coerceRuleInput } from './rules.js';
 import { coerceManualReview } from './input.js';
 import { parseLogic } from './firewhen.js';
 import { renderChecks } from './render.js';
-import { dvpSeeds } from './knowledge-seeds.js';
-import { digest, normalizeDraft } from '../../../packages/platform-knowledge/src/schema.js';
-import type { ValidationSuite, KnowledgeRecord, MethodCase } from '../../../packages/platform-knowledge/src/schema.js';
+import { dvpSeeds, DVP_PLUGIN_ID } from './knowledge-seeds.js';
+import { digest, normalizeDraft } from '@ec-clinical/platform-knowledge/schema';
+import type { ValidationSuite, KnowledgeRecord, MethodCase, KnowledgeDraft } from '@ec-clinical/platform-knowledge/schema';
+
+/** 种子内容摘要：按平台 safe-abstraction 归一化（与 KnowledgeService 的 safeDraft 合同一致）。
+ *  摘要不一致时覆盖不生效，验证保持 TOOL_REGRESSION_ONLY——失败关闭，不会误激活。 */
+function seedCandidateDigest(seed: (typeof dvpSeeds)[number]): string {
+  const a = seed.abstraction;
+  const body: KnowledgeDraft = normalizeDraft({
+    knowledgeId: seed.knowledgeId, scope: 'plugin', pluginId: DVP_PLUGIN_ID, kind: 'technical_method',
+    title: `Safe abstraction ${a.version}`, problemSignal: a.applicability.join('\n'),
+    cause: 'Checked reusable abstraction; not a source incident record.', method: a.method,
+    scenarios: [], edc: [], topics: [...seed.topics], preconditions: a.applicability, notApplicable: a.limitations,
+    counterexamples: a.syntheticCases.map((c) => JSON.stringify(c)),
+    sources: ['safe-abstraction/synthetic-cases'], claims: [a.validationStrategy],
+  });
+  return digest(body);
+}
 
 type CaseInput =
   | { op: 'change-mark'; value: string }
@@ -26,14 +41,8 @@ if (!fireWhenSeed) throw new Error('DVP_FIREWHEN_SEED_MISSING');
 const uatSeed = dvpSeeds.find((seed) => seed.knowledgeId === 'dm-dvp.uat.boundaries');
 if (!uatSeed) throw new Error('DVP_UAT_SEED_MISSING');
 /** 窄声明：仅由下列固定用例逐条复现；宽方法正文不在验证范围。 */
-const FIREWHEN_CLAIMS = [
-  'fire-when structured vs freeform detection',
-  'narrative logic degrades to freeform',
-  'is missing renders IsMissing operator',
-  'is not missing renders IsPopulated operator',
-  'mixed and/or grouping flagged NEEDS_MANUAL_GROUPING',
-];
-const UAT_CLAIMS = ['test case subject count forced to zero'];
+const FIREWHEN_CLAIMS = [fireWhenSeed.abstraction.validationStrategy];
+const UAT_CLAIMS = [uatSeed.abstraction.validationStrategy];
 
 export const dvpMethodSuite: ValidationSuite = {
   id: 'dm-dvp.methods-suite',
@@ -43,19 +52,19 @@ export const dvpMethodSuite: ValidationSuite = {
   coverage: [
     {
       knowledgeId: 'dm-dvp.changemark.format',
-      candidateDigest: digest(normalizeDraft(changeMarkSeed)),
-      claims: ['change-mark action/version', 'change-mark unknown action'],
+      candidateDigest: seedCandidateDigest(changeMarkSeed),
+      claims: [changeMarkSeed.abstraction.validationStrategy],
       evidence: [{ suiteId: 'dm-dvp.methods-suite', suiteVersion: '1.1.0', caseIds: ['change-mark-add', 'change-mark-delete', 'change-mark-unknown-action'] }],
     },
     {
       knowledgeId: 'dm-dvp.firewhen.dialect',
-      candidateDigest: digest(normalizeDraft(fireWhenSeed)),
+      candidateDigest: seedCandidateDigest(fireWhenSeed),
       claims: FIREWHEN_CLAIMS,
       evidence: [{ suiteId: 'dm-dvp.methods-suite', suiteVersion: '1.1.0', caseIds: ['firewhen-structured', 'firewhen-freeform', 'null-missing-operator', 'null-populated-operator', 'mixed-logic-grouping-flag'] }],
     },
     {
       knowledgeId: 'dm-dvp.uat.boundaries',
-      candidateDigest: digest(normalizeDraft(uatSeed)),
+      candidateDigest: seedCandidateDigest(uatSeed),
       claims: UAT_CLAIMS,
       evidence: [{ suiteId: 'dm-dvp.methods-suite', suiteVersion: '1.1.0', caseIds: ['programming-counts-forced-zero'] }],
     },

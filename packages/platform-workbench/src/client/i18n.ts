@@ -72,7 +72,11 @@ export function setPreferences(patch: Partial<Preferences>): Preferences {
   return current;
 }
 
-type CopyKey =
+/** Every chrome label the shell may render. Exported so a component can hold a copy KEY and
+ *  translate it at render time (a language switch then re-renders the same notice). */
+export type CopyKey =
+  | 'events.title' | 'events.description' | 'events.incomplete' | 'events.partial' | 'events.complete'
+  | 'restore.unavailable' | 'restore.transient' | 'restore.domain' | 'restore.archived' | 'restore.unbound'
   | 'nav.works' | 'nav.sessions' | 'nav.projects' | 'nav.apps' | 'nav.pending' | 'nav.settings'
   | 'side.expand' | 'side.collapse' | 'side.drawerLabel' | 'side.pendingBadge' | 'home.connDown'
   | 'action.refresh' | 'action.back' | 'action.open' | 'action.create' | 'action.next' | 'action.previous' | 'action.cancel'
@@ -187,7 +191,16 @@ type CopyKey =
   | 'rail.materials'
   | 'status.QUEUED' | 'status.STARTING' | 'status.RUNNING' | 'status.WAITING_FOR_USER'
   | 'status.FINALIZING' | 'status.CANCELLING' | 'status.SUCCEEDED' | 'status.FAILED'
-  | 'status.CANCELLED' | 'status.UNKNOWN';
+  | 'status.CANCELLED' | 'status.UNKNOWN'
+  | 'runSession.unavailableTitle' | 'runSession.missing' | 'runSession.unknown' | 'runSession.released' | 'runSession.unavailable'
+  | 'runHistory.title' | 'runHistory.open' | 'runHistory.opening' | 'runHistory.unavailableHint' | 'runHistory.empty'
+  | 'runHistory.sessionChat' | 'runHistory.sessionChatHint' | 'runHistory.runPrefix'
+  | 'action.submitting' | 'action.requesting' | 'action.confirming' | 'action.archiving' | 'action.creatingConversation'
+  | 'detail.collapse' | 'detail.expand' | 'pager.previous' | 'pager.next' | 'time.unknown'
+  | 'collab.title' | 'collab.body'
+  | 'settings.title' | 'settings.subtitle' | 'settings.identity' | 'settings.identityBadge'
+  | 'settings.form' | 'settings.operator' | 'settings.isolation' | 'settings.dataAuth' | 'settings.audit' | 'settings.auditHint'
+  | 'settings.modelCatalog' | 'settings.modelCatalogHint' | 'audit.title' | 'audit.unavailable';
 
 const STATUS_KEYS: Record<string, CopyKey> = {
   QUEUED: 'status.QUEUED',
@@ -204,6 +217,55 @@ const STATUS_KEYS: Record<string, CopyKey> = {
 
 const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
   'zh-CN': {
+    "events.title": "运行事件历史",
+    "events.description": "控制面持久化的状态转移；数量为已加载 / 总数，? 表示总数未知。",
+    "events.incomplete": "读取失败；已显示记录可能不完整。",
+    "events.partial": "仅显示部分历史，请加载更多。",
+    "events.complete": "已加载核对时的全部历史。",
+    "restore.unavailable": "上次打开的视图不可用；未重建内容，已清除失效坐标。",
+    "restore.transient": "暂时无法恢复视图；已保留坐标，请刷新重试。",
+    "restore.domain": "此工作缺少执行环境绑定，暂无法关联对话提交记录。",
+    "restore.archived": "这项工作已归档；已打开只读详情，不会重建对话。",
+    "restore.unbound": "这项工作尚未绑定专属对话；已打开详情页，可在此创建或绑定。",
+    "runSession.unavailableTitle": "运行会话不可载入",
+    "runSession.missing": "这次运行没有记录原生会话（可能不是原生运行，或结果未携带会话 id）。",
+    "runSession.unknown": "当前宿主不识别该运行会话（它可能属于另一个 home，或已被删除）。",
+    "runSession.released": "该运行会话的引用已释放，无法在当前视图挂载。",
+    "runSession.unavailable": "运行会话暂时不可载入。",
+    "runHistory.title": "运行历史",
+    "runHistory.open": "打开运行",
+    "runHistory.opening": "正在打开该运行的原生会话…",
+    "runHistory.unavailableHint": "该运行的记录仍在右侧卡片中。",
+    "runHistory.empty": "此工作还没有执行记录。",
+    "runHistory.sessionChat": "会话对话",
+    "runHistory.sessionChatHint": "绑定会话的实时问答",
+    "runHistory.runPrefix": "运行",
+    "action.submitting": "提交中…",
+    "action.requesting": "请求中…",
+    "action.confirming": "确认中…",
+    "action.archiving": "归档中…",
+    "action.creatingConversation": "正在创建对话…",
+    "detail.collapse": "收起详情",
+    "detail.expand": "详情",
+    "pager.previous": "上一页",
+    "pager.next": "下一页",
+    "time.unknown": "时间未记录",
+    "collab.title": "协作",
+    "collab.body": "单操作者部署；协作能力尚未启用。",
+    "settings.title": "平台设置",
+    "settings.subtitle": "执行模型、平台连接与运行状态。业务平台独立维护，执行引擎通过版本化适配层接入。",
+    "settings.identity": "身份与部署",
+    "settings.identityBadge": "单操作者部署",
+    "settings.form": "部署形态",
+    "settings.operator": "操作者",
+    "settings.isolation": "隔离",
+    "settings.dataAuth": "数据授权",
+    "settings.audit": "审计",
+    "settings.auditHint": "所有操作记入审计链，可导出核对；审计辅助追溯，不是电子签名。",
+    "settings.modelCatalog": "模型目录",
+    "settings.modelCatalogHint": "目录只列出经部署登记并接入的模型；选择随运行冻结，切换不会改写已有记录。",
+    "audit.title": "查看审计",
+    "audit.unavailable": "审计未接入",
     'home.recent': "最近工作",
     'home.search': "按标题搜索工作",
     'home.clearSearch': "清除搜索",
@@ -352,6 +414,55 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'rail.materials': '工作资料',
   },
   'en-US': {
+    "events.title": "Run event history",
+    "events.description": "Durable control-plane transitions. Loaded / total; ? means the total is unknown.",
+    "events.incomplete": "Read failed; displayed records may be incomplete.",
+    "events.partial": "Partial history. Load more to continue.",
+    "events.complete": "All history at the verification point is loaded.",
+    "restore.unavailable": "The saved view is unavailable. Nothing was recreated; the invalid coordinate was cleared.",
+    "restore.transient": "The view could not be restored temporarily. Its coordinate is retained; refresh to retry.",
+    "restore.domain": "This work has no execution-domain binding; conversation submissions cannot be associated.",
+    "restore.archived": "This work is archived; its read-only details were opened and no conversation was rebuilt.",
+    "restore.unbound": "This work has no dedicated conversation yet; its details were opened so you can create or bind one.",
+    "runSession.unavailableTitle": "Run session unavailable",
+    "runSession.missing": "This run recorded no native session (it may not be a native run, or the result carried no session id).",
+    "runSession.unknown": "The host does not recognize this run session (it may belong to another home, or was deleted).",
+    "runSession.released": "The run session reference was already released and cannot be mounted in the current view.",
+    "runSession.unavailable": "The run session is temporarily unavailable.",
+    "runHistory.title": "Run history",
+    "runHistory.open": "Open run",
+    "runHistory.opening": "Opening the run's native session…",
+    "runHistory.unavailableHint": "The run's records remain in the card on the right.",
+    "runHistory.empty": "This work has no runs yet.",
+    "runHistory.sessionChat": "Session chat",
+    "runHistory.sessionChatHint": "Live Q&A bound to the session",
+    "runHistory.runPrefix": "Run",
+    "action.submitting": "Submitting…",
+    "action.requesting": "Requesting…",
+    "action.confirming": "Confirming…",
+    "action.archiving": "Archiving…",
+    "action.creatingConversation": "Creating conversation…",
+    "detail.collapse": "Collapse details",
+    "detail.expand": "Details",
+    "pager.previous": "Previous",
+    "pager.next": "Next",
+    "time.unknown": "Time not recorded",
+    "collab.title": "Collaboration",
+    "collab.body": "Single-operator deployment; collaboration is not enabled.",
+    "settings.title": "Platform settings",
+    "settings.subtitle": "Execution model, platform connection and runtime status. Business platforms are maintained independently; the engine connects through a versioned adapter.",
+    "settings.identity": "Identity & deployment",
+    "settings.identityBadge": "Single-operator deployment",
+    "settings.form": "Deployment form",
+    "settings.operator": "Operator",
+    "settings.isolation": "Isolation",
+    "settings.dataAuth": "Data authorization",
+    "settings.audit": "Audit",
+    "settings.auditHint": "All operations are recorded in the audit chain and can be exported; audit aids traceability and is not an electronic signature.",
+    "settings.modelCatalog": "Model catalog",
+    "settings.modelCatalogHint": "The catalog lists only models registered and connected by the deployment; the selection is frozen per run and switching does not rewrite existing records.",
+    "audit.title": "View audit",
+    "audit.unavailable": "Audit not connected",
     'home.recent': "Recent work",
     'home.search': "Search work titles",
     'home.clearSearch': "Clear search",

@@ -40,8 +40,8 @@ import {
   PT_TOPICS,
   PT_TOPIC_MAP,
 } from './knowledge-seeds.js';
-import type { SafeCaptureInput } from '../../../packages/platform-knowledge/src/safety.js';
-import type {} from '../../../packages/platform-knowledge/src/cordis.js';
+import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
+import type {} from '@ec-clinical/platform-knowledge/cordis';
 
 export const name = 'ec-clinical-dm-participants';
 export const inject = ['tools', 'skills', 'clinicalKnowledge'];

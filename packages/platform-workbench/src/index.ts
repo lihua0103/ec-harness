@@ -14,6 +14,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import type { IncomingMessage } from 'node:http'
 
 export const name = 'ec-platform-workbench-host'
@@ -188,8 +189,9 @@ export function apply(ctx: Context): void {
         }
       }
       const abort = new AbortController();
-      const onClose = (): void => { abort.abort(); };
+      const onClose = (): void => { if (!res.writableFinished) abort.abort(); };
       res.on('close', onClose);
+      if (res.destroyed) abort.abort();
       try {
         const upstream = await fetch(upstreamUrl(configured, targetUrl.pathname, targetUrl.search), {
           method,
@@ -200,14 +202,29 @@ export function apply(ctx: Context): void {
         const headers = forwardedResponseHeaders(upstream.headers);
         res.writeHead(upstream.status, Object.fromEntries(headers.entries()));
         if (upstream.body === null) {
+          const ended = finished(res, { cleanup: true });
           res.end();
+          await ended;
         } else {
-          Readable.fromWeb(upstream.body as never)
-            .on('error', () => { res.destroy(); })
-            .pipe(res);
+          // Unlike a fire-and-forget pipe, both ends settle before the disconnect
+          // listener is removed. finished(cleanup) also removes its own listeners.
+          const source = Readable.fromWeb(upstream.body as never);
+          const ends = [finished(source, { cleanup: true }), finished(res, { cleanup: true })];
+          try {
+            source.pipe(res);
+            await Promise.all(ends);
+          } catch (error) {
+            abort.abort();
+            source.destroy();
+            res.destroy();
+            await Promise.allSettled(ends);
+            throw error;
+          } finally {
+            source.unpipe(res);
+          }
         }
       } catch {
-        if (!res.headersSent) reply(502, 'CONTROL_PLANE_UNREACHABLE');
+        if (!res.headersSent && !res.destroyed) reply(502, 'CONTROL_PLANE_UNREACHABLE');
         else res.destroy();
       } finally {
         res.off('close', onClose);

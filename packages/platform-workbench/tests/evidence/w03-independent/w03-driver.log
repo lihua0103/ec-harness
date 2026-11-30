@@ -1,0 +1,156 @@
+W03 browser verification — 2026-11-27T18:36:27.270Z
+fixture: http://127.0.0.1:52086/
+isolated copy: C:\Users\DING_J~1\AppData\Local\Temp\audit-browser-w03-qTX5z8
+  PASS  isolation: fixture serves only 127.0.0.1
+  PASS  isolation: the tested copy is a fresh temp directory
+  PASS  provenance: the tested WorkbenchPage.tsx equals the repository source
+source sha256 (WorkbenchPage.tsx): 032bfbab29ab4e636e195ea3561c2b4130fd7902c57ebbe6776ae418fffc77fb
+bundle sha256: 9d0f82db63c36ca834f4385b3f7c1b32116c861b6fa8c7d03c7f11ecee80e68f
+fixture pid: 26200
+playwright: D:/package/Nvm/nvm/node_global/node_modules/@playwright/cli/node_modules/playwright
+browser: 119.0.6045.124
+
+[scenario] unbound — silent restore of a Work with no session
+  PASS  unbound: URL falls back to the works entry
+  PASS  unbound: invalid coordinate removed from sessionStorage
+  PASS  unbound: no conversation rebuilt
+  PASS  unbound: localized honest notice
+  PASS  unbound: exactly one context read (terminal, no retry)
+  PASS  unbound: no mutation / no auto-bind
+  PASS  unbound: no unimplemented fixture endpoint
+  PASS  unbound: synthetic host never created a session
+  PASS  unbound: no forbidden console/page errors
+
+[scenario] forbidden — silent restore refused with 403
+  PASS  forbidden: URL falls back to the works entry
+  PASS  forbidden: coordinate cleared
+  PASS  forbidden: no row/conversation invented
+  PASS  forbidden: exactly one refused context read
+  PASS  forbidden: no mutation
+  PASS  forbidden: no unimplemented fixture endpoint
+  PASS  forbidden: no forbidden console/page errors
+
+[scenario] missing — silent restore of a Work that no longer exists (404)
+  PASS  missing: URL falls back to the works entry
+  PASS  missing: coordinate cleared
+  PASS  missing: no conversation rebuilt
+  PASS  missing: exactly one 404 context read
+  PASS  missing: no mutation
+  PASS  missing: no unimplemented fixture endpoint
+  PASS  missing: no forbidden console/page errors
+
+[scenario] domain — Work names a session but has no execution-domain binding
+  PASS  domain: URL falls back to the works entry
+  PASS  domain: unusable coordinate cleared
+  PASS  domain: honest binding notice
+  PASS  domain: no conversation rebuilt
+  PASS  domain: exactly one context read
+  PASS  domain: no mutation / no auto-bind
+  PASS  domain: no forbidden console/page errors
+
+[scenario] archived — silent restore opens the read-only detail page
+  PASS  archived: URL is the read-only detail coordinate
+  PASS  archived: sessionStorage mirrors the detail coordinate
+  PASS  archived: read-only detail rendered, no conversation
+  PASS  archived: the boot canonicalisation replaced the deep-link entry (one history entry)
+  PASS  archived: fixture catalog release served (no unimplemented endpoint)
+  PASS  archived: fixture draft served
+  PASS  archived: context reads 200
+  PASS  archived: runs read 200
+  PASS  archived: catalogue release read 200
+  PASS  archived: draft read 200
+  PASS  archived: no unimplemented fixture endpoint
+  PASS  archived: no forbidden console/page errors
+
+[scenario] archived canonicalisation — Back must not bounce into the dead #/work deep link
+  PASS  canonicalisation: the URL is rewritten to the read-only detail
+  PASS  canonicalisation: the rewrite REPLACED the #/work entry (history did not grow twice)
+  PASS  canonicalisation: the #/work hash was visited exactly once
+  — browser back —
+  PASS  back: returns to the entry before the deep link, never to #/work
+  PASS  back: no archived detail is re-opened
+  PASS  back: the dead #/work hash was not re-entered
+  PASS  back: the canonicalisation did not add a history entry
+  — browser forward —
+  PASS  forward: the canonical detail entry is still reachable
+  PASS  forward: the dead #/work hash stayed out of the history sequence
+  PASS  archived canonicalisation: no forbidden console/page errors
+
+[scenario] valid — normal restore, then a real reload
+  PASS  valid: URL keeps the work coordinate
+  PASS  valid: sessionStorage mirrors the work coordinate
+  PASS  valid: the real WorkbenchPage mounted the embedded session
+  PASS  valid: no restore notice on a clean restore
+  PASS  valid: context read 200
+  PASS  valid: runs read 200
+  PASS  valid: catalogue release read 200
+  PASS  valid: draft read 200
+  PASS  valid: no unimplemented fixture endpoint
+  PASS  valid: no mutation / no auto-bind
+  PASS  valid: synthetic host never created a session
+  — reload —
+  PASS  reload: URL unchanged
+  PASS  reload: sessionStorage unchanged
+  PASS  reload: the saved conversation is re-opened
+  PASS  reload: the page re-resolved the Work context
+  PASS  reload: no unimplemented fixture endpoint
+  PASS  valid: no forbidden console/page errors
+
+[scenario] network — transient failure keeps the coordinate and never invents a view
+  PASS  network: URL keeps the failed target for a retry
+  PASS  network: coordinate retained in sessionStorage
+  PASS  network: no stale session and no fabricated conversation
+  PASS  network: localized transient notice
+  PASS  network: the page attempts the target once (no automatic retry)
+  PASS  network: the transport attempt was destroyed
+  PASS  network: no mutation / no auto-bind
+  PASS  network: synthetic host never created a session
+  — reload (retry) —
+  PASS  network reload: the retained coordinate is retried
+  PASS  network reload: still no fabricated conversation
+  PASS  network reload: exactly one retry of the same target
+  PASS  network reload: the retry reached the same target
+  PASS  network: no forbidden console/page errors
+
+[scenario] network-from-open-view — the reported dual state (failure notice + old session)
+  PASS  network-from-view: URL names the failed target
+  PASS  network-from-view: storage names the same failed target (no split brain)
+  PASS  network-from-view: the previous session is withdrawn, not left under a failed notice
+  PASS  network-from-view: transient notice explains the state
+  PASS  network-from-view: the page attempts the new target once
+  PASS  network-from-view: the attempt was destroyed by the fixture transport
+  — browser back —
+  PASS  back: URL returns to the open work
+  PASS  back: storage follows the restored view
+  PASS  back: the conversation is re-opened
+  PASS  back: the stale transient notice is gone
+  PASS  back: the context is re-read for the returned coordinate
+  — browser forward —
+  PASS  forward: URL returns to the failed target
+  PASS  forward: storage matches the URL
+  PASS  forward: still no fabricated conversation
+  PASS  forward: the page attempts the target once
+  PASS  network-from-open-view: no forbidden console/page errors
+
+[scenario] back/forward — explicit history sequence valid ↔ archived detail
+  PASS  history: step 1 opens the bound work
+  PASS  history: step 2 opens the archived detail
+  PASS  history: step 2 storage mirrors the detail
+  PASS  history: back returns to the work conversation
+  PASS  history: back storage matches the URL
+  PASS  history: forward returns to the archived detail
+  PASS  history: forward storage matches the URL
+  PASS  history: no forbidden console/page errors
+
+[scenario] language — the restore notice follows every supported locale
+  PASS  language: the notice survives a keyed-page navigation
+  PASS  language: the same notice re-renders in English
+  PASS  language: the English copy differs from the Chinese copy
+  PASS  language: a new transient notice is created in the active locale
+  PASS  language: the transient notice names the retained coordinate
+  PASS  language: no unimplemented fixture endpoint while switching
+  PASS  language: no forbidden console/page errors
+  PASS  language: switching back re-renders the retained notice in Chinese
+  PASS  language-final: no forbidden console/page errors
+  PASS  no scenario mutated the synthetic control plane (no POST)
+  PASS  no scenario hit an unimplemented fixture endpoint

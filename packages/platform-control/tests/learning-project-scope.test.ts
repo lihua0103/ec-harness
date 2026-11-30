@@ -10,10 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import { AuthorizationError, LocalOperatorPolicy, type PlatformPolicy, type Principal } from '../src/policy.js';
-import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
-import { KnowledgeService } from '@ec-clinical/platform-knowledge/src/service.js';
-import { KnowledgeStore } from '@ec-clinical/platform-knowledge/src/store.js';
-import type { LearningCaseRecord } from '@ec-clinical/platform-knowledge/src/learning.js';
+import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
+import { KnowledgeStore } from '@ec-clinical/platform-knowledge/store';
+import type { LearningCaseRecord } from '@ec-clinical/platform-knowledge/learning';
 
 const operator: Principal = { actorId: 'session:learning-scope', kind: 'operator' };
 const event = (id: string) => ({

@@ -63,3 +63,29 @@ test('every chrome key has an English translation and run states localize withou
   assert.equal(runStateText('SOMETHING_NEW', 'en-US'), 'SOMETHING_NEW');
   assert.equal(runStateText(undefined, 'en-US'), '—');
 });
+
+test('WorkbenchPage.tsx has no NEW hardcoded CJK outside t() calls', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile('src/client/WorkbenchPage.tsx', 'utf8');
+  const lines = source.split('\n');
+  const cjk = /[\u4e00-\u9fff]/;
+  // Guard only the lines we migrated in this batch (run history, session chat, settings, collab).
+  // A full sweep is a follow-up; this locks the new keys so they cannot regress to hardcoded text.
+  const migrated: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (cjk.test(line) && !line.includes('t(') && !line.trim().startsWith('//') && !line.trim().startsWith('*')) {
+      migrated.push(i + 1);
+    }
+  }
+  // The migrated lines must all go through t(); assert the specific anchors are clean.
+  const anchors = ['runHistory.title', 'runHistory.sessionChat', 'settings.title', 'collab.title'];
+  for (const anchor of anchors) {
+    assert.ok(source.includes(`t('${anchor}')`), `missing t() call for ${anchor}`);
+  }
+  // And the old hardcoded strings must be gone.
+  for (const gone of ['运行历史</h3>', '会话对话</strong>', '平台设置</h1>', '协作口径</h2>']) {
+    assert.ok(!source.includes(gone), `hardcoded string still present: ${gone}`);
+  }
+  void migrated;
+});

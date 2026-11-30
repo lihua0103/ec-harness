@@ -110,3 +110,61 @@ export function hashToView(hash: string): PersistedView | null {
 export function viewKey(view: PersistedView): string {
   return viewToHash({ ...view, focusRunId: undefined })
 }
+
+/**
+ * The canonical coordinate of one open target — the same shape the mirror persists. A restore that
+ * fails transiently keeps THIS coordinate (the target it was restoring), so the URL and
+ * sessionStorage name the same target and a refresh retries exactly that target.
+ */
+export function coordinateFor(input: {
+  sessionWorkId?: string
+  detailWorkId?: string
+  historySessionId?: string
+  historySessionTitle?: string
+  focusRunId?: string
+}): PersistedView {
+  const view: PersistedView = { page: 'works' }
+  if (input.sessionWorkId) view.sessionWorkId = input.sessionWorkId
+  else if (input.detailWorkId) view.detailWorkId = input.detailWorkId
+  else if (input.historySessionId) {
+    view.historySessionId = input.historySessionId
+    if (input.historySessionTitle) view.historySessionTitle = input.historySessionTitle
+  }
+  if (input.focusRunId) view.focusRunId = input.focusRunId
+  return view
+}
+
+/**
+ * Whether writing `next` over the current URL is a CANONICALISATION of the same target rather than
+ * a new navigation. An archived deep link `#/work/<id>` restores as the read-only `#/detail/<id>`;
+ * both name the same Work, so the existing history entry must be REPLACED. Pushing would leave a
+ * dead `#/work` entry behind, and Back would bounce into it and canonicalise forward again — an
+ * unescapable loop.
+ *
+ * Only a READ-ONLY target canonicalises: an archived Work has no conversation at all, so the
+ * `#/work/<id>` URL never named a view that existed. An ordinary navigation (another Work, another
+ * page, or the same kind) is not a canonicalisation and keeps the normal push/replace decision.
+ */
+export function isCoordinateCanonicalisation(
+  currentHash: string,
+  next: PersistedView,
+  options: { targetIsReadOnly: boolean },
+): boolean {
+  if (!options.targetIsReadOnly) return false
+  const current = hashToView(currentHash)
+  if (!current) return false
+  const currentWorkId = current.sessionWorkId ?? current.detailWorkId
+  const nextWorkId = next.sessionWorkId ?? next.detailWorkId
+  if (currentWorkId === undefined || currentWorkId !== nextWorkId) return false
+  // Same Work, different kind: the work coordinate canonicalises into the detail coordinate (or
+  // back). Same-kind writes are ordinary view changes (focus/replace) and never match here.
+  return Boolean(current.sessionWorkId) !== Boolean(next.sessionWorkId)
+}
+
+/** Explicit invalidation clears both durable navigation sources, without adding history. */
+export function clearInvalidView(): void {
+  clearPersistedView()
+  try {
+    if (globalThis.location) globalThis.history?.replaceState(null, '', `${globalThis.location.pathname}${globalThis.location.search}#/works`)
+  } catch { /* Restricted shells still clear storage. */ }
+}

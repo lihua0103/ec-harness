@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
 import { WorkbookError } from '../../../packages/platform-workbook/src/index.js';
 import { boundaryNotices, DvpError, overviewDvpWorkbook, parseDvpWorkbook, type DvpSection } from './parse.js';
-import { dataBoundaryMode, fullAccess } from './data-boundary.js';
+import { dataBoundaryConfig, dataBoundaryMode, fullAccess, recordDataBoundaryLoad } from './data-boundary.js';
 import { RulesInputError, parseRulesJson, withLogicParse } from './rules.js';
 import { suggestCases } from './cases.js';
 import { readInputWorkbook, scanInputs } from './inputs.js';
@@ -23,9 +23,9 @@ import {
   resolveMethodTopic,
 } from './knowledge-seeds.js';
 import { dvpMethodSuite } from './knowledge-validators.js';
-import { captureHygiene, resolveCaptureScope, summarizeKnowledgeItems } from './knowledge-hygiene.js';
-import type { KnowledgeDraft } from '../../../packages/platform-knowledge/src/schema.js';
-import type {} from '../../../packages/platform-knowledge/src/cordis.js';
+import { captureHygiene, summarizeKnowledgeItems } from './knowledge-hygiene.js';
+import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
+import type {} from '@ec-clinical/platform-knowledge/cordis';
 
 export const name = 'ec-clinical-dm-dvp';
 export const inject = ['tools', 'skills', 'clinicalKnowledge'];
@@ -33,8 +33,48 @@ export const inject = ['tools', 'skills', 'clinicalKnowledge'];
 /** 随包 package.json 的版本：dm_dvp_status 如实上报，不再手写一份会过期的版本号。 */
 export const DVP_PLUGIN_VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
+/** 交互式捕获只接受安全抽象六字段与幂等键；项目/来源/原文等字段一律拒绝（不靠工具 schema 兜底）。 */
+const SAFE_CAPTURE_KEYS = new Set([
+  'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
+]);
+interface SafeCaptureArgs {
+  schemaVersion: number;
+  idempotencyKey: string;
+  applicability: string[];
+  method: string;
+  validationStrategy: string;
+  limitations: string[];
+  syntheticCases: Array<{ input?: string; expected?: string }>;
+  version: string;
+}
+function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
+  if (args.schemaVersion !== 1 || Object.keys(args).some((key) => !SAFE_CAPTURE_KEYS.has(key)))
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', '只接受安全抽象六字段与 idempotencyKey');
+  const syntheticCases = args.syntheticCases.map((item) => {
+    const input = item?.input,
+      expected = item?.expected;
+    if (typeof input !== 'string' || typeof expected !== 'string')
+      throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'syntheticCases 每项必须是 {input,expected} 字符串对');
+    return { input, expected };
+  });
+  return {
+    schemaVersion: 1,
+    idempotencyKey: args.idempotencyKey,
+    abstraction: {
+      applicability: args.applicability,
+      method: args.method,
+      validationStrategy: args.validationStrategy,
+      limitations: args.limitations,
+      syntheticCases,
+      version: args.version,
+    },
+  };
+}
+
 /** 数据安全开关（data-boundary.ts，用户手动维护，与模型无关）。下面这些片段在插件注册时按开关选定：
- *  full = 开关关闭（.runtime/data-boundary.json 的 dataSecurity=false）；redacted = 开关开启（默认）。 */
+ *  full = 开关关闭（.runtime/data-boundary.json 的 dataSecurity=false）；redacted = 开关开启（默认）。
+ *  真实装配时（apply）把实际采用的配置文件、来源与摘要写入 data-boundary.status.json，平台设置页
+ *  据此确认执行端是否真的换了配置，而不是只看保存值（F03/F10）。 */
 const FULL = fullAccess();
 const COVER_NOTE = FULL ? 'Cover / Approval 在本部署全量可读' : '含 Cover，标记不读取';
 const REVIEW_NOTE = FULL ? '含 TEST CASE 受试者号与 DM/DBD 评审意见原值；Cover / Approval 原值附在 stats.sheets[].content' : '受试者号/评审意见只计数';
@@ -113,6 +153,9 @@ Form OID / Field OID / Control Type / Data Format 是 Rave 风格系统功能层
 跨 EDC 复用需按目标系统映射，不假定其他系统同构。`;
 
 export function apply(ctx: Context): void {
+  // F03：状态文件只在真实宿主装配插件时写（不是任何 import/build 检查）。否则构建脚本的一次
+  // 导入就会让平台设置页把一个已退出的进程当成「执行端已确认」。
+  const boundaryLoad = recordDataBoundaryLoad(name, DVP_PLUGIN_VERSION);
   const knowledge = ctx.clinicalKnowledge;
   const unregisterContribution = knowledge.registerContribution(dvpKnowledgeContribution);
   ctx.effect(() => unregisterContribution);
@@ -124,7 +167,9 @@ export function apply(ctx: Context): void {
       JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
     ),
   );
-  // 种子问题只降级知识检索能力，不阻断插件装配；dm_dvp_status 如实上报。
+  // 种子只接受 SafeSeed；批准来自部署安装的 clinicalKnowledgeSafetyChecker，插件不自造 checker、
+  // 不传任何自报批准标志。无 checker 时 importSeeds 失败关闭（KNOWLEDGE_SAFETY_UNAVAILABLE），
+  // 只降级知识检索能力并如实记入 seedState，不阻断插件装配与普通工具；dm_dvp_status 上报。
   let seedState: { version: string; result: unknown } | { version: string; error: string };
   try {
     seedState = { version: DVP_SEED_VERSION, result: knowledge.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds) };
@@ -239,75 +284,65 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_dvp_knowledge_capture',
       description:
-        '把当前任务中已核实的 DVP 纠错方法沉淀为知识，始终先落 CANDIDATE：未通过已安装验证器不会 ACTIVE，也不进入 Run 的知识快照；dm_dvp_methods 检索会把候选与 ACTIVE 一并返回并逐条标注 state——候选不是已验证方法。范围纪律：项目专属的观察/裁定带 projectId（project scope，仅该项目可见）；省略 projectId 即 plugin scope（跨项目可见），正文必须去项目化。前提/反例/来源必填，不接受自报通过。claimsCsv 只写可由已安装验证器复现的具体断言；没有 claims 的方法永远保持 CANDIDATE。',
+        '把当前任务中已核实的 DVP 纠错方法沉淀为 CANDIDATE 知识。只接受安全抽象六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）加 schemaVersion 与 idempotencyKey：'
+        + '不接受项目、项目代号、来源、原文摘录或任何可识别信息；插件不提供 project scope 捕获。批准只来自部署安装的 checker：无 checker 时返回 UNAVAILABLE（未写入），'
+        + 'checker 未收录该抽象时返回 NO_OUTPUT；即使写入也只落 CANDIDATE，激活仍需已安装验证器覆盖全部声明。卫生体检只回报类别计数，绝不回显命中值，也不替代 checker。',
       parameters: {
-        knowledgeId: { ...string_type, required: true, description: '新知识 ID；同 ID 重复 capture 会版本冲突。' },
-        title: { ...string_type, required: true },
-        method: { ...string_type, required: true, description: '方法正文，≤20000 字符。' },
-        problemSignal: { ...string_type, required: true },
-        cause: { ...string_type, required: true },
-        preconditionsCsv: { ...string_type, required: true, description: '适用前提，逗号分隔。' },
-        counterexamplesCsv: { ...string_type, required: true, description: '不适用情形/反例，逗号分隔。' },
-        sourcesCsv: { ...string_type, required: true, description: '证据来源，逗号分隔。' },
-        projectId: {
+        schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
+        idempotencyKey: {
           ...string_type,
-          description:
-            '可选。给出时按 project scope 沉淀（仅该项目可见）——项目专属的观察、裁定、带项目代号的来源应走这里；省略时按 plugin scope 沉淀为跨项目通用方法。',
+          required: true,
+          description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。',
         },
-        topicsCsv: { type: 'string' },
-        notApplicableCsv: { type: 'string' },
-        claimsCsv: {
+        applicability: {
+          type: 'array',
+          items: { type: 'string' },
+          required: true,
+          description: '适用前提 1–16 条（每条≤512 字符），只写通用判据，不写项目事实。',
+        },
+        method: { ...string_type, required: true, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
+        validationStrategy: {
           ...string_type,
-          description: '可由已安装验证器复现的具体断言，逗号分隔。没有 claims 的方法不会激活。',
+          required: true,
+          description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
         },
+        limitations: {
+          type: 'array',
+          items: { type: 'string' },
+          required: true,
+          description: '不适用边界 1–16 条（每条≤512 字符）。',
+        },
+        syntheticCases: {
+          type: 'array',
+          required: true,
+          description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+          },
+        },
+        version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
       },
       output,
       async execute(args) {
         return run(() => {
-          const csv = (v?: string) =>
-            (v ?? '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-          if (args.method.length > 20000) throw new DvpError('KNOWLEDGE_TEXT_INVALID', 'method exceeds 20000 chars');
-          // 命名空间、范围与卫生体检由代码裁决，不取决于模型选了什么 ID / scope 用词。
-          if (!args.knowledgeId.startsWith(`${DVP_PLUGIN_ID}.`) || args.knowledgeId.length <= DVP_PLUGIN_ID.length + 1)
-            throw new DvpError('KNOWLEDGE_ID_NAMESPACE', `knowledgeId 必须以 ${DVP_PLUGIN_ID}. 开头并带条目名`);
-          const target = resolveCaptureScope(args.projectId);
+          const input = safeCaptureInput(args);
+          // 卫生体检只做非敏感诊断：命中类别计数随回执返回，不打印命中值；
+          // 是否允许写入由部署安装的 checker 决定（captureSafeAbstract），卫生体检不构成批准。
+          const abstraction = input.abstraction;
           const hygiene = captureHygiene({
-            knowledgeId: args.knowledgeId,
-            scope: target.scope,
+            knowledgeId: '',
+            scope: 'plugin',
             text: [
-              args.title, args.problemSignal, args.cause, args.method, args.preconditionsCsv,
-              args.counterexamplesCsv, args.sourcesCsv, args.topicsCsv, args.notApplicableCsv, args.claimsCsv,
+              abstraction.applicability.join('\n'), abstraction.method, abstraction.validationStrategy,
+              abstraction.limitations.join('\n'),
+              abstraction.syntheticCases.map((item) => `${item.input}\n${item.expected}`).join('\n'),
+              abstraction.version,
             ].join('\n'),
           });
-          if (hygiene.rejected) throw new DvpError('KNOWLEDGE_SENSITIVE_CONTENT', hygiene.reason ?? '候选含不该进入知识库的内容');
-          const draft: KnowledgeDraft = {
-            knowledgeId: args.knowledgeId,
-            scope: target.scope,
-            pluginId: DVP_PLUGIN_ID,
-            ...(target.scope === 'project' ? { projectId: target.projectId } : {}),
-            kind: 'scenario_method',
-            title: args.title,
-            problemSignal: args.problemSignal,
-            cause: args.cause,
-            method: args.method,
-            scenarios: ['dvp'],
-            edc: [],
-            topics: csv(args.topicsCsv),
-            preconditions: csv(args.preconditionsCsv),
-            notApplicable: csv(args.notApplicableCsv),
-            counterexamples: csv(args.counterexamplesCsv),
-            sources: csv(args.sourcesCsv),
-            ...(csv(args.claimsCsv).length ? { claims: csv(args.claimsCsv) } : {}),
-          };
-          const record = knowledge.capture(
-            { pluginId: DVP_PLUGIN_ID, ...(target.scope === 'project' ? { projectId: target.projectId } : {}) },
-            draft,
-          );
-          // 卫生体检结果随回执返回（开关关闭时命中不拦截，但如实计数）。
-          return { ...record, hygiene: { mode: hygiene.mode, hits: hygiene.hits } };
+          const result = knowledge.captureSafeAbstract({ pluginId: DVP_PLUGIN_ID }, input);
+          return { ...result, hygiene: { mode: hygiene.mode, hits: hygiene.hits } };
         });
       },
     }),
@@ -355,7 +390,19 @@ export function apply(ctx: Context): void {
           templateSchema: 'docs/DVP-TEMPLATE-SCHEMA.md',
           research: 'docs/DVP-GENERATION-RESEARCH.md',
           boundaries: boundaryNotices(),
-          dataBoundary: dataBoundaryMode(),
+          // F03：报告实际采用的配置来源、文件摘要与加载时点；current 与 adoptedAtLoad 不同
+          // 表示开关文件在加载后变化过（工具描述仍是加载时的模式，需重启才完全一致）。
+          dataBoundary: {
+            mode: dataBoundaryMode(),
+            adoptedAtLoad: boundaryLoad.mode,
+            source: boundaryLoad.source,
+            file: boundaryLoad.file,
+            fileDigest: boundaryLoad.fileDigest,
+            fileSavedAt: boundaryLoad.fileSavedAt,
+            loadedAt: boundaryLoad.loadedAt,
+            modeOverride: boundaryLoad.modeOverride,
+            current: dataBoundaryConfig(),
+          },
           knowledge: { pluginId: DVP_PLUGIN_ID, seedVersion: seedState.version, topics: [...METHOD_TOPICS], seedState },
           discipline: '全部生成物为候选（CANDIDATE）；不伪报验证结果；UAT 用例由项目团队在行内留档执行。',
           harness: '本插件不限制 Harness 通用工具或模型能力；通用工具（文件、搜索、Shell、代码等）照常可用。以下仅列本插件提供的领域工具。',
@@ -589,7 +636,7 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_dvp_write_workbook',
       description:
-        '把规则 IR 写出为公司模板结构的 DVP 草稿工作簿（默认 8 sheet：Cover/Approval 脚手架 + Version History + Edit Checks + Field Level + Manual Review×2 + Dynamic；template 可按实物差量配置 sheet 集与列）。各内容区可为内联数组或文件引用（NDJSON/JSON 数组，路径相对 directory 且不得越界）——千级规则的全量物化走 bulk 引用，模型只产映射不逐条内联。生成物为候选（CANDIDATE）；TEST CASE/DM/DBD Comments 永远留空；辅助 sheet 不生成。outputPath 必须在 directory 内，默认拒绝覆盖。',
+        '把规则 IR 写出为公司模板结构的 DVP 草稿工作簿（默认 8 sheet：Cover/Approval 脚手架 + Version History + Edit Checks + Field Level + Manual Review×2 + Dynamic；template 可按实物差量配置 sheet 集与列；提供 template.templatePath 时改为母本移植——生成数据行落进公司实物母本，治理页/列宽/样式/页可见性逐字节保留，回执逐页回报移植状态）。各内容区可为内联数组或文件引用（NDJSON/JSON 数组，路径相对 directory 且不得越界）——千级规则的全量物化走 bulk 引用，模型只产映射不逐条内联。生成物为候选（CANDIDATE）；TEST CASE/DM/DBD Comments 永远留空；辅助 sheet 不生成。outputPath 必须在 directory 内，默认拒绝覆盖。',
       parameters: {
         directory: { ...string_type, required: true },
         outputPath: {
@@ -603,7 +650,7 @@ export function apply(ctx: Context): void {
           description: [
             '工作簿内容 JSON，区键：{project?, template?, crossField?, fieldLevel?, manualReview?, manualReviewProgramming?, dynamic?, versionHistory?, subjectStatus?, matrix?}。',
             '区值两类写法：① 内联数组；② 文件引用字符串（相对 directory 的 NDJSON——每行一个 JSON 对象、空行跳过——或 JSON 数组文件，≤8MB，必须落在 directory 内，越界/缺文件/坏行按 BULK_REF_OUTSIDE_DIRECTORY/BULK_FILE_NOT_FOUND/BULK_FILE_BAD_LINE:<行号> 拒绝；成功后在结果 notices 回报 BULK_SOURCE:<区>=<相对路径>(<n> rows)）。千级规则一律走 ②。',
-            'template（可选，模板差量配置）：{governanceOrder?: "cover-first"|"approval-first"（默认 cover-first；实物 V6.0 为 approval-first）, editChecksQueryType?: boolean（默认 true；V6.0 实物无 Query Type 列设 false）, fieldLevelSheetName?: string（默认 "Edit Checks(Field Level)"；V6.0 实物为 "Edit Checks Rave"，≤31 字符且不含 []:*?/\\）, dynamicSheetName?: string（默认 "Dynamic"；个别实物为 "Dynamics"，限制同上）, includeProgramming?: boolean（默认 true；V6.0 无 Programming 页设 false）, includeSubjectStatus?: boolean, includeMatrix?: boolean（默认 false；对应区有行时自动生成该页）}。旋钮中性只约束工具不替调用方判断：调用方（模型）须在汇报中逐项说明各旋钮最终取值与依据（识别到的实物形态，或「未识别，用默认」），不得静默套默认。',
+            'template（可选，模板差量配置）：{governanceOrder?: "cover-first"|"approval-first"（默认 cover-first；实物 V6.0 为 approval-first）, editChecksQueryType?: boolean（默认 true；V6.0 实物无 Query Type 列设 false）, fieldLevelSheetName?: string（默认 "Edit Checks(Field Level)"；V6.0 实物为 "Edit Checks Rave"，≤31 字符且不含 []:*?/\\）, dynamicSheetName?: string（默认 "Dynamic"；个别实物为 "Dynamics"，限制同上）, includeProgramming?: boolean（默认 true；V6.0 无 Programming 页设 false）, includeSubjectStatus?: boolean, includeMatrix?: boolean（默认 false；对应区有行时自动生成该页）, templatePath?: string（母本移植：公司实物 DVP 母本 xlsx 路径，相对 directory 且不得越界；设置后生成数据行落进母本对应页——治理页/样式/页可见性逐字节保留、数据行逐格沿用母本 s= 样式只换值；缺省映射 Edit Checks/Field Edit Checks/Manual Review/Dynamic 四页，可用 templateMapping 覆盖：[{templateSheet, generatedSheet, map?, headerRows?, maxCols?}]，map 为 {生成列下标: 母本列下标}，省略 map 按表头语义自动对齐。母本治理页不在映射内会逐字节保留并回报 UNMAPPED_GENERATED_SHEET）}。旋钮中性只约束工具不替调用方判断：调用方（模型）须在汇报中逐项说明各旋钮最终取值与依据（识别到的实物形态，或「未识别，用默认」），不得静默套默认。',
             'crossField 行：{id, formName, targetField, relatedFields?, queryType, discrepancyText, logic, visits?, changeMark?}；',
             'fieldLevel 行：{formOid, formName, fieldOid, preText?, controlType?, dataFormat?, isLog, isRequired, queryFutureDate, queryNonConformance, changeMark?}（布尔接受 true/false）；',
             'manualReview / manualReviewProgramming 行：{id, formName, reportDescription, discrepancyText?, logic?, visits?, relatedFields?, programming?:{assign?, columnHeading?}}（TEST CASE/DM/DBD 三列恒空）；',

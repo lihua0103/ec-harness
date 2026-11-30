@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
-import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
-import { KnowledgeService } from '@ec-clinical/platform-knowledge/src/index.js';
+import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge';
 import type { Principal } from '../src/policy.js';
 
 const jia: Principal = { actorId: 'user:jia', kind: 'operator', orgId: 'acme', region: 'eu' };

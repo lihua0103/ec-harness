@@ -2,7 +2,7 @@
  *
  *  来源是已实现的工作台行为与改造方案：工作与会话绑定、输入/运行/交付三指针、交付包状态、差异不可比较、
  *  诚实单操作者标注、审计溯源读取。只登记操作与恢复契约，不含业务正文与临床内容。 */
-import type { KnowledgeDraft } from '../../platform-knowledge/src/schema.js';
+import type { KnowledgeDraft } from '@ec-clinical/platform-knowledge/schema';
 
 export const WORKBENCH_PLUGIN_ID = 'ec-platform-workbench';
 export const WORKBENCH_SEED_VERSION = '2026.11.20.1';

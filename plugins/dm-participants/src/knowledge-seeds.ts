@@ -1,10 +1,16 @@
-/** dm-participants 方法知识种子（schemaVersion 1 起步）。一律 CANDIDATE：正文提炼自
- *  RBQM 参与者档案页实战与设计文档；本平台的可复现窄声明与验证器尚未建立，
- *  激活前仅作参考，不冒充已验证规则。内容单一来源：本文件；manifest 只登记索引。 */
-import type { KnowledgeDraft } from '../../../packages/platform-knowledge/src/schema.js';
+/** dm-participants 方法知识种子：平台知识服务只接受 SafeSeed
+ *  （{knowledgeId, abstraction:{applicability,method,validationStrategy,limitations,syntheticCases,version}}）。
+ *
+ *  独立编写纪律：abstraction 为自包含判据与合成案例，不含项目名、真实数据、运行 ID、路径或可识别信息；
+ *  外部登记系统、表名与账号一律以通用概念表述。knowledgeId 稳定，主题映射由本文件与
+ *  knowledge/manifest.json 共同声明（SafeSeed 无 topics 字段，平台 safeDraft 生成记录时不分面，
+ *  主题词面写入正文以便关键词检索）。导入是否成功只取决于部署安装的 checker：插件不自造 checker、
+ *  不自报批准；无 checker 时导入失败关闭，由 index.ts 如实记入 seedState 降级，不阻断装配。
+ */
+import type { SafeAbstraction, SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 
 export const PT_PLUGIN_ID = 'ec-clinical-dm-participants';
-export const PT_SEED_VERSION = '2026.11.17.2';
+export const PT_SEED_VERSION = '2026.11.27.1';
 
 export const PT_TOPICS = ['channel', 'page', 'pairing', 'rbqm-ops'] as const;
 export type PtTopic = (typeof PT_TOPICS)[number];
@@ -15,142 +21,225 @@ export const PT_TOPIC_MAP: Record<PtTopic, string[]> = {
   'rbqm-ops': ['rbqm-ops'],
 };
 
-function seed(
-  id: string, title: string, method: string, topics: string[],
-  preconditions: string[], notApplicable: string[], counterexamples: string[], source: string,
-): KnowledgeDraft {
-  return {
-    knowledgeId: id, scope: 'plugin', pluginId: PT_PLUGIN_ID, kind: 'scenario_method', title,
-    problemSignal: '参与者档案图表页交付中反复出现的数据通道与配对偏差',
-    cause: '跳过统一数据通道直接改渲染，或把夹具数据当生产数据',
-    method, scenarios: ['participants'], edc: [], topics,
-    preconditions, notApplicable, counterexamples,
-    sources: [source, 'Historical source extracted; behavior reproduction in this platform is pending.'],
-  };
+/** knowledgeId → 主题（manifest seeds 的索引口径；主题词面同时写入正文，便于关键词检索）。
+ *  这里的 topics 是插件侧独立编写并随包发布的目录元数据，不是请求/模型产物：
+ *  平台 SafeSeed 要求 {knowledgeId, topics, abstraction}，topics 参与 checker 允许键。 */
+export const PT_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
+  'dm-participants.channel.pipeline': ['channel'],
+  'dm-participants.page.assembly': ['page'],
+  'dm-participants.pairing.acceptance': ['pairing'],
+  'dm-participants.rbqm-ops.sql-endpoints': ['rbqm-ops'],
+  'dm-participants.rbqm-ops.temp-table-write': ['rbqm-ops'],
+  'dm-participants.rbqm-ops.registry-replace': ['rbqm-ops'],
+  'dm-participants.rbqm-ops.shared-scope': ['rbqm-ops'],
+  'dm-participants.rbqm-ops.import-queue': ['rbqm-ops'],
+  'dm-participants.rbqm-ops.dataset-schema-reuse': ['rbqm-ops'],
+  'dm-participants.rbqm-ops.source-rows-complete': ['rbqm-ops'],
+};
+
+function seed(knowledgeId: string, abstraction: SafeAbstraction): SafeSeed {
+  return { knowledgeId, topics: [...(PT_SEED_TOPICS[knowledgeId] ?? [])], abstraction };
 }
 
-export const ptSeeds: KnowledgeDraft[] = [
-  seed('dm-participants.channel.pipeline', 'EDC rawdata→Excel→数据集→builder 渲染通道',
-    '数据通道固定为：各 EDC rawdata → 统一清洗 → Excel（原始数据留档不覆盖）→ 数据集导入 → builder 渲染。'
-    + '原始数据保留不覆盖：清洗产物写新文件，不写回原始 rawdata；同一批次重复导入按源文件 digest 判定是否变化。'
-    + '导入以列类型（number/text/date）为准；把清洗后的展示列当数值列是首要错因。',
-    ['channel'],
-    ['已获准读取的 rawdata/Excel 且列语义明确'], ['未获准数据不入通道'],
-    ['直接改渲染输出代替重新清洗导入', '覆盖原始数据文件'],
-    'docs/DM-PARTICIPANTS-PLUGIN-DESIGN.md 数据通道节'),
-  seed('dm-participants.page.assembly', '参与者档案页 18 图 5 角色分区装配',
-    '参与者档案页为 18 张固定图、按 5 个临床角色分区组织；由 PT_DATA 注入逐受试者数据，'
-    + '图配置参数化（策展参数）而非逐受试者复制配置。夹具 18 图配对 digest 稳定：'
-    + '同输入同 digest，重渲染不漂移。分区与图集以 participants 档案合同为准，不按项目增删图。',
-    ['page'],
-    ['使用平台参与者档案页合同'], ['项目要求自定义图集时不沿用 18 图清单'],
-    ['逐受试者硬编码数据', '把演示夹具数据当生产数据回显'],
-    'docs/DM-PARTICIPANTS-PLUGIN-DESIGN.md；plugins/dm-participants/src/participant-page.ts'),
-  seed('dm-participants.pairing.acceptance', '设计稿配对与逐图验收纪律',
-    '设计稿（自包含 HTML）经提取与逐图配对后渲染系统图表页并并排对比验收；配对以图表语义（标题/角色分区）'
-    + '为单位，不以 DOM 位置。验收证据绑定页面 digest 与设计稿 digest；未配对成功的图明确列出并人工处置，'
-    + '不静默丢弃。imported 数据（如 28 人导入）做零泄漏核对后才可参与渲染。',
-    ['pairing'],
-    ['设计稿为自包含 HTML 且图表块可提取'], ['纯位图稿不自动配对'],
-    ['配对失败即跳过该图不报告', '验收只看渲染不报错'],
-    'docs/DM-PARTICIPANTS-PLUGIN-DESIGN.md；docs/DM-VIZ-PLUGIN-DESIGN.md §6.3'),
-  seed('dm-participants.rbqm-ops.sql-endpoints',
-    'RBQM 两个 SQL 端点必须分清：预览不落库，保存才落库',
-    'RBQM 的 SQL 能力有两个端点，行为完全不同：① `POST /sqlScript/executeDiagramsSql` 是**预览**——'
-    + '物化临时表、执行 SQL、把结果集返回前端，**一行都不写真实表**；② `POST /sqlScript/saveDiagramsData` 才**落库**——'
-    + '取回临时表、按目标列序映射、数值列校验、BulkCopy 进目标表。'
-    + '只用预览端点时 SQL 会返回 Operation Successful 且接口带回真实数据行，但目标表行数前后完全不变——'
-    + '这是"写不进去"最常见的假象。判定方法：对比调用前后 `COUNT(*)` 与 `IDENT_CURRENT()`，没变就是没落库。',
-    ['rbqm-ops'],
-    ['目标为 RBQM 系统图表/患者登记等需要持久化的写入'],
-    ['只做数据核对时用预览端点即可，不必落库'],
-    ['用 executeDiagramsSql 做写入并据其返回判定成功', '只看 message=Operation Successful 就认为已落库'],
-    'RBQM SqlScriptService.ExecuteDiagramsSqlAsync / SaveDiagramsDataAsync（只读核对，未改其代码）'),
-
-  seed('dm-participants.rbqm-ops.temp-table-write',
-    'RBQM 落库走临时表：改 #临时表 才会被写回，改真实表会被权限拒绝',
-    'saveDiagramsData 的执行链是「`SELECT * INTO #<TemporaryTableName> FROM <真实表>` → 执行用户 SQL → BulkCopy 临时表回真实表」。'
-    + '因此：① 在 `#PatientProfile` 这类临时表上做 DELETE/UPDATE，结果会经 BulkCopy **真正写回**真实表；'
-    + '② 直接对真实表 `PATIENT_PROFILE` 做 DELETE 会被拒——SQL 执行账号 `rbqmExec` 是 RBQM 刻意设计的低权限账号'
-    + '（工作台/KRI/系统图表共用），实测对 PATIENT_PROFILE 只有 SELECT，数据库角色为空。'
-    + '应用层账号即使是 Administrator 也不改变这一点，因为 SQL 一律落在 rbqmExec 上。'
-    + '去重/清理类操作的正确写法是在临时表上用 `ROW_NUMBER() OVER (PARTITION BY <键> ...)` 标记后删除多余行，'
-    + '让 BulkCopy 把干净结果写回。',
-    ['rbqm-ops'],
-    ['需要清理或改写系统表（如 PATIENT_PROFILE）中的既有行'],
-    ['新建数据（INSERT 进临时表）不需要先删真实表'],
-    ['直接 DELETE 真实表并误判为"权限 bug"', '认为 UI 账号是管理员就能改任意表',
-     '用 DELETE 真实表代替临时表去重，导致重复行累积'],
-    'RBQM SqlScriptService.SaveDiagramsDataAsync + DbProvider.ExecuteSql(rbqmExec)（只读核对）'),
-
-  seed('dm-participants.rbqm-ops.registry-replace',
-    '患者登记重复的根因与正确去重方式',
-    'saveDiagramsData 写患者登记时的"替换语义"依赖服务端尾部 `DELETE FROM PATIENT_PROFILE WHERE ID<=maxId AND STUDY_ID=…`，'
-    + '而该 DELETE 同样走 rbqmExec、同样被权限拒绝且**静默失效**——所以重复保存会累积重复参与者'
-    + '（实测 env215 出现 28 人 × 2 = 56 行）。重复行会让前端 `validPatientOptions`（要求 label 唯一）判定整页异常，'
-    + '表现为「参与者图表加载失败」。正确处置：在临时表 `#PatientProfile` 上按 PATIENT 去重后保存一次；'
-    + '或由 DBA 给 rbqmExec 授 DELETE 以恢复系统自带的替换语义。'
-    + '长期建议：每次落位前先核对 `COUNT(*)` 与 `COUNT(DISTINCT PATIENT)` 是否相等。',
-    ['rbqm-ops'],
-    ['目标环境的 PATIENT_PROFILE 已有该研究的登记行'],
-    ['首次写入空表时不会重复，无需去重'],
-    ['反复重跑登记而不核对行数', '把重复行当成图表配置问题去排查'],
-    'RBQM SqlScriptService.SaveDiagramsDataAsync 尾部 DELETE + 前端 patientCharts.ts validPatientOptions（只读核对）'),
-
-  seed('dm-participants.rbqm-ops.shared-scope',
-    'RBQM 当前研究是账号级共享状态：多会话并行会互相踢线并落错研究',
-    'RBQM 的「当前研究/环境」保存在服务端账号状态（CurrentUser.CurrStudyId），且同账号单会话——'
-    + '新登录会踢掉旧会话（syscode 10001）。多个会话/程序用同一账号并行操作时会发生两件事：'
-    + '① 互相踢线导致请求失败；② 上传与写入落到**别的**研究里（实测 PT_PATIENTS.xlsx 落进了另一个研究的队列）。'
-    + '因此：登录后必须显式 `POST /study/saveStudyEnvironment?id=<envId>` 申明目标环境；'
-    + '重登（被踢）后要**重新申明**；上传后按导入队列核验「本研究是否出现新行且 fileStatus=4」，'
-    + '没有新行就是落错研究，不是摄取故障。多会话并行前必须先协调账号占用。',
-    ['rbqm-ops'],
-    ['多个会话或程序共用同一个 RBQM 账号'],
-    ['单会话独占账号时风险低，但仍建议每次显式申明环境'],
-    ['重登后不重新申明环境就上传', '把"队列无新行"直接判为摄取停摆'],
-    'RBQM CurrentUser.CurrStudyId / FileService.UploadFile / 实测落错研究（只读核对）'),
-
-  seed('dm-participants.rbqm-ops.import-queue',
-    'RBQM 上传是异步导入：fileStatus 语义与两种"不建表"要分开判',
-    '上传接口只负责写文件并插队列行，真正建表由独立进程 `RBQM.BackendService.File` 每 10 秒轮询完成。'
-    + '队列状态：1 待处理 / 2 上传失败 / 3 处理中 / 4 处理成功 / 5 处理失败。'
-    + '两种"上传了但没表"必须分开判：① 队列里**没有本研究的新行** = 落错研究（账号当前环境被改写）；'
-    + '② 有新行但长时间停在 `st=1` = 解析 worker 没在跑（WebApi 正常不代表它正常）；'
-    + '③ 新行变 `st=5` = 解析真失败，看 `failureFileList` 的 failReason（remark 常是泛化的 AnalysisFail，无区分度）。'
-    + '另：同名文件在队列处理中时上传返回 10013，worker 未运行时该状态不会自解。',
-    ['rbqm-ops'],
-    ['通过 /api/file/uplaod 上传建表'],
-    ['直接向已有表追加数据不经队列时不适用'],
-    ['把 st=1 长时间不动当成上传失败', '只看 upload 返回 200 就认为表已建好'],
-    'RBQM FileAnalysisService / BackendService.File 轮询循环 + 队列实测（只读核对）'),
-
-  seed('dm-participants.rbqm-ops.dataset-schema-reuse',
-    'RBQM 数据集按表名复用：表头变了必须换表名重传',
-    'RBQM 的 ensureDataset 语义是「按表名查找，存在即复用」，**不会**因为上传内容或表头变化而重建表。'
-    + '因此改图表数据集 schema（例如给热力图矩阵补 X_IDX/Y_IDX 数值列）后若沿用旧表名，'
-    + '服务端返回的是旧表元数据，新列一律 missing，配置校验报 `RBQM_NUMBER_COLUMN_NOT_NUMERIC:<表>.<列>=missing`。'
-    + '正确做法：上传前按「表头 + 全量数据行」digest 派生版本化表名（如 `_S<8位>`）重传；'
-    + '同输入幂等复用，表头或内容一变就自然落到新表。只按表头做 digest 不够——实测 consent 表头没变、'
-    + '行内容变了，仍渲染旧里程碑文案。旧表不删除（历史快照）。',
-    ['rbqm-ops'],
-    ['通过 /dynamicData 上传建表并使用 getDynamicDataColumn 元数据'],
-    ['只改数值不改表头时可直接复用旧表'],
-    ['改表头后沿用旧表名并误判为列没建出来', '反复重传同一文件名等待 schema 生效'],
-    'RBQM getDynamicDataColumn 元数据 + env215 实测（PT_S1_TRIAGE 缺 X_IDX，改版本化表名后通过）'),
-
-  seed('dm-participants.rbqm-ops.source-rows-complete',
-    '图表数据源行必须带全所有被消费字段，缺一个字段会整表被滤空',
-    '从参与者模型生成图表源行时（rowsFromParticipants），每个域只推必要的列；'
-    + '但各图 buildRows 会按字段过滤（aetl 过滤 grade、visits 过滤 state），'
-    + '缺字段的行会被静默滤掉，表现为整张表 0 行并在落位时报 `table PT_S1_<X> has no usable rows`。'
-    + '实测两例：aes 记录漏了 grade（只剩 participantId/week/term）；visits 记录漏了 state，'
-    + '且漏访没有 dev 时整行被丢弃。新增或修改图表时先核对 source 行字段与该图 buildRows 的过滤条件一一对应。',
-    ['rbqm-ops'],
-    ['图表数据集由模型派生的源行生成'],
-    ['直接读参与者模型对象而非 source 行时不适用'],
-    ['把空表当成导入失败去查 worker', '只补字段不回归 buildRows 的过滤条件'],
-    'env215 落位实测（PT_S1_AETL/PT_S1_VISITS 0 行 → 补 grade/state 后 19/100 行）'),
+export const ptSeeds: SafeSeed[] = [
+  seed('dm-participants.channel.pipeline', {
+    applicability: [
+      'channel 主题：原始数据清洗为留档表格，再导入数据集并渲染图表',
+      '已获准读取的输入且列语义明确',
+    ],
+    method:
+      'channel 主题方法：数据通道固定为原始数据读取、统一清洗、表格留档、数据集导入、图表渲染五步。'
+      + '原始数据保留是硬约束：清洗产物写新文件，不写回原始数据；同一批次重复导入按源文件摘要判定是否变化。'
+      + '导入以列类型为准，把清洗后的展示列当数值列是首要错因；未获准数据不进入通道。',
+    validationStrategy: '合成原始文件清洗后原始内容不变，清洗产物为新文件；同输入重复导入按摘要判定未变化',
+    limitations: [
+      '未获准数据不入通道',
+      '不携带任何项目的文件名、目录结构或列名',
+    ],
+    syntheticCases: [
+      { input: '合成原始文件 F1 清洗后得到 F2', expected: 'F1 内容不变；F2 为新产物；重复导入按摘要判定未变化' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.page.assembly', {
+    applicability: [
+      'page 主题：按参与者档案合同装配 18 张固定图与临床角色分区',
+      '逐受试者数据由统一注入通道提供，而非逐人复制配置',
+    ],
+    method:
+      'page 主题方法：参与者档案页按合同装配 18 张固定图，并按临床角色分区组织；图配置参数化（策展参数），'
+      + '逐受试者数据由统一注入通道提供，不逐人硬编码配置。夹具图集在同输入下的摘要稳定，重渲染不漂移；'
+      + '图集与分区以档案合同为准，不按项目增删图。',
+    validationStrategy: '同一输入两次装配得到相同页面摘要，且逐受试者数据来自注入通道而非硬编码',
+    limitations: [
+      '项目要求自定义图集时不沿用固定清单',
+      '不携带任何项目的图号、角色名或数据值',
+    ],
+    syntheticCases: [
+      { input: '合成同一输入两次装配', expected: '两次页面摘要一致；逐受试者数据来自注入通道' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.pairing.acceptance', {
+    applicability: [
+      'pairing 主题：设计稿为可提取图表块的自包含文档',
+      '已登记数据集的列语义明确',
+    ],
+    method:
+      'pairing 主题方法：设计稿经提取与逐图配对后渲染图表页，并做并排对比验收；配对以图表语义（标题与角色分区）'
+      + '为单位，不以文档位置。验收证据绑定页面摘要与设计稿摘要；未配对成功的图明确列出并人工处置，不静默丢弃。'
+      + '导入数据先做零泄漏核对，确认不含个体级标识后才可参与渲染。',
+    validationStrategy: '合成两个图表块其中一个无同名数据集列时，配对成功一个并列出一个未配对项',
+    limitations: [
+      '纯位图稿不自动配对',
+      '不携带任何项目的设计稿路径、图号或个体级数据',
+    ],
+    syntheticCases: [
+      {
+        input: '合成 2 个图表块，其中 1 个无同名数据集列',
+        expected: '配对成功 1 个、未配对 1 个并列出；零泄漏核对通过后进入渲染',
+      },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.sql-endpoints', {
+    applicability: [
+      'rbqm-ops 主题：需要把结果持久化到目标表时',
+      '只做数据核对时用预览端点即可',
+    ],
+    method:
+      'rbqm-ops 主题方法：外部登记系统的 SQL 能力有两个端点，行为不同——预览端点物化临时表、执行查询并返回结果集，'
+      + '但不写目标表；保存端点才把临时表按目标列序映射并写回目标表。只用预览端点时接口会返回成功与数据行，'
+      + '而目标表行数前后不变，这是“写不进去”最常见的假象。判定方法是落库前后比较总行数与标识统计，未变即未落库。',
+    validationStrategy: '合成预览端点返回 2 行时目标表行数不变，判定为未落库',
+    limitations: [
+      '只做核对时不必落库',
+      '不携带任何项目的端点名、表名或账号',
+    ],
+    syntheticCases: [
+      { input: '合成预览端点返回 2 行', expected: '目标表行数不变；判定为未落库' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.temp-table-write', {
+    applicability: [
+      'rbqm-ops 主题：需要清理或改写既有行',
+      '执行账号对目标表只有受限权限',
+    ],
+    method:
+      'rbqm-ops 主题方法：保存链路的执行顺序是先把目标表复制到临时表、执行用户 SQL、再由批量拷贝把临时表写回目标表。'
+      + '因此对临时表的删除或更新会真正写回目标表；直接删除目标表会被受限执行账号拒绝，即使应用层账号是管理员'
+      + '也不改变，因为 SQL 一律落在受限账号上。去重类操作应先在临时表上按业务键标记保留行再删除多余行，'
+      + '让批量拷贝把干净结果写回。',
+    validationStrategy: '合成临时表 3 行含 1 个重复业务键时去重后写回 2 行；直接删除目标表会被拒绝',
+    limitations: [
+      '新建数据不需要先删除目标表',
+      '不携带任何项目的表名、账号名或键名',
+    ],
+    syntheticCases: [
+      { input: '合成临时表 3 行含 1 个重复业务键', expected: '临时表去重后写回 2 行；直接删除目标表会被拒' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.registry-replace', {
+    applicability: [
+      'rbqm-ops 主题：目标环境已存在该业务的登记行',
+      '首次写入空表时不涉及去重',
+    ],
+    method:
+      'rbqm-ops 主题方法：保存链路的替换语义依赖服务端尾部对旧行的删除，而该删除同样走受限账号，'
+      + '可能被权限拒绝并静默失效；结果是重复保存会累积重复登记行。重复行会让前端按标签唯一的校验判定整页异常，'
+      + '表现为参与者图表加载失败。正确处置是在临时表上按业务键去重后保存一次，或由管理员为受限账号补齐删除权限。'
+      + '长期看每次落位前核对总行数与去重键计数是否相等。',
+    validationStrategy: '合成登记行重复 2 次时去重后保存 1 行，且总行数与去重键计数相等',
+    limitations: [
+      '首次写入不涉及替换语义',
+      '不携带任何项目的表名、行数或研究标识',
+    ],
+    syntheticCases: [
+      { input: '合成登记行重复 2 次', expected: '去重后保存 1 行；总行数与去重键计数相等' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.shared-scope', {
+    applicability: [
+      'rbqm-ops 主题：多个会话或程序共用同一账号',
+      '单会话独占账号时风险较低',
+    ],
+    method:
+      'rbqm-ops 主题方法：外部系统的当前研究与当前环境保存在服务端账号状态，且同账号单会话——新登录会踢掉旧会话。'
+      + '并行使用同一账号会发生两件事：互相踢线导致请求失败，以及上传与写入落到别的研究里。'
+      + '因此登录后必须显式申明目标环境，被踢重登后要重新申明；上传后按导入队列核验本研究是否出现新行，'
+      + '没有新行即落错研究，而不是摄取故障。',
+    validationStrategy: '合成新会话登录后未申明环境时，上传无新行应判为落错范围而非摄取故障',
+    limitations: [
+      '单会话独占账号时仍应申明目标环境',
+      '不携带任何项目的账号、环境标识或队列行',
+    ],
+    syntheticCases: [
+      { input: '合成新会话登录后未申明环境', expected: '上传前必须申明；未申明时新行不出现属落错范围' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.import-queue', {
+    applicability: [
+      'rbqm-ops 主题：通过上传接口建表',
+      '向已有表追加数据不经队列时不适用',
+    ],
+    method:
+      'rbqm-ops 主题方法：上传接口只负责写文件并插入队列行，真正建表由独立轮询进程完成。队列状态语义要分开判断：'
+      + '没有本研究的新行是落错范围；有新行但长时间停在待处理是解析进程未运行；新行变为处理失败才是解析真失败，'
+      + '应查 failureFileList 中的失败原因，备注常是泛化文本、分辨度低。同名文件在队列处理中时重复上传会被拒绝，'
+      + '进程未运行时该状态不会自解。',
+    validationStrategy: '合成队列新行长时间停在待处理时判定为解析进程未运行，不判定为上传失败',
+    limitations: [
+      '直接向已有表追加数据不适用队列语义',
+      '不携带任何项目的文件名、队列标识或失败原因文本',
+    ],
+    syntheticCases: [
+      { input: '合成队列新行状态为待处理且长时间不变', expected: '判定为解析进程未运行，不判定为上传失败' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.dataset-schema-reuse', {
+    applicability: [
+      'rbqm-ops 主题：数据集按表名复用',
+      '改列结构或内容时适用',
+    ],
+    method:
+      'rbqm-ops 主题方法：数据集语义是按表名查找并复用，不会因为上传内容或表头变化而重建表。'
+      + '因此修改图表数据集结构后若沿用旧表名，服务端返回的仍是旧表元数据，新列一律缺失，配置校验报数值列缺失。'
+      + '正确做法是上传前按表头加全部数据行的摘要派生版本化表名重传；同输入幂等复用，表头或内容一变'
+      + '就自然落到新表，旧表不删除以保留历史快照。',
+    validationStrategy: '合成表头新增一列但沿用旧表名时判定新列缺失，改用版本化表名重传',
+    limitations: [
+      '只改数值不改表头时可直接复用旧表',
+      '不携带任何项目的表名、列名或摘要实例',
+    ],
+    syntheticCases: [
+      { input: '合成表头新增一列但沿用旧表名', expected: '判定为复用旧元数据导致新列缺失；改用版本化表名' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-participants.rbqm-ops.source-rows-complete', {
+    applicability: [
+      'rbqm-ops 主题：图表数据源行由模型派生',
+      '各图构建器按字段过滤源行',
+    ],
+    method:
+      'rbqm-ops 主题方法：从模型生成图表源行时，每个域只推必要列，但各图构建器会按字段过滤（按等级过滤、'
+      + '按状态过滤），缺字段的行会被静默滤掉，表现为整表 0 行并在落位时报无可用行。新增或修改图表时'
+      + '先核对源行字段与该图过滤条件一一对应，补齐字段后仍要回归过滤条件，避免只补字段不回归。',
+    validationStrategy: '合成源行缺少被过滤的等级字段时该行被滤空，补齐后行保留',
+    limitations: [
+      '直接读取模型对象而非源行时不适用',
+      '不携带任何项目的字段名、过滤值或行数',
+    ],
+    syntheticCases: [
+      { input: '合成源行缺少被过滤的等级字段', expected: '该行被滤空；补齐字段后行保留' },
+    ],
+    version: '1.0.0',
+  }),
 ];
 
 export const ptKnowledgeContribution = {

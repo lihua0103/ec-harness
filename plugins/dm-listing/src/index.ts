@@ -25,8 +25,8 @@ import {
   LISTING_SEED_VERSION,
 } from './knowledge-seeds.js';
 import { listingMethodSuites } from './knowledge-validators.js';
-import type { KnowledgeDraft } from '../../../packages/platform-knowledge/src/schema.js';
-import type {} from '../../../packages/platform-knowledge/src/cordis.js';
+import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
+import type {} from '@ec-clinical/platform-knowledge/cordis';
 
 export const name = 'ec-clinical-dm-listing';
 export const inject = ['tools', 'skills', 'userQuestions', 'clinicalKnowledge'];
@@ -42,6 +42,42 @@ function readPackageVersion(): string {
   }
 }
 export const LISTING_PLUGIN_VERSION = readPackageVersion();
+/** 交互式捕获只接受安全抽象六字段与幂等键；项目/来源/原文等字段一律拒绝（不靠工具 schema 兜底）。 */
+const SAFE_CAPTURE_KEYS = new Set([
+  'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
+]);
+interface SafeCaptureArgs {
+  schemaVersion: number;
+  idempotencyKey: string;
+  applicability: string[];
+  method: string;
+  validationStrategy: string;
+  limitations: string[];
+  syntheticCases: Array<{ input?: string; expected?: string }>;
+  version: string;
+}
+function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
+  if (args.schemaVersion !== 1 || Object.keys(args).some((key) => !SAFE_CAPTURE_KEYS.has(key)))
+    throw new ListingError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  const syntheticCases = args.syntheticCases.map((item) => {
+    const input = item?.input,
+      expected = item?.expected;
+    if (typeof input !== 'string' || typeof expected !== 'string') throw new ListingError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+    return { input, expected };
+  });
+  return {
+    schemaVersion: 1,
+    idempotencyKey: args.idempotencyKey,
+    abstraction: {
+      applicability: args.applicability,
+      method: args.method,
+      validationStrategy: args.validationStrategy,
+      limitations: args.limitations,
+      syntheticCases,
+      version: args.version,
+    },
+  };
+}
 /** Platform knowledge is installed independently; Listing does not own/close its service. */
 export function apply(ctx: Context): void {
   const knowledge = ctx.clinicalKnowledge;
@@ -55,7 +91,11 @@ export function apply(ctx: Context): void {
   );
   // Activation requires an installed suite; model JSON cannot register or replace validators.
   for (const suite of listingMethodSuites) ctx.effect(() => knowledge.registerValidator(LISTING_PLUGIN_ID, suite));
-  // A seed problem must degrade one capability, not kill plugin assembly; status reports it either way.
+  // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
+  // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
+  // builds its own checker. Without an installed checker importSeeds fails closed
+  // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
+  // plus ordinary tools keep working.
   let seedState: { version: string; result: unknown } | { version: string; error: string };
   try {
     seedState = {
@@ -314,53 +354,49 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_listing_knowledge_capture',
       description:
-        '把当前任务中已核实的纠错方法沉淀为CANDIDATE知识；未复现验证不会激活也不进入默认检索。kind固定scenario_method；前提/反例/来源必填（激活的必要证据）。claimsCsv只写可由已安装验证器复现的具体断言；没有claims的方法永远保持CANDIDATE。',
+        '把当前任务中已核实的纠错方法沉淀为 CANDIDATE 知识。只接受安全抽象六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）加 schemaVersion 与 idempotencyKey：'
+        + '不接受项目、项目代号、来源、原文摘录或任何可识别信息。批准只来自部署安装的 checker：无 checker 时返回 UNAVAILABLE（未写入），'
+        + 'checker 未收录该抽象时返回 NO_OUTPUT；即使写入也只落 CANDIDATE，激活仍需已安装验证器覆盖全部声明，绝不因模型自述而 ACTIVE。',
       parameters: {
-        knowledgeId: { ...string_type, required: true, description: '新知识ID；同ID重复capture会版本冲突。' },
-        title: { ...string_type, required: true },
-        method: { ...string_type, required: true, description: '方法正文，≤20000字符。' },
-        problemSignal: { ...string_type, required: true },
-        cause: { ...string_type, required: true },
-        preconditionsCsv: { ...string_type, required: true, description: '适用前提，逗号分隔。' },
-        counterexamplesCsv: { ...string_type, required: true, description: '不适用情形/反例，逗号分隔。' },
-        sourcesCsv: { ...string_type, required: true, description: '证据来源，逗号分隔。' },
-        topicsCsv: { type: 'string' },
-        notApplicableCsv: { type: 'string' },
-        scenariosCsv: { type: 'string' },
-        claimsCsv: {
+        schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
+        idempotencyKey: {
           ...string_type,
-          description: '可由已安装验证器复现的具体断言，逗号分隔。没有claims的方法不会激活。',
+          required: true,
+          description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。',
         },
+        applicability: {
+          type: 'array',
+          items: { type: 'string' },
+          required: true,
+          description: '适用前提 1–16 条（每条≤512 字符），只写通用判据，不写项目事实。',
+        },
+        method: { ...string_type, required: true, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
+        validationStrategy: {
+          ...string_type,
+          required: true,
+          description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
+        },
+        limitations: {
+          type: 'array',
+          items: { type: 'string' },
+          required: true,
+          description: '不适用边界 1–16 条（每条≤512 字符）。',
+        },
+        syntheticCases: {
+          type: 'array',
+          required: true,
+          description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+          },
+        },
+        version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
       },
       output,
       async execute(args) {
-        return run(() => {
-          const csv = (v?: string) =>
-            (v ?? '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-          if (args.method.length > 20000) throw new ListingError('KNOWLEDGE_TEXT_INVALID');
-          const draft: KnowledgeDraft = {
-            knowledgeId: args.knowledgeId,
-            scope: 'plugin',
-            pluginId: LISTING_PLUGIN_ID,
-            kind: 'scenario_method',
-            title: args.title,
-            problemSignal: args.problemSignal,
-            cause: args.cause,
-            method: args.method,
-            scenarios: csv(args.scenariosCsv),
-            edc: [],
-            topics: csv(args.topicsCsv),
-            preconditions: csv(args.preconditionsCsv),
-            notApplicable: csv(args.notApplicableCsv),
-            counterexamples: csv(args.counterexamplesCsv),
-            sources: csv(args.sourcesCsv),
-            ...(csv(args.claimsCsv).length ? { claims: csv(args.claimsCsv) } : {}),
-          };
-          return knowledge.capture({ pluginId: LISTING_PLUGIN_ID }, draft);
-        });
+        return run(() => knowledge.captureSafeAbstract({ pluginId: LISTING_PLUGIN_ID }, safeCaptureInput(args)));
       },
     }),
   );

@@ -56,6 +56,16 @@ test('Excel rejects formulas, extra/hidden cells, external references, wrong cel
       {'xl/embeddings/oleObject1.bin':new Uint8Array([1,2,3])},
     ];
     for(const change of mutations)await assert.rejects(verifyExcel('manual',undefined,csv,Buffer.from(zipSync({...original,...change}))));
+    // F08: a cell addressed to another row, or a row numbered 0, is not a legal rectangle even when
+    // every value happens to match. Both previously passed verifyExcel.
+    await assert.rejects(
+      verifyExcel('manual',undefined,csv,Buffer.from(zipSync({...original,[sheet]:strToU8(text(sheet).replace('<c r="A2"','<c r="A9"'))}))),
+      /OUTPUT_XLSX_CELL_ROW_MISMATCH/,
+    );
+    await assert.rejects(
+      verifyExcel('manual',undefined,csv,Buffer.from(zipSync({...original,[sheet]:strToU8(text(sheet).replace('<row r="2">','<row r="0">'))}))),
+      /OUTPUT_XLSX_ROW_REFERENCE/,
+    );
     const numericStrings=unzipSync(xlsx);
     numericStrings['xl/sharedStrings.xml']=strToU8(Buffer.from(numericStrings['xl/sharedStrings.xml']).toString().replace('SYN001','=HYPERLINK("https://example.invalid")'));
     await assert.rejects(verifyExcel('manual',undefined,csv,Buffer.from(zipSync(numericStrings))),/OUTPUT_XLSX_UNSAFE_TEXT/);

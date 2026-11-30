@@ -18,9 +18,9 @@ import {
 import { draft } from './helpers.js';
 import type { PlatformStore } from '../src/store.js';
 import type { RunRepository } from '../src/runs.js';
-import type { KnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
-import { KnowledgeService } from '@ec-clinical/platform-knowledge/src/service.js';
-import type { SafeSeed } from '@ec-clinical/platform-knowledge/src/safety.js';
+import type { KnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
+import type { SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 import { ChildProcessWorkerExecutor } from '../src/child-worker.js';
 
 const safeSeed = (id: string): SafeSeed => ({
@@ -39,8 +39,8 @@ const exitEvidence = (service: PlatformControlService) => ({
   record: (launchId: string, proven: boolean) => service.recordExitEvidence(launchId, proven),
   read: (launchId: string) => service.readExitEvidence(launchId),
 });
-import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/src/safety.js';
-import { readSnapshot } from '@ec-clinical/platform-knowledge/src/snapshot-readonly.js';
+import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/safety';
+import { readSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
 
 const probe = (s: PlatformControlService) => s as unknown as { store: PlatformStore; runs: RunRepository };
 const operator = { actorId: 'session:hardening', kind: 'operator' as const };

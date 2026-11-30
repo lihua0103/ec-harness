@@ -9,10 +9,10 @@
  *  dispatch can race the crash reconciliation. [运行合同](../../docs/PLATFORM-RUN-LIFECYCLE-CONTRACT.md)
  */
 import { resolve } from 'node:path';
-import { readActivePreferenceRefs, readReleasePointer, readSnapshot } from '@ec-clinical/platform-knowledge/src/snapshot-readonly.js';
-import { HttpKnowledgeAccess } from '@ec-clinical/platform-knowledge/src/access.js';
-import type { KnowledgeService } from '@ec-clinical/platform-knowledge/src/service.js';
-import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/src/identity-scope.js';
+import { readActivePreferenceRefs, readReleasePointer, readSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
+import { HttpKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
+import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
 import { resolveControlHome, resolveKnowledgeStorePath, validateConfig, type Config } from './config.js';
 import { ChildProcessWorkerExecutor, staticEnvCredentialSource } from './child-worker.js';
 import { DshProfileExecutor } from './worker.js';

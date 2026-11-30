@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Context } from '@deepseek-ai/cordis';
+import Tools, { type ToolExecutionInput, type ToolExecutionResult } from '@deepseek-ai/dsh-tools';
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
+import * as Plugin from '../src/index.js';
+
+// P07: actual plugin definitions, Cordis registry and public host pipeline.
+// Only unused prompt/skill dependencies and the knowledge boundary are fixtures;
+// neither plugin execute/run nor the pipeline's error handling is replaced.
+const sensitive = 'P07_SYNTHETIC_SECRET';
+const privatePath = 'D:/synthetic-private-study/participant-record.xlsx';
+const diagnostic = `${sensitive}: EACCES open ${privatePath}`;
+
+async function withHost(
+  search: () => never,
+  check: (invoke: (name: string, args: unknown, signal?: AbortSignal) => Promise<ToolExecutionResult>) => Promise<void>,
+): Promise<void> {
+  const ctx = new Context();
+  const prompt = { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>;
+  const skills = { register: () => () => {} } satisfies Pick<Context['skills'], 'register'>;
+  const knowledge = {
+    registerContribution: () => () => {},
+    registerAgentManifest: () => () => {},
+    importSeeds: () => ({ imported: 0, revised: 0, conflicts: [], digest: 'synthetic-seed-fixture' }),
+    search,
+  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'search'>;
+  try {
+    ctx.provide('systemPrompt', prompt);
+    await ctx.plugin(Tools);
+    ctx.provide('skills', skills);
+    ctx.provide('clinicalKnowledge', knowledge);
+    const plugin = ctx.plugin(Plugin);
+    await plugin;
+    assert.ok(ctx.tools.get('dm_viz_methods'), 'the actual plugin must be mounted');
+    assert.ok(ctx.tools.get('dm_viz_status'));
+    const pipeline = new ToolExecutionPipeline(ctx);
+    const observed: ToolExecutionResult[] = [];
+    ctx.on('tools/result', (_exec, result) => { observed.push(result); });
+    let sequence = 0;
+    await check(async (name, args, signal = new AbortController().signal) => {
+      const count = observed.length;
+      // Opaque branded correlation ID only; no fabricated execution/agent/service cast.
+      const callId = `p07-viz-${++sequence}` as ToolExecutionInput['callId'];
+      const prepared = await pipeline.prepare({ callId, name, arguments: args, signal });
+      const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared;
+      const result = await pipeline.complete(prepared.exec, outcome);
+      assert.equal(observed.length, count + 1);
+      assert.strictEqual(observed[count], result, 'assert the final host-observed outcome');
+      assert.ok(Object.isFrozen(result));
+      return result;
+    });
+    await plugin.dispose();
+    assert.equal(ctx.tools.get('dm_viz_methods'), undefined);
+  } finally {
+    await ctx.fiber.dispose();
+  }
+}
+
+function assertSanitizedFailure(result: ToolExecutionResult, message: string): void {
+  assert.equal(result.isError, true);
+  assert.equal(result.error?.message, message);
+  assert.deepEqual(result.content, [{ type: 'text', text: `Error: ${message}` }]);
+  assert.equal(Object.hasOwn(result, 'value'), false, 'failure must not retain a success value');
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes(sensitive), false);
+  assert.equal(serialized.includes(privatePath), false);
+  assert.equal(serialized.includes('EACCES'), false);
+}
+
+test('P07: real dm_viz_status domain rejection is a non-isError structured result', async () => {
+  await withHost(() => { throw new Error('unexpected knowledge access'); }, async (invoke) => {
+    // No Agent is valid for standalone pipeline calls; this tool requires one.
+    const result = await invoke('dm_viz_status', {});
+    assert.equal(result.isError, false);
+    assert.equal(result.error, undefined);
+    assert.equal(typeof result.value, 'string');
+    assert.deepEqual(JSON.parse(String(result.value)), {
+      ok: false, code: 'LIVE_AGENT_REQUIRED', detail: 'LIVE_AGENT_REQUIRED',
+    });
+    assert.deepEqual(result.content, [{ type: 'text', text: result.value }]);
+  });
+});
+
+for (const failure of [
+  { label: 'permission/write failure injected at the knowledge boundary', make: () => Object.assign(new Error(diagnostic), { code: 'EACCES', syscall: 'write', path: privatePath }) },
+  { label: 'unexpected Error', make: () => new Error(diagnostic, { cause: new Error(sensitive) }) },
+  { label: 'non-Error thrown value', make: () => ({ message: diagnostic, secret: sensitive }) },
+]) {
+  test(`P07: dm_viz_methods ${failure.label} becomes sanitized isError`, async () => {
+    let calls = 0;
+    await withHost(() => { calls++; throw failure.make(); }, async (invoke) => {
+      const result = await invoke('dm_viz_methods', { topic: 'pipeline' });
+      assert.equal(calls, 1, 'failure must originate inside the real tool body');
+      const expected = failure.label.includes('permission') ? 'VIZ_PERMISSION_DENIED' : 'VIZ_OPERATION_FAILED';
+      assertSanitizedFailure(result, expected);
+    });
+  });
+}
+
+for (const kind of ['AbortError', 'ASK_ABORTED'] as const) {
+  test(`P07: dm_viz_methods ${kind} during execution retains host cancellation identity`, async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    await withHost(() => {
+      calls++;
+      const error = kind === 'AbortError'
+        ? Object.assign(new Error(diagnostic), { name: 'AbortError' })
+        : Object.assign(new Error(diagnostic), { code: 'ASK_ABORTED' });
+      controller.abort(error);
+      throw error;
+    }, async (invoke) => {
+      const result = await invoke('dm_viz_methods', { topic: 'pipeline' }, controller.signal);
+      assert.equal(calls, 1, 'do not merely test a host pre-dispatch cancellation');
+      assertSanitizedFailure(result, 'VIZ_OPERATION_CANCELLED');
+      assert.deepEqual(result.error?.info, { name: 'AbortError', code: 'ABORTED' });
+    });
+  });
+}
+
+test('P07: pre-cancelled dm_viz_methods never enters the dependency', async () => {
+  let calls = 0;
+  await withHost(() => { calls++; throw new Error(diagnostic); }, async (invoke) => {
+    const result = await invoke('dm_viz_methods', { topic: 'pipeline' }, AbortSignal.abort(new Error(diagnostic)));
+    assert.equal(calls, 0);
+    assertSanitizedFailure(result, 'tool call aborted before dispatch');
+    assert.deepEqual(result.error?.info, { name: 'AbortError', code: 'ABORTED_BEFORE_DISPATCH' });
+  });
+});

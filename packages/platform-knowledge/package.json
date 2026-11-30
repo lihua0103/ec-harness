@@ -7,11 +7,21 @@
   "exports": {
     ".": "./lib/index.js",
     "./cordis": "./lib/cordis.js",
-    "./src/*": "./src/*"
+    "./catalogue": "./lib/catalogue.js",
+    "./access": "./lib/access.js",
+    "./service": "./lib/service.js",
+    "./store": "./lib/store.js",
+    "./schema": "./lib/schema.js",
+    "./snapshot-readonly": "./lib/snapshot-readonly.js",
+    "./identity-scope": "./lib/identity-scope.js",
+    "./learning": "./lib/learning.js",
+    "./preferences": "./lib/preferences.js",
+    "./safety": "./lib/safety.js"
   },
   "files": [
     "lib",
     "cordis.patch.yml",
+    "scripts",
     "README.md",
     "knowledge"
   ],
@@ -27,8 +37,8 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && npm run build && node --test \"tests/*.test.mjs\"",
-    "verify:golden": "node --test tests/golden.test.mjs"
+    "verify": "npm run typecheck && npm run build && node scripts/run-tests.mjs \"tests/*.test.mjs\"",
+    "verify:golden": "node scripts/run-tests.mjs tests/golden.test.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
@@ -39,6 +49,7 @@
     "@deepseek-ai/dsh-tools": "link:../../upstream/deepseek-harness-git/packages/core/tools",
     "@types/node": "22.20.1",
     "esbuild": "0.28.2",
+    "tsx": "4.23.13",
     "typescript": "6.0.3"
   }
 }

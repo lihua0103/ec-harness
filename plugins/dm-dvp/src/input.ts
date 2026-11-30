@@ -9,6 +9,7 @@ import {
   validateCrossFieldRule, validateDynamic, validateFieldLevel,
   type CrossFieldRule, type DynamicSpec, type FieldLevelSpec, type ManualReviewRule, type VersionRow,
 } from './rules.js';
+import type { TemplateSheetMapping } from './template-xlsx.js';
 
 const asString = (value: unknown): string => typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value).trim();
 const asBool = (value: unknown): boolean | null => typeof value === 'boolean' ? value : parseBool(asString(value));
@@ -82,6 +83,13 @@ export interface TemplateOptions {
   changeMarkStyle?: 'mark' | 'version';
   /** sheet 输出顺序按名单重排（名单外的 sheet 保持相对顺序排在其后）；如实物 ALS 在 Edit Checks 之前。 */
   sheetOrder?: string[];
+  /** 母本移植：公司实物 DVP 母本工作簿路径（相对 directory，必须落在 directory 内）。
+   *  设置后写簿改为母本移植模式：生成数据行落进母本对应页，治理页/样式/页可见性逐字节保留；
+   *  缺省页映射见 template-xlsx 的 DEFAULT_MAPPINGS，可经 templateMapping 覆盖。 */
+  templatePath?: string;
+  /** 母本移植页映射（templatePath 模式下生效）：缺省替换默认映射（不合并）。
+   *  map 键=生成列下标（0 基字符串），值=母本列下标；省略 map 时按表头语义自动对齐。 */
+  templateMapping?: TemplateSheetMapping[];
 }
 
 function asRecord(value: unknown, code: string): Record<string, unknown> {
@@ -329,7 +337,7 @@ function readBulkItems(directory: string, ref: string, cap: number, key: Section
   return { items, notice: `BULK_SOURCE:${key}=${rel}(${items.length} rows)` };
 }
 
-const KNOWN_TEMPLATE_KEYS = new Set(['governanceOrder', 'editChecksQueryType', 'fieldLevelSheetName', 'dynamicSheetName', 'includeProgramming', 'includeSubjectStatus', 'includeMatrix', 'editChecksTestcaseColumns', 'fieldLevelLayout', 'discrepancyTail', 'manualReviewNote', 'sheetHeaders', 'changeMarkStyle', 'sheetOrder']);
+const KNOWN_TEMPLATE_KEYS = new Set(['governanceOrder', 'editChecksQueryType', 'fieldLevelSheetName', 'dynamicSheetName', 'includeProgramming', 'includeSubjectStatus', 'includeMatrix', 'editChecksTestcaseColumns', 'fieldLevelLayout', 'discrepancyTail', 'manualReviewNote', 'sheetHeaders', 'changeMarkStyle', 'sheetOrder', 'templatePath', 'templateMapping']);
 
 /** template 配置宽容归一：未知键上报（记 `template.键`）；非法治理顺序/表名硬拒。 */
 function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOptions {
@@ -371,6 +379,45 @@ function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOpti
       throw new InputError('TEMPLATE_BAD_SHEET_ORDER');
     }
   }
+  const templatePath = asString(rec.templatePath) || undefined;
+  if (templatePath && (templatePath.length > 500 || templatePath.includes('\0'))) throw new InputError('TEMPLATE_BAD_PATH');
+  const templateMappingRaw = rec.templateMapping;
+  if (templateMappingRaw !== undefined && templateMappingRaw !== null) {
+    if (!Array.isArray(templateMappingRaw) || templateMappingRaw.length === 0 || templateMappingRaw.length > 8) {
+      throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+    }
+    for (const item of templateMappingRaw) {
+      const m = asRecord(item, 'TEMPLATE_BAD_TEMPLATE_MAPPING');
+      if (!asString(m.templateSheet) || !asString(m.generatedSheet)) throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+      if (asString(m.templateSheet).length > 64 || asString(m.generatedSheet).length > 64) throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+      if (m.map !== undefined && m.map !== null) {
+        const mapRec = asRecord(m.map, 'TEMPLATE_BAD_TEMPLATE_MAPPING');
+        if (Object.keys(mapRec).length > 200) throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+        for (const [k, v] of Object.entries(mapRec)) {
+          if (!/^\d+$/.test(k) || typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 199) {
+            throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+          }
+        }
+      }
+      if (m.headerRows !== undefined && (typeof m.headerRows !== 'number' || !Number.isInteger(m.headerRows) || m.headerRows < 1 || m.headerRows > 50)) {
+        throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+      }
+      if (m.maxCols !== undefined && (typeof m.maxCols !== 'number' || !Number.isInteger(m.maxCols) || m.maxCols < 1 || m.maxCols > 256)) {
+        throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+      }
+    }
+  }
+  const templateMapping = templateMappingRaw === undefined || templateMappingRaw === null
+    ? undefined
+    : (templateMappingRaw as Array<Record<string, unknown>>).map((m) => ({
+      templateSheet: asString(m.templateSheet),
+      generatedSheet: asString(m.generatedSheet),
+      ...(m.map !== undefined && m.map !== null
+        ? { map: Object.fromEntries(Object.entries(m.map as Record<string, unknown>).map(([k, v]) => [k, Number(v)])) }
+        : {}),
+      ...(m.headerRows !== undefined ? { headerRows: Number(m.headerRows) } : {}),
+      ...(m.maxCols !== undefined ? { maxCols: Number(m.maxCols) } : {}),
+    }));
   return {
     governanceOrder,
     editChecksQueryType: asBool(rec.editChecksQueryType) ?? undefined,
@@ -388,6 +435,8 @@ function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOpti
       : Object.fromEntries(Object.entries(sheetHeadersRaw as Record<string, string[]>).map(([k, v]) => [k, [...v]])),
     changeMarkStyle,
     sheetOrder: sheetOrderRaw === undefined || sheetOrderRaw === null ? undefined : [...sheetOrderRaw as string[]],
+    templatePath,
+    templateMapping,
   };
 }
 

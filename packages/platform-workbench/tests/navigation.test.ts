@@ -41,6 +41,17 @@ test('dispose invalidates every intent; page-internal epochs still gate without 
   assert.equal(gate.begin().current(), false, 'no commit after unmount');
 });
 
+test('boot waiting for panel selection cannot supersede a later local navigation', () => {
+  const gate = new NavigationGate();
+  const waiting = gate.checkpoint();
+  assert.equal(waiting(), true);
+  gate.begin();
+  assert.equal(waiting(), false);
+  const another = gate.checkpoint();
+  gate.dispose();
+  assert.equal(another(), false);
+});
+
 test('an unavailable host falls back to epoch-only gating', () => {
   const gate = new NavigationGate({
     beginNavigation(): AbortSignal {

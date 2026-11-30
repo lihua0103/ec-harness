@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
 import { draft } from './helpers.js';
-import { computeSnapshotDigest, readSnapshot, KnowledgeService } from '@ec-clinical/platform-knowledge/src/index.js';
-import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/src/safety.js';
+import { computeSnapshotDigest, readSnapshot, KnowledgeService } from '@ec-clinical/platform-knowledge';
+import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 import type { Principal } from '../src/policy.js';
 
 const operator: Principal = { actorId: 'session:knowledge-test', kind: 'operator' };

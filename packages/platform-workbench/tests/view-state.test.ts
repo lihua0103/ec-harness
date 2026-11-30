@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clearPersistedView, hashToView, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView } from '../src/client/view-state.js'
+import { clearInvalidView, clearPersistedView, coordinateFor, hashToView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView } from '../src/client/view-state.js'
 
 /** A minimal sessionStorage stand-in matching the surface view-state.ts touches. */
 function stubStorage(): Storage {
@@ -65,6 +65,26 @@ test('clear removes the coordinate and missing storage reads as nothing saved', 
   })
 })
 
+test('invalid restoration clears storage and replaces the URL without adding history', () => {
+  const descriptors = ['location', 'history'].map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
+  let replaced = '';
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { pathname: '/desk', search: '?tab=1', hash: '#/work/missing' } });
+  Object.defineProperty(globalThis, 'history', { configurable: true, value: { replaceState(_a: unknown, _b: string, url: string) { replaced = url } } });
+  try {
+    withStorage(stubStorage(), () => {
+      writePersistedView({ sessionWorkId: 'missing', focusRunId: 'old' });
+      clearInvalidView();
+      assert.equal(readPersistedView(), null);
+      assert.equal(replaced, '/desk?tab=1#/works');
+    });
+  } finally {
+    ['location', 'history'].forEach((key, i) => {
+      if (descriptors[i]) Object.defineProperty(globalThis, key, descriptors[i]!);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+});
+
 test('a storage-restricted shell degrades to in-memory only instead of throwing', () => {
   withStorage(undefined, () => {
     assert.equal(readPersistedView(), null)
@@ -94,4 +114,48 @@ test('deep-link hashes encode ids and refuse unknown or malformed links', () => 
 test('the primary view key ignores the focused run so focus changes replace history', () => {
   assert.equal(viewKey({ sessionWorkId: 'work-1', focusRunId: 'run-9' }), viewKey({ sessionWorkId: 'work-1' }))
   assert.notEqual(viewKey({ sessionWorkId: 'work-1' }), viewKey({ sessionWorkId: 'work-2' }))
+})
+
+test('coordinateFor names exactly one open target, in the same shape the mirror persists', () => {
+  // A transient restore keeps this coordinate: the URL and sessionStorage then name the same
+  // target, so a refresh retries exactly that target instead of a stale previous view.
+  assert.deepEqual(coordinateFor({ sessionWorkId: 'work-1' }), { page: 'works', sessionWorkId: 'work-1' })
+  assert.deepEqual(coordinateFor({ sessionWorkId: 'work-1', focusRunId: 'run-9' }), {
+    page: 'works', sessionWorkId: 'work-1', focusRunId: 'run-9',
+  })
+  assert.deepEqual(coordinateFor({ detailWorkId: 'work-2' }), { page: 'works', detailWorkId: 'work-2' })
+  assert.deepEqual(coordinateFor({ detailWorkId: 'work-2', focusRunId: 'run-9' }), {
+    page: 'works', detailWorkId: 'work-2', focusRunId: 'run-9',
+  })
+  assert.deepEqual(coordinateFor({ historySessionId: 'session-3', historySessionTitle: '标题' }), {
+    page: 'works', historySessionId: 'session-3', historySessionTitle: '标题',
+  })
+  // Exactly one primary coordinate: the session target wins over a detail target, and a title never
+  // rides along with a Work id.
+  assert.deepEqual(coordinateFor({ sessionWorkId: 'work-1', detailWorkId: 'work-2', historySessionTitle: 'x' }), {
+    page: 'works', sessionWorkId: 'work-1',
+  })
+  assert.deepEqual(coordinateFor({}), { page: 'works' })
+  // The retained coordinate encodes back to the matching deep link.
+  assert.equal(viewToHash(coordinateFor({ sessionWorkId: 'work-1', focusRunId: 'run-9' })), '#/work/work-1?run=run-9')
+  assert.equal(viewToHash(coordinateFor({ detailWorkId: 'work-2' })), '#/detail/work-2')
+  assert.equal(viewToHash(coordinateFor({ historySessionId: 'session-3' })), '#/session/session-3')
+  assert.deepEqual(hashToView(viewToHash(coordinateFor({ sessionWorkId: 'w/1' }))), { sessionWorkId: 'w/1' })
+})
+
+test('an archived #/work deep link is a canonicalisation of its #/detail coordinate, not a navigation', () => {
+  const readonly = { targetIsReadOnly: true }
+  const writable = { targetIsReadOnly: false }
+  // The archived restore: #/work/<id> becomes #/detail/<id>; the same history entry must be kept.
+  assert.equal(isCoordinateCanonicalisation('#/work/w-1', coordinateFor({ detailWorkId: 'w-1' }), readonly), true)
+  assert.equal(isCoordinateCanonicalisation('#/work/w-1?run=r-1', coordinateFor({ detailWorkId: 'w-1', focusRunId: 'r-1' }), readonly), true)
+  // A writable (active) Work's console → detail is a real navigation: Back must return to the chat.
+  assert.equal(isCoordinateCanonicalisation('#/work/w-1', coordinateFor({ detailWorkId: 'w-1' }), writable), false)
+  // Another Work, another page, the same kind, or no current coordinate are ordinary navigations.
+  assert.equal(isCoordinateCanonicalisation('#/work/w-1', coordinateFor({ detailWorkId: 'w-2' }), readonly), false)
+  assert.equal(isCoordinateCanonicalisation('#/works', coordinateFor({ detailWorkId: 'w-1' }), readonly), false)
+  assert.equal(isCoordinateCanonicalisation('#/detail/w-1', coordinateFor({ detailWorkId: 'w-1' }), readonly), false)
+  assert.equal(isCoordinateCanonicalisation('#/work/w-1', coordinateFor({ sessionWorkId: 'w-1' }), readonly), false)
+  assert.equal(isCoordinateCanonicalisation('', coordinateFor({ detailWorkId: 'w-1' }), readonly), false)
+  assert.equal(isCoordinateCanonicalisation('#/session/s-1', coordinateFor({ detailWorkId: 'w-1' }), readonly), false)
 })

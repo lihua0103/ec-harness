@@ -5,9 +5,13 @@ import {
   deriveComparisonKeyPlans, assignComparisonSeq, countDuplicateKeys, comparisonReadiness,
 } from '../src/comparison.ts';
 import { batchComparisonMethods, BATCH_COMPARISON_METHODS_VERSION } from '../src/comparison-methods.ts';
-import { listingSeeds, LISTING_SEED_VERSION } from '../src/knowledge-seeds.ts';
+import { listingSeeds, LISTING_PLUGIN_ID, LISTING_SEED_VERSION } from '../src/knowledge-seeds.ts';
 import { comparisonMethodSuite, listingMethodSuites } from '../src/knowledge-validators.ts';
-import { normalizeDraft, digest } from '../../../packages/platform-knowledge/src/schema.ts';
+import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/safety';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('contract constants are exported and stable',()=>{
   assert.equal(COMPARISON_CONTRACT_VERSION,'batch-comparison-v1');
@@ -81,17 +85,21 @@ test('methods body carries the self-contained delivery contract and incident-der
   assert(batchComparisonMethods.includes('当前 spec')); // 项目裁定优先
 });
 
-test('comparison seed is registered with claims bound to the installed suite',()=>{
+test('comparison seed binds the installed suite coverage to the safe candidate digest',async()=>{
   const seed=listingSeeds.find(s=>s.knowledgeId==='dm-listing.batch-comparison.methods');
   assert.ok(seed);
-  assert.equal(seed.claims?.length,5);
   const coverage=comparisonMethodSuite.coverage?.[0];
   assert.ok(coverage);
-  const contentDigest=digest(normalizeDraft(seed));
-  // 套件绑定的候选摘要必须与该种子声明的摘要一致，否则激活时被拒（CONTENT_BINDING_MISMATCH）。
-  assert.equal(coverage.candidateDigest,contentDigest);
-  assert.deepEqual(coverage.claims,[...seed.claims??[]]);
+  // 套件声明的窄声明确实来自种子抽象(单一 validationStrategy),不是另抄一份。
+  assert.deepEqual([...coverage.claims],[seed.abstraction.validationStrategy]);
+  // 摘要必须与真实导入记录一致,否则激活时被拒(CONTENT_BINDING_MISMATCH)。
+  const root=await mkdtemp(join(tmpdir(),'listing-cmp-seed-'));
+  const service=new KnowledgeService(join(root,'knowledge.sqlite'),{safetyChecker:createApprovedAbstractionChecker([{abstraction:seed.abstraction,topics:seed.topics}])});
+  try{
+    service.importSeeds(LISTING_PLUGIN_ID,LISTING_SEED_VERSION,[seed]);
+    assert.equal(service.get({pluginId:LISTING_PLUGIN_ID},seed.knowledgeId).contentDigest,coverage.candidateDigest);
+  }finally{service.close();await rm(root,{recursive:true,force:true});}
   assert.deepEqual([...new Set(comparisonMethodSuite.cases.map(c=>c.group))].sort(),['boundary','negative','positive']);
   assert.equal(listingMethodSuites.length,2);
-  assert.equal(LISTING_SEED_VERSION,'2026.11.24.1');
+  assert.equal(LISTING_SEED_VERSION,'2026.11.27.1');
 });
