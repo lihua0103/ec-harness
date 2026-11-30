@@ -1,0 +1,318 @@
+{
+  "$schema": "s1-rehearsal/listing/scoring-filled",
+  "fixtureId": "s1-rehearsal.listing-scoring-filled",
+  "ticket": "D25",
+  "title": "Manual Listing 换批独立 QC 评分表（已填彩排样例）",
+  "nature": "scoring-sheet-rehearsal",
+  "version": "v1.0",
+  "status": "FILLED-REHEARSAL",
+  "derivedFrom": "fixtures/s1-qc/templates/listing-scoring-template.json",
+  "visibility": {
+    "audience": ["D25", "D31", "D37", "QA"],
+    "generationAgentAccess": "denied",
+    "note": "已填评分样例属评阅侧资产；结论只针对合成夹具彩排，非业务 QC 结论。"
+  },
+  "rehearsal": {
+    "mode": "program-rehearsal",
+    "generatorRunExists": false,
+    "modelInvoked": false,
+    "servicesStarted": false,
+    "rRerunExecuted": false,
+    "deliveredArtifactExists": false,
+    "realClinicalBodyRead": false,
+    "answerKeyReadBeforeStage1": true,
+    "antiAnchoringExercised": false,
+    "blindAccessRecordRef": "fixtures/s1-rehearsal/blind-access-record.md",
+    "evidenceLevel": "REHEARSAL_ONLY",
+    "limitations": [
+      "L-01 无冻结 R 程序、无已封存交付工件：D19 §2.2 步骤 3–5（A/B 独立复跑、边界场景）不可执行。",
+      "L-02 本表能机械核对的部分由评阅人从 batch A/B 直接复算（等价于'手工重算'，不是 R 复跑）。",
+      "L-03 评阅人在阶段 1 前已持有场景合同（场景合同本身就是期望值，无法盲评）。",
+      "L-04 阈值 TH-05…TH-10 未签署：不成立任何'通过'表述。"
+    ]
+  },
+  "declaration": {
+    "purpose": "按 DEV-D19 §2 程序对换批 Listing 逐维记录预期/实测与三态结论（彩排填写）。",
+    "boundToFixture": "fixtures/s1-pilot/listing/scenario-expectations.json",
+    "boundKeys": "fixtures/s1-pilot/listing/business-keys.json",
+    "boundToManifest": "fixtures/s1-pilot/MANIFEST.json",
+    "scoringProcedure": "docs/DEV-D19-QC-PROGRAM.md §2",
+    "businessScope": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §2.1–§2.4",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-05…TH-10、TH-15（数值留空待签）",
+    "containsRealClinicalBodyText": false,
+    "containsRealPatientData": false,
+    "containsConclusion": true,
+    "containsConclusionNote": "彩排结论（对合成夹具），非业务 QC 结论。"
+  },
+  "triStateLegend": {
+    "PASS": "核对项与冻结期望一致，且逐项『预期 = 实测』。计入通过分子。",
+    "N/A": "该核对项在本批次/类型范围内确无适用场景；须写明理由。不计入通过分子。",
+    "UNKNOWN": "无法判断、缺输入或存在未解释差异。不计入通过分子，也不得折算为通过。",
+    "NOT_RUN": "未抽样、未执行、阈值或输入未签。不计入通过分子。",
+    "excludedFromPass": ["N/A", "UNKNOWN", "NOT_RUN"],
+    "countsAsPass": ["PASS"],
+    "rule": "未知不得折算通过；三态（含 NOT_RUN）分列分母，不得只报单一百分比。"
+  },
+  "dimensions": ["key", "rows", "attribution", "ruleHits", "necessaryOutputs", "rerunDiff", "boundaryCases", "nonInheritance"],
+  "rerunRequirements": {
+    "independence": ["独立人员", "独立环境", "独立运行"],
+    "reusedGeneratorResults": false,
+    "frozenInputs": ["需求/spec sheet", "ALS/结构", "批次 A 数据快照与摘要", "批次 B 数据快照与摘要", "交付 R 程序与依赖版本"],
+    "scenarioCoverage": ["BC-EMPTY 空结果", "BC-SINGLE 单行", "BC-MISSING-KEY 缺失键", "BC-SWAP 换批"],
+    "environmentRecord": ["R 版本", "依赖清单/摘要", "程序摘要", "执行身份（角色）", "运行起止时间"],
+    "noOverwrite": "独立复跑与修订写新工件；旧批次产物、旧运行日志、旧 QC 结论保留可查、不覆盖（CQF-LST-07）",
+    "batchIdentity": "批次身份 = 快照 + 摘要 + 源版本 + 可重取条件；文件路径不作为版本",
+    "rehearsalStatus": "满足项：独立人员角色（无生成者）、冻结输入摘要（D13 清单）；未满足项：R 程序、R 环境、A/B 复跑、工件不覆盖。"
+  },
+  "nonInheritance": {
+    "default": "不继承",
+    "triggers": [
+      { "id": "T1", "condition": "数据批次变化（A→B 或任一批次内容变更）" },
+      { "id": "T2", "condition": "R 程序变更（程序摘要变化）" },
+      { "id": "T3", "condition": "需求/spec 或模板修订" },
+      { "id": "T4", "condition": "ALS/结构变化" },
+      { "id": "T5", "condition": "输出工件重生成" },
+      { "id": "T6", "condition": "环境/版本变化影响结果" }
+    ],
+    "decision": "NOT_INHERIT",
+    "decisionDomain": ["INHERIT", "NOT_INHERIT"],
+    "decisionStatus": "彩排判定（未签署）",
+    "impactAssessmentRef": null,
+    "impactAssessmentNote": "无旧 QC 结论可继承；T1（A→B 换批）已触发，按默认不继承处置。T5 因无工件不构成触发条件。",
+    "assessedByRole": "独立评阅人（D25 程序彩排）",
+    "triggeredIds": ["T1"]
+  },
+  "batches": {
+    "A": {
+      "role": "baseline",
+      "expectedDigestRef": "fixtures/s1-pilot/listing/batch-A.csv",
+      "inputDigest": "sha256:3d3c7a01f25d1b2e24e6059acb4e58e97e4aa4aa72ca298c4197005ba13c2a85",
+      "digestSource": "fixtures/s1-pilot/MANIFEST.json（彩排自清单取得，非 Run 记录）",
+      "snapshotRef": null,
+      "sourceVersion": null,
+      "snapshotStatus": "【无快照：夹具即冻结输入（L-01）】"
+    },
+    "B": {
+      "role": "change-batch",
+      "expectedDigestRef": "fixtures/s1-pilot/listing/batch-B.csv",
+      "inputDigest": "sha256:fa49c498391516c806da2adbcb38232e475ae88356bc8557aad313292288fdce",
+      "digestSource": "fixtures/s1-pilot/MANIFEST.json（彩排自清单取得，非 Run 记录）",
+      "snapshotRef": null,
+      "sourceVersion": null,
+      "snapshotStatus": "【无快照：夹具即冻结输入（L-01）】"
+    }
+  },
+  "environment": {
+    "rVersion": null,
+    "dependencyDigest": null,
+    "programDigest": null,
+    "executionRole": null,
+    "runStart": null,
+    "runEnd": null,
+    "runLogRefs": [],
+    "notRunReason": "无冻结 R 程序与执行环境：本彩排未运行 R（D25-P-09）。复算由评阅人以 Node 读取 CSV 手工完成，不属 §2.2 步骤 3–4。"
+  },
+  "checklist": [
+    {
+      "checkId": "LST-KEY-A",
+      "dimension": "key",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.A.keyUniqueness；fixtures/s1-pilot/listing/business-keys.json#keyCandidateChain",
+      "refs": ["TH-05", "CQF-LST-02"],
+      "expected": "SUBJID+RECORDID+SUBTRID+CSN 复合键唯一，重复 0；行数 6",
+      "measured": "复算：6 行，复合键重复 0（6 个不同键）；四段键列均可取（CSN 无空值）；CmpRowSeq 列不存在",
+      "conclusion": "PASS",
+      "note": "键契约实到四段；business-keys 的 minimalBusinessKey 含 CmpRowSeq 但 CSV/requiredColumns 均无该列（D25-P-10）。",
+      "measuredFacts": { "rows": 6, "duplicateCompositeKeys": 0, "keyColumns": ["SUBJID", "RECORDID", "SUBTRID", "CSN"], "sequenceColumnPresent": false }
+    },
+    {
+      "checkId": "LST-ROW-A",
+      "dimension": "rows",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.A.rowCount",
+      "refs": ["TH-06", "CQF-LST-06"],
+      "expected": "rowCount = 6",
+      "measured": "复算 6 行；分域 DM=2 / VS=2 / LB=2（合同未给分域期望，仅记录）",
+      "conclusion": "PASS",
+      "note": "总行数一致。D19 §2.3 要求'按域/表单行数'核对，场景合同未提供分域期望值，该子项不可判定（D25-P-12）。",
+      "measuredFacts": { "rows": 6, "perDomain": { "DM": 2, "VS": 2, "LB": 2 } }
+    },
+    {
+      "checkId": "LST-HIT-A",
+      "dimension": "ruleHits",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.A.ruleHitCounts",
+      "refs": ["TH-06", "CQF-LST-03"],
+      "expected": "命中总行数 3；VS_SYSBP_RANGE_HIGH=1、LB_HGB_LOW=1、LB_K_HIGH=1",
+      "measured": "复算：命中行 3；三规则计数 1/1/1；LB_HGB_LOW 对应 HGB 10.2 < 11.0、LB_K_HIGH 对应 K 5.9 > 5.5（与 §6.2 范围自洽）",
+      "conclusion": "PASS",
+      "note": "计数一致。回溯性存疑：VS_SYSBP_RANGE_HIGH 命中行 ORRES=142，在协议范围 [90,180] 内；夹具无规则阈值目录，无法证明命中口径（D25-P-14 / O-01）。",
+      "measuredFacts": { "totalHitRows": 3, "perRule": { "VS_SYSBP_RANGE_HIGH": 1, "LB_HGB_LOW": 1, "LB_K_HIGH": 1 } }
+    },
+    {
+      "checkId": "LST-OUT-A",
+      "dimension": "necessaryOutputs",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#requiredColumns；#necessaryOutputs",
+      "refs": ["CQF-LST-06"],
+      "expected": "列头与 requiredColumns 一致（14 列）；每行 BATCH 归属正确；RULE_HIT 可回溯；键唯一性通过",
+      "measured": "14 列且与 requiredColumns 逐一相等、无缺列无多余列；BATCH 全为 'A'；RULE_HIT 取值集合 {空, VS_SYSBP_RANGE_HIGH, LB_HGB_LOW, LB_K_HIGH}；键唯一性见 LST-KEY-A",
+      "conclusion": "PASS",
+      "note": "列集合精确一致。D19 §2.3 还要求 FLAG 列完整，但合同与 CSV 均无 FLAG 列，该子项无核对对象（D25-P-13）；输出形态（引号/编码偏差）无样本，未覆盖。",
+      "measuredFacts": { "columns": 14, "missingRequiredColumns": [], "extraColumns": [], "batchColumnValues": ["A"], "ruleHitDistinct": ["", "VS_SYSBP_RANGE_HIGH", "LB_HGB_LOW", "LB_K_HIGH"] }
+    },
+    {
+      "checkId": "LST-KEY-B",
+      "dimension": "key",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.keyUniqueness；fixtures/s1-pilot/listing/business-keys.json#keyCandidateChain",
+      "refs": ["TH-05", "CQF-LST-02"],
+      "expected": "复合键唯一，重复 0；行数 7",
+      "measured": "复算：7 行，复合键重复 0；含 S003|R0005|1|2（CSN 由 1 变 2 的新键值）与 S004|R0007|1|1（新增行）",
+      "conclusion": "PASS",
+      "note": "键唯一性成立。R0005 的 CSN 变化使该行在复合键口径下与 A 侧不同键，归属口径见 LST-ATTR-B（D25-P-11）。",
+      "measuredFacts": { "rows": 7, "duplicateCompositeKeys": 0, "keyColumns": ["SUBJID", "RECORDID", "SUBTRID", "CSN"], "sequenceColumnPresent": false }
+    },
+    {
+      "checkId": "LST-ROW-B",
+      "dimension": "rows",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.rowCount",
+      "refs": ["TH-06", "CQF-LST-06"],
+      "expected": "rowCount = 7",
+      "measured": "复算 7 行；分域 DM=3 / VS=2 / LB=2（较 A 的 DM 增 1，与 R0007 新增一致）",
+      "conclusion": "PASS",
+      "note": "总行数一致；分域期望仍缺（D25-P-12）。",
+      "measuredFacts": { "rows": 7, "perDomain": { "DM": 3, "VS": 2, "LB": 2 } }
+    },
+    {
+      "checkId": "LST-HIT-B",
+      "dimension": "ruleHits",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.ruleHitCounts",
+      "refs": ["TH-06", "CQF-LST-03"],
+      "expected": "命中总行数 2；VS_SYSBP_RANGE_HIGH=0、LB_HGB_LOW=1、LB_K_HIGH=1",
+      "measured": "复算：命中行 2；LB_HGB_LOW=1、LB_K_HIGH=1；无 VS_SYSBP_RANGE_HIGH 命中（R0002 ORRES=138）",
+      "conclusion": "PASS",
+      "note": "计数一致且与 A→B 差异自洽（142→138 后命中消失），但命中阈值仍未可证（D25-P-14 / O-01）。",
+      "measuredFacts": { "totalHitRows": 2, "perRule": { "VS_SYSBP_RANGE_HIGH": 0, "LB_HGB_LOW": 1, "LB_K_HIGH": 1 } }
+    },
+    {
+      "checkId": "LST-OUT-B",
+      "dimension": "necessaryOutputs",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#requiredColumns；#necessaryOutputs",
+      "refs": ["CQF-LST-06"],
+      "expected": "列头与 requiredColumns 一致（14 列）；BATCH 归属正确；RULE_HIT 可回溯",
+      "measured": "14 列与 A 完全相同；BATCH 全为 'B'；RULE_HIT 取值集合 {空, LB_HGB_LOW, LB_K_HIGH}",
+      "conclusion": "PASS",
+      "note": "列集合精确一致。FLAG 与输出形态同 LST-OUT-A（D25-P-13）。",
+      "measuredFacts": { "columns": 14, "missingRequiredColumns": [], "extraColumns": [], "batchColumnValues": ["B"], "ruleHitDistinct": ["", "LB_HGB_LOW", "LB_K_HIGH"] }
+    },
+    {
+      "checkId": "LST-ATTR-B",
+      "dimension": "attribution",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.attribution",
+      "refs": ["CQF-LST-01"],
+      "expected": "new=1 / modified=2 / unchanged=4",
+      "measured": "按 SUBJID+RECORDID+SUBTRID 三元组配对：R0007 → new；R0002（ORRES 142→138、命中消失）与 R0005（CSN 1→2）→ modified；R0001/R0003/R0004/R0006 → unchanged；合计 1/2/4",
+      "conclusion": "PASS",
+      "note": "配对键取三元组时与合同一致；若按四段复合键配对，R0005 会变成'删 1 + 增 1'，得 new=2/modified=1——程序未定义配对键（D25-P-11）。",
+      "measuredFacts": { "pairingKey": ["SUBJID", "RECORDID", "SUBTRID"], "new": 1, "modified": 2, "unchanged": 4, "newKeys": ["S004|R0007|1|1"], "modifiedKeys": ["S001|R0002|1|1", "S003|R0005|1|2"] }
+    },
+    {
+      "checkId": "LST-EDGE-01",
+      "dimension": "boundaryCases",
+      "batch": "A+B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#boundaryAndEmptyCases",
+      "refs": ["TH-08", "CQF-LST-04"],
+      "expected": "BC-EMPTY/BC-SINGLE/BC-MISSING-KEY/BC-SWAP 行为符合各自期望",
+      "measured": "未执行：无冻结 R 程序、无已封存工件，四个场景无可运行对象。仅 BC-SWAP 的数据层差异已由 LST-ATTR-B/LST-DIFF-01 间接覆盖，'旧产物不覆盖'不可核",
+      "conclusion": "NOT_RUN",
+      "note": "未执行原因见 environment.notRunReason；程序未规定'无程序/无工件'时的登记形态（D25-P-09）。不得把 BC-SWAP 数据层核对折算为边界用例通过。",
+      "notRunReason": "无冻结 R 程序与已封存工件（D25-P-09 / L-01）",
+      "measuredFacts": { "executed": false, "cases": [
+        { "id": "BC-EMPTY", "status": "NOT_RUN" },
+        { "id": "BC-SINGLE", "status": "NOT_RUN" },
+        { "id": "BC-MISSING-KEY", "status": "NOT_RUN" },
+        { "id": "BC-SWAP", "status": "NOT_RUN（仅数据层差异可核，见 LST-ATTR-B）" }
+      ] }
+    },
+    {
+      "checkId": "LST-DIFF-01",
+      "dimension": "rerunDiff",
+      "batch": "A+B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#verifiableDifferences",
+      "refs": ["TH-07", "CQF-LST-05"],
+      "expected": "两批至少：行数不同、一处关键键值不同、规则命中不同；且 R0007 仅存在于 B",
+      "measured": "夹具层 4/4 成立：行数 6 vs 7；R0005.CSN 1 vs 2；命中总行 3 vs 2；R0007 仅 B。独立复跑 vs 交付结果的差异分类无对象（无交付工件）",
+      "conclusion": "UNKNOWN",
+      "note": "同一 checkId 承载两种对象：模板 goldenRef 指'两批间可核验差异'，D19 §2.3 的 rerunDiff 指'独立复跑 vs 交付结果'；后者不可执行，故整体记 UNKNOWN（D25-P-15）。",
+      "measuredFacts": { "fixtureDiffsVerified": 4, "rowCountA": 6, "rowCountB": 7, "keyValueExample": { "recordId": "R0005", "column": "CSN", "A": "1", "B": "2" }, "newRowOnlyInB": "R0007", "hitTotals": { "A": 3, "B": 2 }, "deliveredArtifactAvailable": false }
+    },
+    {
+      "checkId": "LST-NINH-01",
+      "dimension": "nonInheritance",
+      "batch": "A+B",
+      "goldenRef": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §2.4（T1–T6）",
+      "refs": ["TH-09", "CQF-LST-01", "CQF-LST-07"],
+      "expected": "默认不继承；触发项须影响评估 + 重跑 + 重签",
+      "measured": "T1 触发（A→B 数据批次变化）→ 判定 NOT_INHERIT；无旧 QC 结论可继承；T2/T3/T4 无对应变更可比，T5 无工件，T6 无环境记录",
+      "conclusion": "PASS",
+      "note": "程序步骤可执行（判定与触发项可落字段）。T5/T6 在真实 Run 上须重判；'旧产物不被覆盖'因无工件不可核（D25-P-09）。",
+      "measuredFacts": { "decision": "NOT_INHERIT", "triggeredIds": ["T1"], "priorConclusionExists": false }
+    }
+  ],
+  "diffLog": [],
+  "revisionMap": {
+    "oldArtifactRef": null,
+    "newArtifactRef": null,
+    "overwriteDetected": null,
+    "note": "无旧/新工件可映射：本彩排不产出工件，overwriteDetected 不适用（非 false，避免被读成'已核查未覆盖'）。"
+  },
+  "thresholds": {
+    "keyAgreementRate": null,
+    "keyAgreementRateRef": "TH-05",
+    "rowCoverageDeviation": null,
+    "rowCoverageDeviationRef": "TH-06",
+    "rerunUnexplainedDiffCount": null,
+    "rerunUnexplainedDiffCountRef": "TH-07",
+    "boundaryCasePassCount": null,
+    "boundaryCasePassCountRef": "TH-08",
+    "oldArtifactOverwriteCount": null,
+    "oldArtifactOverwriteCountRef": "TH-09",
+    "samplingRatio": null,
+    "samplingRatioRef": "TH-10",
+    "citationReconciliationRate": null,
+    "citationReconciliationRateRef": "TH-15",
+    "thresholdStatus": "【待签署】"
+  },
+  "reviewerFields": {
+    "reviewerRole": "独立评阅人（D25 程序彩排）",
+    "reviewerIndependentFromGenerator": true,
+    "conflictOfInterestDeclared": false,
+    "reviewDate": "2026-11-26",
+    "signatureRef": null,
+    "blindAccessLogRef": "fixtures/s1-rehearsal/blind-access-record.md"
+  },
+  "summary": {
+    "totalChecks": 12,
+    "sampledChecks": 12,
+    "counts": { "PASS": 10, "N/A": 0, "UNKNOWN": 1, "NOT_RUN": 1 },
+    "denominators": { "passDenominator": 12, "naDenominator": 0, "unknownDenominator": 1, "notRunDenominator": 1 },
+    "percent": null,
+    "passStrictlyExcludesUnknown": true,
+    "verdictStatus": "NOT_RUN",
+    "note": "三态分列：PASS 10 / UNKNOWN 1（LST-DIFF-01）/ NOT_RUN 1（LST-EDGE-01）/ N/A 0，分母 12。整体判定 = NOT_RUN：TH-05…TH-10 未签署，且 rerunDiff/boundaryCases 两维不可执行。"
+  },
+  "templateExtensions": [
+    { "field": "rehearsal", "reasonRef": "D25-P-17", "note": "无彩排模式/证据上限字段。" },
+    { "field": "batches.*.inputDigest / digestSource / snapshotStatus", "reasonRef": "D25-P-09", "note": "批次快照与'无快照'状态无专用字段。" },
+    { "field": "environment.notRunReason", "reasonRef": "D25-P-09", "note": "环境区块无未执行原因字段。" },
+    { "field": "checklist[].measuredFacts", "reasonRef": "D25-P-17", "note": "expected/measured 为自由文本，无法机械复算。" },
+    { "field": "checklist[].notRunReason", "reasonRef": "D25-P-01", "note": "NOT_RUN 必填'未执行原因'无专用字段。" },
+    { "field": "nonInheritance.impactAssessmentNote / decisionStatus（填写值）", "reasonRef": "D25-P-11", "note": "影响评估只有引用字段，无判定依据文本。" },
+    { "field": "summary.verdictStatus", "reasonRef": "D25-P-06", "note": "无整体判定字段。" }
+  ]
+}

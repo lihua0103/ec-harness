@@ -1,4 +1,6 @@
 // KA12/13/14：运行事件候选、跨进程验证协议、快照影响查询。纯函数级断言。
+// L01 边界之后：captureFromRunEvent 写入口关闭（KNOWLEDGE_SAFE_ABSTRACT_REQUIRED），
+// 正向验证一律使用固定手写 SafeSeed（safe-catalogue 的 narrowClaim）+ 固定检查器。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -16,47 +18,62 @@ import {
   canonical,
   digest,
 } from '../lib/index.js';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
-const base = (id, extra = {}) => ({
-  knowledgeId: id, scope: 'plugin', pluginId: 'p', kind: 'scenario_method',
-  title: '重复标记保留所有行', problemSignal: '标记被当作筛选', cause: '混淆语义',
-  method: '按明确键标记每个重复成员', scenarios: [], edc: [], topics: ['row-logic'],
-  preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'], ...extra,
-});
+const makeService = () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-protocol-'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: safeChecker });
+  return {
+    root,
+    service,
+    close: () => {
+      service.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+};
 
-test('KA12: captureFromRunEvent binds runId/digests and requires trusted project context', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-run-event-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+test('KA12: captureFromRunEvent 写入口关闭；事件候选改由受限合成捕获，runId/摘要不再可自报', () => {
+  const { root, service, close } = makeService();
   try {
     const ctx = { pluginId: 'p', projectId: 'SYN-1', orgId: 'acme' };
-    const rec = service.captureFromRunEvent(
-      ctx,
-      { kind: 'qc.completed', runId: 'run-42', inputDigest: 'a'.repeat(64), artifactDigest: 'b'.repeat(64) },
-      base('event.method'),
-    );
-    assert.equal(rec.eventRef.kind, 'qc.completed');
-    assert.equal(rec.eventRef.runId, 'run-42');
-    assert.equal(rec.eventRef.inputDigest, 'a'.repeat(64));
-    assert.ok(rec.eventRef.at);
-    // 缺项目上下文时拒绝（事件候选必须绑定到项目，防止误升通用方法）
+    // 缺项目上下文时仍在最前拒绝（事件候选必须绑定到项目，防止误升通用方法）。
     assert.throws(
-      () => service.captureFromRunEvent({ pluginId: 'p' }, { kind: 'run.failed', runId: 'r' }, base('x')),
+      () => service.captureFromRunEvent({ pluginId: 'p' }, { kind: 'run.failed', runId: 'r' }, { knowledgeId: 'x' }),
       /KNOWLEDGE_EVENT_CONTEXT_REQUIRED/,
     );
-    const feed = service.events(ctx, 'event.method');
+    // 上下文完整也拒绝：模型/调用方不能再把运行事件写成候选。
+    assert.throws(
+      () => service.captureFromRunEvent(
+        ctx,
+        { kind: 'qc.completed', runId: 'run-42', inputDigest: 'a'.repeat(64), artifactDigest: 'b'.repeat(64) },
+        { knowledgeId: 'event.method' },
+      ),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+    assert.throws(() => service.get(ctx, 'event.method'), /KNOWLEDGE_NOT_FOUND/, '被拒的事件候选没有落库');
+    assert.equal(service.search(ctx).total, 0);
+
+    // 正向：受限合成捕获仍是 CANDIDATE，并写入可审计的 CANDIDATE_CAPTURED 事件。
+    const writeCtx = { pluginId: 'p', orgId: 'acme' };
+    const rec = service.capture(writeCtx, safeSeed('event.method', 'narrowClaim'));
+    assert.equal(rec.state, 'CANDIDATE');
+    assert.equal(rec.eventRef, undefined, 'safe capture 不携带调用方自报的事件引用');
+    const feed = service.events(writeCtx, 'event.method');
     assert.ok(feed.items.some((e) => e.operation === 'CANDIDATE_CAPTURED'));
+    assert.ok(feed.total >= 1);
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });
 
 test('KA13: request/receipt bind digests; verification rejects unapproved executors and tampered bindings', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-protocol-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const { root, service, close } = makeService();
   try {
     const ctx = { pluginId: 'p' };
-    const captured = service.capture(ctx, base('proto.method', { claims: ['narrow claim'] }));
+    // 固定手写白名单条目 narrowClaim：claims 来自目录的 validationStrategy，不经请求派生。
+    const captured = service.capture(ctx, safeSeed('proto.method', 'narrowClaim'));
+    assert.deepEqual(captured.claims, ['narrow claim']);
     const suite = {
       id: 'proto-suite', version: '1', knowledgeIds: ['proto.method'],
       coverage: [{ knowledgeId: 'proto.method', candidateDigest: captured.contentDigest, claims: ['narrow claim'] }],
@@ -95,17 +112,15 @@ test('KA13: request/receipt bind digests; verification rejects unapproved execut
     const activation = await service.validate(ctx, 'proto.method', captured.revision, 'proto-suite');
     assert.equal(activation.state, 'ACTIVE');
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });
 
 test('KA14: snapshot impact reports revoked/superseded bindings without rewriting history', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-impact-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const { root, service, close } = makeService();
   try {
     const ctx = { pluginId: 'p' };
-    const captured = service.capture(ctx, base('impact.method', { claims: ['narrow claim'] }));
+    const captured = service.capture(ctx, safeSeed('impact.method', 'narrowClaim'));
     service.registerValidator('p', {
       id: 'impact-suite', version: '1', knowledgeIds: ['impact.method'],
       coverage: [{ knowledgeId: 'impact.method', candidateDigest: captured.contentDigest, claims: ['narrow claim'] }],
@@ -130,7 +145,6 @@ test('KA14: snapshot impact reports revoked/superseded bindings without rewritin
     assert.equal(foreign.affected.length, 0);
     assert.equal(foreign.unchanged, snapshot.records.length);
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });

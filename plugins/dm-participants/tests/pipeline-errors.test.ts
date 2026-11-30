@@ -74,25 +74,25 @@ test('P07: real pt_viz_status domain rejection is a non-isError structured resul
     const result = await invoke('pt_viz_status', {});
     assert.equal(result.isError, false);
     assert.equal(result.error, undefined);
-    assert.equal(typeof result.value, 'string');
-    assert.deepEqual(JSON.parse(String(result.value)), {
+    assert.equal(typeof result.value, 'object');
+    assert.deepEqual(result.value, {
       ok: false, code: 'LIVE_AGENT_REQUIRED', detail: 'LIVE_AGENT_REQUIRED',
     });
-    assert.deepEqual(result.content, [{ type: 'text', text: result.value }]);
+    assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(result.value) }]);
   });
 });
 
 for (const failure of [
-  { label: 'permission/write failure injected at the knowledge boundary', make: () => Object.assign(new Error(diagnostic), { code: 'EACCES', syscall: 'write', path: privatePath }) },
-  { label: 'unexpected Error', make: () => new Error(diagnostic, { cause: new Error(sensitive) }) },
-  { label: 'non-Error thrown value', make: () => ({ message: diagnostic, secret: sensitive }) },
+  { label: 'permission/write failure injected at the knowledge boundary', make: () => Object.assign(new Error(diagnostic), { code: 'EACCES', syscall: 'write', path: privatePath }), expected: 'PT_PERMISSION_DENIED' },
+  { label: 'unexpected Error', make: () => new Error(diagnostic, { cause: new Error(sensitive) }), expected: 'PT_OPERATION_FAILED' },
+  { label: 'non-Error thrown value', make: () => ({ message: diagnostic, secret: sensitive }), expected: 'PT_OPERATION_FAILED' },
 ]) {
   test(`P07: pt_viz_methods ${failure.label} becomes sanitized isError`, async () => {
     let calls = 0;
     await withHost(() => { calls++; throw failure.make(); }, async (invoke) => {
       const result = await invoke('pt_viz_methods', { topic: 'channel' });
       assert.equal(calls, 1, 'failure must originate inside the real tool body');
-      assertSanitizedFailure(result, 'PT_OPERATION_FAILED');
+      assertSanitizedFailure(result, failure.expected);
     });
   });
 }

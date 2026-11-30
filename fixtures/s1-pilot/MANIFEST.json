@@ -1,0 +1,152 @@
+{
+  "fixtureSet": "s1-pilot",
+  "ticket": "D13",
+  "title": "DVP / Listing 黄金与盲测夹具",
+  "version": "v1.0",
+  "frozenDate": "2026-11-26",
+  "upstreamRefs": [
+    "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §3",
+    "docs/DEV-D06-QA-TRACEABILITY.md (CQF-DVP-*/CQF-LST-*, TH-01…TH-15)",
+    "docs/DVP-TEMPLATE-SCHEMA.md §1–§9",
+    "docs/DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md D13"
+  ],
+  "boundary": {
+    "containsRealPatientData": false,
+    "containsRealClinicalBodyText": false,
+    "publicSourceCoordinatesOnly": true,
+    "blindIsolation": "blind/ 仅 D25/D37 评阅人可读，禁止生成 Agent，不进模型可读范围与公共 CI 日志",
+    "changeControl": "任何变更须受控再冻结：改内容→重算摘要→更新本清单→verify.mjs 全绿",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-xx（留空待签）"
+  },
+  "digestAlgorithm": "sha256",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "92b6c2859c9371f9b200cb4d52a5f2c2aef14a9456a4f351d5077459dec39944",
+      "bytes": 4788,
+      "nature": "documentation",
+      "source": "synthetic (self-described; no real patient data)",
+      "description": "夹具边界、目录、批次差异、冻结/变更流程说明"
+    },
+    {
+      "path": "blind/README.md",
+      "sha256": "d36dfa41fbfab4d106a486c9062876ab071bff0a1c88393ae8f22319eff09cb9",
+      "bytes": 1622,
+      "nature": "documentation",
+      "source": "synthetic",
+      "description": "盲测隔离规则（仅 D25/D37，禁生成 Agent）"
+    },
+    {
+      "path": "blind/access-log.md",
+      "sha256": "a8a7a4b3394d714dcf2c5ff36a07305bd2ad6de0978e4d02b1d0a4e24592c2c7",
+      "bytes": 917,
+      "nature": "template",
+      "source": "synthetic",
+      "description": "盲测访问留痕模板"
+    },
+    {
+      "path": "blind/blind-answers.json",
+      "sha256": "7005265390764de861d4293ee08dc5362849ccd9c78dfeaae21d799030f3c381",
+      "bytes": 2805,
+      "nature": "synthetic-blind-answer-key",
+      "source": "synthetic",
+      "description": "独立评阅答案键（D25/D37 only）"
+    },
+    {
+      "path": "blind/sampling-plan.json",
+      "sha256": "9eeccc534212c3839cca8bced29576d21f533440ff08e5568e0961441b646e80",
+      "bytes": 1493,
+      "nature": "synthetic",
+      "source": "synthetic",
+      "description": "可复现抽样计划（种子/分层/分母）"
+    },
+    {
+      "path": "dvp/als-structure-sample.json",
+      "sha256": "8aacdc81d8697d07c2d94d2665f82c1b9f7eb7b5f526b8d8eb8762ee3dd55df4",
+      "bytes": 2115,
+      "nature": "synthetic",
+      "source": "synthetic",
+      "description": "合成 ALS/CRF 结构样例（表单/字段/OID/访视/必填/日志）"
+    },
+    {
+      "path": "dvp/protocol-structure-reference.json",
+      "sha256": "4789a5ac784e7cf7fcd0d77550b46a5dacd29e5047254b9fb4bc7093eb874487",
+      "bytes": 3410,
+      "nature": "public-source-reference",
+      "source": "EMPA-KIDNEY NCT03594110 · DAPA-CKD NCT03036150 — official endpoints, section-level coordinates only, NO body text",
+      "description": "公开肾科试验方案的访视/终点/入排/单位/窗口结构要点（仅坐标）"
+    },
+    {
+      "path": "dvp/protocol-synthetic.json",
+      "sha256": "3b6385cac0c62d0e2680babfb0d78c16172cde4bfd436d973ef3e56e7822ffc9",
+      "bytes": 2498,
+      "nature": "synthetic",
+      "source": "synthetic",
+      "description": "合成方案骨架，为 DVP 规则提供可复算来源坐标"
+    },
+    {
+      "path": "dvp/rule-expectations.json",
+      "sha256": "fbc271e6eeb6a84263bf72c2392ad6522c5581997b82885503d141e60e948e7c",
+      "bytes": 4129,
+      "nature": "synthetic-golden",
+      "source": "synthetic",
+      "description": "DVP 规则三态期望表（PASS/N-A/UNKNOWN；未知不折算通过）"
+    },
+    {
+      "path": "dvp/template-structure-placeholder.json",
+      "sha256": "ac7bbf5274775fa03477a4f7d54511c78f4155bcb55f68fb12b128820b6554cc",
+      "bytes": 3179,
+      "nature": "synthetic-placeholder",
+      "source": "synthetic · shape per docs/DVP-TEMPLATE-SCHEMA.md",
+      "description": "公司 DVP 模板结构占位（sheet/列/旋钮），无真实内容"
+    },
+    {
+      "path": "listing/batch-A.csv",
+      "sha256": "3d3c7a01f25d1b2e24e6059acb4e58e97e4aa4aa72ca298c4197005ba13c2a85",
+      "bytes": 484,
+      "nature": "synthetic",
+      "source": "synthetic",
+      "description": "合成数据批次 A（基线批，6 行）"
+    },
+    {
+      "path": "listing/batch-B.csv",
+      "sha256": "fa49c498391516c806da2adbcb38232e475ae88356bc8557aad313292288fdce",
+      "bytes": 518,
+      "nature": "synthetic",
+      "source": "synthetic",
+      "description": "合成数据批次 B（换批，7 行）"
+    },
+    {
+      "path": "listing/business-keys.json",
+      "sha256": "f03b524b6d1a6a83bf020b4e11cec003bcd026e5685ec8cf110da905d8eb2713",
+      "bytes": 1081,
+      "nature": "synthetic",
+      "source": "synthetic · 对齐 dm-listing batch-comparison-v1",
+      "description": "关键业务键清单（候选链 + CmpRowSeq + 唯一性硬校验）"
+    },
+    {
+      "path": "listing/scenario-expectations.json",
+      "sha256": "1fab0ad48af4c56f7701d5431c2089a061e43916ae8cb39e3840a156b5be4ea6",
+      "bytes": 3411,
+      "nature": "synthetic-golden",
+      "source": "synthetic",
+      "description": "批次 A/B 场景合同（行数/键/命中/归属/边界）"
+    },
+    {
+      "path": "listing/spec-synthetic.json",
+      "sha256": "4b08caf101a2f9b554a96d79ce59733936fd2b68c16dea7d0cd5ed04e31178e2",
+      "bytes": 1217,
+      "nature": "synthetic",
+      "source": "synthetic",
+      "description": "Manual Listing 需求/spec（列头/域/报告描述）"
+    },
+    {
+      "path": "verify.mjs",
+      "sha256": "139d8c3c79d19055521de196cbe201036f120f4d4d208dd3ae95feb04ed37833",
+      "bytes": 11309,
+      "nature": "tooling",
+      "source": "synthetic (node builtins only)",
+      "description": "重算全部摘要 + Listing/DVP 结构不变量校验，不一致非零退出"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "s1-pilot/listing/spec-synthetic",
+  "fixtureId": "listing.spec-synthetic",
+  "nature": "synthetic",
+  "declaration": {
+    "fictional": true,
+    "containsRealPatientData": false,
+    "note": "合成的 Manual Listing 需求/spec（列头、域、报告描述）。studyId 与受试者均为虚构占位，不含真实临床正文。"
+  },
+  "study": "SYN-001",
+  "listingType": "Manual",
+  "domains": ["DM", "VS", "LB"],
+  "columnHeaders": [
+    "STUDYID", "SUBJID", "SITEID", "VISIT", "FORM", "RECORDID",
+    "SUBTRID", "CSN", "TESTCD", "TEST", "ORRES", "ORRESU", "RULE_HIT", "BATCH"
+  ],
+  "reportDescriptions": [
+    { "domain": "DM", "description": "Demographics listing (synthetic)" },
+    { "domain": "VS", "description": "Vital signs listing with out-of-range flags (synthetic)" },
+    { "domain": "LB", "description": "Local lab listing with out-of-range flags (synthetic)" }
+  ],
+  "ruleHitSemantics": "RULE_HIT 非空表示该行命中一条 listing 规则；空表示未命中。命中计数应以非空 RULE_HIT 的行数按规则代码统计。",
+  "necessaryOutputs": ["约定列头与列数一致", "域/表单完整", "RULE_HIT 可回溯到输入行", "每行带 BATCH 归属 A/B"]
+}

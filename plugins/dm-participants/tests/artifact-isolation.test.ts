@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis';
 import Tools, { type ToolExecutionInput, type ToolExecutionResult } from '@deepseek-ai/dsh-tools';
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
 import * as Plugin from '../src/index.js';
-import { verifyDelivery } from '../../../packages/platform-viz/src/index.js';
+import { verifyDelivery } from '@ec-clinical/platform-viz';
 
 interface SessionAgent { session: { id: string } }
 
@@ -56,8 +56,8 @@ async function withHost(check: (invoke: (name: string, args: unknown, agent: Ses
 
 function value(result: ToolExecutionResult): Record<string, unknown> {
   assert.equal(result.isError, false);
-  assert.equal(typeof result.value, 'string');
-  return JSON.parse(String(result.value)) as Record<string, unknown>;
+  assert.equal(typeof result.value, 'object');
+  return result.value as Record<string, unknown>;
 }
 
 test('P03: Participants sessions using the fixed page ID receive separate immutable artifacts', async () => {

@@ -1,0 +1,2 @@
+# Generated native helper (rebuild with: node scripts/build-job-supervisor.mjs).
+*.exe

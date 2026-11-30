@@ -1,0 +1,1395 @@
+(node:33328) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:33328) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ a runtime candidate activates when every claim is backed by a passing evidence check (118.8877ms)
+✖ refuses to build a suite that would let a claim through without its own evidence check (92.7915ms)
+✖ a failing check keeps the candidate CANDIDATE and records the failure (83.9493ms)
+✖ the suite only accepts the candidate revision it was built for (136.11ms)
+✔ jsonPointer resolves objects, arrays and escapes; evaluateAcceptance compares by op (5.9553ms)
+✖ CLI activates a candidate from a spec file (exit 0); a failing spec exits 2 and leaves it CANDIDATE (79.2477ms)
+(node:32532) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32532) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ KA16: VACUUM INTO backup restores revisions/FTS/chunks/snapshots and keeps digests (131.6928ms)
+(node:3312) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3312) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ --dry-run 在合成库上只读：列计划 + 幂等键 + cutover/rollback，自身零写入 (173.2226ms)
+✖ --commit：幂等导入中心绑定、摘要对账一致；重跑同键返回同一绑定 (105.9198ms)
+✖ 摘要不一致 → 退出码 2、状态 MISMATCH，提示按 rollback 回退（不合并两库） (93.4848ms)
+✖ 前置检查失败关闭：缺备份/缺租户/源库不存在都退出码 1 且不触网 (147.2958ms)
+(node:24516) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:24516) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ 固定消费：执行端没有本机 knowledge.sqlite 仍按 Run 读取中心固定集合 (134.522ms)
+✖ 绑定缺失/过期/跨 scope → 结构化 KNOWLEDGE_BIND_*，fallback 恒 NONE，不回落活库 (89.3127ms)
+✔ 无 knowledgePluginId → 如实报“本应用不适用知识”，不是报错也不是空结果 (2.0085ms)
+✔ 活库检索与客户端自带快照在固定消费模式下显式拒绝 (0.5826ms)
+✖ 中心不可达 → 服务不可用：失败关闭（可重试、无回落） (111.7832ms)
+✖ cordis 插件在 consume 模式下只注册固定消费工具，且不创建本机活库 (77.6054ms)
+✔ consume 配置校验：未声明的键、缺租户主体、非 http(s) baseUrl 都拒绝 (1.4008ms)
+✔ 同一 profile 已有本地活库服务时，固定消费显式冲突失败（不静默退回活库语义） (4.6148ms)
+(node:31068) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31068) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ 服务路由走独立服务凭据：员工 token 不触达绑定；企业态本地文件快照口关闭 (75.9724ms)
+✖ bind/getBinding/readPinned 经 HTTP：租户掩蔽、越权拒绝、按 runId 服务端解析 (72.0562ms)
+✖ 鉴权失败关闭：无主体断言即 401，绝不进入绑定/文件路径 (77.3433ms)
+(node:34672) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:34672) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ bindKnowledge：内容寻址不可变、幂等同键同内容复用、异内容冲突、getBinding 租户掩蔽 (133.7024ms)
+✖ bindKnowledge：输入校验、租户越权、expectedReleaseVersion CAS 与 scope 缺失 (80.6553ms)
+✖ revalidateBinding：过期、发布前进不漂移、撤回条目拒绝 (79.4091ms)
+✖ readPinned：按 runId 服务端解析固定修订，升级不漂移；缺失/跨 scope/插件不符/版本漂移拒绝 (81.1735ms)
+✖ readPinned：过期绑定拒绝（EXPIRED），revalidate 也报告 EXPIRED (80.8221ms)
+(node:33972) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:33972) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ structured claim evidence binds claims to executed cases and rejects invalid references (125.5285ms)
+(node:31232) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31232) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ chunkMarkdown yields heading-scoped chunks with exact line ranges and paths (4.8001ms)
+✔ detectLocale distinguishes zh/en by CJK ratio (2.042ms)
+✖ ingestDocument is idempotent and re-ingest replaces chunks when the doc changes (98.3116ms)
+✔ documentEntry binds full-text digest and per-chunk locale (1.2913ms)
+(node:1896) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:1896) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ DSH-001 列表：context.projectId 过滤在分页前生效，省略项目时不扩大到未授权集合 (120.8299ms)
+✖ DSH-001 详情/处置/提案：已知 caseId 跨项目一律掩蔽为 NOT_FOUND (116.561ms)
+✖ DSH-001 打开：同事件键已被其他项目占用时不得当作重复返回 (110.4842ms)
+✖ DSH-003 草稿：同 actorId 跨组织/区域更新与删除不得命中他租户草稿 (100.5879ms)
+✖ DSH-005 HttpKnowledgeAccess 学习 open/list/dispose 端到端携带可信主体 (731.6706ms)
+(node:24552) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:24552) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ DSH-006 服务凭据端到端：issue 走 service 凭据、apply 走 validator 凭据、员工凭据不进服务路由 (169.6407ms)
+✖ DSH-006 回执路由角色分离：service 凭据提交回执被拒 (93.9116ms)
+✔ DSH-006 credentialAuthenticator：固定 principal、不信任客户端自报、错 token 拒绝 (2.3798ms)
+✔ DSH-007 http 配置：非回环监听必须带通道 token；secret 走 env:secretRef；凭据映射严格校验 (1.6965ms)
+(node:32816) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32816) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ evidence separates the bound set, actual returns and final citations (158.652ms)
+✖ records outside the authorized context are excluded, not silently widened (111.9843ms)
+(node:26420) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:26420) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ KA15 golden sets: every plugin query retrieves its expected method and no unknown hits leak (6286.1976ms)
+(node:31412) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31412) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ 健康检查、认证失败关闭、未知路由 404 (637.0991ms)
+✔ 两台客户端（两个主体）经同一服务：甲的偏好乙不可见 (245.2336ms)
+✖ 私人草稿经服务隔离；快照解析按连接租户过滤；租户越权上下文被拒 (67.1524ms)
+✖ 学习个案与发布面经服务：身份派生租户、错误掩蔽 (269.8189ms)
+(node:26916) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:26916) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ a bound plugin with full authorization derives an in-scope declaration (5.81ms)
+✔ a project-bound plugin derives project list from the binding, not from Principal (0.5308ms)
+✔ binding org/region inherit from Principal when the binding does not declare them (0.3877ms)
+✔ a plugin not in the Principal authorization set is refused (0.9767ms)
+✔ a plugin without a binding is refused (0.3097ms)
+✔ duplicate plugins and unknown config fields are rejected (0.6647ms)
+(node:21896) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21896) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ 列表/计数/分页：跨租户条目不泄漏，shared 条目全租户可见 (162.3076ms)
+✖ 直接 ID 与事件日志：越权读取 404 掩蔽，日志不可跨租户读取 (72.5889ms)
+✖ 快照与学习个案按租户隔离 (77.9818ms)
+(node:34412) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:34412) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ 个案打开幂等：同 (pluginId, eventId, hypothesisKey) 返回原个案；不同假设是新个案 (72.5051ms)
+✖ 提案拒绝：未显式确认贡献、携带项目身份、直接设状态、scope 升级 (78.4878ms)
+✖ 提案成功：新建 CANDIDATE、eventRef 用真实 runId、个案转为 PROPOSED 并留提案人 (103.3738ms)
+✖ 幂等键：同键同内容返回原回执；同键不同内容冲突（不用最后写入覆盖） (77.5041ms)
+✖ 无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；租户隔离互不可见 (81.486ms)
+(node:3144) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3144) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ KA12: captureFromRunEvent binds runId/digests and requires trusted project context (85.9247ms)
+✖ KA13: request/receipt bind digests; verification rejects unapproved executors and tampered bindings (60.9522ms)
+✖ KA14: snapshot impact reports revoked/superseded bindings without rewriting history (73.1793ms)
+(node:34612) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:34612) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ a complete agent manifest parses, freezes and digests deterministically (4.7644ms)
+✔ incomplete or unknown manifest declarations are rejected, never silently completed (7.506ms)
+✔ registry keeps versions side by side, activates explicitly and rejects same-version conflicts (92.0592ms)
+✔ a plugin bundle registration is discoverable and disposal only removes its own version (110.0405ms)
+(node:24572) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:24572) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ a bound snapshot replays its original revision after an upgrade and fails closed after revocation (99.8138ms)
+✖ a snapshot bound to one tenant or project cannot be replayed under another (159.183ms)
+(node:19668) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:19668) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ 甲跨设备可读，同租户的乙不可见（T01） (106.7194ms)
+✔ 版本比较更新：过期修订拒绝，不用最后写入覆盖 (93.3553ms)
+✔ 封闭注册表：未知键、非法值、越权插件范围一律拒绝 (60.0651ms)
+✔ 暂停后不再注入；再次保存即恢复；注入引用只有键与修订、永不携带值 (83.2899ms)
+✔ 删除墓碑：清单不再包含、值已清理、重复删除幂等、重新设置从修订 1 开始（T03） (81.5277ms)
+✔ 删除后备份恢复也不复活（T03：恢复先重放墓碑） (156.5726ms)
+✔ 租户隔离：同主体不同组织是两份独立数据（T02 的租户半边） (87.7377ms)
+(node:27136) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:27136) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ listProjections is per plugin, filterable by outcome and never leaks another plugin (74.2987ms)
+(node:34376) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:34376) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ the same trusted event delivered twice yields one candidate and one projection record (113.9602ms)
+✖ events without reusable evidence record an explicit outcome, and conflicts never pretend to be candidates (98.0638ms)
+✖ R5 认领与指标：outbox 投递不等于学习完成，认领/产出如实统计 (104.1663ms)
+(node:33240) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:33240) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ legacy validate：非 validator 主体（agent/operator/service）一律拒绝且不改变候选状态 (139.3539ms)
+✖ legacy validate：validator 主体可激活（正向对照），其余主体的拒绝不影响后续合法激活 (76.1613ms)
+✖ 工具面 platform_knowledge_validate：固定 agent 主体 → KNOWLEDGE_ACTIVATION_NOT_ALLOWED，候选不激活 (203.9323ms)
+(node:32532) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32532) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ 发布→新 Run 绑定新版固定集合；旧 Run 绑定不漂移、revalidate 只报当前版本 (75.9802ms)
+✖ 撤回链：固定集合逐条 WITHDRAWN 不可取正文、新绑定不含、旧引用留痕、重发不复活 (88.1569ms)
+(node:28728) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:28728) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ 发布与指针：expectedVersion CAS、manifest 内容寻址不可变 (119.7368ms)
+✖ T06：发布前 Run A 不漂移；发布后 Run B 绑定新版 (74.0704ms)
+✖ T06：撤回后新旧 Run 都不能重取失效正文；新快照排除撤回条目 (83.7034ms)
+✖ 回滚只切仍获准清单；撤回条目不因回滚或重新发布复活 (88.8255ms)
+✖ 发布条目校验：插件不符、租户不符、重复条目拒绝；清单按租户掩蔽 (178.5313ms)
+✖ P0-10 发布指针不吞没 project 域：快照 = 清单 ∪ 当前项目 ACTIVE 条目 (158.9154ms)
+(node:30356) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:30356) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ K01: SQLite write failure is failure, retry is not an in-memory success (165.4016ms)
+✔ K02: second instance and restart replay original binding, with isolated return objects (161.0882ms)
+✔ K02: fingerprint covers declaration, TTL, edc and locale; tenant keys do not collide (153.1749ms)
+✔ K01/K02: mapping write failure rolls back binding and retry returns newly committed result (234.773ms)
+(node:4760) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:4760) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✔ L01 default unavailable, checker rejection/exception, unknown fields leave no raw marker (493.047ms)
+✔ L01 legacy imports, personal draft, projection and corpus cannot bypass safe boundary (64.3796ms)
+✔ L01 restricted seeds import, replay, upgrade and preserve checked dynamic edits (91.449ms)
+✔ L01 missing or rejecting seed checker fails before batch persistence (279.385ms)
+✔ L01 installed catalogue and Cordis capture allow synthetic validation, activation and withdrawal (98.36ms)
+✔ L01 checked abstraction is candidate, durable idempotent and atomic (79.7577ms)
+(node:31992) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31992) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ boundary.capture refuses shared scope; nothing is written and other plugins stay blind (71.1583ms)
+✖ project scope through the boundary must equal the request projectId (66.8735ms)
+(node:16764) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:16764) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ a scope declaration rejects escalation and project reads outside the declared set (87.3919ms)
+✖ corpus entry is constrained to declared prefixes and refuses to search everything by default (96.0528ms)
+(node:8116) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:8116) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ computeSnapshotDigest matches the service snapshot byte for byte, without writing (93.0642ms)
+✔ computeSnapshotDigest returns undefined for missing store or foreign schema (0.4812ms)
+(node:29704) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:29704) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ fresh store opens with FTS5 trigram and full-text recall works for CJK (76.41ms)
+✖ terms shorter than 3 codepoints or containing quotes degrade to scoped substring with identical results (74.3021ms)
+✖ scope isolation holds on the FTS path: shared cross-plugin, plugin-private, project-isolated (79.124ms)
+✔ v1 database migrates in place: FTS backfilled, revisions untouched, schema upgraded (239.1073ms)
+✖ restart keeps FTS rows and snapshots; new revisions enter the index on insert (64.6557ms)
+✖ state filter and newest-eligible dedupe keep v1 semantics on the FTS path (69.9881ms)
+(node:13772) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:13772) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ orgId/region from trusted context are stamped on capture and isolate retrieval (124.5265ms)
+✖ i18n aliases enable cross-language recall and locale field is validated (91.2673ms)
+✖ eventRef binds a candidate to a real run event and rejects fabricated digests (105.9101ms)
+(node:30444) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:30444) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ K03 空覆盖不激活：空 results 与 0 claims 都只留回执证据并报 COVERAGE_EMPTY (72.8226ms)
+✖ 覆盖不足：用例全通过但 claims 未被套件覆盖 → 只记 TOOL_REGRESSION_ONLY，不激活 (68.7693ms)
+✖ K04 修订漂移：签发后候选被新修订替代 → 事务内重读拒绝激活，回执留 stale (65.5066ms)
+✖ 撤回台账命中：回执不得激活已撤回的修订 (65.9059ms)
+✖ 已撤回正文不可再取：固定绑定读取把撤回条目逐条排除 (139.3142ms)
+(node:27084) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:27084) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ V-01→V-02→V-03 全链路：operator 签发、validator 回执、CAS 激活并留结局 (114.6977ms)
+✖ 普通通道无激活权：agent 不能签发请求，agent/operator 提交回执一律拒绝 (82.887ms)
+✖ K02 伪造回执：自造 requestId、借用他人权限、跨租户执行器都失败关闭 (80.1113ms)
+✖ epoch 不符与权限过期：回执不入库为有效证据 (93.2283ms)
+✖ K05 一次性回执：重复回执幂等返回原结局，同请求第二份不同回执冲突 (102.3236ms)
+(node:33416) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:33416) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+✖ an in-process executor receipt activates only after every case and claim is verified (139.4075ms)
+✖ an unapproved executor, a stale candidate and mismatched cases are rejected (81.1898ms)
+✖ a repeated receipt is idempotent and a second different receipt for one request is refused (60.5835ms)
+✖ a failing case keeps the candidate and records the receipt as evidence (66.8021ms)
+ℹ tests 132
+ℹ suites 0
+ℹ pass 41
+ℹ fail 91
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18856.7686
+
+✖ failing tests:
+
+test at tests\acceptance.test.mjs:43:1
+✖ a runtime candidate activates when every claim is backed by a passing evidence check (118.8877ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/acceptance.test.mjs:46:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\acceptance.test.mjs:65:1
+✖ refuses to build a suite that would let a claim through without its own evidence check (92.7915ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/acceptance.test.mjs:68:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\acceptance.test.mjs:89:1
+✖ a failing check keeps the candidate CANDIDATE and records the failure (83.9493ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/acceptance.test.mjs:92:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\acceptance.test.mjs:106:1
+✖ the suite only accepts the candidate revision it was built for (136.11ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/acceptance.test.mjs:109:27)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\acceptance.test.mjs:139:1
+✖ CLI activates a candidate from a spec file (exit 0); a failing spec exits 2 and leaves it CANDIDATE (79.2477ms)
+  Error: EPERM, Permission denied: \\?\C:\Users\DING_J~1\AppData\Local\Temp\km-accept-cli-UKI8aM '\\?\C:\Users\DING_J~1\AppData\Local\Temp\km-accept-cli-UKI8aM'
+      at rmSync (node:fs:1236:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/acceptance.test.mjs:169:5)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    errno: 1,
+    code: 'EPERM',
+    path: '\\\\?\\C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\km-accept-cli-UKI8aM',
+    syscall: 'rm'
+  }
+
+test at tests\backup.test.mjs:10:1
+✖ KA16: VACUUM INTO backup restores revisions/FTS/chunks/snapshots and keeps digests (131.6928ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/backup.test.mjs:16:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\binding-consume-migrate.test.mjs:53:1
+✖ --dry-run 在合成库上只读：列计划 + 幂等键 + cutover/rollback，自身零写入 (173.2226ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at seed (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\fixtures\build-knowledge-migration-fixture.mjs:34:30)
+      at buildFixture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\fixtures\build-knowledge-migration-fixture.mjs:56:11)
+      at async TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-migrate.test.mjs:56:21)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\binding-consume-migrate.test.mjs:85:1
+✖ --commit：幂等导入中心绑定、摘要对账一致；重跑同键返回同一绑定 (105.9198ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at seed (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\fixtures\build-knowledge-migration-fixture.mjs:34:30)
+      at startCenter (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-migrate.test.mjs:32:9)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-migrate.test.mjs:87:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\binding-consume-migrate.test.mjs:122:1
+✖ 摘要不一致 → 退出码 2、状态 MISMATCH，提示按 rollback 回退（不合并两库） (93.4848ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at seed (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\fixtures\build-knowledge-migration-fixture.mjs:34:30)
+      at startCenter (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-migrate.test.mjs:32:9)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-migrate.test.mjs:125:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-consume-migrate.test.mjs:163:1
+✖ 前置检查失败关闭：缺备份/缺租户/源库不存在都退出码 1 且不触网 (147.2958ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at seed (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\fixtures\build-knowledge-migration-fixture.mjs:34:30)
+      at buildFixture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\fixtures\build-knowledge-migration-fixture.mjs:56:11)
+      at async TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-migrate.test.mjs:166:21)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-consume-pinned.test.mjs:90:1
+✖ 固定消费：执行端没有本机 knowledge.sqlite 仍按 Run 读取中心固定集合 (134.522ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:27:28)
+      at setupCenter (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:45:9)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:91:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\binding-consume-pinned.test.mjs:121:1
+✖ 绑定缺失/过期/跨 scope → 结构化 KNOWLEDGE_BIND_*，fallback 恒 NONE，不回落活库 (89.3127ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:27:28)
+      at setupCenter (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:45:9)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:122:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\binding-consume-pinned.test.mjs:193:1
+✖ 中心不可达 → 服务不可用：失败关闭（可重试、无回落） (111.7832ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:27:28)
+      at setupCenter (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:45:9)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:194:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-consume-pinned.test.mjs:206:1
+✖ cordis 插件在 consume 模式下只注册固定消费工具，且不创建本机活库 (77.6054ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:27:28)
+      at setupCenter (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:45:9)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-consume-pinned.test.mjs:207:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-http.test.mjs:61:1
+✖ 服务路由走独立服务凭据：员工 token 不触达绑定；企业态本地文件快照口关闭 (75.9724ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at setup (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-http.test.mjs:21:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-http.test.mjs:62:19)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\binding-http.test.mjs:78:1
+✖ bind/getBinding/readPinned 经 HTTP：租户掩蔽、越权拒绝、按 runId 服务端解析 (72.0562ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at setup (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-http.test.mjs:21:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-http.test.mjs:79:19)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\binding-http.test.mjs:113:1
+✖ 鉴权失败关闭：无主体断言即 401，绝不进入绑定/文件路径 (77.3433ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at setup (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-http.test.mjs:21:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-http.test.mjs:114:19)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-service.test.mjs:46:1
+✖ bindKnowledge：内容寻址不可变、幂等同键同内容复用、异内容冲突、getBinding 租户掩蔽 (133.7024ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:49:27)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\binding-service.test.mjs:89:1
+✖ bindKnowledge：输入校验、租户越权、expectedReleaseVersion CAS 与 scope 缺失 (80.6553ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:92:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\binding-service.test.mjs:113:1
+✖ revalidateBinding：过期、发布前进不漂移、撤回条目拒绝 (79.4091ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:116:22)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-service.test.mjs:142:1
+✖ readPinned：按 runId 服务端解析固定修订，升级不漂移；缺失/跨 scope/插件不符/版本漂移拒绝 (81.1735ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:145:27)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\binding-service.test.mjs:173:1
+✖ readPinned：过期绑定拒绝（EXPIRED），revalidate 也报告 EXPIRED (80.8221ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/binding-service.test.mjs:176:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\claim-evidence.test.mjs:17:1
+✖ structured claim evidence binds claims to executed cases and rejects invalid references (125.5285ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/claim-evidence.test.mjs:21:25)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\corpus.test.mjs:42:1
+✖ ingestDocument is idempotent and re-ingest replaces chunks when the doc changes (98.3116ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.ingestDocument (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:2256:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/corpus.test.mjs:46:27)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\dsh-fix-20261127.test.mjs:58:1
+✖ DSH-001 列表：context.projectId 过滤在分页前生效，省略项目时不扩大到未授权集合 (120.8299ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.learningCaseOpen (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:1142:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-20261127.test.mjs:63:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\dsh-fix-20261127.test.mjs:96:1
+✖ DSH-001 详情/处置/提案：已知 caseId 跨项目一律掩蔽为 NOT_FOUND (116.561ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.learningCaseOpen (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:1142:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-20261127.test.mjs:101:29)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\dsh-fix-20261127.test.mjs:150:1
+✖ DSH-001 打开：同事件键已被其他项目占用时不得当作重复返回 (110.4842ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.learningCaseOpen (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:1142:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-20261127.test.mjs:155:31)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\dsh-fix-20261127.test.mjs:175:1
+✖ DSH-003 草稿：同 actorId 跨组织/区域更新与删除不得命中他租户草稿 (100.5879ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.personalDraftCreate (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:1078:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-20261127.test.mjs:181:29)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\dsh-fix-20261127.test.mjs:228:1
+✖ DSH-005 HttpKnowledgeAccess 学习 open/list/dispose 端到端携带可信主体 (731.6706ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at HttpKnowledgeAccess.call (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\access.ts:369:44)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-20261127.test.mjs:247:18)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\dsh-fix-credentials-20261127.test.mjs:66:1
+✖ DSH-006 服务凭据端到端：issue 走 service 凭据、apply 走 validator 凭据、员工凭据不进服务路由 (169.6407ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-credentials-20261127.test.mjs:69:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\dsh-fix-credentials-20261127.test.mjs:157:1
+✖ DSH-006 回执路由角色分离：service 凭据提交回执被拒 (93.9116ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/dsh-fix-credentials-20261127.test.mjs:160:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\evidence.test.mjs:21:1
+✖ evidence separates the bound set, actual returns and final citations (158.652ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/evidence.test.mjs:31:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\evidence.test.mjs:65:1
+✖ records outside the authorized context are excluded, not silently widened (111.9843ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/evidence.test.mjs:69:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\golden.test.mjs:17:1
+✖ KA15 golden sets: every plugin query retrieves its expected method and no unknown hits leak (6286.1976ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at <anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:427:24)
+      at Array.map (<anonymous>)
+      at KnowledgeService.importSeeds (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:425:32)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\golden.test.mjs:37:32)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\http.test.mjs:95:1
+✖ 私人草稿经服务隔离；快照解析按连接租户过滤；租户越权上下文被拒 (67.1524ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/http.test.mjs:100:34)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\http.test.mjs:145:1
+✖ 学习个案与发布面经服务：身份派生租户、错误掩蔽 (269.8189ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  400 !== 200
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/http.test.mjs:160:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 400,
+    expected: 200,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\isolation.test.mjs:41:1
+✖ 列表/计数/分页：跨租户条目不泄漏，shared 条目全租户可见 (162.3076ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/isolation.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/isolation.test.mjs:44:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\isolation.test.mjs:69:1
+✖ 直接 ID 与事件日志：越权读取 404 掩蔽，日志不可跨租户读取 (72.5889ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/isolation.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/isolation.test.mjs:72:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\isolation.test.mjs:94:1
+✖ 快照与学习个案按租户隔离 (77.9818ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/isolation.test.mjs:27:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/isolation.test.mjs:97:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\learning-cases.test.mjs:59:1
+✖ 个案打开幂等：同 (pluginId, eventId, hypothesisKey) 返回原个案；不同假设是新个案 (72.5051ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at pendingCase (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:40:30)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:62:19)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\learning-cases.test.mjs:80:1
+✖ 提案拒绝：未显式确认贡献、携带项目身份、直接设状态、scope 升级 (78.4878ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at pendingCase (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:40:30)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:83:26)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\learning-cases.test.mjs:120:1
+✖ 提案成功：新建 CANDIDATE、eventRef 用真实 runId、个案转为 PROPOSED 并留提案人 (103.3738ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at pendingCase (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:40:30)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:123:26)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\learning-cases.test.mjs:143:1
+✖ 幂等键：同键同内容返回原回执；同键不同内容冲突（不用最后写入覆盖） (77.5041ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at pendingCase (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:40:30)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:146:26)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\learning-cases.test.mjs:176:1
+✖ 无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；租户隔离互不可见 (81.486ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at pendingCase (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:40:30)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:179:26)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\learning-protocol.test.mjs:27:1
+✖ KA12: captureFromRunEvent binds runId/digests and requires trusted project context (85.9247ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at KnowledgeService.captureFromRunEvent (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:301:17)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-protocol.test.mjs:32:25)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\learning-protocol.test.mjs:54:1
+✖ KA13: request/receipt bind digests; verification rejects unapproved executors and tampered bindings (60.9522ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-protocol.test.mjs:59:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\learning-protocol.test.mjs:103:1
+✖ KA14: snapshot impact reports revoked/superseded bindings without rewriting history (73.1793ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-protocol.test.mjs:108:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\pinned-snapshot.test.mjs:41:1
+✖ a bound snapshot replays its original revision after an upgrade and fails closed after revocation (99.8138ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pinned-snapshot.test.mjs:30:26)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pinned-snapshot.test.mjs:46:25)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\pinned-snapshot.test.mjs:85:1
+✖ a snapshot bound to one tenant or project cannot be replayed under another (159.183ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pinned-snapshot.test.mjs:30:26)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pinned-snapshot.test.mjs:89:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\projection-query.test.mjs:16:1
+✖ listProjections is per plugin, filterable by outcome and never leaks another plugin (74.2987ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection-query.test.mjs:22:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\projection.test.mjs:22:1
+✖ the same trusted event delivered twice yields one candidate and one projection record (113.9602ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:26:27)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\projection.test.mjs:42:1
+✖ events without reusable evidence record an explicit outcome, and conflicts never pretend to be candidates (98.0638ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:46:26)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\projection.test.mjs:73:1
+✖ R5 认领与指标：outbox 投递不等于学习完成，认领/产出如实统计 (104.1663ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.captureFromProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:331:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:78:24)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\publish-consume-activation.test.mjs:51:1
+✖ legacy validate：非 validator 主体（agent/operator/service）一律拒绝且不改变候选状态 (139.3539ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\publish-consume-activation.test.mjs:54:32)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\publish-consume-activation.test.mjs:85:1
+✖ legacy validate：validator 主体可激活（正向对照），其余主体的拒绝不影响后续合法激活 (76.1613ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\publish-consume-activation.test.mjs:88:32)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\publish-consume-activation.test.mjs:105:1
+✖ 工具面 platform_knowledge_validate：固定 agent 主体 → KNOWLEDGE_ACTIVATION_NOT_ALLOWED，候选不激活 (203.9323ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\publish-consume-activation.test.mjs:123:32)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\publish-consume-release.test.mjs:70:1
+✖ 发布→新 Run 绑定新版固定集合；旧 Run 绑定不漂移、revalidate 只报当前版本 (75.9802ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/publish-consume-release.test.mjs:33:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/publish-consume-release.test.mjs:74:22)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\publish-consume-release.test.mjs:119:1
+✖ 撤回链：固定集合逐条 WITHDRAWN 不可取正文、新绑定不含、旧引用留痕、重发不复活 (88.1569ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/publish-consume-release.test.mjs:33:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/publish-consume-release.test.mjs:123:22)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\releases.test.mjs:44:1
+✖ 发布与指针：expectedVersion CAS、manifest 内容寻址不可变 (119.7368ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:30:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:47:27)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\releases.test.mjs:89:1
+✖ T06：发布前 Run A 不漂移；发布后 Run B 绑定新版 (74.0704ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:30:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:92:22)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\releases.test.mjs:123:1
+✖ T06：撤回后新旧 Run 都不能重取失效正文；新快照排除撤回条目 (83.7034ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:30:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:126:22)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\releases.test.mjs:163:1
+✖ 回滚只切仍获准清单；撤回条目不因回滚或重新发布复活 (88.8255ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:30:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:166:22)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\releases.test.mjs:211:1
+✖ 发布条目校验：插件不符、租户不符、重复条目拒绝；清单按租户掩蔽 (178.5313ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:30:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:214:11)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\releases.test.mjs:243:1
+✖ P0-10 发布指针不吞没 project 域：快照 = 清单 ∪ 当前项目 ACTIVE 条目 (158.9154ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at activate (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:30:28)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/releases.test.mjs:247:33)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\scope-escalation.test.mjs:21:1
+✖ boundary.capture refuses shared scope; nothing is written and other plugins stay blind (71.1583ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at KnowledgeScopeBoundary.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\scope.ts:146:25)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/scope-escalation.test.mjs:30:29)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\scope-escalation.test.mjs:38:1
+✖ project scope through the boundary must equal the request projectId (66.8735ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /KNOWLEDGE_CONTEXT_MISMATCH/. Input:
+  
+  'Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED'
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/scope-escalation.test.mjs:42:12)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+        at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+        at KnowledgeScopeBoundary.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\scope.ts:146:25)
+        at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/scope-escalation.test.mjs:42:34
+        at getActual (node:assert:611:5)
+        at strict.throws (node:assert:759:24)
+        at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/scope-escalation.test.mjs:42:12)
+        at Test.runInAsyncScope (node:async_hooks:214:14)
+        at Test.run (node:internal/test_runner/test:1106:25)
+        at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+        at Test.postRun (node:internal/test_runner/test:1235:19),
+    expected: /KNOWLEDGE_CONTEXT_MISMATCH/,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests\scope.test.mjs:17:1
+✖ a scope declaration rejects escalation and project reads outside the declared set (87.3919ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/scope.test.mjs:21:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\scope.test.mjs:48:1
+✖ corpus entry is constrained to declared prefixes and refuses to search everything by default (96.0528ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.rejectLegacyExperienceWrite (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:271:11)
+      at KnowledgeService.ingestDocument (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:2256:10)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/scope.test.mjs:52:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\snapshot-readonly.test.mjs:22:1
+✖ computeSnapshotDigest matches the service snapshot byte for byte, without writing (93.0642ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/snapshot-readonly.test.mjs:33:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\store.test.mjs:35:1
+✖ fresh store opens with FTS5 trigram and full-text recall works for CJK (76.41ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/store.test.mjs:40:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\store.test.mjs:59:1
+✖ terms shorter than 3 codepoints or containing quotes degrade to scoped substring with identical results (74.3021ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/store.test.mjs:63:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\store.test.mjs:81:1
+✖ scope isolation holds on the FTS path: shared cross-plugin, plugin-private, project-isolated (79.124ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/store.test.mjs:85:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\store.test.mjs:151:1
+✖ restart keeps FTS rows and snapshots; new revisions enter the index on insert (64.6557ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/store.test.mjs:156:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\store.test.mjs:172:1
+✖ state filter and newest-eligible dedupe keep v1 semantics on the FTS path (69.9881ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/store.test.mjs:176:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\tenant-i18n.test.mjs:16:1
+✖ orgId/region from trusted context are stamped on capture and isolate retrieval (124.5265ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/tenant-i18n.test.mjs:23:25)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\tenant-i18n.test.mjs:42:1
+✖ i18n aliases enable cross-language recall and locale field is validated (91.2673ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/tenant-i18n.test.mjs:46:13)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\tenant-i18n.test.mjs:67:1
+✖ eventRef binds a candidate to a real run event and rejects fabricated digests (105.9101ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/tenant-i18n.test.mjs:71:25)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt-cas.test.mjs:67:1
+✖ K03 空覆盖不激活：空 results 与 0 claims 都只留回执证据并报 COVERAGE_EMPTY (72.8226ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-cas.test.mjs:70:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\validation-receipt-cas.test.mjs:104:1
+✖ 覆盖不足：用例全通过但 claims 未被套件覆盖 → 只记 TOOL_REGRESSION_ONLY，不激活 (68.7693ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-cas.test.mjs:107:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\validation-receipt-cas.test.mjs:126:1
+✖ K04 修订漂移：签发后候选被新修订替代 → 事务内重读拒绝激活，回执留 stale (65.5066ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-cas.test.mjs:129:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt-cas.test.mjs:154:1
+✖ 撤回台账命中：回执不得激活已撤回的修订 (65.9059ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-cas.test.mjs:157:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt-cas.test.mjs:179:1
+✖ 已撤回正文不可再取：固定绑定读取把撤回条目逐条排除 (139.3142ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-cas.test.mjs:182:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt-identity.test.mjs:67:1
+✖ V-01→V-02→V-03 全链路：operator 签发、validator 回执、CAS 激活并留结局 (114.6977ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-identity.test.mjs:70:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\validation-receipt-identity.test.mjs:130:1
+✖ 普通通道无激活权：agent 不能签发请求，agent/operator 提交回执一律拒绝 (82.887ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-identity.test.mjs:133:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\validation-receipt-identity.test.mjs:171:1
+✖ K02 伪造回执：自造 requestId、借用他人权限、跨租户执行器都失败关闭 (80.1113ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-identity.test.mjs:174:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt-identity.test.mjs:234:1
+✖ epoch 不符与权限过期：回执不入库为有效证据 (93.2283ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-identity.test.mjs:237:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt-identity.test.mjs:276:1
+✖ K05 一次性回执：重复回执幂等返回原结局，同请求第二份不同回执冲突 (102.3236ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt-identity.test.mjs:279:30)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt.test.mjs:51:1
+✖ an in-process executor receipt activates only after every case and claim is verified (139.4075ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt.test.mjs:55:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\validation-receipt.test.mjs:75:1
+✖ an unapproved executor, a stale candidate and mismatched cases are rejected (81.1898ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt.test.mjs:79:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at tests\validation-receipt.test.mjs:126:1
+✖ a repeated receipt is idempotent and a second different receipt for one request is refused (60.5835ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt.test.mjs:130:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at tests\validation-receipt.test.mjs:158:1
+✖ a failing case keeps the candidate and records the receipt as evidence (66.8021ms)
+  Error: KNOWLEDGE_SAFE_ABSTRACT_REQUIRED
+      at KnowledgeService.capture (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\service.ts:275:22)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/validation-receipt.test.mjs:162:28)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)

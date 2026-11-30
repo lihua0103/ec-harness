@@ -1,0 +1,27 @@
+{
+  "$schema": "s1-pilot/blind/sampling-plan",
+  "fixtureId": "blind.sampling-plan",
+  "nature": "synthetic",
+  "visibility": { "audience": ["D25", "D37"], "generationAgentAccess": "denied" },
+  "declaration": {
+    "note": "可复现抽样计划：记录抽样框、分层、随机种子与分母，保证同一夹具同一口径可被第二人复现出同一抽样集（D07 §1.3 第 3 条）。抽样比例/合格阈值 = TH-10（留空待签），本文件不预填数值。"
+  },
+  "seed": 20261126,
+  "dvp": {
+    "frame": "dvp/rule-expectations.json#rules（6 条合成规则）",
+    "frameSize": 6,
+    "keyRulesChecked": "100%（关键规则全查；本例 N 小，全部纳入关键集）",
+    "strata": ["eligibility", "unit-threshold", "date-window", "population-conditional", "interim-analysis", "range"],
+    "selection": "全量枚举（N<=20 时 100% 枚举，随机种子仅用于未来扩样复现）",
+    "denominator": 6
+  },
+  "listing": {
+    "frame": "listing/batch-A.csv + listing/batch-B.csv（A=6 行，B=7 行）",
+    "frameSize": 13,
+    "strata": ["domain:DM", "domain:VS", "domain:LB", "hit/未hit", "A/B 归属"],
+    "selection": "全量枚举（N 小，100% 枚举）",
+    "denominator": 13
+  },
+  "reproducibility": "给定相同夹具与 seed，按 strata 分组后以 seed 初始化伪随机序枚举；N<=20 时结果恒为全集，可被第二人逐条复现。",
+  "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-10（留空待签）"
+}

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Shared OOXML workbook reader used by business plugins; no clinical domain policy.",
-  "exports": { ".": "./src/index.ts" },
+  "exports": { ".": { "types": "./lib/index.d.ts", "default": "./lib/index.js" } },
   "dependencies": {
     "fast-xml-parser": "5.11.1",
     "yauzl": "3.4.0"
@@ -18,7 +18,8 @@
   "engines": { "node": ">=24.9.0" },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
     "test": "node node_modules/tsx/dist/cli.mjs --test tests/*.test.ts",
-    "verify": "npm run typecheck && npm run test"
+    "verify": "npm run typecheck && npm run build && npm run test"
   }
 }

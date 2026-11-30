@@ -6,7 +6,7 @@
  * 字体与配色按设计稿 CSS 固定。纯函数，无浏览器依赖。
  */
 import type { CentralSpec, CentralThemeCard, CentralKpiCard, Rect } from './central.js';
-import { estimateTextWidth } from '../../../packages/platform-viz/src/index.js';
+import { estimateTextWidth } from '@ec-clinical/platform-viz';
 
 type Json = Record<string, unknown>;
 

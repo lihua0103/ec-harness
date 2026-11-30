@@ -41,6 +41,12 @@
 
 ## 最近一次交接
 
+- 时间：2026-11-28（真实 GLM-5.3-Flash 宿主 + 受管执行域复验）
+- **真实模型流（非合成宿主）**：真实 `dsh web`（3095，GLM-5.3-Flash 路由）+ 隔离控制面，打开公开项目「公开肾脏试验数据」的 EMPA-KIDNEY 工作，嵌入会话发送一条合成问题；250ms 采样得到 12 个不同文本长度，7 秒完成，92 tok/s、25K tok，0 控制台错误。刷新页面后重新进入工作，恢复同一 `session-6cb2e0d3…` 与历史回答，0 错误。
+- **真实受管运行**：用当前插件字节重新生成受管部署（child-process + Windows Job Object + 当前 `pluginArtifactPaths`），在公开项目 EMPA-KIDNEY 空间发起 Medical Listing 运行 `92a49c6e…`，模型 `model.glm-5.3-flash`；终态 **SUCCEEDED**，`exit_proven=1`，barrier 四项全 true，登记 3 项封存产物（`Medical_Listing_Spec_AE_MedDRA.md`、`medical_listing_ae_meddra_skeleton.R`、`MISSING_DATASETS.md`）。同一任务在 in-process 模式下 worker 已产出 `status:succeeded` 结果，但因退出不可证明按合同落 UNKNOWN——两者对照证明“结果成功”与“执行域已证明停止”是两条独立事实。
+- **修复**：嵌入会话 `reference.ready` 在主动释放/页面卸载时的预期 rejection 不再误报为 `open failed`（仅当前视图引用报错）；platform-workbench **228/228**。
+- 环境说明：使用 `.runtime/employee-e2e-child`（新 store）与 `.runtime/employee-e2e-verify` 隔离产物；未修改 upstream，服务已停止，未提交。
+
 - 时间：2026-11-14（Listing 四场景入口 + 活动运行护栏 + 员工验收环境）
 - **Listing 场景入口**：发起运行卡新增「Listing 场景」选择，选项取自已发布应用的 `descriptor.listingTypes`（Manual / Medical / PK / Report），随 `input.applicationOptions.listingType` 交给 Worker；信封由纯函数 `forms.runInput` 生成并有单测。
 - **同一工作活动运行护栏**：工作已有 QUEUED/STARTING/RUNNING 运行时「发起运行」禁用并说明；服务端另有**按工作区目录**的限制 `WORKSPACE_ACTIVE_RUN_EXISTS`（同一目录只允许一个活动运行），跨工作的并发仍由服务端拒绝并原样显示 code。

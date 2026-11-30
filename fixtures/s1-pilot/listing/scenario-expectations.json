@@ -1,0 +1,77 @@
+{
+  "$schema": "s1-pilot/listing/scenario-expectations",
+  "fixtureId": "listing.scenario-expectations",
+  "nature": "synthetic-golden",
+  "declaration": {
+    "note": "Listing 黄金集场景合同：批次 A/B 的期望行数、键唯一性、规则命中、批次归属与必要输出。数值由 batch-A.csv / batch-B.csv 机械推导，verify.mjs 会重算并比对。期望行数差异只作夹具可核验差异，不是合格阈值（阈值见 D06 TH-05…TH-09，留空待签）。",
+    "containsRealPatientData": false
+  },
+  "contractRef": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §2.1–§2.3",
+  "keyColumns": ["SUBJID", "RECORDID", "SUBTRID", "CSN", "CmpRowSeq"],
+  "requiredColumns": ["STUDYID", "SUBJID", "SITEID", "VISIT", "FORM", "RECORDID", "SUBTRID", "CSN", "TESTCD", "TEST", "ORRES", "ORRESU", "RULE_HIT", "BATCH"],
+  "batches": {
+    "A": {
+      "file": "batch-A.csv",
+      "role": "baseline",
+      "rowCount": 6,
+      "ruleHitCounts": { "VS_SYSBP_RANGE_HIGH": 1, "LB_HGB_LOW": 1, "LB_K_HIGH": 1 },
+      "totalRuleHitRows": 3,
+      "keyUniqueness": { "compositeKey": "SUBJID+RECORDID+SUBTRID+CSN", "unique": true, "duplicateRows": 0 },
+      "attribution": { "baseline": 6 }
+    },
+    "B": {
+      "file": "batch-B.csv",
+      "role": "change-batch",
+      "rowCount": 7,
+      "ruleHitCounts": { "VS_SYSBP_RANGE_HIGH": 0, "LB_HGB_LOW": 1, "LB_K_HIGH": 1 },
+      "totalRuleHitRows": 2,
+      "keyUniqueness": { "compositeKey": "SUBJID+RECORDID+SUBTRID+CSN", "unique": true, "duplicateRows": 0 },
+      "attribution": { "new": 1, "modified": 2, "unchanged": 4 }
+    }
+  },
+  "verifiableDifferences": {
+    "statement": "两批次至少有：行数不同、一处关键键值不同、规则命中不同（满足 D13『两数据批次有可核验差异』）。",
+    "rowCount": { "A": 6, "B": 7, "differ": true },
+    "keyValue": {
+      "differ": true,
+      "example": { "subject": "S003", "recordId": "R0005", "column": "CSN", "batchA": "1", "batchB": "2" },
+      "alsoNewKeyInB": { "recordId": "R0007", "subject": "S004" }
+    },
+    "ruleHit": {
+      "differ": true,
+      "totalRows": { "A": 3, "B": 2 },
+      "perRule": {
+        "VS_SYSBP_RANGE_HIGH": { "A": 1, "B": 0 },
+        "LB_HGB_LOW": { "A": 1, "B": 1 },
+        "LB_K_HIGH": { "A": 1, "B": 1 }
+      }
+    }
+  },
+  "boundaryAndEmptyCases": [
+    {
+      "id": "BC-EMPTY",
+      "case": "空批次（仅表头，无数据行）",
+      "expectedBehavior": "输出 0 行；不崩溃、不引用缺失键列；命中计数全 0。",
+      "mapsTo": "CQF-LST-04 / TH-08"
+    },
+    {
+      "id": "BC-SINGLE",
+      "case": "单行批次",
+      "expectedBehavior": "键唯一性通过；行数=1；归属与命中可对账。",
+      "mapsTo": "CQF-LST-04 / TH-08"
+    },
+    {
+      "id": "BC-MISSING-KEY",
+      "case": "缺失键（CSN 为空）",
+      "expectedBehavior": "按候选链降级取最大公共子集（可能去掉 CSN）；不得静默合并或丢弃，需显式登记。",
+      "mapsTo": "CQF-LST-02 / TH-05"
+    },
+    {
+      "id": "BC-SWAP",
+      "case": "换批（A→B）",
+      "expectedBehavior": "新批次写新修订，旧批次产物不覆盖；旧 QC 结论不继承（D07 §2.4 T1/T5）。",
+      "mapsTo": "CQF-LST-01/07 / TH-09"
+    }
+  ],
+  "necessaryOutputs": ["列头与 requiredColumns 一致", "每行 BATCH 归属正确", "RULE_HIT 可回溯", "键唯一性通过"]
+}

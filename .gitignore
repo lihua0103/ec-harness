@@ -15,3 +15,14 @@ lib/
 # docs/UPSTREAM-BASELINE.md and pre-install it before running package verification;
 # CI does this explicitly instead of trusting a vendored tree.
 upstream/
+
+# Agent session scratch (plans, local tool state) and one-off verification logs
+.zcode/
+dp06-verify.log
+
+# Python caches / local sources for the deid service
+__pycache__/
+deid-service/deidcore/
+
+# Office lock files
+~$*

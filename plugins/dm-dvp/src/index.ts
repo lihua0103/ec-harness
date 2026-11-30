@@ -2,10 +2,10 @@
  *  生成物一律 CANDIDATE；数据边界见 parse.ts 头注与 docs/DVP-TEMPLATE-SCHEMA.md §8。
  *  不限制 Harness 的通用工具或模型能力；本插件只提供领域工具与方法知识。 */
 import type { Context } from '@deepseek-ai/cordis';
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
-import { WorkbookError } from '../../../packages/platform-workbook/src/index.js';
+import { WorkbookError } from '@ec-clinical/platform-workbook';
 import { boundaryNotices, DvpError, overviewDvpWorkbook, parseDvpWorkbook, type DvpSection } from './parse.js';
 import { dataBoundaryConfig, dataBoundaryMode, fullAccess, recordDataBoundaryLoad } from './data-boundary.js';
 import { RulesInputError, parseRulesJson, withLogicParse } from './rules.js';
@@ -185,29 +185,40 @@ export function apply(ctx: Context): void {
   });
   const string_type = { type: 'string' as const };
   const output = {
-    schema: { type: 'string' as const },
-    render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
+    schema: {
+      type: 'object' as const,
+      additionalProperties: true as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        code: { type: 'string' as const },
+        detail: { type: 'string' as const },
+        notice: { type: 'string' as const },
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
   };
-  const run = async (action: () => unknown | Promise<unknown>): Promise<string> => {
+  type Envelope = InferValue<typeof output.schema>;
+  const run = async (action: () => unknown | Promise<unknown>): Promise<Envelope> => {
     try {
-      const value = JSON.stringify(await action());
-      if (value.length > 900_000)
+      const value = (await action()) as Envelope;
+      const serialized = JSON.stringify(value);
+      if (serialized.length > 900_000)
         throw new DvpError(
           'RESPONSE_TOO_LARGE',
-          `返回 ${value.length} 字符超出 900000 上限；请用更小 limit 或分批请求。`,
+          `返回 ${serialized.length} 字符超出 900000 上限；请用更小 limit 或分批请求。`,
         );
-      return value;
+      return JSON.parse(serialized) as Envelope;
     } catch (error) {
       if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED')))
-        return JSON.stringify({ ok: false, code: 'CANCELLED' });
+        return { ok: false, code: 'CANCELLED' };
       if (error instanceof DvpError || error instanceof RulesInputError || error instanceof WorkbookError) {
-        return JSON.stringify({ ok: false, code: error.code, detail: error.message });
+        return { ok: false, code: error.code, detail: error.message };
       }
-      return JSON.stringify({
+      return {
         ok: false,
         code: 'DVP_OPERATION_FAILED',
         notice: '未知错误正文未直接返回；请在本地查看运行日志。',
-      });
+      };
     }
   };
   ctx.tools.register(

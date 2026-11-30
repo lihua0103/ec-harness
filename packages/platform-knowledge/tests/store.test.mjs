@@ -8,6 +8,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { KnowledgeService, canonical, digest } from '../lib/index.js';
 
+import { KnowledgeStore } from '../src/store.ts';
+import { searchChecker, searchSeed } from './fixtures/safe-search-catalogue.mjs';
+
 const PLUGIN = 't-plugin';
 const ctx = { pluginId: PLUGIN, projectId: 'project-a' };
 
@@ -34,10 +37,10 @@ function draft(id = 'method-a', extra = {}) {
 
 test('fresh store opens with FTS5 trigram and full-text recall works for CJK', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-fts-basic-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:searchChecker});
   try {
     assert.equal(service.searchMode, 'FTS5_TRIGRAM', '本构建 FTS5+trigram 应可用');
-    service.capture(ctx, draft());
+    service.capture({pluginId:PLUGIN}, searchSeed());
     const hit = service.search(ctx, { states: ['CANDIDATE'], query: '重复标记' });
     assert.equal(hit.searchMode, 'FTS5_TRIGRAM');
     assert.equal(hit.total, 1);
@@ -58,9 +61,9 @@ test('fresh store opens with FTS5 trigram and full-text recall works for CJK', (
 
 test('terms shorter than 3 codepoints or containing quotes degrade to scoped substring with identical results', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-fts-short-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:searchChecker});
   try {
-    service.capture(ctx, draft());
+    service.capture({pluginId:PLUGIN}, searchSeed());
     const short = service.search(ctx, { states: ['CANDIDATE'], query: '重复 标记' });
     assert.equal(short.searchMode, 'SCOPED_UNICODE_SUBSTRING', '两码位词必须走降级路径');
     assert.equal(short.total, 1, '降级路径命中语义与 v1 一致');
@@ -80,20 +83,24 @@ test('terms shorter than 3 codepoints or containing quotes degrade to scoped sub
 
 test('scope isolation holds on the FTS path: shared cross-plugin, plugin-private, project-isolated', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-fts-scope-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:searchChecker});
   try {
-    service.capture(ctx, draft());
+    service.capture({pluginId:PLUGIN}, searchSeed());
     const other = service.search({ pluginId: 'other-plugin', projectId: 'project-a' }, { states: ['CANDIDATE'], query: '重复标记' });
     assert.equal(other.total, 0, '插件私有知识不得跨插件命中');
     const shared = { ...draft('shared-method'), scope: 'shared' };
     delete shared.pluginId;
-    service.capture(ctx, shared);
+    // Historical-scope read compatibility only: no public legacy write is reopened.
+    const historical = new KnowledgeStore(service.storePath);
+    try { historical.insert(shared, 0); } finally { historical.close(); }
     assert.equal(
       service.search({ pluginId: 'other-plugin' }, { states: ['CANDIDATE'], query: '重复标记' }).total,
       1,
       'shared 知识对其他插件可见',
     );
-    const project = service.capture(ctx, { ...draft('project-decision'), scope: 'project', projectId: 'project-a', kind: 'project_decision' });
+    const historicalProject = new KnowledgeStore(service.storePath);
+    let project;
+    try { project = historicalProject.insert({ ...draft('project-decision'), scope: 'project', projectId: 'project-a', kind: 'project_decision' }, 0); } finally { historicalProject.close(); }
     assert.ok(project.revision >= 1);
     const fromOtherProject = service.search({ pluginId: PLUGIN, projectId: 'project-b' }, { states: ['CANDIDATE'], query: '重复标记' });
     // plugin 与 shared 作用域对其他项目可见；project-a 的裁定不得出现在 project-b 上下文
@@ -127,7 +134,7 @@ test('v1 database migrates in place: FTS backfilled, revisions untouched, schema
   } finally {
     raw.close();
   }
-  const service = new KnowledgeService(path);
+  const service = new KnowledgeService(path, {safetyChecker:searchChecker});
   try {
     assert.equal(service.searchMode, 'FTS5_TRIGRAM');
     const record = service.get(ctx, 'method-a');
@@ -138,7 +145,7 @@ test('v1 database migrates in place: FTS backfilled, revisions untouched, schema
     assert.equal(hit.total, 1, '存量修订必须被回填进全文索引');
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 7);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 10);
     } finally {
       db.close();
     }
@@ -151,16 +158,16 @@ test('v1 database migrates in place: FTS backfilled, revisions untouched, schema
 test('restart keeps FTS rows and snapshots; new revisions enter the index on insert', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-fts-restart-'));
   const path = join(root, 'knowledge.sqlite');
-  let service = new KnowledgeService(path);
+  let service = new KnowledgeService(path, {safetyChecker:searchChecker});
   try {
-    service.capture(ctx, draft());
+    service.capture({pluginId:PLUGIN}, searchSeed());
     const snapshot = service.snapshot(ctx, 'run-1');
-    service.capture(ctx, { ...draft(), method: '修订后的正文：按明确键标记每个重复成员' }, 1);
+    service.capture({pluginId:PLUGIN}, searchSeed('method-a', 2), 1);
     const second = service.search(ctx, { states: ['CANDIDATE'], query: '修订后的正文' });
     assert.equal(second.total, 1, '新修订即时进入全文索引');
     assert.deepEqual(service.snapshot(ctx, 'run-1'), snapshot);
     service.close();
-    service = new KnowledgeService(path);
+    service = new KnowledgeService(path, {safetyChecker:searchChecker});
     assert.equal(service.search(ctx, { states: ['CANDIDATE'], query: '重复标记' }).total, 1, '重启后索引持久');
     assert.deepEqual(service.readSnapshot(ctx, 'run-1'), snapshot);
   } finally {
@@ -171,12 +178,12 @@ test('restart keeps FTS rows and snapshots; new revisions enter the index on ins
 
 test('state filter and newest-eligible dedupe keep v1 semantics on the FTS path', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-fts-state-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:searchChecker});
   try {
-    service.capture(ctx, draft());
+    service.capture({pluginId:PLUGIN}, searchSeed());
     // 默认只查 ACTIVE：候选不可见
     assert.equal(service.search(ctx, { query: '重复标记' }).total, 0);
-    service.capture(ctx, { ...draft(), method: '修订二：重复标记语义说明文字' }, 1);
+    service.capture({pluginId:PLUGIN}, searchSeed('method-a', 2), 1);
     const candidates = service.search(ctx, { states: ['CANDIDATE'], query: '重复标记' });
     // 同一 id 两代修订：新修订先命中并去重，只返回一条
     assert.equal(candidates.total, 1);

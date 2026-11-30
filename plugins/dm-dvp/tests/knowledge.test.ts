@@ -184,7 +184,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       apply(makeContext(bare as unknown as Record<string, unknown>) as never);
       const status = tools.find((tool) => tool.name === 'dm_dvp_status');
       assert.ok(status, '插件装配必须完成并注册状态工具');
-      const payload = JSON.parse(await status!.execute({}, {}));
+      const payload = (await status!.execute({}, {})) as unknown as Record<string, any>;
       assert.equal(payload.knowledge.seedState.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
       assert.ok(tools.some((tool) => tool.name === 'dm_dvp_validate_rules'), '普通工具不得因种子降级而缺失');
     } finally { bare.close(); }
@@ -193,7 +193,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
     try {
       apply(makeContext(installed as unknown as Record<string, unknown>) as never);
       const status = tools.find((tool) => tool.name === 'dm_dvp_status');
-      const payload = JSON.parse(await status!.execute({}, {}));
+      const payload = (await status!.execute({}, {})) as unknown as Record<string, any>;
       assert.equal(payload.knowledge.seedState.result.imported, dvpSeeds.length);
     } finally { installed.close(); }
   } finally {

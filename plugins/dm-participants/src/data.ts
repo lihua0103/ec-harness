@@ -28,8 +28,8 @@
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { Workbook } from '../../../packages/platform-workbook/src/index.js';
-import { importWorkbookSheet, VizError, type Dataset } from '../../../packages/platform-viz/src/index.js';
+import { Workbook } from '@ec-clinical/platform-workbook';
+import { importWorkbookSheet, VizError, type Dataset } from '@ec-clinical/platform-viz';
 import {
   LABS,
   LABW,

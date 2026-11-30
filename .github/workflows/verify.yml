@@ -2,11 +2,17 @@ name: verify
 
 # Guard lane runs on every push/PR on BOTH operating systems and needs no dependency
 # installation (WP5: Windows re-verifies the daily CLI workflow; Linux is the reference CI).
+# D12: the guard runs the extended package-boundary scan (packages/*/{src,tests},
+# plugins/*/{src,tests}) plus the ratchet baseline scripts/boundary-baseline.json —
+# new violations fail, registered ones do not. A missing/malformed baseline also fails.
 # Full lane is manual (workflow_dispatch): it must fetch and build the pinned
 # upstream DSH checkout and provision R before package verification can run.
-# Neither full lane has been executed on a hosted runner yet — do not treat their
-# presence as evidence that the full pipeline is green; the merge gate requires a
-# recorded run report per the release contract.
+# REMOTE RUN EVIDENCE: NOT_RUN. Neither the guard lane nor either full lane has executed
+# on a hosted runner as of 2026-11-26 (D02 §5 U02) — the presence of this YAML is not
+# evidence that the pipeline is green; the merge gate requires a recorded run report per
+# the release contract. The lint/guard steps are runnable locally and were verified locally
+# with `node scripts/check-development-standard.mjs --self-test` and
+# `node scripts/check-development-standard.mjs`.
 on:
   push:
     branches: [main]
@@ -18,7 +24,9 @@ env:
 
 jobs:
   guard:
-    name: development standard guard (${{ matrix.os }})
+    # D12 双 OS 门禁：windows-latest + ubuntu-latest 同一矩阵执行同一组命令。
+    # 远端运行证据：NOT_RUN（见文件头注释）。
+    name: package boundary gate (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -29,13 +37,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.9
-      - name: Executable boundary rules (plugin imports, package exports)
+      - name: Executable boundary rules + ratchet baseline (packages/plugins src+tests)
+        # 扫描 packages↔packages / plugins↔plugins / plugins↔packages；脚本内校验
+        # scripts/boundary-baseline.json（23 条存量，新增即失败，收缩自动提示）。
         run: node scripts/check-development-standard.mjs
-      - name: Self-test of the boundary checker
+      - name: Self-test of the boundary checker (scan surface + ratchet mechanics)
         run: node scripts/check-development-standard.mjs --self-test
+      - name: Aggregator self-test (baseline presence/format)
+        run: node --test scripts/verify-all.test.cjs
 
   full:
-    name: full package verification (manual, linux reference)
+    # 远端运行证据：NOT_RUN（D02 §5 U02）。
+    name: full package verification (manual, linux reference) — remote evidence NOT_RUN
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -65,6 +78,8 @@ jobs:
           sudo apt-get install -y r-base
           Rscript -e "install.packages(c('haven','jsonlite'), repos='https://cloud.r-project.org')"
       - name: Install each package
+        # 已知缺口（D02 §5 U04，NOT_RUN）：plugins/dm-viz 无 pnpm-lock.yaml，
+        # --frozen-lockfile 预计在此失败，直到 D08 补齐锁文件；不要把它当作全绿证据。
         run: |
           for dir in packages/* plugins/*; do
             if [ -f "$dir/package.json" ]; then (cd "$dir" && pnpm install --frozen-lockfile); fi
@@ -77,7 +92,8 @@ jobs:
         run: node scripts/verify-all.cjs
 
   full-windows:
-    name: full package verification (manual, windows CLI workflow)
+    # 远端运行证据：NOT_RUN（D02 §5 U02）。
+    name: full package verification (manual, windows CLI workflow) — remote evidence NOT_RUN
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60

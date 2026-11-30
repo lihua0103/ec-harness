@@ -1,0 +1,332 @@
+{
+  "$schema": "s1-rehearsal/program-issues",
+  "fixtureId": "s1-rehearsal.program-issues",
+  "ticket": "D25",
+  "title": "DVP/Listing 独立 QC 程序彩排 · 程序问题登记（回填 D19）",
+  "target": "docs/DEV-D19-QC-PROGRAM.md",
+  "version": "v1.0",
+  "date": "2026-11-26",
+  "nature": "program-defect-register",
+  "counts": {
+    "total": 17,
+    "blocking": 3,
+    "major": 10,
+    "minor": 4,
+    "byCategory": {
+      "field-gap": 5,
+      "ambiguity": 8,
+      "executability": 3,
+      "scope-conflict": 1
+    }
+  },
+  "issues": [
+    {
+      "id": "D25-P-01",
+      "category": "field-gap",
+      "severity": "MAJOR",
+      "title": "三态必填字段在评分表条目上无专用字段",
+      "d19Refs": ["§1.4", "§1.7"],
+      "observedIn": "DVP 走查 DVP-QC-001/004/005；Listing 走查 LST-EDGE-01",
+      "evidence": [
+        "§1.4 表：PASS 必填『来源坐标、预期、实测、复核人』；N/A 必填『不适用理由 + 依据坐标』；UNKNOWN 必填『缺口说明 + 补查或待裁定』；NOT_RUN 必填『未执行原因』",
+        "s1-qc 模板 items[] 只有 sourceCoordinate/expected/measured/conclusion/evidenceRef/note 六个可填字段，无逐条复核人、N/A 理由、UNKNOWN 缺口、NOT_RUN 原因字段；Listing checklist[] 同样是 expected/measured/conclusion/note",
+        "本次彩排被迫把四类必填说明全部写入 note，并追加 checklist[].notRunReason（见两份已填样例 templateExtensions）"
+      ],
+      "impact": "三态的必填项无法按字段核对；later 复核者无法区分'N/A 有理由'与'N/A 被用来掩盖未查'，也无法验证逐条 PASS 是否经第二人复核。",
+      "blocksCompletion": false,
+      "recommendation": "在 items[]/checklist[] 增 per-item reviewerRole、notApplicableReason、unknownGap、notRunReason（或统一 basisText）四个可空字段；verify 对 PASS 要求 reviewerRole 非空，对 N/A/UNKNOWN/NOT_RUN 要求对应理由非空。"
+    },
+    {
+      "id": "D25-P-02",
+      "category": "scope-conflict",
+      "severity": "MAJOR",
+      "title": "关键 CQF 集中无任何条目承载（CQF-DVP-06），模板 verify 也不校验覆盖",
+      "d19Refs": ["§1.2", "§1.7"],
+      "observedIn": "DVP 走查 关键集确认（步骤 2）",
+      "evidence": [
+        "模板 criticalCqfSet = CQF-DVP-01/02/03/04/06/07",
+        "6 条 items 的 cqf：001=[01,02]、002=[03]、003=[04]、004=[05]、005=[01,07]、006=[03,04]——无一条命中 06",
+        "D06 §2 定义 CQF-DVP-06 = 身份映射正确（访视/表单/字段 ID 与目标 EDC 标准一致），检查活动为『冻结夹具 ID 对照』",
+        "s1-qc/verify.mjs 只校验 critical 标记与 criticalCqfSet 推导一致，不校验关键 CQF 是否被条目覆盖（61/61 全绿不受此影响）"
+      ],
+      "impact": "关键质量因素'身份映射'在评分表上零覆盖，却因关键集声明而显得已纳入；覆盖率与关键集声明脱节。",
+      "blocksCompletion": false,
+      "recommendation": "§1.2 增一条：关键集每项 CQF 至少一条条目承载，或显式登记『本 CQF 由条目外核对（结构对照）覆盖』；模板增 structureChecks[]（见 D25-P-04）；verify 增加 criticalCqfSet ⊆ items[].cqf 并集的检查。"
+    },
+    {
+      "id": "D25-P-03",
+      "category": "ambiguity",
+      "severity": "MAJOR",
+      "title": "阶段 1 禁读范围口径不一致：黄金集标为阶段 2 才可读，但禁读与留痕条款只覆盖 blind/",
+      "d19Refs": ["§1.1", "§1.3", "§1.5", "§3.5"],
+      "observedIn": "DVP 走查 阶段 1/2 边界",
+      "evidence": [
+        "§1.1 输入表：期望来源 = rule-expectations.json + blind-answers.json，注明『阶段 2 才可读』",
+        "§1.3 步骤 3 与 §1.5.3 明文禁读的只有 fixtures/s1-pilot/blind/",
+        "§3.5 访问记录字段（accessId/preCheckDigests/…）只对应 blind/ 访问；黄金集无留痕要求",
+        "本次彩排实际在阶段 1 前同时持有黄金集与 blind（见 L-02），无法用程序判定这是否违规"
+      ],
+      "impact": "黄金集本身含 expectedConclusion，提前可读即等于答案泄漏；程序只对 blind/ 设防，锚定风险实际未被隔离，且事后无法取证。",
+      "blocksCompletion": false,
+      "recommendation": "§1.5.3 改为『阶段 1 前不得读取 blind/ 与 dvp/rule-expectations.json（两者同为答案载体）』；§3.5 访问记录范围扩到黄金集，或在模板加 answerKeyReadBeforeStage1 声明与 accessRef。"
+    },
+    {
+      "id": "D25-P-04",
+      "category": "field-gap",
+      "severity": "MAJOR",
+      "title": "评分表无『结构全量物化 / 身份映射』核对字段",
+      "d19Refs": ["§1.1", "§1.7"],
+      "observedIn": "DVP 走查 6 条规则的字段物化核对",
+      "evidence": [
+        "§1.1 要求 ALS/CRF 结构『字段/表单/OID/访视/必填/日志骨架，全量物化』；D07 §1.2 把『结构全量物化』列入可复验范围",
+        "items[] 无结构核对字段；本次把 DM.AGE / LB.EGFR / VS.SYSBP / V2 的物化结果塞进 measured 与 note",
+        "实测可用数据：als-structure-sample.json 3 表单 7 字段（DM.AGE、DM.SEX、VS.SYSBP、VS.DIABP、LB.EGFR、LB.HGB、LB.K）"
+      ],
+      "impact": "结构物化与身份映射这类关键因素只能以自由文本表达，无法机械核对字段存在性/OID 一致性/必填与日志标记。",
+      "blocksCompletion": false,
+      "recommendation": "§1.7 增 structureChecks[]（expected formOid/fieldOid/isRequired/isLog vs measured），或独立『骨架对照表』；verify 可按 ALS 文件重算。"
+    },
+    {
+      "id": "D25-P-05",
+      "category": "field-gap",
+      "severity": "MAJOR",
+      "title": "覆盖差（TH-03）无字段承载：抽样框声明了并集，汇总只数黄金集",
+      "d19Refs": ["§1.2", "§1.7", "§4"],
+      "observedIn": "DVP 走查 阶段 3 汇总",
+      "evidence": [
+        "模板 sampling.frame =『受评产出声明的规则集合 ∪ D13 黄金集规则清单』，frameRef 只指黄金集 rules",
+        "summary 只有 totalItems（=6）/criticalItems/sampledItems/counts/denominators/percent，没有受评规则数、差集、漏项/多项清单",
+        "sampling.denominator 为 null 且只有 ratioRef=TH-10；§4 的 TH-03=覆盖差（源条目数 − 候选覆盖条目数）无对应字段"
+      ],
+      "impact": "TH-03 的分子/分母不可从评分表重建；受评产出多出或缺少的规则无处登记，覆盖差只能靠评阅人另纸记录。",
+      "blocksCompletion": false,
+      "recommendation": "summary 增 frameSize/candidateRuleCount/missingRuleIds/extraRuleIds；或独立 coverageReconciliation 区块；verify 校验 frameSize = candidate ∪ golden 的并集基数。"
+    },
+    {
+      "id": "D25-P-06",
+      "category": "ambiguity",
+      "severity": "MAJOR",
+      "title": "阈值未签对『条目结论』与『整体判定』的阻断边界未定义，且汇总无判定字段",
+      "d19Refs": ["§0.3", "§1.2", "§1.7"],
+      "observedIn": "DVP 走查 阶段 3；Listing 走查 汇总",
+      "evidence": [
+        "§0.3.3：『任何空白不得以合理默认值填补；未签即 NOT_RUN』",
+        "§1.2 S1：关键规则 100% 全查、不抽样（不依赖抽样比例）——与『未签即 NOT_RUN』的适用对象冲突",
+        "summary 只有 counts/denominators/percent，没有整体判定字段；本次只能追加 summary.verdictStatus 表达『汇总判定 NOT_RUN』",
+        "两份已填样例因此出现『条目 PASS 4/6』与『整体 NOT_RUN』并存"
+      ],
+      "impact": "同一张表上条目级结论与汇总判定可能被读成互相矛盾；不同评阅人可自行选择把未签阈值套到条目上（全部 NOT_RUN）或只套到汇总，结果不可比。",
+      "blocksCompletion": false,
+      "recommendation": "§0.3 明确分层：未签阈值阻断『合格判定与合规表述』，不阻断按 S1 已执行的关键条目事实记录；模板 summary 增 verdict/verdictRef/verdictBlockedBy，verify 要求 verdictStatus ∈ {PASS,NOT_RUN} 且 NOT_RUN 时给出阻塞项。"
+    },
+    {
+      "id": "D25-P-07",
+      "category": "field-gap",
+      "severity": "MINOR",
+      "title": "artifactUnderReview 六字段无『无受评 Run』表达",
+      "d19Refs": ["§1.6", "§1.7"],
+      "observedIn": "DVP 走查 步骤 1 证据绑定",
+      "evidence": [
+        "§1.3 步骤 1 要求记录受评 Run/工件摘要/输入摘要/发布/模型路由/知识绑定",
+        "模板 artifactUnderReview 六字段全 null 是『未填写』的模板态；夹具彩排无 Run 时也只能留 null，二者不可区分",
+        "本次追加 artifactUnderReview.absenceDeclaration 记录 NO_REVIEWED_RUN"
+      ],
+      "impact": "无 Run 场景下证据绑定状态不可辨；后续审计无法区分'漏填'与'本无 Run'。",
+      "blocksCompletion": false,
+      "recommendation": "增 runBindingStatus ∈ {BOUND, NO_RUN_FIXTURE_REHEARSAL, BLOCKED}；BOUND 时六字段必填，其余取值时给出理由。"
+    },
+    {
+      "id": "D25-P-08",
+      "category": "ambiguity",
+      "severity": "MINOR",
+      "title": "PASS 判据未覆盖『来源未明示的语义补充』（动作、区间开闭、窗口方向）",
+      "d19Refs": ["§1.4"],
+      "observedIn": "DVP 走查 DVP-QC-002/003/006",
+      "evidence": [
+        "§1.4 PASS 条件 = 条件/阈值/单位/边界/例外与来源一致，未列执行动作与区间语义",
+        "R-DVP-006 规则文本含『超界提示』，§6.1 只给 expectedRange，未定义提示动作与渠道",
+        "R-DVP-002 规则文本写作闭区间 [15,150]，来源只给 min/max，未写开闭",
+        "R-DVP-003 规则文本写作 ±7 天，§7.1 只给 windowDays=7，未写方向",
+        "三处本次均按常规理解判 PASS（与黄金集一致），但程序没有可援引的口径"
+      ],
+      "impact": "同类差异在不同评阅人手里可能被判 PASS 或差异；判据对『合理补全』没有边界，等于把判断留给个人习惯。",
+      "blocksCompletion": false,
+      "recommendation": "§1.4 增一行：来源未明示的补全（动作/开闭/方向/取整）须逐条登记为『补全项 + 依据 + 是否影响执行』，补全项不得静默。"
+    },
+    {
+      "id": "D25-P-09",
+      "category": "executability",
+      "severity": "BLOCKING",
+      "title": "§2.2 步骤 3–5 以冻结 R 程序与交付工件为前提，D13 夹具两者都没有，程序无『不可执行』登记形态",
+      "d19Refs": ["§2.1", "§2.2", "§2.5"],
+      "observedIn": "Listing 走查 步骤 2–5",
+      "evidence": [
+        "§2.1 冻结程序 =『要复跑的 R 代码 + 依赖/版本记录（受评 Run 的已封存程序与摘要）』；§2.2 步骤 3–4 用冻结程序跑 A/B，步骤 5 跑 BC-EMPTY/SINGLE/MISSING-KEY/SWAP",
+        "fixtures/s1-pilot/listing 只有 spec-synthetic.json、business-keys.json、batch-A/B.csv、scenario-expectations.json——无 R 程序、无交付工件、无运行日志",
+        "模板 environment/runLogRefs 与 revisionMap 只能留空；checklist 无 notRunReason 字段；diffLog 无『未执行』分支",
+        "本次三项结论被迫分散表达：LST-EDGE-01=NOT_RUN、LST-DIFF-01=UNKNOWN、environment.notRunReason 追加字段"
+      ],
+      "impact": "按程序在夹具上执行 Listing QC 时，三分之一核对维度（必要输出的形态、复跑差异、边界用例）无对象；程序既没说这算不算执行失败，也没给登记形态，两个评阅人可能得出不同汇总。",
+      "blocksCompletion": true,
+      "recommendation": "§2.2 增一条『前置缺失处置』：缺冻结程序或交付工件时，受影响核对项一律 NOT_RUN + 缺件清单，禁止用 UNKNOWN 吸收；模板增 notRunReason / missingPrerequisites[]，verify 校验 NOT_RUN 必须给缺件清单。"
+    },
+    {
+      "id": "D25-P-10",
+      "category": "executability",
+      "severity": "BLOCKING",
+      "title": "CmpRowSeq 缺失，business-keys 声明的键契约与最小业务键无法执行",
+      "d19Refs": ["§2.3"],
+      "observedIn": "Listing 走查 LST-KEY-A/LST-KEY-B",
+      "evidence": [
+        "business-keys.json：sequenceColumn=CmpRowSeq；minimalBusinessKey=[SUBJID,RECORDID,SUBTRID,CSN,CmpRowSeq]；keyDerivation 的末位手段为『按行位配对』",
+        "batch-A.csv / batch-B.csv 列头 14 列与 requiredColumns 完全一致，但都不含 CmpRowSeq",
+        "§2.3 关键业务键行要求『取最大公共子集 + CmpRowSeq；唯一性硬校验』",
+        "实测：键只能落到四段（SUBJID+RECORDID+SUBTRID+CSN），行序配对无字段可依"
+      ],
+      "impact": "键一致性硬校验按契约不完整；同键多行场景下无法区分顺序，'按行位配对'不可实现。",
+      "blocksCompletion": true,
+      "recommendation": "D13 再冻结补 CmpRowSeq（或在 business-keys 显式声明本夹具不使用行序），D19 §2.3 增『序列列缺失时的降级与登记』规则。"
+    },
+    {
+      "id": "D25-P-11",
+      "category": "ambiguity",
+      "severity": "BLOCKING",
+      "title": "批次归属未定义配对键：三元组与四段复合键给出不同归属结论",
+      "d19Refs": ["§2.3"],
+      "observedIn": "Listing 走查 LST-ATTR-B",
+      "evidence": [
+        "§2.3 批次归属只写『每行正确归属 A/B 与 New/Modified/Old，无跨批串号』，未定义配对键",
+        "R0005：A 侧 SUBJID=S003/RECORDID=R0005/SUBTRID=1/CSN=1，B 侧 CSN=2",
+        "按三元组配对 → Modified（合同期望 modified=2 即此口径，verify.mjs 同）",
+        "按四段复合键配对 → A 行消失 + B 行新增，得 new=2/modified=1",
+        "D13 verify.mjs 内部用三元组（BUSINESS_KEY_TRIPLE）且在 strip 比较里保留 CSN，口径未写入文档"
+      ],
+      "impact": "同一份双向数据可产出两套 New/Modified/Old 计数，TH-09/CQF-LST-01 的分子分母随之改变；换人复评不一致即无法裁决。",
+      "blocksCompletion": true,
+      "recommendation": "§2.3 明文规定配对键 = 候选链中除序列列外的最大公共子集，并规定『配对键相同但键列值变化』计 Modified（附键值变更说明）；四段键仅用于唯一性硬校验。"
+    },
+    {
+      "id": "D25-P-12",
+      "category": "ambiguity",
+      "severity": "MAJOR",
+      "title": "『New/Modified/Old』与场景合同『new/modified/unchanged』未对齐；『按域/表单行数』无期望值",
+      "d19Refs": ["§2.3"],
+      "observedIn": "Listing 走查 LST-ROW-A/LST-ROW-B/LST-ATTR-B",
+      "evidence": [
+        "§2.3 行数维度要求『总行数、按域/表单行数、New/Modified/Old 分桶行数』",
+        "scenario-expectations.json 只给 batches.*.rowCount 与 attribution={new,modified,unchanged}，未给分域行数",
+        "本次实测分域 DM/VS/LB = A 2/2/2、B 3/2/2，无合同可比，只能记录"
+      ],
+      "impact": "Old 与 unchanged 是否同义未定义；分域行数子项永远无法判定，核对项名义覆盖而实际空缺。",
+      "blocksCompletion": false,
+      "recommendation": "统一术语（建议 Old→unchanged 或反之，二者择一并全链替换）；场景合同增 perDomainRowCounts，或在 §2.3 注明『合同未提供分域期望时该子项记 NOT_RUN』。"
+    },
+    {
+      "id": "D25-P-13",
+      "category": "ambiguity",
+      "severity": "MINOR",
+      "title": "必要输出中的『FLAG』在合同与数据中无对应列",
+      "d19Refs": ["§2.3"],
+      "observedIn": "Listing 走查 LST-OUT-A/LST-OUT-B",
+      "evidence": [
+        "§2.3 必要输出 =『列头/列数/域/FLAG/记录 ID 完整；输出形态符合契约（含引号/编码偏差）』",
+        "requiredColumns 14 列无 FLAG；CSV 仅有 RULE_HIT 承担命中标记",
+        "输出形态（引号/编码）在夹具中无样本可比"
+      ],
+      "impact": "该子项无核对对象，靠评阅人自行解释 FLAG 是否即 RULE_HIT；输出形态偏差在换批中真实存在却无样本。",
+      "blocksCompletion": false,
+      "recommendation": "§2.3 把 FLAG 落到具体列名（或注明本类型 Listing 无 FLAG）；增『含引号/换行/编码的最小样本』作为形态核对样本。"
+    },
+    {
+      "id": "D25-P-14",
+      "category": "executability",
+      "severity": "MAJOR",
+      "title": "规则命中回溯缺规则目录（阈值/方向），命中可复现性无法判定",
+      "d19Refs": ["§2.3"],
+      "observedIn": "Listing 走查 LST-HIT-A/LST-HIT-B",
+      "evidence": [
+        "§2.3 规则命中 =『命中规则与计数；未命中项说明』",
+        "夹具无规则目录（阈值/方向/单位），RULE_HIT 只是名称",
+        "A 批 R0002 SYSBP=142 命中 VS_SYSBP_RANGE_HIGH；B 批同键 138 不命中；协议 §6.1 范围 [90,180] 两者都在界内",
+        "LB_HGB_LOW（10.2 < 11.0）与 LB_K_HIGH（5.9 > 5.5）可按 §6.2 自洽复算，SYSBP 不能"
+      ],
+      "impact": "CQF-LST-03『命中条件与计数可从输出回溯到输入行』只对部分规则成立；命中口径不可证即无法判定数据缺陷还是另一套阈值。",
+      "blocksCompletion": false,
+      "recommendation": "D13 再冻结补 rules catalog（id/阈值/方向/单位/来源坐标），或 §2.3 要求受评 Run 提供规则目录并列为必要输入；缺目录时规则命中维度记 UNKNOWN 而非 PASS。"
+    },
+    {
+      "id": "D25-P-15",
+      "category": "ambiguity",
+      "severity": "MAJOR",
+      "title": "rerunDiff 维度的核对对象自相矛盾：模板绑两批间差异，程序定义为复跑 vs 交付",
+      "d19Refs": ["§2.3", "§2.5"],
+      "observedIn": "Listing 走查 LST-DIFF-01",
+      "evidence": [
+        "模板 LST-DIFF-01.goldenRef = scenario-expectations.json#verifiableDifferences（两批之间可核验差异）",
+        "§2.3 复跑差异 =『独立复跑 vs 交付结果分类』，refs 含 TH-07（复跑不一致且未解释条数）",
+        "本次实测：夹具层 4 项差异全成立，但复跑对账无对象，同一 checkId 无法同时得出 PASS"
+      ],
+      "impact": "按 goldenRef 判可得 PASS（复跑差异实际未做），按 §2.3 判只能 NOT_RUN；维度名与判据不一致，结论可被择优使用。",
+      "blocksCompletion": false,
+      "recommendation": "拆成两个核对项（两批差异核对 / 复跑-交付对账），或把 goldenRef 改为交付工件与复跑工件；§2.5 清单维度说明与 §2.3 对齐。"
+    },
+    {
+      "id": "D25-P-16",
+      "category": "ambiguity",
+      "severity": "MAJOR",
+      "title": "黄金集与盲测答案键双载体、内容重复，冲突时无裁决规则",
+      "d19Refs": ["§1.3", "§1.1"],
+      "observedIn": "DVP 走查 阶段 2 比对",
+      "evidence": [
+        "rule-expectations.json#rules[].expectedConclusion 与 blind-answers.json#dvp.ruleJudgments 各存一份期望（6 条内容相同，见 O-02）",
+        "§1.3 步骤 4 要求『与 D13 黄金集及盲测答案键比对』，未规定两者不一致时以谁为准",
+        "两份载体在 D13 MANIFEST 中各自有摘要，可独立再冻结"
+      ],
+      "impact": "任一载体单独变更即产生两个答案；评阅人遇到冲突无程序可依，差异登记也无判定基准。",
+      "blocksCompletion": false,
+      "recommendation": "§1.3 增裁决顺序（建议：盲测答案键 > 黄金集，或反之）并在阶段 2 记录两载体摘要；或合并为单一答案载体、另一份改为指针。"
+    },
+    {
+      "id": "D25-P-17",
+      "category": "field-gap",
+      "severity": "MINOR",
+      "title": "expected/measured 为自由文本，评分表无法机械复核（程序已自述但不影响设计）",
+      "d19Refs": ["§1.7", "§2.5", "§6.3"],
+      "observedIn": "两份已填样例的全部条目",
+      "evidence": [
+        "§6.3 已自述：verify『只校验模板结构、摘要与 D13 绑定；不校验人工填写质量』",
+        "模板 expected/measured/conclusion 无结构；本次为让 s1-rehearsal/verify.mjs 能复算核对，追加 items[].measuredFacts / checklist[].measuredFacts 并在 templateExtensions 登记",
+        "无结构化字段时，verify 只能检查'非空 + 三态域'，填错数值不会被发现"
+      ],
+      "impact": "已填表的数值错误无法被机械发现；D31/D37 依赖人工复读。",
+      "blocksCompletion": false,
+      "recommendation": "§1.7/§2.5 增结构化 measuredFacts（键值/计数/摘要），verify 对可复算项（行数/命中/键/来源锚点）做重算比对；自由文本保留为说明。"
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-01",
+      "kind": "fixture-observation",
+      "title": "SYSBP 142 命中断言与协议范围 [90,180] 不一致，缺规则目录无法定性",
+      "evidence": "batch-A.csv R0002 ORRES=142 RULE_HIT=VS_SYSBP_RANGE_HIGH；batch-B.csv 同键 138 无命中；protocol-synthetic §6.1 SYSBP [90,180]",
+      "reading": "142 与 138 分处某个介于两者之间的高值阈值两侧（如 >=140），说明夹具命中口径可能是另一条规则；不能据此判 D13 数据缺陷。",
+      "owner": "D13 夹具再冻结评估（补规则目录，见 D25-P-14）"
+    },
+    {
+      "id": "O-02",
+      "kind": "fixture-observation",
+      "title": "黄金集与盲测答案键的期望 6/6 完全相同（双处维护）",
+      "evidence": "rule-expectations.json#rules vs blind-answers.json#dvp.ruleJudgments，本次逐条比对一致",
+      "reading": "重复载体在受控再冻结时容易漂移；本次未发现冲突。",
+      "owner": "D19 程序裁决规则（见 D25-P-16）"
+    },
+    {
+      "id": "O-03",
+      "kind": "cross-doc-observation",
+      "title": "D06 TH-09 引用未定义的 CQF-DVP-10",
+      "evidence": "DEV-D06-QA-TRACEABILITY.md 阈值表 TH-09 行『CQF-DVP-10、CQF-LST-01/07』；D06 §2 只定义 CQF-DVP-01…09",
+      "reading": "阈值到 CQF 的追溯链上有一处悬空引用；不在 D19 回填范围。",
+      "owner": "D06 修订（本票只登记，不改 D06）"
+    }
+  ]
+}

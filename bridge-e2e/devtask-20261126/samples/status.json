@@ -1,0 +1,4 @@
+{
+  "command": "node src/csvsum.js --in samples/input.csv --out samples/output.csv --key id --sum value",
+  "exitCode": 0
+}

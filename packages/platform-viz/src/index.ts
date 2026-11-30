@@ -22,6 +22,7 @@ export * from './design-notes.js';
 export * from './store.js';
 export * from './xlsx.js';
 export * from './deliver.js';
+export * from './artifacts.js';
 export * from './text.js';
 export * from './rbqm-http.js';
 export * from './xlsx-write.js';

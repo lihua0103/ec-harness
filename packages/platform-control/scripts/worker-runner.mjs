@@ -98,6 +98,9 @@ try {
     out({ type: 'error', error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) });
   }
 } finally {
-  try { await harness?.close() } catch { /* exit code still reflects the run */ }
+  try { await harness?.close() } catch (error) {
+    failed = true;
+    out({ type: 'error', error: `WORKER_CLOSE_FAILED:${error instanceof Error ? error.message : String(error)}` });
+  }
 }
 process.exit(failed ? 1 : 0);

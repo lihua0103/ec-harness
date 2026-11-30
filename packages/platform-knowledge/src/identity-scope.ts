@@ -6,9 +6,18 @@
 import { identifier } from './schema.js';
 import { validateScopeDeclaration, type KnowledgeScopeDeclaration } from './scope.js';
 
+/** 主体种类：由部署通道从已验证的身份断言映射，模型/员工不能自报。
+ *  - operator：人工/控制面操作者（可签发验证请求、发布/撤回由控制面角色再裁定）
+ *  - agent：普通知识智能体/受管 Worker（可提交候选与学习个案，不得签发验证请求、不得激活）
+ *  - validator：独立验证执行域的执行实例（唯一可提交回执并触发 CAS 激活的身份）
+ *  - service：服务间通道（控制面派发/绑定）；不因服务身份自动获得激活权 */
+export type KnowledgePrincipalKind = 'operator' | 'agent' | 'validator' | 'service';
+
 export interface KnowledgePrincipal {
   /** 已验证的主体标识（由平台身份服务派生，不是模型自报）。 */
   actorId: string;
+  /** 主体种类（D03/D23 分权依据）；缺省按最小权限 agent 处理。 */
+  kind?: KnowledgePrincipalKind;
   /** 组织/区域（可选，来自身份断言）。 */
   orgId?: string;
   region?: string;

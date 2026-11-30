@@ -16,7 +16,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .runtime\start-all-services.
 | --- | --- | --- |
 | 脱敏模型 | `http://127.0.0.1:8817` | Qwen3-1.7B fast 档 |
 | 文档问答模型 | `http://127.0.0.1:8080` | Qwen3-4B |
-| WorkMate 桥接 | `http://127.0.0.1:8787` | 需要本机有效 cookie |
+| WorkMate 桥接 | `http://127.0.0.1:8788` | 需要本机有效 cookie |
 | DSH 控制面 | `http://127.0.0.1:3096` | 项目控制面 |
 | DSH 工作台 WebUI | `http://127.0.0.1:3095` | 原生工作台 |
 | 脱敏工作台 | `http://127.0.0.1:8818` | 启动完成后自动打开浏览器 |

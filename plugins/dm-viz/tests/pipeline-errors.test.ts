@@ -74,11 +74,11 @@ test('P07: real dm_viz_status domain rejection is a non-isError structured resul
     const result = await invoke('dm_viz_status', {});
     assert.equal(result.isError, false);
     assert.equal(result.error, undefined);
-    assert.equal(typeof result.value, 'string');
-    assert.deepEqual(JSON.parse(String(result.value)), {
+    assert.equal(typeof result.value, 'object');
+    assert.deepEqual(result.value, {
       ok: false, code: 'LIVE_AGENT_REQUIRED', detail: 'LIVE_AGENT_REQUIRED',
     });
-    assert.deepEqual(result.content, [{ type: 'text', text: result.value }]);
+    assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(result.value) }]);
   });
 });
 

@@ -6,23 +6,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { statSync } from 'node:fs';
 import { KnowledgeService, computeSnapshotDigest } from '../lib/index.js';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
 const PLUGIN = 't-plugin';
 const ctx = { pluginId: PLUGIN, projectId: 'project-a' };
+// 写入上下文只含可信租户字段；projectId 只出现在读取/快照上下文（L01 写入为 plugin 域）。
+const writeCtx = { pluginId: PLUGIN };
 
-function draft(id = 'method-a', extra = {}) {
-  return {
-    knowledgeId: id, scope: 'plugin', pluginId: PLUGIN, kind: 'technical_method',
-    title: '重复标记保留所有行', problemSignal: '标记被当作筛选', cause: '混淆行条件与标记',
-    method: '按明确键标记每个重复成员', scenarios: ['review'], edc: [], topics: ['row-logic'],
-    preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'], ...extra,
-  };
+function draft(id = 'method-a') {
+  return safeSeed(id, 'generic');
 }
 
 test('computeSnapshotDigest matches the service snapshot byte for byte, without writing', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-readonly-'));
   const path = join(root, 'knowledge.sqlite');
-  const service = new KnowledgeService(path);
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
     // 空库：0 条也是有效绑定
     const empty = computeSnapshotDigest(path, ctx);
@@ -30,13 +28,13 @@ test('computeSnapshotDigest matches the service snapshot byte for byte, without 
     const emptySnapshot = service.snapshot(ctx, 'run-empty');
     assert.equal(empty.snapshotDigest, emptySnapshot.snapshotDigest);
 
-    service.capture(ctx, draft());
+    service.capture(writeCtx, draft());
     const candidateOnly = computeSnapshotDigest(path, ctx);
     assert.equal(candidateOnly.total, 0, 'CANDIDATE 不参与绑定');
     assert.equal(candidateOnly.snapshotDigest, service.snapshot(ctx, 'run-c').snapshotDigest);
 
     // 激活一条：需声明 claims 并由覆盖的套件激活
-    const captured = service.capture(ctx, draft('activate-me', { claims: ['narrow claim'] }));
+    const captured = service.capture(writeCtx, safeSeed('activate-me', 'narrowClaim'));
     service.registerValidator(PLUGIN, {
       id: 't-suite2', version: '1', knowledgeIds: ['activate-me'],
       coverage: [{ knowledgeId: 'activate-me', candidateDigest: captured.contentDigest, claims: ['narrow claim'] }],
@@ -54,7 +52,7 @@ test('computeSnapshotDigest matches the service snapshot byte for byte, without 
     assert.equal(bound.snapshotDigest, service.snapshot(ctx, 'run-a').snapshotDigest, '摘要公式必须与服务端一致');
 
     // 新 CANDIDATE 修订不改变绑定（在途运行不漂移的读侧证明）
-    service.capture(ctx, { ...draft('activate-me'), method: '未验证的新修订' }, 1);
+    service.capture(writeCtx, safeSeed('activate-me', 'revised'), 1);
     const after = computeSnapshotDigest(path, ctx);
     assert.equal(after.snapshotDigest, bound.snapshotDigest, '新候选不得改变 ACTIVE 快照');
     const mtime = statSync(path).mtimeMs;

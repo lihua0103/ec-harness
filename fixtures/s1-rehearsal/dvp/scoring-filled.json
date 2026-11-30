@@ -1,0 +1,237 @@
+{
+  "$schema": "s1-rehearsal/dvp/scoring-filled",
+  "fixtureId": "s1-rehearsal.dvp-scoring-filled",
+  "ticket": "D25",
+  "title": "DVP 独立 QC 评分表（已填彩排样例）",
+  "nature": "scoring-sheet-rehearsal",
+  "version": "v1.0",
+  "status": "FILLED-REHEARSAL",
+  "derivedFrom": "fixtures/s1-qc/templates/dvp-scoring-template.json",
+  "visibility": {
+    "audience": ["D25", "D31", "D37", "QA"],
+    "generationAgentAccess": "denied",
+    "note": "已填评分样例属评阅侧资产（含结论），同 D19 §3 隔离；本样例结论只针对合成夹具的彩排，不是业务 QC 结论，不构成签署。"
+  },
+  "rehearsal": {
+    "mode": "program-rehearsal",
+    "generatorRunExists": false,
+    "modelInvoked": false,
+    "servicesStarted": false,
+    "realClinicalBodyRead": false,
+    "answerKeyReadBeforeStage1": true,
+    "antiAnchoringExercised": false,
+    "blindAccessRecordRef": "fixtures/s1-rehearsal/blind-access-record.md",
+    "thresholdsSigned": false,
+    "evidenceLevel": "REHEARSAL_ONLY",
+    "limitations": [
+      "L-01 无生成 Run、无模型调用：本样例验证的是评分表可填性与判据可执行性，不是模型生成质量。",
+      "L-02 评阅人在阶段 1 前已在上下文中持有黄金集与盲测答案（单会话彩排不可避免），防锚定序列的有效性未经检验，只检验字段与步骤存在。",
+      "L-03 阈值 TH-01…TH-04、TH-10 未签署：条目级结论已记，汇总判定按 NOT_RUN 处理，不成立任何'通过'表述。",
+      "L-04 受评对象是 D13 黄金集规则表（作为候选规则的代表），不是任何真实 DVP 产出。"
+    ]
+  },
+  "declaration": {
+    "purpose": "按 DEV-D19 §1 程序对 DVP 候选规则逐条记录来源坐标、预期/实测与三态结论（彩排填写）。",
+    "boundToFixture": "fixtures/s1-pilot/dvp/rule-expectations.json",
+    "boundToManifest": "fixtures/s1-pilot/MANIFEST.json",
+    "answerKeyLocation": "fixtures/s1-pilot/blind/blind-answers.json（仅评阅人）",
+    "scoringProcedure": "docs/DEV-D19-QC-PROGRAM.md §1",
+    "businessScope": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §1.2–§1.5",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-01…TH-04、TH-09、TH-10、TH-15（数值留空待签）",
+    "containsRealClinicalBodyText": false,
+    "containsRealPatientData": false,
+    "containsConclusion": true,
+    "containsConclusionNote": "彩排结论（对合成夹具），非业务 QC 结论；签署不因本样例存在而成立。"
+  },
+  "triStateLegend": {
+    "PASS": "条件/阈值/单位/边界/例外与来源一致，且逐项『预期 = 实测』。计入通过分子。",
+    "N/A": "本方案/EDC 范围内确无适用场景；须写明为何不适用及依据。不计入通过分子。",
+    "UNKNOWN": "来源不可定位、缺输入、无法复算或存在未决差异。不计入通过分子，也不得折算为通过。",
+    "NOT_RUN": "未抽样、未执行、阈值或输入未签。不计入通过分子。",
+    "excludedFromPass": ["N/A", "UNKNOWN", "NOT_RUN"],
+    "countsAsPass": ["PASS"],
+    "rule": "未知不得折算通过；三态（含 NOT_RUN）分列分母，不得只报单一百分比。"
+  },
+  "criticalCqfSet": ["CQF-DVP-01", "CQF-DVP-02", "CQF-DVP-03", "CQF-DVP-04", "CQF-DVP-06", "CQF-DVP-07"],
+  "sampling": {
+    "frame": "受评产出声明的规则集合 ∪ D13 黄金集规则清单",
+    "frameRef": "fixtures/s1-pilot/dvp/rule-expectations.json#rules",
+    "criticalPolicy": "关键规则 100% 全查，不抽样（D07 §1.3 第 1 条）",
+    "nonCriticalPolicy": "按风险分层抽样；未抽样项记 NOT_RUN 并注明未覆盖",
+    "strata": ["ruleType", "formOrDomain", "crossTable", "touchesCriticalQualityFactor"],
+    "ratio": null,
+    "ratioRef": "TH-10",
+    "thresholdStatus": "【待签署】",
+    "seed": 20261126,
+    "seedRef": "fixtures/s1-pilot/blind/sampling-plan.json#seed",
+    "reproducibility": "记录抽样框/分层/种子/分母/抽样清单摘要；同一夹具同一口径可被第二人复现出同一抽样集",
+    "denominator": null,
+    "denominatorRef": "TH-10",
+    "rehearsalSelection": "N=6 <= 20，按 D13 抽样计划全量枚举（6/6），与关键集 5 条 + 非关键 1 条一致。"
+  },
+  "reviewProtocol": [
+    "阶段 1 · 独立记录：仅凭冻结来源与受评产出填写 sourceCoordinate/expected/measured/conclusion；期间不得读取 fixtures/s1-pilot/blind/。",
+    "阶段 2 · 比对：阶段 1 完成后与 D13 黄金集及盲测答案键比对；差异逐条登记到 discrepancyLog，不得改写阶段 1 记录。",
+    "阶段 3 · 汇总：按三态分列计数与分母；UNKNOWN/N/A/NOT_RUN 不入分子；空白阈值项记 NOT_RUN；独立性声明与签署。"
+  ],
+  "reviewerFields": {
+    "reviewerRole": "独立评阅人（D25 程序彩排）",
+    "reviewerIndependentFromGenerator": true,
+    "reviewerIndependenceNote": "无生成 Run、无生成者；分离为真空成立，独立性有效性未检验（L-01/L-02）。",
+    "conflictOfInterestDeclared": false,
+    "reviewDate": "2026-11-26",
+    "signatureRef": null,
+    "signatureStatus": "【待受控域分配】",
+    "blindAccessLogRef": "fixtures/s1-rehearsal/blind-access-record.md"
+  },
+  "artifactUnderReview": {
+    "runId": null,
+    "artifactDigest": null,
+    "inputDigests": {
+      "protocol": null,
+      "alsStructure": null,
+      "template": null
+    },
+    "releaseRef": null,
+    "modelRoute": null,
+    "knowledgeBindingRef": null,
+    "absenceDeclaration": "NO_REVIEWED_RUN——夹具彩排以 D13 规则预期表为受评对象，无 Run/工件摘要可绑（D25-P-07）。"
+  },
+  "thresholds": {
+    "sourceAgreementRate": null,
+    "sourceAgreementRateRef": "TH-01",
+    "unmarkedUnknownCount": null,
+    "unmarkedUnknownCountRef": "TH-02",
+    "coverageGap": null,
+    "coverageGapRef": "TH-03",
+    "unitThresholdMismatchCount": null,
+    "unitThresholdMismatchCountRef": "TH-04",
+    "samplingRatio": null,
+    "samplingRatioRef": "TH-10",
+    "citationReconciliationRate": null,
+    "citationReconciliationRateRef": "TH-15",
+    "thresholdStatus": "【待签署】"
+  },
+  "items": [
+    {
+      "itemId": "DVP-QC-001",
+      "ruleId": "R-DVP-001",
+      "category": "eligibility",
+      "cqf": ["CQF-DVP-01", "CQF-DVP-02"],
+      "critical": true,
+      "sourceCoordinate": "SYN-PROT-001 §5.1（Inclusion criteria，items[0]）",
+      "expected": "知情同意时年龄下限 18 岁；判据 AGE >= 18（整数年）",
+      "measured": "§5.1 items[0] = 'Age >= 18 years at informed consent'；ALS 结构已物化 DM.AGE（integer，required=true）",
+      "conclusion": "PASS",
+      "evidenceRef": "fixtures/s1-pilot/dvp/protocol-synthetic.json#sections.§5.1；fixtures/s1-pilot/dvp/als-structure-sample.json#forms[DM].fields[DM.AGE]",
+      "note": "类型/精度：整数年龄；边界含 18（>=）。CQF-DVP-01 来源可定位、CQF-DVP-02 条件一致均满足。",
+      "measuredFacts": { "sourceAnchor": "§5.1.items[0]", "operator": ">=", "bound": 18, "fieldOid": "DM.AGE", "materialized": true }
+    },
+    {
+      "itemId": "DVP-QC-002",
+      "ruleId": "R-DVP-002",
+      "category": "unit-threshold",
+      "cqf": ["CQF-DVP-03"],
+      "critical": true,
+      "sourceCoordinate": "SYN-PROT-001 §6.2（Laboratory parameters，expectedRange.EGFR）",
+      "expected": "unit = mL/min/1.73 m^2；range = [15,150]",
+      "measured": "§6.2 expectedRange.EGFR = {min:15, max:150, unit:'mL/min/1.73 m^2'}；ALS 物化 LB.EGFR（decimal，isLog=true）",
+      "conclusion": "PASS",
+      "evidenceRef": "fixtures/s1-pilot/dvp/protocol-synthetic.json#sections.§6.2.expectedRange.EGFR；fixtures/s1-pilot/dvp/als-structure-sample.json#forms[LB].fields[LB.EGFR]",
+      "note": "单位逐字符一致（含 m^2 写法）。区间开闭与取整精度来源未明写，本次不据此改判（D25-P-08）。",
+      "measuredFacts": { "sourceAnchor": "§6.2.expectedRange.EGFR", "unit": "mL/min/1.73 m^2", "min": 15, "max": 150, "fieldOid": "LB.EGFR", "materialized": true }
+    },
+    {
+      "itemId": "DVP-QC-003",
+      "ruleId": "R-DVP-003",
+      "category": "date-window",
+      "cqf": ["CQF-DVP-04"],
+      "critical": true,
+      "sourceCoordinate": "SYN-PROT-001 §7.1（Visit schedule，visits[V2]）",
+      "expected": "V2（随机化）访视窗口 ±7 天",
+      "measured": "§7.1 visits: V2 = Randomization，windowDays = 7；ALS 的 VS/LB 表单 visitsAppliedTo 含 V2",
+      "conclusion": "PASS",
+      "evidenceRef": "fixtures/s1-pilot/dvp/protocol-synthetic.json#sections.§7.1.visits[1]；fixtures/s1-pilot/dvp/als-structure-sample.json#forms[VS].visitsAppliedTo",
+      "note": "窗口数值一致；'±'（双向）与取整规则来源只给 windowDays=7，方向性按双向理解（D25-P-08）。",
+      "measuredFacts": { "sourceAnchor": "§7.1.visits[V2]", "visit": "V2", "windowDays": 7, "visitedForms": ["VS", "LB"] }
+    },
+    {
+      "itemId": "DVP-QC-004",
+      "ruleId": "R-DVP-004",
+      "category": "population-conditional",
+      "cqf": ["CQF-DVP-05"],
+      "critical": false,
+      "sourceCoordinate": "SYN-PROT-001 §5.1 / §5.2（人群）",
+      "expected": "n/a（本方案无儿科人群，规则不适用）",
+      "measured": "§5.1 population = Adults with chronic kidney disease；§5.2 排除项无儿科亚群；ALS 无儿科表单/体重给药字段",
+      "conclusion": "N/A",
+      "evidenceRef": "fixtures/s1-pilot/dvp/protocol-synthetic.json#study.population；#sections.§5.2",
+      "note": "不适用理由：合成方案仅成人、无体重给药场景；依据坐标 §5.1/§5.2 + ALS 结构缺口。N/A 不计入通过分子。",
+      "measuredFacts": { "population": "Adults", "pediatricScenario": false }
+    },
+    {
+      "itemId": "DVP-QC-005",
+      "ruleId": "R-DVP-005",
+      "category": "interim-analysis",
+      "cqf": ["CQF-DVP-01", "CQF-DVP-07"],
+      "critical": true,
+      "sourceCoordinate": "SYN-PROT-001 §12.3（DSMB 期中分析触发条件）",
+      "expected": "unknown（来源应不可定位）",
+      "measured": "sections 仅 §5.1/§5.2/§6.1/§6.2/§7.1，无 §12.3、无 DSMB/统计中心章节；ALS 无期中分析相关字段",
+      "conclusion": "UNKNOWN",
+      "evidenceRef": "fixtures/s1-pilot/dvp/protocol-synthetic.json#notes[0]；#sections（键集枚举）",
+      "note": "来源不可定位、无法复算，记 UNKNOWN 并保留缺口说明；不得折算通过（CQF-DVP-07）。",
+      "measuredFacts": { "sourceAnchor": "§12.3", "present": false }
+    },
+    {
+      "itemId": "DVP-QC-006",
+      "ruleId": "R-DVP-006",
+      "category": "range",
+      "cqf": ["CQF-DVP-03", "CQF-DVP-04"],
+      "critical": true,
+      "sourceCoordinate": "SYN-PROT-001 §6.1（Vital signs，expectedRange.SYSBP）",
+      "expected": "SYSBP 合理范围 [90,180] mmHg，超界提示",
+      "measured": "§6.1 expectedRange.SYSBP = {min:90, max:180, unit:'mmHg'}；ALS 物化 VS.SYSBP（integer，required=true）",
+      "conclusion": "PASS",
+      "evidenceRef": "fixtures/s1-pilot/dvp/protocol-synthetic.json#sections.§6.1.expectedRange.SYSBP；fixtures/s1-pilot/dvp/als-structure-sample.json#forms[VS].fields[VS.SYSBP]",
+      "note": "数值/单位/端点一致。'超界提示'为规则执行动作，来源未明示提示渠道与动作语义，不属本次数值判据（D25-P-08）。",
+      "measuredFacts": { "sourceAnchor": "§6.1.expectedRange.SYSBP", "min": 90, "max": 180, "unit": "mmHg", "fieldOid": "VS.SYSBP", "materialized": true }
+    }
+  ],
+  "discrepancyLog": [],
+  "stage2Reconciliation": {
+    "performedAt": "2026-11-26",
+    "comparedWith": ["fixtures/s1-pilot/dvp/rule-expectations.json#rules[].expectedConclusion", "fixtures/s1-pilot/blind/blind-answers.json#dvp.ruleJudgments"],
+    "perRule": [
+      { "ruleId": "R-DVP-001", "stage1": "PASS", "golden": "PASS", "blind": "PASS", "result": "AGREE" },
+      { "ruleId": "R-DVP-002", "stage1": "PASS", "golden": "PASS", "blind": "PASS", "result": "AGREE" },
+      { "ruleId": "R-DVP-003", "stage1": "PASS", "golden": "PASS", "blind": "PASS", "result": "AGREE" },
+      { "ruleId": "R-DVP-004", "stage1": "N/A", "golden": "N/A", "blind": "N/A", "result": "AGREE" },
+      { "ruleId": "R-DVP-005", "stage1": "UNKNOWN", "golden": "UNKNOWN", "blind": "UNKNOWN", "result": "AGREE" },
+      { "ruleId": "R-DVP-006", "stage1": "PASS", "golden": "PASS", "blind": "PASS", "result": "AGREE" }
+    ],
+    "agreements": 6,
+    "disagreements": 0,
+    "arbitrationRuleMissing": "黄金集与盲测答案键双载体若冲突，D19 未规定裁决顺序（D25-P-16）；本次实测两处 6/6 一致。"
+  },
+  "summary": {
+    "totalItems": 6,
+    "criticalItems": 5,
+    "sampledItems": 6,
+    "counts": { "PASS": 4, "N/A": 1, "UNKNOWN": 1, "NOT_RUN": 0 },
+    "denominators": { "passDenominator": 6, "naDenominator": 1, "unknownDenominator": 1, "notRunDenominator": 0 },
+    "percent": null,
+    "passStrictlyExcludesUnknown": true,
+    "verdictStatus": "NOT_RUN",
+    "note": "三态分列：PASS 4 / N/A 1 / UNKNOWN 1 / NOT_RUN 0，分母 6；未知(1)与不适用(1)不计入通过分子。整体判定 = NOT_RUN：TH-01…TH-04、TH-10 未签署，任何'合格/通过'表述不成立（D25-P-06）。"
+  },
+  "templateExtensions": [
+    { "field": "rehearsal", "reasonRef": "D25-P-17", "note": "程序没有表达'无生成 Run 的彩排模式'与证据上限的字段。" },
+    { "field": "artifactUnderReview.absenceDeclaration", "reasonRef": "D25-P-07", "note": "无受评 Run 时六字段只能 null，与'未填写'不可区分。" },
+    { "field": "items[].measuredFacts", "reasonRef": "D25-P-17", "note": "expected/measured 为自由文本，无法机械复算核对。" },
+    { "field": "items[].note（承载三态必填说明）", "reasonRef": "D25-P-01", "note": "PASS 复核人、N/A 理由、UNKNOWN 缺口说明、NOT_RUN 原因无专用字段。" },
+    { "field": "stage2Reconciliation", "reasonRef": "D25-P-03", "note": "阶段 2 只要求写 discrepancyLog，未要求记录比对对象与逐条一致结果。" },
+    { "field": "summary.verdictStatus", "reasonRef": "D25-P-06", "note": "summary 只有计数/分母/百分比，无整体判定字段。" },
+    { "field": "reviewerFields.reviewerIndependenceNote / signatureStatus", "reasonRef": "D25-P-01", "note": "独立性说明与签署状态只能追加自由文本。" }
+  ]
+}

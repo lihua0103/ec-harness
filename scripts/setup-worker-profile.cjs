@@ -1,83 +1,179 @@
 // Create an isolated DSH worker profile for platform-control's DshProfileExecutor.
 // The worker home is separate from the control/UI home; model credentials stay in the deployment's
 // environment and are not written here.
-const { mkdirSync, writeFileSync, existsSync } = require('node:fs');
+//
+// Default mode writes the locked baseline profile (base + sdk-app + the repository's business
+// bundles). DP04 mode (`--plan <execution-plan.json> --plugin <package-dir>...`) derives the
+// profile from the resolved plan closure instead: the bundle set is exactly the closure's
+// package bundles, deterministic across argument order, and a missing/mismatched provider fails
+// before anything is written.
+const { mkdirSync, writeFileSync, existsSync, readFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
   const index = args.indexOf(name);
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
 };
+const optionAll = (name) => {
+  const values = [];
+  for (let index = 0; index < args.length; index++) {
+    if (args[index] === name && args[index + 1]) values.push(args[index + 1]);
+  }
+  return values;
+};
 const root = path.resolve(__dirname, '..');
 const home = path.resolve(option('--home', path.join(root, '.runtime', 'worker-home')));
 const profile = path.join(home, 'profiles', 'worker');
 const link = (target) => `link:${target.replaceAll('\\', '/')}`;
 
-if (existsSync(profile)) {
-  throw new Error(`Profile already exists; refusing to overwrite configuration: ${profile}. Choose a new --home.`);
-}
-mkdirSync(profile, { recursive: true });
-const manifest = {
-  name: 'dsh-profile-worker',
-  private: true,
-  dependencies: {
-    '@ec-clinical/platform-knowledge': link(path.join(root, 'packages', 'platform-knowledge')),
-    '@ec-clinical/dsh-dm-listing': link(path.join(root, 'plugins', 'dm-listing')),
-    '@ec-clinical/dsh-dm-dvp': link(path.join(root, 'plugins', 'dm-dvp')),
-  },
-  dsh: {
-    profile: {
-      // P0-6：基线写死为 base + sdk-app（sdk-minimal 不叠 dsh-base，行集合不同会整段空转）。
-      bundles: [
-        '@deepseek-ai/dsh-base',
-        '@deepseek-ai/dsh-sdk-app',
-        '@ec-clinical/platform-knowledge',
-        '@ec-clinical/dsh-dm-listing',
-        '@ec-clinical/dsh-dm-dvp',
-      ],
+const BASELINE_BUNDLES = [
+  '@deepseek-ai/dsh-base',
+  '@deepseek-ai/dsh-sdk-app',
+  '@ec-clinical/platform-knowledge',
+];
+const GOVERNANCE_PATCH = [
+  '# Worker governance: runtime plugin installation, native schedule auto-resume and goal tools',
+  '# are disabled. The model/provider route and credentials are deployment inputs; add the llm',
+  '# patch used by the worker environment here. Do not commit credentials.',
+  '- id: tool-plugin-manager',
+  '  disabled: true',
+  '- id: schedule',
+  '  disabled: true',
+  '- id: tool-schedule',
+  '  disabled: true',
+  // P0-6：goal 三行必须写入生成器——base 里 goal/command-goal/tool-goal 默认无 disabled。
+  '- id: goal',
+  '  disabled: true',
+  '- id: command-goal',
+  '  disabled: true',
+  '- id: tool-goal',
+  '  disabled: true',
+  '- id: hmr',
+  '  disabled: true',
+  '',
+].join('\n');
+
+function writeProfile({ dependencies, bundles, assembly }) {
+  if (existsSync(profile)) {
+    throw new Error(`Profile already exists; refusing to overwrite configuration: ${profile}. Choose a new --home.`);
+  }
+  mkdirSync(profile, { recursive: true });
+  const manifest = {
+    name: 'dsh-profile-worker',
+    private: true,
+    dependencies,
+    dsh: {
+      profile: {
+        // P0-6：基线写死为 base + sdk-app（sdk-minimal 不叠 dsh-base，行集合不同会整段空转）。
+        bundles,
+      },
     },
-  },
-};
-writeFileSync(path.join(profile, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-writeFileSync(
-  path.join(profile, 'pnpm-workspace.yaml'),
-  'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n',
-);
-writeFileSync(
-  path.join(profile, 'cordis.yml'),
-  '# Worker profile root: composed from dsh.profile.bundles, cordis.patch.yml, and overlays.\n[]\n',
-);
-writeFileSync(
-  path.join(profile, 'cordis.patch.yml'),
-  [
-    '# Worker governance: runtime plugin installation, native schedule auto-resume and goal tools',
-    '# are disabled. The model/provider route and credentials are deployment inputs; add the llm',
-    '# patch used by the worker environment here. Do not commit credentials.',
-    '- id: tool-plugin-manager',
-    '  disabled: true',
-    '- id: schedule',
-    '  disabled: true',
-    '- id: tool-schedule',
-    '  disabled: true',
-    // P0-6：goal 三行必须写入生成器——base 里 goal/command-goal/tool-goal 默认无 disabled。
-    '- id: goal',
-    '  disabled: true',
-    '- id: command-goal',
-    '  disabled: true',
-    '- id: tool-goal',
-    '  disabled: true',
-    '- id: hmr',
-    '  disabled: true',
-    '',
-  ].join('\n'),
-);
-console.log(`Worker profile written to ${profile}`);
-console.log('Next: add the deployment model/provider patch, run pnpm install in that directory,');
-console.log('then configure platform-control worker.profile=worker, worker.dshHome=<home>,');
-console.log('worker.workspace=<absolute run workspace>, and install @deepseek-ai/dsh-sdk-client.');
-if (args.includes('--install')) {
-  const result = spawnSync('pnpm', ['install'], { cwd: profile, stdio: 'inherit', shell: true });
-  if (result.status !== 0) process.exitCode = result.status ?? 1;
+  };
+  writeFileSync(path.join(profile, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(
+    path.join(profile, 'pnpm-workspace.yaml'),
+    'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n',
+  );
+  writeFileSync(
+    path.join(profile, 'cordis.yml'),
+    '# Worker profile root: composed from dsh.profile.bundles, cordis.patch.yml, and overlays.\n[]\n',
+  );
+  writeFileSync(path.join(profile, 'cordis.patch.yml'), GOVERNANCE_PATCH);
+  if (assembly) {
+    // Evidence for the effective assembly; the profile bytes above carry the same facts.
+    writeFileSync(
+      path.join(home, 'worker-assembly.json'),
+      `${JSON.stringify({
+        planDigest: assembly.planDigest,
+        closureDigest: assembly.closureDigest,
+        bundles: assembly.bundles,
+        plugins: assembly.plugins,
+      }, null, 2)}\n`,
+    );
+  }
+  console.log(`Worker profile written to ${profile}`);
 }
+
+function baselineProfile() {
+  writeProfile({
+    dependencies: {
+      '@ec-clinical/platform-knowledge': link(path.join(root, 'packages', 'platform-knowledge')),
+      '@ec-clinical/dsh-dm-listing': link(path.join(root, 'plugins', 'dm-listing')),
+      '@ec-clinical/dsh-dm-dvp': link(path.join(root, 'plugins', 'dm-dvp')),
+    },
+    bundles: [...BASELINE_BUNDLES, '@ec-clinical/dsh-dm-listing', '@ec-clinical/dsh-dm-dvp'],
+  });
+  console.log('Next: add the deployment model/provider patch, run pnpm install in that directory,');
+  console.log('then configure platform-control worker.profile=worker, worker.dshHome=<home>,');
+  console.log('worker.workspace=<absolute run workspace>, and install @deepseek-ai/dsh-sdk-client.');
+}
+
+async function closureProfile(planPath, pluginDirs) {
+  const controlPath = path.join(root, 'packages', 'platform-control', 'lib', 'index.js');
+  if (!existsSync(controlPath)) {
+    throw new Error(`platform-control must be built first: ${controlPath} missing (run node build.mjs).`);
+  }
+  const control = await import(pathToFileURL(controlPath).href);
+  const plan = JSON.parse(readFileSync(path.resolve(planPath), 'utf8'));
+  const directories = new Map();
+  const installed = pluginDirs.map((input) => {
+    const directory = path.resolve(input);
+    const manifestPath = path.join(directory, 'package.json');
+    const libPath = path.join(directory, 'lib');
+    if (!existsSync(manifestPath)) throw new Error(`--plugin ${directory}: package.json missing`);
+    if (!existsSync(path.join(libPath, 'index.js'))) throw new Error(`--plugin ${directory}: lib/index.js missing (build the plugin first)`);
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const patchPath = path.join(directory, 'cordis.patch.yml');
+    const pluginId = control.pluginIdFrom(manifest, existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : undefined);
+    if (directories.has(manifest.name)) throw new Error(`--plugin ${directory}: duplicate package ${manifest.name}`);
+    directories.set(manifest.name, directory);
+    return {
+      pluginId,
+      pluginVersion: manifest.version,
+      artifactDigest: control.directoryDigest(libPath),
+      packageName: manifest.name,
+    };
+  });
+  const assembly = control.resolveWorkerAssembly({ plan, installed, baseBundles: BASELINE_BUNDLES });
+  const dependencies = { '@ec-clinical/platform-knowledge': link(path.join(root, 'packages', 'platform-knowledge')) };
+  for (const plugin of assembly.plugins) {
+    const directory = directories.get(plugin.packageName);
+    if (!directory) throw new Error(`assembly package ${plugin.packageName} has no --plugin directory`);
+    dependencies[plugin.packageName] = link(directory);
+  }
+  writeProfile({ dependencies, bundles: assembly.bundles, assembly: { ...assembly, planDigest: plan.planDigest } });
+  console.log(`Effective assembly closureDigest=${assembly.closureDigest} bundles=${assembly.bundles.join(',')}`);
+}
+
+async function main() {
+  const planPath = option('--plan');
+  const pluginDirs = optionAll('--plugin');
+  if (planPath !== undefined || pluginDirs.length > 0) {
+    if (!planPath || pluginDirs.length === 0) {
+      throw new Error('--plan <execution-plan.json> and at least one --plugin <package-dir> are required together');
+    }
+    await closureProfile(planPath, pluginDirs);
+  } else {
+    baselineProfile();
+  }
+  if (args.includes('--install')) {
+    const result = spawnSync('pnpm', ['install'], { cwd: profile, stdio: 'inherit', shell: true });
+    if (result.status !== 0) process.exitCode = result.status ?? 1;
+  }
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    // PlatformError codes are the contract; the message alone loses which rule refused.
+    const detail = error instanceof Error
+      ? (typeof error.code === 'string' ? `${error.code}: ${error.message}` : error.message)
+      : String(error);
+    console.error(detail);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { BASELINE_BUNDLES, GOVERNANCE_PATCH };

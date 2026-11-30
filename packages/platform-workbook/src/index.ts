@@ -131,7 +131,18 @@ export class Workbook {
     if (asArray<any>(worksheet.cols?.col).some(c=>['1','true'].includes(c['@hidden']))) throw new WorkbookError('OUTPUT_XLSX_HIDDEN_CONTENT');
     const rows=asArray<any>(worksheet.sheetData?.row);
     if (rows.some(r=>['1','true'].includes(r['@hidden']))) throw new WorkbookError('OUTPUT_XLSX_HIDDEN_CONTENT');
-    const cells=rows.flatMap(r=>asArray<any>(r.c));
+    // A row must carry a valid 1-based sheet row, and every cell it contains must sit on that row.
+    // Without this, r="0" or a cell addressed to another row would pass the rectangle check above.
+    const cells=rows.flatMap(r=>{
+      const rowRef=String(r['@r']??''),rowNumber=Number(rowRef);
+      if(!/^[1-9][0-9]{0,6}$/.test(rowRef)||!Number.isSafeInteger(rowNumber)||rowNumber>1048576)throw new WorkbookError('OUTPUT_XLSX_ROW_REFERENCE');
+      return asArray<any>(r.c).map(c=>{
+        const match=/^[A-Z]{1,3}([1-9][0-9]{0,6})$/.exec(String(c['@r']));
+        // Malformed references keep their own error; only a well-formed ref on the wrong row is a mismatch.
+        if(match&&Number(match[1])!==rowNumber)throw new WorkbookError('OUTPUT_XLSX_CELL_ROW_MISMATCH');
+        return c;
+      });
+    });
     if (cells.length>10000) throw new WorkbookError('TOO_MANY_CELLS');
     if (cells.some(c=>c.f!==undefined || (c['@s'] && c['@s']!=='0'))) throw new WorkbookError('OUTPUT_XLSX_FORMULA_OR_STYLE');
     const strings=cells.some(c=>c['@t']==='s') ? asArray<any>(xml(await this.read('xl/sharedStrings.xml')).sst?.si) : [];

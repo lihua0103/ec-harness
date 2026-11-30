@@ -55,8 +55,8 @@ async function withHost(check: (invoke: (name: string, args: unknown, agent: Ses
 
 function value(result: ToolExecutionResult): Record<string, unknown> {
   assert.equal(result.isError, false);
-  assert.equal(typeof result.value, 'string');
-  return JSON.parse(String(result.value)) as Record<string, unknown>;
+  assert.equal(typeof result.value, 'object');
+  return result.value as Record<string, unknown>;
 }
 
 async function prepare(invoke: (name: string, args: unknown, agent: SessionAgent) => Promise<ToolExecutionResult>, agent: SessionAgent, canary: string): Promise<void> {

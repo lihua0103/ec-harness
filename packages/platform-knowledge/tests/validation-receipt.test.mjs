@@ -11,12 +11,11 @@ import {
 } from '../lib/index.js';
 
 const ctx = { pluginId: 'p' };
-const draft = (id, claims) => ({
-  knowledgeId: id, scope: 'plugin', pluginId: 'p', kind: 'scenario_method',
-  title: '跨进程验证', problemSignal: 'p', cause: 'c', method: 'm',
-  scenarios: [], edc: [], topics: ['receipt'], preconditions: ['p'], notApplicable: ['n'],
-  counterexamples: ['c'], sources: ['s'], claims,
-});
+import { receiptChecker, receiptSeed } from './fixtures/safe-receipt-catalogue.mjs';
+const draft = (id, claims) => {
+  assert.deepEqual(claims, ['claim-a']);
+  return receiptSeed(id);
+};
 
 const suiteFor = (knowledgeId, candidateDigest, overrides = {}) => ({
   id: 'receipt-suite',
@@ -50,7 +49,7 @@ const executeCases = (suite) => suite.cases.map((testCase) => {
 
 test('an in-process executor receipt activates only after every case and claim is verified', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-receipt-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:receiptChecker});
   try {
     const record = service.capture(ctx, draft('receipt.method', ['claim-a']));
     const suite = suiteFor('receipt.method', record.contentDigest);
@@ -74,7 +73,7 @@ test('an in-process executor receipt activates only after every case and claim i
 
 test('an unapproved executor, a stale candidate and mismatched cases are rejected', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-receipt-negative-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:receiptChecker});
   try {
     const record = service.capture(ctx, draft('receipt.stale', ['claim-a']));
     const suite = suiteFor('receipt.stale', record.contentDigest);
@@ -112,7 +111,7 @@ test('an unapproved executor, a stale candidate and mismatched cases are rejecte
     );
 
     // A receipt for a different revision cannot activate a newer candidate.
-    const newer = service.capture(ctx, { ...draft('receipt.stale', ['claim-a']), method: 'm2' }, record.revision);
+    const newer = service.capture(ctx, receiptSeed('receipt.stale', 2), record.revision);
     assert.throws(
       () => service.validateWithReceipt(ctx, 'receipt.stale', newer.revision, request, createValidationReceipt(request, 'executor-1', executeCases(suite)), ['executor-1']),
       /KNOWLEDGE_REQUEST_TARGET_MISMATCH|KNOWLEDGE_REQUEST_DIGEST_MISMATCH/,
@@ -125,7 +124,7 @@ test('an unapproved executor, a stale candidate and mismatched cases are rejecte
 
 test('a repeated receipt is idempotent and a second different receipt for one request is refused', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-receipt-idempotent-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:receiptChecker});
   try {
     const record = service.capture(ctx, draft('receipt.dup', ['claim-a']));
     const suite = suiteFor('receipt.dup', record.contentDigest);
@@ -157,7 +156,7 @@ test('a repeated receipt is idempotent and a second different receipt for one re
 });
 test('a failing case keeps the candidate and records the receipt as evidence', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-receipt-failing-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {safetyChecker:receiptChecker});
   try {
     const record = service.capture(ctx, draft('receipt.failing', ['claim-a']));
     const suite = suiteFor('receipt.failing', record.contentDigest);

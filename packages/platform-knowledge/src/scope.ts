@@ -3,6 +3,7 @@
  *  调用方（模型工具参数、插件）只能在声明内收窄查询，永远不能改写插件身份/租户/区域或跨项目读取。
  *  任何越界都显式拒绝，不做静默回落。 */
 import { KnowledgeService, type SearchOptions } from './service.js';
+import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeSnapshot } from './snapshot-readonly.js';
 import { identifier, validateContext, type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord } from './schema.js';
 import type { ValidationRequest } from './validation-protocol.js';
@@ -144,8 +145,19 @@ export class KnowledgeScopeBoundary {
     if (draft && draft.scope === 'shared') deny('KNOWLEDGE_SCOPE_ESCALATION');
     return this.service.capture(this.context(request), draft, expectedRevision);
   }
-  validate(request: ScopeRequest, knowledgeId: string, revision: number, validatorId: string) {
-    return this.service.validate(this.context(request), knowledgeId, revision, validatorId);
+  captureSafeAbstract(request: ScopeRequest, input: Parameters<KnowledgeService['captureSafeAbstract']>[1]) {
+    if (Object.keys(request).some(key => !['pluginId', 'orgId', 'region'].includes(key)))
+      deny('KNOWLEDGE_SAFE_SHAPE_INVALID');
+    const context = this.context(request);
+    return this.service.captureSafeAbstract({ pluginId: context.pluginId,
+      ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
+      ...(context.region !== undefined ? { region: context.region } : {}),
+    }, input);
+  }
+  /** D29 legacy 收口：门面不提供"无主体即激活"的通道。激活必须由带 Principal 的调用方发起，
+   *  服务层再按 kind 收口（仅 validator 可激活）；工具面固定以 agent 主体调用并因此被拒。 */
+  validate(request: ScopeRequest, knowledgeId: string, revision: number, validatorId: string, principal: KnowledgePrincipal) {
+    return this.service.validate(this.context(request), knowledgeId, revision, validatorId, principal);
   }
   createValidationRequestFor(request: ScopeRequest, knowledgeId: string, revision: number, validatorId: string, actor: string, executionEpoch = 1): ValidationRequest {
     return this.service.createValidationRequestFor(this.context(request), knowledgeId, revision, validatorId, actor, executionEpoch);

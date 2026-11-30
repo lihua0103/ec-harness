@@ -1,0 +1,55 @@
+{
+  "$schema": "s1-pilot/dvp/protocol-synthetic",
+  "fixtureId": "dvp.protocol-synthetic",
+  "nature": "synthetic",
+  "declaration": {
+    "fictional": true,
+    "containsRealPatientData": false,
+    "note": "完全虚构的方案骨架，用于给 DVP 规则提供可复算的来源坐标；不来源于任何真实方案、不复制任何正文。studyId 与访视名均为占位。",
+    "notACompanySOP": true
+  },
+  "study": {
+    "studyId": "SYN-PROT-001",
+    "title": "SYNTHETIC protocol skeleton for DVP fixture",
+    "population": "Adults with chronic kidney disease (fully synthetic)",
+    "design": "Randomized, double-blind, placebo-controlled (synthetic)"
+  },
+  "coordinateConvention": "sourceCoordinate 形如 'SYN-PROT-001 §<节>'，指向本文件下列 sections 中的稳定锚点；D25/D37 可在本文件内独立复核，无需外部正文。",
+  "sections": {
+    "§5.1": {
+      "heading": "Inclusion criteria (synthetic)",
+      "items": ["Age >= 18 years at informed consent", "eGFR within protocol range", "UACR within protocol range"]
+    },
+    "§5.2": {
+      "heading": "Exclusion criteria (synthetic)",
+      "items": ["Type 1 diabetes", "Recent acute kidney injury"]
+    },
+    "§6.1": {
+      "heading": "Vital signs (synthetic)",
+      "fields": ["Systolic blood pressure (mmHg)", "Diastolic blood pressure (mmHg)"],
+      "expectedRange": { "SYSBP": { "min": 90, "max": 180, "unit": "mmHg" }, "DIABP": { "min": 40, "max": 110, "unit": "mmHg" } }
+    },
+    "§6.2": {
+      "heading": "Laboratory parameters (synthetic)",
+      "fields": ["eGFR", "Hemoglobin", "Potassium"],
+      "expectedRange": {
+        "EGFR": { "min": 15, "max": 150, "unit": "mL/min/1.73 m^2" },
+        "HGB": { "min": 11.0, "max": 18.0, "unit": "g/dL" },
+        "K": { "min": 3.5, "max": 5.5, "unit": "mmol/L" }
+      }
+    },
+    "§7.1": {
+      "heading": "Visit schedule and windows (synthetic)",
+      "visits": [
+        { "visit": "V1", "name": "Screening", "windowDays": 0 },
+        { "visit": "V2", "name": "Randomization", "windowDays": 7 },
+        { "visit": "V3", "name": "Week 4", "windowDays": 7 },
+        { "visit": "V4", "name": "End of Treatment", "windowDays": 14 }
+      ]
+    }
+  },
+  "notes": [
+    "本文件不包含 §12.3 或任何 DSMB/统计中心的章节——因此凡引用该坐标的规则应判 UNKNOWN（来源不可定位），不得折算通过。",
+    "本文件仅用于夹具内部来源复算，不是任何真实项目方案。"
+  ]
+}

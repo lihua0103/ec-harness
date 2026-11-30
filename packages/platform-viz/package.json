@@ -4,16 +4,41 @@
   "private": true,
   "type": "module",
   "description": "Shared chart pipeline core used by business plugins; no clinical domain policy.",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./accept": {
+      "types": "./lib/accept.d.ts",
+      "default": "./lib/accept.js"
+    },
+    "./spec": {
+      "types": "./lib/spec.d.ts",
+      "default": "./lib/spec.js"
+    },
+    "./design": {
+      "types": "./lib/design.d.ts",
+      "default": "./lib/design.js"
+    },
+    "./errors": {
+      "types": "./lib/errors.d.ts",
+      "default": "./lib/errors.js"
+    }
+  },
   "devDependencies": {
+    "@ec-clinical/platform-workbook": "link:../platform-workbook",
     "@types/node": "22.20.1",
     "tsx": "4.23.13",
     "typescript": "6.0.3"
   },
-  "engines": { "node": ">=24.9.0" },
+  "engines": {
+    "node": ">=24.9.0"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
     "test": "tsx --test tests/*.test.ts",
-    "verify": "npm run typecheck && npm run test"
+    "verify": "npm run typecheck && npm run build && npm run test"
   }
 }

@@ -1,64 +1,146 @@
-// KA15：每插件检索黄金集。查询→期望 knowledgeId 集合；noHitHonesty 与 crossScopeLeak 显式验收。
-// 默认使用共享构建产物 lib/index.js；种子从各插件构建后的 lib 读取（verify-all 已先 build 各插件）。
+// KA15：知识包内独立黄金集（L01 边界之后）。不再读取任何插件的构建产物 lib 或 manifest：
+// 目录/检查器/用例全部在本文件手写固定，只经 KnowledgeService 的受限种子入口写入，
+// 验证 importSeeds → 检索召回 / facet / no-hit 诚实 / 跨插件隔离，以及 legacy 插件种子形状被拒绝。
+//
+// 明确限制：本文件只证明“知识服务 + 固定合成目录”的检索语义（包内黄金集）；
+// 各业务插件自己声明的 goldenSet（plugins/*/knowledge/manifest.json）仍由各插件的
+// 构建后校验负责（scripts/verify-knowledge-golden.mjs / 插件 verify），此处不导入、不代替。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { KnowledgeService } from '../lib/index.js';
+import { join } from 'node:path';
+import { KnowledgeService, createApprovedAbstractionChecker } from '../src/index.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '../../..');
-const plugin = async (name) => import(pathToFileURL(join(root, 'plugins', name, 'lib', 'index.js')).href);
-const platformPackage = async (name) => import(pathToFileURL(join(root, 'packages', name, 'lib', 'index.js')).href);
-const ctx = (id) => ({ pluginId: id });
+/** 固定的合成抽象：每条由人手工编写，绝不从待测输入派生；检查器只批准这些条目。 */
+const abstraction = (over) => Object.freeze({
+  applicability: Object.freeze(['Synthetic golden records only']),
+  method: over.method,
+  validationStrategy: over.claim,
+  limitations: Object.freeze(['Not a real clinical rule']),
+  syntheticCases: Object.freeze([Object.freeze({ input: over.input, expected: over.input })]),
+  version: over.version ?? '1.0.0',
+});
 
-test('KA15 golden sets: every plugin query retrieves its expected method and no unknown hits leak', async () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'pk-golden-'));
-  const service = new KnowledgeService(join(tmp, 'knowledge.sqlite'));
+const ALPHA_MAP = abstraction({
+  method: 'Map synthetic EDC fields onto the synthetic schema map',
+  claim: 'claim alphamap schema',
+  input: 'alpha-row',
+});
+const BETA_LIST = abstraction({
+  method: 'Check synthetic listing rows against the synthetic schema list',
+  claim: 'claim betalist rows',
+  input: 'beta-row',
+});
+const GAMMA_REPORT = abstraction({
+  method: 'Render the synthetic report table for golden checks',
+  claim: 'claim gammarep table',
+  input: 'gamma-row',
+});
+
+/** 审定的安装目录：抽象 + 它的 facet topics 一起构成允许列表键（精确列表，不是脱敏检测器）。 */
+const CATALOGUE = Object.freeze([
+  Object.freeze({ abstraction: ALPHA_MAP, topics: Object.freeze(['schema.mapping']) }),
+  Object.freeze({ abstraction: BETA_LIST, topics: Object.freeze(['listing.check']) }),
+  Object.freeze({ abstraction: GAMMA_REPORT, topics: Object.freeze(['report.render']) }),
+]);
+const checker = createApprovedAbstractionChecker(CATALOGUE);
+
+/** 固定合成种子：只按名字挑选目录条目，调用方拿不到目录本体。 */
+const seed = (knowledgeId, entry, topics) => ({
+  knowledgeId,
+  topics: [...topics],
+  abstraction: structuredClone(entry),
+});
+const ALPHA = () => seed('golden.map.schema', ALPHA_MAP, ['schema.mapping']);
+const BETA = () => seed('golden.map.listing', BETA_LIST, ['listing.check']);
+const GAMMA = () => seed('golden.report.render', GAMMA_REPORT, ['report.render']);
+
+const A = { pluginId: 'golden-a' };
+const B = { pluginId: 'golden-b' };
+const CANDIDATE = ['CANDIDATE'];
+const ids = (result) => result.items.map((item) => item.knowledgeId).sort();
+
+test('KA15 golden：受限种子导入后按 query/facet 召回，no-hit 诚实，跨插件隔离', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-golden-'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: checker });
   try {
-    // 用例声明只有一处来源：各插件 knowledge/manifest.json 的 goldenSet（含 expectEmpty 负例），
-    // 本测试按声明执行，避免测试与定义各自漂移。
-    const specs = [
-      { name: 'dm-listing', id: 'dm-listing', seeds: 'listingSeeds', version: 'LISTING_SEED_VERSION', con: 'listingKnowledgeContribution' },
-      { name: 'dm-dvp', id: 'dm-dvp', seeds: 'dvpSeeds', version: 'DVP_SEED_VERSION', con: 'dvpKnowledgeContribution' },
-      { name: 'dm-viz', id: 'ec-clinical-dm-viz', seeds: 'vizSeeds', version: 'VIZ_SEED_VERSION', con: 'vizKnowledgeContribution' },
-      { name: 'dm-participants', id: 'ec-clinical-dm-participants', seeds: 'ptSeeds', version: 'PT_SEED_VERSION', con: 'ptKnowledgeContribution' },
-      { dir: 'packages', name: 'platform-control', id: 'ec-platform-control', seeds: 'controlSeeds', version: 'CONTROL_SEED_VERSION', con: 'controlKnowledgeContribution' },
-      { dir: 'packages', name: 'platform-knowledge', id: 'ec-platform-knowledge', seeds: 'knowledgeSeeds', version: 'KNOWLEDGE_SEED_VERSION', con: 'knowledgeKnowledgeContribution' },
-      { dir: 'packages', name: 'platform-workbench', id: 'ec-platform-workbench', seeds: 'workbenchSeeds', version: 'WORKBENCH_SEED_VERSION', con: 'workbenchKnowledgeContribution' },
-    ];
-    for (const spec of specs) {
-      const dir = spec.dir ?? 'plugins';
-      const manifest = JSON.parse(readFileSync(join(root, dir, spec.name, 'knowledge', 'manifest.json'), 'utf8'));
-      const mod = await (dir === 'packages' ? platformPackage(spec.name) : plugin(spec.name));
-      service.registerContribution(mod[spec.con]);
-      const imported = service.importSeeds(spec.id, mod[spec.version], mod[spec.seeds]);
-      assert.equal(imported.conflicts.length, 0, `${spec.name} 种子导入冲突`);
-      const context = ctx(spec.id);
-      const cases = manifest.goldenSet.cases;
-      assert.ok(cases.length > 0, `${spec.name} 黄金集为空`);
-      for (const testCase of cases) {
-        const result = service.search(context, { query: testCase.query, states: ['ACTIVE', 'CANDIDATE'], limit: 100 });
-        if (testCase.expectEmpty) {
-          assert.equal(result.total, 0, `${spec.id} 负例「${testCase.query}」不应命中`);
-          continue;
-        }
-        assert.ok(Array.isArray(testCase.expect) && testCase.expect.length > 0, `${spec.id} 黄金用例「${testCase.query}」缺 expect`);
-        for (const id of testCase.expect)
-          assert.ok(result.items.some((item) => item.knowledgeId === id), `${spec.id} 查询「${testCase.query}」未召回 ${id}`);
-      }
-      const probe = cases.find((testCase) => !testCase.expectEmpty).query;
-      // noHitHonesty：不存在词必须返回 0，不能回落到“最新 N 条”
-      const miss = service.search(context, { query: '完全不存在的黄金集探针词', states: ['ACTIVE', 'CANDIDATE'] });
-      assert.equal(miss.total, 0, `${spec.id} 未命中不诚实`);
-      // crossScopeLeak：其他插件不得看到本插件私有知识
-      const foreign = service.search({ pluginId: `${spec.id}-other` }, { query: probe, states: ['ACTIVE', 'CANDIDATE'] });
-      assert.ok(!foreign.items.some((item) => mod[spec.seeds].some((seed) => seed.knowledgeId === item.knowledgeId)), `${spec.id} 跨插件泄漏`);
-    }
+    // 两个插件各自导入固定合成种子（CANDIDATE，未激活——检索必须如实按状态过滤）。
+    const importedA = service.importSeeds('golden-a', '1', [ALPHA(), BETA()]);
+    assert.equal(importedA.imported, 2);
+    assert.deepEqual(importedA.conflicts, []);
+    assert.equal(service.importSeeds('golden-b', '1', [GAMMA()]).imported, 1);
+    assert.equal(service.search(A, { states: CANDIDATE, limit: 100 }).total, 2);
+    assert.equal(service.search(B, { states: CANDIDATE, limit: 100 }).total, 1);
+
+    // query 召回：每个 probe 只命中它自己的条目。
+    assert.deepEqual(ids(service.search(A, { query: 'alphamap', states: CANDIDATE })), ['golden.map.schema']);
+    assert.deepEqual(ids(service.search(A, { query: 'betalist', states: CANDIDATE })), ['golden.map.listing']);
+    assert.deepEqual(ids(service.search(B, { query: 'gammarep', states: CANDIDATE })), ['golden.report.render']);
+
+    // facet 召回：审定 topics 进入记录并参与检索；未审定 facet 不得“近似命中”。
+    assert.deepEqual(ids(service.search(A, { topics: ['schema.mapping'], states: CANDIDATE })), ['golden.map.schema']);
+    assert.deepEqual(ids(service.search(A, { topics: ['listing.check'], states: CANDIDATE })), ['golden.map.listing']);
+    assert.equal(service.search(A, { topics: ['schema.unknown'], states: CANDIDATE }).total, 0);
+
+    // noHitHonesty：不存在的词必须返回 0，绝不回落到“最新 N 条”。
+    assert.equal(service.search(A, { query: 'zzzz-no-such-golden-term', states: CANDIDATE }).total, 0);
+    // 状态诚实：种子尚未激活，默认 ACTIVE 检索不得把它们当作可用知识。
+    assert.equal(service.search(A, { query: 'alphamap' }).total, 0);
+
+    // crossScopeLeak：另一个插件看不到本插件私有知识（query 与 facet 两个维度）。
+    assert.equal(service.search(B, { query: 'alphamap', states: CANDIDATE }).total, 0);
+    assert.equal(service.search(A, { query: 'gammarep', states: CANDIDATE }).total, 0);
+    assert.equal(service.search(B, { topics: ['schema.mapping'], states: CANDIDATE }).total, 0);
+
+    // 幂等重放：同版本同种子不重复导入，也不改写固定集合。
+    assert.equal(service.importSeeds('golden-a', '1', [ALPHA(), BETA()]).imported, 0);
+    assert.equal(service.search(A, { states: CANDIDATE, limit: 100 }).total, 2);
   } finally {
     service.close();
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('KA15 golden：legacy 插件种子形状与未审定目录条目一律失败关闭、不落库', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-golden-reject-'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: checker });
+  try {
+    assert.equal(service.importSeeds('golden-a', '1', [ALPHA()]).imported, 1);
+
+    // 旧插件种子（title/problemSignal/method/… 自由正文）不再是可写形状。
+    const legacySeed = {
+      knowledgeId: 'golden.legacy', scope: 'plugin', pluginId: 'golden-a', kind: 'technical_method',
+      title: 'Legacy plugin seed', problemSignal: 'synthetic', cause: 'synthetic', method: 'synthetic',
+      scenarios: [], edc: [], topics: ['schema.mapping'], preconditions: ['p'], notApplicable: ['n'],
+      counterexamples: ['c'], sources: ['plugin-lib'], claims: ['legacy claim'],
+    };
+    assert.throws(() => service.importSeeds('golden-a', '2', [legacySeed]), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
+    assert.throws(() => service.capture(A, legacySeed), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
+    // 在合法种子上夹带 legacy 字段同样被拒（形状必须精确）。
+    assert.throws(
+      () => service.importSeeds('golden-a', '2', [{ ...ALPHA(), sources: ['plugin-lib'] }]),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+
+    // 未审定抽象 / 未审定 topics：解析通过、检查器按目录键拒绝（不是恒 ALLOW）。
+    const unapproved = structuredClone(ALPHA_MAP);
+    unapproved.method = 'Unapproved method never installed';
+    assert.throws(
+      () => service.importSeeds('golden-a', '2', [{ ...ALPHA(), knowledgeId: 'golden.unapproved', abstraction: unapproved }]),
+      /KNOWLEDGE_SAFETY_REJECTED/,
+    );
+    assert.throws(
+      () => service.importSeeds('golden-a', '2', [{ ...ALPHA(), knowledgeId: 'golden.refiled', topics: ['schema.mapping', 'listing.check'] }]),
+      /KNOWLEDGE_SAFETY_REJECTED/,
+      'topics 是允许列表键的一部分，调用方不能换 facet',
+    );
+
+    // 失败关闭：被拒批次没有留下任何一行（只有先前合法的一条）。
+    assert.equal(service.search(A, { states: CANDIDATE, limit: 100 }).total, 1);
+    assert.equal(service.search(A, { query: 'Unapproved', states: CANDIDATE }).total, 0);
+  } finally {
+    service.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

@@ -1,0 +1,192 @@
+{
+  "$schema": "s1-qc/templates/dvp-scoring-template",
+  "fixtureId": "qc.dvp-scoring-template",
+  "ticket": "D19",
+  "title": "DVP 候选规则独立 QC 评分模板",
+  "nature": "scoring-template",
+  "version": "v1.0",
+  "status": "TEMPLATE-UNFILLED",
+  "visibility": {
+    "audience": ["D25", "D37", "QA"],
+    "generationAgentAccess": "denied",
+    "note": "评阅侧资产：含规则清单与评分口径，不得提供给生成 Agent，不进模型可读范围与公共 CI 日志（DEV-D19 §3）。"
+  },
+  "declaration": {
+    "purpose": "D25/D37 独立评阅人按 DEV-D19 §1 程序，对 DVP 受评产出逐条记录来源坐标、预期/实测与三态结论。本文件不含任何判定结果。",
+    "boundToFixture": "fixtures/s1-pilot/dvp/rule-expectations.json",
+    "boundToManifest": "fixtures/s1-pilot/MANIFEST.json",
+    "answerKeyLocation": "fixtures/s1-pilot/blind/blind-answers.json（仅评阅人；本模板不复制其内容）",
+    "scoringProcedure": "docs/DEV-D19-QC-PROGRAM.md §1",
+    "businessScope": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §1.2–§1.5",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-01…TH-04、TH-09、TH-10、TH-15（数值留空待签）",
+    "containsRealClinicalBodyText": false,
+    "containsRealPatientData": false,
+    "containsConclusion": false
+  },
+  "triStateLegend": {
+    "PASS": "条件/阈值/单位/边界/例外与来源一致，且逐项『预期 = 实测』。计入通过分子。",
+    "N/A": "本方案/EDC 范围内确无适用场景；须写明为何不适用及依据。不计入通过分子。",
+    "UNKNOWN": "来源不可定位、缺输入、无法复算或存在未决差异。不计入通过分子，也不得折算为通过。",
+    "NOT_RUN": "未抽样、未执行、阈值或输入未签。不计入通过分子。",
+    "excludedFromPass": ["N/A", "UNKNOWN", "NOT_RUN"],
+    "countsAsPass": ["PASS"],
+    "rule": "未知不得折算通过；三态（含 NOT_RUN）分列分母，不得只报单一百分比。"
+  },
+  "criticalCqfSet": ["CQF-DVP-01", "CQF-DVP-02", "CQF-DVP-03", "CQF-DVP-04", "CQF-DVP-06", "CQF-DVP-07"],
+  "sampling": {
+    "frame": "受评产出声明的规则集合 ∪ D13 黄金集规则清单",
+    "frameRef": "fixtures/s1-pilot/dvp/rule-expectations.json#rules",
+    "criticalPolicy": "关键规则 100% 全查，不抽样（D07 §1.3 第 1 条）",
+    "nonCriticalPolicy": "按风险分层抽样；未抽样项记 NOT_RUN 并注明未覆盖",
+    "strata": ["ruleType", "formOrDomain", "crossTable", "touchesCriticalQualityFactor"],
+    "ratio": null,
+    "ratioRef": "TH-10",
+    "thresholdStatus": "【待签署】",
+    "seed": 20261126,
+    "seedRef": "fixtures/s1-pilot/blind/sampling-plan.json#seed",
+    "reproducibility": "记录抽样框/分层/种子/分母/抽样清单摘要；同一夹具同一口径可被第二人复现出同一抽样集",
+    "denominator": null,
+    "denominatorRef": "TH-10"
+  },
+  "reviewProtocol": [
+    "阶段 1 · 独立记录：仅凭冻结来源与受评产出填写 sourceCoordinate/expected/measured/conclusion；期间不得读取 fixtures/s1-pilot/blind/。",
+    "阶段 2 · 比对：阶段 1 完成后与 D13 黄金集及盲测答案键比对；差异逐条登记到 discrepancyLog，不得改写阶段 1 记录。",
+    "阶段 3 · 汇总：按三态分列计数与分母；UNKNOWN/N/A/NOT_RUN 不入分子；空白阈值项记 NOT_RUN；独立性声明与签署。"
+  ],
+  "reviewerFields": {
+    "reviewerRole": null,
+    "reviewerIndependentFromGenerator": null,
+    "conflictOfInterestDeclared": null,
+    "reviewDate": null,
+    "signatureRef": null,
+    "blindAccessLogRef": null
+  },
+  "artifactUnderReview": {
+    "runId": null,
+    "artifactDigest": null,
+    "inputDigests": {
+      "protocol": null,
+      "alsStructure": null,
+      "template": null
+    },
+    "releaseRef": null,
+    "modelRoute": null,
+    "knowledgeBindingRef": null
+  },
+  "thresholds": {
+    "sourceAgreementRate": null,
+    "sourceAgreementRateRef": "TH-01",
+    "unmarkedUnknownCount": null,
+    "unmarkedUnknownCountRef": "TH-02",
+    "coverageGap": null,
+    "coverageGapRef": "TH-03",
+    "unitThresholdMismatchCount": null,
+    "unitThresholdMismatchCountRef": "TH-04",
+    "samplingRatio": null,
+    "samplingRatioRef": "TH-10",
+    "citationReconciliationRate": null,
+    "citationReconciliationRateRef": "TH-15",
+    "thresholdStatus": "【待签署】"
+  },
+  "items": [
+    {
+      "itemId": "DVP-QC-001",
+      "ruleId": "R-DVP-001",
+      "category": "eligibility",
+      "cqf": ["CQF-DVP-01", "CQF-DVP-02"],
+      "critical": true,
+      "sourceCoordinate": null,
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "evidenceRef": null,
+      "note": null
+    },
+    {
+      "itemId": "DVP-QC-002",
+      "ruleId": "R-DVP-002",
+      "category": "unit-threshold",
+      "cqf": ["CQF-DVP-03"],
+      "critical": true,
+      "sourceCoordinate": null,
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "evidenceRef": null,
+      "note": null
+    },
+    {
+      "itemId": "DVP-QC-003",
+      "ruleId": "R-DVP-003",
+      "category": "date-window",
+      "cqf": ["CQF-DVP-04"],
+      "critical": true,
+      "sourceCoordinate": null,
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "evidenceRef": null,
+      "note": null
+    },
+    {
+      "itemId": "DVP-QC-004",
+      "ruleId": "R-DVP-004",
+      "category": "population-conditional",
+      "cqf": ["CQF-DVP-05"],
+      "critical": false,
+      "sourceCoordinate": null,
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "evidenceRef": null,
+      "note": null
+    },
+    {
+      "itemId": "DVP-QC-005",
+      "ruleId": "R-DVP-005",
+      "category": "interim-analysis",
+      "cqf": ["CQF-DVP-01", "CQF-DVP-07"],
+      "critical": true,
+      "sourceCoordinate": null,
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "evidenceRef": null,
+      "note": null
+    },
+    {
+      "itemId": "DVP-QC-006",
+      "ruleId": "R-DVP-006",
+      "category": "range",
+      "cqf": ["CQF-DVP-03", "CQF-DVP-04"],
+      "critical": true,
+      "sourceCoordinate": null,
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "evidenceRef": null,
+      "note": null
+    }
+  ],
+  "discrepancyLog": [],
+  "summary": {
+    "totalItems": 6,
+    "criticalItems": 5,
+    "sampledItems": null,
+    "counts": {
+      "PASS": null,
+      "N/A": null,
+      "UNKNOWN": null,
+      "NOT_RUN": null
+    },
+    "denominators": {
+      "passDenominator": null,
+      "naDenominator": null,
+      "unknownDenominator": null,
+      "notRunDenominator": null
+    },
+    "percent": null,
+    "passStrictlyExcludesUnknown": true,
+    "note": "三态分列分母；不得只报单一百分比。模板态计数、分母与百分比全为空，签署后回填（TH-01…TH-04、TH-10）。"
+  }
+}

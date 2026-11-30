@@ -1,0 +1,73 @@
+{
+  "fixtureSet": "s1-listing-rerun",
+  "ticket": "D31",
+  "title": "Manual Listing 换批对账与纯 JS 引擎复跑记录（合成切片）",
+  "version": "v1.0",
+  "frozenDate": "2026-11-26",
+  "upstreamRefs": [
+    "docs/DEV-D31-LISTING-BATCH-RERUN.md",
+    "docs/DEV-D19-QC-PROGRAM.md §2",
+    "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §2.1–§2.4",
+    "docs/DEV-D25-REHEARSAL-RECORD.md（交叉核对，只读引用）",
+    "fixtures/s1-pilot/MANIFEST.json（D13 v1.0，只读绑定）",
+    "plugins/dm-listing/src/comparison.ts（batch-comparison-v1，摘要绑定）",
+    "docs/DEV-D06-QA-TRACEABILITY.md（CQF-LST-*/TH-05…TH-09）"
+  ],
+  "boundary": {
+    "containsRealPatientData": false,
+    "containsRealClinicalBodyText": false,
+    "containsConclusion": "synthetic-execution-only",
+    "evidenceLevel": "ENGINEERING_VERIFIED",
+    "generationAgentAccess": "denied",
+    "audience": [
+      "D31",
+      "D37",
+      "D36",
+      "QA"
+    ],
+    "changeControl": "任何变更须受控再冻结：改内容→重算摘要→更新本清单→node fixtures/s1-listing-rerun/verify.mjs 全绿（并保持 D13 与引擎模块摘要绑定）",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-05…TH-09（留空待签；本目录预填阈值 0 个）",
+    "notRun": [
+      "独立 R 复跑",
+      "复跑 vs 交付工件差异分类",
+      "旧批次产物不覆盖",
+      "独立三要素",
+      "真实模型切片"
+    ]
+  },
+  "digestAlgorithm": "sha256",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "5bae1fdff600aa475072582b412b79a7e09106d41973e87c4e17d11bc58dd905",
+      "bytes": 3465,
+      "nature": "documentation",
+      "source": "synthetic (D13 fixtures; no real patient data)",
+      "description": "目录说明、边界、校验与再冻结"
+    },
+    {
+      "path": "run-suite.mts",
+      "sha256": "c19346e21d553e0adbaf193def7588ea4f1f82195faf948d8a44a37f15e53285",
+      "bytes": 1394,
+      "nature": "validator-runner",
+      "source": "synthetic (D13 fixtures; no real patient data)",
+      "description": "实装 comparisonMethodSuite 9 个固定用例执行器（经插件 tsx）"
+    },
+    {
+      "path": "verify.mjs",
+      "sha256": "80c124225e1a5615dc91f73f2a9ae84fb0230013b991152ef10e283a3bd4e768",
+      "bytes": 25161,
+      "nature": "verification-script",
+      "source": "synthetic (D13 fixtures; no real patient data)",
+      "description": "摘要自校验 + D13 绑定 + 实装引擎复算 + 文档要点"
+    },
+    {
+      "path": "rerun-record.json",
+      "sha256": "5b9baf513ed94b2557874b8fe115af306438c8e286d0ac82aa9ab1d3ac4ae210",
+      "bytes": 25652,
+      "nature": "rerun-record",
+      "source": "synthetic (D13 fixtures; no real patient data)",
+      "description": "换批对账与引擎复跑机器记录（逐批/逐行/12 项/9 用例/NOT_RUN）"
+    }
+  ]
+}

@@ -8,8 +8,13 @@
 # 应用方式（二选一，回退以移除叠加层/取消 disabled 为单位）：
 # 1. 启动叠加：dsh web 启动参数追加 `--patch <repo>/packages/platform-workbench/employee-web.patch.yml`
 #    （不改 profile 目录，适合隔离装配探针）。
-# 2. profile 层合并：node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/web
-#    （幂等合并进该 profile 的 cordis.patch.yml 用户层；--rollback 移除）。
+# 2. profile 层合并：node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee
+#    （幂等合并进该 profile 的 cordis.patch.yml 用户层；--rollback 移除；--check 只校验不改写）。
+#
+# D10 冻结（2026-11-26）：下列 disabled 行 id 集合就是员工宿主的有效配置契约，恰好 8 行，顺序即脚本
+# 写入顺序。增删任何一行都会改变员工默认可达面（原生 Chat 的会话/流/问答行不在其中，不得加入），
+# 必须同步 D10 的分流结论与 packages/platform-workbench/tests/host-profile-rows.test.ts 的断言，
+# 不允许静默漂移。运维宿主使用 operations-web.patch.yml，不叠加本文件。
 - id: ui-sidebar
   disabled: true
 - id: tool-plugin-manager

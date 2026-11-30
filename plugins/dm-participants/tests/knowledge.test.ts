@@ -129,7 +129,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       apply(makeContext(bare as unknown as Record<string, unknown>) as never);
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
       assert.ok(methods, '插件装配必须完成并注册方法工具');
-      const payload = JSON.parse(await methods!.execute({ topic: 'channel' }, {}));
+      const payload = (await methods!.execute({ topic: 'channel' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
       assert.ok(tools.some((tool) => tool.name === 'pt_viz_build'), '普通工具不得因种子降级而缺失');
     } finally { bare.close(); rmSync(bareRoot, { recursive: true, force: true }); }
@@ -144,7 +144,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
         search,
       }) as never);
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
-      const payload = JSON.parse(await methods!.execute({ topic: 'channel' }, {}));
+      const payload = (await methods!.execute({ topic: 'channel' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.result.imported, ptSeeds.length);
     } finally { installed.close(); rmSync(installedRoot, { recursive: true, force: true }); }
   } finally { for (const cleanup of cleanups) cleanup(); }

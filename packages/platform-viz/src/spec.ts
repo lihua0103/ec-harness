@@ -283,6 +283,9 @@ export interface LayoutIssue {
 /** Layout validation collects every issue instead of failing on the first one. */
 export function validateLayout(layout: Layout, specs: ChartSpec[]): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
+  if (!layout || typeof layout !== 'object' || !Array.isArray(layout.items)) return [{ code: 'LAYOUT_INVALID', i: '' }];
+  if (typeof layout.pageId !== 'string' || !layout.pageId.trim()) issues.push({ code: 'LAYOUT_PAGE_ID_INVALID', i: '' });
+  if (layout.items.some(item => !item || (item.kind !== 'chart' && item.kind !== 'divider'))) return [...issues, { code: 'LAYOUT_ITEM_KIND_INVALID', i: '' }];
   if (layout.columns !== 24) issues.push({ code: 'LAYOUT_COLUMNS_INVALID', i: '' });
   if (layout.rowHeight !== 36) issues.push({ code: 'LAYOUT_ROWHEIGHT_INVALID', i: '' });
   const ids = new Set(specs.map((spec) => spec.id));
@@ -326,6 +329,57 @@ export function validateBundle(bundle: Bundle): Bundle {
   const issues = validateLayout(bundle.layout, bundle.specs);
   if (issues.length) throw new VizError('LAYOUT_INVALID', issues.map((issue) => `${issue.code}@${issue.i}`).join(','));
   return bundle;
+}
+
+/** Only dependencies actually consumed by this page belong in its snapshot.
+ * Baked specs consume embedded options, not session datasets.
+ * P02 fix: dataset references are collected transitively — a spec's option/style may embed
+ * further dataset references (e.g. overlay/reference series), so the closure is recursive. */
+export function pageBundle(bundle: Bundle): Bundle {
+  if (!bundle || !Array.isArray(bundle.datasets) || !Array.isArray(bundle.specs) || !bundle.layout || !Array.isArray(bundle.layout.items)) {
+    fail('BUNDLE_INVALID');
+  }
+  const specs = new Map<string, ChartSpec>();
+  const datasets = new Map<string, Dataset>();
+  const datasetIds = new Set<string>();
+  const collectDataset = (id: string | undefined): void => {
+    if (!id || datasetIds.has(id)) return;
+    const matches = bundle.datasets.filter(dataset => dataset && dataset.id === id);
+    if (matches.length !== 1) fail(matches.length ? 'DATASET_ID_DUPLICATE' : 'DATASET_NOT_FOUND', id);
+    datasetIds.add(id);
+    datasets.set(matches[0]!.id, matches[0]!);
+  };
+  const collectSpec = (spec: ChartSpec): void => {
+    if (specs.has(spec.id)) return;
+    if (spec.mode !== 'data' && spec.mode !== 'baked') fail('SPEC_MODE_REQUIRED', spec.id);
+    specs.set(spec.id, spec);
+    if (spec.mode === 'data') collectDataset(spec.datasetId);
+    // Recursively scan embedded option/style for nested dataset references (P02).
+    const refs = collectDatasetRefs(spec.option);
+    for (const ref of refs) collectDataset(ref);
+    const styleRefs = collectDatasetRefs(spec.style);
+    for (const ref of styleRefs) collectDataset(ref);
+  };
+  for (const item of bundle.layout.items) {
+    if (!item || (item.kind !== 'chart' && item.kind !== 'divider')) fail('LAYOUT_ITEM_KIND_INVALID');
+    if (item.kind !== 'chart') continue;
+    const matches = bundle.specs.filter(spec => spec && spec.id === item.specId);
+    if (matches.length !== 1) fail(matches.length ? 'SPEC_ID_DUPLICATE' : 'SPEC_NOT_FOUND', item.specId);
+    collectSpec(matches[0]!);
+  }
+  return structuredClone({ layout: bundle.layout, specs: [...specs.values()], datasets: [...datasets.values()] });
+}
+
+/** Recursively collect datasetId references embedded in option/style objects. */
+function collectDatasetRefs(value: unknown, out: string[] = []): string[] {
+  if (!value || typeof value !== 'object') return out;
+  if (Array.isArray(value)) { for (const v of value) collectDatasetRefs(v, out); return out; }
+  const obj = value as Record<string, unknown>;
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'datasetId' && typeof v === 'string') out.push(v);
+    else collectDatasetRefs(v, out);
+  }
+  return out;
 }
 
 /** Deterministic render order: rows top-down, then left-right, then key. */

@@ -1,0 +1,82 @@
+{
+  "fixtureSet": "s1-rehearsal",
+  "ticket": "D25",
+  "title": "DVP/Listing 独立 QC 程序彩排资产（已填评分样例）",
+  "version": "v1.0",
+  "frozenDate": "2026-11-26",
+  "upstreamRefs": [
+    "docs/DEV-D19-QC-PROGRAM.md §1–§3",
+    "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §1.2–§2.4",
+    "docs/DEV-D25-REHEARSAL-RECORD.md",
+    "fixtures/s1-pilot/MANIFEST.json (D13 v1.0, 只读引用)",
+    "fixtures/s1-qc/templates/ (D19 v1.0, 形状基准)",
+    "docs/DEV-D06-QA-TRACEABILITY.md (CQF-*/TH-xx)"
+  ],
+  "boundary": {
+    "containsRealPatientData": false,
+    "containsRealClinicalBodyText": false,
+    "containsConclusion": "rehearsal-only",
+    "evidenceLevel": "REHEARSAL_ONLY",
+    "generationAgentAccess": "denied",
+    "audience": [
+      "D25",
+      "D31",
+      "D37",
+      "QA"
+    ],
+    "blindIsolation": "本目录含彩排结论与规则/答案对照，属评阅侧资产；不得提供给生成 Agent，不进模型可读范围与公共 CI 日志（D19 §3）",
+    "changeControl": "任何变更须受控再冻结：改内容→重算摘要→更新本清单→node fixtures/s1-rehearsal/verify.mjs 全绿（并保持 D13 摘要绑定）",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-01…TH-10、TH-15（留空待签；本目录预填阈值 0 个）"
+  },
+  "digestAlgorithm": "sha256",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "50ed689c91a584a09722ff419a4c7ecea93d925891904a2fdcd4852d4ddbd22f",
+      "bytes": 4073,
+      "nature": "documentation",
+      "source": "synthetic (self-described; no real patient data)",
+      "description": "彩排资产边界、目录、校验与再冻结说明"
+    },
+    {
+      "path": "blind-access-record.md",
+      "sha256": "23dfa6d4d530eeeb6086ce0a8cd01c0e67c9324c5f7a344df46d60247ff85151",
+      "bytes": 1848,
+      "nature": "access-record",
+      "source": "synthetic",
+      "description": "盲测与黄金集访问留痕（D19 §3.5 字段，只写角色）"
+    },
+    {
+      "path": "dvp/scoring-filled.json",
+      "sha256": "f1b64431c5156de16916ca8b6d83066b092ce561c894c8ffdd984073c595e2d8",
+      "bytes": 14487,
+      "nature": "scoring-sheet-rehearsal",
+      "source": "synthetic · shape per D19 §1",
+      "description": "DVP 6 条规则已填评分样例（三态 + 阶段 2 比对）"
+    },
+    {
+      "path": "listing/scoring-filled.json",
+      "sha256": "8e2c1674692754b20d53e0085459ceafc7a97c1fbb69545d7556838ba41a6854",
+      "bytes": 19185,
+      "nature": "scoring-sheet-rehearsal",
+      "source": "synthetic · shape per D19 §2",
+      "description": "Listing 12 项已填评分样例（八维、A/B 组、归属复算）"
+    },
+    {
+      "path": "program-issues.json",
+      "sha256": "e57b26333498987dd21ada38fd9840be4d6015834e39dfe577f2b214d23a3c5d",
+      "bytes": 22402,
+      "nature": "program-defect-register",
+      "source": "synthetic",
+      "description": "17 条程序问题 + 3 条观察，回填 D19 v0.2"
+    },
+    {
+      "path": "verify.mjs",
+      "sha256": "298182382571ddd0154a04d8e9f0ebc6e89c7e3eaec10c998c39c798de694483",
+      "bytes": 37942,
+      "nature": "tooling",
+      "source": "synthetic (node builtins only)",
+      "description": "摘要自校验 + 两已填样例不变量与 CSV/来源复算 + 问题登记与文档一致性 + 与 D13 摘要绑定"
+    }
+  ]
+}

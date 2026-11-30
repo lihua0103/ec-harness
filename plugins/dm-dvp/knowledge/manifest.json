@@ -32,7 +32,7 @@
         "firewhen",
         "render"
       ],
-      "claims": 5,
+      "claims": 1,
       "validator": "dm-dvp.methods-suite"
     },
     {
@@ -64,7 +64,7 @@
         "template",
         "change-mark"
       ],
-      "claims": 2,
+      "claims": 1,
       "validator": "dm-dvp.methods-suite"
     },
     {
@@ -72,8 +72,7 @@
       "topics": [
         "template",
         "writer"
-      ],
-      "claims": 3
+      ]
     },
     {
       "knowledgeId": "dm-dvp.conventions.evidence",
@@ -102,6 +101,62 @@
     },
     {
       "knowledgeId": "dm-dvp.template.knobs",
+      "topics": [
+        "template",
+        "writer"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.conventions.querytype-vocab",
+      "topics": [
+        "template",
+        "writer"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.dynamic.type-map",
+      "topics": [
+        "template",
+        "writer"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.conventions.form-name-language",
+      "topics": [
+        "template",
+        "writer"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.fieldlevel.boolean-source",
+      "topics": [
+        "writer",
+        "template"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.id.merged-cell-tokens",
+      "topics": [
+        "template",
+        "design"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.compare.derivations-page",
+      "topics": [
+        "template",
+        "design"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.manualreview.atom-structure",
+      "topics": [
+        "uat",
+        "design"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.template.material-contract",
       "topics": [
         "template",
         "writer"

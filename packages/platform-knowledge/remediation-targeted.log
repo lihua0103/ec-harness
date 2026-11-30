@@ -1,0 +1,27 @@
+(node:29212) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ K01: SQLite write failure is failure, retry is not an in-memory success (95.9566ms)
+✔ K02: second instance and restart replay original binding, with isolated return objects (129.0006ms)
+✔ K02: fingerprint covers declaration, TTL, edc and locale; tenant keys do not collide (87.1912ms)
+✔ K01/K02: mapping write failure rolls back binding and retry returns newly committed result (110.8594ms)
+(node:29492) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:30356) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ K02: concurrent separate writers commit one result and later request replays it (1097.23ms)
+(node:25280) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ L01 default unavailable, checker rejection/exception, unknown fields leave no raw marker (373.1071ms)
+✔ L01 legacy imports, personal draft, projection and corpus cannot bypass safe boundary (73.8302ms)
+✔ L01 restricted seeds import, replay, upgrade and preserve checked dynamic edits (111.4209ms)
+✔ L01 missing or rejecting seed checker fails before batch persistence (285.254ms)
+✔ L01 installed catalogue and Cordis capture allow synthetic validation, activation and withdrawal (103.5427ms)
+✔ L01 checked abstraction is candidate, durable idempotent and atomic (139.8492ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2153.5336

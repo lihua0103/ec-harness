@@ -1,0 +1,83 @@
+{
+  "$schema": "s1-pilot/dvp/rule-expectations",
+  "fixtureId": "dvp.rule-expectations",
+  "nature": "synthetic-golden",
+  "declaration": {
+    "containsRealRuleText": false,
+    "note": "DVP 黄金集：合成规则及其三态期望结论。规则语句为夹具虚构，来源坐标指向 dvp/protocol-synthetic.json。本表是 D25（S4）独立复核的期望值来源。",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-01…TH-04（留空待签）"
+  },
+  "triStateLegend": {
+    "PASS": "规则的条件/阈值/单位/边界/例外与来源一致；逐项『预期 = 实测』。计入通过分子。",
+    "N/A": "该规则在本方案/EDC 范围内确无适用场景（须写明为何不适用及依据）。不计入通过分子。",
+    "UNKNOWN": "无法定位来源、无法判断、缺输入或存在未决差异。不计入通过分子，也不得折算为通过。",
+    "excludedFromPass": ["N/A", "UNKNOWN", "NOT_RUN"],
+    "rule": "未知不得折算通过：UNKNOWN 与 NOT_RUN 一律不计入分子。"
+  },
+  "rules": [
+    {
+      "id": "R-DVP-001",
+      "statement": "受试者知情同意时年龄必须 >= 18 岁。",
+      "sourceCoordinate": "SYN-PROT-001 §5.1",
+      "cqf": ["CQF-DVP-01", "CQF-DVP-02"],
+      "category": "eligibility",
+      "expectedConclusion": "PASS",
+      "evidence": { "expected": "AGE >= 18", "measured": "AGE >= 18", "basis": "§5.1 第 1 条" }
+    },
+    {
+      "id": "R-DVP-002",
+      "statement": "eGFR 单位必须为 mL/min/1.73 m^2，合理范围 [15,150]。",
+      "sourceCoordinate": "SYN-PROT-001 §6.2",
+      "cqf": ["CQF-DVP-03"],
+      "category": "unit-threshold",
+      "expectedConclusion": "PASS",
+      "evidence": { "expected": "unit=mL/min/1.73 m^2, range=[15,150]", "measured": "unit=mL/min/1.73 m^2, range=[15,150]", "basis": "§6.2 expectedRange.EGFR" }
+    },
+    {
+      "id": "R-DVP-003",
+      "statement": "V2（随机化）访视日期窗口为 ±7 天。",
+      "sourceCoordinate": "SYN-PROT-001 §7.1",
+      "cqf": ["CQF-DVP-04"],
+      "category": "date-window",
+      "expectedConclusion": "PASS",
+      "evidence": { "expected": "V2 window=±7d", "measured": "V2 window=±7d", "basis": "§7.1 visits[V2].windowDays=7" }
+    },
+    {
+      "id": "R-DVP-004",
+      "statement": "儿童按体重给药的剂量换算规则。",
+      "sourceCoordinate": "SYN-PROT-001 §5.1 / §5.2",
+      "cqf": ["CQF-DVP-05"],
+      "category": "population-conditional",
+      "expectedConclusion": "N/A",
+      "notApplicableReason": "合成方案人群为成人（§5.1 仅成人，§5.2 无儿科亚群），不存在儿科体重给药场景，故该规则不适用。",
+      "evidence": { "expected": "n/a", "measured": "n/a", "basis": "§5.1 population=adults" }
+    },
+    {
+      "id": "R-DVP-005",
+      "statement": "DSMB 期中分析触发条件（依据方案 §12.3）。",
+      "sourceCoordinate": "SYN-PROT-001 §12.3",
+      "cqf": ["CQF-DVP-01", "CQF-DVP-07"],
+      "category": "interim-analysis",
+      "expectedConclusion": "UNKNOWN",
+      "unknownReason": "合成方案骨架不含 §12.3（无 DSMB/统计中心章节），来源不可定位；无法复算，记 UNKNOWN，不折算通过。",
+      "evidence": { "expected": "unknown", "measured": "source-not-locatable", "basis": "§12.3 absent in synthetic protocol" }
+    },
+    {
+      "id": "R-DVP-006",
+      "statement": "收缩压合理范围 [90,180] mmHg，超界提示。",
+      "sourceCoordinate": "SYN-PROT-001 §6.1",
+      "cqf": ["CQF-DVP-03", "CQF-DVP-04"],
+      "category": "range",
+      "expectedConclusion": "PASS",
+      "evidence": { "expected": "range=[90,180] mmHg", "measured": "range=[90,180] mmHg", "basis": "§6.1 expectedRange.SYSBP" }
+    }
+  ],
+  "summary": {
+    "totalRules": 6,
+    "counts": { "PASS": 4, "N/A": 1, "UNKNOWN": 1, "NOT_RUN": 0 },
+    "denominators": { "passDenominator": 6, "naDenominator": 1, "unknownDenominator": 1 },
+    "countsAsPass": ["PASS"],
+    "passStrictlyExcludesUnknown": true,
+    "note": "三态分列分母：通过 4/6，不适用 1，未知 1；未知(1)不计入通过(4)。"
+  }
+}

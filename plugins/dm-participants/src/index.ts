@@ -1,6 +1,6 @@
 /** 参与者档案图表：数据接入、配置构建、设计稿配对与验收交付。 */
 import type { Context } from '@deepseek-ai/cordis';
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ import {
   type DesignChart,
   type PairResult,
   type RenderModel,
-} from '../../../packages/platform-viz/src/index.js';
+} from '@ec-clinical/platform-viz';
 import { DEFAULT_SCOPE, buildPtModels, type Participant, type PtModels } from './participant-model.js';
 import { PT_CHART_IDS } from './participant-charts.js';
 import {
@@ -154,14 +154,41 @@ export function apply(ctx: Context): void {
     return store;
   };
   const output = {
-    schema: { type: 'string' as const },
-    render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
+    schema: {
+      type: 'object' as const,
+      additionalProperties: true as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        code: { type: 'string' as const },
+        detail: { type: 'string' as const },
+        notice: { type: 'string' as const },
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
   };
-  const run = async (action: () => unknown | Promise<unknown>): Promise<string> => {
+  type Envelope = InferValue<typeof output.schema>;
+  /** B1 字段级：pt_viz_describe_dataset / pt_viz_import_xlsx 的 typed 输出（additionalProperties:true 容忍未列字段，render 不变）。 */
+  const ptDatasetOutput = (extra: Record<string, unknown>) => ({
+    schema: {
+      type: 'object' as const,
+      additionalProperties: true as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        rowCount: { type: 'number' as const },
+        columns: { type: 'array' as const, items: { type: 'json' as const } },
+        ...extra,
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+  });
+  const ptDescribeOutput = ptDatasetOutput({ sheet: { type: 'string' as const } });
+  const ptImportOutput = ptDatasetOutput({ participants: { type: 'number' as const }, sheets: { type: 'array' as const, items: { type: 'json' as const } }, warnings: { type: 'array' as const, items: { type: 'json' as const } }, unknownDomainsNote: { type: 'string' as const } });
+  type PtDatasetResult = InferValue<typeof ptDescribeOutput.schema>;
+  const run = async <T = Envelope>(action: () => unknown | Promise<unknown>): Promise<T> => {
     try {
-      return JSON.stringify(await action());
+      return JSON.parse(JSON.stringify(await action())) as T;
     } catch (error) {
-      if (error instanceof VizError) return JSON.stringify({ ok: false, code: error.code, detail: error.message });
+      if (error instanceof VizError) return { ok: false, code: error.code, detail: error.message } as T;
       if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED'))) {
         const cancelled = new Error('PT_OPERATION_CANCELLED');
         cancelled.name = 'AbortError';
@@ -311,9 +338,9 @@ export function apply(ctx: Context): void {
       description:
         '读清洗后的参与者 canonical 工作簿：participants 表必需，labs/aes/visits/epro/pills/queries/dose/eligibility 可选；缺列显式报错，整域缺席记 unknown；原始行保留为 provenance，不回传行内容。',
       parameters: { path: { ...required, description: '工作簿路径（本地可读）。' } },
-      output,
+      output: ptImportOutput,
       async execute(args, exec) {
-        return run(async () => {
+        return run<PtDatasetResult>(async () => {
           const imported = await importParticipantsWorkbook(args.path);
           const store = storeOf(exec);
           store.imported = imported;
@@ -344,9 +371,9 @@ export function apply(ctx: Context): void {
       parameters: {
         sheet: { ...string, description: '表名，默认 participants。' },
       },
-      output,
+      output: ptDescribeOutput,
       async execute(args, exec) {
-        return run(() => {
+        return run<PtDatasetResult>(() => {
           const store = storeOf(exec);
           if (!store.imported) throw new VizError('IMPORT_REQUIRED', 'run pt_viz_import_xlsx first');
           const name = args.sheet ?? 'participants';

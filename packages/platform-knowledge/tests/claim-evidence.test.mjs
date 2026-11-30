@@ -5,20 +5,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService, digest } from '../lib/index.js';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
 const ctx = { pluginId: 'p' };
-const draft = (id, claims) => ({
-  knowledgeId: id, scope: 'plugin', pluginId: 'p', kind: 'scenario_method',
-  title: '声明与用例绑定', problemSignal: 'p', cause: 'c', method: 'm',
-  scenarios: [], edc: [], topics: ['claim-evidence'], preconditions: ['p'], notApplicable: ['n'],
-  counterexamples: ['c'], sources: ['s'], claims,
-});
 
 test('structured claim evidence binds claims to executed cases and rejects invalid references', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-claim-evidence-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: safeChecker });
   try {
-    const rec = service.capture(ctx, draft('claim.evidence', ['claim-a']));
+    const rec = service.capture(ctx, safeSeed('claim.evidence', 'claimA'));
     const base = {
       id: 'evidence-suite', version: '1.0.0', knowledgeIds: ['claim.evidence'],
       cases: [
@@ -44,7 +39,7 @@ test('structured claim evidence binds claims to executed cases and rejects inval
     assert.equal(receipt.claimEvidence.valid, true);
 
     // 向后兼容：未声明 evidence 的套件仍按 claims/coverage 激活。
-    const legacy = service.capture(ctx, draft('legacy.evidence', ['claim-legacy']));
+    const legacy = service.capture(ctx, safeSeed('legacy.evidence', 'claimLegacy'));
     service.registerValidator('p', {
       ...base,
       id: 'legacy-suite', knowledgeIds: ['legacy.evidence'],

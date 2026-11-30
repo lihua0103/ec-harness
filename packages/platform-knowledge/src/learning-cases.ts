@@ -1,0 +1,189 @@
+/** L3 学习个案与提案（§5 learning.proposeFromCase 行为合同）。
+ *  从 KnowledgeService 抽出的内聚簇：个案打开/清单/处置/可见性/从个案提案。
+ *  capture 由调用方（KnowledgeService）以回调注入，避免回传 service 实例；其余仅依赖 KnowledgeStore 与模块 helper。 */
+import { randomUUID } from 'node:crypto';
+import type { KnowledgeStore } from './store.js';
+import type { KnowledgeContext } from './schema.js';
+import type { KnowledgeDraft, KnowledgeRecord } from './schema.js';
+import type { KnowledgePrincipal } from './identity-scope.js';
+import type { LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from './learning.js';
+import { parseLearningCaseSourceEvent } from './learning.js';
+import { validateContext, identifier, normalizeDraft, digest } from './schema.js';
+
+/** 旧经验写入一律拒绝（与 KnowledgeService.rejectLegacyExperienceWrite 同语义）。 */
+function rejectLegacyExperienceWrite(): void {
+  throw new Error('KNOWLEDGE_SAFE_ABSTRACT_REQUIRED');
+}
+
+/** 个案可见性：租户/插件/项目掩蔽。 */
+export function learningCaseVisible(
+  store: KnowledgeStore,
+  context: KnowledgeContext,
+  caseId: string,
+): LearningCaseRecord {
+  const record = store.learningCaseGet(caseId);
+  if (
+    !record ||
+    record.orgId !== (context.orgId ?? '') ||
+    record.region !== (context.region ?? '') ||
+    record.pluginId !== context.pluginId ||
+    record.projectId !== context.projectId
+  )
+    throw new Error('LEARNING_CASE_NOT_FOUND');
+  return record;
+}
+
+/** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。 */
+export function learningCaseOpen(
+  store: KnowledgeStore,
+  context: KnowledgeContext,
+  input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
+): { case: LearningCaseRecord; duplicate: boolean } {
+  rejectLegacyExperienceWrite();
+  validateContext(context);
+  const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
+  identifier(input.hypothesisKey);
+  if (
+    input.category !== undefined &&
+    (typeof input.category !== 'string' || !input.category.trim() || input.category.length > 160)
+  )
+    throw new Error('LEARNING_CASE_INVALID');
+  const existing = store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
+  if (existing) return { case: learningCaseVisible(store, context, existing.caseId), duplicate: true };
+  const now = new Date().toISOString();
+  const record: LearningCaseRecord = {
+    caseId: randomUUID(),
+    orgId: context.orgId ?? '',
+    region: context.region ?? '',
+    pluginId: context.pluginId,
+    ...(context.projectId !== undefined ? { projectId: context.projectId } : {}),
+    sourceEvent,
+    hypothesisKey: input.hypothesisKey,
+    ...(input.category !== undefined ? { category: input.category } : {}),
+    status: 'PENDING',
+    createdAt: now,
+    updatedAt: now,
+  };
+  try {
+    store.learningCaseInsert(record);
+  } catch (error) {
+    // 并发打开同键个案：唯一索引兜底，返回已存在的个案（与投影台账同样的幂等语义）。
+    const raced = store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
+    if (raced) return { case: learningCaseVisible(store, context, raced.caseId), duplicate: true };
+    throw error;
+  }
+  return { case: record, duplicate: false };
+}
+
+/** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。 */
+export function learningCases(
+  store: KnowledgeStore,
+  context: KnowledgeContext,
+  options: { status?: LearningCaseStatus; limit?: number } = {},
+): LearningCaseRecord[] {
+  validateContext(context);
+  return store.learningCasesList(context, context.pluginId, options);
+}
+
+/** 个案处置：无需复用（NO_REUSABLE）与暂挂（PENDING）都是有效结局；已提案个案不可改判。 */
+export function learningCaseDispose(
+  store: KnowledgeStore,
+  context: KnowledgeContext,
+  caseId: string,
+  disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
+  reason?: string,
+): LearningCaseRecord {
+  validateContext(context);
+  identifier(caseId);
+  const record = learningCaseVisible(store, context, caseId);
+  if (record.status === 'PROPOSED') throw new Error('LEARNING_CASE_ALREADY_PROPOSED');
+  if (!['NO_REUSABLE', 'PENDING', 'CONFLICT'].includes(disposition)) throw new Error('LEARNING_DISPOSITION_INVALID');
+  if (disposition === 'CONFLICT' && (typeof reason !== 'string' || !reason.trim()))
+    throw new Error('LEARNING_DISPOSITION_INVALID');
+  return store.learningCaseUpdateStatus(caseId, disposition, record.proposal);
+}
+
+export type CaptureFn = (context: KnowledgeContext, draft: KnowledgeDraft) => KnowledgeRecord;
+
+/** 从个案提出公共候选：去项目化**新建**记录，不原地改可见性；拒绝直接 ACTIVE、拒绝携带项目身份。
+ *  幂等：同幂等键同内容返回原 candidateRef；同键不同内容返回冲突（不用最后写入覆盖）。
+ *  eventRef 用个案来源事件的真实 runId 与摘要（KA12），候选仍是 CANDIDATE，激活仍走 claims/coverage。 */
+export function proposeFromCase(
+  store: KnowledgeStore,
+  capture: CaptureFn,
+  context: KnowledgeContext,
+  principal: KnowledgePrincipal,
+  input: {
+    caseId: string;
+    /** 私人贡献必须显式选择（§2 界面例子：先看到将提议的去项目化文本、范围和用途）。 */
+    contributionConfirmed: boolean;
+    idempotencyKey: string;
+    draft: Omit<KnowledgeDraft, 'eventRef' | 'scope' | 'pluginId' | 'projectId'> & { scope?: string; projectId?: string };
+  },
+): { knowledgeId: string; revision: number; contentDigest: string; duplicate: boolean; caseId: string } {
+  validateContext(context);
+  identifier(principal.actorId);
+  identifier(input.idempotencyKey);
+  if (input.contributionConfirmed !== true) throw new Error('LEARNING_CONTRIBUTION_NOT_CONFIRMED');
+  const source = learningCaseVisible(store, context, input.caseId);
+  const raw = input.draft as Record<string, unknown>;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('KNOWLEDGE_DRAFT_INVALID');
+  if (raw.state !== undefined) throw new Error('LEARNING_STATE_OVERRIDE_NOT_ALLOWED');
+  if (raw.projectId !== undefined) throw new Error('LEARNING_PROPOSAL_PROJECT_LEAK');
+  if (raw.scope !== undefined && raw.scope !== 'plugin') throw new Error('LEARNING_SCOPE_ESCALATION_NOT_ALLOWED');
+  const normalized = normalizeDraft({
+    ...(raw as unknown as Omit<KnowledgeDraft, 'eventRef' | 'scope' | 'pluginId' | 'projectId'>),
+    scope: 'plugin',
+    pluginId: context.pluginId,
+  });
+  const draftDigest = digest(normalized);
+  // 幂等台账先于个案状态门：同一人工纠错的重复投递（即使个案已转为 PROPOSED）返回原回执（§5），
+  // 相同键不同内容返回冲突——两种情况都不用最后写入覆盖。
+  const tenant = { orgId: context.orgId, region: context.region };
+  const existing = store.learningProposalGet(tenant, input.idempotencyKey);
+  if (existing) {
+    if (existing.draftDigest !== draftDigest) throw new Error('LEARNING_PROPOSAL_CONFLICT');
+    return {
+      knowledgeId: existing.knowledgeId,
+      revision: existing.revision,
+      contentDigest: existing.contentDigest,
+      duplicate: true,
+      caseId: existing.caseId,
+    };
+  }
+  // 仅 PENDING 个案可提案：PROPOSED 已绑定候选，NO_REUSABLE/CONFLICT 是显式处置结局
+  //（可先经 learningCaseDispose(…,'PENDING') 复位再提案，处置留台账）。
+  if (source.status !== 'PENDING') throw new Error(source.status === 'PROPOSED' ? 'LEARNING_CASE_ALREADY_PROPOSED' : 'LEARNING_CASE_NOT_OPEN');
+  const candidate = capture(context, {
+    ...normalized,
+    eventRef: {
+      kind: source.sourceEvent.kind,
+      runId: source.sourceEvent.runId,
+      ...(source.sourceEvent.inputDigest !== undefined ? { inputDigest: source.sourceEvent.inputDigest } : {}),
+      at: new Date().toISOString(),
+    },
+  });
+  store.learningProposalInsert({
+    orgId: context.orgId,
+    region: context.region,
+    idempotencyKey: input.idempotencyKey,
+    caseId: source.caseId,
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    contentDigest: candidate.contentDigest,
+    draftDigest,
+  });
+  store.learningCaseUpdateStatus(source.caseId, 'PROPOSED', {
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    proposedAt: new Date().toISOString(),
+    proposedBy: principal.actorId,
+  });
+  return {
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    contentDigest: candidate.contentDigest,
+    duplicate: false,
+    caseId: source.caseId,
+  };
+}

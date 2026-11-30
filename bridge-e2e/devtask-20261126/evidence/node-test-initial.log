@@ -1,0 +1,28 @@
+✔ R1/R2/R3 last occurrence and lexicographic output (287.5901ms)
+✔ R4 exact negative fractional and large decimal arithmetic (393.2096ms)
+✔ R4/R5 rejects non-decimal forms and caps private diagnostics (374.9723ms)
+✔ R5 missing/extra fields and blank key continue (320.4585ms)
+✔ R5 missing key header (379.7129ms)
+✔ R5 missing sum header (259.3422ms)
+✔ R5 ambiguous key header (283.7428ms)
+✔ R2 invalid last occurrence does not resurrect stale data (431.1631ms)
+✔ R2 structurally invalid last row replaces identifiable key (362.9839ms)
+✔ R8 empty file (332.6278ms)
+✔ R8 BOM only (285.8255ms)
+✔ R8 header only (400.4446ms)
+✔ CSV quoted keys, escaped quote, BOM, CRLF and multiline physical lines (266.382ms)
+✔ CSV malformed quote recovery and EOF error (229.1922ms)
+✔ CSV blank records invalid, final terminator creates no extra row (214.9416ms)
+✔ R6 nonexistent input returns 3 and no output (233.3065ms)
+✔ R6 invalid parameters return 2 without output (1659.3732ms)
+✔ R1 options may be reordered and column order changed (295.1054ms)
+✔ Other output I/O errors return 1 (526.8015ms)
+✔ R7 standalone builtin-only implementation and npm script (10.1996ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8076.0502

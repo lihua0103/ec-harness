@@ -9,6 +9,38 @@ function supportedNode(version) {
   return major > 24 || (major === 24 && minor >= 9);
 }
 
+function validatedBaselineFailure(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'expected an object';
+  if (!Array.isArray(parsed.entries)) return 'entries must be an array';
+  const problems = [];
+  parsed.entries.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`entries[${index}] must be an object`);
+      return;
+    }
+    for (const field of ['rule', 'file', 'target', 'lane']) {
+      if (typeof entry[field] !== 'string' || !entry[field].trim()) problems.push(`entries[${index}].${field} must be a non-empty string`);
+    }
+    if (!Number.isInteger(entry.count) || entry.count < 1) problems.push(`entries[${index}].count must be a positive integer`);
+  });
+  return problems.length ? problems.join('; ') : null;
+}
+
+/** The checker enforces the ratchet itself; the aggregator only proves the baseline exists
+ *  and is well formed, so a missing/typoed file cannot silently disable the gate. */
+function checkBoundaryBaseline(root) {
+  const file = path.join(root, 'scripts', 'boundary-baseline.json');
+  if (!existsSync(file) || !statSync(file).isFile()) return 'scripts/boundary-baseline.json missing (boundary ratchet baseline)';
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    return `scripts/boundary-baseline.json: invalid JSON (${error.message})`;
+  }
+  const problem = validatedBaselineFailure(parsed);
+  return problem ? `scripts/boundary-baseline.json: ${problem}` : null;
+}
+
 function discover(root) {
   const failures = [];
   const targets = [];
@@ -70,6 +102,7 @@ function discover(root) {
     ['scripts/verify-knowledge-coverage.test.mjs', [], 'knowledge coverage gate self-test'],
     ['scripts/accept-knowledge-roles.mjs', [], 'knowledge acceptance by real roles'],
     ['scripts/verify-all.test.cjs', [], 'verification aggregator self-test'],
+    ['scripts/setup-worker-profile.test.mjs', [], 'worker profile assembly check'],
   ]) {
     const entry = path.join(root, file);
     if (!isFile(entry)) failures.push(`${file} missing (required check)`);
@@ -81,6 +114,8 @@ function discover(root) {
     if (!isFile(entry)) failures.push(`prototype ${name}: verify.mjs missing`);
     else targets.push({ name: `prototype ${name} (not product acceptance)`, directory, kind: 'node', args: [entry] });
   }
+  const baselineProblem = checkBoundaryBaseline(root);
+  if (baselineProblem) failures.push(baselineProblem);
   return { failures, targets };
 }
 
@@ -122,7 +157,7 @@ function runVerification(root, { execute = spawnSync, log = console.log, error =
   return { failures, targets, failedCommands };
 }
 
-module.exports = { discover, runVerification, supportedNode };
+module.exports = { discover, runVerification, supportedNode, checkBoundaryBaseline };
 if (require.main === module) {
   if (!supportedNode(process.versions.node)) {
     console.error(`Node ${process.versions.node} is unsupported; require >=24.9.0.`);

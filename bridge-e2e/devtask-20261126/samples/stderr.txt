@@ -1,0 +1,4 @@
+line 6: column "value": invalid decimal or empty value
+line 7: column "value": invalid decimal or empty value
+line 8: column count mismatch
+error_rows=3

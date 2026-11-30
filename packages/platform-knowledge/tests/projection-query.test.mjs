@@ -1,35 +1,72 @@
 // M2-02 智能体侧读取：投影台账按插件过滤、可按结局筛选、条数有上限；不跨插件泄漏。
+// L01 边界之后：captureFromProjection 写入口关闭；历史投影台账由 KnowledgeStore 直接构造合成行，
+// 读侧过滤/筛选/上限/跨插件隔离语义保持不变。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../lib/index.js';
+import { safeChecker } from './fixtures/safe-catalogue.mjs';
+import { withLegacyStore, seedLegacyProjection } from './fixtures/legacy-store.mjs';
 
-const draft = (pluginId, projectId) => ({
-  knowledgeId: 'projection.method', scope: 'project', pluginId, projectId, kind: 'scenario_method',
-  title: '投影方法', problemSignal: 'p', cause: 'c', method: 'm',
-  scenarios: [], edc: [], topics: ['projection'], preconditions: ['p'], notApplicable: ['n'],
-  counterexamples: ['c'], sources: ['s'],
-});
+const makeService = () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-projection-query-'));
+  const path = join(root, 'knowledge.sqlite');
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
+  return {
+    root,
+    path,
+    service,
+    close: () => {
+      service.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+};
+/** 存量投影台账行（边界之前已存在的形态）：直接写临时库，不经过已关闭的写入口。 */
+const seed = (path, over = {}) =>
+  withLegacyStore(path, (store) =>
+    seedLegacyProjection(store, {
+      contributor: 'platform-control',
+      projectionVersion: '1',
+      detail: { seeded: true },
+      ...over,
+    }),
+  );
 
 test('listProjections is per plugin, filterable by outcome and never leaks another plugin', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-projection-query-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const { root, path, service, close } = makeService();
   try {
     const a = { pluginId: 'p', projectId: 'proj-a' };
     const b = { pluginId: 'q', projectId: 'proj-b' };
-    service.captureFromProjection(a, {
-      event: { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' },
-      disposition: 'PENDING_ANALYSIS',
+    // 写入口关闭：两个插件的投递都被拒，不产生任何台账行。
+    assert.throws(
+      () => service.captureFromProjection(a, {
+        event: { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' },
+        disposition: 'PENDING_ANALYSIS',
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+    assert.throws(
+      () => service.captureFromProjection(b, {
+        event: { eventId: 'run-9', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-9' },
+        disposition: 'PENDING_ANALYSIS',
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+    assert.equal(service.listProjections(a).length, 0);
+
+    // 历史台账：插件 p 两条（待分析/候选），插件 q 一条（不得泄漏）。
+    seed(path, {
+      pluginId: 'p', projectionKey: 'legacy-run-1', eventId: 'run-1', outcome: 'PENDING_ANALYSIS',
     });
-    service.captureFromProjection(a, {
-      event: { eventId: 'run-2', contributor: 'platform-control', projectionVersion: '1', kind: 'qc.completed', runId: 'run-2' },
-      draft: draft('p', 'proj-a'),
+    seed(path, {
+      pluginId: 'p', projectionKey: 'legacy-run-2', eventId: 'run-2', outcome: 'CANDIDATE',
+      knowledgeId: 'projection.method',
     });
-    service.captureFromProjection(b, {
-      event: { eventId: 'run-9', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-9' },
-      disposition: 'PENDING_ANALYSIS',
+    seed(path, {
+      pluginId: 'q', projectionKey: 'legacy-run-9', eventId: 'run-9', outcome: 'PENDING_ANALYSIS',
     });
 
     const all = service.listProjections(a);
@@ -46,7 +83,6 @@ test('listProjections is per plugin, filterable by outcome and never leaks anoth
     assert.equal(service.listProjections(a, { limit: 1 }).length, 1, 'limit 生效');
     assert.equal(service.listProjections(a, { limit: 9999 }).length, 2, '超上限被夹紧而不是报错');
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });

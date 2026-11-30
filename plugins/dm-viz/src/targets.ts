@@ -13,7 +13,7 @@ import {
   type Bundle,
   type ChartSpec,
   type Layout,
-} from '../../../packages/platform-viz/src/index.js';
+} from '@ec-clinical/platform-viz';
 
 type Json = Record<string, unknown>;
 

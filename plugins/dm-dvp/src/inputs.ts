@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
-import { Workbook, WorkbookError, type AlsSheetCell, type AlsSheetContent } from '../../../packages/platform-workbook/src/index.js';
+import { Workbook, WorkbookError, type AlsSheetCell, type AlsSheetContent } from '@ec-clinical/platform-workbook';
 import { classifySheet, DvpError, locateInsideDirectory } from './parse.js';
 import { DATA_BOUNDARY_FULL_NOTICE, fullAccess } from './data-boundary.js';
 

@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-26",
+  "description": "D12 ratchet baseline of pre-existing package-boundary violations (D02 §2.2: 13 src + 10 test = 23). New violations fail; entries whose occurrence disappears contract automatically and are reported for removal. lane = remediation lane (P per S1 decision 4 / D02 §4: platform-runtime export convergence S2, platform-viz export convergence S4).",
+  "entries": [
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/artifact-verify.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2：platform-runtime 补 lib 构建，消费者统一走 `.`"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/assembly.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/child-worker.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/cordis.ts",
+      "target": "packages/platform-runtime/src/run.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/http.ts",
+      "target": "packages/platform-runtime/src/run.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/registry.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/runs.ts",
+      "target": "packages/platform-runtime/src/run.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/service.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/service.ts",
+      "target": "packages/platform-runtime/src/run.js",
+      "count": 2,
+      "lane": "P",
+      "note": "D02 §2.2-A；同一文件两处导入 run.js；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/store.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/store.ts",
+      "target": "packages/platform-runtime/src/run.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/src/worker.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-A；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/tests/artifact-verify.test.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/tests/assembly.test.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/tests/frozen-input.test.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/tests/input-schema.test.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/tests/registry.test.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "packages/platform-control/tests/w6-extension-drill.test.ts",
+      "target": "packages/platform-runtime/src/plan.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S2"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "plugins/dm-participants/tests/core.test.ts",
+      "target": "packages/platform-viz/src/accept.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S4：platform-viz 补 lib，测试改走 `.` 或具名子路径"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "plugins/dm-participants/tests/core.test.ts",
+      "target": "packages/platform-viz/src/design.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S4"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "plugins/dm-participants/tests/core.test.ts",
+      "target": "packages/platform-viz/src/spec.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S4"
+    },
+    {
+      "rule": "PACKAGE_SRC_BYPASS",
+      "file": "plugins/dm-participants/tests/data.test.ts",
+      "target": "packages/platform-viz/src/errors.js",
+      "count": 1,
+      "lane": "P",
+      "note": "D02 §2.2-B（测试侧）；整改 S4"
+    }
+  ]
+}

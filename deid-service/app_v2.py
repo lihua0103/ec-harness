@@ -4,6 +4,8 @@ DeID Service v2 - 纯规则引擎版本（无需 AI 推理）
 """
 import re
 import time
+import hashlib
+import hmac
 from pathlib import Path
 from typing import List, Dict, Optional
 from dataclasses import dataclass, asdict
@@ -25,9 +27,29 @@ ENTITY_TYPES = {
 }
 
 # ============ 规则引擎核心 ============
+# 本地固定盐：保证对同一 (类型, 原文) 跨请求、跨实例、跨重启生成同一占位符。
+# 注意：占位符仅为一致性标签，不承担抗碰撞安全职能；生产部署如需抗彩虹表可改为持久化随机盐。
+DEID_HMAC_SALT = b"deid-service-local-mock-salt-v1"
+
+# 实体头部叙述性停用词：正则前缀贪婪会把 "本研究由" 等叙述文字吞进实体，
+# 导致同一实体在不同句式中得到不同映射、破坏原文语义。逐个剥离并回退 span。
+LEADING_STOPWORDS = [
+    "本研究由", "本研究将", "本研究", "研究由", "本", "该", "其", "以及",
+    "由", "和", "与", "及", "或", "的", "在", "为", "是", "向", "从", "对",
+]
+
+# 人名尾部头衔词：标签行与叙述行对"人名+头衔"的边界切分不一致，
+# 映射前统一剥掉尾部头衔（头衔文字保留在原文中，只脱敏人名本身）
+PERSON_TITLE_SUFFIXES = [
+    "主任医师", "副主任医师", "副教授", "研究员", "教授",
+    "医生", "博士", "主任", "讲师", "医师", "药师", "护士",
+]
+
+
 class DeidEngine:
     def __init__(self):
-        self.entity_counter = {}
+        # 一致性映射表：(实体类型, 原文) -> 占位符，同一原文永远同一替换值
+        self.mapping = {}
 
         # 申办方/公司名规则
         self.sponsor_patterns = [
@@ -93,47 +115,100 @@ class DeidEngine:
         for etype, patterns in self.compiled_patterns.items():
             for pattern in patterns:
                 for match in pattern.finditer(text):
-                    # 确定提取哪个组
-                    entity_text = match.group(1) if match.groups() else match.group(0)
+                    # 确定提取哪个组：有捕获组时按捕获组的真实 span 记录，
+                    # 替换时只替换值本身，保留字段标签（如 "申办方："）以维持原语义
+                    if match.groups():
+                        entity_text = match.group(1)
+                        gs, ge = match.start(1), match.end(1)
+                    else:
+                        entity_text = match.group(0)
+                        gs, ge = match.start(), match.end()
                     entity_text = entity_text.strip()
                     if not entity_text:
                         continue
+                    # 剥离实体头部叙述性前缀，保证同一实体在不同句式下归一到同一映射
+                    changed = True
+                    while changed:
+                        changed = False
+                        for w in LEADING_STOPWORDS:
+                            if entity_text.startswith(w) and len(entity_text) - len(w) >= 2:
+                                entity_text = entity_text[len(w):]
+                                gs += len(w)
+                                changed = True
+                                break
                     entities.append({
                         "text": entity_text,
                         "type": etype,
-                        "start": match.start(),
-                        "end": match.end(),
+                        "start": gs,
+                        "end": ge,
                         "confidence": 0.9 if match.groups() else 0.75,
                         "matched_pattern": pattern.pattern[:50],
                     })
 
-        # 去重：保留更具体/置信度高的
+        # 去重：同一 span 只保留置信度最高的一条，保留不同位置的同名实体
         seen = set()
         unique_entities = []
-        for e in sorted(entities, key=lambda x: (-x["confidence"], -len(x["text"]))):
-            key = (e["text"], e["type"])
+        for e in sorted(entities, key=lambda x: (-x["confidence"], -(x["end"] - x["start"]))):
+            key = (e["start"], e["end"])
             if key not in seen:
                 seen.add(key)
                 unique_entities.append(e)
 
         return unique_entities
 
+    def _canonical(self, etype: str, etext: str) -> str:
+        """映射键归一化：人名剥掉尾部头衔，保证同一人在不同句式下同一占位符"""
+        if etype == "PERSON":
+            changed = True
+            while changed and len(etext) > 2:
+                changed = False
+                for t in PERSON_TITLE_SUFFIXES:
+                    if etext.endswith(t) and len(etext) - len(t) >= 2:
+                        etext = etext[: -len(t)]
+                        changed = True
+                        break
+        return etext
+
+    def _placeholder(self, etype: str, etext: str) -> str:
+        """确定性映射：同一 (类型, 原文) 基于 HMAC 永远得到同一占位符（跨请求/实例/重启一致）"""
+        etext = self._canonical(etype, etext)
+        key = (etype, etext)
+        if key not in self.mapping:
+            digest = hmac.new(DEID_HMAC_SALT, f"{etype}|{etext}".encode("utf-8"), hashlib.sha256).hexdigest()
+            n = int(digest[:6], 16)
+            # 极小概率哈希碰撞：线性探测保证不同原文不共用占位符
+            used = {v for (t, _), v in self.mapping.items() if t == etype}
+            ph = f"[{etype}_{n:x}]"
+            while ph in used:
+                n = (n + 1) % 0xFFFFFF
+                ph = f"[{etype}_{n:x}]"
+            self.mapping[key] = ph
+        return self.mapping[key]
+
     def replace(self, text: str, entities: List[Dict]) -> tuple:
-        """替换实体为占位符"""
+        """替换实体为占位符（同一原文 -> 同一占位符）"""
+        # 重叠消解：优先保留更长的匹配，被更长匹配覆盖的短实体丢弃
+        ents = sorted(entities, key=lambda x: (-(x["end"] - x["start"]), x["start"]))
+        kept = []
+        occupied = []
+        for e in ents:
+            if any(not (e["end"] <= s or e["start"] >= t) for (s, t) in occupied):
+                continue
+            kept.append(e)
+            occupied.append((e["start"], e["end"]))
+
+        counts = {}
+        for e in kept:
+            ph = self._placeholder(e["type"], e["text"])
+            e["replaced"] = ph
+            counts[e["type"]] = counts.get(e["type"], 0) + 1
+
         # 按位置倒序替换，避免偏移
-        sorted_entities = sorted(entities, key=lambda x: -x["start"])
         result = text
-        self.entity_counter = {}
+        for e in sorted(kept, key=lambda x: -x["start"]):
+            result = result[:e["start"]] + e["replaced"] + result[e["end"]:]
 
-        for e in sorted_entities:
-            if e["type"] not in self.entity_counter:
-                self.entity_counter[e["type"]] = 0
-            self.entity_counter[e["type"]] += 1
-            placeholder = f"[{e['type']}_{self.entity_counter[e['type']]}]"
-            e["replaced"] = placeholder
-            result = result[:e["start"]] + placeholder + result[e["end"] + len(e["text"]) - (e["end"] - e["start"]):]
-
-        return result, self.entity_counter.copy()
+        return result, counts
 
 # ============ FastAPI 应用 ============
 app = FastAPI(title="DeID Service v2", description="本地文档脱敏服务（纯规则引擎）")
@@ -159,10 +234,10 @@ async def deid_text(request: TextRequest):
 
     return JSONResponse(content={
         "deidentified": deidentified,
-        "entities": entities,
+        "entities": [e for e in entities if e.get("replaced")],
         "processing_time": round(elapsed, 3),
         "stats": counts,
-        "total_entities": len(entities),
+        "total_entities": sum(counts.values()),
     })
 
 @app.post("/api/deid-file")
@@ -178,10 +253,10 @@ async def deid_file(file: UploadFile = File(...)):
     return JSONResponse(content={
         "filename": file.filename,
         "deidentified": deidentified,
-        "entities": entities,
+        "entities": [e for e in entities if e.get("replaced")],
         "processing_time": round(elapsed, 3),
         "stats": counts,
-        "total_entities": len(entities),
+        "total_entities": sum(counts.values()),
     })
 
 @app.get("/api/health")

@@ -1,4 +1,4 @@
-import type { Bundle, ChartSpec, Dataset, Layout } from '../../../packages/platform-viz/src/index.js';
+import type { Bundle, ChartSpec, Dataset, Layout } from '@ec-clinical/platform-viz';
 
 /** dm-viz 宿主层测试本地夹具：只保留 targets 测试所需的最小数据集。 */
 

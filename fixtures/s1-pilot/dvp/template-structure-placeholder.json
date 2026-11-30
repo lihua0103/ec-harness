@@ -1,0 +1,31 @@
+{
+  "$schema": "s1-pilot/dvp/template-structure-placeholder",
+  "fixtureId": "dvp.template-structure-placeholder",
+  "nature": "synthetic-placeholder",
+  "declaration": {
+    "containsRealContent": false,
+    "note": "公司 DVP 模板的结构占位：只登记 sheet 集、列语义与旋钮形态，不含任何真实规则原文、签署人、日期或历史版本。形态依据 docs/DVP-TEMPLATE-SCHEMA.md §1–§9。",
+    "knobValuesArePlaceholders": true
+  },
+  "templateRef": "docs/DVP-TEMPLATE-SCHEMA.md",
+  "sheets": [
+    { "layer": "governance", "name": "Approval Form", "columns": ["Role", "Name", "Signature", "Date"], "note": "签署人与日期列留空（人类填，禁止编造）" },
+    { "layer": "governance", "name": "Cover", "columns": ["Item", "Value"], "note": "值列留空（人类填）" },
+    { "layer": "governance", "name": "Version History", "columns": ["Version", "Version Date", "Modified By", "Comments"], "note": "只写有证据行；日期列留空" },
+    { "layer": "rules", "name": "Edit Checks", "columns": ["Unique ID", "Add/Delete/Update", "Visit(s) Applied To", "Form Name", "Logic", "Query Text", "Query Type?"], "note": "跨字段逻辑核查；Query Type 为可关旋钮，非公司不变量" },
+    { "layer": "rules", "name": "Edit Checks Rave (Field Level)", "columns": ["FormOID", "FormName", "FieldOID", "PreText", "ControlType", "DataFormat", "IsRequired", "QueryFutureDate", "QueryNonConformance"], "note": "字段级配置元数据" },
+    { "layer": "manual", "name": "Manual Review", "columns": ["Listing ID", "Listing Name", "Visits", "Form", "Report Description", "Discrepancy Text", "Column Heading"], "note": "TEST CASE 与评审意见生成时留空" },
+    { "layer": "system", "name": "Subject Status", "columns": ["Status Name", "Condition (【表单.字段】)"], "note": "可选 sheet（旋钮）" },
+    { "layer": "system", "name": "Matrix", "columns": ["DYN_VISIT_*", "Visit", "Forms Shown"], "note": "可选 sheet（旋钮）" },
+    { "layer": "system", "name": "Dynamic", "columns": ["Type", "Name", "Config"], "note": "既有系统配置登记（只读参考，不自动生成）" }
+  ],
+  "knobs": {
+    "governanceOrder": { "value": "未识别，占位默认", "allowed": ["approval-first", "cover-first"], "ref": "DVP-TEMPLATE-SCHEMA §9.3" },
+    "editChecksQueryType": { "value": "未识别，占位默认", "allowed": ["on", "off"], "ref": "DVP-TEMPLATE-SCHEMA §9.3" },
+    "fieldLevelSheetName": { "value": "未识别，占位默认", "allowed": ["Edit Checks Rave", "Edit Checks(Field Level)"], "ref": "DVP-TEMPLATE-SCHEMA §9.3" },
+    "includeProgramming": { "value": "未识别，占位默认", "allowed": [true, false], "ref": "DVP-TEMPLATE-SCHEMA §9.3" },
+    "includeSubjectStatus": { "value": "未识别，占位默认", "allowed": [true, false], "ref": "DVP-TEMPLATE-SCHEMA §9.3" },
+    "includeMatrix": { "value": "未识别，占位默认", "allowed": [true, false], "ref": "DVP-TEMPLATE-SCHEMA §9.3" }
+  },
+  "scaleNote": "任何 Rave/MR/SS/EditChecks/Dynamic 计数在此均为占位说明，不是合格阈值；阈值与分母见 D06 TH-01…TH-04（留空待签）。"
+}

@@ -1,0 +1,280 @@
+{
+  "$schema": "s1-qc/templates/listing-scoring-template",
+  "fixtureId": "qc.listing-scoring-template",
+  "ticket": "D19",
+  "title": "Manual Listing 换批独立 QC 评分模板",
+  "nature": "scoring-template",
+  "version": "v1.0",
+  "status": "TEMPLATE-UNFILLED",
+  "visibility": {
+    "audience": ["D31", "D37", "QA"],
+    "generationAgentAccess": "denied",
+    "note": "评阅侧资产：含核对清单与评分口径，不得提供给生成 Agent，不进模型可读范围与公共 CI 日志（DEV-D19 §3）。"
+  },
+  "declaration": {
+    "purpose": "D31/D37 独立评阅人按 DEV-D19 §2 程序，对换批 Listing 的独立 R 复跑结果逐维记录预期/实测与三态结论。本文件不含任何判定结果。",
+    "boundToFixture": "fixtures/s1-pilot/listing/scenario-expectations.json",
+    "boundKeys": "fixtures/s1-pilot/listing/business-keys.json",
+    "boundToManifest": "fixtures/s1-pilot/MANIFEST.json",
+    "scoringProcedure": "docs/DEV-D19-QC-PROGRAM.md §2",
+    "businessScope": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §2.1–§2.4",
+    "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-05…TH-10、TH-15（数值留空待签）",
+    "containsRealClinicalBodyText": false,
+    "containsRealPatientData": false,
+    "containsConclusion": false
+  },
+  "triStateLegend": {
+    "PASS": "核对项与冻结期望一致，且逐项『预期 = 实测』。计入通过分子。",
+    "N/A": "该核对项在本批次/类型范围内确无适用场景；须写明理由。不计入通过分子。",
+    "UNKNOWN": "无法判断、缺输入或存在未解释差异。不计入通过分子，也不得折算为通过。",
+    "NOT_RUN": "未抽样、未执行、阈值或输入未签。不计入通过分子。",
+    "excludedFromPass": ["N/A", "UNKNOWN", "NOT_RUN"],
+    "countsAsPass": ["PASS"],
+    "rule": "未知不得折算通过；三态（含 NOT_RUN）分列分母，不得只报单一百分比。"
+  },
+  "dimensions": [
+    "key",
+    "rows",
+    "attribution",
+    "ruleHits",
+    "necessaryOutputs",
+    "rerunDiff",
+    "boundaryCases",
+    "nonInheritance"
+  ],
+  "rerunRequirements": {
+    "independence": ["独立人员", "独立环境", "独立运行"],
+    "reusedGeneratorResults": false,
+    "frozenInputs": ["需求/spec sheet", "ALS/结构", "批次 A 数据快照与摘要", "批次 B 数据快照与摘要", "交付 R 程序与依赖版本"],
+    "scenarioCoverage": ["BC-EMPTY 空结果", "BC-SINGLE 单行", "BC-MISSING-KEY 缺失键", "BC-SWAP 换批"],
+    "environmentRecord": ["R 版本", "依赖清单/摘要", "程序摘要", "执行身份（角色）", "运行起止时间"],
+    "noOverwrite": "独立复跑与修订写新工件；旧批次产物、旧运行日志、旧 QC 结论保留可查、不覆盖（CQF-LST-07）",
+    "batchIdentity": "批次身份 = 快照 + 摘要 + 源版本 + 可重取条件；文件路径不作为版本"
+  },
+  "nonInheritance": {
+    "default": "不继承",
+    "triggers": [
+      { "id": "T1", "condition": "数据批次变化（A→B 或任一批次内容变更）" },
+      { "id": "T2", "condition": "R 程序变更（程序摘要变化）" },
+      { "id": "T3", "condition": "需求/spec 或模板修订" },
+      { "id": "T4", "condition": "ALS/结构变化" },
+      { "id": "T5", "condition": "输出工件重生成" },
+      { "id": "T6", "condition": "环境/版本变化影响结果" }
+    ],
+    "decision": null,
+    "decisionDomain": ["INHERIT", "NOT_INHERIT"],
+    "decisionStatus": "【待签署】",
+    "impactAssessmentRef": null,
+    "assessedByRole": null,
+    "triggeredIds": []
+  },
+  "batches": {
+    "A": {
+      "role": "baseline",
+      "expectedDigestRef": "fixtures/s1-pilot/listing/batch-A.csv",
+      "inputDigest": null,
+      "snapshotRef": null,
+      "sourceVersion": null
+    },
+    "B": {
+      "role": "change-batch",
+      "expectedDigestRef": "fixtures/s1-pilot/listing/batch-B.csv",
+      "inputDigest": null,
+      "snapshotRef": null,
+      "sourceVersion": null
+    }
+  },
+  "environment": {
+    "rVersion": null,
+    "dependencyDigest": null,
+    "programDigest": null,
+    "executionRole": null,
+    "runStart": null,
+    "runEnd": null,
+    "runLogRefs": []
+  },
+  "checklist": [
+    {
+      "checkId": "LST-KEY-A",
+      "dimension": "key",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.A.keyUniqueness；fixtures/s1-pilot/listing/business-keys.json#keyCandidateChain",
+      "refs": ["TH-05", "CQF-LST-02"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-ROW-A",
+      "dimension": "rows",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.A.rowCount",
+      "refs": ["TH-06", "CQF-LST-06"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-HIT-A",
+      "dimension": "ruleHits",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.A.ruleHitCounts",
+      "refs": ["TH-06", "CQF-LST-03"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-OUT-A",
+      "dimension": "necessaryOutputs",
+      "batch": "A",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#requiredColumns；#necessaryOutputs",
+      "refs": ["CQF-LST-06"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-KEY-B",
+      "dimension": "key",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.keyUniqueness；fixtures/s1-pilot/listing/business-keys.json#keyCandidateChain",
+      "refs": ["TH-05", "CQF-LST-02"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-ROW-B",
+      "dimension": "rows",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.rowCount",
+      "refs": ["TH-06", "CQF-LST-06"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-HIT-B",
+      "dimension": "ruleHits",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.ruleHitCounts",
+      "refs": ["TH-06", "CQF-LST-03"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-OUT-B",
+      "dimension": "necessaryOutputs",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#requiredColumns；#necessaryOutputs",
+      "refs": ["CQF-LST-06"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-ATTR-B",
+      "dimension": "attribution",
+      "batch": "B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#batches.B.attribution",
+      "refs": ["CQF-LST-01"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-EDGE-01",
+      "dimension": "boundaryCases",
+      "batch": "A+B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#boundaryAndEmptyCases",
+      "refs": ["TH-08", "CQF-LST-04"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-DIFF-01",
+      "dimension": "rerunDiff",
+      "batch": "A+B",
+      "goldenRef": "fixtures/s1-pilot/listing/scenario-expectations.json#verifiableDifferences",
+      "refs": ["TH-07", "CQF-LST-05"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    },
+    {
+      "checkId": "LST-NINH-01",
+      "dimension": "nonInheritance",
+      "batch": "A+B",
+      "goldenRef": "docs/DEV-D07-DVP-LISTING-PILOT-SCOPE.md §2.4（T1–T6）",
+      "refs": ["TH-09", "CQF-LST-01", "CQF-LST-07"],
+      "expected": null,
+      "measured": null,
+      "conclusion": null,
+      "note": null
+    }
+  ],
+  "diffLog": [],
+  "revisionMap": {
+    "oldArtifactRef": null,
+    "newArtifactRef": null,
+    "overwriteDetected": null,
+    "note": "新批次写新修订；旧产物保留可查。overwriteDetected=true 即 CQF-LST-07 失败（TH-09）。"
+  },
+  "thresholds": {
+    "keyAgreementRate": null,
+    "keyAgreementRateRef": "TH-05",
+    "rowCoverageDeviation": null,
+    "rowCoverageDeviationRef": "TH-06",
+    "rerunUnexplainedDiffCount": null,
+    "rerunUnexplainedDiffCountRef": "TH-07",
+    "boundaryCasePassCount": null,
+    "boundaryCasePassCountRef": "TH-08",
+    "oldArtifactOverwriteCount": null,
+    "oldArtifactOverwriteCountRef": "TH-09",
+    "samplingRatio": null,
+    "samplingRatioRef": "TH-10",
+    "citationReconciliationRate": null,
+    "citationReconciliationRateRef": "TH-15",
+    "thresholdStatus": "【待签署】"
+  },
+  "reviewerFields": {
+    "reviewerRole": null,
+    "reviewerIndependentFromGenerator": null,
+    "conflictOfInterestDeclared": null,
+    "reviewDate": null,
+    "signatureRef": null
+  },
+  "summary": {
+    "totalChecks": 12,
+    "sampledChecks": null,
+    "counts": {
+      "PASS": null,
+      "N/A": null,
+      "UNKNOWN": null,
+      "NOT_RUN": null
+    },
+    "denominators": {
+      "passDenominator": null,
+      "naDenominator": null,
+      "unknownDenominator": null,
+      "notRunDenominator": null
+    },
+    "percent": null,
+    "passStrictlyExcludesUnknown": true,
+    "note": "三态分列分母；不得只报单一百分比。模板态计数、分母与百分比全为空，签署后回填（TH-05…TH-10）。"
+  }
+}

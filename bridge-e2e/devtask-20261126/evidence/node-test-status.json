@@ -1,0 +1,5 @@
+{
+  "command": "node --test",
+  "node": "v24.9.0",
+  "exitCode": 0
+}

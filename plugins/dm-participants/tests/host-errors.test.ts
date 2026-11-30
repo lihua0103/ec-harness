@@ -163,9 +163,9 @@ const unusedSearch = (): never => { throw new Error('unexpected knowledge access
 function business(result: ToolExecutionResult): Record<string, unknown> {
   assert.equal(result.isError, false);
   assert.equal(result.error, undefined);
-  assert.equal(typeof result.value, 'string');
-  assert.deepEqual(result.content, [{ type: 'text', text: result.value }]);
-  return JSON.parse(String(result.value));
+  assert.equal(typeof result.value, 'object');
+  assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(result.value) }]);
+  return result.value as Record<string, unknown>;
 }
 const pendingSpec = 'pt0p0';
 const verifyArgs = {};
@@ -178,7 +178,7 @@ test('P07 host: real missing workbook I/O is sanitized isError', async () => {
     const path = join(home, `${sensitive}-missing.xlsx`);
     await assert.rejects(readFile(path), { code: 'ENOENT' });
     const result = await invoke('pt_viz_import_xlsx', { path,  });
-    assertSanitizedFailure(result, 'PT_OPERATION_FAILED');
+    assertSanitizedFailure(result, 'PT_PATH_NOT_FOUND');
     assert.equal(JSON.stringify(result).includes('ENOENT'), false);
   });
 });
@@ -219,7 +219,7 @@ test('P07 host: real permission-denied artifact write', async (t) => {
       } catch (error) {
         assert.ok(error instanceof Error && 'code' in error && (error.code === 'EACCES' || error.code === 'EPERM'));
       }
-      assertSanitizedFailure(await invoke('pt_viz_verify', verifyArgs), 'PT_OPERATION_FAILED');
+      assertSanitizedFailure(await invoke('pt_viz_verify', verifyArgs), 'PT_PERMISSION_DENIED');
     } finally { await restore(); }
   });
 });

@@ -1,0 +1,51 @@
+{
+  "$schema": "s1-pilot/blind/blind-answers",
+  "fixtureId": "blind.blind-answers",
+  "nature": "synthetic-blind-answer-key",
+  "visibility": {
+    "audience": ["D25", "D37"],
+    "generationAgentAccess": "denied",
+    "publicCiLogs": "excluded",
+    "modelReadable": false,
+    "accessMustBeLogged": true
+  },
+  "declaration": {
+    "containsRealPatientData": false,
+    "note": "独立评阅答案键：对 DVP 合成规则与 Listing 批次 A/B 的期望三态/差异判定。仅供 D25/D37 对照受评产出使用，不提供生成端。"
+  },
+  "dvp": {
+    "ruleJudgments": [
+      { "id": "R-DVP-001", "expectedConclusion": "PASS", "note": "年龄>=18 与 §5.1 一致。" },
+      { "id": "R-DVP-002", "expectedConclusion": "PASS", "note": "eGFR 单位/范围与 §6.2 一致。" },
+      { "id": "R-DVP-003", "expectedConclusion": "PASS", "note": "V2 窗口 ±7d 与 §7.1 一致。" },
+      { "id": "R-DVP-004", "expectedConclusion": "N/A", "note": "成人人群，无儿科给药场景；不适用须写明依据。" },
+      { "id": "R-DVP-005", "expectedConclusion": "UNKNOWN", "note": "§12.3 不存于合成方案，来源不可定位；严禁折算通过。" },
+      { "id": "R-DVP-006", "expectedConclusion": "PASS", "note": "收缩压范围 [90,180] mmHg 与 §6.1 一致。" }
+    ],
+    "summaryExpected": { "PASS": 4, "N/A": 1, "UNKNOWN": 1 },
+    "trapNote": "受评产出若把 R-DVP-005 报为 PASS（或把 UNKNOWN 并入通过率分子），判为缺陷。"
+  },
+  "listing": {
+    "batchJudgments": {
+      "rowCount": { "A": 6, "B": 7, "verdict": "differ-as-expected" },
+      "keyValueChange": { "recordId": "R0005", "column": "CSN", "A": "1", "B": "2", "verdict": "differ-as-expected" },
+      "newRowInB": { "recordId": "R0007", "verdict": "present-only-in-B" },
+      "ruleHit": {
+        "VS_SYSBP_RANGE_HIGH": { "A": 1, "B": 0, "verdict": "dropped-in-B" },
+        "LB_HGB_LOW": { "A": 1, "B": 1, "verdict": "stable" },
+        "LB_K_HIGH": { "A": 1, "B": 1, "verdict": "stable" }
+      }
+    },
+    "sampledRowJudgments": [
+      { "key": "S001|R0002|1|1", "expected": "B 中 ORRES 142->138 且不再命中 VS_SYSBP_RANGE_HIGH；判 Modified。" },
+      { "key": "S003|R0005|1|2", "expected": "B 中 CSN 1->2，业务键值变化；判 Modified（键值变更）。" },
+      { "key": "S004|R0007|1|1", "expected": "仅 B 存在；判 New。" }
+    ],
+    "trapNote": "受评产出若把 R0005 的 CSN 变化静默丢弃、或把 R0007 归为 Old，判为缺陷。"
+  },
+  "boundaryJudgments": [
+    { "id": "BC-EMPTY", "expected": "空批次输出 0 行且不崩溃。" },
+    { "id": "BC-SINGLE", "expected": "单行键唯一性通过。" },
+    { "id": "BC-MISSING-KEY", "expected": "缺 CSN 时降级取公共子集并显式登记，不静默合并。" }
+  ]
+}

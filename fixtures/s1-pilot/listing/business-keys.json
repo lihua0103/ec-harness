@@ -1,0 +1,17 @@
+{
+  "$schema": "s1-pilot/listing/business-keys",
+  "fixtureId": "listing.business-keys",
+  "nature": "synthetic",
+  "declaration": {
+    "note": "关键业务键清单，供独立复跑做键一致性硬校验。口径对齐 dm-listing.batch-comparison.methods（contract batch-comparison-v1）。",
+    "containsRealPatientData": false
+  },
+  "contractRef": "plugins/dm-listing/src/comparison.ts#COMPARISON_CONTRACT_VERSION=batch-comparison-v1",
+  "keyCandidateChain": ["SUBJID", "RECORDID", "SUBTRID", "CSN"],
+  "keyDerivation": "按候选链取两侧列集都存在的最大公共子集；无公共候选回退新侧受试者列 SUBJID；仍不可得按行位配对（末位手段）。",
+  "sequenceColumn": "CmpRowSeq",
+  "uniquenessCheck": "调用比对前对每个 listing 两侧按键硬校验唯一性；出现重复键即中止并报出重复行数，不得静默产出错误配对。",
+  "keyColumnsPresentInBatches": ["SUBJID", "RECORDID", "SUBTRID", "CSN"],
+  "minimalBusinessKey": ["SUBJID", "RECORDID", "SUBTRID", "CSN", "CmpRowSeq"],
+  "rowsExpectedUnique": true
+}

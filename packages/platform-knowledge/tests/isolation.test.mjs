@@ -1,33 +1,35 @@
-/** L1 权威服务隔离（L1 完成定义）：组织/区域/项目隔离覆盖列表、直接 ID、计数、分页、快照与事件日志。 */
+/** L1 权威服务隔离（L1 完成定义）：组织/区域/项目隔离覆盖列表、直接 ID、计数、分页、快照与事件日志。
+ *  L01 之后经验写入只允许受限合成抽象（plugin 域）；项目域/shared 行以“存量”直接写入临时库，
+ *  验证读侧仍按租户/项目/插件隔离，且已关闭的写入入口无副作用。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../lib/index.js';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
+import { withLegacyStore, legacyDraft, seedLegacyRecord } from './fixtures/legacy-store.mjs';
 
-const makeService = () => {
+const makeService = (path) => {
   const root = mkdtempSync(join(tmpdir(), 'pk-iso-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
-  return { root, service };
+  const storePath = path ?? join(root, 'knowledge.sqlite');
+  const service = new KnowledgeService(storePath, { safetyChecker: safeChecker });
+  return { root, path: storePath, service };
 };
 
 const context = (overrides = {}) => ({ pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu', ...overrides });
+const writeContext = (overrides = {}) => {
+  const { projectId: _projectId, ...rest } = { pluginId: 'demo', orgId: 'acme', region: 'eu', ...overrides };
+  return rest;
+};
 
-const baseDraft = (id) => ({
-  knowledgeId: id, scope: 'plugin', pluginId: 'demo', kind: 'technical_method',
-  title: `方法 ${id}`, problemSignal: `信号 ${id}`, cause: '原因', method: '方法',
-  scenarios: [], edc: [], topics: [], preconditions: ['前提'], notApplicable: ['不适用'],
-  counterexamples: ['反例'], sources: ['来源'], claims: [`claim ${id}`],
-});
-
-/** 激活（快照只绑定 ACTIVE 记录；claims/coverage 最小套件）。tenant 缺省 = acme/eu；
- *  显式 { orgId: undefined, region: undefined } 表示无租户（shared）。 */
+/** 激活一条受限合成抽象（claims/coverage 套件绑定当次候选摘要）。tenant 缺省 = acme/eu；
+ *  显式 { orgId: undefined, region: undefined } 表示无租户（本部署语义下对同插件各租户可见）。 */
 const activate = async (service, id, tenant = {}) => {
-  const captured = service.capture(context(tenant), baseDraft(id));
+  const captured = service.capture(writeContext(tenant), safeSeed(id));
   service.registerValidator('demo', {
     id: `suite-${id}`, version: '1', knowledgeIds: [id],
-    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: baseDraft(id).claims }],
+    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: [...captured.claims] }],
     cases: [
       { id: 'pos', group: 'positive', input: 1, expected: 1 },
       { id: 'neg', group: 'negative', input: 2, expected: 2 },
@@ -35,10 +37,10 @@ const activate = async (service, id, tenant = {}) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  await service.validate(context(tenant), id, captured.revision, `suite-${id}`);
+  return service.validate(context(tenant), id, captured.revision, `suite-${id}`);
 };
 
-test('列表/计数/分页：跨租户条目不泄漏，shared 条目全租户可见', async () => {
+test('列表/计数/分页：跨租户条目不泄漏，无租户条目对同插件各租户可见', async () => {
   const { root, service } = makeService();
   try {
     await activate(service, 'acme.a');
@@ -47,7 +49,7 @@ test('列表/计数/分页：跨租户条目不泄漏，shared 条目全租户�
     await activate(service, 'shared.z', { orgId: undefined, region: undefined });
 
     const acme = service.search(context(), { limit: 1 });
-    assert.equal(acme.total, 3, 'acme 看到 2 条本组织 + 1 条 shared');
+    assert.equal(acme.total, 3, 'acme 看到 2 条本组织 + 1 条无租户');
     assert.equal(acme.items.length, 1, '分页只返回当前页');
     const page2 = service.search(context(), { limit: 1, offset: 1 });
     assert.equal(page2.total, 3, '分页 total 不因页大小泄漏或截断');
@@ -66,8 +68,19 @@ test('列表/计数/分页：跨租户条目不泄漏，shared 条目全租户�
   }
 });
 
-test('直接 ID 与事件日志：越权读取 404 掩蔽，日志不可跨租户读取', async () => {
-  const { root, service } = makeService();
+test('直接 ID 与事件日志：越权读取 404 掩蔽，日志不可跨租户读取，项目/共享存量按范围隔离', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-iso-'));
+  const path = join(root, 'knowledge.sqlite');
+  // 存量行：项目域 P-2 与平台 shared 域（边界前写入的形态），只验证读取隔离。
+  withLegacyStore(path, (store) => {
+    seedLegacyRecord(store, legacyDraft({
+      knowledgeId: 'acme.p2', scope: 'project', pluginId: 'demo', projectId: 'P-2', orgId: 'acme', region: 'eu',
+    }));
+    seedLegacyRecord(store, legacyDraft({
+      knowledgeId: 'shared.legacy', scope: 'shared', pluginId: undefined, orgId: 'acme', region: 'eu',
+    }), 'ACTIVE');
+  });
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
     await activate(service, 'acme.a');
     // 直接 ID：另一组织读不到（KNOWLEDGE_NOT_FOUND，与不存在不可区分）
@@ -77,22 +90,30 @@ test('直接 ID 与事件日志：越权读取 404 掩蔽，日志不可跨租�
     assert.throws(() => service.events(context({ orgId: 'other' }), 'acme.a'), /KNOWLEDGE_NOT_FOUND/);
     const events = service.events(context(), 'acme.a');
     assert.ok(events.total >= 1);
-    // 项目隔离：project 记录不出现在其他项目
-    service.capture(context({ projectId: 'P-2' }), { ...baseDraft('acme.p2'), scope: 'project', projectId: 'P-2' });
+    // 项目隔离：P-2 的存量记录不出现在 P-1
     assert.equal(
       service.search(context(), {}).items.filter((r) => r.knowledgeId === 'acme.p2').length,
       0,
       'P-1 上下文看不到 P-2 的项目记录',
     );
     assert.ok(service.search(context({ projectId: 'P-2' }), { states: ['CANDIDATE'] }).items.some((r) => r.knowledgeId === 'acme.p2'));
+    // shared 域：同租户的任意插件可读，跨租户仍掩蔽。
+    assert.equal(service.get(context({ pluginId: 'another' }), 'shared.legacy').knowledgeId, 'shared.legacy');
+    assert.throws(() => service.get(context({ orgId: 'other' }), 'shared.legacy'), /KNOWLEDGE_NOT_FOUND/);
   } finally {
     service.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('快照与学习个案按租户隔离', async () => {
-  const { root, service } = makeService();
+test('快照与学习个案按租户隔离；投影/个案写入入口已关闭且无副作用', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-iso-'));
+  const path = join(root, 'knowledge.sqlite');
+  const legacyCases = withLegacyStore(path, (store) => ({
+    acme: seedLegacyOpenCase(store, 'acme', 'eu', 'h-acme'),
+    other: seedLegacyOpenCase(store, 'other', 'eu', 'h-other'),
+  }));
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
     await activate(service, 'acme.a');
     await activate(service, 'other.a', { orgId: 'other' });
@@ -100,30 +121,88 @@ test('快照与学习个案按租户隔离', async () => {
     assert.deepEqual(acmeSnapshot.records.map((ref) => ref.knowledgeId), ['acme.a']);
     const otherSnapshot = service.snapshot(context({ orgId: 'other' }), 'run-iso');
     assert.deepEqual(otherSnapshot.records.map((ref) => ref.knowledgeId), ['other.a']);
-    // 事件来源（控制面投影）跨组织不互见
-    service.captureFromProjection(context(), {
-      event: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
-      disposition: 'PENDING_ANALYSIS',
-    });
-    service.captureFromProjection(context({ orgId: 'other' }), {
-      event: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
-      disposition: 'PENDING_ANALYSIS',
-    });
-    assert.equal(service.learningCases(context()).length, 0, '投影台账不是个案；打开是显式动作');
-    const openedAcme = service.learningCaseOpen(context(), {
-      sourceEvent: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
+    // 事件来源（控制面投影）写入已关闭：拒绝且不产生投影台账/个案。
+    assert.throws(
+      () => service.captureFromProjection(context(), {
+        event: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
+        disposition: 'PENDING_ANALYSIS',
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+    assert.throws(
+      () => service.captureFromProjection(context({ orgId: 'other' }), {
+        event: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
+        disposition: 'PENDING_ANALYSIS',
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+    assert.equal(service.listProjections(context()).length, 0, '被拒的投影没有台账行');
+    assert.equal(service.projectionMetrics(context()).delivered, 0);
+    assert.throws(() => service.learningCaseOpen(context(), {
+      sourceEvent: { eventId: 'e-2', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
       hypothesisKey: 'h1',
-    });
-    const otherCases = service.learningCases(context({ orgId: 'other' }));
-    assert.deepEqual(otherCases.map((c) => c.caseId), [], '另一组织看不到 acme 的个案');
-    // 同一 event_id 在不同租户是不同事件（租户在幂等键内）
-    const openedOther = service.learningCaseOpen(context({ orgId: 'other' }), {
-      sourceEvent: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
-      hypothesisKey: 'h1',
-    });
-    assert.notEqual(openedOther.case.caseId, openedAcme.case.caseId);
+    }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
+    // 存量个案读取仍按租户隔离：另一组织看不到 acme 的个案，处置掩蔽为 NOT_FOUND。
+    assert.deepEqual(service.learningCases(context({ orgId: 'other' })).map((c) => c.caseId), [legacyCases.other.caseId]);
+    assert.throws(
+      () => service.learningCaseDispose(context({ orgId: 'other' }), legacyCases.acme.caseId, 'NO_REUSABLE', 'x'),
+      /LEARNING_CASE_NOT_FOUND/,
+    );
+    assert.equal(service.learningCaseDispose(context(), legacyCases.acme.caseId, 'NO_REUSABLE', 'x').status, 'NO_REUSABLE');
   } finally {
     service.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('知识检索与反馈不授予跨项目权限：读集由上下文决定，反馈目标必须可见', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-iso-'));
+  const path = join(root, 'knowledge.sqlite');
+  withLegacyStore(path, (store) => {
+    seedLegacyRecord(store, legacyDraft({
+      knowledgeId: 'acme.p2', scope: 'project', pluginId: 'demo', projectId: 'P-2', orgId: 'acme', region: 'eu',
+    }), 'ACTIVE');
+  });
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
+  try {
+    await activate(service, 'acme.p1');
+    const p1 = context();
+    const p2 = context({ projectId: 'P-2' });
+    // 检索读集：P-1 上下文看不到 P-2 的项目知识；P-2 能看到。
+    assert.equal(service.search(p1).items.some((r) => r.knowledgeId === 'acme.p2'), false);
+    assert.ok(service.search(p2).items.some((r) => r.knowledgeId === 'acme.p2'));
+    // 反馈不能成为越权读取通道：跨项目目标与不存在不可区分。
+    assert.throws(
+      () => service.recordFeedback(
+        p1,
+        { actorId: 'synthetic-operator', kind: 'operator', orgId: 'acme', region: 'eu' },
+        { knowledgeId: 'acme.p2', revision: 1, kind: 'USED', runId: 'run-cross-project' },
+      ),
+      /KNOWLEDGE_NOT_FOUND/,
+    );
+    // 快照读集同样只包含该上下文可见的记录。
+    assert.deepEqual(service.snapshot(p1, 'run-iso-read-set').records.map((ref) => ref.knowledgeId), ['acme.p1']);
+  } finally {
+    service.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** 存量个案：与投影台账同一事件键，仅用于读取/处置的隔离回归。 */
+function seedLegacyOpenCase(store, orgId, region, hypothesisKey) {
+  const now = new Date().toISOString();
+  const record = {
+    caseId: `${orgId}-${hypothesisKey}`,
+    orgId,
+    region,
+    pluginId: 'demo',
+    projectId: 'P-1',
+    sourceEvent: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
+    hypothesisKey,
+    status: 'PENDING',
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.learningCaseInsert(record);
+  return store.learningCaseGet(record.caseId);
+}

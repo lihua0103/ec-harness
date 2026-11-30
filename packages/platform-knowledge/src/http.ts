@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { KnowledgeService } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { LearningCaseSourceEvent, LearningCaseStatus, KnowledgeReleaseRecord } from './learning.js';
+import type { ValidationReceiptV2 } from './validation-protocol.js';
 import type { KnowledgeContext } from './schema.js';
 import { readSnapshot } from './snapshot-readonly.js';
 
@@ -35,6 +36,35 @@ export function headerIdentityAuthenticator(options: { token?: string } = {}): K
   };
 }
 
+/** 服务间凭据条目（DSH-006）：token → 固定主体的封闭映射。主体种类/身份完全来自此配置，
+ *  连接转发头与请求体一律不参与——绝不信任客户端自报的 kind/actor/org。 */
+export interface KnowledgeServiceCredential {
+  token: string;
+  principal: KnowledgePrincipal;
+}
+
+/** 服务间路由 authenticator（DSH-006/007）：Bearer token 精确匹配封闭凭据集，命中即返回
+ *  配置的固定 principal；缺失/未命中一律 KNOWLEDGE_AUTH_REQUIRED（不泄露失败细节）。
+ *  与 headerIdentityAuthenticator 分通道使用：员工通道 token 与服务凭据必须不同值
+ *  （resolveHttpConfig 启动时强制），否则普通 token 会进入服务专属路由。 */
+export function credentialAuthenticator(credentials: readonly KnowledgeServiceCredential[]): KnowledgeAuthenticator {
+  const byToken = new Map<string, KnowledgePrincipal>();
+  for (const credential of credentials) {
+    if (!credential || typeof credential.token !== 'string' || !credential.token || !credential.principal) {
+      throw new Error('KNOWLEDGE_CONFIG_INVALID:credential');
+    }
+    if (byToken.has(credential.token)) throw new Error('KNOWLEDGE_CONFIG_INVALID:credential-duplicate');
+    byToken.set(credential.token, credential.principal);
+  }
+  return (request) => {
+    const header = request.headers.authorization;
+    const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
+    const principal = token !== undefined ? byToken.get(token) : undefined;
+    if (!principal) throw new Error('KNOWLEDGE_AUTH_REQUIRED');
+    return principal;
+  };
+}
+
 const NOT_FOUND_CODES = new Set([
   'KNOWLEDGE_NOT_FOUND',
   'PREFERENCE_NOT_FOUND',
@@ -43,6 +73,9 @@ const NOT_FOUND_CODES = new Set([
   'RELEASE_NOT_FOUND',
   'RELEASE_POINTER_MISSING',
   'RELEASE_ROLLBACK_TARGET_MISSING',
+  // D05 B/R：不存在或跨租户掩蔽
+  'KNOWLEDGE_BIND_NOT_FOUND',
+  'KNOWLEDGE_BIND_RUN_NOT_FOUND',
 ]);
 const CONFLICT_CODES = new Set([
   'PREFERENCE_REVISION_STALE',
@@ -54,10 +87,35 @@ const CONFLICT_CODES = new Set([
   'RELEASE_ROLLBACK_TARGET_WITHDRAWN',
   'RELEASE_VERSION_STALE',
   'KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH',
+  // D05 B/R：幂等冲突/版本漂移/未关联/插件不符；P-01 声明缺失
+  'KNOWLEDGE_BIND_IDEMPOTENCY_CONFLICT',
+  'KNOWLEDGE_BIND_STALE',
+  'KNOWLEDGE_BIND_RUN_NOT_ASSOCIATED',
+  'KNOWLEDGE_BIND_PLUGIN_MISMATCH',
+  'KNOWLEDGE_BIND_DECLARATION_REQUIRED',
+  // D05 V（D23 实现；此处先按合同登记状态，避免被 knowledgeErrorStatus 静默降级为 400）
+  'KNOWLEDGE_RECEIPT_EPOCH_MISMATCH',
+  'KNOWLEDGE_RECEIPT_COVERAGE_EMPTY',
+  'KNOWLEDGE_RECEIPT_REVISION_DRIFT',
 ]);
+/** 403：跨 scope / 回执权限主体不符（D05：KNOWLEDGE_BIND_SCOPE_MISMATCH 等）。 */
+const FORBIDDEN_CODES = new Set([
+  'KNOWLEDGE_BIND_SCOPE_MISMATCH',
+  'KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH',
+  'KNOWLEDGE_RECEIPT_PERMISSION_ABSENT',
+  'KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH',
+  'KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED',
+]);
+/** 410 Gone：绑定/回执权限过期。 */
+const GONE_CODES = new Set(['KNOWLEDGE_BIND_EXPIRED', 'KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED']);
+/** 503：中心不可达（调用方必须失败关闭，不得回落本地库）。 */
+const UNAVAILABLE_CODES = new Set(['KNOWLEDGE_BIND_SERVICE_UNAVAILABLE']);
 export function knowledgeErrorStatus(code: string): number {
   if (NOT_FOUND_CODES.has(code)) return 404;
   if (CONFLICT_CODES.has(code)) return 409;
+  if (FORBIDDEN_CODES.has(code)) return 403;
+  if (GONE_CODES.has(code)) return 410;
+  if (UNAVAILABLE_CODES.has(code)) return 503;
   if (code === 'KNOWLEDGE_AUTH_REQUIRED' || code === 'KNOWLEDGE_AUTH_SUBJECT_REQUIRED') return 401;
   return 400;
 }
@@ -85,6 +143,15 @@ function contextFrom(principal: KnowledgePrincipal, body: Record<string, unknown
 
 /** 全部路由：1:1 对应 KnowledgeAccess 合同（access.ts）。 */
 const ROUTES: Record<string, RouteCall> = {
+  '/learning/capture-safe': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
+    const raw = body.context;
+    if (Object.keys(body).some(key => !['context', 'input'].includes(key)) ||
+        !raw || typeof raw !== 'object' || Array.isArray(raw) ||
+        Object.keys(raw).some(key => !['pluginId', 'orgId', 'region'].includes(key)))
+      return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' };
+    return service.captureSafeAbstract(contextFrom(principal, body), body.input as Parameters<KnowledgeService['captureSafeAbstract']>[1]);
+  },
   '/preferences/get': (service, principal, body) =>
     service.preferencesGetMine(principal, typeof body.pluginId === 'string' ? { pluginId: body.pluginId } : {}),
   '/preferences/set': (service, principal, body) =>
@@ -137,6 +204,29 @@ const ROUTES: Record<string, RouteCall> = {
       idempotencyKey: String(body.idempotencyKey ?? ''),
       draft: (body.draft ?? {}) as Parameters<KnowledgeService['proposeFromCase']>[2]['draft'],
     }),
+  '/usage/run': (service, principal, body) =>
+    service.recordRunKnowledgeUsage(principal, {
+      runId: String(body.runId ?? ''),
+      usages: Array.isArray(body.usages)
+        ? (body.usages as Parameters<KnowledgeService['recordRunKnowledgeUsage']>[1]['usages'])
+        : [],
+    }),
+  '/revalidation/request': (service, principal, body) =>
+    service.requestRevalidation(contextFrom(principal, body), principal, {
+      knowledgeId: String(body.knowledgeId ?? ''),
+      ...(typeof body.revision === 'number' ? { revision: body.revision } : {}),
+      reasonCode: body.reasonCode as Parameters<KnowledgeService['requestRevalidation']>[2]['reasonCode'],
+      ...(typeof body.note === 'string' ? { note: body.note } : {}),
+    }),
+  '/revalidation/list': (service, principal, body) =>
+    service.revalidationRequests(contextFrom(principal, body), {
+      ...(typeof body.knowledgeId === 'string' ? { knowledgeId: body.knowledgeId } : {}),
+      ...(typeof body.state === 'string' ? { state: body.state as 'OPEN' | 'DONE' } : {}),
+    }),
+  '/revalidation/resolve': (service, principal, body) => {
+    service.resolveRevalidation(contextFrom(principal, body), String(body.requestId ?? ''), principal);
+    return { ok: true };
+  },
   '/releases/list': (service, principal, body) =>
     service.releasesList(principal, {
       pluginId: String(body.pluginId ?? ''),
@@ -173,14 +263,131 @@ const ROUTES: Record<string, RouteCall> = {
     if (raw.region !== undefined && raw.region !== principal.region) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
     return readSnapshot(service.storePath, context);
   },
+  // D11 中心知识固定绑定（服务间路由，走服务凭据；不挂员工入口）。
+  '/binding/bind': (service, principal, body) => {
+    for (const key of ['orgId', 'region', 'actorId'] as const) {
+      if (body[key] !== undefined) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    }
+    return service.bindKnowledge(principal, {
+      pluginId: String(body.pluginId ?? ''),
+      projectId: String(body.projectId ?? ''),
+      ...(typeof body.scenario === 'string' ? { scenario: body.scenario } : {}),
+      ...(typeof body.edc === 'string' ? { edc: body.edc } : {}),
+      ...(typeof body.locale === 'string' ? { locale: body.locale } : {}),
+      appId: String(body.appId ?? ''),
+      appVersion: String(body.appVersion ?? ''),
+      releaseDigest: String(body.releaseDigest ?? ''),
+      ...(typeof body.idempotencyKey === 'string' ? { idempotencyKey: body.idempotencyKey } : {}),
+      ...(typeof body.requestedTtlSeconds === 'number' ? { requestedTtlSeconds: body.requestedTtlSeconds } : {}),
+      ...(typeof body.expectedReleaseVersion === 'number' ? { expectedReleaseVersion: body.expectedReleaseVersion } : {}),
+      ...(body.declaration === 'consumes' || body.declaration === 'declared-none' ? { declaration: body.declaration } : {}),
+    });
+  },
+  '/binding/get': (service, principal, body) =>
+    service.getBinding(principal, {
+      bindId: String(body.bindId ?? ''),
+      ...(typeof body.bindDigest === 'string' ? { bindDigest: body.bindDigest } : {}),
+    }),
+  '/binding/revalidate': (service, principal, body) =>
+    service.revalidateBinding(principal, {
+      bindId: String(body.bindId ?? ''),
+      bindDigest: String(body.bindDigest ?? ''),
+      ...(body.need === 'records' || body.need === 'digest-only' ? { need: body.need } : {}),
+    }),
+  '/binding/read': (service, principal, body) => {
+    const raw = body as Record<string, unknown>;
+    if (raw.orgId !== undefined && raw.orgId !== principal.orgId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    if (raw.region !== undefined && raw.region !== principal.region) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    const context: KnowledgeContext = {
+      pluginId: String(raw.pluginId ?? ''),
+      ...(typeof raw.projectId === 'string' ? { projectId: raw.projectId } : {}),
+      ...(typeof raw.scenario === 'string' ? { scenario: raw.scenario } : {}),
+      ...(typeof raw.edc === 'string' ? { edc: raw.edc } : {}),
+      ...(typeof raw.locale === 'string' ? { locale: raw.locale } : {}),
+      ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
+      ...(principal.region !== undefined ? { region: principal.region } : {}),
+    };
+    return service.readPinned(context, {
+      runId: String(raw.runId ?? ''),
+      pluginId: String(raw.pluginId ?? ''),
+      ...(typeof raw.projectId === 'string' ? { projectId: raw.projectId } : {}),
+      ...(typeof raw.scenario === 'string' ? { scenario: raw.scenario } : {}),
+      ...(typeof raw.query === 'string' ? { query: raw.query } : {}),
+      ...(Array.isArray(raw.topics) ? { topics: raw.topics as string[] } : {}),
+      ...(typeof raw.offset === 'number' ? { offset: raw.offset } : {}),
+      ...(typeof raw.limit === 'number' ? { limit: raw.limit } : {}),
+    }, {
+      ...(typeof raw.query === 'string' ? { query: raw.query } : {}),
+      ...(Array.isArray(raw.topics) ? { topics: raw.topics as string[] } : {}),
+      ...(typeof raw.offset === 'number' ? { offset: raw.offset } : {}),
+      ...(typeof raw.limit === 'number' ? { limit: raw.limit } : {}),
+    });
+  },
+  // D23 独立验证（V 族，服务间通道）：主体种类与身份来自身份连接，请求体不得自报 kind/org/region。
+  '/receipt/issue': (service, principal, body) => {
+    for (const key of ['orgId', 'region', 'actorId', 'kind'] as const) {
+      if (body[key] !== undefined) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    }
+    return service.issueValidationRequest(principal, {
+      pluginId: String(body.pluginId ?? ''),
+      ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
+      knowledgeId: String(body.knowledgeId ?? ''),
+      revision: Number(body.revision ?? 0),
+      validatorId: String(body.validatorId ?? ''),
+      executionEpoch: Number(body.executionEpoch ?? 0),
+      executorId: String(body.executorId ?? ''),
+    });
+  },
+  '/receipt/apply': (service, principal, body) => {
+    for (const key of ['orgId', 'region', 'actorId', 'kind'] as const) {
+      if (body[key] !== undefined) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    }
+    return service.applyValidationReceipt(principal, {
+      requestId: String(body.requestId ?? ''),
+      executionEpoch: Number(body.executionEpoch ?? 0),
+      permissionId: String(body.permissionId ?? ''),
+      receipt: body.receipt as ValidationReceiptV2,
+    });
+  },
+  '/receipt/outcome': (service, principal, body) =>
+    service.queryValidationOutcome(principal, {
+      pluginId: String(body.pluginId ?? ''),
+      knowledgeId: String(body.knowledgeId ?? ''),
+      ...(typeof body.revision === 'number' ? { revision: body.revision } : {}),
+    }),
 };
 
 export interface KnowledgeServiceServerOptions {
   service: KnowledgeService;
   authenticator: KnowledgeAuthenticator;
+  /** 服务间路由（/binding/*、/snapshot/resolve、发布写操作）的独立凭据。
+   *  配置后这些路由只接受服务身份，员工/模型入口的 token 不再可用（D05 §2.3 分权）。
+   *  未配置 = 本地开发模式：服务路由回落到同一 authenticator（D05 §4 的显式开发态）。 */
+  serviceAuthenticator?: KnowledgeAuthenticator;
+  /** /snapshot/resolve 的只读文件口是否可用。缺省：仅在未配置 serviceAuthenticator（开发态）时开启；
+   *  企业态默认关闭——鉴权或绑定失败绝不回落到本地文件快照。 */
+  allowLocalSnapshot?: boolean;
   /** 请求体上限（字节）。默认 1MB。 */
   maxBodyBytes?: number;
 }
+
+/** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
+ *  导出给 HTTP 客户端（HttpKnowledgeAccess）做凭据路由：这些路径使用服务凭据而非员工 token。 */
+export const SERVICE_ROUTES: ReadonlySet<string> = new Set([
+  '/learning/capture-safe',
+  '/usage/run',
+  '/binding/bind',
+  '/binding/get',
+  '/binding/revalidate',
+  '/binding/read',
+  '/snapshot/resolve',
+  '/releases/publish',
+  '/releases/withdraw',
+  '/releases/rollback',
+  '/receipt/issue',
+  '/receipt/apply',
+  '/receipt/outcome',
+]);
 
 export function createKnowledgeServiceServer(options: KnowledgeServiceServerOptions): Server {
   const maxBodyBytes = options.maxBodyBytes ?? 1_000_000;
@@ -217,11 +424,20 @@ async function handleRequest(
       respond(404, { ok: false, error: 'KNOWLEDGE_HTTP_ROUTE_NOT_FOUND' });
       return;
     }
+    // 只读文件快照口仅作为显式开发态；企业态（配置了 serviceAuthenticator）默认关闭。
+    const allowLocalSnapshot = options.allowLocalSnapshot ?? options.serviceAuthenticator === undefined;
+    // 服务间路由走独立服务凭据；员工入口的 token 不能访问（分权）。
+    const authenticator = SERVICE_ROUTES.has(path) ? options.serviceAuthenticator ?? options.authenticator : options.authenticator;
     let principal: KnowledgePrincipal;
     try {
-      principal = await options.authenticator(request);
+      principal = await authenticator(request);
     } catch {
       respond(401, { ok: false, error: 'KNOWLEDGE_AUTH_REQUIRED' });
+      return;
+    }
+    // 鉴权通过后才判断文件快照口是否可用：鉴权失败一律 401，绝不进入只读文件路径。
+    if (path === '/snapshot/resolve' && !allowLocalSnapshot) {
+      respond(404, { ok: false, error: 'KNOWLEDGE_HTTP_ROUTE_NOT_FOUND' });
       return;
     }
     const chunks: Buffer[] = [];

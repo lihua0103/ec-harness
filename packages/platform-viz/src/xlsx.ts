@@ -3,7 +3,7 @@
  * 列类型按实际取值推断；推断不出的列保持 text，数值槽绑定时会明确报错而不是静默转 0。
  */
 import { readFile } from 'node:fs/promises';
-import { Workbook, type AlsSheetCell } from '../../platform-workbook/src/index.js';
+import { Workbook, type AlsSheetCell } from '@ec-clinical/platform-workbook';
 import { VizError } from './errors.js';
 import type { CellValue, ColumnType, Dataset, DatasetColumn } from './spec.js';
 

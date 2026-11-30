@@ -1,0 +1,14 @@
+边界基线（ratchet）：登记 23 条，命中 23 条，新增违规 0 条。
+exports 允许但不稳定的导入 71 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/src/api-cli.ts → packages/platform-identity/src/index.js（@ec-clinical/platform-identity：./src/index.ts）
+  - packages/platform-control/src/bootstrap.ts → packages/platform-knowledge/src/snapshot-readonly.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/bootstrap.ts → packages/platform-knowledge/src/access.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/bootstrap.ts → packages/platform-knowledge/src/service.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/bootstrap.ts → packages/platform-knowledge/src/identity-scope.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/cordis.ts → packages/platform-knowledge/src/access.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/cordis.ts → packages/platform-knowledge/src/service.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/cordis.ts → packages/platform-knowledge/src/schema.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/cordis.ts → packages/platform-knowledge/src/snapshot-readonly.js（@ec-clinical/platform-knowledge：./src/*）
+  - packages/platform-control/src/knowledge-seeds.ts → packages/platform-knowledge/src/schema.js（@ec-clinical/platform-knowledge：./src/*）
+  … 其余 61 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。

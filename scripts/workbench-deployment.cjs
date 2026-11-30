@@ -10,18 +10,52 @@ const { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } = requ
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-/** 引擎 commit：锁定上游 DSH 的 git 提交，纳入 runtimeBundleDigest（P0-2）。 */
-function upstreamEngineCommit() {
+/** 引擎身份：只认锁定上游 DSH 自己的 checkout。`upstream/` 本身不是 git 仓库，对它执行
+ *  `git rev-parse` 会静默上溯到外层公司仓库（D08 实测：返回 5e69596 而非引擎 9c2670d），
+ *  因此路径必须显式指到 `upstream/deepseek-harness-git`，并要求 git HEAD 与 package.json
+ *  同时可读。查询失败时拒绝生成受管部署；只有显式 `--development-double` 才允许记录
+ *  `unknown` 身份，且该封套不得进入受管派发。 */
+function upstreamEngineIdentity() {
+  const { spawnSync } = require('node:child_process');
+  const engineCheckout = path.join(root, 'upstream', 'deepseek-harness-git');
+  const git = spawnSync('git', ['-C', engineCheckout, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true });
+  const commit = git.status === 0 ? git.stdout.trim() : '';
+  let manifest;
   try {
-    const { execFileSync } = require('node:child_process');
-    return execFileSync('git', ['-C', path.join(root, 'upstream'), 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    manifest = JSON.parse(readFileSync(path.join(engineCheckout, 'package.json'), 'utf8'));
   } catch {
-    return 'unknown';
+    manifest = undefined;
   }
+  const valid =
+    /^[0-9a-f]{40}$/.test(commit) &&
+    typeof manifest?.name === 'string' && manifest.name.length > 0 &&
+    typeof manifest?.version === 'string' && manifest.version.length > 0;
+  if (!valid) {
+    if (!developmentDouble) {
+      throw new Error(
+        `upstream engine identity unavailable at ${engineCheckout} (git HEAD or package.json): ` +
+        'refusing to generate a managed deployment. --development-double records an explicitly untrusted identity.',
+      );
+    }
+    return {
+      checkout: path.basename(engineCheckout),
+      commit: 'unknown',
+      package: typeof manifest?.name === 'string' && manifest.name ? manifest.name : 'unknown',
+      version: typeof manifest?.version === 'string' && manifest.version ? manifest.version : 'unknown',
+    };
+  }
+  return {
+    checkout: path.basename(engineCheckout),
+    commit,
+    package: manifest.name,
+    version: manifest.version,
+  };
 }
 
 const root = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
+// 显式开发替身：允许引擎身份为 unknown，仅供本地复现；受管封套核验会拒绝这种封套。
+const developmentDouble = args.includes('--development-double');
 const option = (name, fallback) => {
   const index = args.indexOf(name);
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
@@ -48,11 +82,16 @@ async function main() {
   const control = await import(
     pathToFileURL(path.join(root, 'packages', 'platform-control', 'lib', 'index.js')).href
   );
-  const { buildAppReleaseDraft, pluginIdFrom, directoryDigest } = control;
+  const { buildAppReleaseDraft, pluginIdFrom, directoryDigest, buildReleaseEnvelope } = control;
 
   const profileManifest = JSON.parse(
     readFileSync(path.join(workerHome, 'profiles', 'worker', 'package.json'), 'utf8'),
   );
+  // D08：profile 补丁是有效字节锁的一部分；缺失时必须在写出任何部署声明之前拒绝。
+  const profilePatchPath = path.join(workerHome, 'profiles', 'worker', 'cordis.patch.yml');
+  if (!existsSync(profilePatchPath)) {
+    throw new Error(`worker profile patch missing: ${profilePatchPath} — run scripts/setup-worker-profile.cjs first`);
+  }
   const pluginData = plugins.map(({ dir, appDir }) => {
     const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const app = JSON.parse(readFileSync(path.join(dir, 'application.json'), 'utf8'));
@@ -69,13 +108,13 @@ async function main() {
       pluginId: pluginIdFrom(pkg, existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : undefined),
     };
   });
-  const engineCommit = upstreamEngineCommit();
+  const engine = upstreamEngineIdentity();
   const runtimeBundleDigest = createHash('sha256')
     .update(
       JSON.stringify({
-        base: '0.2.2-rc.5',
+        base: engine.version,
         // P0-2：纳入引擎 commit、worker profile 实际补丁字节、业务包安装字节与 lock。
-        engine: engineCommit,
+        engine: engine.commit,
         profile: profileManifest.name,
         bundles: profileManifest.dsh.profile.bundles,
         profilePatch: existsSync(path.join(workerHome, 'profiles', 'worker', 'cordis.patch.yml'))
@@ -109,6 +148,22 @@ async function main() {
   const extraEfforts = option('--extra-reasoning-efforts', '')
     .split(',').map((item) => item.trim()).filter(Boolean);
   const extraEnabled = Boolean(extraProvider && extraModel && extraBaseURL);
+
+  // DP06：受管部署显式选择 child-process 入口、每 Run 独立 home 与最小环境变量白名单。
+  // 未指定 `--managed` 时保持既有 in-process 部署形态，部署者必须显式承担该边界。
+  const managed = args.includes('--managed');
+  const defaultEnv = ['PATH', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'];
+  const requestedEnv = option('--env-allowlist', '').split(',').map((item) => item.trim()).filter(Boolean);
+  const envAllowlist = managed
+    ? [...new Set([...defaultEnv, credentialEnv, extraKeyEnv, ...requestedEnv])]
+    : undefined;
+  if (envAllowlist !== undefined) {
+    for (const name of envAllowlist) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name.toUpperCase() === 'DSH_HOME') {
+        throw new Error(`--env-allowlist includes an invalid or reserved name: ${name}`);
+      }
+    }
+  }
   // 默认选中项：默认仍是主路由；可显式指定任一条目（--default-model <modelId>）。
   const defaultModel = option('--default-model', '');
   const defaultSelectionId = defaultModel ? `model.${defaultModel}` : `model.${model}`;
@@ -198,6 +253,17 @@ async function main() {
         pluginArtifactPaths: Object.fromEntries(pluginData.map(({ pluginId, dir }) => [pluginId, path.join(dir, 'lib')])),
         timeoutMs: 900000,
         initializeTimeoutMs: 120000,
+        ...(managed ? {
+          mode: 'child-process',
+          isolateRunHome: true,
+          envAllowlist,
+          // 生产装配：显式要求 OS 执行域（Windows Job supervisor），无域即配置拒绝。
+          osDomainPolicy: 'required',
+          executionDomain: { kind: 'windows-job' },
+        } : {
+          // 非 managed 的开发工作台明确承认 in-process 边界，不再依赖缺省放行。
+          osDomainPolicy: 'development-double',
+        }),
       },
     },
     applications: applications.map((_, index) => `release-${pluginData[index].appDir}.json`),
@@ -234,6 +300,69 @@ async function main() {
       }] : [])],
     },
   }, null, 2)}\n`);
+  // D08：发布封套——来源身份与有效字节锁分成两段摘要，凭据只以环境变量名出现。
+  const dependencyLockPath = path.join(workerHome, 'profiles', 'worker', 'pnpm-lock.yaml');
+  const fileDigest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const modelRoutePath = path.join(outDir, 'model-route.patch.yml');
+  const envelope = control.buildReleaseEnvelope({
+    source: {
+      engine,
+      packages: profileManifest.dsh.profile.bundles
+        .filter((bundle) => bundle.startsWith('@deepseek-ai/'))
+        .map((bundle) => ({ name: bundle, version: engine.version })),
+      generator: {
+        script: 'scripts/workbench-deployment.cjs',
+        // 只放非密、与安装路径无关的声明；密钥值与环境变量内容永不进入封套。
+        inputs: {
+          managed,
+          developmentDouble,
+          profile: profileManifest.name,
+          plugins: pluginData.map(({ appDir, pkg }) => `${appDir}:${pkg.name}@${pkg.version}`),
+          provider,
+          model,
+          defaultSelectionId,
+          ...(extraEnabled ? { extraProvider, extraModel } : {}),
+          ...(envAllowlist ? { envAllowlist } : {}),
+        },
+      },
+      developmentDouble,
+    },
+    effective: {
+      profile: profileManifest.name,
+      runtimeBundleDigest,
+      bundles: profileManifest.dsh.profile.bundles,
+      // 逻辑 id + 字节摘要；实际安装路径由部署在核验时声明，封套本身与安装位置无关。
+      patches: [
+        { id: 'profile-cordis', digest: fileDigest(profilePatchPath) },
+        { id: 'model-route', digest: fileDigest(modelRoutePath) },
+      ],
+      overlays: [],
+      sdk: { client: '@deepseek-ai/dsh-sdk-client', version: engine.version },
+      dependencies: {
+        lock: existsSync(dependencyLockPath)
+          ? { id: 'profiles/worker/pnpm-lock.yaml', digest: fileDigest(dependencyLockPath) }
+          : null,
+      },
+      plugins: pluginData.map(({ pkg, digest }) => ({ packageId: `${pkg.name}@${pkg.version}`, lib: digest })),
+      model: {
+        defaultSelectionId,
+        routes: [
+          { provider, model, baseURL, apiKeyEnv: credentialEnv, adapter, adapterVersion: engine.version },
+          ...(extraEnabled ? [{
+            provider: extraProvider,
+            model: extraModel,
+            baseURL: extraBaseURL,
+            apiKeyEnv: extraKeyEnv,
+            adapter,
+            adapterVersion: engine.version,
+          }] : []),
+        ],
+      },
+    },
+  });
+  writeFileSync(path.join(outDir, 'release-envelope.json'), `${JSON.stringify(envelope, null, 2)}\n`);
+  console.log(`Release envelope written to ${path.join(outDir, 'release-envelope.json')}`);
+  console.log(`Envelope source=${envelope.source.digest} effective=${envelope.effective.digest}`);
   console.log(`Deployment written to ${path.join(outDir, 'deployment.json')}`);
   console.log(`Provider ${provider}/${model}; credential env ${credentialEnv} (not written).`);
 }

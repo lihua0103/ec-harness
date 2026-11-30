@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { discover, runVerification, supportedNode } = require('./verify-all.cjs');
+const { discover, runVerification, supportedNode, checkBoundaryBaseline } = require('./verify-all.cjs');
 
 function fixture(t) {
   const root = mkdtempSync(path.join(tmpdir(), 'verify-all-'));
@@ -21,6 +21,8 @@ function fixture(t) {
   put('scripts/verify-knowledge-coverage.test.mjs', 'process.exit(0);');
   put('scripts/accept-knowledge-roles.mjs', 'process.exit(0);');
   put('scripts/verify-all.test.cjs', 'require("node:assert/strict").ok(true);');
+  put('scripts/setup-worker-profile.test.mjs', 'process.exit(0);');
+  put('scripts/boundary-baseline.json', JSON.stringify({ schemaVersion: 1, entries: [] }));
   const pkg = (directory = 'packages/example', overrides = {}) => {
     const manifest = { name: '@synthetic/example', version: '1.0.0', type: 'module', exports: './index.mjs', engines: { node: '>=24.9.0' }, scripts: { verify: 'node --check index.mjs' }, ...overrides };
     put(`${directory}/package.json`, JSON.stringify(manifest));
@@ -85,7 +87,7 @@ test('discovers all package groups, checker self-test, and separate prototype ve
   const calls = [];
   const result = runVerification(f.root, { execute: (command, args, options) => { calls.push({ command, args, options }); return { status: 0 }; }, log() {}, error() {} });
   assert.deepEqual(result.failures, []);
-  assert.equal(calls.length, 12);
+  assert.equal(calls.length, 13);
   assert.equal(calls.filter((call) => call.args.includes('verify')).length, 3);
   assert.equal(calls.filter((call) => call.args.includes('--self-test')).length, 1);
   assert.ok(result.targets.some((target) => target.name.includes('not product acceptance')));
@@ -106,15 +108,15 @@ for (const result of [{ status: 1 }, { status: null, signal: 'SIGTERM' }, { stat
   test(`failed child cannot pass (${result.signal || result.error?.message || result.status})`, (t) => {
     const f = fixture(t);
     const actual = runVerification(f.root, { execute: () => result, log() {}, error() {} });
-    assert.equal(actual.failedCommands, 8);
-    assert.equal(actual.failures.length, 8);
+    assert.equal(actual.failedCommands, 9);
+    assert.equal(actual.failures.length, 9);
   });
 }
 
 test('a thrown executor error is reported as failure', (t) => {
   const f = fixture(t);
   const result = runVerification(f.root, { execute() { throw new Error('cannot spawn'); }, log() {}, error() {} });
-  assert.equal(result.failedCommands, 8);
+  assert.equal(result.failedCommands, 9);
   assert.ok(result.failures.every((failure) => failure.includes('cannot spawn')));
 });
 
@@ -131,10 +133,60 @@ test('real subprocesses execute synthetic tooling and prototype checks without r
     log() {}, error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(result.targets.length, 9);
+  assert.equal(result.targets.length, 10);
 });
 
 test('supported Node versions preserve minimum 24.9 gate', () => {
   for (const version of ['22.20.0', '24.8.9']) assert.equal(supportedNode(version), false);
   for (const version of ['24.9.0', '24.10.0', '25.0.0']) assert.equal(supportedNode(version), true);
+});
+
+test('boundary ratchet baseline must exist and be well formed', (t) => {
+  const f = fixture(t);
+  assert.deepEqual(discover(f.root).failures, []);
+  assert.equal(checkBoundaryBaseline(f.root), null);
+
+  unlinkSync(path.join(f.root, 'scripts/boundary-baseline.json'));
+  assert.ok(discover(f.root).failures.some((failure) => failure.includes('boundary-baseline.json missing')));
+
+  f.put('scripts/boundary-baseline.json', '{');
+  assert.ok(discover(f.root).failures.some((failure) => failure.includes('invalid JSON')));
+
+  const entry = { rule: 'PACKAGE_SRC_BYPASS', file: 'packages/a/src/x.ts', target: 'packages/b/src/y.js', count: 1, lane: 'P' };
+  for (const [broken, expected] of [
+    [{ entries: [{ ...entry, count: 0 }] }, 'count must be a positive integer'],
+    [{ entries: [{ ...entry, lane: ' ' }] }, 'lane must be a non-empty string'],
+    [{ entries: [{ ...entry, target: undefined }] }, 'target must be a non-empty string'],
+    [{}, 'entries must be an array'],
+    [[], 'expected an object'],
+  ]) {
+    f.put('scripts/boundary-baseline.json', JSON.stringify(broken));
+    assert.ok(discover(f.root).failures.some((failure) => failure.includes(expected)), `${JSON.stringify(broken)} → ${expected}`);
+  }
+  f.put('scripts/boundary-baseline.json', JSON.stringify({ schemaVersion: 1, entries: [entry] }));
+  assert.equal(checkBoundaryBaseline(f.root), null);
+  assert.deepEqual(discover(f.root).failures, []);
+});
+
+test('boundary ratchet mechanics: empty baseline fails, contracted baseline passes with a hint, new violations fail', async () => {
+  const { evaluateBoundary } = await import('./check-development-standard.mjs');
+  const violation = { rule: 'PACKAGE_SRC_BYPASS', file: 'packages/a/src/x.ts', target: 'packages/b/src/y.js', detail: 'synthetic' };
+  const entry = { rule: violation.rule, file: violation.file, target: violation.target, count: 1 };
+
+  const empty = evaluateBoundary([violation], []);
+  assert.equal(empty.unexpected.length, 1, '空基线：存量违规同样失败（未登记即新增）');
+  assert.equal(empty.matched, 0);
+
+  const covered = evaluateBoundary([violation], [entry]);
+  assert.deepEqual(covered.unexpected, []);
+
+  const contracted = evaluateBoundary([], [entry]);
+  assert.deepEqual(contracted.unexpected, [], '基线收缩后源码消失仍应 PASS');
+  assert.equal(contracted.stale.length, 1, '收缩需输出提示');
+
+  const raised = evaluateBoundary([violation, violation], [entry]);
+  assert.equal(raised.unexpected.length, 1, '基线之外的新违规必须 FAIL');
+
+  const counted = evaluateBoundary([violation, violation], [{ ...entry, count: 2 }]);
+  assert.deepEqual(counted.unexpected, []);
 });

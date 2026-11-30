@@ -17,7 +17,7 @@ import {
 } from './participant-model.js';
 import { PT_CHART_IDS, ptOption } from './participant-charts.js';
 import { rebuildCustomOption } from './participant-rebuild.js';
-import type { Bundle, ChartSpec, Layout, RenderItem, RenderModel } from '../../../packages/platform-viz/src/index.js';
+import type { Bundle, ChartSpec, Layout, RenderItem, RenderModel } from '@ec-clinical/platform-viz';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 

@@ -1,0 +1,51 @@
+{
+  "$schema": "s1-pilot/dvp/protocol-structure-reference",
+  "fixtureId": "dvp.protocol-structure-reference",
+  "nature": "public-source-reference",
+  "declaration": {
+    "bodyTextCopiedIntoRepo": false,
+    "containsRealPatientData": false,
+    "purpose": "登记公开肾科试验方案的结构要点（访视/终点/入排/单位/窗口）作为 DVP 规则来源坐标的样式参照；仅登记章节级坐标与官方端点，不复制任何方案正文。",
+    "localMirrorHint": ".runtime/renal-trial-docs（本地公开下载镜像，非本仓库受控夹具的一部分；仓库内只保留坐标与端点）",
+    "notACompanySOP": true
+  },
+  "references": [
+    {
+      "trial": "EMPA-KIDNEY",
+      "registryId": "NCT03594110",
+      "officialEndpoints": {
+        "protocolPdf": "https://cdn.clinicaltrials.gov/large-docs/10/NCT03594110/Prot_000.pdf",
+        "sapPdf": "https://cdn.clinicaltrials.gov/large-docs/10/NCT03594110/SAP_001.pdf",
+        "ctgovApi": "https://clinicaltrials.gov/api/v2/studies/NCT03594110"
+      },
+      "structurePoints": {
+        "visits": ["Screening", "Randomization", "Periodic follow-up visits", "Final / end-of-treatment visit"],
+        "primaryEndpointCategory": "Kidney disease progression composite (structure only; exact definition to be read from the public protocol, not restated here)",
+        "secondaryEndpointCategories": ["Cardiovascular outcome", "All-cause mortality", "Kidney function trajectory"],
+        "eligibilityCategories": ["Age criterion", "eGFR-based inclusion", "UACR-based inclusion", "Exclusion: specific comorbidities"],
+        "unitsConventions": ["eGFR mL/min/1.73 m^2", "UACR mg/g", "Blood pressure mmHg", "HbA1c %"],
+        "windowsNote": "Visit windows are defined in the protocol Schedule of Assessments; this repo records section-level coordinates only."
+      },
+      "coordinateLevel": "section-level (Schedule of Assessments / Study Population / Endpoints); page numbers intentionally omitted to avoid mis-citation"
+    },
+    {
+      "trial": "DAPA-CKD",
+      "registryId": "NCT03036150",
+      "officialEndpoints": {
+        "protocolPdf": "https://cdn.clinicaltrials.gov/large-docs/50/NCT03036150/Prot_000.pdf",
+        "sapPdf": "https://cdn.clinicaltrials.gov/large-docs/50/NCT03036150/SAP_001.pdf",
+        "ctgovApi": "https://clinicaltrials.gov/api/v2/studies/NCT03036150"
+      },
+      "structurePoints": {
+        "visits": ["Screening", "Randomization", "Periodic follow-up visits", "Final visit"],
+        "primaryEndpointCategory": "Kidney disease progression composite (structure only; see public protocol)",
+        "secondaryEndpointCategories": ["All-cause mortality", "Cardiovascular events", "Kidney function change"],
+        "eligibilityCategories": ["Age criterion", "eGFR-based inclusion", "UACR-based inclusion", "Exclusion: type 1 diabetes"],
+        "unitsConventions": ["eGFR mL/min/1.73 m^2", "UACR mg/g", "Blood pressure mmHg", "HbA1c %"],
+        "windowsNote": "See protocol Schedule of Assessments."
+      },
+      "coordinateLevel": "section-level; page numbers intentionally omitted"
+    }
+  ],
+  "usageInThisFixture": "Listed for provenance style only. The frozen rule expectations in dvp/rule-expectations.json ground against the synthetic protocol in dvp/protocol-synthetic.json, NOT against these public protocols, so no public body text is needed at evaluation time."
+}

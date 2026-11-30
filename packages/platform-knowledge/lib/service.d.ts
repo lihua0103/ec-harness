@@ -18,6 +18,7 @@ export interface SearchOptions {
     offset?: number;
     limit?: number;
 }
+/** V-02 结构核验失败 → D05 登记码；未登记的形态错误统一以 KNOWLEDGE_RECEIPT_REJECTED:<reason> 拒绝（400）。 */
 export declare class KnowledgeService {
     private readonly store;
     private readonly contributions;
@@ -237,7 +238,6 @@ export declare class KnowledgeService {
     preferencesPauseMine(principal: KnowledgePrincipal, key: string, pluginId?: string): PersonalSettingRecord;
     /** 删除=墓碑（值清理、备份恢复先重放墓碑）；重复删除幂等返回原墓碑。 */
     preferencesDeleteMine(principal: KnowledgePrincipal, key: string, pluginId?: string): PersonalSettingRecord;
-    private preferenceTransition;
     /** 注入 Run 的受限引用：只含 key/pluginKey/revision，永不携带值（LearningBinding §4）。
      *  仅 ACTIVE 参与（PAUSED/DELETED 不注入）；全局键与插件覆盖都适用。 */
     preferencesForRunBinding(principal: KnowledgePrincipal, pluginId: string): PreferenceRef[];
@@ -337,6 +337,7 @@ export declare class KnowledgeService {
      *  KNOWLEDGE_ACTIVATION_NOT_ALLOWED，不写任何激活状态）。不带 Principal 的四参调用只保留给
      *  部署装配的可信进程内代码（唯一写者进程/验收入口脚本）；模型与员工面没有 Principal 可传，
      *  工具面 platform_knowledge_validate 固定以 agent 主体调用（见 cordis.ts），因此不可能自激活。 */
+    private validationDeps;
     validate(context: KnowledgeContext, id: string, revision: number, validatorId: string, principal?: KnowledgePrincipal): Promise<{
         state: State;
         id: `${string}-${string}-${string}-${string}-${string}`;
@@ -381,12 +382,6 @@ export declare class KnowledgeService {
     }>;
     /** KA13：为已安装套件签发跨进程验证请求；候选与套件摘要都从 store 读取，不接受模型自报。 */
     createValidationRequestFor(context: KnowledgeContext, id: string, revision: number, validatorId: string, actor: string, executionEpoch?: number): ValidationRequest;
-    /**
-     * Apply an out-of-process validation receipt. The center never trusts the executor's prose: the
-     * request must bind this candidate revision/digest and the installed suite, every declared case
-     * must have exactly one result, and activation follows the same claims/coverage rules as the
-     * in-process path. A receipt is recorded as evidence even when activation is refused.
-     */
     validateWithReceipt(context: KnowledgeContext, id: string, revision: number, request: ValidationRequest, receipt: ValidationReceipt, allowedExecutors: readonly string[]): {
         receiptDigest: string;
         state: State;
@@ -394,13 +389,7 @@ export declare class KnowledgeService {
         validationScope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY';
         duplicate: boolean;
     };
-    /** 回执权限有效期（D05 V-01：默认 900 秒）；到期不可用，续期=新请求新权限。 */
-    private static readonly RECEIPT_PERMISSION_TTL_MS;
-    /** 候选与已安装套件都从 store/注册表读取：不接受模型自报摘要、验证器或执行器目录。 */
-    private technicalValidationTarget;
-    /** V-01 issueValidationRequest：中心签发请求并附一次性回执权限。
-     *  只有 operator/service（控制面派发或人工操作）可签发；普通 Agent 只能提交候选与学习个案，
-     *  拿不到请求与权限，也就没有自激活通道。同键同内容返回原请求且不重签权限。 */
+    /** V-01 issueValidationRequest：中心签发请求并附一次性回执权限。 */
     issueValidationRequest(principal: KnowledgePrincipal, input: {
         pluginId: string;
         projectId?: string;
@@ -412,9 +401,7 @@ export declare class KnowledgeService {
     }): ValidationRequestV2 & {
         duplicate: boolean;
     };
-    /** V-02 applyValidationReceipt：一次性回执核验 + 事务内 CAS 激活。
-     *  提交主体必须是被分配的执行实例（kind='validator'）且与权限 issuedTo 一致；
-     *  普通 Agent/操作者通道没有激活权。请求与权限只从中心签发台账回读，不接受调用方自造。 */
+    /** V-02 applyValidationReceipt：一次性回执核验 + 事务内 CAS 激活。 */
     applyValidationReceipt(principal: KnowledgePrincipal, input: {
         requestId: string;
         executionEpoch: number;
@@ -507,6 +494,7 @@ export declare class KnowledgeService {
     /** 反馈账本：RETRIEVED/USED 是调用方陈述（必须带 runId 审计引用）；VALIDATED 必须命中该修订
      *  已应用的独立验证回执（ACTIVATED），工具成功或模型自评无法产生；CORRECTED 仅 operator 可记。
      *  账本无自由文本通道，敏感失败样本不能借反馈回灌经验库。 */
+    private feedbackDeps;
     recordFeedback(context: KnowledgeContext, principal: KnowledgePrincipal, input: FeedbackInput): {
         feedback: FeedbackRecord;
         duplicate: boolean;

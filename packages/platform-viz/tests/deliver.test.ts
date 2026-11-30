@@ -57,7 +57,8 @@ test('re-sealing the same configuration yields identical file digests', async ()
     const page = await bundle();
     const first = await sealDelivery(root, page);
     const second = await sealDelivery(root, page);
-    assert.equal(first.directory, second.directory);
+    assert.notEqual(first.directory, second.directory);
+    assert.notEqual(first.manifest.deliveryId, second.manifest.deliveryId);
     assert.deepEqual(
       first.manifest.files.map((file) => file.sha256),
       second.manifest.files.map((file) => file.sha256),

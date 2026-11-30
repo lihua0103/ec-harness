@@ -42,9 +42,15 @@ async function main() {
 
   const mode = value('mode');
   const port = Number(value('port'));
+  // F09: the entry descriptor may name the control execution/identity config, but it is not that
+  // config. Recording it here lets the starter pass it explicitly as `--deployment`.
+  const controlDeployment = value('control-deployment');
   let draft;
   if (mode === 'local') {
-    draft = { mode: 'local', home: value('home'), workspace: value('workspace'), port };
+    draft = {
+      mode: 'local', home: value('home'), workspace: value('workspace'), port,
+      ...(controlDeployment ? { controlDeployment: path.resolve(controlDeployment) } : {}),
+    };
   } else if (mode === 'hosted') {
     draft = {
       mode: 'hosted',
@@ -56,6 +62,7 @@ async function main() {
         return { domainId: entry.slice(0, index), controlUrl: entry.slice(index + 1) };
       }),
       port,
+      ...(controlDeployment ? { controlDeployment: path.resolve(controlDeployment) } : {}),
     };
   } else {
     throw new Error('--mode must be "local" or "hosted"');

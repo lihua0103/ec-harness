@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
-import { Workbook, type AlsSheetContent } from '../../../packages/platform-workbook/src/index.js';
+import { Workbook, type AlsSheetContent } from '@ec-clinical/platform-workbook';
 import {
   parseChangeMark, parseBool, splitList, validateCrossFieldRule, validateFieldLevel, withLogicParse,
   type CrossFieldRule, type DvpDocument, type DynamicSpec,

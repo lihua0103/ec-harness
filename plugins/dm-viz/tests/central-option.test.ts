@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCentralOption } from '../src/central-option.js';
-import { estimateTextWidth } from '../../../packages/platform-viz/src/index.js';
+import { estimateTextWidth } from '@ec-clinical/platform-viz';
 import type { CentralSpec } from '../src/central.js';
 
 const rect = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });

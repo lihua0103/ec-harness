@@ -2,6 +2,24 @@
 
 企业级开发规范：[DSH 插件开发规范 v1.0](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)——**当前系统及所有后续开发必须遵守**，不设存量豁免，不为错误实现保留兼容层；不符合项须修正或重做并通过对应检查。规范唯一维护于该正文。
 
+## 平台架构设计七项交付（2026-11-25）
+
+以下为本轮静态扫描与目标设计稿，**不是完整安全审计、运行验收、临床批准或生产放行**。证据范围、原始要求与未决事项见第 7 项；既有开发规范、ADR 和专项合同仍为约束，文本冲突须正式裁决。
+
+1. [现状与代码扫描报告](DSH-PLATFORM-CURRENT-STATE-AND-CODE-SCAN.md)
+2. [DeepSeek Harness 设计意图分析](DSH-PLATFORM-HARNESS-DESIGN-INTENT.md)
+3. [公司 DSH 平台总体架构](DSH-PLATFORM-TARGET-ARCHITECTURE.md)
+4. [插件与场景能力生命周期](DSH-PLATFORM-CAPABILITY-LIFECYCLE.md)
+5. [安全、数据与临床治理](DSH-PLATFORM-SECURITY-DATA-AND-CLINICAL-GOVERNANCE.md)
+6. [演进路线与实施清单](DSH-PLATFORM-EVOLUTION-AND-IMPLEMENTATION-PLAN.md)
+7. [上下文与待确认清单](DSH-PLATFORM-CONTEXT-AND-OPEN-QUESTIONS.md)
+
+本轮未执行构建、测试、宿主、真实模型/业务、跨机、撤权、性能、远端 CI 或恢复演练。优先闭合可信身份、执行域隔离、强制制品核验、原生 owner 接缝及进程监督；知识跨机绑定和独立验证不得以单机历史结果替代。
+
+## 平台开发计划（2026-11-25）
+
+[公司 DSH 平台开发计划](DSH-PLATFORM-DEVELOPMENT-PLAN.md)：独立于架构演进路线的开发任务书，包含 DP01–DP16 任务、候选改造入口、责任角色、依赖、交付物、完成条件、B0–B5 批次和首批开工清单。**负责人和工期仍未批准；2026-11-26 已按 B1 实施 DP03/DP04/DP06/DP07 的本地合成切片并对 DP05 核心验证器补充测试，状态与限制见该文 §7.2。目标环境、真实身份、宿主与远端 CI 仍未验收。**
+
 ## 社区工作台调研（2026-11-19）
 
 [DSH 社区工作台插件调研](DSH-COMMUNITY-WORKBENCH-RESEARCH-2026-11-19.md)：基于 npm / GitHub 与 11,979 条插件目录快照，梳理社区工作台的五类形态，提取 10 个可借鉴架构模式（版本化模块契约、共享宿主、同屏同事实同权限、控制室、完成≠验收、台账修订、唤醒租约、内联 GenUI、市场探测、版本能力矩阵），并列出不建议照搬的做法与三步落地顺序。**结论来自作者 README 自述，未逐行核源；采纳前须核对 DSH 上游公开契约。**

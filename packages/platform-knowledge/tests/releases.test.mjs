@@ -7,30 +7,25 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { digest, KnowledgeService } from '../lib/index.js';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
+import { withLegacyStore, legacyDraft, seedLegacyRecord } from './fixtures/legacy-store.mjs';
 
-const makeService = () => {
+const makeService = (path) => {
   const root = mkdtempSync(join(tmpdir(), 'pk-release-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
-  return { root, service };
+  const service = new KnowledgeService(path ?? join(root, 'knowledge.sqlite'), { safetyChecker: safeChecker });
+  return { root, service, path: path ?? join(root, 'knowledge.sqlite') };
 };
 
 const context = (overrides = {}) => ({ pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu', ...overrides });
 const manager = (overrides = {}) => ({ actorId: 'release:manager', orgId: 'acme', region: 'eu', ...overrides });
 
-const baseDraft = (id) => ({
-  knowledgeId: id, scope: 'plugin', pluginId: 'demo', kind: 'technical_method',
-  title: `方法 ${id}`, problemSignal: '信号', cause: '原因', method: '方法',
-  scenarios: [], edc: [], topics: [], preconditions: ['前提'], notApplicable: ['不适用'],
-  counterexamples: ['反例'], sources: ['来源'], claims: [`claim ${id}`],
-});
-
-/** 激活一条记录（claims/coverage 合同；bootstrap.test 同款最小套件）。 */
-const activate = async (service, id, overrides = {}) => {
-  const draft = baseDraft(id);
-  const captured = service.capture(context(overrides.context ?? {}), { ...draft, ...overrides.draft });
+/** 激活一条受限合成记录（claims/coverage 合同；覆盖的 claims 取当次候选项声明）。 */
+const activate = async (service, id, tenant = {}) => {
+  const writeContext = { pluginId: 'demo', orgId: 'acme', region: 'eu', ...tenant };
+  const captured = service.capture(writeContext, safeSeed(id));
   service.registerValidator('demo', {
     id: `suite-${id}`, version: '1', knowledgeIds: [id],
-    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: draft.claims }],
+    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: [...captured.claims] }],
     cases: [
       { id: 'pos', group: 'positive', input: 1, expected: 1 },
       { id: 'neg', group: 'negative', input: 2, expected: 2 },
@@ -38,7 +33,7 @@ const activate = async (service, id, overrides = {}) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  return service.validate(context(overrides.context ?? {}), id, captured.revision, `suite-${id}`);
+  return service.validate({ ...context(), ...tenant }, id, captured.revision, `suite-${id}`);
 };
 
 test('发布与指针：expectedVersion CAS、manifest 内容寻址不可变', async () => {
@@ -212,7 +207,7 @@ test('发布条目校验：插件不符、租户不符、重复条目拒绝；�
   const { root, service } = makeService();
   try {
     await activate(service, 'demo.k1');
-    await activate(service, 'other.k1', { context: { pluginId: 'demo', projectId: 'P-1', orgId: 'other', region: 'eu' } });
+    await activate(service, 'other.k1', { orgId: 'other' });
     assert.throws(
       () => service.publishRelease(manager(), {
         pluginId: 'demo', audience: 'org:acme',
@@ -241,16 +236,17 @@ test('发布条目校验：插件不符、租户不符、重复条目拒绝；�
 });
 
 test('P0-10 发布指针不吞没 project 域：快照 = 清单 ∪ 当前项目 ACTIVE 条目', async () => {
-  const { root, service } = makeService();
+  const root = mkdtempSync(join(tmpdir(), 'pk-release-'));
+  const path = join(root, 'knowledge.sqlite');
+  // 项目域写入已收口（L01）：project 专属方法以存量 ACTIVE 行存在，验证发布指针不吞没它。
+  withLegacyStore(path, (store) => seedLegacyRecord(store, legacyDraft({
+    knowledgeId: 'demo.proj', scope: 'project', pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu',
+  }), 'ACTIVE'));
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
     // 一条 plugin 方法发布进清单
     const pluginReceipt = await activate(service, 'demo.plugin');
-    // 一条 project 专属方法（仅 P-1 可见），不进入清单
-    const projectReceipt = await activate(service, 'demo.proj', {
-      draft: { scope: 'project', projectId: 'P-1' },
-      context: { projectId: 'P-1' },
-    });
-    assert.equal(projectReceipt.state, 'ACTIVE');
+    assert.equal(pluginReceipt.state, 'ACTIVE');
 
     service.publishRelease(manager(), {
       pluginId: 'demo', audience: 'org:acme',

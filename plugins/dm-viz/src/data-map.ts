@@ -9,7 +9,7 @@
  *   否则渲染器与数据列都无法按名命中
  * - 原始数据层（raw）与处理层（本函数产出）分层留档；本模块只产出处理层。
  */
-import { buildXlsx, type RbqmDataset } from '../../../packages/platform-viz/src/index.js';
+import { buildXlsx, type RbqmDataset } from '@ec-clinical/platform-viz';
 
 type Json = Record<string, any>;
 

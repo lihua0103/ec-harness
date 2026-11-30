@@ -1,0 +1,24 @@
+# 运维 Web profile 叠加层（D10 · 2026-11-26）。
+#
+# 用途：运维宿主是员工宿主之外的管理入口（ADR-0003 2026-11-25 修订：employee/ops 分开命名，
+# 不共用出厂 web profile；`docs/DSH-CLINICAL-PLATFORM-ARCHITECTURE-DESIGN-2026-11-26.md` §4
+# "独立管理入口"），持有管理身份所需能力：插件装卸、定时任务、目标工具。D04 §2.4 第 9 条：
+# 管理面归独立 ops profile，不以员工 overlay 的禁用代替服务端边界。
+#
+# 本文件对运维组合的冻结口径是"不新增任何 disabled 行"：
+# - 默认导航（ui-sidebar）保留：运维可用 DSH 默认导航（WORKBENCH-SINGLE-SIDEBAR-ARCHITECTURE §装配设计）。
+# - 插件管理/定时/目标/HMR 行全部保留：运维 profile 不受员工治理基线影响（ADR-0003:66）。
+# - 员工叠加层 employee-web.patch.yml 不得应用到运维 profile；本文件刻意不复制其任何 disabled 行。
+# 运维宿主的服务端授权、身份与监听边界不由本文件承担（D04 BLK-5 / D09），本文件只冻结行集合。
+#
+# retained-rows: ui-sidebar tool-plugin-manager schedule tool-schedule goal command-goal tool-goal hmr
+#
+# 应用方式：dsh web 启动参数追加 `--patch <repo>/packages/platform-workbench/operations-web.patch.yml`，
+# 或按同一行集合声明合并进 `<DSH_HOME>/profiles/ops/cordis.patch.yml`（apply-employee-web-profile.cjs
+# 只服务员工 profile，不用于运维）。
+#
+# 冻结断言：packages/platform-workbench/tests/host-profile-rows.test.ts 断言本文件没有任何 disabled 行，
+# 且上方 retained-rows 恰好是员工契约的 8 行——增删都是组合漂移，必须同步工单与断言。
+#
+# 空数组是设计决定，不是占位：本层不改变任何 profile 行。
+[]

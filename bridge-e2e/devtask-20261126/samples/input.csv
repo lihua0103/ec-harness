@@ -1,0 +1,8 @@
+id,value,note
+z,1.25,synthetic
+a,10,old
+b,-2.5,synthetic
+a,3.75,new
+bad,NaN,synthetic
+x,,synthetic
+short

@@ -1,10 +1,13 @@
-// 员工 Web profile 装配（单侧栏架构 2026-11-21 · ADR-0003 2026-11-25 修订）：把
-// `packages/platform-workbench/employee-web.patch.yml` 的行幂等合并进目标 profile 的 cordis.patch.yml
-// 用户层，或在 --rollback 时移除。
+// 员工 Web profile 装配（单侧栏架构 2026-11-21 · ADR-0003 2026-11-25 修订 · D10 2026-11-26 冻结）：
+// 把 `packages/platform-workbench/employee-web.patch.yml` 的行幂等合并进目标 profile 的 cordis.patch.yml
+// 用户层，或在 --rollback 时移除；--check 只校验目标 profile 是否已含预期行，不改写。
 // 用法：
 //   node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee
+//   node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee --check
 //   node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee --rollback
-// profile 的 cordis.patch.yml 缺失时创建（用户层 outrank bundle 层的 patch 行）。
+// 治理 disabled 行以 employee-web.patch.yml 为唯一来源（D10 冻结集合），本脚本不再复制一份清单；
+// 改行集合必须同时改 patch 文件与 packages/platform-workbench/tests/host-profile-rows.test.ts 断言。
+// profile 的 cordis.patch.yml 缺失时创建（用户层 outrank bundle 层的 patch 行；--check 不创建）。
 // 运行时由脚本再生成的 patch 文件（如 .runtime 下的同步产物）不要手改——优先用 --patch 叠加。
 const { readFileSync, writeFileSync, existsSync, mkdirSync } = require('node:fs');
 const { resolve } = require('node:path');
@@ -16,10 +19,31 @@ const arg = (name) => {
 };
 const profile = arg('profile');
 if (!profile) {
-  console.error('Usage: node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee [--rollback]');
+  console.error(
+    'Usage: node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee [--check | --rollback]',
+  );
   process.exit(1);
 }
 const rollback = args.includes('--rollback');
+const check = args.includes('--check');
+if (rollback && check) {
+  console.error('--check and --rollback are mutually exclusive');
+  process.exit(1);
+}
+
+// D10：员工宿主的治理行契约以 patch 文件为唯一来源。
+const PATCH_FILE = resolve(__dirname, '..', 'packages', 'platform-workbench', 'employee-web.patch.yml');
+const GOVERNANCE_DISABLED = (() => {
+  const text = readFileSync(PATCH_FILE, 'utf8').replace(/\r\n/g, '\n');
+  const rows = text.split('\n');
+  const ids = [];
+  for (let i = 0; i < rows.length; i++) {
+    const id = /^\s*-\s+id:\s*(\S+)\s*$/.exec(rows[i]);
+    if (id && /^\s*disabled:\s*true\s*$/.test(rows[i + 1] ?? '') && !ids.includes(id[1])) ids.push(id[1]);
+  }
+  if (ids.length === 0) throw new Error(`no governance disabled rows found in ${PATCH_FILE}`);
+  return ids;
+})();
 
 // 工作台插入行 + 各 disabled 行；每行以 id 在用户层定位，重复应用幂等。
 const WORKBENCH_INSERT = [
@@ -27,32 +51,48 @@ const WORKBENCH_INSERT = [
   '    - id: ec-platform-workbench',
   '      name: "@ec-clinical/platform-workbench"',
 ];
-// ADR-0003 2026-11-25：员工 Web 禁管理/定时/目标/HMR（agent 侧基线），不只隐藏侧栏树。
-const GOVERNANCE_DISABLED = [
-  'ui-sidebar',
-  'tool-plugin-manager',
-  'schedule',
-  'tool-schedule',
-  'goal',
-  'command-goal',
-  'tool-goal',
-  'hmr',
-];
 
 const patchPath = resolve(profile, 'cordis.patch.yml');
-if (!existsSync(profile)) mkdirSync(profile, { recursive: true });
-const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : '';
-const lines = existing.length > 0 ? existing.replace(/\r\n/g, '\n').split('\n') : [];
-const hasWorkbench = () => lines.some((line) => line.trim() === '- id: ec-platform-workbench');
-const hasDisabled = (id) => {
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === `- id: ${id}`) {
-      const next = lines[i + 1] ?? '';
+const linesOf = (text) => text.replace(/\r\n/g, '\n').split('\n');
+const hasWorkbench = (source) => source.some((line) => line.trim() === '- id: ec-platform-workbench');
+// --check 用：insert 行必须带企业包名，缺名字不算已装配。
+const hasWorkbenchName = (source) =>
+  source.some(
+    (line, index) =>
+      line.trim() === '- id: ec-platform-workbench' &&
+      /name:\s*['"]@ec-clinical\/platform-workbench['"]/.test(source[index + 1] ?? ''),
+  );
+const hasDisabled = (source, id) => {
+  for (let i = 0; i < source.length; i++) {
+    if (source[i].trim() === `- id: ${id}`) {
+      const next = source[i + 1] ?? '';
       if (/^\s*disabled:\s*true\s*$/.test(next)) return true;
     }
   }
   return false;
 };
+
+if (check) {
+  if (!existsSync(patchPath)) {
+    console.error(`check: ${patchPath} missing — apply the profile first (run without --check)`);
+    process.exit(1);
+  }
+  const lines = linesOf(readFileSync(patchPath, 'utf8'));
+  const missing = [];
+  if (!hasWorkbenchName(lines)) missing.push('insert ec-platform-workbench (@ec-clinical/platform-workbench)');
+  for (const id of GOVERNANCE_DISABLED) if (!hasDisabled(lines, id)) missing.push(`disabled ${id}`);
+  if (missing.length > 0) {
+    console.error(`check: ${patchPath} is missing ${missing.length} expected row(s):`);
+    for (const item of missing) console.error(`  - ${item}`);
+    process.exit(1);
+  }
+  console.log(`check: ok — workbench insert + ${GOVERNANCE_DISABLED.length}/${GOVERNANCE_DISABLED.length} governance disabled rows → ${patchPath}`);
+  process.exit(0);
+}
+
+if (!existsSync(profile)) mkdirSync(profile, { recursive: true });
+const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : '';
+const lines = existing.length > 0 ? linesOf(existing) : [];
 
 if (rollback) {
   let changed = false;
@@ -87,13 +127,13 @@ if (rollback) {
 }
 
 let changed = false;
-if (!hasWorkbench()) {
+if (!hasWorkbench(lines)) {
   if (lines.length > 0 && lines[lines.length - 1].trim() !== '') lines.push('');
   lines.push(...WORKBENCH_INSERT);
   changed = true;
 }
 for (const id of GOVERNANCE_DISABLED) {
-  if (!hasDisabled(id)) {
+  if (!hasDisabled(lines, id)) {
     lines.push(`- id: ${id}`, '  disabled: true');
     changed = true;
   }
@@ -103,4 +143,4 @@ if (!changed) {
   process.exit(0);
 }
 writeFileSync(patchPath, `${lines.join('\n').replace(/\n+$/, '')}\n`);
-console.log(`applied: workbench insert ${hasWorkbench() ? '✓' : '✗'}, governance disabled ${GOVERNANCE_DISABLED.filter(hasDisabled).length}/${GOVERNANCE_DISABLED.length} → ${patchPath}`);
+console.log(`applied: workbench insert ${hasWorkbench(lines) ? '✓' : '✗'}, governance disabled ${GOVERNANCE_DISABLED.filter((id) => hasDisabled(lines, id)).length}/${GOVERNANCE_DISABLED.length} → ${patchPath}`);

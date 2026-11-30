@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRbqmTarget, platformTarget, type ApplyOperation, type TargetTransport } from '../src/targets.js';
-import type { Bundle, ChartSpec } from '../../../packages/platform-viz/src/index.js';
+import type { Bundle, ChartSpec } from '@ec-clinical/platform-viz';
 import { allDatasets, bundleOf, layout, spec } from './fixtures.js';
 
 function pageBundle(): Bundle {

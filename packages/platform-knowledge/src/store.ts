@@ -11,13 +11,17 @@ import type {
   LearningCaseRecord,
   LearningCaseStatus,
 } from './learning.js';
+import type { CorrectionCode, FeedbackKind, FeedbackRecord, RevocationCode } from './feedback.js';
 const APPLICATION_ID = 1162038091;
 /** v1: 修订/事件/验证/种子/快照表。v2: 作用域索引、FTS5 trigram 全文索引与标签表。v3: 文档语料分片表。
  *  v4: 租户 org/region 列与索引（KA07/08）。
  *  v5: 事件投影去重（M2-02）、一次性验证回执（M2-03）与引用对账（M1-03）。
  *  v6: 学习平台数据面（L2/L3）：个人偏好、私人草稿、学习个案、提案幂等台账、
- *      不可变发布清单 + 当前指针 + 撤回台账（ADR-0004）。 */
-const SCHEMA_VERSION = 7;
+ *      不可变发布清单 + 当前指针 + 撤回台账（ADR-0004）。
+ *  v8: 独立验证回执链路（D23/D05 V 族）：中心签发请求、一次性回执权限、结局持久投影。
+ *  v9: L01-B/C 经验反馈账本、学习运行时开关（停用/恢复）与撤回原因码。
+ *  v10: 再验证请求台账 + 运行→知识版本聚合使用账（评估失败率）。 */
+const SCHEMA_VERSION = 10;
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export function searchText(record: KnowledgeRecord | KnowledgeDraft): string {
   const parts = [
@@ -79,6 +83,37 @@ export interface ProjectionRecord {
   claimedAt?: string;
   claimant?: string;
 }
+export type RevalidationState = 'OPEN' | 'DONE';
+export type RunKnowledgeOutcome = 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
+export interface RevalidationRequestRow {
+  requestId: string;
+  orgId: string;
+  region: string;
+  pluginId: string;
+  knowledgeId: string;
+  revision: number;
+  reasonCode: CorrectionCode;
+  note?: string;
+  requestedBy: string;
+  state: RevalidationState;
+  createdAt: string;
+  closedAt?: string;
+}
+export interface RunUsageRow {
+  runId: string;
+  knowledgeId: string;
+  revision: number;
+  outcome: RunKnowledgeOutcome;
+  recordedAt: string;
+}
+export interface RunUsageSummary {
+  runs: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  unknown: number;
+  failureRate: number | null;
+}
 export interface ReceiptRecord {
   receiptDigest: string;
   requestId: string;
@@ -90,6 +125,50 @@ export interface ReceiptRecord {
   validationScope: string;
   detail: unknown;
   appliedAt: string;
+}
+/** 中心签发记录：请求体原样保存（canonical），回执只能按 requestId 回读，不接受调用方自造请求。 */
+export interface ValidationRequestRow {
+  requestId: string;
+  idempotencyKey: string;
+  pluginId: string;
+  orgId: string;
+  region: string;
+  projectId?: string;
+  knowledgeId: string;
+  revision: number;
+  candidateDigest: string;
+  validatorId: string;
+  validatorVersion: string;
+  validatorDigest: string;
+  caseSetDigest: string;
+  executionEpoch: number;
+  issuedAt: string;
+  body: unknown;
+}
+export interface ReceiptPermissionRow {
+  permissionId: string;
+  requestId: string;
+  issuedTo: string;
+  executionEpoch: number;
+  nonce: string;
+  issuedAt: string;
+  expiresAt: string;
+  consumedBy?: string;
+  consumedAt?: string;
+}
+export type ValidationOutcomeKind = 'ANALYSED' | 'NO_OUTPUT' | 'CANDIDATE' | 'RETRY';
+export interface ValidationOutcomeRow {
+  sequence?: number;
+  idempotencyKey: string;
+  pluginId: string;
+  knowledgeId: string;
+  revision: number;
+  candidateDigest: string;
+  kind: ValidationOutcomeKind;
+  receiptDigest?: string;
+  reason?: string;
+  detail: unknown;
+  recordedAt: string;
 }
 export interface CitationRecord {
   runId: string;
@@ -127,6 +206,70 @@ function decodeReceipt(row: Record<string, unknown>): ReceiptRecord {
     validationScope: String(row.validation_scope),
     detail: JSON.parse(String(row.detail)),
     appliedAt: String(row.applied_at),
+  };
+}
+function decodeFeedback(row: Record<string, unknown>): FeedbackRecord {
+  return {
+    feedbackId: String(row.feedback_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    pluginId: String(row.plugin_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    kind: String(row.kind) as FeedbackKind,
+    ...(row.run_id !== null ? { runId: String(row.run_id) } : {}),
+    ...(row.correction_code !== null ? { correctionCode: String(row.correction_code) as CorrectionCode } : {}),
+    recordedBy: String(row.recorded_by),
+    recordedAt: String(row.recorded_at),
+  };
+}
+function decodeRevalidation(row: Record<string, unknown>): RevalidationRequestRow {
+  return {
+    requestId: String(row.request_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    pluginId: String(row.plugin_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    reasonCode: String(row.reason_code) as RevalidationRequestRow['reasonCode'],
+    ...(row.note !== null && row.note !== undefined ? { note: String(row.note) } : {}),
+    requestedBy: String(row.requested_by),
+    state: String(row.state) as RevalidationState,
+    createdAt: String(row.created_at),
+    ...(row.closed_at !== null && row.closed_at !== undefined ? { closedAt: String(row.closed_at) } : {}),
+  };
+}
+function decodeValidationRequest(row: Record<string, unknown>): ValidationRequestRow {
+  return {
+    requestId: String(row.request_id),
+    idempotencyKey: String(row.idempotency_key),
+    pluginId: String(row.plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    ...(row.project_id !== null ? { projectId: String(row.project_id) } : {}),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    candidateDigest: String(row.candidate_digest),
+    validatorId: String(row.validator_id),
+    validatorVersion: String(row.validator_version),
+    validatorDigest: String(row.validator_digest),
+    caseSetDigest: String(row.case_set_digest),
+    executionEpoch: Number(row.execution_epoch),
+    issuedAt: String(row.issued_at),
+    body: JSON.parse(String(row.body)),
+  };
+}
+function decodeReceiptPermission(row: Record<string, unknown>): ReceiptPermissionRow {
+  return {
+    permissionId: String(row.permission_id),
+    requestId: String(row.request_id),
+    issuedTo: String(row.issued_to),
+    executionEpoch: Number(row.execution_epoch),
+    nonce: String(row.nonce),
+    issuedAt: String(row.issued_at),
+    expiresAt: String(row.expires_at),
+    ...(row.consumed_by !== null ? { consumedBy: String(row.consumed_by) } : {}),
+    ...(row.consumed_at !== null ? { consumedAt: String(row.consumed_at) } : {}),
   };
 }
 function decodeSetting(row: Record<string, unknown>): PersonalSettingRecord {
@@ -266,6 +409,51 @@ export class KnowledgeStore {
         applied_at TEXT NOT NULL
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS krq_request ON knowledge_receipts(request_id);
+      CREATE TABLE IF NOT EXISTS knowledge_validation_requests(
+        request_id TEXT PRIMARY KEY,
+        idempotency_key TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        org_id TEXT NOT NULL,
+        region TEXT NOT NULL,
+        project_id TEXT,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        candidate_digest TEXT NOT NULL,
+        validator_id TEXT NOT NULL,
+        validator_version TEXT NOT NULL,
+        validator_digest TEXT NOT NULL,
+        case_set_digest TEXT NOT NULL,
+        execution_epoch INTEGER NOT NULL,
+        issued_at TEXT NOT NULL,
+        body TEXT NOT NULL
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS kvrq_idempotency ON knowledge_validation_requests(idempotency_key);
+      CREATE TABLE IF NOT EXISTS knowledge_receipt_permissions(
+        permission_id TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL,
+        issued_to TEXT NOT NULL,
+        execution_epoch INTEGER NOT NULL,
+        nonce TEXT NOT NULL,
+        issued_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_by TEXT,
+        consumed_at TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krp_request ON knowledge_receipt_permissions(request_id,execution_epoch);
+      CREATE TABLE IF NOT EXISTS knowledge_validation_outcomes(
+        sequence INTEGER PRIMARY KEY,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        candidate_digest TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        receipt_digest TEXT,
+        reason TEXT,
+        detail TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kvo_target ON knowledge_validation_outcomes(knowledge_id,revision);
       CREATE TABLE IF NOT EXISTS knowledge_citations(
         run_id TEXT NOT NULL,
         snapshot_digest TEXT NOT NULL,
@@ -414,7 +602,75 @@ export class KnowledgeStore {
         withdrawn_at TEXT NOT NULL,
         PRIMARY KEY(release_id,knowledge_id,revision)
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS krw_entry ON knowledge_release_withdrawals(knowledge_id,revision);`);
+      CREATE INDEX IF NOT EXISTS krw_entry ON knowledge_release_withdrawals(knowledge_id,revision);
+      -- L01-B/C：经验反馈账本只存枚举与标识（无自由文本通道）；同 (tenant,plugin,目标,kind,run)
+      -- 幂等，重复记录返回原行。VALIDATED 只能由已应用的 ACTIVE 回执派生。
+      CREATE TABLE IF NOT EXISTS knowledge_feedback(
+        feedback_id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('RETRIEVED','USED','VALIDATED','CORRECTED')),
+        run_id TEXT,
+        correction_code TEXT,
+        recorded_by TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      ) STRICT;
+      -- 幂等键包含记录者：不同操作者对同一目标的独立纠正各自成行（阈值召回语义依赖这一点）；
+      -- 同一记录者的重复提交仍幂等返回原行。
+      CREATE UNIQUE INDEX IF NOT EXISTS kfb_idempotency ON knowledge_feedback(
+        org_id,region,plugin_id,knowledge_id,revision,kind,COALESCE(run_id,''),recorded_by);
+      CREATE INDEX IF NOT EXISTS kfb_target ON knowledge_feedback(knowledge_id,revision,kind);
+      -- 学习运行时开关（默认开启；行不存在=ENABLED）。停用只关学习写入，不阻断检索/验证/消费。
+      CREATE TABLE IF NOT EXISTS knowledge_runtime_flags(
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL CHECK(value IN ('ENABLED','DISABLED')),
+        code TEXT,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_runtime_flag_events(
+        sequence INTEGER PRIMARY KEY,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        code TEXT,
+        actor TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      -- L01-B/C 收口：再验证请求（治理动作，附着到具体修订；新修订激活时旧请求自动关闭）。
+      CREATE TABLE IF NOT EXISTS knowledge_revalidation_requests(
+        request_id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        plugin_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        reason_code TEXT NOT NULL CHECK(reason_code IN ('INCORRECT','MISAPPLIED','OUTDATED','SCOPE_MISMATCH','OTHER')),
+        note TEXT,
+        requested_by TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('OPEN','DONE')),
+        created_at TEXT NOT NULL,
+        closed_at TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krr_target ON knowledge_revalidation_requests(knowledge_id,revision,state);
+      -- 运行→知识版本的聚合使用账（只有 runId/目标/结局枚举；无业务内容、无项目标识）。
+      -- 控制面在 Run 终态时推送，评估报告据此计算失败率，不再谎称需要“未读的历史”。
+      CREATE TABLE IF NOT EXISTS knowledge_run_usage(
+        run_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('SUCCEEDED','FAILED','CANCELLED','UNKNOWN')),
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(run_id,knowledge_id,revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);`);
+      // v9：撤回台账补结构化原因码；旧行为 NULL，读取按 OTHER 解释。
+      const withdrawalColumns = new Set(
+        (this.db.prepare('PRAGMA table_info(knowledge_release_withdrawals)').all() as Array<{ name: string }>).map((row) => row.name),
+      );
+      if (!withdrawalColumns.has('code')) this.db.exec('ALTER TABLE knowledge_release_withdrawals ADD COLUMN code TEXT');
       // FTS5/trigram 在部分构建中不可用；建表失败不阻断存储，只降级检索路径。
       const ftsExisted = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='knowledge_fts'").get() !== undefined;
       let fts = true;
@@ -738,6 +994,10 @@ export class KnowledgeStore {
       .all(id, exceptRevision)) {
       this.setState(id, Number(row.revision), 'SUPERSEDED', { replacement: exceptRevision });
     }
+    // 新修订激活后，针对旧修订的 OPEN 再验证请求已被“替代”这一事实回答，自动关闭。
+    this.db
+      .prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?")
+      .run(new Date().toISOString(), id, exceptRevision);
   }
   validation(id: string, record: KnowledgeRecord, body: unknown): void {
     this.db
@@ -766,6 +1026,175 @@ export class KnowledgeStore {
       details: JSON.parse(String(row.details)),
       createdAt: String(row.created_at),
     }));
+  }
+  /** L01-B/C：反馈账本幂等写入；重复 (tenant,plugin,目标,kind,run) 返回原行，不追加第二条事实。 */
+  feedbackInsert(value: FeedbackRecord): { record: FeedbackRecord; duplicate: boolean } {
+    const result = this.db
+      .prepare(
+        'INSERT OR IGNORE INTO knowledge_feedback(feedback_id,org_id,region,plugin_id,knowledge_id,revision,kind,run_id,correction_code,recorded_by,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+      )
+      .run(
+        value.feedbackId,
+        value.orgId,
+        value.region,
+        value.pluginId,
+        value.knowledgeId,
+        value.revision,
+        value.kind,
+        value.runId ?? null,
+        value.correctionCode ?? null,
+        value.recordedBy,
+        value.recordedAt,
+      );
+    if (Number(result.changes) === 1) return { record: value, duplicate: false };
+    const row = this.db
+      .prepare(
+        "SELECT * FROM knowledge_feedback WHERE org_id=? AND region=? AND plugin_id=? AND knowledge_id=? AND revision=? AND kind=? AND COALESCE(run_id,'')=? AND recorded_by=?",
+      )
+      .get(
+        value.orgId,
+        value.region,
+        value.pluginId,
+        value.knowledgeId,
+        value.revision,
+        value.kind,
+        value.runId ?? '',
+        value.recordedBy,
+      );
+    if (!row) throw new Error('KNOWLEDGE_FEEDBACK_CONFLICT');
+    return { record: decodeFeedback(row as Record<string, unknown>), duplicate: true };
+  }
+  /** Newest-first feedback feed; callers own visibility checks. */
+  feedbackList(
+    knowledgeId: string,
+    options: { revision?: number; offset?: number; limit?: number } = {},
+  ): { items: FeedbackRecord[]; total: number } {
+    const { revision, offset = 0, limit = 50 } = options;
+    const total = Number(
+      (revision === undefined
+        ? this.db.prepare('SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?').get(knowledgeId)
+        : this.db.prepare('SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?').get(knowledgeId, revision)
+      )?.total ?? 0,
+    );
+    const rows = revision === undefined
+      ? this.db
+          .prepare('SELECT * FROM knowledge_feedback WHERE knowledge_id=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?')
+          .all(knowledgeId, limit, offset)
+      : this.db
+          .prepare('SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?')
+          .all(knowledgeId, revision, limit, offset);
+    return { items: rows.map((row) => decodeFeedback(row as Record<string, unknown>)), total };
+  }
+  feedbackCounts(knowledgeId: string, revision: number): Record<FeedbackKind, number> {
+    const counts: Record<FeedbackKind, number> = { RETRIEVED: 0, USED: 0, VALIDATED: 0, CORRECTED: 0 };
+    for (const row of this.db
+      .prepare('SELECT kind, COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=? GROUP BY kind')
+      .all(knowledgeId, revision)) {
+      const kind = String(row.kind) as FeedbackKind;
+      if (kind in counts) counts[kind] = Number(row.total);
+    }
+    return counts;
+  }
+  flags(key: string): { value: string; code?: string; updatedBy: string; updatedAt: string } | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_runtime_flags WHERE key=?').get(key);
+    return row
+      ? {
+          value: String(row.value),
+          ...(row.code !== null ? { code: String(row.code) } : {}),
+          updatedBy: String(row.updated_by),
+          updatedAt: String(row.updated_at),
+        }
+      : undefined;
+  }
+  flagSet(key: string, value: 'ENABLED' | 'DISABLED', actor: string, at: string, code?: string): void {
+    this.db
+      .prepare(
+        'INSERT INTO knowledge_runtime_flags(key,value,code,updated_by,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,code=excluded.code,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+      )
+      .run(key, value, code ?? null, actor, at);
+    this.db
+      .prepare('INSERT INTO knowledge_runtime_flag_events(key,value,code,actor,created_at) VALUES(?,?,?,?,?)')
+      .run(key, value, code ?? null, actor, at);
+  }
+  flagEvents(key: string, limit = 50): Array<{ value: string; code?: string; actor: string; createdAt: string }> {
+    return (
+      this.db
+        .prepare('SELECT * FROM knowledge_runtime_flag_events WHERE key=? ORDER BY sequence DESC LIMIT ?')
+        .all(key, limit) as Array<Record<string, unknown>>
+    ).map((row) => ({
+      value: String(row.value),
+      ...(row.code !== null ? { code: String(row.code) } : {}),
+      actor: String(row.actor),
+      createdAt: String(row.created_at),
+    }));
+  }
+  // ── L01-B/C 收口：再验证请求 + 运行使用聚合 ──────────────────────────────
+  revalidationInsert(value: RevalidationRequestRow): { record: RevalidationRequestRow; duplicate: boolean } {
+    const existing = this.db
+      .prepare("SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'")
+      .get(value.knowledgeId, value.revision);
+    if (existing) return { record: decodeRevalidation(existing as Record<string, unknown>), duplicate: true };
+    this.db
+      .prepare('INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .run(value.requestId, value.orgId, value.region, value.pluginId, value.knowledgeId, value.revision,
+        value.reasonCode, value.note ?? null, value.requestedBy, value.state, value.createdAt);
+    return { record: value, duplicate: false };
+  }
+  revalidationList(knowledgeId: string | undefined, state: 'OPEN' | 'DONE' | undefined, limit = 100): RevalidationRequestRow[] {
+    const clauses: string[] = [];
+    const args: SQLInputValue[] = [];
+    if (knowledgeId !== undefined) { clauses.push('knowledge_id=?'); args.push(knowledgeId); }
+    if (state !== undefined) { clauses.push('state=?'); args.push(state); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(`SELECT * FROM knowledge_revalidation_requests ${where} ORDER BY created_at DESC, request_id DESC LIMIT ?`)
+      .all(...args, limit) as Array<Record<string, unknown>>;
+    return rows.map(decodeRevalidation);
+  }
+  /** 'id@rev' keys among the given targets that still have an OPEN request. */
+  revalidationOpenTargets(keys: ReadonlyArray<{ knowledgeId: string; revision: number }>): Set<string> {
+    const open = new Set<string>();
+    const stmt = this.db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'");
+    for (const key of keys) {
+      if (stmt.get(key.knowledgeId, key.revision)) open.add(`${key.knowledgeId}@${key.revision}`);
+    }
+    return open;
+  }
+  revalidationClose(requestId: string, at: string): void {
+    const result = this.db
+      .prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE request_id=? AND state='OPEN'")
+      .run(at, requestId);
+    if (Number(result.changes) !== 1) throw new Error('KNOWLEDGE_REVALIDATION_NOT_OPEN');
+  }
+  runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void {
+    const stmt = this.db.prepare(
+      'INSERT INTO knowledge_run_usage(run_id,knowledge_id,revision,outcome,recorded_at) VALUES(?,?,?,?,?) ' +
+      'ON CONFLICT(run_id,knowledge_id,revision) DO UPDATE SET outcome=excluded.outcome, recorded_at=excluded.recorded_at',
+    );
+    for (const row of rows) {
+      stmt.run(row.runId, row.knowledgeId, row.revision, row.outcome, row.recordedAt);
+    }
+  }
+  runUsageFor(knowledgeId: string, revision: number): RunUsageSummary {
+    const counts = { runs: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 } as RunUsageSummary & { cancelled: number; unknown: number };
+    for (const item of this.db
+      .prepare('SELECT outcome, COUNT(*) AS total FROM knowledge_run_usage WHERE knowledge_id=? AND revision=? GROUP BY outcome')
+      .all(knowledgeId, revision) as Array<{ outcome: string; total: number }>) {
+      counts.runs += Number(item.total);
+      if (item.outcome === 'SUCCEEDED') counts.succeeded = Number(item.total);
+      else if (item.outcome === 'FAILED') counts.failed = Number(item.total);
+      else if (item.outcome === 'CANCELLED') counts.cancelled = Number(item.total);
+      else if (item.outcome === 'UNKNOWN') counts.unknown = Number(item.total);
+    }
+    counts.failureRate = counts.runs > 0 ? counts.failed / counts.runs : null;
+    return counts;
+  }
+  /** Applied receipts for one target; VALIDATED feedback derives from an ACTIVATED row here. */
+  receiptsFor(knowledgeId: string, revision?: number): ReceiptRecord[] {
+    const rows = revision === undefined
+      ? this.db.prepare('SELECT * FROM knowledge_receipts WHERE knowledge_id=? ORDER BY applied_at').all(knowledgeId)
+      : this.db.prepare('SELECT * FROM knowledge_receipts WHERE knowledge_id=? AND revision=? ORDER BY applied_at').all(knowledgeId, revision);
+    return rows.map((row) => decodeReceipt(row as Record<string, unknown>));
   }
   seedImport(pluginId: string, version: string, hash: string): 'new' | 'existing' {
     const row = this.db
@@ -798,6 +1227,20 @@ export class KnowledgeStore {
       previous = this.db.prepare('SELECT body FROM knowledge_snapshots WHERE id=?').get(id);
     if (previous && previous.body !== json) throw new Error('KNOWLEDGE_SNAPSHOT_IMMUTABLE');
     if (!previous) this.db.prepare('INSERT INTO knowledge_snapshots(id,body) VALUES(?,?)').run(id, json);
+  }
+  /** Optional lookup distinguishes absence from storage/JSON failures. */
+  optionalSnapshot(id: string): unknown | undefined {
+    const row = this.db.prepare('SELECT body FROM knowledge_snapshots WHERE id=?').get(id);
+    return row ? JSON.parse(String(row.body)) : undefined;
+  }
+  /** Called under BEGIN IMMEDIATE; persisted epochs remain unique across instances/restarts. */
+  nextBindingEpoch(releaseVersion: number): number {
+    const row = this.db.prepare(
+      "SELECT MAX(json_extract(body, '$.bindingEpoch')) AS epoch FROM knowledge_snapshots WHERE id LIKE 'binding:%'",
+    ).get();
+    const epoch = Math.max(Number(row?.epoch ?? 0) + 1, releaseVersion * 100000 + 1);
+    if (!Number.isSafeInteger(epoch)) throw new Error('KNOWLEDGE_BIND_REQUEST_INVALID');
+    return epoch;
   }
   snapshot(id: string): unknown {
     const row = this.db.prepare('SELECT body FROM knowledge_snapshots WHERE id=?').get(id);
@@ -892,6 +1335,104 @@ export class KnowledgeStore {
         canonical(value.detail),
         value.appliedAt,
       );
+  }
+  /** V-01：请求签发记录（唯一写者是中心服务；body 为 canonical 的 ValidationRequestV2）。 */
+  validationRequestInsert(value: ValidationRequestRow): void {
+    this.db
+      .prepare(
+        'INSERT INTO knowledge_validation_requests(request_id,idempotency_key,plugin_id,org_id,region,project_id,knowledge_id,revision,candidate_digest,validator_id,validator_version,validator_digest,case_set_digest,execution_epoch,issued_at,body) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      )
+      .run(
+        value.requestId,
+        value.idempotencyKey,
+        value.pluginId,
+        value.orgId,
+        value.region,
+        value.projectId ?? null,
+        value.knowledgeId,
+        value.revision,
+        value.candidateDigest,
+        value.validatorId,
+        value.validatorVersion,
+        value.validatorDigest,
+        value.caseSetDigest,
+        value.executionEpoch,
+        value.issuedAt,
+        canonical(value.body),
+      );
+  }
+  validationRequest(requestId: string): ValidationRequestRow | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_validation_requests WHERE request_id=?').get(requestId);
+    return row ? decodeValidationRequest(row) : undefined;
+  }
+  validationRequestByKey(idempotencyKey: string): ValidationRequestRow | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_validation_requests WHERE idempotency_key=?').get(idempotencyKey);
+    return row ? decodeValidationRequest(row) : undefined;
+  }
+  /** 一次性回执权限：服务端签发、绑定请求与执行实例；consume 只成功一次（UPDATE ... WHERE consumed_by IS NULL）。 */
+  receiptPermissionInsert(value: ReceiptPermissionRow): void {
+    this.db
+      .prepare(
+        'INSERT INTO knowledge_receipt_permissions(permission_id,request_id,issued_to,execution_epoch,nonce,issued_at,expires_at) VALUES(?,?,?,?,?,?,?)',
+      )
+      .run(value.permissionId, value.requestId, value.issuedTo, value.executionEpoch, value.nonce, value.issuedAt, value.expiresAt);
+  }
+  receiptPermission(permissionId: string): ReceiptPermissionRow | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_receipt_permissions WHERE permission_id=?').get(permissionId);
+    return row ? decodeReceiptPermission(row) : undefined;
+  }
+  receiptPermissionByRequest(requestId: string, executionEpoch: number): ReceiptPermissionRow | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM knowledge_receipt_permissions WHERE request_id=? AND execution_epoch=?')
+      .get(requestId, executionEpoch);
+    return row ? decodeReceiptPermission(row) : undefined;
+  }
+  consumeReceiptPermission(permissionId: string, receiptDigestValue: string, at: string): boolean {
+    const result = this.db
+      .prepare('UPDATE knowledge_receipt_permissions SET consumed_by=?,consumed_at=? WHERE permission_id=? AND consumed_by IS NULL')
+      .run(receiptDigestValue, at, permissionId);
+    return Number(result.changes) === 1;
+  }
+  /** 结局投影：幂等键唯一，只追加不改写（D05 §3.4）。 */
+  validationOutcomeAppend(value: ValidationOutcomeRow): boolean {
+    const result = this.db
+      .prepare(
+        'INSERT OR IGNORE INTO knowledge_validation_outcomes(idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      )
+      .run(
+        value.idempotencyKey,
+        value.pluginId,
+        value.knowledgeId,
+        value.revision,
+        value.candidateDigest,
+        value.kind,
+        value.receiptDigest ?? null,
+        value.reason ?? null,
+        canonical(value.detail),
+        value.recordedAt,
+      );
+    return Number(result.changes) === 1;
+  }
+  validationOutcomes(knowledgeId: string, revision?: number): ValidationOutcomeRow[] {
+    const rows =
+      revision === undefined
+        ? this.db.prepare('SELECT * FROM knowledge_validation_outcomes WHERE knowledge_id=? ORDER BY sequence').all(knowledgeId)
+        : this.db
+            .prepare('SELECT * FROM knowledge_validation_outcomes WHERE knowledge_id=? AND revision=? ORDER BY sequence')
+            .all(knowledgeId, revision);
+    return (rows as Array<Record<string, unknown>>).map((row) => ({
+      sequence: Number(row.sequence),
+      idempotencyKey: String(row.idempotency_key),
+      pluginId: String(row.plugin_id),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      candidateDigest: String(row.candidate_digest),
+      kind: String(row.kind) as ValidationOutcomeKind,
+      ...(row.receipt_digest !== null ? { receiptDigest: String(row.receipt_digest) } : {}),
+      ...(row.reason !== null ? { reason: String(row.reason) } : {}),
+      detail: JSON.parse(String(row.detail)),
+      recordedAt: String(row.recorded_at),
+    }));
   }
   /** 引用台账：同一 Run 对同一修订的引用幂等。 */
   recordCitation(value: CitationRecord): 'new' | 'existing' {
@@ -1035,6 +1576,7 @@ export class KnowledgeStore {
     ).map(decodeDraft);
   }
   personalDraftUpdate(
+    tenant: { orgId?: string; region?: string },
     draftId: string,
     owner: string,
     expectedRevision: number,
@@ -1042,7 +1584,7 @@ export class KnowledgeStore {
   ): PersonalDraftRecord {
     return this.transaction(() => {
       const existing = this.personalDraftGet(draftId);
-      if (!existing || existing.owner !== owner || existing.state !== 'ACTIVE') throw new Error('PERSONAL_DRAFT_NOT_FOUND');
+      if (!existing || existing.owner !== owner || existing.state !== 'ACTIVE' || existing.orgId !== (tenant.orgId ?? '') || existing.region !== (tenant.region ?? '')) throw new Error('PERSONAL_DRAFT_NOT_FOUND');
       if (existing.revision !== expectedRevision) throw new Error('PERSONAL_DRAFT_REVISION_STALE');
       const now = new Date().toISOString();
       const body = canonical({
@@ -1057,10 +1599,10 @@ export class KnowledgeStore {
     });
   }
   /** 删除=墓碑（state DELETED）；重复删除幂等。备份恢复先重放墓碑（T03）。 */
-  personalDraftDelete(draftId: string, owner: string): PersonalDraftRecord {
+  personalDraftDelete(tenant: { orgId?: string; region?: string }, draftId: string, owner: string): PersonalDraftRecord {
     return this.transaction(() => {
       const existing = this.personalDraftGet(draftId);
-      if (!existing || existing.owner !== owner) throw new Error('PERSONAL_DRAFT_NOT_FOUND');
+      if (!existing || existing.owner !== owner || existing.orgId !== (tenant.orgId ?? '') || existing.region !== (tenant.region ?? '')) throw new Error('PERSONAL_DRAFT_NOT_FOUND');
       if (existing.state === 'DELETED') return existing;
       this.db
         .prepare("UPDATE personal_drafts SET state='DELETED', updated_at=? WHERE draft_id=?")
@@ -1096,22 +1638,24 @@ export class KnowledgeStore {
     return row ? decodeCase(row as Record<string, unknown>) : undefined;
   }
   learningCasesList(
-    tenant: { orgId?: string; region?: string },
+    tenant: { orgId?: string; region?: string; projectId?: string },
     pluginId: string,
     options: { status?: LearningCaseStatus; limit?: number } = {},
   ): LearningCaseRecord[] {
     const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
+    // Absent project means project-less records, never an all-project wildcard.
+    // Scope filtering precedes LIMIT so other projects cannot consume the page.
     const rows = options.status
       ? this.db
           .prepare(
-            'SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND status=? ORDER BY created_at DESC,case_id LIMIT ?',
+            'SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND project_id IS ? AND status=? ORDER BY created_at DESC,case_id LIMIT ?',
           )
-          .all(tenant.orgId ?? '', tenant.region ?? '', pluginId, options.status, limit)
+          .all(tenant.orgId ?? '', tenant.region ?? '', pluginId, tenant.projectId ?? null, options.status, limit)
       : this.db
           .prepare(
-            'SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? ORDER BY created_at DESC,case_id LIMIT ?',
+            'SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND project_id IS ? ORDER BY created_at DESC,case_id LIMIT ?',
           )
-          .all(tenant.orgId ?? '', tenant.region ?? '', pluginId, limit);
+          .all(tenant.orgId ?? '', tenant.region ?? '', pluginId, tenant.projectId ?? null, limit);
     return (rows as Array<Record<string, unknown>>).map(decodeCase);
   }
   learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal): LearningCaseRecord {
@@ -1227,24 +1771,26 @@ export class KnowledgeStore {
     return { releaseId, version: expectedVersion + 1, manifestDigest };
   }
   /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）。 */
-  releaseWithdraw(releaseId: string, entries: KnowledgeReleaseEntry[], reason: string): void {
+  releaseWithdraw(releaseId: string, entries: KnowledgeReleaseEntry[], reason: string, code: RevocationCode = 'OTHER'): void {
     this.transaction(() => {
       const withdrawnAt = new Date().toISOString();
       this.db.prepare("UPDATE knowledge_releases SET state='WITHDRAWN' WHERE release_id=? AND state='CURRENT'").run(releaseId);
       const row = this.db.prepare('SELECT state FROM knowledge_releases WHERE release_id=?').get(releaseId);
       if (!row || String(row.state) !== 'WITHDRAWN') throw new Error('RELEASE_WITHDRAW_CONFLICT');
       const insert = this.db.prepare(
-        'INSERT OR IGNORE INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,withdrawn_at) VALUES(?,?,?,?,?)',
+        'INSERT OR IGNORE INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?)',
       );
-      for (const entry of entries) insert.run(releaseId, entry.knowledgeId, entry.revision, reason, withdrawnAt);
+      for (const entry of entries) insert.run(releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt);
     });
   }
   /** 撤回台账查询：任何发布撤回过该 (knowledgeId, revision) 即失效——同一记录在同一租户内是同一事实。 */
-  releaseWithdrawal(knowledgeId: string, revision: number): { releaseId: string; reason: string } | undefined {
+  releaseWithdrawal(knowledgeId: string, revision: number): { releaseId: string; reason: string; code: RevocationCode } | undefined {
     const row = this.db
-      .prepare('SELECT release_id,reason FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1')
+      .prepare('SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1')
       .get(knowledgeId, revision);
-    return row ? { releaseId: String(row.release_id), reason: String(row.reason) } : undefined;
+    return row
+      ? { releaseId: String(row.release_id), reason: String(row.reason), code: (row.code === null ? 'OTHER' : String(row.code)) as RevocationCode }
+      : undefined;
   }
   /** KA16：事务一致备份到新文件（SQLite VACUUM INTO），不修改源库。 */
   backup(targetPath: string): void {

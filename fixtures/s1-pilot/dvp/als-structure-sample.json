@@ -1,0 +1,44 @@
+{
+  "$schema": "s1-pilot/dvp/als-structure-sample",
+  "fixtureId": "dvp.als-structure-sample",
+  "nature": "synthetic",
+  "declaration": {
+    "fictional": true,
+    "exportedFromRealEde": false,
+    "containsRealPatientData": false,
+    "note": "合成的 ALS/CRF 结构样例（表单/字段/OID/访视/必填/日志元数据），用于充当字段级规则的骨架来源；不是任何真实 EDC 的导出。",
+    "oidStyle": "Rave 风格系统标识（FormOID / FieldOID），仅作结构示意"
+  },
+  "study": "SYN-PROT-001",
+  "forms": [
+    {
+      "formOid": "DM",
+      "formName": "Demographics",
+      "visitsAppliedTo": ["V1"],
+      "fields": [
+        { "fieldOid": "DM.AGE", "preText": "Age", "controlType": "Text", "dataFormat": "integer", "isRequired": true, "isLog": false },
+        { "fieldOid": "DM.SEX", "preText": "Sex", "controlType": "DropDownList", "dataFormat": "text", "isRequired": true, "isLog": false }
+      ]
+    },
+    {
+      "formOid": "VS",
+      "formName": "Vital Signs",
+      "visitsAppliedTo": ["V2", "V3"],
+      "fields": [
+        { "fieldOid": "VS.SYSBP", "preText": "Systolic Blood Pressure", "controlType": "Text", "dataFormat": "integer", "isRequired": true, "isLog": false },
+        { "fieldOid": "VS.DIABP", "preText": "Diastolic Blood Pressure", "controlType": "Text", "dataFormat": "integer", "isRequired": true, "isLog": false }
+      ]
+    },
+    {
+      "formOid": "LB",
+      "formName": "Local Laboratory",
+      "visitsAppliedTo": ["V2", "V3", "V4"],
+      "fields": [
+        { "fieldOid": "LB.EGFR", "preText": "eGFR", "controlType": "Text", "dataFormat": "decimal", "isRequired": false, "isLog": true },
+        { "fieldOid": "LB.HGB", "preText": "Hemoglobin", "controlType": "Text", "dataFormat": "decimal", "isRequired": false, "isLog": true },
+        { "fieldOid": "LB.K", "preText": "Potassium", "controlType": "Text", "dataFormat": "decimal", "isRequired": false, "isLog": true }
+      ]
+    }
+  ],
+  "structureCounts": { "forms": 3, "fields": 7, "note": "计数为合成结构自身的机械计数，非任何真实 DVP 规模目标。" }
+}

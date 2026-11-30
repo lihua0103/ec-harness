@@ -38,12 +38,14 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../upstream/deepseek-harness-git/vendor/cordis",
-    "@deepseek-ai/dsh-tools": "link:../../upstream/deepseek-harness-git/packages/core/tools",
     "@deepseek-ai/dsh-skill": "link:../../upstream/deepseek-harness-git/packages/skill/skill",
+    "@deepseek-ai/dsh-tools": "link:../../upstream/deepseek-harness-git/packages/core/tools",
+    "@ec-clinical/platform-knowledge": "link:../../packages/platform-knowledge",
+    "@ec-clinical/platform-viz": "link:../../packages/platform-viz",
     "@types/node": "22.20.1",
     "esbuild": "0.28.2",
-    "typescript": "6.0.3",
-    "tsx": "4.23.13"
+    "tsx": "4.23.13",
+    "typescript": "6.0.3"
   },
   "license": "UNLICENSED",
   "packageManager": "pnpm@11.28.5",

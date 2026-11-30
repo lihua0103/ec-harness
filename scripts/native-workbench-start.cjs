@@ -8,9 +8,16 @@
 //          domains attach to the authoritative service through the authenticated entry; this script
 //          does not start a domain proxy (that entry is part of the deployment, see the doc).
 //
+// F09 — the native descriptor is an ENTRY descriptor, not the control execution config. The control
+// service therefore receives its `--deployment` explicitly (CLI, descriptor.controlDeployment, or
+// PLATFORM_WORKBENCH_DEPLOYMENT, in that order); the inherited variable is removed from the child
+// environment so an unrelated shell setting cannot silently select a different identity/executor.
+// A declared `workspace` is wired (passed as `--workspace` and checked against the control config's
+// worker.workspace) or the start is refused — it is never accepted and then ignored.
+//
 // No credential is read or written here; the worker environment supplies provider keys.
 
-const { readFileSync } = require('node:fs');
+const { readFileSync, statSync } = require('node:fs');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 
@@ -19,6 +26,11 @@ const args = process.argv.slice(2);
 const value = (name) => {
   const index = args.indexOf(`--${name}`);
   return index >= 0 && args[index + 1] ? args[index + 1] : undefined;
+};
+
+const fail = (message) => {
+  console.error(message);
+  process.exit(1);
 };
 
 const deploymentPath = value('deployment') ?? process.env.NATIVE_WORKBENCH_DEPLOYMENT;
@@ -35,26 +47,82 @@ try {
   process.exit(1);
 }
 
+// An explicit control execution config, resolved once and passed by argument only.
+const controlDeployment = (() => {
+  const candidate = value('control-deployment') ?? descriptor.controlDeployment ?? process.env.PLATFORM_WORKBENCH_DEPLOYMENT;
+  return candidate ? path.resolve(candidate) : undefined;
+})();
+
+const readControlConfig = () => {
+  try {
+    return JSON.parse(readFileSync(controlDeployment, 'utf8'));
+  } catch (error) {
+    fail(`Cannot read control deployment ${controlDeployment}: ${error.message}`);
+  }
+  return undefined;
+};
+
+/** The child learns configuration from explicit arguments; inherited deployment selectors are
+ *  removed so a shell variable cannot silently override the descriptor's intent. */
+const childEnv = (home) => {
+  const env = { ...process.env, DSH_HOME: home };
+  delete env.PLATFORM_WORKBENCH_DEPLOYMENT;
+  delete env.NATIVE_WORKBENCH_DEPLOYMENT;
+  return env;
+};
+
+const startControl = (childArgs, home) => {
+  const pc = path.join(root, 'packages', 'platform-control');
+  const child = spawn(process.execPath, ['--import', 'tsx/esm', path.join(pc, 'src', 'api-cli.ts'), ...childArgs], {
+    // tsx and the @deepseek-ai links resolve from the platform-control package.
+    cwd: pc,
+    env: childEnv(home),
+    stdio: 'inherit',
+  });
+  child.on('exit', (code) => { process.exitCode = code ?? 1; });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+};
+
+const requireDirectory = (field, directory) => {
+  if (!path.isAbsolute(directory) || !statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+    fail(`local deployment ${field} must be an existing absolute directory: ${directory}`);
+  }
+};
+
 if (descriptor.mode === 'local') {
   if (!descriptor.home || !descriptor.workspace) {
     console.error('local deployment must name absolute home and workspace');
     process.exit(1);
   }
-  const store = path.join(descriptor.home, 'platform', 'native-workbench.sqlite');
-  const pc = path.join(root, 'packages', 'platform-control');
-  const api = path.join(pc, 'src', 'api-cli.ts');
-  const child = spawn(process.execPath, [
-    '--import', 'tsx/esm', api,
+  requireDirectory('home', descriptor.home);
+  requireDirectory('workspace', descriptor.workspace);
+  let control;
+  if (controlDeployment) {
+    control = readControlConfig();
+    const workerWorkspace = control?.config?.worker?.workspace;
+    if (typeof workerWorkspace === 'string' && path.resolve(workerWorkspace) !== path.resolve(descriptor.workspace)) {
+      fail(
+        `declared workspace ${descriptor.workspace} disagrees with the control config worker.workspace ${workerWorkspace}; ` +
+        'refusing to start with two different workspaces',
+      );
+    }
+  } else {
+    console.error(
+      'warning: no control execution config named (--control-deployment / descriptor.controlDeployment); ' +
+      'the control service starts without an executor or identity binding (settings-only).',
+    );
+  }
+  const childArgs = [
+    '--entry', 'local',
     '--port', String(descriptor.port),
-    '--store', store,
-  ], {
-    // tsx and the @deepseek-ai links resolve from the platform-control package.
-    cwd: pc,
-    env: { ...process.env, DSH_HOME: descriptor.home },
-    stdio: 'inherit',
-  });
-  child.on('exit', (code) => { process.exitCode = code ?? 1; });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+    '--store', path.join(descriptor.home, 'platform', 'native-workbench.sqlite'),
+  ];
+  if (controlDeployment) {
+    // Only an executor-bearing config can wire a workspace; the control service verifies the path
+    // against worker.workspace and refuses a disagreement instead of ignoring this field.
+    childArgs.push('--workspace', descriptor.workspace, '--deployment', controlDeployment);
+  }
+  startControl(childArgs, descriptor.home);
 } else if (descriptor.mode === 'hosted') {
   const role = value('role');
   if (role !== 'control') {
@@ -67,20 +135,25 @@ if (descriptor.mode === 'local') {
     );
     process.exit(1);
   }
-  const store = path.join(value('home') ?? path.join(root, '.runtime', 'native-workbench-hosted'), 'platform', 'native-workbench.sqlite');
-  const pc = path.join(root, 'packages', 'platform-control');
-  const api = path.join(pc, 'src', 'api-cli.ts');
-  const child = spawn(process.execPath, [
-    '--import', 'tsx/esm', api,
-    '--port', String(descriptor.port),
-    '--store', store,
-  ], {
-    cwd: pc,
-    env: { ...process.env, DSH_HOME: value('home') ?? path.join(root, '.runtime', 'native-workbench-hosted') },
-    stdio: 'inherit',
-  });
-  child.on('exit', (code) => { process.exitCode = code ?? 1; });
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+  // Hosted has no local trust boundary: the control service must be told which execution/identity
+  // configuration it runs under, before it opens the store or starts reconciling/dispatching.
+  if (!controlDeployment) {
+    fail(
+      'hosted deployment must name the control execution config (--control-deployment, ' +
+      'descriptor.controlDeployment, or PLATFORM_WORKBENCH_DEPLOYMENT); the native entry descriptor ' +
+      'alone does not configure identity or execution',
+    );
+  }
+  const home = value('home') ?? path.join(root, '.runtime', 'native-workbench-hosted');
+  startControl(
+    [
+      '--entry', 'hosted',
+      '--port', String(descriptor.port),
+      '--store', path.join(home, 'platform', 'native-workbench.sqlite'),
+      '--deployment', controlDeployment,
+    ],
+    home,
+  );
 } else {
   console.error(`Unsupported deployment mode: ${descriptor.mode}`);
   process.exit(1);

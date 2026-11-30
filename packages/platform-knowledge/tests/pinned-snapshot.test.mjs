@@ -5,15 +5,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService, readSnapshot } from '../lib/index.js';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
 const ctx = { pluginId: 'p', projectId: 'proj-a', orgId: 'org-a' };
-const draft = (id, method) => ({
-  knowledgeId: id, scope: 'project', pluginId: 'p', projectId: 'proj-a', orgId: 'org-a', kind: 'scenario_method',
-  title: '快照方法', problemSignal: 'p', cause: 'c', method,
-  scenarios: [], edc: [], topics: ['pin'], preconditions: ['p'], notApplicable: ['n'],
-  counterexamples: ['c'], sources: ['s'], claims: ['claim-a'],
-});
-const suiteFor = (knowledgeId, candidateDigest) => ({
+// 写入上下文只含可信租户字段（L01 写入为 plugin 域）；读取按项目上下文验证绑定语义。
+const writeCtx = { pluginId: 'p', orgId: 'org-a' };
+const suiteFor = (knowledgeId, candidateDigest, claims) => ({
   id: 'pin-suite',
   version: '1.0.0',
   knowledgeIds: [knowledgeId],
@@ -23,12 +20,12 @@ const suiteFor = (knowledgeId, candidateDigest) => ({
     { id: 'bnd', group: 'boundary', input: 3, expected: 3 },
   ],
   execute: async (_record, testCase) => testCase.input,
-  coverage: [{ knowledgeId, candidateDigest, claims: ['claim-a'] }],
+  coverage: [{ knowledgeId, candidateDigest, claims }],
 });
 
-const activate = async (service, id, method, expectedRevision = 0) => {
-  const record = service.capture(ctx, draft(id, method), expectedRevision);
-  const dispose = service.registerValidator('p', suiteFor(id, record.contentDigest));
+const activate = async (service, id, name, expectedRevision = 0) => {
+  const record = service.capture(writeCtx, safeSeed(id, name), expectedRevision);
+  const dispose = service.registerValidator('p', suiteFor(id, record.contentDigest, [...record.claims]));
   try {
     const receipt = await service.validate(ctx, id, record.revision, 'pin-suite');
     assert.equal(receipt.state, 'ACTIVE');
@@ -41,15 +38,15 @@ const activate = async (service, id, method, expectedRevision = 0) => {
 test('a bound snapshot replays its original revision after an upgrade and fails closed after revocation', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-pinned-'));
   const path = join(root, 'knowledge.sqlite');
-  const service = new KnowledgeService(path);
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
-    const first = await activate(service, 'pin.method', 'v1');
+    const first = await activate(service, 'pin.method', 'generic');
     const snapshotA = service.snapshot(ctx, 'run-a');
     assert.equal(snapshotA.records.length, 1);
     assert.equal(snapshotA.records[0].revision, 1);
 
     // Run B 之前升级知识：旧修订被替代，但 Run A 的固定集合不得漂移。
-    await activate(service, 'pin.method', 'v2', first.revision);
+    await activate(service, 'pin.method', 'revised', first.revision);
     const live = service.search(ctx, { limit: 100 });
     assert.equal(live.items[0].revision, 2);
     const pinned = service.searchPinned(ctx, snapshotA, { limit: 100 });
@@ -84,9 +81,9 @@ test('a bound snapshot replays its original revision after an upgrade and fails 
 
 test('a snapshot bound to one tenant or project cannot be replayed under another', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-pinned-ctx-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: safeChecker });
   try {
-    await activate(service, 'pin.ctx', 'v1');
+    await activate(service, 'pin.ctx', 'generic');
     const snapshot = service.snapshot(ctx, 'run-ctx');
     assert.throws(
       () => service.searchPinned({ pluginId: 'p', projectId: 'proj-a' }, snapshot),

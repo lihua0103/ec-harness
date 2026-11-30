@@ -53,7 +53,7 @@
         "sas",
         "runtime"
       ],
-      "claims": 3,
+      "claims": 1,
       "validator": "dm-listing.intake-suite"
     },
     {
@@ -64,7 +64,7 @@
         "row-logic",
         "output-qc"
       ],
-      "claims": 5,
+      "claims": 1,
       "validator": "dm-listing.comparison-suite"
     },
     {
@@ -326,7 +326,7 @@
     "version": "1",
     "cases": [
       {
-        "query": "flag=duplicated",
+        "query": "重复标记",
         "expect": [
           "dm-listing.review.methods"
         ]
@@ -338,13 +338,13 @@
         ]
       },
       {
-        "query": "sidecar",
+        "query": "派生候选",
         "expect": [
           "dm-listing.intake.methods"
         ]
       },
       {
-        "query": "BQL",
+        "query": "不可定量",
         "expect": [
           "dm-listing.pk.common"
         ]

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importParticipantsWorkbook } from '../src/data.js';
 import { DEFAULT_SCOPE, filterParticipants } from '../src/participant-model.js';
-import { VizError } from '../../../packages/platform-viz/src/errors.js';
+import { VizError } from '@ec-clinical/platform-viz/errors';
 import { buildWorkbookXlsx, type FixtureSheet, type SheetCell } from './xlsx-fixture.js';
 
 async function withWorkbook(sheets: FixtureSheet[], fn: (path: string) => Promise<void>): Promise<void> {

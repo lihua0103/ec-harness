@@ -41,6 +41,9 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: link:../../upstream/deepseek-harness-git/packages/host/webserver
         version: link:../../upstream/deepseek-harness-git/packages/host/webserver
+      '@ec-clinical/platform-knowledge':
+        specifier: link:../platform-knowledge
+        version: link:../platform-knowledge
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

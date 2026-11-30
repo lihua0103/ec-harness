@@ -1,3 +1,6 @@
 - insert:
+    # 批准目录必须先于知识服务装配：知识服务在 apply 时读取已安装的 checker，缺失即失败关闭。
+    - id: ec-platform-knowledge-catalogue
+      name: '@ec-clinical/platform-knowledge/catalogue'
     - id: ec-platform-knowledge
       name: '@ec-clinical/platform-knowledge/cordis'

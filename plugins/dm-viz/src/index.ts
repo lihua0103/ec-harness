@@ -1,6 +1,6 @@
 /** 临床图表设计与交付：配置工具与验收证据。不做全局限制，不接管模型选择。 */
 import type { Context } from '@deepseek-ai/cordis';
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ import {
   type PairResult,
   buildXlsx,
   RbqmClient,
-} from '../../../packages/platform-viz/src/index.js';
+} from '@ec-clinical/platform-viz';
 import { createRbqmTarget, platformTarget } from './targets.js';
 import {
   vizSeeds,
@@ -144,14 +144,59 @@ export function apply(ctx: Context): void {
     return store;
   };
   const output = {
-    schema: { type: 'string' as const },
-    render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
+    schema: {
+      type: 'object' as const,
+      additionalProperties: true as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        code: { type: 'string' as const },
+        detail: { type: 'string' as const },
+        notice: { type: 'string' as const },
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
   };
-  const run = async (action: () => unknown | Promise<unknown>): Promise<string> => {
+  type Envelope = InferValue<typeof output.schema>;
+  /** B1 字段级样板：dm_viz_define_dataset 的 typed 输出（字段固定，宿主按字段校验；render 仍 JSON.stringify，模型文本不变）。 */
+  const defineDatasetOutput = {
+    schema: {
+      type: 'object' as const,
+      additionalProperties: false as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        datasetId: { type: 'string' as const },
+        rowCount: { type: 'number' as const },
+        columns: { type: 'array' as const, items: { type: 'json' as const } },
+        digest: { type: 'string' as const },
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+  };
+  type DefineDatasetResult = InferValue<typeof defineDatasetOutput.schema>;
+  /** B1 字段级：dm_viz_describe_dataset / dm_viz_import_xlsx 的 typed 输出（additionalProperties:true 容忍未列字段，render 不变）。 */
+  const vizDatasetOutput = (extra: Record<string, unknown>) => ({
+    schema: {
+      type: 'object' as const,
+      additionalProperties: true as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        datasetId: { type: 'string' as const },
+        rowCount: { type: 'number' as const },
+        columns: { type: 'array' as const, items: { type: 'json' as const } },
+        digest: { type: 'string' as const },
+        ...extra,
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+  });
+  const describeDatasetOutput = vizDatasetOutput({ name: { type: 'string' as const } });
+  const importXlsxOutput = vizDatasetOutput({ sheet: { type: 'string' as const }, warnings: { type: 'array' as const, items: { type: 'json' as const } } });
+  type VizDatasetResult = InferValue<typeof describeDatasetOutput.schema>;
+  const run = async <T = Envelope>(action: () => unknown | Promise<unknown>): Promise<T> => {
     try {
-      return JSON.stringify(await action());
+      return JSON.parse(JSON.stringify(await action())) as T;
     } catch (error) {
-      if (error instanceof VizError) return JSON.stringify({ ok: false, code: error.code, detail: error.message });
+      if (error instanceof VizError) return { ok: false, code: error.code, detail: error.message } as T;
       if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED'))) {
         const cancelled = new Error('VIZ_OPERATION_CANCELLED');
         cancelled.name = 'AbortError';
@@ -277,9 +322,9 @@ export function apply(ctx: Context): void {
         columnsJson: { ...required, description: 'JSON 数组：[{key,label,type:"number"|"text"|"date",role?}]' },
         rowsJson: { ...required, description: 'JSON 二维数组，列顺序与 columns 一致。' },
       },
-      output,
+      output: defineDatasetOutput,
       async execute(args, exec) {
-        return run(() => {
+        return run<DefineDatasetResult>(() => {
           const columns = parseJson<Dataset['columns']>(args.columnsJson, 'COLUMNS_JSON_INVALID');
           const rows = parseJson<Dataset['rows']>(args.rowsJson, 'ROWS_JSON_INVALID');
           const dataset: Dataset = { id: args.id, name: args.name, columns, rows };
@@ -302,9 +347,9 @@ export function apply(ctx: Context): void {
       description:
         '返回数据集结构与列级聚合：行数、非空数、去重数、数值列的 min/max/mean。不回传原始数据行。',
       parameters: { datasetId: required },
-      output,
+      output: describeDatasetOutput,
       async execute(args, exec) {
-        return run(() => {
+        return run<VizDatasetResult>(() => {
           const dataset = storeOf(exec).getDataset(args.datasetId);
           const columns = dataset.columns.map((column, index) => {
             const cells = dataset.rows.map((row) => row[index] ?? null);
@@ -348,9 +393,9 @@ export function apply(ctx: Context): void {
         columnTypesJson: { type: 'string', description: '可选 JSON：按列 key 或表头文字覆盖类型 {label: "number"|"text"|"date"}。' },
         maxRows: { type: 'number', description: '最大数据行数，默认 5000。' },
       },
-      output,
+      output: importXlsxOutput,
       async execute(args, exec) {
-        return run(async () => {
+        return run<VizDatasetResult>(async () => {
           const columnTypes = args.columnTypesJson
             ? parseJson<Record<string, ColumnType>>(args.columnTypesJson, 'COLUMN_TYPES_JSON_INVALID')
             : undefined;

@@ -5,9 +5,9 @@ import { allParticipants, buildPtModels, DEFAULT_SCOPE, generateCohortForLabels,
 import { F, PT_CHART_IDS, ptOption } from '../src/participant-charts.js';
 import { REBUILD_IDS, rebuildCustomOption } from '../src/participant-rebuild.js';
 import { buildPtBundle, buildPtLiveModel, CUSTOM_IDS, fixturePageData, ptCtx, renderParticipantsPage, CARD_WIDTH, PT_FIXTURE_CURATION } from '../src/participant-page.js';
-import { acceptPage } from '../../../packages/platform-viz/src/accept.js';
-import { pageDigest, stableStringify } from '../../../packages/platform-viz/src/spec.js';
-import { pairDesignCharts, type DesignChart } from '../../../packages/platform-viz/src/design.js';
+import { acceptPage } from '@ec-clinical/platform-viz/accept';
+import { pageDigest, stableStringify } from '@ec-clinical/platform-viz/spec';
+import { pairDesignCharts, type DesignChart } from '@ec-clinical/platform-viz/design';
 
 const ctx = ptCtx();
 

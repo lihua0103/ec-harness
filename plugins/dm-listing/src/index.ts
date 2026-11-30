@@ -1,6 +1,6 @@
 /** Clinical domain contributions. No global tool restrictions or model-provider overrides. */
 import type { Context } from '@deepseek-ai/cordis';
-import { defineTool } from '@deepseek-ai/dsh-tools';
+import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import type {} from '@deepseek-ai/dsh-user-questions';
@@ -143,21 +143,31 @@ export function apply(ctx: Context): void {
       invocation: { modelInvocable: true, userInvocable: true },
     });
   const output = {
-    schema: { type: 'string' as const },
-    render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
+    schema: {
+      type: 'object' as const,
+      additionalProperties: true as const,
+      properties: {
+        ok: { type: 'boolean' as const },
+        code: { type: 'string' as const },
+        detail: { type: 'string' as const },
+        notice: { type: 'string' as const },
+      },
+    },
+    render: (_args: unknown, value: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(value) }],
   };
-  const run = async (action: () => unknown | Promise<unknown>): Promise<string> => {
+  type Envelope = InferValue<typeof output.schema>;
+  const run = async (action: () => unknown | Promise<unknown>): Promise<Envelope> => {
     try {
-      return JSON.stringify(await action());
+      return JSON.parse(JSON.stringify(await action())) as Envelope;
     } catch (error) {
       if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED')))
-        return JSON.stringify({ ok: false, code: 'CANCELLED' });
-      if (error instanceof ListingError) return JSON.stringify({ ok: false, code: error.code, detail: error.message });
-      return JSON.stringify({
+        return { ok: false, code: 'CANCELLED' };
+      if (error instanceof ListingError) return { ok: false, code: error.code, detail: error.message };
+      return {
         ok: false,
         code: 'LISTING_OPERATION_FAILED',
         notice: '未知错误正文未直接返回；请在本地查看运行日志。',
-      });
+      };
     }
   };
   const id = {

@@ -61,6 +61,35 @@ Principal（身份服务派生，非模型自报）映射到各插件的知识�
   （`CONTENT_CLAIMS`），回执记录已验证的 claims。
 - 无 claims、部分覆盖、测试失败、候选变化或验证器替换均不激活。
 
+## 服务凭据映射与监听约束（DSH-006/007，2026-11-27）
+
+L1 HTTP 面按路由类分通道：员工/模型路由走 `headerIdentityAuthenticator`（通道 token + x-dsh-subject
+转发头）；服务间路由（`SERVICE_ROUTES`：/binding/*、/snapshot/resolve、发布写、/receipt/*）走
+`credentialAuthenticator` 的**封闭凭据映射**。
+
+- **凭据 → 固定主体**：`http.serviceCredentials: [{ token, actorId, kind: operator|service|validator, orgId?, region? }]`。
+  命中 token 即返回配置的固定 principal；转发头与请求体一律不参与——**绝不信任客户端自报 kind/actor**。
+  模型面 `agent` 不是合法服务凭据种类。签发（/receipt/issue）要求 operator/service，回执（/receipt/apply）
+  要求 validator 且 actorId 与签发 `issuedTo` 一致（服务端裁决）。
+- **启动前校验**（`resolveHttpConfig`，配置错误拒绝启动）：`env:VAR` secretRef 就地解析（env 缺失拒绝；
+  实际密钥只存在于解析结果，不写配置、不进日志）；**非回环监听必须带通道 token**——无 token 仅显式受控
+  回环开发模式（缺省绑 127.0.0.1）；凭据 1..N、解析后 token 不重复、员工通道与服务凭据**不同值**
+  （通道隔离是"普通 token 不进服务路由"的前提；解析值比较，换环境变量名绕不过）。
+- **客户端凭据路由**（`HttpKnowledgeAccess` 选项 `{ token, serviceToken, validatorToken }`）：服务间路由
+  优先专用凭据且不携带主体转发头；未配置专用凭据时回落通道 token（D05 §4 显式开发态；企业态服务端
+  按映射拒绝）。/receipt/apply 用 validatorToken，其余服务路由用 serviceToken。
+- **装配**（cordis `apply`）：配置 `serviceCredentials` 后服务间路由只接受映射主体，员工通道 token 不再可用；
+  不保留任何隐式免鉴权回退。控制面对应键：`knowledgeServiceRouteToken` / `knowledgeServiceValidatorToken`
+  （platform-control config，装配时强制与员工 token 不同值）。
+
+## 并发与“单写者”的实际含义
+
+- **服务唯一写者**：`KnowledgeService` 是该库的唯一写入口；插件/控制面只经它写。
+- **SQLite 层保证**：WAL + `BEGIN IMMEDIATE` + `busy_timeout` 让**跨进程并发写**被串行化且安全
+  （`tests/remediation-binding.test.mjs` 的双进程竞争用例验证 CAS 语义）。因此“单写者”指的是
+  服务所有权边界，而不是“SQLite 不能多进程写”。
+- **只读消费者**：控制面文件口（`snapshot-readonly`）以只读连接读库，不参与写竞争。
+
 ## 检索（schema v2）
 
 - 存储 v2 自动迁移（v1 库打开时原地补建全文索引与标签行，不改写既有修订）。
@@ -71,5 +100,32 @@ Principal（身份服务派生，非模型自报）映射到各插件的知识�
   （`searchMode: 'SCOPED_UNICODE_SUBSTRING'`，与 v1 语义一致；空查询匹配全部）。
 - 未命中如实返回零，不回落到“最新 N 条”；每插件沉淀合同见各插件 `knowledge/manifest.json`
   与 `scripts/check-development-standard.mjs`。
+
+## L01-B/C 经验反馈与学习闭环
+
+- **反馈账本与检索事实分离**：`recordFeedback` 记录 `RETRIEVED` / `USED` / `VALIDATED` / `CORRECTED`
+  四种事实。`RETRIEVED`/`USED` 是调用方带 `runId` 的陈述；`VALIDATED` 必须命中该修订已应用的
+  `ACTIVATED` 验证回执（工具成功或模型自评不能产生）；`CORRECTED` 仅 operator 可记且必须带封闭
+  `correctionCode`。账本没有自由文本字段；同一 `(runId, kind)` 幂等。
+- **项目读集不因知识扩大**：反馈先按上下文做可见性判定（跨项目/租户目标与不存在不可区分）；
+  检索、事件、反馈共用同一隔离规则（`tests/isolation.test.mjs`）。
+- **运行时学习开关**：`setLearningEnabled(operator, false, code)` 停用期间 `capture` 与反馈失败关闭
+  （`LEARNING_DISABLED`）；检索、独立验证/激活、消费、快照、发布与插件种子导入继续工作。
+  状态与最近事件见 `learningState()`；无标志行 = 既有部署的 ENABLED。
+- **可度量的评估报告**：`evaluationReport` 只报告账本/回执能证明的采用率、纠正率与验证通过率；
+  同类失败复发率与回归率需要控制面 Run 历史，报告在 `requiresRunHistory` 中显式列出而不伪造数值。
+- **替代与结构化撤回原因**：`supersede` 要求替代目标可见且 ACTIVE，旧修订置 `SUPERSEDED` 并记录
+  替代目标；`setState`/`withdrawRelease` 接受封闭 `RevocationCode`（未传时账本按 `OTHER` 兼容）。
+- **发布评测引用有语义**：`publishRelease({ evalReportRef })` 不只校验 64-hex 形状，还必须命中本插件、
+  本清单某条目已应用的 `ACTIVATED` 回执；未知摘要或目标不符分别拒绝（`RELEASE_EVAL_REF_UNKNOWN` /
+  `RELEASE_EVAL_REF_TARGET_MISMATCH`）。
+- **治理收口（可选策略 + 显式动作）**：`feedbackPolicy.autoRecall.correctionsThreshold`（≥2）配置后，
+  ACTIVE 修订累计到阈值条不同记录者的 CORRECTED 反馈会**自动撤回**（`AUTO_RECALLED`，未配置绝不触发）；
+  `requestRevalidation / revalidationRequests / resolveRevalidation` 把“待复核”落成台账，检索命中带
+  `revalidationPending`，新修订激活自动关闭旧请求；`setTenantLearningEnabled` 提供组织级开关
+  （租户键优先于全局键）。
+- **运行使用聚合（跨服务评估通道）**：控制面在 Run 终态把 `{runId, knowledgeId, revision, outcome}`
+  推给知识服务（`POST /usage/run`，service 凭据；无业务内容、无项目标识）。`evaluationReport` 据此给出
+  `runUsage`（runs/succeeded/failed/failureRate）；复发率/回归率的语义分类仍列在 `requiresRunHistory`。
 
 本包只负责状态与回执，不声称任何方法正文已被业务评审。

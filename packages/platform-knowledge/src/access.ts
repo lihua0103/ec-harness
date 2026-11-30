@@ -4,6 +4,15 @@
  *  身份合同（§5）：请求主体、租户和区域来自验证过的身份连接——HTTP 客户端把已认证的主体
  *  放进转发头（x-dsh-subject/org/region），绝不放进请求体；服务端 authenticator 从连接派生主体。 */
 import type { KnowledgeService } from './service.js';
+import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
+type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>;
+function safeContext(principal: KnowledgePrincipal, context: SafeContext): SafeContext {
+  if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
+  if ((context.orgId !== undefined && context.orgId !== principal.orgId) ||
+      (context.region !== undefined && context.region !== principal.region)) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+  return { ...context, ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
+    ...(principal.region !== undefined ? { region: principal.region } : {}) };
+}
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type {
   KnowledgeReleasePointer,
@@ -14,8 +23,35 @@ import type {
 } from './learning.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeContext } from './schema.js';
+import type { BindInput, KnowledgeBind, ReadPinnedInput, RevalidateResult } from './binding.js';
+import type { ValidationReceiptV2, ValidationRequestV2 } from './validation-protocol.js';
+import { SERVICE_ROUTES } from './http.js';
+
+/** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
+export interface ReceiptOutcome {
+  receiptDigest: string;
+  state: 'CANDIDATE' | 'ACTIVE' | 'SUPERSEDED' | 'REVOKED' | 'CONFLICT';
+  reason?: string;
+  validationScope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY';
+  duplicate: boolean;
+  supersededReceipts: string[];
+}
+export interface ValidationOutcomeReport {
+  knowledgeId: string;
+  revision: number;
+  candidateDigest: string;
+  outcomes: Array<{ kind: 'ANALYSED' | 'NO_OUTPUT' | 'CANDIDATE' | 'RETRY'; revision: number; at: string; reason?: string; receiptDigest?: string }>;
+  lastActivation?: { receiptDigest: string; at: string; executionEpoch?: number };
+}
+
+/** L01-C：控制面在 Run 终态推送的聚合使用账（可选能力；文件口部署可缺省）。 */
+export interface KnowledgeRunUsageInput {
+  runId: string;
+  usages: Array<{ knowledgeId: string; revision: number; outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' }>;
+}
 
 export interface KnowledgeAccess {
+  captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
   preferencesGetMine(principal: KnowledgePrincipal, options?: { pluginId?: string }): Promise<PersonalSettingRecord[]>;
   preferencesSetMine(
     principal: KnowledgePrincipal,
@@ -36,14 +72,17 @@ export interface KnowledgeAccess {
   ): Promise<PersonalDraftRecord>;
   personalDraftDeleteMine(principal: KnowledgePrincipal, draftId: string): Promise<PersonalDraftRecord>;
   learningCaseOpen(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ): Promise<{ case: LearningCaseRecord; duplicate: boolean }>;
   learningCases(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     options?: { status?: LearningCaseStatus; limit?: number },
   ): Promise<LearningCaseRecord[]>;
   learningCaseDispose(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     caseId: string,
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
@@ -83,12 +122,45 @@ export interface KnowledgeAccess {
     input: { pluginId: string; expectedVersion: number; toReleaseId?: string; reason: string },
   ): Promise<{ pointer: KnowledgeReleasePointer; release: KnowledgeReleaseRecord }>;
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+  // D11 中心固定绑定（服务间通道；草稿/候选仍按本人，发布/撤回仅服务/操作者通道）。
+  bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & { duplicate: boolean }>;
+  getBinding(principal: KnowledgePrincipal, input: { bindId: string; bindDigest?: string }): Promise<KnowledgeBind>;
+  recordRunUsage?(input: KnowledgeRunUsageInput): Promise<{ recorded: number }>;
+  revalidateBinding(
+    principal: KnowledgePrincipal,
+    input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
+  ): Promise<RevalidateResult>;
+  readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<unknown>;
+  // D23 独立验证（V 族）：签发归 operator/service，回执归被分配的执行实例；不挂员工入口。
+  issueValidationRequest(
+    principal: KnowledgePrincipal,
+    input: {
+      pluginId: string;
+      projectId?: string;
+      knowledgeId: string;
+      revision: number;
+      validatorId: string;
+      executionEpoch: number;
+      executorId: string;
+    },
+  ): Promise<ValidationRequestV2 & { duplicate: boolean }>;
+  applyValidationReceipt(
+    principal: KnowledgePrincipal,
+    input: { requestId: string; executionEpoch: number; permissionId: string; receipt: ValidationReceiptV2 },
+  ): Promise<ReceiptOutcome>;
+  queryValidationOutcome(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; knowledgeId: string; revision?: number },
+  ): Promise<ValidationOutcomeReport>;
   close?(): void | Promise<void>;
 }
 
 /** 进程内适配：DSH bundle 与知识服务同进程时使用（单一写者即本进程）。 */
 export class InProcessKnowledgeAccess implements KnowledgeAccess {
   constructor(private readonly service: KnowledgeService) {}
+  async captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult> {
+    return this.service.captureSafeAbstract(safeContext(principal, context), input);
+  }
   preferencesGetMine(principal: KnowledgePrincipal, options?: { pluginId?: string }) {
     return Promise.resolve(this.service.preferencesGetMine(principal, options));
   }
@@ -122,15 +194,17 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     return Promise.resolve(this.service.personalDraftDeleteMine(principal, draftId));
   }
   learningCaseOpen(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ) {
     return Promise.resolve(this.service.learningCaseOpen(context, input));
   }
-  learningCases(context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number }) {
+  learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number }) {
     return Promise.resolve(this.service.learningCases(context, options));
   }
   learningCaseDispose(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     caseId: string,
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
@@ -177,6 +251,63 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string) {
     return Promise.resolve(this.service.releasePointerInfo(principal, pluginId));
   }
+  bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
+    return Promise.resolve(this.service.bindKnowledge(principal, input));
+  }
+  getBinding(principal: KnowledgePrincipal, input: { bindId: string; bindDigest?: string }) {
+    return Promise.resolve(this.service.getBinding(principal, input));
+  }
+  revalidateBinding(
+    principal: KnowledgePrincipal,
+    input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
+  ) {
+    return Promise.resolve(this.service.revalidateBinding(principal, input));
+  }
+  readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput) {
+    const context: KnowledgeContext = {
+      pluginId: input.pluginId,
+      ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+      ...(input.scenario !== undefined ? { scenario: input.scenario } : {}),
+      ...(input.edc !== undefined ? { edc: input.edc } : {}),
+      ...(input.locale !== undefined ? { locale: input.locale } : {}),
+      ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
+      ...(principal.region !== undefined ? { region: principal.region } : {}),
+    };
+    return Promise.resolve(
+      this.service.readPinned(context, input, {
+        ...(input.query !== undefined ? { query: input.query } : {}),
+        ...(input.topics !== undefined ? { topics: input.topics } : {}),
+        ...(input.offset !== undefined ? { offset: input.offset } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      }),
+    );
+  }
+  issueValidationRequest(
+    principal: KnowledgePrincipal,
+    input: {
+      pluginId: string;
+      projectId?: string;
+      knowledgeId: string;
+      revision: number;
+      validatorId: string;
+      executionEpoch: number;
+      executorId: string;
+    },
+  ) {
+    return Promise.resolve(this.service.issueValidationRequest(principal, input));
+  }
+  applyValidationReceipt(
+    principal: KnowledgePrincipal,
+    input: { requestId: string; executionEpoch: number; permissionId: string; receipt: ValidationReceiptV2 },
+  ) {
+    return Promise.resolve(this.service.applyValidationReceipt(principal, input));
+  }
+  queryValidationOutcome(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; knowledgeId: string; revision?: number },
+  ) {
+    return Promise.resolve(this.service.queryValidationOutcome(principal, input));
+  }
 }
 
 interface KnowledgeCallInit {
@@ -184,27 +315,64 @@ interface KnowledgeCallInit {
   body?: unknown;
 }
 
+/** HTTP 客户端凭据选项（DSH-006/007）：员工通道与服务间路由分凭据。
+ *  服务间路由配置专用凭据后绝不使用员工 token，且不携带主体转发头——主体来自服务器端
+ *  凭据映射（credentialAuthenticator），客户端自报的 kind/actor 不被采信。 */
+export interface HttpKnowledgeAccessOptions {
+  /** 员工/模型通道 token（headerIdentityAuthenticator 通道）；主体仍经转发头传递。 */
+  token?: string;
+  /** 服务间路由凭据（/binding/*、发布写、/receipt/issue、/receipt/outcome 等）。 */
+  serviceToken?: string;
+  /** /receipt/apply 凭据：必须是签发时分配的 validator 执行实例（issuedTo 匹配由服务端裁决）。 */
+  validatorToken?: string;
+}
+
 /** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
- *  主体放转发头不放请求体；服务端（headerIdentityAuthenticator）从连接派生主体与租户。 */
+ *  主体放转发头不放请求体；服务端（headerIdentityAuthenticator）从连接派生主体与租户。
+ *  服务间路由（SERVICE_ROUTES）按凭据选项路由：serviceToken/validatorToken 优先，
+ *  未配置专用凭据时回落通道 token（D05 §4 显式开发态；企业态服务端按凭据映射裁决并拒绝）。 */
 export class HttpKnowledgeAccess implements KnowledgeAccess {
-  constructor(
-    private readonly baseUrl: string,
-    private readonly token?: string,
-  ) {}
-  private headers(principal?: KnowledgePrincipal): Record<string, string> {
+  captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult> {
+    return this.call('/learning/capture-safe', { principal, body: { context, input } });
+  }
+  recordRunUsage(input: KnowledgeRunUsageInput): Promise<{ recorded: number }> {
+    return this.call('/usage/run', { body: input });
+  }
+  private readonly baseUrl: string;
+  private readonly credentials: HttpKnowledgeAccessOptions;
+  constructor(baseUrl: string, credentials: HttpKnowledgeAccessOptions | string = {}) {
+    this.baseUrl = baseUrl;
+    this.credentials = typeof credentials === 'string' ? { token: credentials } : credentials;
+  }
+  private async call<T>(path: string, init: KnowledgeCallInit = {}): Promise<T> {
+    let principal = init.principal;
+    let authorization: string | undefined;
+    if (SERVICE_ROUTES.has(path)) {
+      const credential =
+        path === '/receipt/apply'
+          ? this.credentials.validatorToken ?? this.credentials.serviceToken
+          : this.credentials.serviceToken ?? this.credentials.validatorToken;
+      if (credential !== undefined) {
+        // 专用服务凭据：不携带主体转发头（主体来自服务器端凭据映射，不是客户端自报）。
+        authorization = `Bearer ${credential}`;
+        principal = undefined;
+      } else if (this.credentials.token !== undefined) {
+        // 开发态回落：服务端未配置 serviceAuthenticator 时同一 authenticator 兼容既有部署。
+        authorization = `Bearer ${this.credentials.token}`;
+      }
+    } else if (this.credentials.token !== undefined) {
+      authorization = `Bearer ${this.credentials.token}`;
+    }
     const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (this.token !== undefined) headers.authorization = `Bearer ${this.token}`;
+    if (authorization !== undefined) headers.authorization = authorization;
     if (principal) {
       headers['x-dsh-subject'] = principal.actorId;
       if (principal.orgId !== undefined) headers['x-dsh-org'] = principal.orgId;
       if (principal.region !== undefined) headers['x-dsh-region'] = principal.region;
     }
-    return headers;
-  }
-  private async call<T>(path: string, init: KnowledgeCallInit = {}): Promise<T> {
     const response = await fetch(new URL(path, this.baseUrl), {
       method: 'POST',
-      headers: this.headers(init.principal),
+      headers,
       body: JSON.stringify(init.body ?? {}),
     });
     const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; result?: T; error?: string };
@@ -250,23 +418,27 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     return this.call<PersonalDraftRecord>('/drafts/delete', { principal, body: { draftId } });
   }
   learningCaseOpen(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ) {
     return this.call<{ case: LearningCaseRecord; duplicate: boolean }>('/learning/cases/open', {
+      principal,
       body: { context, ...input },
     });
   }
-  learningCases(context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number }) {
-    return this.call<LearningCaseRecord[]>('/learning/cases/list', { body: { context, ...options } });
+  learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number }) {
+    return this.call<LearningCaseRecord[]>('/learning/cases/list', { principal, body: { context, ...options } });
   }
   learningCaseDispose(
+    principal: KnowledgePrincipal,
     context: KnowledgeContext,
     caseId: string,
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
     reason?: string,
   ) {
     return this.call<LearningCaseRecord>('/learning/cases/dispose', {
+      principal,
       body: { context, caseId, disposition, ...(reason !== undefined ? { reason } : {}) },
     });
   }
@@ -319,5 +491,46 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   }
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string) {
     return this.call<KnowledgeReleasePointer | undefined>('/releases/pointer', { principal, body: { pluginId } });
+  }
+  bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
+    return this.call<KnowledgeBind & { duplicate: boolean }>('/binding/bind', { principal, body: input });
+  }
+  getBinding(principal: KnowledgePrincipal, input: { bindId: string; bindDigest?: string }) {
+    return this.call<KnowledgeBind>('/binding/get', { principal, body: input });
+  }
+  revalidateBinding(
+    principal: KnowledgePrincipal,
+    input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
+  ) {
+    return this.call<RevalidateResult>('/binding/revalidate', { principal, body: input });
+  }
+  readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput) {
+    return this.call<unknown>('/binding/read', { principal, body: input });
+  }
+  issueValidationRequest(
+    principal: KnowledgePrincipal,
+    input: {
+      pluginId: string;
+      projectId?: string;
+      knowledgeId: string;
+      revision: number;
+      validatorId: string;
+      executionEpoch: number;
+      executorId: string;
+    },
+  ) {
+    return this.call<ValidationRequestV2 & { duplicate: boolean }>('/receipt/issue', { principal, body: input });
+  }
+  applyValidationReceipt(
+    principal: KnowledgePrincipal,
+    input: { requestId: string; executionEpoch: number; permissionId: string; receipt: ValidationReceiptV2 },
+  ) {
+    return this.call<ReceiptOutcome>('/receipt/apply', { principal, body: input });
+  }
+  queryValidationOutcome(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; knowledgeId: string; revision?: number },
+  ) {
+    return this.call<ValidationOutcomeReport>('/receipt/outcome', { principal, body: input });
   }
 }

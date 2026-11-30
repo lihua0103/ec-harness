@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence/s4/registry.schema.json",
+  "title": "D24 · S4 彩排证据登记记录（单条，扩展 D18 s3 schema）",
+  "description": "沿用 evidence/s3/registry.schema.json 的全部基线字段与纪律（PASS 折算、证据级别下限、职责分离、阻塞三要素），并新增彩排专字段：抽样口径 samplingBasis/samplingBasisRef、评阅人 reviewerRole/reviewerIndependent、盲测访问记录 blindAccessLogRef。本 schema 只描述结构，不证明任何记录已执行；CSV 等价列顺序见 evidence/s4/evidence-registry.sample.csv 表头。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recordId", "ticketId", "caseId", "requirementId", "status", "evidenceLevel",
+    "command", "environment", "inputRef", "expectedActual",
+    "rehearsalType", "reviewerRole", "templateRef", "fixtureRefs"
+  ],
+  "properties": {
+    "recordId": { "type": "string", "minLength": 1, "description": "登记表内唯一，建议 EV-S4-NNNN" },
+    "ticketId": { "type": "string", "minLength": 1, "pattern": "^D[0-9]{2}$", "description": "工单号，本票为 D24" },
+    "caseId": { "type": "string", "minLength": 1, "description": "用例 ID：QC-01 / QC-02 / QC-03 / RUN-02" },
+    "requirementId": { "type": "string", "minLength": 1, "description": "D06 需求 ID（RQ-xx），分号分隔" },
+    "status": { "enum": ["PASS", "FAIL", "BLOCKED", "NOT_RUN", "N/A"] },
+    "evidenceLevel": {
+      "enum": ["NONE", "ENGINEERING_VERIFIED", "ENVIRONMENT_VERIFIED", "BUSINESS_QC_VERIFIED", "PILOT_APPROVED"],
+      "description": "NONE=未得出结论；QC-01/02/03 最高 BUSINESS_QC_VERIFIED，RUN-02 目标环境 ENVIRONMENT_VERIFIED；不得跨级（D06 §3.3 T5）"
+    },
+    "command": { "type": "string", "minLength": 1, "description": "执行命令或受控步骤引用（如 evidence/s4/templates/QC-01-dvp-rule-review.md#D）" },
+    "resultCounts": {
+      "type": "string",
+      "pattern": "^(|(?:^|[\\s;])pass=[0-9]+[\\s;,]+fail=[0-9]+[\\s;,]+total=[0-9]+)$",
+      "description": "PASS/FAIL 必填，固定格式 pass=N fail=M total=N；NOT_RUN/BLOCKED 留空"
+    },
+    "threshold": { "type": "string", "description": "阈值依据：TH-xx（D06 §5，须已签署）；PASS 时不得为空或占位符" },
+    "environment": { "type": "string", "minLength": 1, "description": "环境标识与版本；不得含密钥、真实项目名或临床正文" },
+    "executedAt": { "type": "string", "description": "ISO-8601 UTC；PASS/FAIL 必填" },
+    "executor": { "type": "string", "description": "执行主体；PASS/FAIL 必填" },
+    "reviewer": { "type": "string", "description": "复核主体；PASS/FAIL 必填，且不得与 executor 相同" },
+    "inputRef": { "type": "string", "minLength": 1, "description": "输入夹具/受控引用（摘要或编号），不放正文" },
+    "artifactRef": { "type": "string", "description": "工件/证据引用（摘要或受控位置编号）；PASS/FAIL 必填" },
+    "expectedActual": { "type": "string", "minLength": 1, "description": "预期与实测；未执行时如实写「实测：未执行」" },
+    "deviation": { "type": "string", "description": "偏差与再验关联；无则留空" },
+    "blockedBy": { "type": "string", "description": "BLOCKED/NOT_RUN 必填：外部门闩或前置工单" },
+    "blockerOwner": { "type": "string", "description": "BLOCKED/NOT_RUN 必填：阻塞责任人" },
+    "blockerDue": { "type": "string", "description": "BLOCKED/NOT_RUN 必填：到期门闩（如 S4-M2）" },
+    "approvalScope": { "type": "string", "description": "N/A 必填：不适用理由与批准范围" },
+
+    "rehearsalType": {
+      "enum": ["QC-01", "QC-02", "QC-03", "RUN-02"],
+      "description": "彩排类型（= caseId 的子集，显式化便于筛选）"
+    },
+    "samplingBasis": {
+      "type": "string",
+      "description": "抽样口径：抽样框/分层/种子/必跑场景的说明（如 QC-01 关键全查 + 四维分层；QC-02 A/B 双批 + BC-EMPTY/SINGLE/MISSING-KEY/SWAP）。QC-01/QC-02 必填"
+    },
+    "samplingBasisRef": {
+      "type": "string",
+      "description": "抽样口径的确定性引用（如 fixtures/s1-pilot/blind/sampling-plan.json 的 seed；QC 抽样比例 TH-10）"
+    },
+    "reviewerRole": {
+      "type": "string",
+      "minLength": 1,
+      "description": "评阅人角色（只写角色，不写真实姓名）；须独立于生成角色"
+    },
+    "reviewerIndependent": {
+      "type": "boolean",
+      "description": "评阅人是否独立于受评 Run 的生成/操作者（PASS 必须为 true）"
+    },
+    "blindAccessLogRef": {
+      "type": "string",
+      "description": "盲测访问记录引用（访问 fixtures/s1-pilot/blind/ 的留痕编号/摘要）；访问盲测夹具（QC-01 阶段 2、QC-03 倒查）必填"
+    },
+    "templateRef": {
+      "type": "string",
+      "minLength": 1,
+      "description": "所用彩排模板路径（evidence/s4/templates/*.md）"
+    },
+    "fixtureRefs": {
+      "type": "string",
+      "minLength": 1,
+      "description": "引用夹具路径 + 摘要（只读；如 fixtures/s1-pilot/dvp/*、listing/*）"
+    },
+    "notes": { "type": "string", "description": "说明；不参与占位符扫描" }
+  }
+}

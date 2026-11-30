@@ -1,0 +1,883 @@
+{
+  "$schema": "s1-listing-rerun/rerun-record",
+  "fixtureId": "listing.manual.batch-rerun",
+  "ticket": "D31",
+  "title": "Manual Listing 换批对账与纯 JS 引擎复跑记录（合成切片）",
+  "version": "v1.0",
+  "executedDate": "2026-11-26",
+  "nature": "synthetic-execution",
+  "status": "SYNTHETIC_EXECUTION_ONLY",
+  "declaration": {
+    "containsRealPatientData": false,
+    "containsRealClinicalBodyText": false,
+    "note": "全部输入为 D13 合成夹具（batch-A/B），执行对象为 dm-listing 实装纯 JS 比对契约（batch-comparison-v1）与其验证套件；无 R 复跑、无模型、无服务、无真实数据。本记录不是 BUSINESS_QC_VERIFIED，不构成放行。",
+    "evidenceLevel": "ENGINEERING_VERIFIED"
+  },
+  "execution": {
+    "executedBy": "single-session agent execution",
+    "independence": {
+      "separatePerson": false,
+      "separateEnvironment": false,
+      "separateRun": true,
+      "note": "单会话执行，不满足 D19 §2.2 独立三要素；独立 R 复跑 NOT_RUN。"
+    },
+    "node": "v24.9.0",
+    "os": "win32",
+    "realModelSlice": "NOT_RUN",
+    "rRerun": "NOT_RUN"
+  },
+  "engine": {
+    "located": true,
+    "contractModule": "plugins/dm-listing/src/comparison.ts",
+    "contractVersion": "batch-comparison-v1",
+    "methodsModule": "plugins/dm-listing/src/comparison-methods.ts",
+    "methodsVersion": "2026.11.24.1",
+    "validatorModule": "plugins/dm-listing/src/knowledge-validators.ts",
+    "suiteId": "dm-listing.comparison-suite",
+    "suiteVersion": "1.0.0",
+    "knowledgeId": "dm-listing.batch-comparison.methods",
+    "candidateDigest": "a30ece71ac6db2723ec1063f186ce0afd4ef4645f1c58d6cb3903d956fdfe9f1",
+    "coverageClaims": [
+      "common candidate keys form the max subset of both sides columns",
+      "the comparison sequence is grouped per key starting at 1",
+      "rows sharing a duplicate full comparison key abort the comparison",
+      "an empty table yields an empty sequence instead of a crash",
+      "a missing baseline or engine skips the comparison without affecting the main listing"
+    ],
+    "coverageCaseIds": [
+      "keys-common-subset",
+      "keys-fallback-subject",
+      "keys-positional",
+      "seq-grouped",
+      "dupes-none",
+      "dupes-abort",
+      "empty-table-empty-seq",
+      "readiness-first-delivery",
+      "readiness-no-engine"
+    ],
+    "attributionScope": "ENGINE_COVERS_KEY_PLAN_SEQ_UNIQUENESS_ONLY",
+    "attributionNote": "实装引擎不含 New/Modified/Old 归因函数；归因在本记录的对账层按两套键口径分别计算（D13 三元组 / 引擎全键），D19 §2.3 未定义配对键（D25 P-11）。"
+  },
+  "modules": {
+    "comparison": {
+      "path": "plugins/dm-listing/src/comparison.ts",
+      "sha256": "851189b766a37bd21afe7d1c0fb628fdfe17ceafc1702bcf34cd435815480b0a",
+      "bytes": 5823
+    },
+    "comparisonMethods": {
+      "path": "plugins/dm-listing/src/comparison-methods.ts",
+      "sha256": "b2f8818f6a6a747bc931a0bc116de828f4459a92e70e4fffb5944f91b4629a31",
+      "bytes": 8011
+    },
+    "knowledgeValidators": {
+      "path": "plugins/dm-listing/src/knowledge-validators.ts",
+      "sha256": "f6ef54748ace84480e0ebe044db22ce9b2d0ae952b35c14ad7a301f24a6df6f7",
+      "bytes": 10230
+    },
+    "knowledgeSeeds": {
+      "path": "plugins/dm-listing/src/knowledge-seeds.ts",
+      "sha256": "61748e54722c7dd5236337bea662990d0e92f6e23bb509e0149970481fb3f0a3",
+      "bytes": 4509
+    }
+  },
+  "inputs": {
+    "batchA": {
+      "path": "fixtures/s1-pilot/listing/batch-A.csv",
+      "sha256": "3d3c7a01f25d1b2e24e6059acb4e58e97e4aa4aa72ca298c4197005ba13c2a85",
+      "bytes": 484
+    },
+    "batchB": {
+      "path": "fixtures/s1-pilot/listing/batch-B.csv",
+      "sha256": "fa49c498391516c806da2adbcb38232e475ae88356bc8557aad313292288fdce",
+      "bytes": 518
+    },
+    "businessKeys": {
+      "path": "fixtures/s1-pilot/listing/business-keys.json",
+      "sha256": "f03b524b6d1a6a83bf020b4e11cec003bcd026e5685ec8cf110da905d8eb2713",
+      "bytes": 1081
+    },
+    "scenarioExpectations": {
+      "path": "fixtures/s1-pilot/listing/scenario-expectations.json",
+      "sha256": "1fab0ad48af4c56f7701d5431c2089a061e43916ae8cb39e3840a156b5be4ea6",
+      "bytes": 3411
+    },
+    "spec": {
+      "path": "fixtures/s1-pilot/listing/spec-synthetic.json",
+      "sha256": "4b08caf101a2f9b554a96d79ce59733936fd2b68c16dea7d0cd5ed04e31178e2",
+      "bytes": 1217
+    }
+  },
+  "keyPlan": {
+    "listing": "SYN-001.manual",
+    "baseKeys": [
+      "SUBJID",
+      "RECORDID",
+      "SUBTRID",
+      "CSN"
+    ],
+    "fullKey": [
+      "SUBJID",
+      "RECORDID",
+      "SUBTRID",
+      "CSN",
+      "CmpRowSeq"
+    ],
+    "source": "common-candidates"
+  },
+  "businessKeyChecks": {
+    "candidateChain": [
+      "SUBJID",
+      "RECORDID",
+      "SUBTRID",
+      "CSN"
+    ],
+    "candidatesPresentInBothSides": [
+      "SUBJID",
+      "RECORDID",
+      "SUBTRID",
+      "CSN"
+    ],
+    "sequenceColumnDeclared": "CmpRowSeq",
+    "sequenceColumnInBatchColumns": false,
+    "minimalBusinessKey": [
+      "SUBJID",
+      "RECORDID",
+      "SUBTRID",
+      "CSN",
+      "CmpRowSeq"
+    ],
+    "minimalBusinessKeyAllColumnsPresent": false,
+    "duplicatesA": 0,
+    "duplicatesB": 0,
+    "derivedSeqA": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "derivedSeqB": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "note": "CmpRowSeq 不在 CSV 列中（D25 P-10 仍开放）；按引擎 assignComparisonSeq 派生，全键唯一性以派生序号复算。"
+  },
+  "batches": {
+    "A": {
+      "rowCount": 6,
+      "ruleHits": {
+        "VS_SYSBP_RANGE_HIGH": 1,
+        "LB_HGB_LOW": 1,
+        "LB_K_HIGH": 1
+      },
+      "totalRuleHitRows": 3,
+      "domainCounts": {
+        "DM": 2,
+        "VS": 2,
+        "LB": 2
+      },
+      "batchValues": [
+        "A"
+      ],
+      "attribution": {
+        "baseline": 6
+      }
+    },
+    "B": {
+      "rowCount": 7,
+      "ruleHits": {
+        "LB_HGB_LOW": 1,
+        "LB_K_HIGH": 1
+      },
+      "totalRuleHitRows": 2,
+      "domainCounts": {
+        "DM": 3,
+        "VS": 2,
+        "LB": 2
+      },
+      "batchValues": [
+        "B"
+      ]
+    }
+  },
+  "attribution": {
+    "d13TripleConvention": {
+      "new": 1,
+      "modified": 2,
+      "unchanged": 4
+    },
+    "engineFullKeyConvention": {
+      "new": 2,
+      "modified": 1,
+      "unchanged": 4,
+      "old": 1
+    },
+    "rowDetailB": [
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S001",
+          "SITEID": "101",
+          "VISIT": "V1",
+          "FORM": "DM",
+          "RECORDID": "R0001",
+          "SUBTRID": "1",
+          "CSN": "1",
+          "TESTCD": "AGE",
+          "TEST": "Age",
+          "ORRES": "54",
+          "ORRESU": "years",
+          "RULE_HIT": "",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S001|R0001|1",
+        "engineFullKey": "S001|R0001|1|1|1",
+        "tripleClass": "unchanged",
+        "engineClass": "unchanged",
+        "matchedAByFull": [
+          "S001|R0001|1|1"
+        ],
+        "matchedAByTriple": [
+          "S001|R0001|1|1"
+        ]
+      },
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S001",
+          "SITEID": "101",
+          "VISIT": "V2",
+          "FORM": "VS",
+          "RECORDID": "R0002",
+          "SUBTRID": "1",
+          "CSN": "1",
+          "TESTCD": "SYSBP",
+          "TEST": "Systolic BP",
+          "ORRES": "138",
+          "ORRESU": "mmHg",
+          "RULE_HIT": "",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S001|R0002|1",
+        "engineFullKey": "S001|R0002|1|1|1",
+        "tripleClass": "modified",
+        "engineClass": "modified",
+        "matchedAByFull": [
+          "S001|R0002|1|1"
+        ],
+        "matchedAByTriple": [
+          "S001|R0002|1|1"
+        ]
+      },
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S002",
+          "SITEID": "101",
+          "VISIT": "V1",
+          "FORM": "DM",
+          "RECORDID": "R0003",
+          "SUBTRID": "1",
+          "CSN": "1",
+          "TESTCD": "AGE",
+          "TEST": "Age",
+          "ORRES": "61",
+          "ORRESU": "years",
+          "RULE_HIT": "",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S002|R0003|1",
+        "engineFullKey": "S002|R0003|1|1|1",
+        "tripleClass": "unchanged",
+        "engineClass": "unchanged",
+        "matchedAByFull": [
+          "S002|R0003|1|1"
+        ],
+        "matchedAByTriple": [
+          "S002|R0003|1|1"
+        ]
+      },
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S002",
+          "SITEID": "101",
+          "VISIT": "V2",
+          "FORM": "LB",
+          "RECORDID": "R0004",
+          "SUBTRID": "1",
+          "CSN": "1",
+          "TESTCD": "HGB",
+          "TEST": "Hemoglobin",
+          "ORRES": "10.2",
+          "ORRESU": "g/dL",
+          "RULE_HIT": "LB_HGB_LOW",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S002|R0004|1",
+        "engineFullKey": "S002|R0004|1|1|1",
+        "tripleClass": "unchanged",
+        "engineClass": "unchanged",
+        "matchedAByFull": [
+          "S002|R0004|1|1"
+        ],
+        "matchedAByTriple": [
+          "S002|R0004|1|1"
+        ]
+      },
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S003",
+          "SITEID": "101",
+          "VISIT": "V1",
+          "FORM": "VS",
+          "RECORDID": "R0005",
+          "SUBTRID": "1",
+          "CSN": "2",
+          "TESTCD": "SYSBP",
+          "TEST": "Systolic BP",
+          "ORRES": "128",
+          "ORRESU": "mmHg",
+          "RULE_HIT": "",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S003|R0005|1",
+        "engineFullKey": "S003|R0005|1|2|1",
+        "tripleClass": "modified",
+        "engineClass": "new",
+        "matchedAByFull": [],
+        "matchedAByTriple": [
+          "S003|R0005|1|1"
+        ]
+      },
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S003",
+          "SITEID": "101",
+          "VISIT": "V3",
+          "FORM": "LB",
+          "RECORDID": "R0006",
+          "SUBTRID": "1",
+          "CSN": "1",
+          "TESTCD": "K",
+          "TEST": "Potassium",
+          "ORRES": "5.9",
+          "ORRESU": "mmol/L",
+          "RULE_HIT": "LB_K_HIGH",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S003|R0006|1",
+        "engineFullKey": "S003|R0006|1|1|1",
+        "tripleClass": "unchanged",
+        "engineClass": "unchanged",
+        "matchedAByFull": [
+          "S003|R0006|1|1"
+        ],
+        "matchedAByTriple": [
+          "S003|R0006|1|1"
+        ]
+      },
+      {
+        "row": {
+          "STUDYID": "SYN-001",
+          "SUBJID": "S004",
+          "SITEID": "101",
+          "VISIT": "V1",
+          "FORM": "DM",
+          "RECORDID": "R0007",
+          "SUBTRID": "1",
+          "CSN": "1",
+          "TESTCD": "AGE",
+          "TEST": "Age",
+          "ORRES": "70",
+          "ORRESU": "years",
+          "RULE_HIT": "",
+          "BATCH": "B",
+          "CmpRowSeq": 1
+        },
+        "triple": "S004|R0007|1",
+        "engineFullKey": "S004|R0007|1|1|1",
+        "tripleClass": "new",
+        "engineClass": "new",
+        "matchedAByFull": [],
+        "matchedAByTriple": []
+      }
+    ],
+    "d13VerifiedAgainstExpectations": true,
+    "pairingKeyUndefinedInD19": true
+  },
+  "differences": {
+    "rowCount": {
+      "A": 6,
+      "B": 7,
+      "differ": true
+    },
+    "keyValue": [
+      {
+        "subject": "S003",
+        "recordId": "R0005",
+        "column": "CSN",
+        "batchA": "1",
+        "batchB": "2"
+      },
+      {
+        "subject": "S001",
+        "recordId": "R0002",
+        "column": "ORRES",
+        "batchA": "142",
+        "batchB": "138"
+      },
+      {
+        "subject": "S001",
+        "recordId": "R0002",
+        "column": "RULE_HIT",
+        "batchA": "VS_SYSBP_RANGE_HIGH",
+        "batchB": ""
+      }
+    ],
+    "newRowInBOnly": {
+      "subject": "S004",
+      "recordId": "R0007"
+    },
+    "ruleHitTotal": {
+      "A": 3,
+      "B": 2,
+      "differ": true
+    }
+  },
+  "necessaryOutputs": {
+    "headerEqualsRequiredColumns": true,
+    "headerA": [
+      "STUDYID",
+      "SUBJID",
+      "SITEID",
+      "VISIT",
+      "FORM",
+      "RECORDID",
+      "SUBTRID",
+      "CSN",
+      "TESTCD",
+      "TEST",
+      "ORRES",
+      "ORRESU",
+      "RULE_HIT",
+      "BATCH"
+    ],
+    "headerB": [
+      "STUDYID",
+      "SUBJID",
+      "SITEID",
+      "VISIT",
+      "FORM",
+      "RECORDID",
+      "SUBTRID",
+      "CSN",
+      "TESTCD",
+      "TEST",
+      "ORRES",
+      "ORRESU",
+      "RULE_HIT",
+      "BATCH"
+    ],
+    "requiredColumns": [
+      "STUDYID",
+      "SUBJID",
+      "SITEID",
+      "VISIT",
+      "FORM",
+      "RECORDID",
+      "SUBTRID",
+      "CSN",
+      "TESTCD",
+      "TEST",
+      "ORRES",
+      "ORRESU",
+      "RULE_HIT",
+      "BATCH"
+    ],
+    "columnCount": 14,
+    "batchValuesPerSide": {
+      "A": [
+        "A"
+      ],
+      "B": [
+        "B"
+      ]
+    },
+    "ruleHitValueSets": {
+      "A": [
+        "VS_SYSBP_RANGE_HIGH",
+        "LB_HGB_LOW",
+        "LB_K_HIGH"
+      ],
+      "B": [
+        "LB_HGB_LOW",
+        "LB_K_HIGH"
+      ]
+    },
+    "outputArtifacts": "NOT_RUN"
+  },
+  "boundaryCases": [
+    {
+      "id": "BC-EMPTY",
+      "expected": "输出 0 行；不崩溃、不引用缺失键列；命中计数全 0。",
+      "observed": {
+        "rows": 0,
+        "seq": [],
+        "duplicates": 0,
+        "ruleHitRows": 0
+      },
+      "conclusion": "PASS",
+      "note": "引擎层：空表产出空序列，重复键 0，无崩溃；规则命中按 0 行计。"
+    },
+    {
+      "id": "BC-SINGLE",
+      "expected": "键唯一性通过；行数=1；归属与命中可对账。",
+      "observed": {
+        "rows": 1,
+        "seq": [
+          1
+        ],
+        "duplicates": 0,
+        "attributionAgainstEmptyBaseline": {
+          "new": 1
+        }
+      },
+      "conclusion": "PASS",
+      "note": "单行：序列 [1]，唯一性通过，行数 1，归因相对空基线为 new=1。"
+    },
+    {
+      "id": "BC-MISSING-KEY",
+      "expected": "按候选链降级取最大公共子集（可能去掉 CSN）；不得静默合并或丢弃，需显式登记。",
+      "observed": {
+        "baseKeys": [
+          "SUBJID",
+          "RECORDID",
+          "SUBTRID",
+          "CSN"
+        ],
+        "seq": [
+          1,
+          1
+        ],
+        "duplicates": 0,
+        "degraded": false,
+        "registered": false
+      },
+      "conclusion": "UNKNOWN",
+      "note": "CSN 为空值时引擎仍按列集保留 CSN，值为空串参与键；未降级、未显式登记。合同只按「列不存在」降级，D19 期望措辞含「CSN 为空」的值级降级，二者不一致（记录，待 D19/D07 定口径）。"
+    },
+    {
+      "id": "BC-SWAP",
+      "expected": "新批次写新修订，旧批次产物不覆盖；旧 QC 结论不继承（D07 §2.4 T1/T5）。",
+      "observed": {
+        "batchValuesA": [
+          "A"
+        ],
+        "batchValuesB": [
+          "B"
+        ],
+        "crossBatchRows": 0,
+        "newRevisionArtifacts": "NOT_RUN",
+        "oldArtifactOverwriteCheck": "NOT_RUN"
+      },
+      "conclusion": "NOT_RUN",
+      "note": "数据层：两批 BATCH 归属无串号（A 全 A、B 全 B）；「新批次写新修订、旧产物不覆盖」无可运行 R 程序与已封存工件（D25 P-09），不可核。"
+    }
+  ],
+  "suiteRerun": {
+    "runner": "fixtures/s1-listing-rerun/run-suite.mts（经 plugins/dm-listing/node_modules/tsx 执行实装验证器）",
+    "suiteId": "dm-listing.comparison-suite",
+    "suiteVersion": "1.0.0",
+    "candidateDigest": "a30ece71ac6db2723ec1063f186ce0afd4ef4645f1c58d6cb3903d956fdfe9f1",
+    "cases": [
+      {
+        "id": "keys-common-subset",
+        "group": "positive",
+        "status": "PASS"
+      },
+      {
+        "id": "keys-fallback-subject",
+        "group": "positive",
+        "status": "PASS"
+      },
+      {
+        "id": "keys-positional",
+        "group": "boundary",
+        "status": "PASS"
+      },
+      {
+        "id": "seq-grouped",
+        "group": "positive",
+        "status": "PASS"
+      },
+      {
+        "id": "dupes-none",
+        "group": "positive",
+        "status": "PASS"
+      },
+      {
+        "id": "dupes-abort",
+        "group": "negative",
+        "status": "PASS"
+      },
+      {
+        "id": "empty-table-empty-seq",
+        "group": "boundary",
+        "status": "PASS"
+      },
+      {
+        "id": "readiness-first-delivery",
+        "group": "positive",
+        "status": "PASS"
+      },
+      {
+        "id": "readiness-no-engine",
+        "group": "negative",
+        "status": "PASS"
+      }
+    ],
+    "passed": 9,
+    "total": 9
+  },
+  "reconciliation": [
+    {
+      "checkId": "LST-KEY-A",
+      "dimension": "key",
+      "batch": "A",
+      "expected": "SUBJID+RECORDID+SUBTRID+CSN 唯一（重复 0）；CmpRowSeq 可选",
+      "measured": "复合键重复 0；候选链 4 列均存在；派生 CmpRowSeq [1,1,1,1,1,1]",
+      "conclusion": "PASS",
+      "note": "CmpRowSeq 非 CSV 列（P-10），按引擎派生。"
+    },
+    {
+      "checkId": "LST-KEY-B",
+      "dimension": "key",
+      "batch": "B",
+      "expected": "SUBJID+RECORDID+SUBTRID+CSN 唯一（重复 0）；CmpRowSeq 可选",
+      "measured": "复合键重复 0；派生 CmpRowSeq [1,1,1,1,1,1,1]；含 S003|R0005|1|2 与 S004|R0007|1|1",
+      "conclusion": "PASS",
+      "note": "同上。"
+    },
+    {
+      "checkId": "LST-ROW-A",
+      "dimension": "rows",
+      "batch": "A",
+      "expected": "rowCount = 6",
+      "measured": "rowCount = 6；分域 {\"DM\":2,\"VS\":2,\"LB\":2}",
+      "conclusion": "PASS",
+      "note": ""
+    },
+    {
+      "checkId": "LST-ROW-B",
+      "dimension": "rows",
+      "batch": "B",
+      "expected": "rowCount = 7",
+      "measured": "rowCount = 7；分域 {\"DM\":3,\"VS\":2,\"LB\":2}",
+      "conclusion": "PASS",
+      "note": "DM 增 1 与 R0007 新增一致。"
+    },
+    {
+      "checkId": "LST-HIT-A",
+      "dimension": "ruleHits",
+      "batch": "A",
+      "expected": "命中 3 行；VS_SYSBP_RANGE_HIGH=1、LB_HGB_LOW=1、LB_K_HIGH=1",
+      "measured": "命中 3 行；{\"VS_SYSBP_RANGE_HIGH\":1,\"LB_HGB_LOW\":1,\"LB_K_HIGH\":1}",
+      "conclusion": "PASS",
+      "note": "规则定义目录未冻结（P-14/O-01），命中仅按 RULE_HIT 列计数，阈值可回溯性 UNKNOWN。"
+    },
+    {
+      "checkId": "LST-HIT-B",
+      "dimension": "ruleHits",
+      "batch": "B",
+      "expected": "命中 2 行；VS_SYSBP_RANGE_HIGH=0、LB_HGB_LOW=1、LB_K_HIGH=1",
+      "measured": "命中 2 行；{\"LB_HGB_LOW\":1,\"LB_K_HIGH\":1}",
+      "conclusion": "PASS",
+      "note": "R0002 ORRES=138 不命中；142 命中，缺规则目录无法解释（同 D25 O-01）。"
+    },
+    {
+      "checkId": "LST-OUT-A",
+      "dimension": "necessaryOutputs",
+      "batch": "A",
+      "expected": "列头与 requiredColumns 一致（14 列）；BATCH 全 A",
+      "measured": "14 列逐位相等=true；BATCH=[\"A\"]；RULE_HIT 集合=[\"VS_SYSBP_RANGE_HIGH\",\"LB_HGB_LOW\",\"LB_K_HIGH\"]",
+      "conclusion": "PASS",
+      "note": "输出形态（CSV/Excel/RDS/ZIP）与 FLAG 占位列属 R 交付物，NOT_RUN。"
+    },
+    {
+      "checkId": "LST-OUT-B",
+      "dimension": "necessaryOutputs",
+      "batch": "B",
+      "expected": "列头与 requiredColumns 一致（14 列）；BATCH 全 B",
+      "measured": "同 14 列；BATCH=[\"B\"]；RULE_HIT 集合=[\"LB_HGB_LOW\",\"LB_K_HIGH\"]",
+      "conclusion": "PASS",
+      "note": "同上。"
+    },
+    {
+      "checkId": "LST-ATTR-B",
+      "dimension": "attribution",
+      "batch": "B",
+      "expected": "new=1 / modified=2 / unchanged=4（D13 三元组口径）",
+      "measured": "三元组口径 {\"new\":1,\"modified\":2,\"unchanged\":4}（与期望一致=true）；引擎全键口径 {\"new\":2,\"modified\":1,\"unchanged\":4,\"old\":1}",
+      "conclusion": "PASS",
+      "note": "D19 §2.3 未定义配对键（P-11）：全键口径把 R0005（CSN 1→2）记为新行并把 A 侧 R0005 记为 old，得 2/1/4+1old。两套均自洽；本记录同时登记。"
+    },
+    {
+      "checkId": "LST-DIFF-01",
+      "dimension": "rerunDiff",
+      "batch": "A+B",
+      "expected": "两批至少行数/键值/命中三类可核验差异；独立复跑差异分类",
+      "measured": "行数 6 vs 7；R0005.CSN 1 vs 2；R0002.ORRES 142 vs 138（命中消失）；命中行 3 vs 2；R0007 仅 B",
+      "conclusion": "UNKNOWN",
+      "note": "夹具层差异 4/4 成立；独立 R 复跑 vs 交付结果无对象（P-09），差异分类不可执行。"
+    },
+    {
+      "checkId": "LST-EDGE-01",
+      "dimension": "boundaryCases",
+      "batch": "A+B",
+      "expected": "BC-EMPTY/BC-SINGLE/BC-MISSING-KEY/BC-SWAP 行为符合期望",
+      "measured": "引擎层 BC-EMPTY PASS、BC-SINGLE PASS、BC-MISSING-KEY UNKNOWN（值级降级口径差异）、BC-SWAP NOT_RUN（数据层无串号，产物层无对象）",
+      "conclusion": "UNKNOWN",
+      "note": "本轮把 D25 的整项 NOT_RUN 推进到引擎层实测：2/4 可判 PASS，1 项口径不一致，1 项仍无产物对象。"
+    },
+    {
+      "checkId": "LST-NINH-01",
+      "dimension": "nonInheritance",
+      "batch": "A+B",
+      "expected": "默认不继承；触发项须影响评估 + 重跑 + 重签",
+      "measured": "T1 触发（A→B 数据批次变化）；T2/T3/T4 本切片无变更可比；T5 无工件；T6 无环境记录",
+      "conclusion": "PASS",
+      "note": "判定 NOT_INHERITED；无旧 QC 结论可沿用（D25 仅为彩排样例）。"
+    }
+  ],
+  "crossCheckD25": [
+    {
+      "item": "批次行数 A/B",
+      "d25": "6 / 7",
+      "d31": "6 / 7",
+      "consistent": true
+    },
+    {
+      "item": "规则命中 A/B",
+      "d25": "3 / 2（1/1/1 与 0/1/1）",
+      "d31": "3 / 2",
+      "consistent": true
+    },
+    {
+      "item": "批次归属（三元组）",
+      "d25": "new=1/modified=2/unchanged=4",
+      "d31": "{\"new\":1,\"modified\":2,\"unchanged\":4}",
+      "consistent": true
+    },
+    {
+      "item": "P-10 CmpRowSeq 非列",
+      "d25": "键硬校验只能到四段",
+      "d31": "CmpRowSeq 列存在=false",
+      "consistent": true
+    },
+    {
+      "item": "P-11 归属配对键未定义",
+      "d25": "三元组/复合键两套自洽",
+      "d31": "三元组 {\"new\":1,\"modified\":2,\"unchanged\":4} vs 全键 {\"new\":2,\"modified\":1,\"unchanged\":4,\"old\":1}",
+      "consistent": true
+    },
+    {
+      "item": "P-14 命中缺规则目录",
+      "d25": "142 命中 138 不命中无法解释",
+      "d31": "确认同一现象，仍无目录",
+      "consistent": true
+    },
+    {
+      "item": "P-09 无冻结 R 程序/工件",
+      "d25": "复跑与产物类维度不可执行",
+      "d31": "R 复跑与产物层维持 NOT_RUN",
+      "consistent": true
+    },
+    {
+      "item": "D25 评分样例 12 项结论",
+      "d25": "PASS 10 / UNKNOWN 1 / NOT_RUN 1",
+      "d31": "本轮不重评 D25 样例；其 12 项测量值与本记录一致",
+      "consistent": true
+    }
+  ],
+  "nonInheritance": {
+    "defaultPolicy": "NOT_INHERITED_UNLESS_WRITTEN_IMPACT_ASSESSMENT",
+    "triggers": {
+      "T1": {
+        "hit": true,
+        "evidence": "数据批次 A→B（行数 6→7、键值 CSN 1→2、命中 3→2）"
+      },
+      "T2": {
+        "hit": true,
+        "evidence": "比对契约模块摘要已登记（comparison.ts 851189b766a3…）；无前次 QC 记录可比，按不可比处理",
+        "comparable": false
+      },
+      "T3": {
+        "hit": true,
+        "evidence": "场景合同/期望为 D13 v1.0；本切片未改 spec，但无前次签署基线可比",
+        "comparable": false
+      },
+      "T4": {
+        "hit": false,
+        "evidence": "ALS/结构未在本切片出现变更（无 ALS 输入）"
+      },
+      "T5": {
+        "hit": true,
+        "evidence": "本切片未生成任何工件修订（R 复跑 NOT_RUN）",
+        "comparable": false
+      },
+      "T6": {
+        "hit": true,
+        "evidence": "执行环境 v24.9.0/win32 与任何前次 QC 环境不可比",
+        "comparable": false
+      }
+    },
+    "decision": "NOT_INHERITED",
+    "impactAssessmentRef": null,
+    "assessedByRole": "agent-executor (rehearsal posture)",
+    "basis": "T1 直接触发；T2/T3/T5/T6 因无前次 QC 基线不可比，按 D19 §2.4「默认不继承」处理。任何沿用须书面影响评估与复核记录，本记录不提供。"
+  },
+  "notRun": [
+    "独立 R 复跑（冻结程序缺失；Windows 沙箱 Rterm 受限）",
+    "复跑 vs 交付工件差异分类（无交付工件）",
+    "旧批次产物不覆盖（无产物）",
+    "真实模型切片（未启动服务/模型）",
+    "独立三要素（单会话）"
+  ],
+  "openProgramIssues": [
+    {
+      "id": "D25-P-09",
+      "status": "OPEN",
+      "effect": "R 复跑/工件层不可执行，本记录仅覆盖引擎层"
+    },
+    {
+      "id": "D25-P-10",
+      "status": "OPEN",
+      "effect": "CmpRowSeq 非列，键硬校验止于四段"
+    },
+    {
+      "id": "D25-P-11",
+      "status": "OPEN",
+      "effect": "D19 §2.3 未定义归属配对键，双口径并存"
+    },
+    {
+      "id": "D25-P-14",
+      "status": "OPEN",
+      "effect": "规则命中缺规则目录，142/138 差异无法回溯"
+    }
+  ]
+}

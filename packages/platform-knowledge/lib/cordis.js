@@ -3,7 +3,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { resolve } from "node:path";
 
 // src/service.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 
 // src/safety.ts
 var SAFE_SEED_TOPIC_LIMIT = 16;
@@ -2099,7 +2099,7 @@ function parseKnowledgeManifest(value) {
   for (const event of feedbackRaw.events) {
     if (!FEEDBACK_EVENTS.includes(event)) fail("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   }
-  const feedback = {
+  const feedback2 = {
     events: [...new Set(feedbackRaw.events)],
     projectionVersion: identifierValue(feedbackRaw.projectionVersion)
   };
@@ -2149,7 +2149,7 @@ function parseKnowledgeManifest(value) {
     capabilities,
     noMethodKnowledge,
     agent,
-    feedback,
+    feedback: feedback2,
     goldenSet: {
       id: identifierValue(goldenRaw.id),
       version: identifierValue(goldenRaw.version),
@@ -2249,6 +2249,192 @@ var KnowledgeAgentRegistry = class {
   }
 };
 
+// src/feedback.ts
+var FEEDBACK_KINDS = ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"];
+var CORRECTION_CODES = ["INCORRECT", "MISAPPLIED", "OUTDATED", "SCOPE_MISMATCH", "OTHER"];
+var REVOCATION_CODES = ["INCORRECT", "SUPERSEDED", "SAFETY", "SCOPE_CHANGED", "OPERATOR_REQUEST", "OTHER"];
+var LEARNING_FLAG_CODES = ["OPERATOR_REQUEST", "INCIDENT", "EVALUATION", "OTHER"];
+var FEEDBACK_KEYS = /* @__PURE__ */ new Set(["knowledgeId", "revision", "kind", "runId", "correctionCode"]);
+function validateFeedbackInput(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("FEEDBACK_SHAPE_INVALID");
+  const input = value;
+  for (const key of Object.keys(input)) {
+    if (!FEEDBACK_KEYS.has(key)) throw new Error("FEEDBACK_SHAPE_INVALID");
+  }
+  identifier(input.knowledgeId);
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error("FEEDBACK_REVISION_INVALID");
+  if (!FEEDBACK_KINDS.includes(input.kind)) throw new Error("FEEDBACK_KIND_INVALID");
+  const kind = input.kind;
+  if (input.runId !== void 0) {
+    if (typeof input.runId !== "string") throw new Error("FEEDBACK_RUN_INVALID");
+    identifier(input.runId);
+  }
+  if ((kind === "RETRIEVED" || kind === "USED") && input.runId === void 0) throw new Error("FEEDBACK_RUN_REQUIRED");
+  if (input.correctionCode !== void 0) {
+    if (kind !== "CORRECTED") throw new Error("FEEDBACK_CORRECTION_CODE_UNEXPECTED");
+    if (!CORRECTION_CODES.includes(input.correctionCode)) throw new Error("FEEDBACK_CORRECTION_CODE_INVALID");
+  }
+  if (kind === "CORRECTED" && input.correctionCode === void 0) throw new Error("FEEDBACK_CORRECTION_CODE_REQUIRED");
+  return {
+    knowledgeId: input.knowledgeId,
+    revision: input.revision,
+    kind,
+    ...input.runId !== void 0 ? { runId: input.runId } : {},
+    ...input.correctionCode !== void 0 ? { correctionCode: input.correctionCode } : {}
+  };
+}
+function validateRevocationCode(value) {
+  if (typeof value !== "string" || !REVOCATION_CODES.includes(value))
+    throw new Error("REVOCATION_CODE_INVALID");
+  return value;
+}
+function validateLearningFlagCode(value) {
+  if (typeof value !== "string" || !LEARNING_FLAG_CODES.includes(value))
+    throw new Error("LEARNING_FLAG_CODE_INVALID");
+  return value;
+}
+
+// src/release.ts
+import { randomUUID } from "node:crypto";
+var TRUSTED_EVAL_REFERENCE = /^(?:sha256[:/-])?[a-f0-9]{64}$/i;
+function principalTenant(principal) {
+  identifier(principal.actorId);
+  if (principal.orgId !== void 0) identifier(principal.orgId);
+  if (principal.region !== void 0) identifier(principal.region);
+  return {
+    ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+    ...principal.region !== void 0 ? { region: principal.region } : {}
+  };
+}
+function publishRelease(store, principal, input) {
+  const tenant = principalTenant(principal);
+  identifier(input.pluginId);
+  if (typeof input.audience !== "string" || !input.audience.trim() || input.audience.length > 160)
+    throw new Error("RELEASE_AUDIENCE_INVALID");
+  identifier(input.audience);
+  if (input.evalReportRef !== void 0) {
+    if (typeof input.evalReportRef !== "string" || !input.evalReportRef.trim() || input.evalReportRef.length > 512)
+      throw new Error("RELEASE_EVAL_REF_INVALID");
+    if (!TRUSTED_EVAL_REFERENCE.test(input.evalReportRef.trim())) throw new Error("RELEASE_EVAL_REF_UNTRUSTED");
+  }
+  if (!Array.isArray(input.entries) || !input.entries.length || input.entries.length > 256)
+    throw new Error("RELEASE_ENTRIES_INVALID");
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0)
+    throw new Error("RELEASE_VERSION_INVALID");
+  const entries = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of input.entries) {
+    if (typeof raw?.knowledgeId !== "string" || !Number.isSafeInteger(raw?.revision) || raw.revision < 1)
+      throw new Error("RELEASE_ENTRIES_INVALID");
+    if (seen.has(raw.knowledgeId)) throw new Error("RELEASE_ENTRY_DUPLICATE");
+    seen.add(raw.knowledgeId);
+    const record = store.get(raw.knowledgeId, raw.revision);
+    if (!record || record.state !== "ACTIVE") throw new Error("RELEASE_ENTRY_NOT_ACTIVE");
+    if (record.scope !== "plugin" || record.pluginId !== input.pluginId) throw new Error("RELEASE_ENTRY_PLUGIN_MISMATCH");
+    if ((record.orgId ?? "") !== (principal.orgId ?? "") || (record.region ?? "") !== (principal.region ?? ""))
+      throw new Error("RELEASE_ENTRY_TENANT_MISMATCH");
+    entries.push({ knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest });
+  }
+  if (input.evalReportRef !== void 0) {
+    const normalized = input.evalReportRef.trim().replace(/^sha256[:/-]/i, "").toLowerCase();
+    const receipt = store.receiptByDigest(normalized);
+    if (!receipt || receipt.pluginId !== input.pluginId || receipt.outcome !== "ACTIVATED")
+      throw new Error("RELEASE_EVAL_REF_UNKNOWN");
+    if (!entries.some((entry) => entry.knowledgeId === receipt.knowledgeId && entry.revision === receipt.revision))
+      throw new Error("RELEASE_EVAL_REF_TARGET_MISMATCH");
+  }
+  const currentPointer = store.releasePointer(input.pluginId, tenant);
+  const prevReleaseId = currentPointer?.releaseId;
+  const manifestBody = {
+    schemaVersion: 1,
+    pluginId: input.pluginId,
+    orgId: principal.orgId ?? "",
+    region: principal.region ?? "",
+    audience: input.audience,
+    entries,
+    ...prevReleaseId !== void 0 ? { prevReleaseId } : {}
+  };
+  const manifestDigest2 = digest(manifestBody);
+  const release = {
+    releaseId: randomUUID(),
+    pluginId: input.pluginId,
+    orgId: principal.orgId ?? "",
+    region: principal.region ?? "",
+    audience: input.audience,
+    entries,
+    manifestDigest: manifestDigest2,
+    ...input.evalReportRef !== void 0 ? { evalReportRef: input.evalReportRef } : {},
+    approver: principal.actorId,
+    ...prevReleaseId !== void 0 ? { prevReleaseId } : {},
+    state: "CURRENT",
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  return store.transaction(() => {
+    store.releaseInsert(release);
+    const pointer = store.releasePointerSwitch(input.pluginId, tenant, release.releaseId, manifestDigest2, input.expectedVersion);
+    return { release, pointer };
+  });
+}
+function withdrawRelease(store, principal, releaseId, reason, code = "OTHER") {
+  identifier(principal.actorId);
+  if (typeof reason !== "string" || !reason.trim() || reason.length > 2e3) throw new Error("RELEASE_REASON_INVALID");
+  if (/\d{12,}/.test(reason)) throw new Error("RELEASE_REASON_INVALID");
+  const parsedCode = validateRevocationCode(code);
+  const release = store.releaseGet(releaseId);
+  if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? ""))
+    throw new Error("RELEASE_NOT_FOUND");
+  if (release.state !== "CURRENT") throw new Error("RELEASE_ALREADY_WITHDRAWN");
+  store.releaseWithdraw(releaseId, release.entries, reason, parsedCode);
+  const withdrawnKeys = new Set(release.entries.map((entry) => `${entry.knowledgeId}@${entry.revision}`));
+  const affectedReleases = store.releasesList({ orgId: principal.orgId, region: principal.region }, release.pluginId, { state: "CURRENT" }).filter((other) => other.releaseId !== releaseId && other.entries.some((entry) => withdrawnKeys.has(`${entry.knowledgeId}@${entry.revision}`))).map((other) => other.releaseId);
+  return { releaseId, entries: release.entries, affectedReleases, code: parsedCode };
+}
+function rollbackRelease(store, principal, input) {
+  principalTenant(principal);
+  identifier(input.pluginId);
+  if (typeof input.reason !== "string" || !input.reason.trim()) throw new Error("RELEASE_REASON_INVALID");
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) throw new Error("RELEASE_VERSION_INVALID");
+  const tenant = { orgId: principal.orgId, region: principal.region };
+  const current = store.releasePointer(input.pluginId, tenant);
+  if (!current) throw new Error("RELEASE_POINTER_MISSING");
+  if (current.version !== input.expectedVersion) throw new Error("RELEASE_VERSION_STALE");
+  let target;
+  if (input.toReleaseId !== void 0) {
+    identifier(input.toReleaseId);
+    target = store.releaseGet(input.toReleaseId);
+    if (!target || target.pluginId !== input.pluginId || target.orgId !== (principal.orgId ?? "") || target.region !== (principal.region ?? ""))
+      throw new Error("RELEASE_NOT_FOUND");
+  } else {
+    const currentRelease = store.releaseGet(current.releaseId);
+    target = currentRelease?.prevReleaseId !== void 0 ? store.releaseGet(currentRelease.prevReleaseId) : void 0;
+  }
+  if (!target) throw new Error("RELEASE_ROLLBACK_TARGET_MISSING");
+  if (target.state !== "CURRENT") throw new Error("RELEASE_ROLLBACK_TARGET_WITHDRAWN");
+  const pointer = store.releasePointerSwitch(input.pluginId, tenant, target.releaseId, target.manifestDigest, input.expectedVersion);
+  return { pointer, release: target };
+}
+function releasesList(store, principal, input) {
+  identifier(input.pluginId);
+  if (input.state !== void 0 && !["CURRENT", "WITHDRAWN"].includes(input.state)) throw new Error("RELEASE_STATE_INVALID");
+  return store.releasesList({ orgId: principal.orgId, region: principal.region }, input.pluginId, {
+    ...input.state !== void 0 ? { state: input.state } : {},
+    ...input.limit !== void 0 ? { limit: input.limit } : {}
+  });
+}
+function releasePointerInfo(store, principal, pluginId) {
+  identifier(pluginId);
+  return store.releasePointer(pluginId, { orgId: principal.orgId, region: principal.region });
+}
+function getRelease(store, principal, releaseId) {
+  identifier(principal.actorId);
+  const release = store.releaseGet(releaseId);
+  if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? "")) return void 0;
+  return release;
+}
+
+// src/personal.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+
 // src/preferences.ts
 var PREFERENCE_KEYS = [
   {
@@ -2295,6 +2481,109 @@ function validatePreferenceValue(schema, value) {
   return text2;
 }
 
+// src/personal.ts
+function rejectLegacyExperienceWrite() {
+  throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
+}
+function preferencesGetMine(store, principal, options = {}) {
+  const items = store.personalSettingsForOwner(principalTenant(principal), principal.actorId);
+  if (!options.pluginId) return items;
+  identifier(options.pluginId);
+  return items.filter((item) => item.pluginKey === "" || item.pluginKey === options.pluginId);
+}
+function preferencesSetMine(store, principal, input) {
+  const schema = preferenceSchema(input.key);
+  const value = validatePreferenceValue(schema, input.value);
+  let pluginKey = "";
+  if (input.pluginId !== void 0) {
+    identifier(input.pluginId);
+    if (!schema.pluginScopeAllowed) throw new Error("PREFERENCE_PLUGIN_SCOPE_INVALID");
+    pluginKey = input.pluginId;
+  }
+  if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
+    throw new Error("PREFERENCE_REVISION_INVALID");
+  const tenant = principalTenant(principal);
+  return store.personalSettingUpsert(
+    { ...tenant, owner: principal.actorId, pluginKey, key: schema.key, value },
+    input.expectedRevision
+  );
+}
+function preferencesPauseMine(store, principal, key, pluginId) {
+  return preferenceTransition(store, principal, key, pluginId, "PAUSED");
+}
+function preferencesDeleteMine(store, principal, key, pluginId) {
+  return preferenceTransition(store, principal, key, pluginId, "DELETED");
+}
+function preferenceTransition(store, principal, key, pluginId, state) {
+  const schema = preferenceSchema(key);
+  let pluginKey = "";
+  if (pluginId !== void 0) {
+    identifier(pluginId);
+    if (!schema.pluginScopeAllowed) throw new Error("PREFERENCE_PLUGIN_SCOPE_INVALID");
+    pluginKey = pluginId;
+  }
+  return store.personalSettingSetState(principalTenant(principal), principal.actorId, pluginKey, schema.key, state);
+}
+function preferencesForRunBinding(store, principal, pluginId) {
+  identifier(pluginId);
+  return store.personalSettingsForOwner(principalTenant(principal), principal.actorId).filter((item) => item.state === "ACTIVE" && (item.pluginKey === "" || item.pluginKey === pluginId)).map((item) => ({ key: item.key, pluginKey: item.pluginKey, revision: item.revision }));
+}
+function personalDraftCreate(store, principal, input) {
+  rejectLegacyExperienceWrite();
+  const tenant = principalTenant(principal);
+  if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 200)
+    throw new Error("PERSONAL_DRAFT_INVALID");
+  if (typeof input.body !== "string" || !input.body.trim() || input.body.length > 5e4)
+    throw new Error("PERSONAL_DRAFT_INVALID");
+  if (input.pluginId !== void 0) identifier(input.pluginId);
+  const body = {
+    title: input.title,
+    body: input.body,
+    ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {}
+  };
+  return store.personalDraftInsert({
+    draftId: randomUUID2(),
+    ...tenant,
+    owner: principal.actorId,
+    ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {},
+    title: input.title,
+    body: input.body,
+    digest: digest(body)
+  });
+}
+function personalDraftsListMine(store, principal) {
+  return store.personalDraftsForOwner(principalTenant(principal), principal.actorId);
+}
+function personalDraftUpdateMine(store, principal, draftId, expectedRevision, patch) {
+  rejectLegacyExperienceWrite();
+  identifier(draftId);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("PERSONAL_DRAFT_REVISION_INVALID");
+  const existing = store.personalDraftGet(draftId);
+  const tenant = principalTenant(principal);
+  if (!existing || existing.owner !== principal.actorId || existing.state !== "ACTIVE" || existing.orgId !== (tenant.orgId ?? "") || existing.region !== (tenant.region ?? ""))
+    throw new Error("PERSONAL_DRAFT_NOT_FOUND");
+  const title = patch.title ?? existing.title;
+  const body = patch.body ?? existing.body;
+  if (typeof title !== "string" || !title.trim() || title.length > 200) throw new Error("PERSONAL_DRAFT_INVALID");
+  if (typeof body !== "string" || !body.trim() || body.length > 5e4) throw new Error("PERSONAL_DRAFT_INVALID");
+  return store.personalDraftUpdate(tenant, draftId, principal.actorId, expectedRevision, {
+    title,
+    body,
+    digest: digest({
+      title,
+      body,
+      ...existing.pluginId !== void 0 ? { pluginId: existing.pluginId } : {}
+    })
+  });
+}
+function personalDraftDeleteMine(store, principal, draftId) {
+  identifier(draftId);
+  return store.personalDraftDelete(principalTenant(principal), draftId, principal.actorId);
+}
+
+// src/learning-cases.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+
 // src/learning.ts
 function parseLearningCaseSourceEvent(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
@@ -2317,50 +2606,265 @@ function parseLearningCaseSourceEvent(value) {
   };
 }
 
-// src/feedback.ts
-var FEEDBACK_KINDS = ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"];
-var CORRECTION_CODES = ["INCORRECT", "MISAPPLIED", "OUTDATED", "SCOPE_MISMATCH", "OTHER"];
-var REVOCATION_CODES = ["INCORRECT", "SUPERSEDED", "SAFETY", "SCOPE_CHANGED", "OPERATOR_REQUEST", "OTHER"];
-var LEARNING_FLAG_CODES = ["OPERATOR_REQUEST", "INCIDENT", "EVALUATION", "OTHER"];
-var FEEDBACK_KEYS = /* @__PURE__ */ new Set(["knowledgeId", "revision", "kind", "runId", "correctionCode"]);
-function validateFeedbackInput(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("FEEDBACK_SHAPE_INVALID");
-  const input = value;
-  for (const key of Object.keys(input)) {
-    if (!FEEDBACK_KEYS.has(key)) throw new Error("FEEDBACK_SHAPE_INVALID");
+// src/learning-cases.ts
+function rejectLegacyExperienceWrite2() {
+  throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
+}
+function learningCaseVisible(store, context, caseId) {
+  const record = store.learningCaseGet(caseId);
+  if (!record || record.orgId !== (context.orgId ?? "") || record.region !== (context.region ?? "") || record.pluginId !== context.pluginId || record.projectId !== context.projectId)
+    throw new Error("LEARNING_CASE_NOT_FOUND");
+  return record;
+}
+function learningCaseOpen(store, context, input) {
+  rejectLegacyExperienceWrite2();
+  validateContext(context);
+  const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
+  identifier(input.hypothesisKey);
+  if (input.category !== void 0 && (typeof input.category !== "string" || !input.category.trim() || input.category.length > 160))
+    throw new Error("LEARNING_CASE_INVALID");
+  const existing = store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
+  if (existing) return { case: learningCaseVisible(store, context, existing.caseId), duplicate: true };
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const record = {
+    caseId: randomUUID3(),
+    orgId: context.orgId ?? "",
+    region: context.region ?? "",
+    pluginId: context.pluginId,
+    ...context.projectId !== void 0 ? { projectId: context.projectId } : {},
+    sourceEvent,
+    hypothesisKey: input.hypothesisKey,
+    ...input.category !== void 0 ? { category: input.category } : {},
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now
+  };
+  try {
+    store.learningCaseInsert(record);
+  } catch (error) {
+    const raced = store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
+    if (raced) return { case: learningCaseVisible(store, context, raced.caseId), duplicate: true };
+    throw error;
   }
-  identifier(input.knowledgeId);
-  if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error("FEEDBACK_REVISION_INVALID");
-  if (!FEEDBACK_KINDS.includes(input.kind)) throw new Error("FEEDBACK_KIND_INVALID");
-  const kind = input.kind;
-  if (input.runId !== void 0) {
-    if (typeof input.runId !== "string") throw new Error("FEEDBACK_RUN_INVALID");
-    identifier(input.runId);
+  return { case: record, duplicate: false };
+}
+function learningCases(store, context, options = {}) {
+  validateContext(context);
+  return store.learningCasesList(context, context.pluginId, options);
+}
+function learningCaseDispose(store, context, caseId, disposition, reason) {
+  validateContext(context);
+  identifier(caseId);
+  const record = learningCaseVisible(store, context, caseId);
+  if (record.status === "PROPOSED") throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
+  if (!["NO_REUSABLE", "PENDING", "CONFLICT"].includes(disposition)) throw new Error("LEARNING_DISPOSITION_INVALID");
+  if (disposition === "CONFLICT" && (typeof reason !== "string" || !reason.trim()))
+    throw new Error("LEARNING_DISPOSITION_INVALID");
+  return store.learningCaseUpdateStatus(caseId, disposition, record.proposal);
+}
+function proposeFromCase(store, capture, context, principal, input) {
+  validateContext(context);
+  identifier(principal.actorId);
+  identifier(input.idempotencyKey);
+  if (input.contributionConfirmed !== true) throw new Error("LEARNING_CONTRIBUTION_NOT_CONFIRMED");
+  const source = learningCaseVisible(store, context, input.caseId);
+  const raw = input.draft;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("KNOWLEDGE_DRAFT_INVALID");
+  if (raw.state !== void 0) throw new Error("LEARNING_STATE_OVERRIDE_NOT_ALLOWED");
+  if (raw.projectId !== void 0) throw new Error("LEARNING_PROPOSAL_PROJECT_LEAK");
+  if (raw.scope !== void 0 && raw.scope !== "plugin") throw new Error("LEARNING_SCOPE_ESCALATION_NOT_ALLOWED");
+  const normalized = normalizeDraft({
+    ...raw,
+    scope: "plugin",
+    pluginId: context.pluginId
+  });
+  const draftDigest = digest(normalized);
+  const tenant = { orgId: context.orgId, region: context.region };
+  const existing = store.learningProposalGet(tenant, input.idempotencyKey);
+  if (existing) {
+    if (existing.draftDigest !== draftDigest) throw new Error("LEARNING_PROPOSAL_CONFLICT");
+    return {
+      knowledgeId: existing.knowledgeId,
+      revision: existing.revision,
+      contentDigest: existing.contentDigest,
+      duplicate: true,
+      caseId: existing.caseId
+    };
   }
-  if ((kind === "RETRIEVED" || kind === "USED") && input.runId === void 0) throw new Error("FEEDBACK_RUN_REQUIRED");
-  if (input.correctionCode !== void 0) {
-    if (kind !== "CORRECTED") throw new Error("FEEDBACK_CORRECTION_CODE_UNEXPECTED");
-    if (!CORRECTION_CODES.includes(input.correctionCode)) throw new Error("FEEDBACK_CORRECTION_CODE_INVALID");
-  }
-  if (kind === "CORRECTED" && input.correctionCode === void 0) throw new Error("FEEDBACK_CORRECTION_CODE_REQUIRED");
+  if (source.status !== "PENDING") throw new Error(source.status === "PROPOSED" ? "LEARNING_CASE_ALREADY_PROPOSED" : "LEARNING_CASE_NOT_OPEN");
+  const candidate = capture(context, {
+    ...normalized,
+    eventRef: {
+      kind: source.sourceEvent.kind,
+      runId: source.sourceEvent.runId,
+      ...source.sourceEvent.inputDigest !== void 0 ? { inputDigest: source.sourceEvent.inputDigest } : {},
+      at: (/* @__PURE__ */ new Date()).toISOString()
+    }
+  });
+  store.learningProposalInsert({
+    orgId: context.orgId,
+    region: context.region,
+    idempotencyKey: input.idempotencyKey,
+    caseId: source.caseId,
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    contentDigest: candidate.contentDigest,
+    draftDigest
+  });
+  store.learningCaseUpdateStatus(source.caseId, "PROPOSED", {
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    proposedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    proposedBy: principal.actorId
+  });
   return {
-    knowledgeId: input.knowledgeId,
-    revision: input.revision,
-    kind,
-    ...input.runId !== void 0 ? { runId: input.runId } : {},
-    ...input.correctionCode !== void 0 ? { correctionCode: input.correctionCode } : {}
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    contentDigest: candidate.contentDigest,
+    duplicate: false,
+    caseId: source.caseId
   };
 }
-function validateRevocationCode(value) {
-  if (typeof value !== "string" || !REVOCATION_CODES.includes(value))
-    throw new Error("REVOCATION_CODE_INVALID");
-  return value;
+
+// src/feedback-ledger.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+function recordFeedback(store, deps, context, principal, input) {
+  validateContext(context);
+  const parsed = validateFeedbackInput(input);
+  deps.ensureLearningEnabled(context);
+  identifier(principal.actorId);
+  deps.get(context, parsed.knowledgeId);
+  const target = store.get(parsed.knowledgeId, parsed.revision);
+  if (!target || !deps.visible(context, target)) throw new Error("KNOWLEDGE_NOT_FOUND");
+  if (parsed.kind === "VALIDATED") {
+    const activated = store.receiptsFor(parsed.knowledgeId, parsed.revision).some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === "ACTIVATED");
+    if (!activated) throw new Error("FEEDBACK_VALIDATION_EVIDENCE_REQUIRED");
+  }
+  if (parsed.kind === "CORRECTED" && principal.kind !== "operator")
+    throw new Error("FEEDBACK_CORRECTION_PRINCIPAL_INVALID");
+  const feedback2 = {
+    feedbackId: randomUUID4(),
+    orgId: context.orgId ?? "",
+    region: context.region ?? "",
+    pluginId: context.pluginId,
+    knowledgeId: parsed.knowledgeId,
+    revision: parsed.revision,
+    kind: parsed.kind,
+    ...parsed.runId !== void 0 ? { runId: parsed.runId } : {},
+    ...parsed.correctionCode !== void 0 ? { correctionCode: parsed.correctionCode } : {},
+    recordedBy: principal.actorId,
+    recordedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const outcome = store.transaction(() => {
+    const written = store.feedbackInsert(feedback2);
+    if (!written.duplicate) {
+      store.event(parsed.knowledgeId, parsed.revision, `FEEDBACK_${parsed.kind}`, {
+        kind: parsed.kind,
+        ...parsed.runId !== void 0 ? { runId: parsed.runId } : {},
+        ...parsed.correctionCode !== void 0 ? { correctionCode: parsed.correctionCode } : {},
+        recordedBy: principal.actorId
+      });
+    }
+    if (parsed.kind === "CORRECTED" && deps.autoRecallThreshold !== void 0 && target.state === "ACTIVE") {
+      const corrections = store.feedbackCounts(parsed.knowledgeId, parsed.revision).CORRECTED;
+      if (corrections >= deps.autoRecallThreshold) {
+        store.setState(parsed.knowledgeId, parsed.revision, "REVOKED", {
+          reason: "AUTO_RECALLED_BY_CORRECTIONS",
+          code: "SAFETY",
+          corrections,
+          threshold: deps.autoRecallThreshold
+        });
+        store.event(parsed.knowledgeId, parsed.revision, "AUTO_RECALLED", {
+          corrections,
+          threshold: deps.autoRecallThreshold,
+          recordedBy: principal.actorId
+        });
+      }
+    }
+    return written;
+  });
+  return { feedback: outcome.record, duplicate: outcome.duplicate };
 }
-function validateLearningFlagCode(value) {
-  if (typeof value !== "string" || !LEARNING_FLAG_CODES.includes(value))
-    throw new Error("LEARNING_FLAG_CODE_INVALID");
-  return value;
+function feedback(store, deps, context, knowledgeId, options = {}) {
+  validateContext(context);
+  identifier(knowledgeId);
+  deps.get(context, knowledgeId);
+  const { offset = 0, limit = 50 } = options;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+    throw new Error("KNOWLEDGE_PAGE_INVALID");
+  if (options.revision !== void 0 && (!Number.isSafeInteger(options.revision) || options.revision < 1))
+    throw new Error("KNOWLEDGE_REVISION_INVALID");
+  const page = store.feedbackList(knowledgeId, {
+    ...options.revision !== void 0 ? { revision: options.revision } : {},
+    offset,
+    limit
+  });
+  return { items: page.items, total: page.total, offset };
 }
+function requestRevalidation(store, deps, context, principal, input) {
+  validateContext(context);
+  if (principal.kind !== "operator") throw new Error("KNOWLEDGE_REVALIDATION_NOT_ALLOWED");
+  identifier(principal.actorId);
+  identifier(input.knowledgeId);
+  if (!CORRECTION_CODES.includes(input.reasonCode)) throw new Error("KNOWLEDGE_REVALIDATION_REASON_INVALID");
+  if (input.note !== void 0 && (typeof input.note !== "string" || input.note.length > 500))
+    throw new Error("KNOWLEDGE_REVALIDATION_NOTE_INVALID");
+  if (input.note !== void 0 && /\d{12,}/.test(input.note)) throw new Error("KNOWLEDGE_REVALIDATION_NOTE_INVALID");
+  const target = deps.get(context, input.knowledgeId);
+  const revision = input.revision ?? target.revision;
+  const stored = store.get(input.knowledgeId, revision);
+  if (!stored || !deps.visible(context, stored)) throw new Error("KNOWLEDGE_NOT_FOUND");
+  const request = {
+    requestId: randomUUID4(),
+    orgId: context.orgId ?? "",
+    region: context.region ?? "",
+    pluginId: context.pluginId,
+    knowledgeId: input.knowledgeId,
+    revision,
+    reasonCode: input.reasonCode,
+    ...input.note !== void 0 ? { note: input.note } : {},
+    requestedBy: principal.actorId,
+    state: "OPEN",
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const outcome = store.transaction(() => {
+    const written = store.revalidationInsert(request);
+    if (!written.duplicate) {
+      store.event(input.knowledgeId, revision, "REVALIDATION_REQUESTED", {
+        requestId: written.record.requestId,
+        reasonCode: input.reasonCode,
+        requestedBy: principal.actorId
+      });
+    }
+    return written;
+  });
+  return { request: outcome.record, duplicate: outcome.duplicate };
+}
+function revalidationRequests(store, deps, context, options = {}) {
+  validateContext(context);
+  if (options.knowledgeId !== void 0) {
+    identifier(options.knowledgeId);
+    deps.get(context, options.knowledgeId);
+  }
+  const rows = store.revalidationList(options.knowledgeId, options.state);
+  const orgId = context.orgId ?? "";
+  const region = context.region ?? "";
+  return rows.filter((row) => row.pluginId === context.pluginId && row.orgId === orgId && row.region === region);
+}
+function resolveRevalidation(store, deps, context, requestId, principal) {
+  validateContext(context);
+  identifier(requestId);
+  if (principal.kind !== "operator") throw new Error("KNOWLEDGE_REVALIDATION_NOT_ALLOWED");
+  const rows = store.revalidationList(void 0, "OPEN");
+  const row = rows.find((item) => item.requestId === requestId) ?? store.revalidationList(void 0, "DONE").find((item) => item.requestId === requestId);
+  if (!row) throw new Error("KNOWLEDGE_REVALIDATION_NOT_FOUND");
+  deps.get(context, row.knowledgeId);
+  store.revalidationClose(requestId, (/* @__PURE__ */ new Date()).toISOString());
+  store.event(row.knowledgeId, row.revision, "REVALIDATION_RESOLVED", { requestId, resolvedBy: principal.actorId });
+}
+
+// src/validation.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
 
 // src/validation-protocol.ts
 var sha = (value) => digest(value);
@@ -2440,15 +2944,7 @@ function verifyValidationReceiptV2(request, receipt, nowMs = Date.now()) {
   return { ok: true };
 }
 
-// src/service.ts
-var TRUSTED_EVAL_REFERENCE = /^(?:sha256[:/-])?[a-f0-9]{64}$/i;
-function freezeMetadata(value) {
-  if (value !== null && typeof value === "object") {
-    for (const child of Object.values(value)) freezeMetadata(child);
-    Object.freeze(value);
-  }
-  return value;
-}
+// src/validation.ts
 function receiptRejectionCode(reason) {
   switch (reason) {
     case "PERMISSION_BINDING_MISMATCH":
@@ -2467,7 +2963,633 @@ function receiptRejectionCode(reason) {
       return `KNOWLEDGE_RECEIPT_REJECTED:${reason}`;
   }
 }
-var KnowledgeService = class _KnowledgeService {
+async function validate(store, deps, context, id, revision, validatorId, principal) {
+  if (principal !== void 0) {
+    identifier(principal.actorId);
+    if ((principal.kind ?? "agent") !== "validator") throw new Error("KNOWLEDGE_ACTIVATION_NOT_ALLOWED");
+  }
+  const record = deps.get(context, id, revision);
+  if (record.state !== "CANDIDATE" || record.kind === "project_decision")
+    throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
+  if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length)
+    throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+  const suite = deps.suites.get(`${context.pluginId}:${validatorId}`);
+  if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+  if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
+  if (!["positive", "negative", "boundary"].every((g) => suite.cases.some((c) => c.group === g)))
+    throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
+  const results = [];
+  for (const testCase of suite.cases) {
+    try {
+      const actual = await suite.execute(structuredClone(record), structuredClone(testCase));
+      results.push({
+        id: testCase.id,
+        group: testCase.group,
+        passed: canonical(actual) === canonical(testCase.expected),
+        actualDigest: digest(actual),
+        expectedDigest: digest(testCase.expected)
+      });
+    } catch {
+      results.push({ id: testCase.id, group: testCase.group, passed: false, error: "VALIDATION_EXECUTION_FAILED" });
+    }
+  }
+  const declaredClaims = [...record.claims ?? []];
+  const binding = suite.coverage?.find((entry) => entry.knowledgeId === id);
+  const contentBindingMatches = binding?.candidateDigest === record.contentDigest;
+  const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
+  const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
+  const testsPassed = results.every((r) => r.passed);
+  const evidenceEntries = binding?.evidence ?? [];
+  const passedCaseIds = new Set(results.filter((r) => r.passed).map((r) => r.id));
+  const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+  const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid;
+  const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
+  const receipt = {
+    id: randomUUID5(),
+    candidateId: id,
+    revision,
+    candidateDigest: record.contentDigest,
+    validatorId: suite.id,
+    validatorVersion: suite.version,
+    caseDigest: digest(suite.cases),
+    passed: testsPassed,
+    contentBinding: { matched: contentBindingMatches, candidateDigest: record.contentDigest, boundDigest: binding?.candidateDigest ?? null },
+    claimEvidence: { valid: evidenceValid, entries: evidenceEntries },
+    validationScope,
+    claims: { declared: declaredClaims, covered: coveredClaims, uncovered: uncoveredClaims },
+    results,
+    recordedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  store.transaction(() => {
+    store.validation(receipt.id, record, receipt);
+    const latest = deps.get(context, id);
+    if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== "CANDIDATE") {
+      store.event(id, revision, "VALIDATION_STALE_NOT_ACTIVATED", { receiptId: receipt.id });
+      return;
+    }
+    if (deps.suites.get(`${context.pluginId}:${validatorId}`) !== suite) {
+      store.event(id, revision, "VALIDATOR_CHANGED_NOT_ACTIVATED", { receiptId: receipt.id });
+      return;
+    }
+    if (!testsPassed) {
+      store.event(id, revision, "VALIDATION_FAILED", { receiptId: receipt.id });
+      return;
+    }
+    if (!contentActivation) {
+      store.event(id, revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+        receiptId: receipt.id,
+        reason: declaredClaims.length === 0 ? "NO_DECLARED_CLAIMS" : contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
+        declaredClaims,
+        coveredClaims,
+        uncoveredClaims
+      });
+      return;
+    }
+    store.supersedeActive(id, revision);
+    store.setState(id, revision, "ACTIVE", {
+      receiptId: receipt.id,
+      validationScope,
+      validatedClaims: declaredClaims
+    });
+  });
+  return { ...receipt, state: deps.get(context, id, revision).state };
+}
+function createValidationRequestFor(store, deps, context, id, revision, validatorId, actor, executionEpoch = 1) {
+  validateContext(context);
+  identifier(id);
+  identifier(actor);
+  const record = deps.get(context, id, revision);
+  if (record.state !== "CANDIDATE" || record.kind === "project_decision") {
+    throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
+  }
+  if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
+    throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+  }
+  const suite = deps.suites.get(`${context.pluginId}:${validatorId}`);
+  if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+  if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
+  if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((c) => c.group === group))) {
+    throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
+  }
+  if (!Number.isSafeInteger(executionEpoch) || executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
+  return createValidationRequest({
+    requestId: randomUUID5(),
+    actor,
+    pluginId: context.pluginId,
+    knowledgeId: id,
+    revision,
+    candidateDigest: record.contentDigest,
+    validatorId: suite.id,
+    validatorVersion: suite.version,
+    validatorDigest: validatorDigest(suite),
+    caseSetDigest: caseSetDigest(suite),
+    executionEpoch,
+    issuedAt: (/* @__PURE__ */ new Date()).toISOString()
+  });
+}
+function validateWithReceipt(store, deps, context, id, revision, request, receipt, allowedExecutors) {
+  validateContext(context);
+  identifier(id);
+  const record = deps.get(context, id, revision);
+  const suite = deps.suites.get(`${context.pluginId}:${request.validatorId}`);
+  if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+  if (request.pluginId !== context.pluginId || request.knowledgeId !== id || request.revision !== revision) {
+    throw new Error("KNOWLEDGE_REQUEST_TARGET_MISMATCH");
+  }
+  if (!bindRequestCandidate(request, record)) throw new Error("KNOWLEDGE_REQUEST_DIGEST_MISMATCH");
+  if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
+    throw new Error("KNOWLEDGE_VALIDATOR_CHANGED");
+  }
+  if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error("KNOWLEDGE_CASE_SET_CHANGED");
+  const verified = verifyValidationReceipt(request, receipt, [...allowedExecutors]);
+  if (!verified.ok) throw new Error(`KNOWLEDGE_RECEIPT_REJECTED:${verified.reason}`);
+  const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
+  if (receipt.results.length !== suite.cases.length) throw new Error("KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH");
+  const seen = /* @__PURE__ */ new Set();
+  const results = receipt.results.map((result) => {
+    const expected = expectedCases.get(result.id);
+    if (!expected || seen.has(result.id)) throw new Error("KNOWLEDGE_RECEIPT_CASE_MISMATCH");
+    seen.add(result.id);
+    if (result.group !== expected.group) throw new Error("KNOWLEDGE_RECEIPT_GROUP_MISMATCH");
+    if (result.expectedDigest !== digest(expected.expected)) throw new Error("KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH");
+    return { ...result };
+  });
+  const declaredClaims = [...record.claims ?? []];
+  const binding = suite.coverage?.find((entry) => entry.knowledgeId === id);
+  const contentBindingMatches = binding?.candidateDigest === record.contentDigest;
+  const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
+  const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
+  const testsPassed = results.every((result) => result.passed);
+  const passedCaseIds = new Set(results.filter((result) => result.passed).map((result) => result.id));
+  const evidenceEntries = binding?.evidence ?? [];
+  const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+  const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid;
+  const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
+  const receiptId = receiptDigest(receipt);
+  const already = store.receiptByDigest(receiptId);
+  if (already) {
+    const current = deps.get(context, id);
+    return {
+      receiptDigest: receiptId,
+      state: current.state,
+      ...already.outcome === "ACTIVATED" ? {} : { reason: already.outcome },
+      validationScope: already.validationScope,
+      duplicate: true
+    };
+  }
+  if (store.receiptByRequest(request.requestId)) throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
+  let state = record.state;
+  let reason;
+  let outcome = "NOT_APPLIED";
+  store.transaction(() => {
+    store.validation(receiptId, record, {
+      source: "cross-process",
+      requestDigest: receipt.requestDigest,
+      executorId: receipt.executorId,
+      results,
+      validationScope,
+      passed: testsPassed
+    });
+    const latest = deps.get(context, id);
+    if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== "CANDIDATE") {
+      store.event(id, revision, "VALIDATION_RECEIPT_STALE", { receiptId });
+      state = latest.state;
+      reason = "VALIDATION_STALE_NOT_ACTIVATED";
+      outcome = reason;
+      return;
+    }
+    if (!testsPassed) {
+      store.event(id, revision, "VALIDATION_FAILED", { receiptId, source: "cross-process" });
+      state = latest.state;
+      reason = "VALIDATION_FAILED";
+      outcome = reason;
+      return;
+    }
+    if (!contentActivation) {
+      store.event(id, revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+        receiptId,
+        source: "cross-process",
+        reason: declaredClaims.length === 0 ? "NO_DECLARED_CLAIMS" : contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
+        declaredClaims,
+        coveredClaims,
+        uncoveredClaims
+      });
+      state = latest.state;
+      reason = "VALIDATION_SCOPE_INSUFFICIENT";
+      outcome = reason;
+      return;
+    }
+    store.supersedeActive(id, revision);
+    store.setState(id, revision, "ACTIVE", {
+      receiptId,
+      source: "cross-process",
+      executorId: receipt.executorId,
+      validationScope,
+      validatedClaims: declaredClaims
+    });
+    state = "ACTIVE";
+    outcome = "ACTIVATED";
+  });
+  store.recordReceipt({
+    receiptDigest: receiptId,
+    requestId: request.requestId,
+    pluginId: context.pluginId,
+    knowledgeId: id,
+    revision,
+    executorId: receipt.executorId,
+    outcome,
+    validationScope,
+    detail: reason ? { reason } : {},
+    appliedAt: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  return { receiptDigest: receiptId, state, ...reason ? { reason } : {}, validationScope, duplicate: false };
+}
+var RECEIPT_PERMISSION_TTL_MS = 9e5;
+function technicalValidationTarget(deps, context, id, revision, validatorId) {
+  const record = deps.get(context, id, revision);
+  if (record.state !== "CANDIDATE" || record.kind === "project_decision") {
+    throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
+  }
+  if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
+    throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+  }
+  const suite = deps.suites.get(`${context.pluginId}:${validatorId}`);
+  if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+  if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
+  if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((testCase) => testCase.group === group))) {
+    throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
+  }
+  return { record, suite };
+}
+function issueValidationRequest(store, deps, principal, input) {
+  identifier(principal.actorId);
+  const kind = principal.kind ?? "agent";
+  if (kind !== "operator" && kind !== "service") throw new Error("KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED");
+  if (!input || typeof input !== "object") throw new Error("KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED");
+  identifier(input.pluginId);
+  identifier(input.knowledgeId);
+  identifier(input.validatorId);
+  identifier(input.executorId);
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error("KNOWLEDGE_NOT_FOUND");
+  if (!Number.isSafeInteger(input.executionEpoch) || input.executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
+  const orgId = principal.orgId ?? "";
+  const region = principal.region ?? "";
+  const context = {
+    pluginId: input.pluginId,
+    ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
+    ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+    ...principal.region !== void 0 ? { region: principal.region } : {}
+  };
+  const { record, suite } = technicalValidationTarget(deps, context, input.knowledgeId, input.revision, input.validatorId);
+  const suiteDigest = validatorDigest(suite);
+  const caseDigest = caseSetDigest(suite);
+  const idempotencyKey = digest({
+    pluginId: input.pluginId,
+    orgId,
+    region,
+    projectId: input.projectId ?? null,
+    knowledgeId: input.knowledgeId,
+    revision: input.revision,
+    candidateDigest: record.contentDigest,
+    validatorDigest: suiteDigest,
+    caseSetDigest: caseDigest,
+    executionEpoch: input.executionEpoch,
+    executorId: input.executorId
+  });
+  const prior = store.validationRequestByKey(idempotencyKey);
+  if (prior) return { ...prior.body, duplicate: true };
+  const requestId = randomUUID5();
+  const issuedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const permission = {
+    permissionId: randomUUID5(),
+    issuedTo: input.executorId,
+    requestId,
+    executionEpoch: input.executionEpoch,
+    issuedAt,
+    expiresAt: new Date(Date.parse(issuedAt) + RECEIPT_PERMISSION_TTL_MS).toISOString(),
+    nonce: randomUUID5()
+  };
+  const plan = {
+    pluginId: input.pluginId,
+    knowledgeId: input.knowledgeId,
+    revision: input.revision,
+    candidateDigest: record.contentDigest,
+    validatorId: suite.id,
+    validatorVersion: suite.version,
+    validatorDigest: suiteDigest,
+    caseSetDigest: caseDigest,
+    executionEpoch: input.executionEpoch,
+    executorId: input.executorId
+  };
+  const request = {
+    ...createValidationRequest({
+      requestId,
+      actor: principal.actorId,
+      pluginId: input.pluginId,
+      knowledgeId: input.knowledgeId,
+      revision: input.revision,
+      candidateDigest: record.contentDigest,
+      validatorId: suite.id,
+      validatorVersion: suite.version,
+      validatorDigest: suiteDigest,
+      caseSetDigest: caseDigest,
+      executionEpoch: input.executionEpoch,
+      issuedAt
+    }),
+    executionPlanDigest: executionPlanDigest(plan),
+    runtimeBundleDigest: runtimeBundleDigest(plan),
+    receiptPermission: permission
+  };
+  store.transaction(() => {
+    store.validationRequestInsert({
+      requestId,
+      idempotencyKey,
+      pluginId: input.pluginId,
+      orgId,
+      region,
+      ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
+      knowledgeId: input.knowledgeId,
+      revision: input.revision,
+      candidateDigest: record.contentDigest,
+      validatorId: suite.id,
+      validatorVersion: suite.version,
+      validatorDigest: suiteDigest,
+      caseSetDigest: caseDigest,
+      executionEpoch: input.executionEpoch,
+      issuedAt,
+      body: request
+    });
+    store.receiptPermissionInsert({
+      permissionId: permission.permissionId,
+      requestId,
+      issuedTo: permission.issuedTo,
+      executionEpoch: permission.executionEpoch,
+      nonce: permission.nonce,
+      issuedAt: permission.issuedAt,
+      expiresAt: permission.expiresAt
+    });
+  });
+  return { ...request, duplicate: false };
+}
+function applyValidationReceipt(store, deps, principal, input) {
+  identifier(principal.actorId);
+  if ((principal.kind ?? "agent") !== "validator") throw new Error("KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH");
+  if (!input || typeof input !== "object" || typeof input.requestId !== "string" || !input.requestId) {
+    throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+  }
+  identifier(input.requestId);
+  if (typeof input.permissionId !== "string" || !input.permissionId) throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+  identifier(input.permissionId);
+  if (!Number.isSafeInteger(input.executionEpoch) || input.executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
+  const receipt = input.receipt;
+  if (!receipt || typeof receipt !== "object") throw new Error("KNOWLEDGE_RECEIPT_REJECTED:RECEIPT_INVALID");
+  const stored = store.validationRequest(input.requestId);
+  if (!stored || stored.orgId !== (principal.orgId ?? "") || stored.region !== (principal.region ?? "")) {
+    throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+  }
+  const request = stored.body;
+  const permission = store.receiptPermission(input.permissionId);
+  if (!permission || permission.requestId !== request.requestId || request.receiptPermission?.permissionId !== permission.permissionId) {
+    throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
+  }
+  if (isPermissionExpired(permission)) throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED");
+  if (input.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch) {
+    throw new Error("KNOWLEDGE_RECEIPT_EPOCH_MISMATCH");
+  }
+  if (permission.issuedTo !== principal.actorId || receipt.executorId !== principal.actorId) {
+    throw new Error("KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH");
+  }
+  const receiptId = receiptDigest(receipt);
+  const context = {
+    pluginId: stored.pluginId,
+    ...stored.projectId !== void 0 ? { projectId: stored.projectId } : {},
+    ...stored.orgId ? { orgId: stored.orgId } : {},
+    ...stored.region ? { region: stored.region } : {}
+  };
+  const already = store.receiptByDigest(receiptId);
+  if (already) {
+    const current = deps.get(context, stored.knowledgeId, stored.revision);
+    return {
+      receiptDigest: receiptId,
+      state: current.state,
+      ...already.outcome === "ACTIVATED" ? {} : { reason: already.outcome },
+      validationScope: already.validationScope,
+      duplicate: true,
+      supersededReceipts: []
+    };
+  }
+  if (store.receiptByRequest(request.requestId)) throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
+  const verified = verifyValidationReceiptV2(request, receipt);
+  const emptyResults = !verified.ok && verified.reason === "RESULTS_EMPTY";
+  if (!verified.ok && !emptyResults) throw new Error(receiptRejectionCode(verified.reason));
+  const suite = deps.suites.get(`${stored.pluginId}:${request.validatorId}`);
+  if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
+  if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
+    throw new Error("KNOWLEDGE_VALIDATOR_CHANGED");
+  }
+  if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error("KNOWLEDGE_CASE_SET_CHANGED");
+  const results = [];
+  if (!emptyResults) {
+    const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
+    if (receipt.results.length !== suite.cases.length) throw new Error("KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH");
+    const seen = /* @__PURE__ */ new Set();
+    for (const result of receipt.results) {
+      const expected = expectedCases.get(result.id);
+      if (!expected || seen.has(result.id)) throw new Error("KNOWLEDGE_RECEIPT_CASE_MISMATCH");
+      seen.add(result.id);
+      if (result.group !== expected.group) throw new Error("KNOWLEDGE_RECEIPT_GROUP_MISMATCH");
+      if (result.expectedDigest !== digest(expected.expected)) throw new Error("KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH");
+      results.push({ ...result });
+    }
+  }
+  let state = "CANDIDATE";
+  let reason;
+  let validationScope = "TOOL_REGRESSION_ONLY";
+  let driftReason;
+  let coverageEmpty = emptyResults;
+  const appliedAt = (/* @__PURE__ */ new Date()).toISOString();
+  store.transaction(() => {
+    const validated = store.get(stored.knowledgeId, stored.revision);
+    const current = store.get(stored.knowledgeId);
+    if (!validated || !current) throw new Error("KNOWLEDGE_NOT_FOUND");
+    if (!store.consumeReceiptPermission(permission.permissionId, receiptId, appliedAt)) {
+      throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
+    }
+    const withdrawal = store.releaseWithdrawal(stored.knowledgeId, stored.revision);
+    const drift = current.revision !== stored.revision || validated.contentDigest !== request.candidateDigest || validated.state !== "CANDIDATE" || current.kind === "project_decision" || validated.kind === "project_decision" || withdrawal !== void 0;
+    const writeEvidence = (scope, passed) => store.validation(receiptId, validated, {
+      source: "cross-process",
+      requestId: request.requestId,
+      permissionId: permission.permissionId,
+      requestDigest: receipt.requestDigest,
+      executorId: receipt.executorId,
+      executionEpoch: request.executionEpoch,
+      executionPlanDigest: request.executionPlanDigest,
+      runtimeBundleDigest: request.runtimeBundleDigest,
+      results,
+      passed,
+      validationScope: scope,
+      ...receipt.startedAt !== void 0 ? { startedAt: receipt.startedAt } : {},
+      ...receipt.finishedAt !== void 0 ? { finishedAt: receipt.finishedAt } : {},
+      ...receipt.exit !== void 0 ? { exit: receipt.exit } : {}
+    });
+    const finish = (outcome, scope, projection, why) => {
+      store.recordReceipt({
+        receiptDigest: receiptId,
+        requestId: request.requestId,
+        pluginId: stored.pluginId,
+        knowledgeId: stored.knowledgeId,
+        revision: stored.revision,
+        executorId: receipt.executorId,
+        outcome,
+        validationScope: scope,
+        detail: {
+          ...why !== void 0 ? { reason: why } : {},
+          executionEpoch: request.executionEpoch,
+          permissionId: permission.permissionId
+        },
+        appliedAt
+      });
+      store.validationOutcomeAppend({
+        idempotencyKey: `validation:${receiptId}:${projection}`,
+        pluginId: stored.pluginId,
+        knowledgeId: stored.knowledgeId,
+        revision: stored.revision,
+        candidateDigest: request.candidateDigest,
+        kind: projection,
+        receiptDigest: receiptId,
+        ...why !== void 0 ? { reason: why } : {},
+        detail: { executionEpoch: request.executionEpoch, permissionId: permission.permissionId, validationScope: scope },
+        recordedAt: appliedAt
+      });
+      state = outcome === "ACTIVATED" ? "ACTIVE" : validated.state;
+      reason = why;
+      validationScope = scope;
+    };
+    if (drift) {
+      driftReason = withdrawal !== void 0 ? "WITHDRAWN" : "REVISION_DRIFT";
+      writeEvidence("TOOL_REGRESSION_ONLY", false);
+      store.event(stored.knowledgeId, stored.revision, "VALIDATION_RECEIPT_STALE", {
+        receiptId,
+        reason: driftReason,
+        executorId: receipt.executorId
+      });
+      finish(driftReason, "TOOL_REGRESSION_ONLY", "RETRY", "VALIDATION_STALE_NOT_ACTIVATED");
+      return;
+    }
+    const declaredClaims = [...validated.claims ?? []];
+    const binding = suite.coverage?.find((entry) => entry.knowledgeId === validated.knowledgeId);
+    const contentBindingMatches = binding?.candidateDigest === validated.contentDigest;
+    const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
+    const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
+    const testsPassed = results.length > 0 && results.every((result) => result.passed);
+    const passedCaseIds = new Set(results.filter((result) => result.passed).map((result) => result.id));
+    const evidenceEntries = binding?.evidence ?? [];
+    const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+    if (results.length === 0 || declaredClaims.length === 0) {
+      writeEvidence("TOOL_REGRESSION_ONLY", false);
+      store.event(stored.knowledgeId, stored.revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+        receiptId,
+        source: "cross-process",
+        reason: results.length === 0 ? "NO_CASE_RESULTS" : "NO_DECLARED_CLAIMS",
+        declaredClaims,
+        coveredClaims
+      });
+      coverageEmpty = true;
+      finish("COVERAGE_EMPTY", "TOOL_REGRESSION_ONLY", "RETRY", "COVERAGE_EMPTY");
+      return;
+    }
+    if (!testsPassed) {
+      writeEvidence("TOOL_REGRESSION_ONLY", false);
+      store.event(stored.knowledgeId, stored.revision, "VALIDATION_FAILED", { receiptId, source: "cross-process" });
+      finish("VALIDATION_FAILED", "TOOL_REGRESSION_ONLY", "RETRY", "VALIDATION_FAILED");
+      return;
+    }
+    const contentActivation = contentBindingMatches === true && uncoveredClaims.length === 0 && evidenceValid;
+    if (!contentActivation) {
+      writeEvidence("TOOL_REGRESSION_ONLY", true);
+      store.event(stored.knowledgeId, stored.revision, "VALIDATION_SCOPE_INSUFFICIENT", {
+        receiptId,
+        source: "cross-process",
+        reason: contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
+        declaredClaims,
+        coveredClaims,
+        uncoveredClaims
+      });
+      finish("VALIDATION_SCOPE_INSUFFICIENT", "TOOL_REGRESSION_ONLY", "NO_OUTPUT", "VALIDATION_SCOPE_INSUFFICIENT");
+      return;
+    }
+    writeEvidence("CONTENT_CLAIMS", true);
+    store.supersedeActive(stored.knowledgeId, stored.revision);
+    store.setState(stored.knowledgeId, stored.revision, "ACTIVE", {
+      receiptId,
+      source: "cross-process",
+      executorId: receipt.executorId,
+      permissionId: permission.permissionId,
+      validationScope: "CONTENT_CLAIMS",
+      validatedClaims: declaredClaims
+    });
+    state = "ACTIVE";
+    finish("ACTIVATED", "CONTENT_CLAIMS", "ANALYSED");
+  });
+  if (driftReason !== void 0) throw new Error("KNOWLEDGE_RECEIPT_REVISION_DRIFT");
+  if (coverageEmpty) throw new Error("KNOWLEDGE_RECEIPT_COVERAGE_EMPTY");
+  return {
+    receiptDigest: receiptId,
+    state,
+    ...reason !== void 0 ? { reason } : {},
+    validationScope,
+    duplicate: false,
+    supersededReceipts: []
+  };
+}
+function queryValidationOutcome(store, deps, principal, input) {
+  identifier(principal.actorId);
+  identifier(input.pluginId);
+  identifier(input.knowledgeId);
+  if (input.revision !== void 0 && (!Number.isSafeInteger(input.revision) || input.revision < 1)) {
+    throw new Error("KNOWLEDGE_NOT_FOUND");
+  }
+  const context = {
+    pluginId: input.pluginId,
+    ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+    ...principal.region !== void 0 ? { region: principal.region } : {}
+  };
+  const record = input.revision === void 0 ? deps.get(context, input.knowledgeId) : deps.get(context, input.knowledgeId, input.revision);
+  const rows = store.validationOutcomes(input.knowledgeId, input.revision);
+  const outcomes = rows.map((row) => ({
+    kind: row.kind,
+    revision: row.revision,
+    at: row.recordedAt,
+    ...row.reason !== void 0 ? { reason: row.reason } : {},
+    ...row.receiptDigest !== void 0 ? { receiptDigest: row.receiptDigest } : {}
+  }));
+  const activation = [...rows].reverse().find((row) => row.kind === "ANALYSED" && row.receiptDigest !== void 0);
+  const activationEpoch = activation?.detail?.executionEpoch;
+  return {
+    knowledgeId: input.knowledgeId,
+    revision: record.revision,
+    candidateDigest: record.contentDigest,
+    outcomes,
+    ...activation !== void 0 && activation.receiptDigest !== void 0 ? {
+      lastActivation: {
+        receiptDigest: activation.receiptDigest,
+        at: activation.recordedAt,
+        ...activationEpoch !== void 0 ? { executionEpoch: activationEpoch } : {}
+      }
+    } : {}
+  };
+}
+
+// src/service.ts
+function freezeMetadata(value) {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeMetadata(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+var KnowledgeService = class {
   store;
   contributions = /* @__PURE__ */ new Map();
   suites = /* @__PURE__ */ new Map();
@@ -2513,7 +3635,7 @@ var KnowledgeService = class _KnowledgeService {
           if (existing.fingerprint !== fingerprint) return invalid;
           return { status: "DELIVERED", knowledgeId: existing.knowledgeId, revision: existing.revision, duplicate: true };
         }
-        const body = this.safeDraft(context, randomUUID(), a);
+        const body = this.safeDraft(context, randomUUID6(), a);
         const record = this.store.insert(body, 0);
         this.store.saveSnapshot(key, { fingerprint, knowledgeId: record.knowledgeId, revision: record.revision });
         return { status: "DELIVERED", knowledgeId: record.knowledgeId, revision: record.revision, duplicate: false };
@@ -3217,7 +4339,7 @@ var KnowledgeService = class _KnowledgeService {
       if (input.locale !== void 0) scope.locale = input.locale;
       const declaration = input.declaration ?? "consumes";
       const bind = buildBind({
-        bindId: randomUUID(),
+        bindId: randomUUID6(),
         bindingEpoch,
         issuedAt,
         validUntil,
@@ -3323,358 +4445,83 @@ var KnowledgeService = class _KnowledgeService {
   }
   /** 本人偏好清单：乙永远查不到甲的条目——查询键里的 owner 来自身份，API 没有 owner 参数可传。 */
   preferencesGetMine(principal, options = {}) {
-    const items = this.store.personalSettingsForOwner(this.principalTenant(principal), principal.actorId);
-    if (!options.pluginId) return items;
-    identifier(options.pluginId);
-    return items.filter((item) => item.pluginKey === "" || item.pluginKey === options.pluginId);
+    return preferencesGetMine(this.store, principal, options);
   }
   /** 保存偏好：值按封闭注册表 schema 校验；版本比较更新（同键过期修订拒绝，不用最后写入覆盖）。
    *  暂停中的键再次保存即恢复 ACTIVE（本人明确选择）。 */
   preferencesSetMine(principal, input) {
-    const schema = preferenceSchema(input.key);
-    const value = validatePreferenceValue(schema, input.value);
-    let pluginKey = "";
-    if (input.pluginId !== void 0) {
-      identifier(input.pluginId);
-      if (!schema.pluginScopeAllowed) throw new Error("PREFERENCE_PLUGIN_SCOPE_INVALID");
-      pluginKey = input.pluginId;
-    }
-    if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
-      throw new Error("PREFERENCE_REVISION_INVALID");
-    const tenant = this.principalTenant(principal);
-    return this.store.personalSettingUpsert(
-      { ...tenant, owner: principal.actorId, pluginKey, key: schema.key, value },
-      input.expectedRevision
-    );
+    return preferencesSetMine(this.store, principal, input);
   }
   preferencesPauseMine(principal, key, pluginId) {
-    return this.preferenceTransition(principal, key, pluginId, "PAUSED");
+    return preferencesPauseMine(this.store, principal, key, pluginId);
   }
   /** 删除=墓碑（值清理、备份恢复先重放墓碑）；重复删除幂等返回原墓碑。 */
   preferencesDeleteMine(principal, key, pluginId) {
-    return this.preferenceTransition(principal, key, pluginId, "DELETED");
-  }
-  preferenceTransition(principal, key, pluginId, state) {
-    const schema = preferenceSchema(key);
-    let pluginKey = "";
-    if (pluginId !== void 0) {
-      identifier(pluginId);
-      if (!schema.pluginScopeAllowed) throw new Error("PREFERENCE_PLUGIN_SCOPE_INVALID");
-      pluginKey = pluginId;
-    }
-    return this.store.personalSettingSetState(this.principalTenant(principal), principal.actorId, pluginKey, schema.key, state);
+    return preferencesDeleteMine(this.store, principal, key, pluginId);
   }
   /** 注入 Run 的受限引用：只含 key/pluginKey/revision，永不携带值（LearningBinding §4）。
    *  仅 ACTIVE 参与（PAUSED/DELETED 不注入）；全局键与插件覆盖都适用。 */
   preferencesForRunBinding(principal, pluginId) {
-    identifier(pluginId);
-    return this.store.personalSettingsForOwner(this.principalTenant(principal), principal.actorId).filter((item) => item.state === "ACTIVE" && (item.pluginKey === "" || item.pluginKey === pluginId)).map((item) => ({ key: item.key, pluginKey: item.pluginKey, revision: item.revision }));
+    return preferencesForRunBinding(this.store, principal, pluginId);
   }
   // ================= L2 私人方法草稿：私有记录，不当作事实或组织标准 =================
   personalDraftCreate(principal, input) {
-    this.rejectLegacyExperienceWrite();
-    const tenant = this.principalTenant(principal);
-    if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 200)
-      throw new Error("PERSONAL_DRAFT_INVALID");
-    if (typeof input.body !== "string" || !input.body.trim() || input.body.length > 5e4)
-      throw new Error("PERSONAL_DRAFT_INVALID");
-    if (input.pluginId !== void 0) identifier(input.pluginId);
-    const body = {
-      title: input.title,
-      body: input.body,
-      ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {}
-    };
-    return this.store.personalDraftInsert({
-      draftId: randomUUID(),
-      ...tenant,
-      owner: principal.actorId,
-      ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {},
-      title: input.title,
-      body: input.body,
-      digest: digest(body)
-    });
+    return personalDraftCreate(this.store, principal, input);
   }
   personalDraftsListMine(principal) {
-    return this.store.personalDraftsForOwner(this.principalTenant(principal), principal.actorId);
+    return personalDraftsListMine(this.store, principal);
   }
   personalDraftUpdateMine(principal, draftId, expectedRevision, patch) {
-    this.rejectLegacyExperienceWrite();
-    identifier(draftId);
-    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("PERSONAL_DRAFT_REVISION_INVALID");
-    const existing = this.store.personalDraftGet(draftId);
-    const tenant = this.principalTenant(principal);
-    if (!existing || existing.owner !== principal.actorId || existing.state !== "ACTIVE" || existing.orgId !== (tenant.orgId ?? "") || existing.region !== (tenant.region ?? ""))
-      throw new Error("PERSONAL_DRAFT_NOT_FOUND");
-    const title = patch.title ?? existing.title;
-    const body = patch.body ?? existing.body;
-    if (typeof title !== "string" || !title.trim() || title.length > 200) throw new Error("PERSONAL_DRAFT_INVALID");
-    if (typeof body !== "string" || !body.trim() || body.length > 5e4) throw new Error("PERSONAL_DRAFT_INVALID");
-    return this.store.personalDraftUpdate(tenant, draftId, principal.actorId, expectedRevision, {
-      title,
-      body,
-      digest: digest({
-        title,
-        body,
-        ...existing.pluginId !== void 0 ? { pluginId: existing.pluginId } : {}
-      })
-    });
+    return personalDraftUpdateMine(this.store, principal, draftId, expectedRevision, patch);
   }
   personalDraftDeleteMine(principal, draftId) {
-    identifier(draftId);
-    return this.store.personalDraftDelete(this.principalTenant(principal), draftId, principal.actorId);
+    return personalDraftDeleteMine(this.store, principal, draftId);
   }
   // ================= L3 学习个案与提案（§5 learning.proposeFromCase 行为合同） =================
   /** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。 */
   learningCaseOpen(context, input) {
-    this.rejectLegacyExperienceWrite();
-    validateContext(context);
-    const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
-    identifier(input.hypothesisKey);
-    if (input.category !== void 0 && (typeof input.category !== "string" || !input.category.trim() || input.category.length > 160))
-      throw new Error("LEARNING_CASE_INVALID");
-    const existing = this.store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
-    if (existing) return { case: this.learningCaseVisible(context, existing.caseId), duplicate: true };
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const record = {
-      caseId: randomUUID(),
-      orgId: context.orgId ?? "",
-      region: context.region ?? "",
-      pluginId: context.pluginId,
-      ...context.projectId !== void 0 ? { projectId: context.projectId } : {},
-      sourceEvent,
-      hypothesisKey: input.hypothesisKey,
-      ...input.category !== void 0 ? { category: input.category } : {},
-      status: "PENDING",
-      createdAt: now,
-      updatedAt: now
-    };
-    try {
-      this.store.learningCaseInsert(record);
-    } catch (error) {
-      const raced = this.store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
-      if (raced) return { case: this.learningCaseVisible(context, raced.caseId), duplicate: true };
-      throw error;
-    }
-    return { case: record, duplicate: false };
+    return learningCaseOpen(this.store, context, input);
   }
   /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。 */
   learningCases(context, options = {}) {
-    validateContext(context);
-    return this.store.learningCasesList(context, context.pluginId, options);
+    return learningCases(this.store, context, options);
   }
   /** 个案处置：无需复用（NO_REUSABLE）与暂挂（PENDING）都是有效结局；已提案个案不可改判。 */
   learningCaseDispose(context, caseId, disposition, reason) {
-    validateContext(context);
-    identifier(caseId);
-    const record = this.learningCaseVisible(context, caseId);
-    if (record.status === "PROPOSED") throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
-    if (!["NO_REUSABLE", "PENDING", "CONFLICT"].includes(disposition)) throw new Error("LEARNING_DISPOSITION_INVALID");
-    if (disposition === "CONFLICT" && (typeof reason !== "string" || !reason.trim()))
-      throw new Error("LEARNING_DISPOSITION_INVALID");
-    return this.store.learningCaseUpdateStatus(caseId, disposition, record.proposal);
+    return learningCaseDispose(this.store, context, caseId, disposition, reason);
   }
   learningCaseVisible(context, caseId) {
-    const record = this.store.learningCaseGet(caseId);
-    if (!record || record.orgId !== (context.orgId ?? "") || record.region !== (context.region ?? "") || record.pluginId !== context.pluginId || record.projectId !== context.projectId)
-      throw new Error("LEARNING_CASE_NOT_FOUND");
-    return record;
+    return learningCaseVisible(this.store, context, caseId);
   }
   /** 从个案提出公共候选：去项目化**新建**记录，不原地改可见性；拒绝直接 ACTIVE、拒绝携带项目身份。
    *  幂等：同幂等键同内容返回原 candidateRef；同键不同内容返回冲突（不用最后写入覆盖）。
    *  eventRef 用个案来源事件的真实 runId 与摘要（KA12），候选仍是 CANDIDATE，激活仍走 claims/coverage。 */
   proposeFromCase(context, principal, input) {
-    validateContext(context);
-    identifier(principal.actorId);
-    identifier(input.idempotencyKey);
-    if (input.contributionConfirmed !== true) throw new Error("LEARNING_CONTRIBUTION_NOT_CONFIRMED");
-    const source = this.learningCaseVisible(context, input.caseId);
-    const raw = input.draft;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("KNOWLEDGE_DRAFT_INVALID");
-    if (raw.state !== void 0) throw new Error("LEARNING_STATE_OVERRIDE_NOT_ALLOWED");
-    if (raw.projectId !== void 0) throw new Error("LEARNING_PROPOSAL_PROJECT_LEAK");
-    if (raw.scope !== void 0 && raw.scope !== "plugin") throw new Error("LEARNING_SCOPE_ESCALATION_NOT_ALLOWED");
-    const normalized = normalizeDraft({
-      ...raw,
-      scope: "plugin",
-      pluginId: context.pluginId
-    });
-    const draftDigest = digest(normalized);
-    const tenant = { orgId: context.orgId, region: context.region };
-    const existing = this.store.learningProposalGet(tenant, input.idempotencyKey);
-    if (existing) {
-      if (existing.draftDigest !== draftDigest) throw new Error("LEARNING_PROPOSAL_CONFLICT");
-      return {
-        knowledgeId: existing.knowledgeId,
-        revision: existing.revision,
-        contentDigest: existing.contentDigest,
-        duplicate: true,
-        caseId: existing.caseId
-      };
-    }
-    if (source.status !== "PENDING") throw new Error(source.status === "PROPOSED" ? "LEARNING_CASE_ALREADY_PROPOSED" : "LEARNING_CASE_NOT_OPEN");
-    const candidate = this.capture(context, {
-      ...normalized,
-      eventRef: {
-        kind: source.sourceEvent.kind,
-        runId: source.sourceEvent.runId,
-        ...source.sourceEvent.inputDigest !== void 0 ? { inputDigest: source.sourceEvent.inputDigest } : {},
-        at: (/* @__PURE__ */ new Date()).toISOString()
-      }
-    });
-    this.store.learningProposalInsert({
-      orgId: context.orgId,
-      region: context.region,
-      idempotencyKey: input.idempotencyKey,
-      caseId: source.caseId,
-      knowledgeId: candidate.knowledgeId,
-      revision: candidate.revision,
-      contentDigest: candidate.contentDigest,
-      draftDigest
-    });
-    this.store.learningCaseUpdateStatus(source.caseId, "PROPOSED", {
-      knowledgeId: candidate.knowledgeId,
-      revision: candidate.revision,
-      proposedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      proposedBy: principal.actorId
-    });
-    return {
-      knowledgeId: candidate.knowledgeId,
-      revision: candidate.revision,
-      contentDigest: candidate.contentDigest,
-      duplicate: false,
-      caseId: source.caseId
-    };
+    return proposeFromCase(this.store, (context2, draft) => this.capture(context2, draft), context, principal, input);
   }
   // ================= L3 发布清单（§4 KnowledgeRelease / §5 release.* 行为合同） =================
   /** 发布：entries 必须是本插件、本租户、当前 ACTIVE 的修订；清单不可变（内容寻址），
    *  当前指针按 expectedVersion 原子切换。发布角色（授权在控制面）决定目标受众，不凭模型评分放行。 */
   publishRelease(principal, input) {
-    const tenant = this.principalTenant(principal);
-    identifier(input.pluginId);
-    if (typeof input.audience !== "string" || !input.audience.trim() || input.audience.length > 160)
-      throw new Error("RELEASE_AUDIENCE_INVALID");
-    identifier(input.audience);
-    if (input.evalReportRef !== void 0) {
-      if (typeof input.evalReportRef !== "string" || !input.evalReportRef.trim() || input.evalReportRef.length > 512)
-        throw new Error("RELEASE_EVAL_REF_INVALID");
-      if (!TRUSTED_EVAL_REFERENCE.test(input.evalReportRef.trim())) throw new Error("RELEASE_EVAL_REF_UNTRUSTED");
-    }
-    if (!Array.isArray(input.entries) || !input.entries.length || input.entries.length > 256)
-      throw new Error("RELEASE_ENTRIES_INVALID");
-    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0)
-      throw new Error("RELEASE_VERSION_INVALID");
-    const entries = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (const raw of input.entries) {
-      if (typeof raw?.knowledgeId !== "string" || !Number.isSafeInteger(raw?.revision) || raw.revision < 1)
-        throw new Error("RELEASE_ENTRIES_INVALID");
-      if (seen.has(raw.knowledgeId)) throw new Error("RELEASE_ENTRY_DUPLICATE");
-      seen.add(raw.knowledgeId);
-      const record = this.store.get(raw.knowledgeId, raw.revision);
-      if (!record || record.state !== "ACTIVE") throw new Error("RELEASE_ENTRY_NOT_ACTIVE");
-      if (record.scope !== "plugin" || record.pluginId !== input.pluginId) throw new Error("RELEASE_ENTRY_PLUGIN_MISMATCH");
-      if ((record.orgId ?? "") !== (principal.orgId ?? "") || (record.region ?? "") !== (principal.region ?? ""))
-        throw new Error("RELEASE_ENTRY_TENANT_MISMATCH");
-      entries.push({ knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest });
-    }
-    if (input.evalReportRef !== void 0) {
-      const normalized = input.evalReportRef.trim().replace(/^sha256[:/-]/i, "").toLowerCase();
-      const receipt = this.store.receiptByDigest(normalized);
-      if (!receipt || receipt.pluginId !== input.pluginId || receipt.outcome !== "ACTIVATED")
-        throw new Error("RELEASE_EVAL_REF_UNKNOWN");
-      if (!entries.some((entry) => entry.knowledgeId === receipt.knowledgeId && entry.revision === receipt.revision))
-        throw new Error("RELEASE_EVAL_REF_TARGET_MISMATCH");
-    }
-    const currentPointer = this.store.releasePointer(input.pluginId, tenant);
-    const prevReleaseId = currentPointer?.releaseId;
-    const manifestBody = {
-      schemaVersion: 1,
-      pluginId: input.pluginId,
-      orgId: principal.orgId ?? "",
-      region: principal.region ?? "",
-      audience: input.audience,
-      entries,
-      ...prevReleaseId !== void 0 ? { prevReleaseId } : {}
-    };
-    const manifestDigest2 = digest(manifestBody);
-    const release = {
-      releaseId: randomUUID(),
-      pluginId: input.pluginId,
-      orgId: principal.orgId ?? "",
-      region: principal.region ?? "",
-      audience: input.audience,
-      entries,
-      manifestDigest: manifestDigest2,
-      ...input.evalReportRef !== void 0 ? { evalReportRef: input.evalReportRef } : {},
-      approver: principal.actorId,
-      ...prevReleaseId !== void 0 ? { prevReleaseId } : {},
-      state: "CURRENT",
-      createdAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    return this.store.transaction(() => {
-      this.store.releaseInsert(release);
-      const pointer = this.store.releasePointerSwitch(input.pluginId, tenant, release.releaseId, manifestDigest2, input.expectedVersion);
-      return { release, pointer };
-    });
+    return publishRelease(this.store, principal, input);
   }
   /** 撤回：先阻止新取用（台账逐条失效），返回影响范围供控制面列出待复核 Run；不改写历史事实。 */
   withdrawRelease(principal, releaseId, reason, code = "OTHER") {
-    identifier(principal.actorId);
-    if (typeof reason !== "string" || !reason.trim() || reason.length > 2e3) throw new Error("RELEASE_REASON_INVALID");
-    if (/\d{12,}/.test(reason)) throw new Error("RELEASE_REASON_INVALID");
-    const parsedCode = validateRevocationCode(code);
-    const release = this.store.releaseGet(releaseId);
-    if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? ""))
-      throw new Error("RELEASE_NOT_FOUND");
-    if (release.state !== "CURRENT") throw new Error("RELEASE_ALREADY_WITHDRAWN");
-    this.store.releaseWithdraw(releaseId, release.entries, reason, parsedCode);
-    const withdrawnKeys = new Set(release.entries.map((entry) => `${entry.knowledgeId}@${entry.revision}`));
-    const affectedReleases = this.store.releasesList({ orgId: principal.orgId, region: principal.region }, release.pluginId, { state: "CURRENT" }).filter((other) => other.releaseId !== releaseId && other.entries.some((entry) => withdrawnKeys.has(`${entry.knowledgeId}@${entry.revision}`))).map((other) => other.releaseId);
-    return { releaseId, entries: release.entries, affectedReleases, code: parsedCode };
+    return withdrawRelease(this.store, principal, releaseId, reason, code);
   }
   /** 回滚：只切换到仍获准（CURRENT）的清单；撤回条目不因回滚复活（台账继续生效）。 */
   rollbackRelease(principal, input) {
-    this.principalTenant(principal);
-    identifier(input.pluginId);
-    if (typeof input.reason !== "string" || !input.reason.trim()) throw new Error("RELEASE_REASON_INVALID");
-    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) throw new Error("RELEASE_VERSION_INVALID");
-    const tenant = { orgId: principal.orgId, region: principal.region };
-    const current = this.store.releasePointer(input.pluginId, tenant);
-    if (!current) throw new Error("RELEASE_POINTER_MISSING");
-    if (current.version !== input.expectedVersion) throw new Error("RELEASE_VERSION_STALE");
-    let target;
-    if (input.toReleaseId !== void 0) {
-      identifier(input.toReleaseId);
-      target = this.store.releaseGet(input.toReleaseId);
-      if (!target || target.pluginId !== input.pluginId || target.orgId !== (principal.orgId ?? "") || target.region !== (principal.region ?? ""))
-        throw new Error("RELEASE_NOT_FOUND");
-    } else {
-      const currentRelease = this.store.releaseGet(current.releaseId);
-      target = currentRelease?.prevReleaseId !== void 0 ? this.store.releaseGet(currentRelease.prevReleaseId) : void 0;
-    }
-    if (!target) throw new Error("RELEASE_ROLLBACK_TARGET_MISSING");
-    if (target.state !== "CURRENT") throw new Error("RELEASE_ROLLBACK_TARGET_WITHDRAWN");
-    const pointer = this.store.releasePointerSwitch(input.pluginId, tenant, target.releaseId, target.manifestDigest, input.expectedVersion);
-    return { pointer, release: target };
+    return rollbackRelease(this.store, principal, input);
   }
   releasesList(principal, input) {
-    identifier(input.pluginId);
-    if (input.state !== void 0 && !["CURRENT", "WITHDRAWN"].includes(input.state)) throw new Error("RELEASE_STATE_INVALID");
-    return this.store.releasesList({ orgId: principal.orgId, region: principal.region }, input.pluginId, {
-      ...input.state !== void 0 ? { state: input.state } : {},
-      ...input.limit !== void 0 ? { limit: input.limit } : {}
-    });
+    return releasesList(this.store, principal, input);
   }
   releasePointerInfo(principal, pluginId) {
-    identifier(pluginId);
-    return this.store.releasePointer(pluginId, { orgId: principal.orgId, region: principal.region });
+    return releasePointerInfo(this.store, principal, pluginId);
   }
   /** 读取单个发布（租户掩蔽：跨租户与不存在对无权限方不可区分）。 */
   getRelease(principal, releaseId) {
-    identifier(principal.actorId);
-    const release = this.store.releaseGet(releaseId);
-    if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? "")) return void 0;
-    return release;
+    return getRelease(this.store, principal, releaseId);
   }
   /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
    *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
@@ -3685,639 +4532,30 @@ var KnowledgeService = class _KnowledgeService {
    *  KNOWLEDGE_ACTIVATION_NOT_ALLOWED，不写任何激活状态）。不带 Principal 的四参调用只保留给
    *  部署装配的可信进程内代码（唯一写者进程/验收入口脚本）；模型与员工面没有 Principal 可传，
    *  工具面 platform_knowledge_validate 固定以 agent 主体调用（见 cordis.ts），因此不可能自激活。 */
+  validationDeps() {
+    return { get: (context, id, revision) => this.get(context, id, revision), suites: this.suites };
+  }
   async validate(context, id, revision, validatorId, principal) {
-    if (principal !== void 0) {
-      identifier(principal.actorId);
-      if ((principal.kind ?? "agent") !== "validator") throw new Error("KNOWLEDGE_ACTIVATION_NOT_ALLOWED");
-    }
-    const record = this.get(context, id, revision);
-    if (record.state !== "CANDIDATE" || record.kind === "project_decision")
-      throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
-    if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length)
-      throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
-    const suite = this.suites.get(`${context.pluginId}:${validatorId}`);
-    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
-    if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
-    if (!["positive", "negative", "boundary"].every((g) => suite.cases.some((c) => c.group === g)))
-      throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
-    const results = [];
-    for (const testCase of suite.cases) {
-      try {
-        const actual = await suite.execute(structuredClone(record), structuredClone(testCase));
-        results.push({
-          id: testCase.id,
-          group: testCase.group,
-          passed: canonical(actual) === canonical(testCase.expected),
-          actualDigest: digest(actual),
-          expectedDigest: digest(testCase.expected)
-        });
-      } catch {
-        results.push({ id: testCase.id, group: testCase.group, passed: false, error: "VALIDATION_EXECUTION_FAILED" });
-      }
-    }
-    const declaredClaims = [...record.claims ?? []];
-    const binding = suite.coverage?.find((entry) => entry.knowledgeId === id);
-    const contentBindingMatches = binding?.candidateDigest === record.contentDigest;
-    const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
-    const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
-    const testsPassed = results.every((r) => r.passed);
-    const evidenceEntries = binding?.evidence ?? [];
-    const passedCaseIds = new Set(results.filter((r) => r.passed).map((r) => r.id));
-    const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
-    const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid;
-    const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
-    const receipt = {
-      id: randomUUID(),
-      candidateId: id,
-      revision,
-      candidateDigest: record.contentDigest,
-      validatorId: suite.id,
-      validatorVersion: suite.version,
-      caseDigest: digest(suite.cases),
-      passed: testsPassed,
-      contentBinding: { matched: contentBindingMatches, candidateDigest: record.contentDigest, boundDigest: binding?.candidateDigest ?? null },
-      claimEvidence: { valid: evidenceValid, entries: evidenceEntries },
-      validationScope,
-      claims: { declared: declaredClaims, covered: coveredClaims, uncovered: uncoveredClaims },
-      results,
-      recordedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    this.store.transaction(() => {
-      this.store.validation(receipt.id, record, receipt);
-      const latest = this.get(context, id);
-      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== "CANDIDATE") {
-        this.store.event(id, revision, "VALIDATION_STALE_NOT_ACTIVATED", { receiptId: receipt.id });
-        return;
-      }
-      if (this.suites.get(`${context.pluginId}:${validatorId}`) !== suite) {
-        this.store.event(id, revision, "VALIDATOR_CHANGED_NOT_ACTIVATED", { receiptId: receipt.id });
-        return;
-      }
-      if (!testsPassed) {
-        this.store.event(id, revision, "VALIDATION_FAILED", { receiptId: receipt.id });
-        return;
-      }
-      if (!contentActivation) {
-        this.store.event(id, revision, "VALIDATION_SCOPE_INSUFFICIENT", {
-          receiptId: receipt.id,
-          reason: declaredClaims.length === 0 ? "NO_DECLARED_CLAIMS" : contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
-          declaredClaims,
-          coveredClaims,
-          uncoveredClaims
-        });
-        return;
-      }
-      this.store.supersedeActive(id, revision);
-      this.store.setState(id, revision, "ACTIVE", {
-        receiptId: receipt.id,
-        validationScope,
-        validatedClaims: declaredClaims
-      });
-    });
-    return { ...receipt, state: this.get(context, id, revision).state };
+    return validate(this.store, this.validationDeps(), context, id, revision, validatorId, principal);
   }
   /** KA13：为已安装套件签发跨进程验证请求；候选与套件摘要都从 store 读取，不接受模型自报。 */
   createValidationRequestFor(context, id, revision, validatorId, actor, executionEpoch = 1) {
-    validateContext(context);
-    identifier(id);
-    identifier(actor);
-    const record = this.get(context, id, revision);
-    if (record.state !== "CANDIDATE" || record.kind === "project_decision") {
-      throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
-    }
-    if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
-      throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
-    }
-    const suite = this.suites.get(`${context.pluginId}:${validatorId}`);
-    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
-    if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
-    if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((c) => c.group === group))) {
-      throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
-    }
-    if (!Number.isSafeInteger(executionEpoch) || executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
-    return createValidationRequest({
-      requestId: randomUUID(),
-      actor,
-      pluginId: context.pluginId,
-      knowledgeId: id,
-      revision,
-      candidateDigest: record.contentDigest,
-      validatorId: suite.id,
-      validatorVersion: suite.version,
-      validatorDigest: validatorDigest(suite),
-      caseSetDigest: caseSetDigest(suite),
-      executionEpoch,
-      issuedAt: (/* @__PURE__ */ new Date()).toISOString()
-    });
+    return createValidationRequestFor(this.store, this.validationDeps(), context, id, revision, validatorId, actor, executionEpoch);
   }
-  /**
-   * Apply an out-of-process validation receipt. The center never trusts the executor's prose: the
-   * request must bind this candidate revision/digest and the installed suite, every declared case
-   * must have exactly one result, and activation follows the same claims/coverage rules as the
-   * in-process path. A receipt is recorded as evidence even when activation is refused.
-   */
   validateWithReceipt(context, id, revision, request, receipt, allowedExecutors) {
-    validateContext(context);
-    identifier(id);
-    const record = this.get(context, id, revision);
-    const suite = this.suites.get(`${context.pluginId}:${request.validatorId}`);
-    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
-    if (request.pluginId !== context.pluginId || request.knowledgeId !== id || request.revision !== revision) {
-      throw new Error("KNOWLEDGE_REQUEST_TARGET_MISMATCH");
-    }
-    if (!bindRequestCandidate(request, record)) throw new Error("KNOWLEDGE_REQUEST_DIGEST_MISMATCH");
-    if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
-      throw new Error("KNOWLEDGE_VALIDATOR_CHANGED");
-    }
-    if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error("KNOWLEDGE_CASE_SET_CHANGED");
-    const verified = verifyValidationReceipt(request, receipt, [...allowedExecutors]);
-    if (!verified.ok) throw new Error(`KNOWLEDGE_RECEIPT_REJECTED:${verified.reason}`);
-    const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
-    if (receipt.results.length !== suite.cases.length) throw new Error("KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH");
-    const seen = /* @__PURE__ */ new Set();
-    const results = receipt.results.map((result) => {
-      const expected = expectedCases.get(result.id);
-      if (!expected || seen.has(result.id)) throw new Error("KNOWLEDGE_RECEIPT_CASE_MISMATCH");
-      seen.add(result.id);
-      if (result.group !== expected.group) throw new Error("KNOWLEDGE_RECEIPT_GROUP_MISMATCH");
-      if (result.expectedDigest !== digest(expected.expected)) throw new Error("KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH");
-      return { ...result };
-    });
-    const declaredClaims = [...record.claims ?? []];
-    const binding = suite.coverage?.find((entry) => entry.knowledgeId === id);
-    const contentBindingMatches = binding?.candidateDigest === record.contentDigest;
-    const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
-    const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
-    const testsPassed = results.every((result) => result.passed);
-    const passedCaseIds = new Set(results.filter((result) => result.passed).map((result) => result.id));
-    const evidenceEntries = binding?.evidence ?? [];
-    const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
-    const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid;
-    const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
-    const receiptId = receiptDigest(receipt);
-    const already = this.store.receiptByDigest(receiptId);
-    if (already) {
-      const current = this.get(context, id);
-      return {
-        receiptDigest: receiptId,
-        state: current.state,
-        ...already.outcome === "ACTIVATED" ? {} : { reason: already.outcome },
-        validationScope: already.validationScope,
-        duplicate: true
-      };
-    }
-    if (this.store.receiptByRequest(request.requestId)) throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
-    let state = record.state;
-    let reason;
-    let outcome = "NOT_APPLIED";
-    this.store.transaction(() => {
-      this.store.validation(receiptId, record, {
-        source: "cross-process",
-        requestDigest: receipt.requestDigest,
-        executorId: receipt.executorId,
-        results,
-        validationScope,
-        passed: testsPassed
-      });
-      const latest = this.get(context, id);
-      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== "CANDIDATE") {
-        this.store.event(id, revision, "VALIDATION_RECEIPT_STALE", { receiptId });
-        state = latest.state;
-        reason = "VALIDATION_STALE_NOT_ACTIVATED";
-        outcome = reason;
-        return;
-      }
-      if (!testsPassed) {
-        this.store.event(id, revision, "VALIDATION_FAILED", { receiptId, source: "cross-process" });
-        state = latest.state;
-        reason = "VALIDATION_FAILED";
-        outcome = reason;
-        return;
-      }
-      if (!contentActivation) {
-        this.store.event(id, revision, "VALIDATION_SCOPE_INSUFFICIENT", {
-          receiptId,
-          source: "cross-process",
-          reason: declaredClaims.length === 0 ? "NO_DECLARED_CLAIMS" : contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
-          declaredClaims,
-          coveredClaims,
-          uncoveredClaims
-        });
-        state = latest.state;
-        reason = "VALIDATION_SCOPE_INSUFFICIENT";
-        outcome = reason;
-        return;
-      }
-      this.store.supersedeActive(id, revision);
-      this.store.setState(id, revision, "ACTIVE", {
-        receiptId,
-        source: "cross-process",
-        executorId: receipt.executorId,
-        validationScope,
-        validatedClaims: declaredClaims
-      });
-      state = "ACTIVE";
-      outcome = "ACTIVATED";
-    });
-    this.store.recordReceipt({
-      receiptDigest: receiptId,
-      requestId: request.requestId,
-      pluginId: context.pluginId,
-      knowledgeId: id,
-      revision,
-      executorId: receipt.executorId,
-      outcome,
-      validationScope,
-      detail: reason ? { reason } : {},
-      appliedAt: (/* @__PURE__ */ new Date()).toISOString()
-    });
-    return { receiptDigest: receiptId, state, ...reason ? { reason } : {}, validationScope, duplicate: false };
+    return validateWithReceipt(this.store, this.validationDeps(), context, id, revision, request, receipt, allowedExecutors);
   }
-  // ================= V 族：独立验证请求/回执/结局（D23 · D05 §2.4/§3） =================
-  /** 回执权限有效期（D05 V-01：默认 900 秒）；到期不可用，续期=新请求新权限。 */
-  static RECEIPT_PERMISSION_TTL_MS = 9e5;
-  /** 候选与已安装套件都从 store/注册表读取：不接受模型自报摘要、验证器或执行器目录。 */
-  technicalValidationTarget(context, id, revision, validatorId) {
-    const record = this.get(context, id, revision);
-    if (record.state !== "CANDIDATE" || record.kind === "project_decision") {
-      throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
-    }
-    if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
-      throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
-    }
-    const suite = this.suites.get(`${context.pluginId}:${validatorId}`);
-    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
-    if (!suite.knowledgeIds.includes(id)) throw new Error("KNOWLEDGE_VALIDATOR_TARGET_MISMATCH");
-    if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((testCase) => testCase.group === group))) {
-      throw new Error("KNOWLEDGE_CASE_GROUPS_INCOMPLETE");
-    }
-    return { record, suite };
-  }
-  /** V-01 issueValidationRequest：中心签发请求并附一次性回执权限。
-   *  只有 operator/service（控制面派发或人工操作）可签发；普通 Agent 只能提交候选与学习个案，
-   *  拿不到请求与权限，也就没有自激活通道。同键同内容返回原请求且不重签权限。 */
+  /** V-01 issueValidationRequest：中心签发请求并附一次性回执权限。 */
   issueValidationRequest(principal, input) {
-    identifier(principal.actorId);
-    const kind = principal.kind ?? "agent";
-    if (kind !== "operator" && kind !== "service") throw new Error("KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED");
-    if (!input || typeof input !== "object") throw new Error("KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED");
-    identifier(input.pluginId);
-    identifier(input.knowledgeId);
-    identifier(input.validatorId);
-    identifier(input.executorId);
-    if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new Error("KNOWLEDGE_NOT_FOUND");
-    if (!Number.isSafeInteger(input.executionEpoch) || input.executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
-    const orgId = principal.orgId ?? "";
-    const region = principal.region ?? "";
-    const context = {
-      pluginId: input.pluginId,
-      ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
-      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-      ...principal.region !== void 0 ? { region: principal.region } : {}
-    };
-    const { record, suite } = this.technicalValidationTarget(context, input.knowledgeId, input.revision, input.validatorId);
-    const suiteDigest = validatorDigest(suite);
-    const caseDigest = caseSetDigest(suite);
-    const idempotencyKey = digest({
-      pluginId: input.pluginId,
-      orgId,
-      region,
-      projectId: input.projectId ?? null,
-      knowledgeId: input.knowledgeId,
-      revision: input.revision,
-      candidateDigest: record.contentDigest,
-      validatorDigest: suiteDigest,
-      caseSetDigest: caseDigest,
-      executionEpoch: input.executionEpoch,
-      executorId: input.executorId
-    });
-    const prior = this.store.validationRequestByKey(idempotencyKey);
-    if (prior) return { ...prior.body, duplicate: true };
-    const requestId = randomUUID();
-    const issuedAt = (/* @__PURE__ */ new Date()).toISOString();
-    const permission = {
-      permissionId: randomUUID(),
-      issuedTo: input.executorId,
-      requestId,
-      executionEpoch: input.executionEpoch,
-      issuedAt,
-      expiresAt: new Date(Date.parse(issuedAt) + _KnowledgeService.RECEIPT_PERMISSION_TTL_MS).toISOString(),
-      nonce: randomUUID()
-    };
-    const plan = {
-      pluginId: input.pluginId,
-      knowledgeId: input.knowledgeId,
-      revision: input.revision,
-      candidateDigest: record.contentDigest,
-      validatorId: suite.id,
-      validatorVersion: suite.version,
-      validatorDigest: suiteDigest,
-      caseSetDigest: caseDigest,
-      executionEpoch: input.executionEpoch,
-      executorId: input.executorId
-    };
-    const request = {
-      ...createValidationRequest({
-        requestId,
-        actor: principal.actorId,
-        pluginId: input.pluginId,
-        knowledgeId: input.knowledgeId,
-        revision: input.revision,
-        candidateDigest: record.contentDigest,
-        validatorId: suite.id,
-        validatorVersion: suite.version,
-        validatorDigest: suiteDigest,
-        caseSetDigest: caseDigest,
-        executionEpoch: input.executionEpoch,
-        issuedAt
-      }),
-      executionPlanDigest: executionPlanDigest(plan),
-      runtimeBundleDigest: runtimeBundleDigest(plan),
-      receiptPermission: permission
-    };
-    this.store.transaction(() => {
-      this.store.validationRequestInsert({
-        requestId,
-        idempotencyKey,
-        pluginId: input.pluginId,
-        orgId,
-        region,
-        ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
-        knowledgeId: input.knowledgeId,
-        revision: input.revision,
-        candidateDigest: record.contentDigest,
-        validatorId: suite.id,
-        validatorVersion: suite.version,
-        validatorDigest: suiteDigest,
-        caseSetDigest: caseDigest,
-        executionEpoch: input.executionEpoch,
-        issuedAt,
-        body: request
-      });
-      this.store.receiptPermissionInsert({
-        permissionId: permission.permissionId,
-        requestId,
-        issuedTo: permission.issuedTo,
-        executionEpoch: permission.executionEpoch,
-        nonce: permission.nonce,
-        issuedAt: permission.issuedAt,
-        expiresAt: permission.expiresAt
-      });
-    });
-    return { ...request, duplicate: false };
+    return issueValidationRequest(this.store, this.validationDeps(), principal, input);
   }
-  /** V-02 applyValidationReceipt：一次性回执核验 + 事务内 CAS 激活。
-   *  提交主体必须是被分配的执行实例（kind='validator'）且与权限 issuedTo 一致；
-   *  普通 Agent/操作者通道没有激活权。请求与权限只从中心签发台账回读，不接受调用方自造。 */
+  /** V-02 applyValidationReceipt：一次性回执核验 + 事务内 CAS 激活。 */
   applyValidationReceipt(principal, input) {
-    identifier(principal.actorId);
-    if ((principal.kind ?? "agent") !== "validator") throw new Error("KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH");
-    if (!input || typeof input !== "object" || typeof input.requestId !== "string" || !input.requestId) {
-      throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
-    }
-    identifier(input.requestId);
-    if (typeof input.permissionId !== "string" || !input.permissionId) throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
-    identifier(input.permissionId);
-    if (!Number.isSafeInteger(input.executionEpoch) || input.executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
-    const receipt = input.receipt;
-    if (!receipt || typeof receipt !== "object") throw new Error("KNOWLEDGE_RECEIPT_REJECTED:RECEIPT_INVALID");
-    const stored = this.store.validationRequest(input.requestId);
-    if (!stored || stored.orgId !== (principal.orgId ?? "") || stored.region !== (principal.region ?? "")) {
-      throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
-    }
-    const request = stored.body;
-    const permission = this.store.receiptPermission(input.permissionId);
-    if (!permission || permission.requestId !== request.requestId || request.receiptPermission?.permissionId !== permission.permissionId) {
-      throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_ABSENT");
-    }
-    if (isPermissionExpired(permission)) throw new Error("KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED");
-    if (input.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch) {
-      throw new Error("KNOWLEDGE_RECEIPT_EPOCH_MISMATCH");
-    }
-    if (permission.issuedTo !== principal.actorId || receipt.executorId !== principal.actorId) {
-      throw new Error("KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH");
-    }
-    const receiptId = receiptDigest(receipt);
-    const context = {
-      pluginId: stored.pluginId,
-      ...stored.projectId !== void 0 ? { projectId: stored.projectId } : {},
-      ...stored.orgId ? { orgId: stored.orgId } : {},
-      ...stored.region ? { region: stored.region } : {}
-    };
-    const already = this.store.receiptByDigest(receiptId);
-    if (already) {
-      const current = this.get(context, stored.knowledgeId, stored.revision);
-      return {
-        receiptDigest: receiptId,
-        state: current.state,
-        ...already.outcome === "ACTIVATED" ? {} : { reason: already.outcome },
-        validationScope: already.validationScope,
-        duplicate: true,
-        supersededReceipts: []
-      };
-    }
-    if (this.store.receiptByRequest(request.requestId)) throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
-    const verified = verifyValidationReceiptV2(request, receipt);
-    const emptyResults = !verified.ok && verified.reason === "RESULTS_EMPTY";
-    if (!verified.ok && !emptyResults) throw new Error(receiptRejectionCode(verified.reason));
-    const suite = this.suites.get(`${stored.pluginId}:${request.validatorId}`);
-    if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
-    if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
-      throw new Error("KNOWLEDGE_VALIDATOR_CHANGED");
-    }
-    if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error("KNOWLEDGE_CASE_SET_CHANGED");
-    const results = [];
-    if (!emptyResults) {
-      const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
-      if (receipt.results.length !== suite.cases.length) throw new Error("KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH");
-      const seen = /* @__PURE__ */ new Set();
-      for (const result of receipt.results) {
-        const expected = expectedCases.get(result.id);
-        if (!expected || seen.has(result.id)) throw new Error("KNOWLEDGE_RECEIPT_CASE_MISMATCH");
-        seen.add(result.id);
-        if (result.group !== expected.group) throw new Error("KNOWLEDGE_RECEIPT_GROUP_MISMATCH");
-        if (result.expectedDigest !== digest(expected.expected)) throw new Error("KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH");
-        results.push({ ...result });
-      }
-    }
-    let state = "CANDIDATE";
-    let reason;
-    let validationScope = "TOOL_REGRESSION_ONLY";
-    let driftReason;
-    let coverageEmpty = emptyResults;
-    const appliedAt = (/* @__PURE__ */ new Date()).toISOString();
-    this.store.transaction(() => {
-      const validated = this.store.get(stored.knowledgeId, stored.revision);
-      const current = this.store.get(stored.knowledgeId);
-      if (!validated || !current) throw new Error("KNOWLEDGE_NOT_FOUND");
-      if (!this.store.consumeReceiptPermission(permission.permissionId, receiptId, appliedAt)) {
-        throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
-      }
-      const withdrawal = this.store.releaseWithdrawal(stored.knowledgeId, stored.revision);
-      const drift = current.revision !== stored.revision || validated.contentDigest !== request.candidateDigest || validated.state !== "CANDIDATE" || current.kind === "project_decision" || validated.kind === "project_decision" || withdrawal !== void 0;
-      const writeEvidence = (scope, passed) => this.store.validation(receiptId, validated, {
-        source: "cross-process",
-        requestId: request.requestId,
-        permissionId: permission.permissionId,
-        requestDigest: receipt.requestDigest,
-        executorId: receipt.executorId,
-        executionEpoch: request.executionEpoch,
-        executionPlanDigest: request.executionPlanDigest,
-        runtimeBundleDigest: request.runtimeBundleDigest,
-        results,
-        passed,
-        validationScope: scope,
-        ...receipt.startedAt !== void 0 ? { startedAt: receipt.startedAt } : {},
-        ...receipt.finishedAt !== void 0 ? { finishedAt: receipt.finishedAt } : {},
-        ...receipt.exit !== void 0 ? { exit: receipt.exit } : {}
-      });
-      const finish = (outcome, scope, projection, why) => {
-        this.store.recordReceipt({
-          receiptDigest: receiptId,
-          requestId: request.requestId,
-          pluginId: stored.pluginId,
-          knowledgeId: stored.knowledgeId,
-          revision: stored.revision,
-          executorId: receipt.executorId,
-          outcome,
-          validationScope: scope,
-          detail: {
-            ...why !== void 0 ? { reason: why } : {},
-            executionEpoch: request.executionEpoch,
-            permissionId: permission.permissionId
-          },
-          appliedAt
-        });
-        this.store.validationOutcomeAppend({
-          idempotencyKey: `validation:${receiptId}:${projection}`,
-          pluginId: stored.pluginId,
-          knowledgeId: stored.knowledgeId,
-          revision: stored.revision,
-          candidateDigest: request.candidateDigest,
-          kind: projection,
-          receiptDigest: receiptId,
-          ...why !== void 0 ? { reason: why } : {},
-          detail: { executionEpoch: request.executionEpoch, permissionId: permission.permissionId, validationScope: scope },
-          recordedAt: appliedAt
-        });
-        state = outcome === "ACTIVATED" ? "ACTIVE" : validated.state;
-        reason = why;
-        validationScope = scope;
-      };
-      if (drift) {
-        driftReason = withdrawal !== void 0 ? "WITHDRAWN" : "REVISION_DRIFT";
-        writeEvidence("TOOL_REGRESSION_ONLY", false);
-        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_RECEIPT_STALE", {
-          receiptId,
-          reason: driftReason,
-          executorId: receipt.executorId
-        });
-        finish(driftReason, "TOOL_REGRESSION_ONLY", "RETRY", "VALIDATION_STALE_NOT_ACTIVATED");
-        return;
-      }
-      const declaredClaims = [...validated.claims ?? []];
-      const binding = suite.coverage?.find((entry) => entry.knowledgeId === validated.knowledgeId);
-      const contentBindingMatches = binding?.candidateDigest === validated.contentDigest;
-      const coveredClaims = contentBindingMatches ? [...binding?.claims ?? []] : [];
-      const uncoveredClaims = declaredClaims.filter((claim) => !coveredClaims.includes(claim));
-      const testsPassed = results.length > 0 && results.every((result) => result.passed);
-      const passedCaseIds = new Set(results.filter((result) => result.passed).map((result) => result.id));
-      const evidenceEntries = binding?.evidence ?? [];
-      const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) => entry.suiteId === suite.id && entry.suiteVersion === suite.version && entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
-      if (results.length === 0 || declaredClaims.length === 0) {
-        writeEvidence("TOOL_REGRESSION_ONLY", false);
-        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_SCOPE_INSUFFICIENT", {
-          receiptId,
-          source: "cross-process",
-          reason: results.length === 0 ? "NO_CASE_RESULTS" : "NO_DECLARED_CLAIMS",
-          declaredClaims,
-          coveredClaims
-        });
-        coverageEmpty = true;
-        finish("COVERAGE_EMPTY", "TOOL_REGRESSION_ONLY", "RETRY", "COVERAGE_EMPTY");
-        return;
-      }
-      if (!testsPassed) {
-        writeEvidence("TOOL_REGRESSION_ONLY", false);
-        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_FAILED", { receiptId, source: "cross-process" });
-        finish("VALIDATION_FAILED", "TOOL_REGRESSION_ONLY", "RETRY", "VALIDATION_FAILED");
-        return;
-      }
-      const contentActivation = contentBindingMatches === true && uncoveredClaims.length === 0 && evidenceValid;
-      if (!contentActivation) {
-        writeEvidence("TOOL_REGRESSION_ONLY", true);
-        this.store.event(stored.knowledgeId, stored.revision, "VALIDATION_SCOPE_INSUFFICIENT", {
-          receiptId,
-          source: "cross-process",
-          reason: contentBindingMatches !== true ? "CONTENT_BINDING_MISMATCH" : uncoveredClaims.length > 0 ? "UNCOVERED_CLAIMS" : "CLAIM_EVIDENCE_INVALID",
-          declaredClaims,
-          coveredClaims,
-          uncoveredClaims
-        });
-        finish("VALIDATION_SCOPE_INSUFFICIENT", "TOOL_REGRESSION_ONLY", "NO_OUTPUT", "VALIDATION_SCOPE_INSUFFICIENT");
-        return;
-      }
-      writeEvidence("CONTENT_CLAIMS", true);
-      this.store.supersedeActive(stored.knowledgeId, stored.revision);
-      this.store.setState(stored.knowledgeId, stored.revision, "ACTIVE", {
-        receiptId,
-        source: "cross-process",
-        executorId: receipt.executorId,
-        permissionId: permission.permissionId,
-        validationScope: "CONTENT_CLAIMS",
-        validatedClaims: declaredClaims
-      });
-      state = "ACTIVE";
-      finish("ACTIVATED", "CONTENT_CLAIMS", "ANALYSED");
-    });
-    if (driftReason !== void 0) throw new Error("KNOWLEDGE_RECEIPT_REVISION_DRIFT");
-    if (coverageEmpty) throw new Error("KNOWLEDGE_RECEIPT_COVERAGE_EMPTY");
-    return {
-      receiptDigest: receiptId,
-      state,
-      ...reason !== void 0 ? { reason } : {},
-      validationScope,
-      duplicate: false,
-      supersededReceipts: []
-    };
+    return applyValidationReceipt(this.store, this.validationDeps(), principal, input);
   }
   /** V-03 queryValidationOutcome：只增不改的结局投影（ANALYSED/NO_OUTPUT/CANDIDATE/RETRY）。 */
   queryValidationOutcome(principal, input) {
-    identifier(principal.actorId);
-    identifier(input.pluginId);
-    identifier(input.knowledgeId);
-    if (input.revision !== void 0 && (!Number.isSafeInteger(input.revision) || input.revision < 1)) {
-      throw new Error("KNOWLEDGE_NOT_FOUND");
-    }
-    const context = {
-      pluginId: input.pluginId,
-      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-      ...principal.region !== void 0 ? { region: principal.region } : {}
-    };
-    const record = input.revision === void 0 ? this.get(context, input.knowledgeId) : this.get(context, input.knowledgeId, input.revision);
-    const rows = this.store.validationOutcomes(input.knowledgeId, input.revision);
-    const outcomes = rows.map((row) => ({
-      kind: row.kind,
-      revision: row.revision,
-      at: row.recordedAt,
-      ...row.reason !== void 0 ? { reason: row.reason } : {},
-      ...row.receiptDigest !== void 0 ? { receiptDigest: row.receiptDigest } : {}
-    }));
-    const activation = [...rows].reverse().find((row) => row.kind === "ANALYSED" && row.receiptDigest !== void 0);
-    const activationEpoch = activation?.detail?.executionEpoch;
-    return {
-      knowledgeId: input.knowledgeId,
-      revision: record.revision,
-      candidateDigest: record.contentDigest,
-      outcomes,
-      ...activation !== void 0 && activation.receiptDigest !== void 0 ? {
-        lastActivation: {
-          receiptDigest: activation.receiptDigest,
-          at: activation.recordedAt,
-          ...activationEpoch !== void 0 ? { executionEpoch: activationEpoch } : {}
-        }
-      } : {}
-    };
+    return queryValidationOutcome(this.store, this.validationDeps(), principal, input);
   }
   /** Learning/validation event feed for one knowledge id; visibility is enforced before any row loads. */
   events(context, knowledgeId, offset = 0, limit = 50) {
@@ -4424,144 +4662,33 @@ var KnowledgeService = class _KnowledgeService {
   /** 反馈账本：RETRIEVED/USED 是调用方陈述（必须带 runId 审计引用）；VALIDATED 必须命中该修订
    *  已应用的独立验证回执（ACTIVATED），工具成功或模型自评无法产生；CORRECTED 仅 operator 可记。
    *  账本无自由文本通道，敏感失败样本不能借反馈回灌经验库。 */
-  recordFeedback(context, principal, input) {
-    validateContext(context);
-    const parsed = validateFeedbackInput(input);
-    this.ensureLearningEnabled(context);
-    identifier(principal.actorId);
-    this.get(context, parsed.knowledgeId);
-    const target = this.store.get(parsed.knowledgeId, parsed.revision);
-    if (!target || !this.visible(context, target)) throw new Error("KNOWLEDGE_NOT_FOUND");
-    if (parsed.kind === "VALIDATED") {
-      const activated = this.store.receiptsFor(parsed.knowledgeId, parsed.revision).some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === "ACTIVATED");
-      if (!activated) throw new Error("FEEDBACK_VALIDATION_EVIDENCE_REQUIRED");
-    }
-    if (parsed.kind === "CORRECTED" && principal.kind !== "operator")
-      throw new Error("FEEDBACK_CORRECTION_PRINCIPAL_INVALID");
-    const feedback = {
-      feedbackId: randomUUID(),
-      orgId: context.orgId ?? "",
-      region: context.region ?? "",
-      pluginId: context.pluginId,
-      knowledgeId: parsed.knowledgeId,
-      revision: parsed.revision,
-      kind: parsed.kind,
-      ...parsed.runId !== void 0 ? { runId: parsed.runId } : {},
-      ...parsed.correctionCode !== void 0 ? { correctionCode: parsed.correctionCode } : {},
-      recordedBy: principal.actorId,
-      recordedAt: (/* @__PURE__ */ new Date()).toISOString()
+  feedbackDeps() {
+    return {
+      get: (context, id, revision) => this.get(context, id, revision),
+      visible: (context, record) => this.visible(context, record),
+      ensureLearningEnabled: (context) => this.ensureLearningEnabled(context),
+      autoRecallThreshold: this.autoRecallThreshold
     };
-    const outcome = this.store.transaction(() => {
-      const written = this.store.feedbackInsert(feedback);
-      if (!written.duplicate) {
-        this.store.event(parsed.knowledgeId, parsed.revision, `FEEDBACK_${parsed.kind}`, {
-          kind: parsed.kind,
-          ...parsed.runId !== void 0 ? { runId: parsed.runId } : {},
-          ...parsed.correctionCode !== void 0 ? { correctionCode: parsed.correctionCode } : {},
-          recordedBy: principal.actorId
-        });
-      }
-      if (parsed.kind === "CORRECTED" && this.autoRecallThreshold !== void 0 && target.state === "ACTIVE") {
-        const corrections = this.store.feedbackCounts(parsed.knowledgeId, parsed.revision).CORRECTED;
-        if (corrections >= this.autoRecallThreshold) {
-          this.store.setState(parsed.knowledgeId, parsed.revision, "REVOKED", {
-            reason: "AUTO_RECALLED_BY_CORRECTIONS",
-            code: "SAFETY",
-            corrections,
-            threshold: this.autoRecallThreshold
-          });
-          this.store.event(parsed.knowledgeId, parsed.revision, "AUTO_RECALLED", {
-            corrections,
-            threshold: this.autoRecallThreshold,
-            recordedBy: principal.actorId
-          });
-        }
-      }
-      return written;
-    });
-    return { feedback: outcome.record, duplicate: outcome.duplicate };
+  }
+  recordFeedback(context, principal, input) {
+    return recordFeedback(this.store, this.feedbackDeps(), context, principal, input);
   }
   /** 账本分页：先做可见性判定，再加载任何反馈行。 */
   feedback(context, knowledgeId, options = {}) {
-    validateContext(context);
-    identifier(knowledgeId);
-    this.get(context, knowledgeId);
-    const { offset = 0, limit = 50 } = options;
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
-      throw new Error("KNOWLEDGE_PAGE_INVALID");
-    if (options.revision !== void 0 && (!Number.isSafeInteger(options.revision) || options.revision < 1))
-      throw new Error("KNOWLEDGE_REVISION_INVALID");
-    const page = this.store.feedbackList(knowledgeId, {
-      ...options.revision !== void 0 ? { revision: options.revision } : {},
-      offset,
-      limit
-    });
-    return { items: page.items, total: page.total, offset };
+    return feedback(this.store, this.feedbackDeps(), context, knowledgeId, options);
   }
   // ── L01-B/C 收口：再验证请求（治理动作） + 运行使用聚合（跨服务读取的显式通道） ─────────
   /** 提出再验证请求：附着到具体修订；同一目标的 OPEN 请求幂等。操作者治理动作，agent 不可发起。 */
   requestRevalidation(context, principal, input) {
-    validateContext(context);
-    if (principal.kind !== "operator") throw new Error("KNOWLEDGE_REVALIDATION_NOT_ALLOWED");
-    identifier(principal.actorId);
-    identifier(input.knowledgeId);
-    if (!CORRECTION_CODES.includes(input.reasonCode)) throw new Error("KNOWLEDGE_REVALIDATION_REASON_INVALID");
-    if (input.note !== void 0 && (typeof input.note !== "string" || input.note.length > 500))
-      throw new Error("KNOWLEDGE_REVALIDATION_NOTE_INVALID");
-    if (input.note !== void 0 && /\d{12,}/.test(input.note)) throw new Error("KNOWLEDGE_REVALIDATION_NOTE_INVALID");
-    const target = this.get(context, input.knowledgeId);
-    const revision = input.revision ?? target.revision;
-    const stored = this.store.get(input.knowledgeId, revision);
-    if (!stored || !this.visible(context, stored)) throw new Error("KNOWLEDGE_NOT_FOUND");
-    const request = {
-      requestId: randomUUID(),
-      orgId: context.orgId ?? "",
-      region: context.region ?? "",
-      pluginId: context.pluginId,
-      knowledgeId: input.knowledgeId,
-      revision,
-      reasonCode: input.reasonCode,
-      ...input.note !== void 0 ? { note: input.note } : {},
-      requestedBy: principal.actorId,
-      state: "OPEN",
-      createdAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const outcome = this.store.transaction(() => {
-      const written = this.store.revalidationInsert(request);
-      if (!written.duplicate) {
-        this.store.event(input.knowledgeId, revision, "REVALIDATION_REQUESTED", {
-          requestId: written.record.requestId,
-          reasonCode: input.reasonCode,
-          requestedBy: principal.actorId
-        });
-      }
-      return written;
-    });
-    return { request: outcome.record, duplicate: outcome.duplicate };
+    return requestRevalidation(this.store, this.feedbackDeps(), context, principal, input);
   }
   /** 再验证请求列表：可见性先于加载；行按租户/插件过滤。 */
   revalidationRequests(context, options = {}) {
-    validateContext(context);
-    if (options.knowledgeId !== void 0) {
-      identifier(options.knowledgeId);
-      this.get(context, options.knowledgeId);
-    }
-    const rows = this.store.revalidationList(options.knowledgeId, options.state);
-    const orgId = context.orgId ?? "";
-    const region = context.region ?? "";
-    return rows.filter((row) => row.pluginId === context.pluginId && row.orgId === orgId && row.region === region);
+    return revalidationRequests(this.store, this.feedbackDeps(), context, options);
   }
   /** 人工关闭（已人工复核）：仅 operator；目标必须可见。 */
   resolveRevalidation(context, requestId, principal) {
-    validateContext(context);
-    identifier(requestId);
-    if (principal.kind !== "operator") throw new Error("KNOWLEDGE_REVALIDATION_NOT_ALLOWED");
-    const rows = this.store.revalidationList(void 0, "OPEN");
-    const row = rows.find((item) => item.requestId === requestId) ?? this.store.revalidationList(void 0, "DONE").find((item) => item.requestId === requestId);
-    if (!row) throw new Error("KNOWLEDGE_REVALIDATION_NOT_FOUND");
-    this.get(context, row.knowledgeId);
-    this.store.revalidationClose(requestId, (/* @__PURE__ */ new Date()).toISOString());
-    this.store.event(row.knowledgeId, row.revision, "REVALIDATION_RESOLVED", { requestId, resolvedBy: principal.actorId });
+    resolveRevalidation(this.store, this.feedbackDeps(), context, requestId, principal);
   }
   /** 控制面在 Run 终态推送的聚合使用账：只有 runId/目标/结局枚举，绝无业务内容或项目标识。
    *  这是评估“失败率/纠后使用”所需的跨服务读取通道（L01-C §7.3），以 L01 允许的审计关系形式存在。 */
@@ -4603,10 +4730,10 @@ var KnowledgeService = class _KnowledgeService {
     let receipts = 0;
     let activated = 0;
     const items = [...latest.values()].map((record) => {
-      const feedback = this.store.feedbackCounts(record.knowledgeId, record.revision);
+      const feedback2 = this.store.feedbackCounts(record.knowledgeId, record.revision);
       const applied = this.store.receiptsFor(record.knowledgeId, record.revision);
       const targetActivated = applied.filter((receipt) => receipt.outcome === "ACTIVATED").length;
-      for (const kind of ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"]) totalsFeedback[kind] += feedback[kind];
+      for (const kind of ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"]) totalsFeedback[kind] += feedback2[kind];
       receipts += applied.length;
       activated += targetActivated;
       const usage = this.store.runUsageFor(record.knowledgeId, record.revision);
@@ -4622,9 +4749,9 @@ var KnowledgeService = class _KnowledgeService {
         knowledgeId: record.knowledgeId,
         revision: record.revision,
         state: record.state,
-        feedback,
-        adoptionRate: feedback.RETRIEVED > 0 ? feedback.USED / feedback.RETRIEVED : null,
-        correctionRate: feedback.USED > 0 ? feedback.CORRECTED / feedback.USED : null,
+        feedback: feedback2,
+        adoptionRate: feedback2.RETRIEVED > 0 ? feedback2.USED / feedback2.RETRIEVED : null,
+        correctionRate: feedback2.USED > 0 ? feedback2.CORRECTED / feedback2.USED : null,
         validation: {
           receipts: applied.length,
           activated: targetActivated,

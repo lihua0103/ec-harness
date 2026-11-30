@@ -1,17 +1,30 @@
 /** L3 学习个案与提案（T04/T05，开发设计 §5 learning.proposeFromCase / §6 合成例）：
- *  个案幂等键、显式贡献确认、去项目化新建候选（禁 projectId/scope 升级/直接 ACTIVE）、
- *  eventRef 用真实 runId、幂等键同内容原回执/异内容冲突、NO_REUSABLE 是有效结局、租户隔离。 */
+ *  L01 边界之后：学习个案打开与提案写入一律 KNOWLEDGE_SAFE_ABSTRACT_REQUIRED 且无持久副作用；
+ *  历史个案/投影台账由 KnowledgeStore 直接构造合成行（边界之前已存在的形态），
+ *  读侧继续兼容：幂等键唯一、显式贡献确认、去项目化/禁 scope 升级/禁直接 ACTIVE、
+ *  幂等台账同内容原回执/异内容冲突、NO_REUSABLE 是有效结局、租户与项目隔离。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KnowledgeService } from '../lib/index.js';
+import { KnowledgeService, digest, normalizeDraft } from '../lib/index.js';
+import { safeChecker } from './fixtures/safe-catalogue.mjs';
+import { withLegacyStore, seedLegacyLearningCase, seedLegacyProjection } from './fixtures/legacy-store.mjs';
 
 const makeService = () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-learn-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
-  return { root, service };
+  const path = join(root, 'knowledge.sqlite');
+  const service = new KnowledgeService(path, { safetyChecker: safeChecker });
+  return {
+    root,
+    path,
+    service,
+    close: () => {
+      service.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
 };
 
 const context = (overrides = {}) => ({ pluginId: 'dm-dvp', projectId: 'PROJ-A', orgId: 'acme', region: 'eu', ...overrides });
@@ -35,52 +48,84 @@ const proposalDraft = (overrides = {}) => ({
   ...overrides,
 });
 
-const pendingCase = (service) => {
-  // 与控制面投影同一事件（真实事件绑定，KA12）
-  const projection = service.captureFromProjection(context(), {
-    event: {
-      eventId: 'run-42', contributor: 'platform-control', projectionVersion: '1',
-      kind: 'run.failed', runId: 'run-42', inputDigest: 'a'.repeat(64),
-    },
-    disposition: 'PENDING_ANALYSIS',
+/** 与控制面投影同一事件（真实事件绑定，KA12）。 */
+const sourceEvent = (eventId = 'run-42') => ({
+  eventId,
+  contributor: 'platform-control',
+  projectionVersion: '1',
+  kind: 'run.failed',
+  runId: eventId,
+  inputDigest: 'a'.repeat(64),
+});
+
+/** 存量合成个案 + 同事件投影台账：只经 KnowledgeStore 直接写入临时库（历史行），
+ *  不经过已关闭的服务写入口。返回读取回来的个案记录。 */
+const seedLegacyCase = (path, over = {}) => {
+  const event = {
+    ...(over.sourceEvent ?? sourceEvent()),
+    ...(over.projectionVersion !== undefined ? { projectionVersion: over.projectionVersion } : {}),
+  };
+  return withLegacyStore(path, (store) => {
+    seedLegacyProjection(store, {
+      pluginId: over.pluginId ?? 'dm-dvp',
+      eventId: event.eventId,
+      contributor: event.contributor,
+      projectionVersion: event.projectionVersion,
+      outcome: 'PENDING_ANALYSIS',
+      projectionKey: `legacy-projection-${event.eventId}-${event.projectionVersion}`,
+    });
+    return seedLegacyLearningCase(store, {
+      pluginId: 'dm-dvp',
+      projectId: 'PROJ-A',
+      orgId: 'acme',
+      region: 'eu',
+      sourceEvent: event,
+      hypothesisKey: 'missing-vs-na',
+      ...over,
+    });
   });
-  assert.equal(projection.outcome, 'PENDING_ANALYSIS');
-  const opened = service.learningCaseOpen(context(), {
-    sourceEvent: {
-      eventId: 'run-42', contributor: 'platform-control', projectionVersion: '1',
-      kind: 'run.failed', runId: 'run-42', inputDigest: 'a'.repeat(64),
-    },
-    hypothesisKey: 'missing-vs-na',
-  });
-  assert.equal(opened.duplicate, false);
-  return opened.case;
 };
 
-test('个案打开幂等：同 (pluginId, eventId, hypothesisKey) 返回原个案；不同假设是新个案', () => {
-  const { root, service } = makeService();
+/** 提案幂等台账的 draftDigest 必须与服务侧算法一致：去项目化 + scope/pluginId 由上下文盖章。 */
+const proposalDraftDigest = (draft) =>
+  digest(normalizeDraft({ ...draft, scope: 'plugin', pluginId: 'dm-dvp' }));
+
+test('个案打开写入口已关闭且无副作用；历史个案按 (tenant, pluginId, eventId, hypothesisKey) 唯一', () => {
+  const { root, path, service, close } = makeService();
   try {
-    const first = pendingCase(service);
-    const second = service.learningCaseOpen(context(), {
-      sourceEvent: first.sourceEvent, hypothesisKey: 'missing-vs-na',
+    const input = { sourceEvent: sourceEvent('run-42'), hypothesisKey: 'missing-vs-na' };
+    assert.throws(
+      () => service.learningCaseOpen(context(), input),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+      '个案打开入口已关闭',
+    );
+    // 重复投递同样被拒：拒绝不得留下半个个案或投影台账（幂等拒绝无副作用）。
+    assert.throws(() => service.learningCaseOpen(context(), input), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
+    assert.deepEqual(service.learningCases(context()), [], '被拒的打开没有产生个案');
+    assert.equal(service.listProjections(context()).length, 0, '被拒的打开没有产生投影台账');
+
+    // 历史个案读取：同事件不同假设是两个个案；同键只有一行（唯一索引是幂等语义的数据基础）。
+    const first = seedLegacyCase(path);
+    const second = seedLegacyCase(path, { hypothesisKey: 'edc-scope', projectionVersion: '2' });
+    const listed = service.learningCases(context());
+    assert.equal(listed.length, 2);
+    assert.deepEqual(listed.map((c) => c.caseId).sort(), [first.caseId, second.caseId].sort());
+    withLegacyStore(path, (store) => {
+      assert.throws(() => store.learningCaseInsert(first), /UNIQUE|constraint/i, '同一幂等键不得写入第二个个案');
+      assert.equal(
+        store.learningCaseByEventKey({ orgId: 'acme', region: 'eu' }, 'dm-dvp', 'run-42', 'missing-vs-na')?.caseId,
+        first.caseId,
+      );
     });
-    assert.equal(second.duplicate, true);
-    assert.equal(second.case.caseId, first.caseId);
-    const otherHypothesis = service.learningCaseOpen(context(), {
-      sourceEvent: first.sourceEvent, hypothesisKey: 'edc-scope',
-    });
-    assert.equal(otherHypothesis.duplicate, false);
-    assert.notEqual(otherHypothesis.case.caseId, first.caseId);
-    assert.equal(service.learningCases(context()).length, 2);
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });
 
 test('提案拒绝：未显式确认贡献、携带项目身份、直接设状态、scope 升级', () => {
-  const { root, service } = makeService();
+  const { root, path, service, close } = makeService();
   try {
-    const learningCase = pendingCase(service);
+    const learningCase = seedLegacyCase(path);
     assert.throws(
       () => service.proposeFromCase(context(), actor, {
         caseId: learningCase.caseId, contributionConfirmed: false, idempotencyKey: 'idem-1', draft: proposalDraft(),
@@ -111,42 +156,60 @@ test('提案拒绝：未显式确认贡献、携带项目身份、直接设状�
       /LEARNING_SCOPE_ESCALATION_NOT_ALLOWED/,
       '受众升级不是提案能做的事',
     );
+    // 被拒的提案不写台账、不改个案状态。
+    assert.equal(service.learningCaseVisible(context(), learningCase.caseId).status, 'PENDING');
+    assert.equal(service.learningCaseVisible(context(), learningCase.caseId).proposal, undefined);
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });
 
-test('提案成功：新建 CANDIDATE、eventRef 用真实 runId、个案转为 PROPOSED 并留提案人', async () => {
-  const { root, service } = makeService();
+test('提案写入口已关闭：合法提案也拒绝，个案保持 PENDING、无候选与提案台账', () => {
+  const { root, path, service, close } = makeService();
   try {
-    const learningCase = pendingCase(service);
-    const proposal = service.proposeFromCase(context(), actor, {
-      caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1', draft: proposalDraft(),
-    });
-    assert.equal(proposal.duplicate, false);
-    const candidate = service.get(context(), proposal.knowledgeId, proposal.revision);
-    assert.equal(candidate.state, 'CANDIDATE', '提案是候选，激活仍走 claims/coverage');
-    assert.equal(candidate.scope, 'plugin');
-    assert.equal(candidate.projectId, undefined, '候选不携带项目身份');
-    assert.equal(candidate.eventRef?.runId, 'run-42', 'KA12：事件引用是真实 runId');
+    const learningCase = seedLegacyCase(path);
+    assert.throws(
+      () => service.proposeFromCase(context(), actor, {
+        caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1', draft: proposalDraft(),
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+      '提案候选必须来自受限合成抽象，模型起草的候选不再可写入',
+    );
     const after = service.learningCaseVisible(context(), learningCase.caseId);
-    assert.equal(after.status, 'PROPOSED');
-    assert.equal(after.proposal?.proposedBy, 'user:jia');
-    assert.equal(after.proposal?.knowledgeId, proposal.knowledgeId);
+    assert.equal(after.status, 'PENDING', '被拒的提案不推进个案状态');
+    assert.equal(after.proposal, undefined, '被拒的提案不写提案人/候选回执');
+    // 没有产生候选记录，也没有候选事件（审计面同样无副作用）。
+    assert.throws(() => service.get(context(), 'k.dvp.missing-vs-na'), /KNOWLEDGE_NOT_FOUND/);
+    assert.equal(service.search(context()).total, 0);
+    assert.throws(() => service.events(context(), 'k.dvp.missing-vs-na'), /KNOWLEDGE_NOT_FOUND/);
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });
 
 test('幂等键：同键同内容返回原回执；同键不同内容冲突（不用最后写入覆盖）', () => {
-  const { root, service } = makeService();
+  const { root, path, service, close } = makeService();
   try {
-    const learningCase = pendingCase(service);
-    const first = service.proposeFromCase(context(), actor, {
-      caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1', draft: proposalDraft(),
+    // 历史：个案已提案 + 幂等台账行（边界之前已存在的形态，由 store 直接构造）。
+    const learningCase = seedLegacyCase(path, {
+      status: 'PROPOSED',
+      proposal: {
+        knowledgeId: 'k.dvp.missing-vs-na', revision: 1,
+        proposedAt: new Date().toISOString(), proposedBy: 'user:jia',
+      },
     });
+    withLegacyStore(path, (store) =>
+      store.learningProposalInsert({
+        orgId: 'acme',
+        region: 'eu',
+        idempotencyKey: 'idem-1',
+        caseId: learningCase.caseId,
+        knowledgeId: 'k.dvp.missing-vs-na',
+        revision: 1,
+        contentDigest: 'b'.repeat(64),
+        draftDigest: proposalDraftDigest(proposalDraft()),
+      }),
+    );
     assert.throws(
       () => service.proposeFromCase(context(), actor, {
         caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1',
@@ -159,7 +222,9 @@ test('幂等键：同键同内容返回原回执；同键不同内容冲突（�
       caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1', draft: proposalDraft(),
     });
     assert.equal(duplicate.duplicate, true);
-    assert.equal(duplicate.knowledgeId, first.knowledgeId);
+    assert.equal(duplicate.knowledgeId, 'k.dvp.missing-vs-na');
+    assert.equal(duplicate.revision, 1);
+    assert.equal(duplicate.caseId, learningCase.caseId);
     // 已提案个案再提案 → 明确拒绝
     assert.throws(
       () => service.proposeFromCase(context(), actor, {
@@ -167,16 +232,24 @@ test('幂等键：同键同内容返回原回执；同键不同内容冲突（�
       }),
       /LEARNING_CASE_ALREADY_PROPOSED/,
     );
+    // 新提案写入仍被关闭：PENDING 个案上的合法提案不得落台账。
+    const pending = seedLegacyCase(path, { hypothesisKey: 'edc-scope', projectionVersion: '2' });
+    assert.throws(
+      () => service.proposeFromCase(context(), actor, {
+        caseId: pending.caseId, contributionConfirmed: true, idempotencyKey: 'idem-9', draft: proposalDraft(),
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
+    assert.equal(service.learningCaseVisible(context(), pending.caseId).status, 'PENDING');
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });
 
 test('无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；租户隔离互不可见', () => {
-  const { root, service } = makeService();
+  const { root, path, service, close } = makeService();
   try {
-    const learningCase = pendingCase(service);
+    const learningCase = seedLegacyCase(path);
     service.learningCaseDispose(context(), learningCase.caseId, 'NO_REUSABLE', '一次性的项目内口径');
     assert.equal(service.learningCaseVisible(context(), learningCase.caseId).status, 'NO_REUSABLE');
     assert.throws(
@@ -186,10 +259,13 @@ test('无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；
       /LEARNING_CASE_NOT_OPEN/,
     );
     service.learningCaseDispose(context(), learningCase.caseId, 'PENDING');
-    const proposal = service.proposeFromCase(context(), actor, {
-      caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1', draft: proposalDraft(),
-    });
-    assert.equal(proposal.duplicate, false);
+    // 复位后提案入口本身仍关闭：拒绝而不是落候选。
+    assert.throws(
+      () => service.proposeFromCase(context(), actor, {
+        caseId: learningCase.caseId, contributionConfirmed: true, idempotencyKey: 'idem-1', draft: proposalDraft(),
+      }),
+      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
+    );
     // 另一组织看不到本案：越权与不存在不可区分
     const otherOrg = { ...context(), orgId: 'other' };
     assert.throws(
@@ -197,8 +273,9 @@ test('无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；
       /LEARNING_CASE_NOT_FOUND/,
     );
     assert.deepEqual(service.learningCases(otherOrg), []);
+    // 另一项目同样看不到（项目隔离不是租户级通配）。
+    assert.deepEqual(service.learningCases(context({ projectId: 'PROJ-B' })), []);
   } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
+    close();
   }
 });

@@ -163,9 +163,9 @@ const unusedSearch = (): never => { throw new Error('unexpected knowledge access
 function business(result: ToolExecutionResult): Record<string, unknown> {
   assert.equal(result.isError, false);
   assert.equal(result.error, undefined);
-  assert.equal(typeof result.value, 'string');
-  assert.deepEqual(result.content, [{ type: 'text', text: result.value }]);
-  return JSON.parse(String(result.value));
+  assert.equal(typeof result.value, 'object');
+  assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(result.value) }]);
+  return result.value as Record<string, unknown>;
 }
 const pendingSpec = 'synthetic-chart';
 const verifyArgs = { pageId: 'synthetic-page' };
