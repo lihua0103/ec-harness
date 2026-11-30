@@ -12,6 +12,7 @@
 | A 组续 | b7013cc | spawn permit grant 幂等（launch_id 唯一索引） | control typecheck 干净 |
 | B2 取消 | 89276b3 | viz/participants design_extract 合作取消（AbortSignal + SIGTERM→SIGKILL 升级） | viz 122/124（2 skip 需 R）、dm-viz/dm-participants typecheck 干净 |
 | B4 src 收敛 | （B4 提交） | runtime/identity 补 lib 构建+.d.ts、control 全部跨包 import 走 @ec-clinical/* 包名、测试同步 | control 412/413、ratchet 23→4、0 新增违规 |
+| B4 补全 | （B4 补全提交） | knowledge ./src/* 通配移除、11 个 lib 子路径+.d.ts、control/workbench/plugins 全部走 @ec-clinical/platform-knowledge/<subpath>、checker 修复 subpath 解析 | ratchet 23→4、0 新增、control 412/413 |
 | A2 usage 重试 | 4bb7aee | knowledge_usage_outbox 表 + replayKnowledgeUsage + scheduler tick 钩子；失败退避重试、超限死信 | control 412/413 |
 | 测试修复 | 59b95b4 | dvp resolveWithinDirectory 走到最近存在祖先、runtime run.test 传 exitProven | dvp 15/15、runtime 10/10 |
 
