@@ -109,6 +109,7 @@ import { clearPersistedView, coordinateFor, hashToView, isCoordinateCanonicalisa
 import { NavigationGate } from './navigation.js'
 import type { WorkbenchRouteCommand, WorkbenchRouteStore } from './route-store.js'
 import { EmbeddedConversationViews, EmbeddedViewsProvider, useEmbeddedViewElection } from './embedded-views.js'
+import { ModelRouteEditor } from './model-route-editor.js'
 import type { ConversationApplication } from './conversation-application.js'
 import { KnowledgeBasisCard } from './run-insights.js'
 import { RUN_EVENT_LABELS, WorkBrief } from './work-brief.js'
@@ -4639,6 +4640,7 @@ function SettingsPage({ api, data, onReload }: {
           <PreferencesCard />
           <MyHabitsCard api={api} />
           <ModelDefaultPanel api={api} catalog={catalog} preference={data.models?.preference} onReload={onReload} />
+          <ModelRouteEditor api={api} onSaved={onReload} />
           <DataBoundaryCard api={api} />
           <section className="ec-wb-card" aria-labelledby="ec-wb-model-catalog">
             <div className="ec-wb-card-head"><h2 id="ec-wb-model-catalog">{t('settings.modelCatalog')}</h2><span className="ec-wb-badge">{catalog?.entries?.length ?? 0}</span></div>

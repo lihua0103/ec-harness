@@ -288,6 +288,30 @@ export interface ModelPreference {
   reason?: string;
 }
 
+/** 平台提交的一条完整模型路由（协议/端点/凭据引用名/模型清单）。 */
+export interface ModelRouteDraft {
+  provider: string;
+  displayName: string;
+  api?: string;
+  baseURL?: string;
+  apiKeyEnv?: string;
+  models: Array<{
+    id: string;
+    name?: string;
+    contextWindow?: number;
+    maxTokens?: number;
+    modalities?: string[];
+  }>;
+}
+
+/** 保存模型路由的结果。 */
+export interface ModelRouteSaveResult {
+  providers: string[];
+  unmappable: string[];
+  invalidModels: string[];
+  catalogEntries: number;
+}
+
 export interface WorkspaceItem {
   workspaceId: string;
   projectId: string;
@@ -937,6 +961,11 @@ export class WorkbenchApi {
   /** Persist the caller's own default model; it never changes another employee's default. */
   setModelPreference(selectionId: string, signal?: AbortSignal): Promise<ModelPreference> {
     return this.call('PUT', '/api/models/preference', { selectionId }, signal) as Promise<ModelPreference>;
+  }
+
+  /** Save one complete model route (protocol/endpoint/credential ref/models) to this host. */
+  saveModelRoute(draft: ModelRouteDraft, apiKey?: string, signal?: AbortSignal): Promise<ModelRouteSaveResult> {
+    return this.call('POST', '/platform-workbench/api/model-routes', { draft, apiKey }, signal) as Promise<ModelRouteSaveResult>;
   }
 
   // ── L2 个人记忆（我的习惯）：owner 由服务端从登录身份派生，API 没有 owner 参数 ──

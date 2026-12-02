@@ -491,6 +491,9 @@ const BASE_CSS = `
 .ec-wb .ec-wb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
 .ec-wb .ec-wb-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--ec-secondary); min-width: 0; }
 .ec-wb .ec-wb-field-label { color: var(--ec-muted); font-size: 12px; font-weight: 600; }
+/* 模型路由编辑：每条模型一张可伸缩小卡，窄屏自动落成单列。 */
+.ec-wb .ec-wb-model-edit { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; align-items: end; border: 1px solid var(--ec-line); border-radius: 10px; padding: 12px; }
+.ec-wb .ec-wb-model-edit .ec-wb-field input { min-width: 0; }
 .ec-wb .ec-wb-form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
 .ec-wb .ec-wb-subform { border-top: 1px dashed var(--ec-line); margin-top: 4px; padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .ec-wb .ec-wb-input, .ec-wb .ec-wb-select, .ec-wb .ec-wb-textarea {

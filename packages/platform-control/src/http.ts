@@ -15,7 +15,6 @@ import { PlatformError } from './registry.js';
 import { AuthorizationError, type Principal } from './policy.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { publicCatalog } from './models.js';
-import { confirmDataBoundary, readDataBoundary, readDataBoundaryConsumer, writeDataBoundary } from './data-boundary.js';
 import type { DoctorReport } from './doctor.js';
 import type { AppRecord, ArtifactRecord, InputCommit, RunRecord, WorkRecord } from './store.js';
 import { correlationFromHeader, metrics, runWithCorrelation } from './observability.js';
@@ -55,8 +54,6 @@ export interface WorkbenchApiOptions {
   authenticate: Authenticator;
   /** Static workbench assets served on the same origin; API-only when omitted. */
   appDir?: string;
-  /** 数据安全开关文件（缺省：仓库根下 `.runtime/data-boundary.json`，与 CLI 和 dm-dvp 插件共用）。 */
-  dataBoundaryFile?: string;
   /** Display context included in the bootstrap payload. */
   workspace?: { name: string; note?: string };
   configuration?: {
@@ -386,27 +383,6 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       });
       return;
     }
-    // 数据安全开关（与模型无关）：GET 读取，PUT { dataSecurity: boolean } 写入。与 .runtime/data-boundary.cjs
-    // 和 dm-dvp 插件共用同一个文件；保存值不等于执行端已采用——响应同时给出执行端加载状态与
-    // 摘要比对结论（F03/F10），界面据此分别显示「已保存」「待重新加载」「执行端已确认」。
-    if (segments[1] === 'data-boundary' && segments.length === 2 && (method === 'GET' || method === 'PUT')) {
-      let state;
-      if (method === 'PUT') {
-        const body = objectBody(await readBody(req));
-        if (typeof body.dataSecurity !== 'boolean') throw new PlatformError('REQUEST_JSON_INVALID');
-        state = service.setDataBoundary(principal, body.dataSecurity, options.dataBoundaryFile);
-      } else {
-        state = readDataBoundary(options.dataBoundaryFile);
-      }
-      const consumer = readDataBoundaryConsumer(options.dataBoundaryFile);
-      json(res, 200, {
-        ...state,
-        restartRequired: true,
-        consumer,
-        confirmation: confirmDataBoundary(state, consumer),
-      });
-      return;
-    }
     if (segments[1] === 'models') {
       if (segments.length === 2 && method === 'GET') {
         json(res, 200, {
@@ -415,6 +391,13 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           health: service.modelHealth(principal),
           approvals: service.listModelApprovals(principal),
         });
+        return;
+      }
+      // 平台设置页维护模型目录：写一份完整草稿，服务端按部署规则校验（摘要、必填、默认项可用）。
+      // 目录条目由完整 provider 路由派生，路由本身的协议/端点/凭据在宿主 llm-pi-ai 侧落盘。
+      if (segments.length === 3 && segments[2] === 'catalog' && method === 'PUT') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, publicCatalog(service.registerModelCatalog(body.catalog, principal)));
         return;
       }
       if (segments.length === 3 && segments[2] === 'preference' && method === 'PUT') {

@@ -16,12 +16,17 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import { Readable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import type { IncomingMessage } from 'node:http'
+import { routeSyncCapability, saveModelRoutes } from './model-route-host.js'
+import type { ModelRouteDraft } from './model-route-sync.js'
 
 export const name = 'ec-platform-workbench-host'
 export const inject = ['webServer']
 
 /** Absolute path prefix this plugin claims on the native server. */
 export const CONTROL_PREFIX = '/platform-workbench'
+
+/** 平台保存模型路由的宿主路径（与代理同前缀，前端不需要第二个地址）。 */
+export const MODEL_ROUTE_PATH = `${CONTROL_PREFIX}/api/model-routes`
 
 /** Methods the workbench page needs; anything else is refused before a socket is opened. */
 export const ALLOWED_METHODS = ['GET', 'HEAD', 'POST', 'PUT'] as const
@@ -174,6 +179,43 @@ export function apply(ctx: Context): void {
         reply(503, 'CONTROL_PLANE_UNCONFIGURED');
         return;
       }
+      // 模型路由保存是本宿主自己的动作：写凭据 + 写 llm-pi-ai providers + 派生目录回控制面。
+      if (targetUrl.pathname === MODEL_ROUTE_PATH) {
+        if (method !== 'POST') {
+          reply(405, 'METHOD_NOT_ALLOWED', { allow: 'POST' });
+          return;
+        }
+        const capability = routeSyncCapability(ctx);
+        if (!capability.available) {
+          reply(501, 'MODEL_ROUTE_UNAVAILABLE', { 'x-sync-reason': encodeURIComponent(capability.reason ?? '') });
+          return;
+        }
+        try {
+          const raw = await readBody(req);
+          const parsed = JSON.parse(raw.toString('utf8')) as { draft?: ModelRouteDraft; apiKey?: string };
+          if (!parsed?.draft) {
+            reply(400, 'REQUEST_JSON_INVALID');
+            return;
+          }
+          const outcome = await saveModelRoutes(ctx, {
+            draft: parsed.draft,
+            ...(typeof parsed.apiKey === 'string' ? { apiKey: parsed.apiKey } : {}),
+            controlUrl: configured,
+          });
+          const text = JSON.stringify({ ok: true, ...outcome });
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': String(Buffer.byteLength(text)),
+            'cache-control': 'no-store',
+          });
+          res.end(text);
+        } catch (error) {
+          reply(502, 'MODEL_ROUTE_FAILED', {
+            'x-sync-reason': encodeURIComponent(error instanceof Error ? error.message : 'unknown'),
+          });
+        }
+        return;
+      }
       let body: Buffer | undefined;
       if (method !== 'GET' && method !== 'HEAD') {
         const length = Number(req.headers['content-length'] ?? '0');
@@ -234,3 +276,5 @@ export function apply(ctx: Context): void {
 }
 
 export * from './knowledge-seeds.js';
+export * from './model-route-sync.js';
+export * from './model-route-host.js';
