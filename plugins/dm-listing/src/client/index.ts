@@ -1,5 +1,5 @@
 /** Client contributions use upstream UI slots; no independent Agent loop or model client. */
-import { createElement as h, useState } from 'react';
+import { createElement as h, useState, type ReactNode } from 'react';
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-ui-slots';
@@ -7,7 +7,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client';
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots';
+import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client';
+import type { SnapshotSelectorHook, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots';
 import { entryApplies } from './entry-visibility.js';
 
 /** 本插件的员工应用（application.json 的 appId）。工作台把"当前会话属于哪项应用"作为平台事实公开
@@ -62,6 +63,42 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     ecDmListing: keyof typeof labels;
   }
 }
+
+/** 平台事实的两种形态：钩子暂未装配时按 null（"不是某项工作的会话"）处理。 */
+type ConversationApplication = { appId: string; appVersion: string; displayName: string } | null;
+type ApplicationHook = SnapshotSelectorHook<ConversationApplication>;
+type EntryText = TranslateNS<'ecDmListing'>;
+
+/** 入口外层：不调用任何 Hook，只按「平台事实钩子是否存在」选择内层组件。
+ *  平台钩子是工作台插件在自己的 apply 里注册的根贡献，可能晚于本插件、晚于开机恢复的会话首屏；
+ *  若在入口里 `钩子?.()`，Hook 数量会随钩子出现与否变化，React 抛 #310 并让整个 Web 应用失效。
+ *  这里钩子出现/消失只换内层组件类型（卸载/挂载），同一实例的 Hook 顺序不变。 */
+function ListingEntry({ inputActions, locked, t, useConversationApplication }: {
+  inputActions: InputActions;
+  locked: boolean;
+  t: EntryText;
+  useConversationApplication?: ApplicationHook;
+}): ReactNode {
+  return useConversationApplication
+    ? h(ListingEntryWithFact, { useApplication: useConversationApplication, inputActions, locked, t })
+    : h(ListingEntryWithoutFact, { inputActions, locked, t });
+}
+function ListingEntryWithFact({ useApplication, inputActions, locked, t }: {
+  useApplication: ApplicationHook;
+  inputActions: InputActions;
+  locked: boolean;
+  t: EntryText;
+}): ReactNode {
+  const application = useApplication((value) => value);
+  return h(ListingEntryBody, { application, inputActions, locked, t });
+}
+function ListingEntryWithoutFact({ inputActions, locked, t }: {
+  inputActions: InputActions;
+  locked: boolean;
+  t: EntryText;
+}): ReactNode {
+  return h(ListingEntryBody, { application: null, inputActions, locked, t });
+}
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register('ecDmListing', { zh: labels, en: labelsEn }));
   ctx.slots.inject('plugins.bundle.config', () =>
@@ -84,15 +121,23 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('conversation.input.activity', () =>
     ctx.slots.register(
       { name: 'conversation.input.activity', locale: 'ecDmListing' },
-      ({ inputActions, locked, t, useConversationApplication }) => {
-        // 平台事实（2026-11-24）：该钩子是否存在在进程生命周期内不变（随工作台 bundle 装配），所以这里的
-        // 条件调用不改变 Hook 顺序。其余 Hook 一律先调用完再决定是否渲染。
-        const application = useConversationApplication?.((value) => value) ?? null;
-        const [span, setSpan] = useState<ReturnType<typeof inputActions.captureInsertion> | null>(null);
-        const [scenario, setScenario] = useState('manual');
-        const [pkType, setPkType] = useState('be');
-        const [stale, setStale] = useState(false);
-        if (!entryApplies(application, APPLICATION_ID)) return null;
+      (props) => h(ListingEntry, props),
+    ),
+  );
+}
+
+/** 入口本体：Hook 一律在条件返回之前调用；应用不匹配时隐藏。 */
+function ListingEntryBody({ application, inputActions, locked, t }: {
+  application: ConversationApplication;
+  inputActions: InputActions;
+  locked: boolean;
+  t: EntryText;
+}): ReactNode {
+  const [span, setSpan] = useState<ReturnType<typeof inputActions.captureInsertion> | null>(null);
+  const [scenario, setScenario] = useState('manual');
+  const [pkType, setPkType] = useState('be');
+  const [stale, setStale] = useState(false);
+  if (!entryApplies(application, APPLICATION_ID)) return null;
         return h(
           'div',
           null,
@@ -159,7 +204,4 @@ export function apply(ctx: Context): void {
             ),
           ),
         );
-      },
-    ),
-  );
 }

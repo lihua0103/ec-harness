@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import { DshProfileExecutor, promptWasConsumed, workerPrompt, type WorkerConfig, type WorkerHarnessFactory } from '../src/worker.js';
-import { draft } from './helpers.js';
+import { draft, provider } from './helpers.js';
 import type { Principal } from '../src/policy.js';
 
 const operator: Principal = { actorId: 'session:test', kind: 'operator' };
@@ -214,7 +214,7 @@ test('a worker whose process exit cannot be proven never reaches a terminal succ
   }
 });
 
-test('dispatch rejects a worker environment whose runtime bundle differs from the plan', async () => {
+test('v3 plans dispatch across bundle metadata (per-plugin bytes rule); v2 plans still pin the exact bundle', async () => {
   const root = await mkdtemp(join(tmpdir(), 'platform-worker-mismatch-'));
   const workspace = join(root, 'work');
   const dshHome = join(root, 'worker-home');
@@ -226,16 +226,55 @@ test('dispatch rejects a worker environment whose runtime bundle differs from th
   );
   const service = new PlatformControlService(join(root, 'control.sqlite'), executor);
   try {
+    // v3 (registration default): the bundle digest is environment metadata — a worker mounted on a
+    // different bundle still dispatches, and the consumption-time per-plugin artifact verification
+    // is the byte gate instead.
     service.registerApp(draft(), operator);
     service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
     const run = service.createRun('listing', '1.0.0', {}, operator);
+    await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
+    await waitForTerminal(service, run.runId);
+    const settled = service.getRun(run.runId, operator);
+    // The exact terminal state depends on exit evidence (this harness leaves it unproven); the
+    // assertion is that dispatch PROCEEDED past the bundle gate instead of refusing.
+    assert.ok(
+      ['SUCCEEDED', 'UNKNOWN', 'FAILED'].includes(settled.snapshot.state),
+      `expected a terminal state, got ${settled.snapshot.state}`,
+    );
+
+    // v2 stored record (second app in the same store): the environment digest is approval
+    // identity — a different worker bundle is a hard WORKER_RUNTIME_MISMATCH before anything runs.
+    const { PlatformStore } = await import('../src/store.js');
+    const { releaseOf, releaseDigestOf } = await import('../src/registry.js');
+    const { resolveExecutionPlan } = await import('@ec-clinical/platform-runtime');
+    const v2Draft = {
+      ...draft(),
+      descriptor: { ...draft().descriptor, appId: 'legacy' },
+      requiredCapabilities: [{ capabilityId: 'legacy', version: '1.0.0' }],
+      providers: [provider('legacy', '1.0.0')],
+    };
+    const v2Plan = resolveExecutionPlan(releaseOf(v2Draft, '2'));
+    const raw = new PlatformStore(join(root, 'control.sqlite'));
+    raw.appInsert({
+      draft: v2Draft,
+      plan: v2Plan,
+      releaseDigest: releaseDigestOf(v2Draft, v2Plan.planDigest),
+      appId: 'legacy',
+      appVersion: '1.0.0',
+      state: 'ACTIVE' as const,
+      createdAt: new Date().toISOString(),
+    });
+    raw.close();
+    service.setDefaultRelease('legacy', '1.0.0', { expectedRevision: null }, operator);
+    const v2Run = service.createRun('legacy', '1.0.0', {}, operator);
     await assert.rejects(
-      service.dispatchRun(run.runId, run.snapshot.revision, supervisor),
+      service.dispatchRun(v2Run.runId, v2Run.snapshot.revision, supervisor),
       (error: unknown) => error instanceof Error && 'code' in error && error.code === 'WORKER_RUNTIME_MISMATCH',
     );
   } finally {
     service.close();
-    await rm(root, { recursive: true, force: true });
+    // Windows keeps the WAL shm briefly after close; give the unlink a bounded retry.
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

@@ -1,3 +1,4 @@
+import { type CardMeta } from './safety.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -56,6 +57,9 @@ export interface KnowledgeDraft {
     /** Machine-reproducible assertions this knowledge makes. Activation is limited to these claims;
      *  a method without claims may still be captured and reviewed but cannot become ACTIVE. */
     claims?: string[];
+    /** KT-1 场景判定卡元数据（封闭键，由 safety.parseCardMeta 单点校验）：只做检索/分流元数据，
+     *  不携带权限或激活语义；缺省 = 非卡（不落盘 null，检索体按 isCard:false 标注）。 */
+    cardMeta?: CardMeta;
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
     revision: number;

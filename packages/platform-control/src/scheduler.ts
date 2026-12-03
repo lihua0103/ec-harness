@@ -75,8 +75,11 @@ export class RunScheduler {
         metrics.counter('platform_scheduler_tick_knowledge_usage', undefined, ku.done);
         logger.debug('scheduler.knowledge_usage', ku);
       }
-      // L01: task dispatch never replays legacy run/QC facts into experience storage.
-      // Historical capture rows remain untouched; safe abstractions use the checked API.
+      // ADR-0005 D2 / T04：学习个案 outbox 泵与派发同拍；未配置 sink 时泵如实返回零投递，不丢弃事件。
+      const drained = await this.service.drainKnowledgeCaptureOutbox({ limit: 10 });
+      if (drained.claimed > 0) {
+        logger.debug('scheduler.knowledge_drain', drained);
+      }
     } catch (error) {
       metrics.counter('platform_scheduler_tick_failed');
       logger.error('scheduler.tick_failed', {

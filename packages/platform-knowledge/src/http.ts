@@ -148,9 +148,9 @@ const ROUTES: Record<string, RouteCall> = {
     const raw = body.context;
     if (Object.keys(body).some(key => !['context', 'input'].includes(key)) ||
         !raw || typeof raw !== 'object' || Array.isArray(raw) ||
-        Object.keys(raw).some(key => !['pluginId', 'orgId', 'region'].includes(key)))
+        Object.keys(raw).some(key => !['pluginId', 'orgId', 'region', 'projectId'].includes(key)))
       return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' };
-    return service.captureSafeAbstract(contextFrom(principal, body), body.input as Parameters<KnowledgeService['captureSafeAbstract']>[1]);
+    return service.captureSafeAbstract(contextFrom(principal, body), body.input as Parameters<KnowledgeService['captureSafeAbstract']>[1], principal.actorId);
   },
   '/preferences/get': (service, principal, body) =>
     service.preferencesGetMine(principal, typeof body.pluginId === 'string' ? { pluginId: body.pluginId } : {}),
@@ -209,6 +209,15 @@ const ROUTES: Record<string, RouteCall> = {
       runId: String(body.runId ?? ''),
       usages: Array.isArray(body.usages)
         ? (body.usages as Parameters<KnowledgeService['recordRunKnowledgeUsage']>[1]['usages'])
+        : [],
+    }),
+  // KT-3：规则级采用账（对账四元组）。只传标识与摘要，服务端另做引用校验。
+  '/usage/rules': (service, principal, body) =>
+    service.recordRunRuleUsage(principal, {
+      runId: String(body.runId ?? ''),
+      matrixDigest: String(body.matrixDigest ?? ''),
+      rules: Array.isArray(body.rules)
+        ? (body.rules as Parameters<KnowledgeService['recordRunRuleUsage']>[1]['rules'])
         : [],
     }),
   '/revalidation/request': (service, principal, body) =>
@@ -376,6 +385,7 @@ export interface KnowledgeServiceServerOptions {
 export const SERVICE_ROUTES: ReadonlySet<string> = new Set([
   '/learning/capture-safe',
   '/usage/run',
+  '/usage/rules',
   '/binding/bind',
   '/binding/get',
   '/binding/revalidate',

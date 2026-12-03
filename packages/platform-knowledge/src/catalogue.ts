@@ -1,21 +1,22 @@
-/** 部署侧批准目录（approved catalogue）：唯一允许导入为 CANDIDATE 的抽象方法清单。
+/** 部署侧批准目录（approved catalogue）的加载与精确判定机制。
  *
+ *  目录**内容**由部署/发布方维护（本仓库部署为根目录 `knowledge-catalogue.json`），本文件不含任何
+ *  默认路径或默认条目：bundle config 只接受一个 `path`（绝对路径），指向部署侧批准目录 JSON。
  *  为什么单独成文件：批准权必须属于部署装配方，不能由被检插件自报。插件侧（dm-dvp）只随包发布
  *  抽象方法与主题，不构造 checker、不声明批准；没有本 provider 时知识服务对种子导入失败关闭
  *  （KNOWLEDGE_SAFETY_UNAVAILABLE）。
  *
- *  本文件只登记**摘要（SHA-256）与主题**，不复制方法正文：正文的单一来源仍是被检包，
+ *  目录只登记**摘要（SHA-256）与主题**，不复制方法正文：正文的单一来源仍是被检包，
  *  但任何正文改动都会改变摘要 → 与本目录不再匹配 → 被拒。这正是"改方法必须重新评审"的机械保证。
- *
- *  摘要在评审后登记，来源见 docs/REVIEW 流程（2026-11-29 目录草案）：
- *  - 7 条为本次评审新增（查询类型词表、动态类型映射、表单名语言、字段布尔事实源、
- *    编号粘连切分、派生页并表、人工复核原子粒度）；
- *  - 其余为部署中已安装的历史方法，本次一并纳入同一目录统一收口，正文未改动。
- *  规范：摘要由规范化 JSON（applicability, method, validationStrategy, limitations,
- *  syntheticCases[input,expected], version）计算，字段顺序与 safety.ts 的 checker key 一致。
+ *  摘要计算规则不变：规范化 JSON（applicability, method, validationStrategy, limitations,
+ *  syntheticCases[input,expected], version），字段顺序与 safety.ts 的 checker key 一致。
+ *  条目的 pluginId/reviewedAt/reviewRef 仅用于覆盖报告与追溯，不参与判定。
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
+import { SAFE_SEED_TOPIC_LIMIT } from './safety.js';
 import type { SafeAbstraction, SafetyChecker } from './safety.js';
 
 export const name = 'ec-platform-knowledge-catalogue';
@@ -27,31 +28,113 @@ export interface ApprovedCatalogueEntry {
   digest: string;
   /** 目录自带的 facet topics；调用方不能自选主题。 */
   topics: readonly string[];
+  /** 以下字段仅供覆盖报告与追溯，不参与判定。 */
+  pluginId?: string;
+  reviewedAt?: string;
+  reviewRef?: string;
 }
 
-/** 已评审登记的目录。顺序仅用于阅读，不参与判定。 */
-export const APPROVED_CATALOGUE: readonly ApprovedCatalogueEntry[] = [
-  { knowledgeId: 'dm-dvp.template.discipline', digest: '71773ff945751b6ffbe6ff1a714f761e77589fb6fa3f87913f3bfaf5f47b4437', topics: ['template', 'writer'] },
-  { knowledgeId: 'dm-dvp.firewhen.dialect', digest: '92a68aecc322370f5ddb2a93253adb02d186498f3381bca0ec6727cd192bc695', topics: ['firewhen', 'render'] },
-  { knowledgeId: 'dm-dvp.protocol.extraction', digest: 'b6f65da437887a4b59989a83e3bb9a81b3f5e362ba231ce25e7806a6981e3c59', topics: ['protocol', 'extraction'] },
-  { knowledgeId: 'dm-dvp.uat.boundaries', digest: 'd24dccf095af013d309aaded2f986b56073363854b14547309785be50d7c5305', topics: ['uat', 'boundary'] },
-  { knowledgeId: 'dm-dvp.cases.design', digest: '340c7074495b2d8e565040f2517a79708c793deb301506ce1fb2c9dcacb25265', topics: ['cases', 'design'] },
-  { knowledgeId: 'dm-dvp.changemark.format', digest: '5587e8c94f436ea4ddfa6bda092b22dac7cf8d0b57f9aba58b911d5d0c5b77ec', topics: ['template', 'change-mark'] },
-  { knowledgeId: 'dm-dvp.bulkwrite.scale', digest: '07d788547d1c466dd5ac13f15b77e96f6db63630135127e38f3080596b5f57ed', topics: ['template', 'writer'] },
-  { knowledgeId: 'dm-dvp.conventions.evidence', digest: '796aa15fc411df7e7fffa7e12c328c321f3e84b6077e0c83da79c19bd18d7f10', topics: ['template'] },
-  { knowledgeId: 'dm-dvp.classification.visit-matrix', digest: 'bcd424572d110636f833588f2c2bb2b6683841c39f194e7052a9cca586ceeb4f', topics: ['template', 'design'] },
-  { knowledgeId: 'dm-dvp.id.matrix-suffix', digest: '01d5c42dafbbecb4851ac10ec92b886876fb99cbb42ff721077cf8f8d8483478', topics: ['template'] },
-  { knowledgeId: 'dm-dvp.text.density', digest: '36c6371d8c84cac1d9148be8587832ba11d032ff4f407a5482681022af5d12be', topics: ['template'] },
-  { knowledgeId: 'dm-dvp.template.knobs', digest: 'ba53f7a50b6a508808e57c06f6f5143ea31defda79b53d7ea0b619135eb334ff', topics: ['template', 'writer'] },
-  { knowledgeId: 'dm-dvp.conventions.querytype-vocab', digest: 'bca78dce6a5e952e13719286f7ed74a77d716f0e40777fa766edf55214be7055', topics: ['template', 'writer'] },
-  { knowledgeId: 'dm-dvp.dynamic.type-map', digest: '0f3229e5f67ccfbdd421b540c6cb545b2d489dd3395623e6a1c2b9da37c560de', topics: ['template', 'writer'] },
-  { knowledgeId: 'dm-dvp.conventions.form-name-language', digest: '85f26491e3f4c89e8f02568d4b683b754368fefa49a47f97d9a1ea9b943f5aa5', topics: ['template', 'writer'] },
-  { knowledgeId: 'dm-dvp.fieldlevel.boolean-source', digest: 'ac29f6ce494348399297116ef8d108a359787e9895d6d0c6ccd3dd6367ac8d2d', topics: ['writer', 'template'] },
-  { knowledgeId: 'dm-dvp.id.merged-cell-tokens', digest: '33710576084119a1dd0292254a84cbb9a6bc117a17f5387798db3122dd0e44da', topics: ['template', 'design'] },
-  { knowledgeId: 'dm-dvp.compare.derivations-page', digest: '4ee01b31e9e0f09a47fd5f4beb3d5101116ecbcaa56feca32426cde76ccfd7a0', topics: ['template', 'design'] },
-  { knowledgeId: 'dm-dvp.manualreview.atom-structure', digest: 'c75ff6a6505f7d25385e53f5eef4b9a230f2f92fc195c08ca0e83c0f08f622d8', topics: ['uat', 'design'] },
-  { knowledgeId: 'dm-dvp.template.material-contract', digest: '35ae36ec22b3a77775262f2ae19ea329249a7ecc7177cee63f549fababe50ee0', topics: ['template', 'writer'] },
-];
+/** 部署侧批准目录文件合同：由部署装配方维护，本包只按 `Config.path` 读取与校验。 */
+export interface ApprovedCatalogueFile {
+  schemaVersion: 1;
+  updatedAt?: string;
+  entries: ApprovedCatalogueEntry[];
+}
+
+/** bundle 配置：批准目录 JSON 的绝对路径（部署输入，随部署变化）。 */
+export interface Config {
+  path: string;
+}
+
+const ENTRY_LIMIT = 2000;
+const KNOWLEDGE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+// 与 safety.ts 的 topic 规则一致（其 parseSafeTopics 未导出，这里按同样正则与上限 16 实现）。
+const TOPIC = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/;
+const FILE_KEYS = ['schemaVersion', 'updatedAt', 'entries'];
+const ENTRY_KEYS = ['knowledgeId', 'digest', 'topics', 'pluginId', 'reviewedAt', 'reviewRef'];
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function keysWithin(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Reflect.ownKeys(value).every((key) => typeof key === 'string' && allowed.includes(key));
+}
+
+/** 复用 safety.ts 的 topic 规则：字符串、匹配 TOPIC、去重、上限 SAFE_SEED_TOPIC_LIMIT；空数组合法。 */
+function parseCatalogueTopics(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > SAFE_SEED_TOPIC_LIMIT) return undefined;
+  const topics: string[] = [];
+  const seen = new Set<string>();
+  for (const topic of value) {
+    if (typeof topic !== 'string' || !TOPIC.test(topic) || seen.has(topic)) return undefined;
+    seen.add(topic);
+    topics.push(topic);
+  }
+  return topics;
+}
+
+/** 严格解析批准目录：任何不符抛 KNOWLEDGE_CATALOGUE_INVALID；错误信息只含字段路径，不含文件内容。 */
+export function parseApprovedCatalogue(value: unknown): ApprovedCatalogueEntry[] {
+  const invalid = (field: string) => new Error(`KNOWLEDGE_CATALOGUE_INVALID: ${field}`);
+  if (!isPlainObject(value) || !keysWithin(value, FILE_KEYS)) throw invalid('schemaVersion/updatedAt/entries');
+  if (value.schemaVersion !== 1) throw invalid('schemaVersion');
+  if (value.updatedAt !== undefined && typeof value.updatedAt !== 'string') throw invalid('updatedAt');
+  const rawEntries = value.entries;
+  if (!Array.isArray(rawEntries) || rawEntries.length === 0 || rawEntries.length > ENTRY_LIMIT) throw invalid('entries');
+  const seen = new Set<string>();
+  return rawEntries.map((raw: unknown, index: number) => {
+    if (!isPlainObject(raw) || !keysWithin(raw, ENTRY_KEYS)) throw invalid(`entries[${index}]`);
+    const { knowledgeId, digest, topics, pluginId, reviewedAt, reviewRef } = raw;
+    if (typeof knowledgeId !== 'string' || !KNOWLEDGE_ID.test(knowledgeId)) throw invalid(`entries[${index}].knowledgeId`);
+    if (typeof digest !== 'string' || !HEX64.test(digest)) throw invalid(`entries[${index}].digest`);
+    const parsedTopics = parseCatalogueTopics(topics);
+    if (!parsedTopics) throw invalid(`entries[${index}].topics`);
+    if (pluginId !== undefined && typeof pluginId !== 'string') throw invalid(`entries[${index}].pluginId`);
+    if (reviewedAt !== undefined && typeof reviewedAt !== 'string') throw invalid(`entries[${index}].reviewedAt`);
+    if (reviewRef !== undefined && typeof reviewRef !== 'string') throw invalid(`entries[${index}].reviewRef`);
+    if (seen.has(knowledgeId)) throw invalid('entries[duplicate].knowledgeId');
+    seen.add(knowledgeId);
+    const entry: ApprovedCatalogueEntry = { knowledgeId, digest, topics: Object.freeze(parsedTopics) };
+    if (pluginId !== undefined) entry.pluginId = pluginId;
+    if (reviewedAt !== undefined) entry.reviewedAt = reviewedAt;
+    if (reviewRef !== undefined) entry.reviewRef = reviewRef;
+    return entry;
+  });
+}
+
+/** 从部署路径加载批准目录：相对路径/文件不可读/JSON 或结构非法分别抛对应错误码。 */
+export function loadApprovedCatalogue(path: string): ApprovedCatalogueEntry[] {
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('KNOWLEDGE_CATALOGUE_PATH_INVALID');
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch {
+    throw new Error('KNOWLEDGE_CATALOGUE_UNREADABLE');
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error('KNOWLEDGE_CATALOGUE_INVALID');
+  }
+  return parseApprovedCatalogue(value);
+}
+
+/** bundle 配置校验：只接受 `{ path: <非空绝对路径> }`，其余一律 KNOWLEDGE_CATALOGUE_CONFIG_INVALID。 */
+export function validateConfig(config: unknown): Config {
+  if (!isPlainObject(config) || !keysWithin(config, ['path'])) {
+    throw new Error('KNOWLEDGE_CATALOGUE_CONFIG_INVALID');
+  }
+  const { path } = config;
+  if (typeof path !== 'string' || path.length === 0 || !isAbsolute(path)) {
+    throw new Error('KNOWLEDGE_CATALOGUE_CONFIG_INVALID');
+  }
+  return { path };
+}
 
 /** 规范化摘要：与被检抽象的结构无关的字段顺序固定，换行/缩进不影响结果。 */
 export function abstractionDigest(value: Readonly<SafeAbstraction>): string {
@@ -82,7 +165,9 @@ export function createCatalogueChecker(entries: readonly ApprovedCatalogueEntry[
   };
 }
 
-/** 部署装配入口：只提供 checker，不建知识服务、不写库、不注册工具。 */
-export function apply(ctx: Context): void {
-  ctx.provide('clinicalKnowledgeSafetyChecker', createCatalogueChecker(APPROVED_CATALOGUE));
+/** 部署装配入口：config.path 指向部署侧批准目录；缺失或非法直接抛错（bundle 装配失败，
+ *  知识服务随后取不到 checker，种子导入按既有逻辑失败关闭）。 */
+export function apply(ctx: Context, config: unknown): void {
+  const { path } = validateConfig(config);
+  ctx.provide('clinicalKnowledgeSafetyChecker', createCatalogueChecker(loadApprovedCatalogue(path)));
 }

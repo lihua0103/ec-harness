@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-02",
+  "entries": [
+    {
+      "knowledgeId": "dm-dvp.template.discipline",
+      "digest": "71773ff945751b6ffbe6ff1a714f761e77589fb6fa3f87913f3bfaf5f47b4437",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.firewhen.dialect",
+      "digest": "92a68aecc322370f5ddb2a93253adb02d186498f3381bca0ec6727cd192bc695",
+      "topics": [
+        "firewhen",
+        "render"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.protocol.extraction",
+      "digest": "b6f65da437887a4b59989a83e3bb9a81b3f5e362ba231ce25e7806a6981e3c59",
+      "topics": [
+        "protocol",
+        "extraction"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.uat.boundaries",
+      "digest": "d24dccf095af013d309aaded2f986b56073363854b14547309785be50d7c5305",
+      "topics": [
+        "uat",
+        "boundary"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.cases.design",
+      "digest": "340c7074495b2d8e565040f2517a79708c793deb301506ce1fb2c9dcacb25265",
+      "topics": [
+        "cases",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.changemark.format",
+      "digest": "5587e8c94f436ea4ddfa6bda092b22dac7cf8d0b57f9aba58b911d5d0c5b77ec",
+      "topics": [
+        "template",
+        "change-mark"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.bulkwrite.scale",
+      "digest": "07d788547d1c466dd5ac13f15b77e96f6db63630135127e38f3080596b5f57ed",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.conventions.evidence",
+      "digest": "796aa15fc411df7e7fffa7e12c328c321f3e84b6077e0c83da79c19bd18d7f10",
+      "topics": [
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.classification.visit-matrix",
+      "digest": "bcd424572d110636f833588f2c2bb2b6683841c39f194e7052a9cca586ceeb4f",
+      "topics": [
+        "template",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.id.matrix-suffix",
+      "digest": "01d5c42dafbbecb4851ac10ec92b886876fb99cbb42ff721077cf8f8d8483478",
+      "topics": [
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.text.density",
+      "digest": "36c6371d8c84cac1d9148be8587832ba11d032ff4f407a5482681022af5d12be",
+      "topics": [
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.template.knobs",
+      "digest": "ba53f7a50b6a508808e57c06f6f5143ea31defda79b53d7ea0b619135eb334ff",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.conventions.querytype-vocab",
+      "digest": "bca78dce6a5e952e13719286f7ed74a77d716f0e40777fa766edf55214be7055",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.dynamic.type-map",
+      "digest": "0f3229e5f67ccfbdd421b540c6cb545b2d489dd3395623e6a1c2b9da37c560de",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.conventions.form-name-language",
+      "digest": "85f26491e3f4c89e8f02568d4b683b754368fefa49a47f97d9a1ea9b943f5aa5",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.fieldlevel.boolean-source",
+      "digest": "ac29f6ce494348399297116ef8d108a359787e9895d6d0c6ccd3dd6367ac8d2d",
+      "topics": [
+        "writer",
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.id.merged-cell-tokens",
+      "digest": "33710576084119a1dd0292254a84cbb9a6bc117a17f5387798db3122dd0e44da",
+      "topics": [
+        "template",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.compare.derivations-page",
+      "digest": "4ee01b31e9e0f09a47fd5f4beb3d5101116ecbcaa56feca32426cde76ccfd7a0",
+      "topics": [
+        "template",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.manualreview.atom-structure",
+      "digest": "c75ff6a6505f7d25385e53f5eef4b9a230f2f92fc195c08ca0e83c0f08f622d8",
+      "topics": [
+        "uat",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.template.material-contract",
+      "digest": "35ae36ec22b3a77775262f2ae19ea329249a7ecc7177cee63f549fababe50ee0",
+      "topics": [
+        "template",
+        "writer"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-11-29",
+      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+    },
+    {
+      "knowledgeId": "dm-dvp.visits.evidence",
+      "digest": "06031ebc8a2cf9a72053271e093b79bada3372dd1df144f01f01c41177c5294f",
+      "topics": [
+        "template",
+        "writer",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-12-02",
+      "reviewRef": "2026-12-02 EC 访视适用列填列义务种子（孤儿列整改；随本次工作区变更评审）"
+    },
+    {
+      "knowledgeId": "dm-dvp.visits.conditional-required-matrix",
+      "digest": "661b53d237d803a1aecb46dcc71c3114fe4410ad84d75ea039798c2959a702a5",
+      "topics": [
+        "template",
+        "writer",
+        "design"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-12-03",
+      "reviewRef": "KT-1 场景判定卡 A（合成内容；cardMeta 元数据随卡评审）"
+    },
+    {
+      "knowledgeId": "dm-dvp.datewindow.anchor-unit-boundary",
+      "digest": "3eea33e0a04202aaff76c131dbd673fde60b52fa042e2ec5dc1113178afcf1ee",
+      "topics": [
+        "template",
+        "firewhen"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-12-03",
+      "reviewRef": "KT-1 场景判定卡 B（合成内容；cardMeta 元数据随卡评审）"
+    }
+  ]
+}

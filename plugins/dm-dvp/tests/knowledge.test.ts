@@ -159,7 +159,7 @@ test('missing checker fails closed; partial catalogue rejects the whole batch; s
       title: 'legacy', problemSignal: 'p', cause: 'c', method: 'm', scenarios: ['dvp'], edc: [], topics: ['change-mark'],
       preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
     }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-    assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-dvp.unapproved', topics: [], abstraction: {
+    assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-dvp.unapproved', topics: [], cardMeta: null, abstraction: {
       applicability: ['合成未批准主题'], method: '合成未批准正文', validationStrategy: '合成未批准断言',
       limitations: ['仅合成'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
     } }), /KNOWLEDGE_SAFETY_REJECTED/);
@@ -174,6 +174,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
   const makeContext = (knowledge: Record<string, unknown>) => ({
     clinicalKnowledge: knowledge,
     effect: (fn: () => unknown) => { const value = fn(); if (typeof value === 'function') cleanups.push(value as () => unknown); },
+    inject: () => {},
     skills: { register: () => () => {} },
     tools: { register: (tool: { name: string; execute: (args: unknown, exec: unknown) => Promise<string> }) => { tools.push(tool); } },
   });
@@ -184,7 +185,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       apply(makeContext(bare as unknown as Record<string, unknown>) as never);
       const status = tools.find((tool) => tool.name === 'dm_dvp_status');
       assert.ok(status, '插件装配必须完成并注册状态工具');
-      const payload = (await status!.execute({}, {})) as unknown as Record<string, any>;
+      const payload = (await status!.execute({}, { signal: new AbortController().signal })) as unknown as Record<string, any>;
       assert.equal(payload.knowledge.seedState.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
       assert.ok(tools.some((tool) => tool.name === 'dm_dvp_validate_rules'), '普通工具不得因种子降级而缺失');
     } finally { bare.close(); }
@@ -193,7 +194,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
     try {
       apply(makeContext(installed as unknown as Record<string, unknown>) as never);
       const status = tools.find((tool) => tool.name === 'dm_dvp_status');
-      const payload = (await status!.execute({}, {})) as unknown as Record<string, any>;
+      const payload = (await status!.execute({}, { signal: new AbortController().signal })) as unknown as Record<string, any>;
       assert.equal(payload.knowledge.seedState.result.imported, dvpSeeds.length);
     } finally { installed.close(); }
   } finally {
@@ -204,8 +205,13 @@ test('without a deployment checker plugin assembly still mounts and reports seed
 });
 
 test('deployment catalogue approves exactly the installed seeds (drift requires re-review)', async () => {
-  const { APPROVED_CATALOGUE, createCatalogueChecker } = await import('@ec-clinical/platform-knowledge/catalogue');
-  const checker = createCatalogueChecker(APPROVED_CATALOGUE);
+  // 批准目录是部署侧数据（仓库根 knowledge-catalogue.json），平台包只提供判定机制；本用例读真实目录文件。
+  const { createCatalogueChecker } = await import('@ec-clinical/platform-knowledge/catalogue');
+  const catalogue = JSON.parse(
+    readFileSync(new URL('../../../knowledge-catalogue.json', import.meta.url), 'utf8'),
+  ) as { entries: Array<{ knowledgeId: string; digest: string; topics: string[] }> };
+  const approved = catalogue.entries.filter((entry) => entry.knowledgeId.startsWith('dm-dvp.'));
+  const checker = createCatalogueChecker(approved);
   // 目录必须逐条覆盖当前随包发布的种子：改正文必须同步改摘要并重新评审，否则导入被拒（失败关闭）。
   for (const seed of dvpSeeds) {
     assert.equal(
@@ -214,7 +220,7 @@ test('deployment catalogue approves exactly the installed seeds (drift requires 
     );
   }
   assert.deepEqual(
-    APPROVED_CATALOGUE.map((entry) => entry.knowledgeId).sort(),
+    approved.map((entry) => entry.knowledgeId).sort(),
     dvpSeeds.map((seed) => seed.knowledgeId).sort(),
   );
   const first = dvpSeeds[0];

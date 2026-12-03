@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService, runKnowledgeOf, type RunExecutor, type RunKnowledgeBinder } from '../src/service.js';
-import { knowledgeServiceBinder } from '../src/bootstrap.js';
+import { knowledgeServiceBinder, attachInProcessKnowledgeBinder } from '../src/bootstrap.js';
 import { PlatformError } from '../src/registry.js';
 import { KnowledgeService } from '@ec-clinical/platform-knowledge';
 import type { Principal } from '../src/policy.js';
@@ -223,6 +223,53 @@ test('D14: a run created without a binding cannot dispatch once the deployment r
     );
     assert.equal(ctx.service.getRun(run.runId, operator).snapshot.state, 'QUEUED');
     assert.equal(ctx.service.attempts(run.runId, operator).length, 0);
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('KT-0e: a same-process authoritative service assembles the synchronous binder in service mode', async () => {
+  const ctx = await setup('unconfigured');
+  ctx.service.setKnowledgeScope({ mode: 'enterprise', orgId: 'acme', region: 'eu' });
+  const enterprise: Principal = { actorId: 'user:kt0e', kind: 'operator', orgId: 'acme', region: 'eu' };
+  try {
+    assert.equal(attachInProcessKnowledgeBinder(ctx.service, ctx.knowledge), true, '同进程权威服务必须装配同步绑定器');
+    assert.equal(ctx.service.knowledgeBindingPolicyOf(), 'service');
+    const run = ctx.service.createWorkRun(ctx.workId, {}, enterprise);
+    const bound = runKnowledgeOf(run);
+    assert.ok(bound, '装配后知识应用真实绑定');
+    assert.equal(bound.bindingMode, 'service');
+    assert.match(bound.bindDigest!, /^[a-f0-9]{64}$/);
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('KT-0e: a remote service URL never fakes a synchronous binder — fail closed, no file fallback', async () => {
+  // 远程 knowledgeServiceUrl 分支把政策设为 service；HTTP 是异步通道，装配不上就不许装。
+  const ctx = await setup('service');
+  try {
+    assert.equal(
+      attachInProcessKnowledgeBinder(ctx.service, ctx.knowledge, { remoteServiceConfigured: true }),
+      false,
+    );
+    assert.equal(ctx.service.knowledgeBindingPolicyOf(), 'service');
+    assert.throws(
+      () => ctx.service.createWorkRun(ctx.workId, {}, operator),
+      isPlatformError('RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE'),
+    );
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('KT-0e: an explicit development-double choice is not overridden by the in-process assembler', async () => {
+  const ctx = await setup('development-double');
+  try {
+    assert.equal(attachInProcessKnowledgeBinder(ctx.service, ctx.knowledge), false, '显式文件替身选择不被覆盖');
+    assert.equal(ctx.service.knowledgeBindingPolicyOf(), 'development-double');
+    const run = ctx.service.createWorkRun(ctx.workId, {}, operator);
+    assert.equal(run.knowledge, undefined, 'development-double 无源时如实缺省，不假装已绑定');
   } finally {
     await teardown(ctx);
   }

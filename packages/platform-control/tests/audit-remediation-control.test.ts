@@ -100,26 +100,38 @@ test('B04 retry and queued dispatch recheck revoked original model approval', as
   assert.equal(calls, 0);
 });
 
-test('L01 ordinary run facts do not enqueue real content for learning', async t => {
+test('ADR-0005 D2 learning cases carry identifiers only; unshaped payloads never persist', async t => {
   const { service } = await fixture(t, { kind: 'sensitive-outcome', async dispatch(i) {
     // Synthetic already-cleaned failure: this fixture proves a fully torn-down launch domain so the
     // run may reach a diagnostic terminal state; the audit assertion below stays about learning content.
     return { launchId: i.launchId!, fencingToken: i.fencingToken!, outcome: Promise.resolve({ status: 'failed' as const, error: 'SYNTHETIC_SENSITIVE_MARKER', exitProven: true, cleanedUp: true }) };
   }, async cancel() { return false; } });
   let deliveries = 0;
-  assert.throws(() => service.setKnowledgeCaptureSink(() => { deliveries++; }), code('KNOWLEDGE_LEGACY_CAPTURE_DISABLED'));
+  // The capture channel is open again (ADR-0005 L-A): the sink accepts events and reports an outcome.
+  service.setKnowledgeCaptureSink(() => { deliveries++; return { outcome: 'PENDING_ANALYSIS' }; });
   const run = service.createRun('listing', '1.0.0', {}, operator);
   await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(service.getRun(run.runId, operator).snapshot.state, 'FAILED');
-  await assert.rejects(service.drainKnowledgeCaptureOutbox(), code('KNOWLEDGE_LEGACY_CAPTURE_DISABLED'));
-  // Replay is an operator reconciliation action (a service principal is not allowed to run it);
-  // the legacy capture channel itself is disabled regardless of who asks.
-  assert.throws(() => service.replayKnowledgeCaptureDeadLetters(operator), code('KNOWLEDGE_LEGACY_CAPTURE_DISABLED'));
-  assert.throws(() => probe(service).store.knowledgeOutboxEnqueue('run', 'synthetic', { text: 'SYNTHETIC_SENSITIVE_MARKER' }, new Date().toISOString()), code('KNOWLEDGE_LEGACY_CAPTURE_DISABLED'));
+  // A run without a bound knowledge plugin opens no case: nothing is delivered or queued.
+  const drained = await service.drainKnowledgeCaptureOutbox();
+  assert.deepEqual(drained, { claimed: 0, done: 0, retried: 0, dead: 0 });
   assert.equal(deliveries, 0);
-  const counts = service.knowledgeCaptureOutboxStatus();
-  assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), 0);
+  // The error message of the failed run (SYNTHETIC_SENSITIVE_MARKER) never reaches the experience side.
+  assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+  // L01-A #5: an unshaped payload is refused before persistence — at the service and at the store boundary.
+  assert.throws(
+    () => probe(service).store.knowledgeOutboxEnqueue('learning-case', 'synthetic', { text: 'SYNTHETIC_SENSITIVE_MARKER' }, new Date().toISOString()),
+    code('KNOWLEDGE_CASE_PAYLOAD_INVALID'),
+  );
+  assert.throws(
+    () => probe(service).store.knowledgeOutboxEnqueue('learning-case', 'synthetic', { eventId: 'e', contributor: 'platform-control', projectionVersion: 'l01-case/1', kind: 'run.failed', runId: 'r', pluginId: 'p', note: 'SYNTHETIC_SENSITIVE_MARKER' }, new Date().toISOString()),
+    code('KNOWLEDGE_CASE_PAYLOAD_INVALID'),
+  );
+  assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+  // Replay stays an operator reconciliation action: a service principal is still not allowed to run it.
+  assert.throws(() => service.replayKnowledgeCaptureDeadLetters(supervisor), code('PLATFORM_AUTHORIZATION_DENIED'));
+  assert.deepEqual(service.replayKnowledgeCaptureDeadLetters(operator), { replayed: 0 });
 });
 
 for (const viaOutbox of [false, true]) test(`B03 closure ownership survives restart, outbox=${viaOutbox}`, async t => {

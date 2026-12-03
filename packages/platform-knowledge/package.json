@@ -16,7 +16,9 @@
     "./identity-scope": "./lib/identity-scope.js",
     "./learning": "./lib/learning.js",
     "./preferences": "./lib/preferences.js",
-    "./safety": "./lib/safety.js"
+    "./safety": "./lib/safety.js",
+    "./retrieval": "./lib/retrieval.js",
+    "./binding": "./lib/binding.js"
   },
   "files": [
     "lib",

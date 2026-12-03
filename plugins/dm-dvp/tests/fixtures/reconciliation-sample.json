@@ -1,0 +1,181 @@
+{
+  "runId": "run-synth-2026-12-03",
+  "snapshot": [
+    {
+      "knowledgeId": "dm-dvp.visits.evidence",
+      "revision": 1,
+      "contentDigest": "1605ae00af6f46402f489a005cd5c200b41fca009d15320003427a00007a2238"
+    },
+    {
+      "knowledgeId": "dm-dvp.firewhen.dialect",
+      "revision": 1,
+      "contentDigest": "dafc8680b5807400230994004e2c3400f8aa5400be1df400cb19140095c5b400"
+    },
+    {
+      "knowledgeId": "dm-dvp.template.columns",
+      "revision": 2,
+      "contentDigest": "39b1b1009a968d00bf1038009af80800be0b9800033fe8004ae5f83828dbf000"
+    }
+  ],
+  "claims": {
+    "rules": [
+      {
+        "ruleId": "EC-VISIT-001",
+        "knowledgeRefs": [
+          {
+            "knowledgeId": "dm-dvp.visits.evidence",
+            "revision": 1,
+            "contentDigest": "1605ae00af6f46402f489a005cd5c200b41fca009d15320003427a00007a2238"
+          },
+          {
+            "knowledgeId": "dm-dvp.firewhen.dialect",
+            "revision": 1,
+            "contentDigest": "dafc8680b5807400230994004e2c3400f8aa5400be1df400cb19140095c5b400"
+          }
+        ],
+        "evidenceRefs": [
+          {
+            "slot": "ALS#Form.VISITS#row:12",
+            "contentDigest": "7b777a00550b2200e619aa0046b99200937f5a0036a582003e148a006ccaf200"
+          },
+          {
+            "slot": "PROTOCOL#section:4.1",
+            "contentDigest": "f9f6ba0076b96000482e1000247d00009f39300057f9a00044095000ae574000"
+          }
+        ],
+        "artifactRef": {
+          "sha256": "d0257a00672122004d77aa00edbf9200850d5a00541b8200bd528a007e30f200",
+          "page": "Edit Checks",
+          "rowKey": "EC-VISIT-001"
+        }
+      },
+      {
+        "ruleId": "EC-VISIT-002",
+        "knowledgeRefs": [
+          {
+            "knowledgeId": "dm-dvp.visits.evidence",
+            "revision": 2,
+            "contentDigest": "57cbfc0070a27c005ef6fc0097f17c002d99fc003d587c00fc74fc000a977c00"
+          }
+        ],
+        "evidenceRefs": [
+          {
+            "slot": "ALS#Form.VISITS#row:13",
+            "contentDigest": "bd3dc900dc8cc40063a7a4005a590400af1ee400519f4400df8824007fef8400"
+          }
+        ],
+        "artifactRef": {
+          "sha256": "d0257a00672122004d77aa00edbf9200850d5a00541b8200bd528a007e30f200",
+          "page": "Edit Checks",
+          "rowKey": "EC-VISIT-002"
+        }
+      },
+      {
+        "ruleId": "EC-FIELD-003",
+        "knowledgeRefs": [
+          {
+            "knowledgeId": "dm-dvp.template.columns",
+            "revision": 2,
+            "contentDigest": "39b1b1009a968d00bf1038009af80800be0b9800033fe8004ae5f83828dbf000"
+          }
+        ],
+        "evidenceRefs": [],
+        "artifactRef": null
+      }
+    ]
+  },
+  "matrix": {
+    "runId": "run-synth-2026-12-03",
+    "matrixDigest": "4979128eb8350da470402fee36031502944005553faf1ed556b559662b8c11b7",
+    "rules": [
+      {
+        "ruleId": "EC-FIELD-003",
+        "knowledgeRefs": [
+          {
+            "knowledgeId": "dm-dvp.template.columns",
+            "revision": 2,
+            "contentDigest": "39b1b1009a968d00bf1038009af80800be0b9800033fe8004ae5f83828dbf000",
+            "retrieved": true,
+            "used": true,
+            "validated": false
+          }
+        ],
+        "evidenceRefs": [],
+        "artifactRef": null,
+        "annotation": null
+      },
+      {
+        "ruleId": "EC-VISIT-001",
+        "knowledgeRefs": [
+          {
+            "knowledgeId": "dm-dvp.firewhen.dialect",
+            "revision": 1,
+            "contentDigest": "dafc8680b5807400230994004e2c3400f8aa5400be1df400cb19140095c5b400",
+            "retrieved": true,
+            "used": true,
+            "validated": false
+          },
+          {
+            "knowledgeId": "dm-dvp.visits.evidence",
+            "revision": 1,
+            "contentDigest": "1605ae00af6f46402f489a005cd5c200b41fca009d15320003427a00007a2238",
+            "retrieved": true,
+            "used": true,
+            "validated": false
+          }
+        ],
+        "evidenceRefs": [
+          {
+            "slot": "ALS#Form.VISITS#row:12",
+            "contentDigest": "7b777a00550b2200e619aa0046b99200937f5a0036a582003e148a006ccaf200"
+          },
+          {
+            "slot": "PROTOCOL#section:4.1",
+            "contentDigest": "f9f6ba0076b96000482e1000247d00009f39300057f9a00044095000ae574000"
+          }
+        ],
+        "artifactRef": {
+          "sha256": "d0257a00672122004d77aa00edbf9200850d5a00541b8200bd528a007e30f200",
+          "page": "Edit Checks",
+          "rowKey": "EC-VISIT-001"
+        },
+        "annotation": null
+      },
+      {
+        "ruleId": "EC-VISIT-002",
+        "knowledgeRefs": [
+          {
+            "knowledgeId": "dm-dvp.visits.evidence",
+            "revision": 2,
+            "contentDigest": "57cbfc0070a27c005ef6fc0097f17c002d99fc003d587c00fc74fc000a977c00",
+            "retrieved": false,
+            "used": false,
+            "validated": false
+          }
+        ],
+        "evidenceRefs": [
+          {
+            "slot": "ALS#Form.VISITS#row:13",
+            "contentDigest": "bd3dc900dc8cc40063a7a4005a590400af1ee400519f4400df8824007fef8400"
+          }
+        ],
+        "artifactRef": {
+          "sha256": "d0257a00672122004d77aa00edbf9200850d5a00541b8200bd528a007e30f200",
+          "page": "Edit Checks",
+          "rowKey": "EC-VISIT-002"
+        },
+        "annotation": "dm-dvp.visits.evidence@2 不在快照修订集合内，可能已撤回或更版"
+      }
+    ],
+    "gaps": [
+      {
+        "ruleId": "EC-FIELD-003",
+        "code": "MISSING_EVIDENCE"
+      },
+      {
+        "ruleId": "EC-FIELD-003",
+        "code": "MISSING_ARTIFACT"
+      }
+    ]
+  }
+}

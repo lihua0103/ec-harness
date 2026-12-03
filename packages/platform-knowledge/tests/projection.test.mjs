@@ -1,7 +1,7 @@
-// M2-02：事件到候选。投影按 (eventId, contributor, projectionVersion) 幂等；无证据如实记录结局；
-// 候选失败只记台账，不产生“已验证”或业务状态变化。
-// L01 边界之后：captureFromProjection 写入口一律 KNOWLEDGE_SAFE_ABSTRACT_REQUIRED 且无副作用；
-// 历史投影台账由 KnowledgeStore 直接构造合成行，验证读侧结局/认领/指标语义保持不变。
+// M2-02 / ADR-0005 D2：事件到学习个案（个案只有标识与摘要，个案永远不是知识）。
+// 投影按 (eventId, contributor, projectionVersion) 幂等：重复投递返回原结局、不重复打开个案；
+// draft 路径保持关闭（候选只能经 captureSafeAbstract + sourceCaseId）；
+// 无证据投递显式记录结局；历史投影台账由 KnowledgeStore 直接构造合成行，读侧结局/认领/指标语义不变。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,12 +12,6 @@ import { safeChecker } from './fixtures/safe-catalogue.mjs';
 import { withLegacyStore, seedLegacyProjection } from './fixtures/legacy-store.mjs';
 
 const ctx = { pluginId: 'p', projectId: 'proj-a' };
-const draft = (method = 'm') => ({
-  knowledgeId: 'projection.method', scope: 'project', pluginId: 'p', projectId: 'proj-a', kind: 'scenario_method',
-  title: '投影方法', problemSignal: 'p', cause: 'c', method,
-  scenarios: [], edc: [], topics: ['projection'], preconditions: ['p'], notApplicable: ['n'],
-  counterexamples: ['c'], sources: ['s'],
-});
 const event = (overrides = {}) => ({
   eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1',
   kind: 'run.failed', runId: 'run-1', ...overrides,
@@ -36,7 +30,7 @@ const makeService = () => {
     },
   };
 };
-/** 存量投影台账行（边界之前已存在的形态）：直接写临时库，不经过已关闭的写入口。 */
+/** 存量投影台账行（边界之前已存在的形态）：直接写临时库，不经过服务写入口。 */
 const seed = (path, over = {}) =>
   withLegacyStore(path, (store) =>
     seedLegacyProjection(store, {
@@ -47,70 +41,83 @@ const seed = (path, over = {}) =>
     }),
   );
 
-test('the same trusted event delivered twice yields one candidate and one projection record', () => {
+test('the same trusted event delivered twice yields one case and one projection record', () => {
   const { root, path, service, close } = makeService();
   try {
-    // 写入口关闭：两次投递都被拒，没有候选、没有台账（不会产生半个投影）。
-    assert.throws(
-      () => service.captureFromProjection(ctx, { event: event(), draft: draft() }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.throws(
-      () => service.captureFromProjection(ctx, { event: event(), draft: draft() }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
+    const first = service.captureFromProjection(ctx, { event: event(), disposition: 'PENDING_ANALYSIS' });
+    assert.equal(first.outcome, 'PENDING_ANALYSIS');
+    assert.equal(first.duplicate, false);
+    const second = service.captureFromProjection(ctx, { event: event(), disposition: 'PENDING_ANALYSIS' });
+    assert.equal(second.projectionKey, first.projectionKey, '同一事件同键幂等');
+    assert.equal(second.outcome, 'PENDING_ANALYSIS');
+    assert.equal(second.duplicate, true, '重复投递返回原结局');
+    // PENDING_ANALYSIS 同拍打开恰好一个学习个案；重复投递不重复开案。
+    assert.equal(service.learningCases(ctx).length, 1);
+    assert.equal(service.learningCases(ctx)[0].status, 'PENDING');
+    assert.equal(service.learningCases(ctx)[0].sourceEvent.eventId, 'run-1');
+    assert.equal(service.listProjections(ctx).length, 1);
+    assert.equal(service.projectionMetrics(ctx).delivered, 1);
+    assert.equal(service.projectionMetrics(ctx).pendingAnalysis, 1);
+    // 个案不是知识：不进修订表、不进索引。
     assert.throws(() => service.get(ctx, 'projection.method'), /KNOWLEDGE_NOT_FOUND/);
-    assert.equal(service.listProjections(ctx).length, 0);
-    assert.equal(service.projectionMetrics(ctx).delivered, 0);
+    assert.equal(service.search(ctx).total, 0);
 
     // 历史台账：同一 (eventId, contributor, projectionVersion) 只有一个键。
-    const first = seed(path, {
-      projectionKey: 'legacy-run-1',
-      eventId: 'run-1',
+    const legacy = seed(path, {
+      projectionKey: 'legacy-run-2',
+      eventId: 'run-2',
       outcome: 'CANDIDATE',
       knowledgeId: 'projection.method',
-      detail: { runId: 'run-1', revision: 1 },
+      detail: { runId: 'run-2', revision: 1 },
     });
-    assert.equal(first.outcome, 'CANDIDATE');
-    const listed = service.listProjections(ctx);
-    assert.equal(listed.length, 1);
-    assert.equal(listed[0].projectionKey, first.projectionKey);
-    assert.equal(listed[0].knowledgeId, 'projection.method');
-    // 重复投递同一事件不得产生第二个台账行（主键/唯一索引兜底）。
+    assert.equal(legacy.outcome, 'CANDIDATE');
     withLegacyStore(path, (store) =>
-      assert.throws(() => store.recordProjection(first), /UNIQUE|PRIMARY|constraint/i),
+      assert.throws(() => store.recordProjection(legacy), /UNIQUE|PRIMARY|constraint/i),
     );
-    assert.equal(service.listProjections(ctx).length, 1, '重复投递不得产生新台账行');
-    assert.equal(service.projectionMetrics(ctx).delivered, 1);
+    assert.equal(service.listProjections(ctx).length, 2, '重复投递不得产生新台账行');
   } finally {
     close();
   }
 });
 
-test('events without reusable evidence record an explicit outcome, and conflicts never pretend to be candidates', () => {
+test('events without reusable evidence record an explicit outcome; draft/context gates stay closed', () => {
   const { root, path, service, close } = makeService();
   try {
-    // 写入口关闭：即使上下文不完整也在写边界处拒绝（原 EVENT_CONTEXT_REQUIRED 不再可达）。
+    // draft 路径保持关闭：候选不能从投影投递进入。
     assert.throws(
-      () => service.captureFromProjection({ pluginId: 'p' }, { event: event({ eventId: 'run-4' }), draft: draft() }),
+      () => service.captureFromProjection(ctx, { event: event({ eventId: 'run-draft' }), draft: { anything: true } }),
       /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
     );
+    // 上下文不完整（缺 projectId）：显式拒绝，不猜测。
+    assert.throws(
+      () => service.captureFromProjection({ pluginId: 'p' }, { event: event({ eventId: 'run-4' }) }),
+      /KNOWLEDGE_EVENT_CONTEXT_REQUIRED/,
+    );
     assert.equal(service.listProjections(ctx).length, 0);
+    assert.equal(service.learningCases(ctx).length, 0);
 
-    // 历史台账：无证据的投递如实记录显式结局（不猜测、不伪造候选）。
-    seed(path, { projectionKey: 'legacy-run-2', eventId: 'run-2', outcome: 'NO_REUSABLE_CONCLUSION', detail: { reason: 'NO_DRAFT_SUPPLIED' } });
-    seed(path, { projectionKey: 'legacy-run-3', eventId: 'run-3', outcome: 'PENDING_ANALYSIS', detail: { reason: 'NO_DRAFT_SUPPLIED' } });
+    // 全局学习开关停用：投递失败关闭（租户键缺失回落全局开关）。
+    service.setLearningEnabled({ actorId: 'user:op', kind: 'operator' }, false);
+    assert.throws(
+      () => service.captureFromProjection(ctx, { event: event({ eventId: 'run-off' }), disposition: 'PENDING_ANALYSIS' }),
+      /LEARNING_DISABLED/,
+    );
+    service.setLearningEnabled({ actorId: 'user:op', kind: 'operator' }, true);
+
+    // 无证据的投递如实记录显式结局（不猜测、不伪造候选）。
+    const none = service.captureFromProjection(ctx, { event: event({ eventId: 'run-2' }) });
+    assert.equal(none.outcome, 'NO_REUSABLE_CONCLUSION');
+    assert.equal(none.duplicate, false);
+    assert.equal(service.learningCases(ctx).length, 0, '无 PENDING_ANALYSIS 处置不开案');
+    // 冲突是显式结局（历史行），不是候选，也不覆盖已有记录。
     seed(path, {
       projectionKey: 'legacy-run-5', eventId: 'run-5', projectionVersion: '2',
       outcome: 'CONFLICT', detail: { runId: 'run-5', reason: 'KNOWLEDGE_REVISION_STALE' },
     });
     const byEvent = new Map(service.listProjections(ctx).map((item) => [item.eventId, item]));
     assert.equal(byEvent.get('run-2').outcome, 'NO_REUSABLE_CONCLUSION');
-    assert.equal(byEvent.get('run-3').outcome, 'PENDING_ANALYSIS');
-    // 冲突是显式结局，不是候选，也不覆盖已有候选。
     assert.equal(byEvent.get('run-5').outcome, 'CONFLICT');
     assert.match(byEvent.get('run-5').detail.reason, /KNOWLEDGE_REVISION_STALE/);
-    assert.throws(() => service.get(ctx, 'projection.method'), /KNOWLEDGE_NOT_FOUND/);
     assert.equal(service.projectionMetrics(ctx).candidate, 0, 'CONFLICT 不计为候选产出');
   } finally {
     close();
@@ -120,18 +127,9 @@ test('events without reusable evidence record an explicit outcome, and conflicts
 test('R5 认领与指标：outbox 投递不等于学习完成，认领/产出如实统计', () => {
   const { root, path, service, close } = makeService();
   try {
-    // 写入口关闭：三条投递都不落台账。
-    for (const eventId of ['run-a', 'run-b', 'run-c']) {
-      assert.throws(
-        () => service.captureFromProjection(ctx, { event: event({ eventId }), disposition: 'PENDING_ANALYSIS' }),
-        /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-      );
-    }
-    assert.equal(service.projectionMetrics(ctx).delivered, 0);
-
-    // 历史台账：一条待分析、一条明确不产出、一条产出候选（存量行）。
-    seed(path, { projectionKey: 'legacy-run-a', eventId: 'run-a', outcome: 'PENDING_ANALYSIS', detail: { runId: 'run-a' } });
-    seed(path, { projectionKey: 'legacy-run-b', eventId: 'run-b', outcome: 'NO_REUSABLE_CONCLUSION', detail: { runId: 'run-b' } });
+    // 真实投递：一条待分析、一条明确不产出；候选产出（run-c）是存量历史行。
+    service.captureFromProjection(ctx, { event: event({ eventId: 'run-a' }), disposition: 'PENDING_ANALYSIS' });
+    service.captureFromProjection(ctx, { event: event({ eventId: 'run-b' }) });
     seed(path, {
       projectionKey: 'legacy-run-c', eventId: 'run-c', outcome: 'CANDIDATE',
       knowledgeId: 'projection.method', detail: { runId: 'run-c', revision: 1 },

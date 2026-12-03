@@ -1,5 +1,6 @@
-/** L3 学习个案与提案（T04/T05，开发设计 §5 learning.proposeFromCase / §6 合成例）：
- *  L01 边界之后：学习个案打开与提案写入一律 KNOWLEDGE_SAFE_ABSTRACT_REQUIRED 且无持久副作用；
+/** L3 学习个案与提案（T04/T05，ADR-0005 §5 learning.proposeFromCase / §6 合成例）：
+ *  开案（learningCaseOpen）按幂等键打开 PENDING 个案——个案只有标识与摘要、永远不是知识（ADR-0005 D2）；
+ *  提案（proposeFromCase）写入口保持关闭：候选只能经 captureSafeAbstract + sourceCaseId（ADR-0005 D3）；
  *  历史个案/投影台账由 KnowledgeStore 直接构造合成行（边界之前已存在的形态），
  *  读侧继续兼容：幂等键唯一、显式贡献确认、去项目化/禁 scope 升级/禁直接 ACTIVE、
  *  幂等台账同内容原回执/异内容冲突、NO_REUSABLE 是有效结局、租户与项目隔离。 */
@@ -90,31 +91,28 @@ const seedLegacyCase = (path, over = {}) => {
 const proposalDraftDigest = (draft) =>
   digest(normalizeDraft({ ...draft, scope: 'plugin', pluginId: 'dm-dvp' }));
 
-test('个案打开写入口已关闭且无副作用；历史个案按 (tenant, pluginId, eventId, hypothesisKey) 唯一', () => {
+test('个案打开按 (tenant, pluginId, eventId, hypothesisKey) 幂等；重复投递不重复开案', () => {
   const { root, path, service, close } = makeService();
   try {
     const input = { sourceEvent: sourceEvent('run-42'), hypothesisKey: 'missing-vs-na' };
-    assert.throws(
-      () => service.learningCaseOpen(context(), input),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-      '个案打开入口已关闭',
-    );
-    // 重复投递同样被拒：拒绝不得留下半个个案或投影台账（幂等拒绝无副作用）。
-    assert.throws(() => service.learningCaseOpen(context(), input), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-    assert.deepEqual(service.learningCases(context()), [], '被拒的打开没有产生个案');
-    assert.equal(service.listProjections(context()).length, 0, '被拒的打开没有产生投影台账');
-
-    // 历史个案读取：同事件不同假设是两个个案；同键只有一行（唯一索引是幂等语义的数据基础）。
-    const first = seedLegacyCase(path);
+    const opened = service.learningCaseOpen(context(), input);
+    assert.ok(opened.case?.caseId, '开案返回个案标识');
+    assert.equal(opened.duplicate, false);
+    assert.equal(opened.case.status, 'PENDING');
+    const reopened = service.learningCaseOpen(context(), input);
+    assert.equal(reopened.case.caseId, opened.case.caseId, '同事件同假设重开返回原个案');
+    assert.equal(reopened.duplicate, true);
+    assert.equal(service.learningCases(context()).length, 1, '重复投递不产生第二个个案');
+    // 同事件不同假设是两个个案；同键只有一行（唯一索引是幂等语义的数据基础）。
     const second = seedLegacyCase(path, { hypothesisKey: 'edc-scope', projectionVersion: '2' });
     const listed = service.learningCases(context());
     assert.equal(listed.length, 2);
-    assert.deepEqual(listed.map((c) => c.caseId).sort(), [first.caseId, second.caseId].sort());
+    assert.deepEqual(listed.map((c) => c.caseId).sort(), [opened.case.caseId, second.caseId].sort());
     withLegacyStore(path, (store) => {
-      assert.throws(() => store.learningCaseInsert(first), /UNIQUE|constraint/i, '同一幂等键不得写入第二个个案');
+      assert.throws(() => store.learningCaseInsert(opened.case), /UNIQUE|constraint/i, '同一幂等键不得写入第二个个案');
       assert.equal(
         store.learningCaseByEventKey({ orgId: 'acme', region: 'eu' }, 'dm-dvp', 'run-42', 'missing-vs-na')?.caseId,
-        first.caseId,
+        opened.case.caseId,
       );
     });
   } finally {

@@ -1,7 +1,9 @@
 import { type SafeSeed, type SafetyChecker, type SafeCaptureInput, type SafeCaptureResult } from './safety.js';
+import { type HygieneChecker } from './hygiene.js';
 import { KnowledgeStore } from './store.js';
 import type { CitationRecord, ProjectionOutcome, ProjectionRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageSummary } from './store.js';
 import { type KnowledgeSnapshot } from './snapshot-readonly.js';
+import { type RunInputManifest } from './retrieval.js';
 import { type BindInput, type KnowledgeBind, type ReadPinnedInput, type RevalidateResult, type RunBindingResolution } from './binding.js';
 import { KnowledgeAgentRegistry } from './manifest.js';
 import type { KnowledgeEvidence, KnowledgeRef } from './evidence.js';
@@ -26,10 +28,14 @@ export declare class KnowledgeService {
     /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
     private readonly agentRegistry;
     private readonly safetyChecker?;
+    /** ADR-0005 D4：学习候选走独立卫生检查（默认平台实现；显式传 null 表示部署未装配 → 候选写入失败关闭）。
+     *  种子导入（importSeeds）与 capture 仍走精确目录 safetyChecker，不受本检查器影响。 */
+    private readonly hygieneChecker;
     /** L01-C：纠正阈值自动召回是**显式 opt-in** 的部署策略；未配置时纠正只记账，绝不自动撤回。 */
     private readonly autoRecallThreshold?;
     constructor(path: string, options?: {
         safetyChecker?: SafetyChecker;
+        hygieneChecker?: HygieneChecker | null;
         feedbackPolicy?: {
             autoRecall?: {
                 correctionsThreshold: number;
@@ -37,9 +43,16 @@ export declare class KnowledgeService {
         };
     });
     /** Only restricted, independently checked abstractions may enter experience storage.
-     * The checker is trusted installed code, never a request/model-supplied approval. */
-    captureSafeAbstract(context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>, input: SafeCaptureInput): SafeCaptureResult;
+     * The checker is trusted installed code, never a request/model-supplied approval.
+     * ADR-0005 D3/D4：学习候选必须带 PENDING 来源个案（sourceCaseId），经平台卫生检查器放行后
+     * 止于 CANDIDATE，并把个案推进到 PROPOSED（回写提案人/修订）；种子导入不受本方法影响。 */
+    captureSafeAbstract(context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>, input: SafeCaptureInput, proposedBy?: string): SafeCaptureResult;
     private safeDraft;
+    /** KT-1/D-GAP2：卡声明的冲突目标必须真实存在且对卡的 scope 可达，否则拒绝写入。
+     *  可达性：shared 只引用 shared；plugin 引用 shared 或同插件 plugin；project 只引用 shared 或同项目记录；
+     *  租户/区域必须一致（借道 store 的 latest 修订与既有 visible() 语义，不让卡声明成为越权读取通道）。 */
+    private assertCardConflictTargets;
+    private cardTargetReachable;
     get agents(): KnowledgeAgentRegistry;
     /** 由插件 bundle 在装配时注册自己的 manifest；卸载时只撤销本次注册的版本。 */
     registerAgentManifest(value: unknown): () => void;
@@ -61,9 +74,10 @@ export declare class KnowledgeService {
         inputDigest?: string;
         artifactDigest?: string;
     }, draft: Omit<KnowledgeDraft, 'eventRef'>): KnowledgeRecord;
-    /** 运行事件投影（M2-02）：同一 (eventId, contributor, projectionVersion) 只产生一个结局。
+    /** 运行事件投影（M2-02 / ADR-0005 D2）：同一 (eventId, contributor, projectionVersion) 只产生一个结局。
      *  重复投递返回原结局；无证据时显式记录待处理/无法提炼；失败只记台账，不改写业务 Run 状态。
-     *  候选仍是 CANDIDATE，激活仍走 claims/coverage 与验证回执。 */
+     *  L-B 收窄：投影只接受无 draft 的个案结局（draft 路径保持关闭）；PENDING_ANALYSIS 同时打开
+     *  学习个案（幂等键自带），个案永远不是知识——不进修订表、不进索引、不进快照。 */
     captureFromProjection(context: KnowledgeContext, input: {
         event: {
             eventId: string;
@@ -114,6 +128,7 @@ export declare class KnowledgeService {
     /** 检索附注：命中修订存在 OPEN 再验证请求时如实标记（调用方可提示“待复核”）。 */
     private withRevalidationFlags;
     search(context: KnowledgeContext, options?: SearchOptions): {
+        reason?: "FILTERS_EXCLUDED_ALL" | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
         })[];
@@ -122,7 +137,10 @@ export declare class KnowledgeService {
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "FTS5_TRIGRAM";
+        matched: number;
+        ranking: "topics-only";
     } | {
+        reason?: "FILTERS_EXCLUDED_ALL" | "NO_RECORD_IN_SCOPE" | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
         })[];
@@ -131,13 +149,20 @@ export declare class KnowledgeService {
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "SCOPED_UNICODE_SUBSTRING";
+        matched: number;
+        ranking: "topics-only";
     };
     /** 绑定快照必须来自同一可信上下文，且摘要可由实际修订集合重新计算。 */
     private boundSnapshot;
     /** M1-02：在 Run 创建时绑定的固定修订集合内检索。
      *  新修订/升级不改变原 Run（原修订照常读取）；撤权（不可见）与撤回（REVOKED/CONFLICT）失败关闭，
-     *  逐条进入 evidence.excluded，绝不改读活库或暗换新版。 */
-    searchPinned(context: KnowledgeContext, snapshot: KnowledgeSnapshot, options?: SearchOptions): {
+     *  逐条进入 evidence.excluded，绝不改读活库或暗换新版。
+     *  KT-2：槽位可满足性只按 Run 输入工件清单评估（`retrieval.inputManifest`）；未声明时降级排序并
+     *  如实标注 ranking，缺证/冲突只披露、不丢卡、不回落。 */
+    searchPinned(context: KnowledgeContext, snapshot: KnowledgeSnapshot, options?: SearchOptions, retrieval?: {
+        inputManifest?: RunInputManifest;
+    }): {
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         items: KnowledgeRecord[];
         total: number;
         offset: number;
@@ -145,6 +170,14 @@ export declare class KnowledgeService {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
     };
     /** 服务端按 runRef 解析关联的接缝（§5：不信任客户端自带快照）。由控制面装配注入。
      *  既支持旧式内嵌快照（{snapshot,context}），也支持引用中心绑定（{bindId,context,...}）。
@@ -163,6 +196,7 @@ export declare class KnowledgeService {
     searchPinnedForRun(context: KnowledgeContext, runId: string, options?: SearchOptions & {
         topics?: string[];
     }): {
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         items: KnowledgeRecord[];
         total: number;
         offset: number;
@@ -170,12 +204,21 @@ export declare class KnowledgeService {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
     };
     private frameReadPinned;
     /** R-01 readPinned：按 runId 服务端解析绑定，绝不信客户端自带集合；缺失/过期/跨 scope/版本漂移按 D05 拒绝。 */
     readPinned(context: KnowledgeContext, input: ReadPinnedInput, options?: SearchOptions & {
         topics?: string[];
     }): {
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         items: KnowledgeRecord[];
         total: number;
         offset: number;
@@ -183,6 +226,14 @@ export declare class KnowledgeService {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
         bind: {
             bindId: string | null;
             bindingEpoch: number;
@@ -537,6 +588,52 @@ export declare class KnowledgeService {
         }>;
     }): {
         recorded: number;
+    };
+    /** KT-3：规则级采用账的受控写入面。只接受服务身份（控制面/评分端），只收标识与摘要：
+     *  规则 id、知识目标 + 内容摘要、产物 locator（sha256/page/rowKey）与矩阵摘要；
+     *  不接受规则正文、产物内容或模型自报的 used/validated 结论。
+     *  引用校验：`knowledgeId@revision` 必须存在且 `contentDigest` 与当前记录一致——越快照/过期修订
+     *  一律拒绝（`KNOWLEDGE_REF_NOT_IN_SNAPSHOT` / `KNOWLEDGE_REF_DIGEST_MISMATCH`）。 */
+    recordRunRuleUsage(principal: KnowledgePrincipal, input: {
+        runId: string;
+        matrixDigest: string;
+        rules: Array<{
+            ruleId: string;
+            artifactRef?: {
+                sha256: string;
+                page: string;
+                rowKey: string;
+            } | null;
+            knowledgeRefs: Array<{
+                knowledgeId: string;
+                revision: number;
+                contentDigest: string;
+            }>;
+        }>;
+    }): {
+        recorded: number;
+        rules: number;
+    };
+    /** KT-3：规则级采用账读取（评审/评分端）。只读，不改运行事实。 */
+    runRuleUsage(principal: KnowledgePrincipal, input: {
+        runId: string;
+    }): {
+        runId: string;
+        rules: Array<{
+            ruleId: string;
+            matrixDigest: string;
+            artifactRef: {
+                sha256: string;
+                page: string;
+                rowKey: string;
+            } | null;
+            knowledgeRefs: Array<{
+                knowledgeId: string;
+                revision: number;
+                contentDigest: string;
+            }>;
+        }>;
+        recordedAt: string | null;
     };
     /** 评估报告：只报告账本与回执可度量的事实（采用率、纠正率、验证通过率）。
      *  同类失败复发率/回归需要控制面 Run 历史与独立评测，本方法不伪造这些指标。 */

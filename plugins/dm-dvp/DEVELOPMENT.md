@@ -19,6 +19,8 @@
   overview / parse 保证；任何工作簿里名为 Cover / Approval 的 sheet `SHEET_CONTENT_NOT_READ`；dynamic / version history
   名称单独出现不构成模板。`locateInsideDirectory` 从 parse.ts 导出共用；`.xls` 的 `WORKBOOK_NOT_XLSX` 现在带"另存为 .xlsx"
   的说明（旧版二进制格式不在公共包 platform-workbook 的支持范围，属已知限制）。
+  （**2026-12-01 已按 ADR-0001 取消**：`dm_dvp_read_workbook` 现可读任意工作簿与 Cover / Approval，内容按原值返回；
+  数据授权由部署/IT 源头负责。）
 - **员工入口**：新增浏览器端 `src/client/index.ts`（`dsh.client.platform: web`、`exports["./client"]`），挂在公开的
   `conversation.input.right` 列表槽位（`conversation.input.activity` 是单占位，已由 dm-listing 占用）。点击把 DVP 可用
   能力清单插入输入框（zh/en 随宿主语言）；提示词里的工具名与 `dm_dvp_status.tools`、实际注册的一致性由测试锁定。
@@ -93,22 +95,21 @@ Node 24.9.0（绝对路径 `D:/package/Nvm/nvm/v24.9.0/node.exe`；不切换全�
   `tests/fixtures/make-pdf.ts`：合成 PDF 构造器（bfchar/bfrange/Identity-H/Flate/encrypt 夹具）。
   **夹具内容全部人工合成，禁止来自临床数据。**
 
-## 数据边界（实现位置）
+## 读取与产出边界（实现位置）
 
 | 边界 | 实现位置 |
 | --- | --- |
-| Cover 内容永不读取 | `parse.ts` `classifySheet`：cover → `readable:false`，永不 readWorksheet；parse.test 以 canary 断言 |
-| Approval 签署内容不读取 | 同上，approval 角色不可读 |
-| TEST CASE 受试者号/DM/DBD 意见只计数 | `parse.ts` `buildManualReview`：`countEntries` 只留数字；parse.test canary 断言内容不出现在任何返回值 |
+| 工作簿内容按原值返回 | `parse.ts` `classifySheet`：cover/approval → `readable:true`，治理页原值行列附在 `stats.sheets[].content`；`inputs.ts` `readInputWorkbook` 可读任意工作簿（含 DVP 模板）与 Cover/Approval |
+| TEST CASE 受试者号/DM/DBD 意见原值返回 | `parse.ts` `buildManualReview`：条数与 `testCase/dmComment/dbdComment` 原值一并返回 |
+| 未识别 sheet 在解析工具只记录存在 | unknown 角色 `readable:false`（可经 `dm_dvp_read_workbook` 读取）；写出端辅助 sheet（Sheet2/分配/WpsReserved 等）不生成 |
 | 写出端 TEST CASE/DM/DBD Comments 永远留空 | `write.ts`：这三列只写列头，不接任何输入；write.test 断言 |
-| 未识别 sheet 只记录存在 | unknown 角色不可读；写出端辅助 sheet（Sheet2/分配/WpsReserved 等）不生成 |
 | Cover/Approval 写出只出脚手架 | `write.ts`：标题/版本/项目号骨架，无内容填充路径 |
 | PDF 只读文本层，扫描件 NEEDS_OCR | `protocol.ts`：无文本层记 NO_TEXT_LAYER + NEEDS_OCR notice，不做 OCR |
 | 加密 PDF 拒绝且不绕过 | `protocol.ts` `/Encrypt` → ENCRYPTED_PDF_UNSUPPORTED |
 | 缺 ToUnicode 字体 U+FFFD 占位并计数 | `pdf-fonts.ts` decodeCodes + FONT_WITHOUT_TOUNICODE / ENCODING_FIDELITY 诊断 |
 | 候选非终稿 | `cases.ts`/`write.ts` NOTICES 固定声明 CANDIDATE；工具描述与 skill 内容同款纪律 |
 
-数据安全拦截由 IT 源头与未来 API 承担（ADR-0001），插件不自建安全层；上述边界是**需求边界**而非安全机制。
+数据授权由部署/IT 源头负责（ADR-0001），插件不按 sheet 名或资料类别拒读、不自建安全层；上述边界是**需求边界**而非安全机制。
 
 ## fire-when 方言：已知权衡
 

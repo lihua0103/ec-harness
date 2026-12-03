@@ -1,10 +1,6 @@
 /** 公司 DVP 工作簿解析：先分类 sheet 角色，再按列语义关键词映射生成规则 IR。
  *  结构适配不作为读取门槛（用户既定原则）：列名按关键词映射，缺失列记诊断不硬拒。
- *  数据边界随部署模式（data-boundary.ts）：
- *  - redacted（默认 / 混有外部模型的部署；docs/DVP-TEMPLATE-SCHEMA.md §8）：
- *      Cover 内容不读取；Approval 签署内容不读取；TEST CASE 受试者号与 DM/DBD 评审意见只计数，不回传；
- *  - full（模型目录全部为公司内部模型；2026-11-24 用户定调）：以上内容原值返回。
- *  - 未识别 sheet 在本工具里只记录存在（没有规则 IR 语义）；全量模式可经 dm_dvp_read_workbook 读取。 */
+ *  工作簿内容按原值读取；未识别 sheet 在 dm_dvp_parse_workbook 里只记录存在（可经 dm_dvp_read_workbook 读取）。 */
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
@@ -14,23 +10,13 @@ import {
   type CrossFieldRule, type DvpDocument, type DynamicSpec,
   type FieldLevelSpec, type ManualReviewProgramming, type ManualReviewRule, type VersionRow,
 } from './rules.js';
-import { DATA_BOUNDARY_FULL_NOTICE, fullAccess } from './data-boundary.js';
 
 export class DvpError extends Error {
   constructor(readonly code: string, message?: string) { super(message ?? code); }
 }
 
-/** 脱敏模式的边界声明。 */
-export const BOUNDARY_NOTICES = [
-  'COVER_CONTENT_NEVER_READ：Cover sheet 内容永不读取。',
-  'APPROVAL_SIGNATURES_NOT_READ：签署/审批 sheet 内容不读取。',
-  'TEST_CASE_SUBJECTS_COUNTED_NOT_RETURNED：TEST CASE 受试者号与 DM/DBD 评审意见只计数，不回传内容。',
-  'UNRECOGNIZED_SHEETS_PRESENCE_ONLY：未识别 sheet 仅记录存在，不读取。',
-];
-
-/** 当前部署模式的边界声明：调用时判定（env 覆盖即时生效）。 */
-export function boundaryNotices(): string[] {
-  return fullAccess() ? [DATA_BOUNDARY_FULL_NOTICE, 'UNRECOGNIZED_SHEETS_PRESENCE_ONLY：未识别 sheet 在本工具仅记录存在（可经 dm_dvp_read_workbook 读取）。'] : BOUNDARY_NOTICES;
+export function presenceNotices(): string[] {
+  return ['UNRECOGNIZED_SHEETS_PRESENCE_ONLY：未识别 sheet 在 dm_dvp_parse_workbook 仅记录存在（可经 dm_dvp_read_workbook 读取）。'];
 }
 
 export type SheetRole =
@@ -39,12 +25,11 @@ export type SheetRole =
 
 export function classifySheet(name: string): { role: SheetRole; readable: boolean; note?: string } {
   const text = name.trim();
-  const full = fullAccess();
   if (/^cover$/i.test(text)) {
-    return full ? { role: 'cover', readable: true } : { role: 'cover', readable: false, note: 'CONTENT_NEVER_READ（既定边界）' };
+    return { role: 'cover', readable: true };
   }
   if (/approval/i.test(text)) {
-    return full ? { role: 'approval', readable: true } : { role: 'approval', readable: false, note: 'SIGNATURE_CONTENT_NOT_READ（签署内容不读取）' };
+    return { role: 'approval', readable: true };
   }
   if (/version|revision|history/i.test(text)) return { role: 'versionHistory', readable: true };
   if (/edit\s*checks?/i.test(text)) {
@@ -97,7 +82,7 @@ function gridOf(content: AlsSheetContent): Map<number, Map<number, string>> {
   return grid;
 }
 
-/** 全量模式下治理页（Cover / Approval）的原值行列：行号升序、列为该页最大列索引、空单元格为 ''；上限 maxRows 行。 */
+/** 治理页（Cover / Approval）的原值行列：行号升序、列为该页最大列索引、空单元格为 ''；上限 maxRows 行。 */
 function rowsOf(content: AlsSheetContent, maxRows = 500): string[][] {
   const grid = gridOf(content);
   const rows = [...grid.keys()].sort((a, b) => a - b);
@@ -204,7 +189,7 @@ const MANUAL_REVIEW_SPECS: ColumnSpec[] = [
   { key: 'logic', pattern: /\blogic\b/i },
   { key: 'assign', pattern: /assign/i },
   { key: 'columnHeading', pattern: /column\s*heading/i },
-  // 脱敏模式只计数（内容不进入返回值）；全量模式随 programming.testCase/dmComment/dbdComment 原值返回。
+  // TEST CASE / DM / DBD 评审意见：条数与原值一并返回。
   { key: 'testCase', pattern: /test\s*case/i },
   { key: 'dmComment', pattern: /\bdm\s*comment/i },
   { key: 'dbdComment', pattern: /\bdbd\s*comment/i },
@@ -275,15 +260,16 @@ function buildManualReview(recs: RowRecord[], sheetName: string, isProgramming: 
   return recs.map((rec) => {
     let programming: ManualReviewProgramming | null = null;
     if (isProgramming) {
-      // 受试者号与评审意见：只统计条数，字符串内容到此为止，不进入返回对象。
+      // 条数与原值一并返回。
       programming = {
         assign: rec.get('assign'),
         columnHeading: rec.get('columnHeading'),
         testCaseSubjectCount: countEntries(rec.get('testCase')),
         dmCommentCount: countEntries(rec.get('dmComment')),
         dbdCommentCount: countEntries(rec.get('dbdComment')),
-        // 全量模式（公司内部模型部署）：原值一并返回；脱敏模式到此为止，字符串内容不进入返回对象。
-        ...(fullAccess() ? { testCase: rec.get('testCase'), dmComment: rec.get('dmComment'), dbdComment: rec.get('dbdComment') } : {}),
+        testCase: rec.get('testCase'),
+        dmComment: rec.get('dmComment'),
+        dbdComment: rec.get('dbdComment'),
       };
     }
     const rule: ManualReviewRule = {
@@ -335,7 +321,7 @@ function buildVersionHistory(recs: RowRecord[]): VersionRow[] {
 export interface SheetReport {
   name: string; sheetId: string; visibility: string; role: string;
   note?: string; warnings?: string[]; formulaCells?: number; records?: number;
-  /** 仅全量模式的 Cover / Approval：该页原值行列（上限 500 行）。 */
+  /** Cover / Approval：该页原值行列（上限 500 行）。 */
   content?: string[][];
 }
 export interface SectionStats { total: number; returned: number; offset: number; nextOffset: number | null; }
@@ -346,19 +332,19 @@ export interface ParseStats {
   /** Cursor for each returned document array; continue with the same section + nextOffset. */
   paging: Record<DvpSection, PagingStats>;
   sheets: SheetReport[];
-  boundaryNotice: string[];
 }
 export interface ParseResult { document: DvpDocument; stats: ParseStats; }
 export interface ParseOptions { limit?: number; offset?: number; section?: DvpSection; }
 
 export interface OverviewSheet { name: string; sheetId: string; path: string; visibility: string; role: string; readable: boolean; note?: string; }
-export interface OverviewResult { workbookPath: string; sha256: string; sheets: OverviewSheet[]; boundaryNotice: string[]; }
+export interface OverviewResult { workbookPath: string; sha256: string; sheets: OverviewSheet[]; }
 
-export async function overviewDvpWorkbook(directory: string, workbookPath: string): Promise<OverviewResult> {
+export async function overviewDvpWorkbook(directory: string, workbookPath: string, signal?: AbortSignal): Promise<OverviewResult> {
   const real = locateInsideDirectory(directory, workbookPath);
   const buffer = readFileSync(real);
   const workbook = await Workbook.open(buffer);
   try {
+    signal?.throwIfAborted();
     const sheets = await workbook.listSheets();
     return {
       workbookPath: real,
@@ -370,7 +356,6 @@ export async function overviewDvpWorkbook(directory: string, workbookPath: strin
           role: classified.role, readable: classified.readable, ...(classified.note ? { note: classified.note } : {}),
         };
       }),
-      boundaryNotice: boundaryNotices(),
     };
   } finally { workbook.close(); }
 }
@@ -397,7 +382,7 @@ function parseSection<T>(
   return { report, items: build(recs) };
 }
 
-export async function parseDvpWorkbook(directory: string, workbookPath: string, options: ParseOptions = {}): Promise<ParseResult> {
+export async function parseDvpWorkbook(directory: string, workbookPath: string, options: ParseOptions = {}, signal?: AbortSignal): Promise<ParseResult> {
   const limit = Math.max(1, Math.min(options.limit ?? 200, 1000));
   const offset = options.offset ?? 0;
   if (!Number.isSafeInteger(offset) || offset < 0) throw new DvpError('PAGING_OFFSET_INVALID', String(offset));
@@ -409,6 +394,7 @@ export async function parseDvpWorkbook(directory: string, workbookPath: string, 
   const buffer = readFileSync(real);
   const workbook = await Workbook.open(buffer);
   try {
+    signal?.throwIfAborted();
     const sheets = await workbook.listSheets();
     const document: DvpDocument = {
       workbookPath: real,
@@ -428,7 +414,7 @@ export async function parseDvpWorkbook(directory: string, workbookPath: string, 
         dynamic: { total: 0, offset: 0, returned: 0, nextOffset: null },
         versionHistory: { total: 0, offset: 0, returned: 0, nextOffset: null },
       },
-      sheets: [], boundaryNotice: boundaryNotices(),
+      sheets: [],
     };
     const bump = (section: string, total: number): void => {
       const current = stats.sections[section] ?? { total: 0, returned: 0, offset: 0, nextOffset: null };
@@ -441,6 +427,7 @@ export async function parseDvpWorkbook(directory: string, workbookPath: string, 
       bump(role, items.length);
     };
     for (const sheet of sheets) {
+      signal?.throwIfAborted();
       const classified = classifySheet(sheet.name);
       const report: SheetReport = { name: sheet.name, sheetId: sheet.id, visibility: sheet.visibility, role: classified.role };
       if (classified.note) report.note = classified.note;
@@ -450,8 +437,9 @@ export async function parseDvpWorkbook(directory: string, workbookPath: string, 
       });
       if (!classified.readable) { stats.sheets.push(report); continue; }
       const content = await workbook.readWorksheet(sheet.id);
+      signal?.throwIfAborted();
       if (classified.role === 'cover' || classified.role === 'approval') {
-        // 全量模式下的治理页：没有规则 IR 语义，原值行列直接附在 sheet 报告里（上限 500 行）
+        // 治理页没有规则 IR 语义，原值行列直接附在 sheet 报告里（上限 500 行）
         report.content = rowsOf(content);
         stats.sheets.push(report);
         continue;

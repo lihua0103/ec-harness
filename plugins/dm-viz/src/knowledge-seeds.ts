@@ -35,7 +35,8 @@ export const VIZ_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
 };
 
 function seed(knowledgeId: string, abstraction: SafeAbstraction): SafeSeed {
-  return { knowledgeId, topics: [...(VIZ_SEED_TOPICS[knowledgeId] ?? [])], abstraction };
+  // KT-1 平台合同：cardMeta 必须显式声明；本插件暂无场景判定卡，一律 null（迁移为卡另行立票）。
+  return { knowledgeId, topics: [...(VIZ_SEED_TOPICS[knowledgeId] ?? [])], cardMeta: null, abstraction };
 }
 
 export const vizSeeds: SafeSeed[] = [

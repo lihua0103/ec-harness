@@ -110,6 +110,26 @@ function resolveExecutionPlan(release) {
       planDigest: digestOf(body2)
     };
   }
+  if (identity.environmentIndependent === true) {
+    const body2 = {
+      planContractVersion: "3",
+      appId: release.appId,
+      appVersion: release.version,
+      descriptorDigest: identity.descriptorDigest,
+      requirements,
+      capabilities,
+      input: identity.input ?? null,
+      roles: identity.roles ?? null,
+      view: identity.view ?? null
+    };
+    return {
+      ...body2,
+      runtimeBundleDigest: release.runtimeBundleDigest,
+      requirements: requirements.map((requirement) => ({ ...requirement })),
+      capabilities: capabilities.map(cloneCapability),
+      planDigest: digestOf(body2)
+    };
+  }
   const body = {
     planContractVersion: "2",
     appId: release.appId,
@@ -136,12 +156,12 @@ function cloneCapability(capability) {
   };
 }
 function assertPlanMatchesRelease(release, plan) {
-  const expectedV2 = release.identity !== void 0;
-  const storedV2 = plan.planContractVersion === "2";
-  if (expectedV2 !== storedV2) {
+  const expectedContract = release.identity === void 0 ? "1" : release.identity.environmentIndependent === true ? "3" : "2";
+  const storedContract = plan.planContractVersion ?? "1";
+  if (expectedContract !== storedContract) {
     throw new PlanError(
       "PLAN_DIGEST_MISMATCH",
-      `plan contract ${storedV2 ? "v2" : "v1"} does not match release identity ${expectedV2 ? "v2" : "v1"}`
+      `plan contract v${storedContract} does not match release identity v${expectedContract}`
     );
   }
   const expected = resolveExecutionPlan(release);

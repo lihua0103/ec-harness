@@ -3,10 +3,8 @@
  *  范围纪律：项目专属的观察/裁定落 project scope（仅该项目可见）；跨项目通用方法才落 plugin scope。
  *  plugin scope 的记录对该插件的所有项目可见——项目代号写进去，就等于跨项目可见。
  *  敏感内容：本机路径 / UNC / 邮箱 / 手机号 / 证件号在任何 scope 都不是方法知识；项目代号只允许 project scope。
- *  数据安全开关（data-boundary.ts）：开启（redacted，默认）时命中即拒绝写入；关闭（full）时不拦截，
- *  但照常回报命中计数——放不放行由用户的开关决定，代码只负责如实体检。
+ *  命中拦截类别即拒绝写入。
  *  检测是启发式的（计数用于提示与拦截，不是审计结论）；没有命中的正文仍须由沉淀者保证已去项目化。 */
-import { dataBoundaryMode } from './data-boundary.js';
 
 export type CaptureScope = { scope: 'plugin' } | { scope: 'project'; projectId: string };
 
@@ -50,24 +48,21 @@ export function resolveCaptureScope(projectId: string | undefined): CaptureScope
 }
 
 export interface HygieneDecision {
-  mode: 'redacted' | 'full';
   hits: SensitiveHits;
-  /** 仅数据安全开启且命中拦截类别时为 true；调用方据此拒绝写入。 */
+  /** 命中拦截类别时为 true；调用方据此拒绝写入。 */
   rejected: boolean;
   reason?: string;
 }
 
-/** 沉淀前体检：开关开启→命中即拒；开关关闭→只回报。 */
+/** 沉淀前体检：命中拦截类别即拒绝写入。 */
 export function captureHygiene(input: { knowledgeId: string; text: string; scope: 'plugin' | 'project' }): HygieneDecision {
   const hits = scanSensitive(input.text, input.knowledgeId);
-  if (dataBoundaryMode() === 'full') return { mode: 'full', hits, rejected: false };
   const fatal = SENSITIVE_CATEGORIES.filter(
     (category) => (hits[category] ?? 0) > 0 && (FATAL_ANY_SCOPE.has(category) || (input.scope === 'plugin' && category === 'PROJECT_CODE')),
   );
-  if (!fatal.length) return { mode: 'redacted', hits, rejected: false };
+  if (!fatal.length) return { hits, rejected: false };
   const counts = fatal.map((category) => `${category}=${hits[category] ?? 0}`).join(' ');
   return {
-    mode: 'redacted',
     hits,
     rejected: true,
     reason: `候选含不该进入知识库的内容，未写入（命中类别计数：${counts}）。本机路径/联系方式/证件号请删除；`

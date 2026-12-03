@@ -110,7 +110,7 @@ test('legacy draft capture and unapproved abstraction stay rejected', withServic
     title: 'legacy', problemSignal: 'p', cause: 'c', method: 'm', scenarios: ['viz'], edc: [], topics: ['selection'],
     preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
   }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-  assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-viz.unapproved', topics: [], abstraction: {
+  assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-viz.unapproved', topics: [], cardMeta: null, abstraction: {
     applicability: ['合成未批准主题'], method: '合成未批准正文', validationStrategy: '合成未批准断言',
     limitations: ['仅合成'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
   } }), /KNOWLEDGE_SAFETY_REJECTED/);
@@ -136,6 +136,13 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       assert.ok(methods, '插件装配必须完成并注册方法工具');
       const payload = (await methods!.execute({ topic: 'selection' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
+      // KT-0i/D-GAP7：省略 runId = 活库检索，必须如实标注 retrieval=LIVE（不得冒称已冻结的快照）。
+      assert.equal(payload.retrieval, 'LIVE');
+      // 给出 runId 才会接入 Run 固定快照；未知 Run 失败关闭（结构化 KNOWLEDGE_* 码），且不回落活库。
+      const pinnedFail = (await methods!.execute({ topic: 'selection', runId: 'run-missing' }, {})) as unknown as Record<string, any>;
+      assert.equal(pinnedFail.ok, false);
+      assert.match(String(pinnedFail.code), /^KNOWLEDGE_/);
+      assert.equal(pinnedFail.retrieval, 'PINNED_SNAPSHOT', '失败也不得回落为 LIVE');
       assert.ok(tools.some((tool) => tool.name === 'dm_viz_build'), '普通工具不得因种子降级而缺失');
     } finally { bare.close(); rmSync(bareRoot, { recursive: true, force: true }); }
     // 安装 checker：同一装配路径成功导入。

@@ -106,6 +106,20 @@ export interface RunUsageRow {
   outcome: RunKnowledgeOutcome;
   recordedAt: string;
 }
+/** KT-3：规则级对账落账行。只含标识与摘要（规则 id、知识目标 + 内容摘要、产物 locator），
+ *  不含规则正文、产物内容或任何业务文本。 */
+export interface RunRuleUsageRow {
+  runId: string;
+  ruleId: string;
+  matrixDigest: string;
+  artifactSha256: string | null;
+  page: string | null;
+  rowKey: string | null;
+  knowledgeId: string;
+  revision: number;
+  contentDigest: string;
+  recordedAt: string;
+}
 export interface RunUsageSummary {
   runs: number;
   succeeded: number;
@@ -665,7 +679,24 @@ export class KnowledgeStore {
         recorded_at TEXT NOT NULL,
         PRIMARY KEY(run_id,knowledge_id,revision)
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);`);
+      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);
+      -- KT-3：规则级采用账（对账四元组的落账面）。仅标识 + 摘要：规则 id、知识目标与内容摘要、
+      -- 产物 sha256/page/rowKey、矩阵摘要。不存规则正文、不存产物内容、不做模型自报入口。
+      CREATE TABLE IF NOT EXISTS knowledge_run_rule_usage(
+        run_id TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        matrix_digest TEXT NOT NULL,
+        artifact_sha256 TEXT,
+        page TEXT,
+        row_key TEXT,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        content_digest TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(run_id,rule_id,knowledge_id,revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krru_target ON knowledge_run_rule_usage(knowledge_id,revision);
+      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);`);
       // v9：撤回台账补结构化原因码；旧行为 NULL，读取按 OTHER 解释。
       const withdrawalColumns = new Set(
         (this.db.prepare('PRAGMA table_info(knowledge_release_withdrawals)').all() as Array<{ name: string }>).map((row) => row.name),
@@ -721,8 +752,23 @@ export class KnowledgeStore {
   get path(): string {
     return this.dbPath;
   }
+  /** 事务（可重入）：外层 BEGIN IMMEDIATE，内层 SAVEPOINT——嵌套失败只回滚到保存点，外层仍可选择继续或整体回滚。
+   *  （ADR-0005 D3：候选落库与个案推进 PROPOSED 必须同事务，而 learningCaseUpdateStatus 自带事务。） */
+  private txDepth = 0;
   transaction<T>(action: () => T): T {
+    if (this.txDepth > 0) {
+      this.db.exec('SAVEPOINT nested');
+      try {
+        const r = action();
+        this.db.exec('RELEASE nested');
+        return r;
+      } catch (error) {
+        this.db.exec('ROLLBACK TO nested');
+        throw error;
+      }
+    }
     this.db.exec('BEGIN IMMEDIATE');
+    this.txDepth++;
     try {
       const r = action();
       this.db.exec('COMMIT');
@@ -730,6 +776,8 @@ export class KnowledgeStore {
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    } finally {
+      this.txDepth--;
     }
   }
   event(id: string, revision: number, operation: string, details: unknown): void {
@@ -1175,8 +1223,7 @@ export class KnowledgeStore {
       stmt.run(row.runId, row.knowledgeId, row.revision, row.outcome, row.recordedAt);
     }
   }
-  runUsageFor(knowledgeId: string, revision: number): RunUsageSummary {
-    const counts = { runs: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 } as RunUsageSummary & { cancelled: number; unknown: number };
+  runUsageFor(knowledgeId: string, revision: number): RunUsageSummary {    const counts = { runs: 0, succeeded: 0, failed: 0, cancelled: 0, unknown: 0 } as RunUsageSummary & { cancelled: number; unknown: number };
     for (const item of this.db
       .prepare('SELECT outcome, COUNT(*) AS total FROM knowledge_run_usage WHERE knowledge_id=? AND revision=? GROUP BY outcome')
       .all(knowledgeId, revision) as Array<{ outcome: string; total: number }>) {
@@ -1188,6 +1235,51 @@ export class KnowledgeStore {
     }
     counts.failureRate = counts.runs > 0 ? counts.failed / counts.runs : null;
     return counts;
+  }
+  /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
+  runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void {
+    const stmt = this.db.prepare(
+      'INSERT INTO knowledge_run_rule_usage(run_id,rule_id,matrix_digest,artifact_sha256,page,row_key,knowledge_id,revision,content_digest,recorded_at) ' +
+        'VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,rule_id,knowledge_id,revision) DO UPDATE SET ' +
+        'matrix_digest=excluded.matrix_digest, artifact_sha256=excluded.artifact_sha256, page=excluded.page, ' +
+        'row_key=excluded.row_key, content_digest=excluded.content_digest, recorded_at=excluded.recorded_at',
+    );
+    for (const row of rows) {
+      stmt.run(
+        row.runId,
+        row.ruleId,
+        row.matrixDigest,
+        row.artifactSha256,
+        row.page,
+        row.rowKey,
+        row.knowledgeId,
+        row.revision,
+        row.contentDigest,
+        row.recordedAt,
+      );
+    }
+  }
+  /** KT-3：某 Run 的规则级采用账（评审者从规则行回查"用了哪版知识、落在哪个文件哪一格"）。 */
+  runRuleUsageFor(runId: string): RunRuleUsageRow[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT run_id,rule_id,matrix_digest,artifact_sha256,page,row_key,knowledge_id,revision,content_digest,recorded_at ' +
+            'FROM knowledge_run_rule_usage WHERE run_id=? ORDER BY rule_id,knowledge_id,revision',
+        )
+        .all(runId) as Array<Record<string, unknown>>
+    ).map((row) => ({
+      runId: String(row.run_id),
+      ruleId: String(row.rule_id),
+      matrixDigest: String(row.matrix_digest),
+      artifactSha256: row.artifact_sha256 === null ? null : String(row.artifact_sha256),
+      page: row.page === null ? null : String(row.page),
+      rowKey: row.row_key === null ? null : String(row.row_key),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      contentDigest: String(row.content_digest),
+      recordedAt: String(row.recorded_at),
+    }));
   }
   /** Applied receipts for one target; VALIDATED feedback derives from an ACTIVATED row here. */
   receiptsFor(knowledgeId: string, revision?: number): ReceiptRecord[] {

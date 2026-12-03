@@ -106,7 +106,7 @@ test('直接 ID 与事件日志：越权读取 404 掩蔽，日志不可跨租�
   }
 });
 
-test('快照与学习个案按租户隔离；投影/个案写入入口已关闭且无副作用', async () => {
+test('快照与学习个案按租户隔离；投影投递幂等、开案按租户各自打开', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-iso-'));
   const path = join(root, 'knowledge.sqlite');
   const legacyCases = withLegacyStore(path, (store) => ({
@@ -121,29 +121,39 @@ test('快照与学习个案按租户隔离；投影/个案写入入口已关闭�
     assert.deepEqual(acmeSnapshot.records.map((ref) => ref.knowledgeId), ['acme.a']);
     const otherSnapshot = service.snapshot(context({ orgId: 'other' }), 'run-iso');
     assert.deepEqual(otherSnapshot.records.map((ref) => ref.knowledgeId), ['other.a']);
-    // 事件来源（控制面投影）写入已关闭：拒绝且不产生投影台账/个案。
-    assert.throws(
-      () => service.captureFromProjection(context(), {
-        event: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
-        disposition: 'PENDING_ANALYSIS',
-      }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.throws(
-      () => service.captureFromProjection(context({ orgId: 'other' }), {
-        event: { eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
-        disposition: 'PENDING_ANALYSIS',
-      }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.equal(service.listProjections(context()).length, 0, '被拒的投影没有台账行');
-    assert.equal(service.projectionMetrics(context()).delivered, 0);
-    assert.throws(() => service.learningCaseOpen(context(), {
+    // 事件来源（控制面投影）通道恢复：投递按 (eventId, contributor, projectionVersion) 幂等，
+    // PENDING_ANALYSIS 同拍打开本租户的学习个案；重复投递不重复记台账/开案。
+    const projectionEvent = {
+      eventId: 'e-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso',
+    };
+    const first = service.captureFromProjection(context(), { event: projectionEvent, disposition: 'PENDING_ANALYSIS' });
+    assert.equal(first.outcome, 'PENDING_ANALYSIS');
+    assert.equal(first.duplicate, false);
+    const replay = service.captureFromProjection(context(), { event: projectionEvent, disposition: 'PENDING_ANALYSIS' });
+    assert.equal(replay.duplicate, true);
+    // 另一组织投递同一事件：台账键在事件不在租户，重复投递返回原结局且不再开案
+    //（真实投递来自控制面，一个运行事件只归属一个租户）。
+    const crossTenant = service.captureFromProjection(context({ orgId: 'other' }), { event: projectionEvent, disposition: 'PENDING_ANALYSIS' });
+    assert.equal(crossTenant.duplicate, true);
+    assert.equal(service.listProjections(context()).length, 1, '同一事件只有一条台账行');
+    assert.equal(service.projectionMetrics(context()).delivered, 1);
+    assert.equal(service.learningCases(context({ orgId: 'other' })).filter((c) => c.hypothesisKey === 'PENDING_ANALYSIS').length, 0,
+      '重复投递不再开案，其他组织没有 PENDING_ANALYSIS 个案');
+    // 显式打开：开案幂等（同键重开返回原个案），且按租户隔离。
+    const opened = service.learningCaseOpen(context(), {
       sourceEvent: { eventId: 'e-2', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
       hypothesisKey: 'h1',
-    }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-    // 存量个案读取仍按租户隔离：另一组织看不到 acme 的个案，处置掩蔽为 NOT_FOUND。
-    assert.deepEqual(service.learningCases(context({ orgId: 'other' })).map((c) => c.caseId), [legacyCases.other.caseId]);
+    });
+    assert.equal(opened.duplicate, false);
+    assert.equal(service.learningCaseOpen(context(), {
+      sourceEvent: { eventId: 'e-2', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-iso' },
+      hypothesisKey: 'h1',
+    }).duplicate, true);
+    // 个案读取仍按租户隔离：另一组织只看到自己的存量个案，处置跨租户掩蔽为 NOT_FOUND。
+    const otherCases = service.learningCases(context({ orgId: 'other' }));
+    assert.equal(otherCases.length, 1, '其他组织只有存量个案');
+    assert.ok(otherCases.some((c) => c.caseId === legacyCases.other.caseId), '存量个案可见');
+    assert.ok(!otherCases.some((c) => c.caseId === legacyCases.acme.caseId), 'acme 个案不可见');
     assert.throws(
       () => service.learningCaseDispose(context({ orgId: 'other' }), legacyCases.acme.caseId, 'NO_REUSABLE', 'x'),
       /LEARNING_CASE_NOT_FOUND/,

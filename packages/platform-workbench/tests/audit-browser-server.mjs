@@ -107,10 +107,6 @@ const catalogDetail = {
   catalog: {appId: 'synthetic-app', appVersion: '1', releaseDigest: 'synthetic-digest', revision: 1, updatedBy: 'fixture', updatedAt: AT},
 };
 const draft = id => ({workId: id, text: '', revision: 0, updatedAt: AT});
-const dataBoundary = {
-  dataSecurity: true, file: '/tmp/synthetic-data-boundary.json', source: 'default', exists: false, digest: null, savedAt: null,
-  restartRequired: false, consumer: null, confirmation: {confirmed: false, reason: 'synthetic fixture: no executor attached'},
-};
 const opsPanel = {
   generatedAt: AT,
   metrics: {startedAt: AT, counters: {}, gauges: {}, histograms: {}},
@@ -181,7 +177,6 @@ const server = createServer((req, res) => {
   if (api === '/api/evaluations') return json({items: []});
   if (api === '/api/preferences') return json({items: []});
   if (api === '/api/models') return json({catalog: null, preference: {selectionId: null, updatedAt: null, state: 'none'}});
-  if (api === '/api/data-boundary') return json(dataBoundary);
   if (api === '/api/ops/panel') return json(opsPanel);
   if (api === '/api/domains') return json({items: []});
   if (api === '/api/audit/export') return text('', 200, 'application/x-ndjson');

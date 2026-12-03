@@ -863,6 +863,8 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
             ? { modelSelectionId: body.modelSelectionId as string }
             : {}),
           ...(body.modelOptions !== undefined ? { modelOptions: body.modelOptions } : {}),
+          // KT-2：输入工件类型声明（服务端调用方按权威元数据给出）；形状由服务层封闭校验。
+          ...(Array.isArray(body.inputArtifacts) ? { inputArtifacts: body.inputArtifacts as string[] } : {}),
           ...admission,
         });
         json(res, 201, { ...publicRun(run), admission: admissionProjection(service, principal, body) });

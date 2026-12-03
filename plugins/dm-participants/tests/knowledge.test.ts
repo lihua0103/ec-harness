@@ -106,7 +106,7 @@ test('legacy draft capture and unapproved abstraction stay rejected', withServic
     title: 'legacy', problemSignal: 'p', cause: 'c', method: 'm', scenarios: ['participants'], edc: [], topics: ['channel'],
     preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
   }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-  assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-participants.unapproved', topics: [], abstraction: {
+  assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-participants.unapproved', topics: [], cardMeta: null, abstraction: {
     applicability: ['合成未批准主题'], method: '合成未批准正文', validationStrategy: '合成未批准断言',
     limitations: ['仅合成'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
   } }), /KNOWLEDGE_SAFETY_REJECTED/);
@@ -142,10 +142,19 @@ test('without a deployment checker plugin assembly still mounts and reports seed
         registerAgentManifest: installed.registerAgentManifest.bind(installed),
         importSeeds: installed.importSeeds.bind(installed),
         search,
+        // KT-0i：绑定不可用时必须返回结构化失败，不得静默回落活库。
+        searchPinnedForRun: () => { throw new Error('KNOWLEDGE_RUN_SNAPSHOT_NOT_FOUND'); },
       }) as never);
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
       const payload = (await methods!.execute({ topic: 'channel' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.result.imported, ptSeeds.length);
+      // KT-0i/D-GAP7：省略 runId=活库检索，必须如实标注集合未冻结（含未验证 CANDIDATE）。
+      assert.equal(payload.retrieval, 'LIVE');
+      assert.match(String(payload.notice), /CANDIDATE/);
+      const pinned = (await methods!.execute({ topic: 'channel', runId: 'run-unknown' }, {})) as unknown as Record<string, any>;
+      assert.equal(pinned.retrieval, 'PINNED_SNAPSHOT');
+      assert.equal(pinned.ok, false);
+      assert.match(String(pinned.code), /^KNOWLEDGE_[A-Z_]+$/);
     } finally { installed.close(); rmSync(installedRoot, { recursive: true, force: true }); }
   } finally { for (const cleanup of cleanups) cleanup(); }
 });

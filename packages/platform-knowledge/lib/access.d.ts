@@ -5,7 +5,7 @@
  *  放进转发头（x-dsh-subject/org/region），绝不放进请求体；服务端 authenticator 从连接派生主体。 */
 import type { KnowledgeService } from './service.js';
 import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
-type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>;
+type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>;
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type { KnowledgeReleasePointer, KnowledgeReleaseRecord, LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from './learning.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
@@ -45,6 +45,25 @@ export interface KnowledgeRunUsageInput {
         knowledgeId: string;
         revision: number;
         outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
+    }>;
+}
+/** KT-3：规则级采用账入参——规则 → 知识目标（含内容摘要）+ 产物 locator + 矩阵摘要。
+ *  只有标识与摘要；不含规则正文或产物内容（数据边界：正文不进知识库）。 */
+export interface KnowledgeRunRuleUsageInput {
+    runId: string;
+    matrixDigest: string;
+    rules: Array<{
+        ruleId: string;
+        artifactRef?: {
+            sha256: string;
+            page: string;
+            rowKey: string;
+        } | null;
+        knowledgeRefs: Array<{
+            knowledgeId: string;
+            revision: number;
+            contentDigest: string;
+        }>;
     }>;
 }
 export interface KnowledgeAccess {
@@ -138,6 +157,11 @@ export interface KnowledgeAccess {
     }): Promise<KnowledgeBind>;
     recordRunUsage?(input: KnowledgeRunUsageInput): Promise<{
         recorded: number;
+    }>;
+    /** KT-3：规则级采用账（对账四元组）的受控写入面——只收标识与摘要。 */
+    recordRunRuleUsage?(input: KnowledgeRunRuleUsageInput): Promise<{
+        recorded: number;
+        rules: number;
     }>;
     revalidateBinding(principal: KnowledgePrincipal, input: {
         bindId: string;
@@ -268,6 +292,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         need?: 'records' | 'digest-only';
     }): Promise<RevalidateResult>;
     readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<{
+        reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         items: import("./schema.js").KnowledgeRecord[];
         total: number;
         offset: number;
@@ -275,6 +300,14 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         evidence: import("./evidence.ts").KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.ts").ConflictDisclosure[];
         bind: {
             bindId: string | null;
             bindingEpoch: number;
@@ -328,6 +361,17 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
             executionEpoch?: number;
         };
     }>;
+    /** L01-C：同进程部署同样要落运行使用账——此前本实现缺该方法，控制面 `pushKnowledgeUsage`
+     *  直接跳过，等于同进程部署永不记账（评估报告恒为 0）。服务身份由本适配器固定，
+     *  不接受调用方自报 principal。 */
+    recordRunUsage(input: KnowledgeRunUsageInput): Promise<{
+        recorded: number;
+    }>;
+    /** KT-3：同进程部署的规则级采用账（对账四元组），同样只落标识与摘要。 */
+    recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{
+        recorded: number;
+        rules: number;
+    }>;
 }
 /** HTTP 客户端凭据选项（DSH-006/007）：员工通道与服务间路由分凭据。
  *  服务间路由配置专用凭据后绝不使用员工 token，且不携带主体转发头——主体来自服务器端
@@ -348,6 +392,10 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
     captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
     recordRunUsage(input: KnowledgeRunUsageInput): Promise<{
         recorded: number;
+    }>;
+    recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{
+        recorded: number;
+        rules: number;
     }>;
     private readonly baseUrl;
     private readonly credentials;

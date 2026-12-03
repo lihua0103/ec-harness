@@ -42,9 +42,11 @@ function readPackageVersion(): string {
   }
 }
 export const LISTING_PLUGIN_VERSION = readPackageVersion();
-/** 交互式捕获只接受安全抽象六字段与幂等键；项目/来源/原文等字段一律拒绝（不靠工具 schema 兜底）。 */
+/** 交互式捕获只接受安全抽象六字段、幂等键与来源个案/项目作用域。 */
 const SAFE_CAPTURE_KEYS = new Set([
   'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
+  // ADR-0005 D3：来源个案与项目作用域是 schema 强制键，必须放行；缺失由服务层显式拒绝。
+  'sourceCaseId', 'projectId',
 ]);
 interface SafeCaptureArgs {
   schemaVersion: number;
@@ -55,9 +57,15 @@ interface SafeCaptureArgs {
   limitations: string[];
   syntheticCases: Array<{ input?: string; expected?: string }>;
   version: string;
+  sourceCaseId: string;
+  projectId: string;
 }
 function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
   if (args.schemaVersion !== 1 || Object.keys(args).some((key) => !SAFE_CAPTURE_KEYS.has(key)))
+    throw new ListingError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  if (typeof args.sourceCaseId !== 'string' || !args.sourceCaseId.trim())
+    throw new ListingError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  if (typeof args.projectId !== 'string' || !args.projectId.trim())
     throw new ListingError('KNOWLEDGE_SAFE_SHAPE_INVALID');
   const syntheticCases = args.syntheticCases.map((item) => {
     const input = item?.input,
@@ -76,6 +84,7 @@ function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
       syntheticCases,
       version: args.version,
     },
+    sourceCaseId: args.sourceCaseId,
   };
 }
 /** Platform knowledge is installed independently; Listing does not own/close its service. */
@@ -160,14 +169,15 @@ export function apply(ctx: Context): void {
     try {
       return JSON.parse(JSON.stringify(await action())) as Envelope;
     } catch (error) {
-      if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED')))
-        return { ok: false, code: 'CANCELLED' };
+      if (error instanceof Error && (error.name === 'AbortError' || ('code' in error && error.code === 'ASK_ABORTED'))) {
+        // Cancellation goes through the host pipeline as a tool failure (standard §6.2).
+        const cancelled = new Error('LISTING_OPERATION_CANCELLED');
+        cancelled.name = 'AbortError';
+        throw cancelled;
+      }
       if (error instanceof ListingError) return { ok: false, code: error.code, detail: error.message };
-      return {
-        ok: false,
-        code: 'LISTING_OPERATION_FAILED',
-        notice: '未知错误正文未直接返回；请在本地查看运行日志。',
-      };
+      // Infrastructure failures propagate verbatim so real diagnostics reach the host log.
+      throw error;
     }
   };
   const id = {
@@ -182,9 +192,11 @@ export function apply(ctx: Context): void {
         '获取Manual/Medical通用成功纠错方法。可选headersJson返回全部原始标题与非强制语义线索；不丢未知列，不执行或替代AI需求理解。',
       parameters: {
         headersJson: { type: 'string', description: '可选标题字符串数组JSON；只提供导航，不设固定schema。' },
+        runId: { type: 'string' as const, description: '可选当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE）；省略时检索活库并标注 retrieval=LIVE。' },
       },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() => {
           let headers: unknown = [];
           if (args.headersJson) {
@@ -193,15 +205,48 @@ export function apply(ctx: Context): void {
           }
           if (!Array.isArray(headers) || headers.some((h) => typeof h !== 'string'))
             throw new ListingError('HEADERS_INVALID');
-          return {
+          const base = {
             version: MANUAL_METHODS_VERSION,
             source: 'platform-knowledge',
             columnHints: suggestManualColumnRoles(headers),
             authoritative: false,
+          };
+          const runId = typeof args.runId === 'string' ? args.runId : undefined;
+          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照；省略时维持活库并如实标注 retrieval=LIVE。
+          if (runId) {
+            try {
+              return {
+                ...base,
+                retrieval: 'PINNED_SNAPSHOT',
+                ...knowledge.searchPinnedForRun(
+                  { pluginId: LISTING_PLUGIN_ID, scenario: 'manual' },
+                  runId,
+                  { states: ['ACTIVE'], topics: ['manual'], limit: 100 },
+                ),
+                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+              };
+            } catch (error) {
+              const message = error instanceof Error ? error.message : '';
+              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
+                return {
+                  ...base,
+                  retrieval: 'PINNED_SNAPSHOT',
+                  ok: false,
+                  code: message,
+                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
+                };
+              }
+              throw error;
+            }
+          }
+          return {
+            ...base,
+            retrieval: 'LIVE',
             ...knowledge.search(
               { pluginId: LISTING_PLUGIN_ID, scenario: 'manual' },
               { states: ['ACTIVE', 'CANDIDATE'], topics: ['manual'], limit: 100 },
             ),
+            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
           };
         });
       },
@@ -212,9 +257,13 @@ export function apply(ctx: Context): void {
       name: 'dm_listing_scenario_methods',
       description:
         '按需检索已交付Manual、PK BE、PK SAD/MAD的通用成功纠错方法。Medical复用Manual；方法不替代当前项目需求，不加载旧业务答案。',
-      parameters: { topic: { type: 'string', required: true, enum: [...METHOD_TOPICS] } },
+      parameters: {
+        topic: { type: 'string', required: true, enum: [...METHOD_TOPICS] },
+        runId: { type: 'string' as const, description: '可选当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE）；省略时检索活库并标注 retrieval=LIVE。' },
+      },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() => {
           const scenarioName: Record<MethodTopic, string | undefined> = {
             intake: undefined,
@@ -235,14 +284,44 @@ export function apply(ctx: Context): void {
                   : topic === 'pk'
                     ? ['pk']
                     : [topic];
+          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照；省略时维持活库并如实标注 retrieval=LIVE。
+          const runId = typeof args.runId === 'string' ? args.runId : undefined;
+          if (runId) {
+            try {
+              return {
+                source: 'platform-knowledge',
+                retrieval: 'PINNED_SNAPSHOT',
+                seedVersion: LISTING_SEED_VERSION,
+                ...knowledge.searchPinnedForRun(
+                  { pluginId: LISTING_PLUGIN_ID, scenario: scenarioName[topic] },
+                  runId,
+                  { states: ['ACTIVE'], topics, limit: 100 },
+                ),
+                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+              };
+            } catch (error) {
+              const message = error instanceof Error ? error.message : '';
+              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
+                return {
+                  source: 'platform-knowledge',
+                  retrieval: 'PINNED_SNAPSHOT',
+                  ok: false,
+                  code: message,
+                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
+                };
+              }
+              throw error;
+            }
+          }
           return {
             source: 'platform-knowledge',
+            retrieval: 'LIVE',
             seedVersion: LISTING_SEED_VERSION,
             ...knowledge.search(
               { pluginId: LISTING_PLUGIN_ID, scenario: scenarioName[topic] },
               { states: ['ACTIVE', 'CANDIDATE'], topics, limit: 100 },
             ),
-            notice: '历史种子当前为候选；未复现验证不称ACTIVE。',
+            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
           };
         });
       },
@@ -254,7 +333,8 @@ export function apply(ctx: Context): void {
       description: '扫描本地项目目录：文件清单、摘要、spec/ALS/数据候选证据。只读；分页限制明确返回。',
       parameters: { directory: { ...string_type, required: true } },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() => scanProject(args.directory));
       },
     }),
@@ -271,7 +351,8 @@ export function apply(ctx: Context): void {
         endRow: { type: 'number' },
       },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() =>
           readProjectWorksheet(
             args.directory,
@@ -291,7 +372,8 @@ export function apply(ctx: Context): void {
       description: '读取项目内文本/SAS/R对象/压缩文件（受大小限制），文本返回原文，二进制返回base64与摘要。',
       parameters: { directory: { ...string_type, required: true }, path: { ...string_type, required: true } },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() => readProjectArtifact(args.directory, args.path));
       },
     }),
@@ -328,7 +410,8 @@ export function apply(ctx: Context): void {
         '扫描目录并列出所有workbook的sheet名称（含Cover），不读取cell内容。可用于发现项目资料；不是任何后续工具的强制前置。',
       parameters: { directory: { ...string_type, required: true } },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() => overviewProject(args.directory));
       },
     }),
@@ -364,10 +447,20 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_listing_knowledge_capture',
       description:
-        '把当前任务中已核实的纠错方法沉淀为 CANDIDATE 知识。只接受安全抽象六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）加 schemaVersion 与 idempotencyKey：'
-        + '不接受项目、项目代号、来源、原文摘录或任何可识别信息。批准只来自部署安装的 checker：无 checker 时返回 UNAVAILABLE（未写入），'
-        + 'checker 未收录该抽象时返回 NO_OUTPUT；即使写入也只落 CANDIDATE，激活仍需已安装验证器覆盖全部声明，绝不因模型自述而 ACTIVE。',
+        '把学习个案（PENDING）提炼的 Listing 方法沉淀为 CANDIDATE 知识（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
+        + '只接受安全抽象六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）加 schemaVersion 与 idempotencyKey：'
+        + '正文去项目化，不接受项目代号、来源、原文摘录或任何可识别信息。写入后止于 CANDIDATE，激活仍需已安装验证器覆盖全部声明，绝不因模型自述而 ACTIVE。',
       parameters: {
+        sourceCaseId: {
+          ...string_type,
+          required: true,
+          description: '来源学习个案 ID（必须处于 PENDING；已提案个案的同键重放返回原回执，其余显式冲突）。',
+        },
+        projectId: {
+          ...string_type,
+          required: true,
+          description: '当前项目 ID（须与运行绑定一致；个案按项目掩蔽可见）。',
+        },
         schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
         idempotencyKey: {
           ...string_type,
@@ -405,8 +498,12 @@ export function apply(ctx: Context): void {
         version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
       },
       output,
-      async execute(args) {
-        return run(() => knowledge.captureSafeAbstract({ pluginId: LISTING_PLUGIN_ID }, safeCaptureInput(args)));
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => knowledge.captureSafeAbstract(
+          { pluginId: LISTING_PLUGIN_ID, projectId: args.projectId },
+          safeCaptureInput(args),
+        ));
       },
     }),
   );
@@ -421,7 +518,8 @@ export function apply(ctx: Context): void {
         validatorId: { ...string_type, required: true },
       },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() =>
           knowledge.validate({ pluginId: LISTING_PLUGIN_ID }, args.knowledgeId, args.revision, args.validatorId),
         );
@@ -437,7 +535,8 @@ export function apply(ctx: Context): void {
         limit: { type: 'number' },
       },
       output,
-      async execute(args) {
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
         return run(() =>
           knowledge.events({ pluginId: LISTING_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
         );
@@ -450,7 +549,8 @@ export function apply(ctx: Context): void {
       description: '列出 Listing 场景知识和可用范围。不限制 Harness 的通用工具或智能能力。',
       parameters: {},
       output,
-      async execute() {
+      async execute(_args, exec) {
+        exec.signal.throwIfAborted();
         return run(() => ({
           version: LISTING_PLUGIN_VERSION,
           knowledgeVersion: KNOWLEDGE_VERSION,

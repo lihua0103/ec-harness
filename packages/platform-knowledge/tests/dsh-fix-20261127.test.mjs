@@ -1,7 +1,7 @@
 /** DSH-001/003/005/006/007 修复回归（docs/DSH-DEFECT-REPORT-2026-11-27.md）。
  *  全部合成数据（A/B 项目、合成身份、临时 sqlite），不读取真实临床资料或真实知识库。
- *  L01 边界之后：学习个案/私人草稿的旧写入口一律 KNOWLEDGE_SAFE_ABSTRACT_REQUIRED 且无持久副作用；
- *  历史个案/草稿由 KnowledgeStore 直接构造合成行（边界之前已存在的形态），读取/隔离/处置语义继续回归。
+ *  ADR-0005 之后：learningCaseOpen 恢复（幂等开案、跨项目掩蔽 NOT_FOUND、同键重开返回原个案）；
+ *  私人草稿写入口保持关闭；历史个案/草稿由 KnowledgeStore 直接构造合成行，读取/隔离/处置语义继续回归。
  *  直接对 src 运行（不构建共享 lib）：
  *  node scripts/run-tests.mjs tests/dsh-fix-20261127.test.mjs */
 import test from 'node:test';
@@ -84,14 +84,11 @@ test('DSH-001 列表：context.projectId 过滤在分页前生效，省略项目
   try {
     const ctxA = { pluginId: 'dm-dvp', projectId: 'PROJ-A' };
     const ctxB = { pluginId: 'dm-dvp', projectId: 'PROJ-B' };
-    // 写入口已关闭：建案被拒且无副作用（原用例用 learningCaseOpen 建三个个案）。
-    assert.throws(
-      () => s.service.learningCaseOpen(ctxA, { sourceEvent: event('e1'), hypothesisKey: 'h1' }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.deepEqual(s.service.learningCases(ctxA, {}), []);
-    // 历史个案：A 项目两个、B 项目一个（同一事件不同假设）。
-    const caseA1 = seedCase(s.path, { projectId: 'PROJ-A', eventId: 'e1', hypothesisKey: 'h1' });
+    // 开案恢复：e1/h1 经 learningCaseOpen 合法建案（ADR-0005 D2：个案只有标识与摘要）。
+    const caseA1 = s.service.learningCaseOpen(ctxA, { sourceEvent: event('e1'), hypothesisKey: 'h1' }).case;
+    assert.equal(caseA1.projectId, 'PROJ-A');
+    assert.equal(caseA1.status, 'PENDING');
+    // 历史个案：A 项目再补一个同事件不同假设、B 项目一个（同一事件不同假设）。
     const caseA2 = seedCase(s.path, { projectId: 'PROJ-A', eventId: 'e1', hypothesisKey: 'h2' });
     const caseB = seedCase(s.path, { projectId: 'PROJ-B', eventId: 'e1', hypothesisKey: 'h3' });
 
@@ -196,18 +193,17 @@ test('DSH-001 打开：同事件键已被其他项目占用时不得当作重复
     // 历史：事件键 e9/h9 已属于项目 B（边界之前写入）。
     const caseB = seedCase(s.path, { projectId: 'PROJ-B', eventId: 'e9', hypothesisKey: 'h9' });
 
-    // B 的个案存在时，A 以同一事件键打开：写入口关闭，一律拒绝，不返回 B 的个案。
+    // B 的个案存在时，A 以同一事件键打开：跨项目在可见性处掩蔽为 NOT_FOUND，不返回 B 的个案。
     assert.throws(
       () => s.service.learningCaseOpen(ctxA, { sourceEvent: event('e9'), hypothesisKey: 'h9' }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-      '写入口关闭后不再存在“返回其他项目个案”的重复语义',
+      /LEARNING_CASE_NOT_FOUND/,
+      '跨项目同事件键打开掩蔽为 NOT_FOUND',
     );
-    // 同项目重试打开同样拒绝（打开入口整体关闭），且不产生第二个个案。
-    assert.throws(
-      () => s.service.learningCaseOpen(ctxB, { sourceEvent: event('e9'), hypothesisKey: 'h9' }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.deepEqual(s.service.learningCases(ctxB, {}).map((c) => c.caseId), [caseB.caseId], '被拒的打开没有新增个案');
+    // 同项目重试打开：幂等返回原个案（duplicate），不产生第二个个案。
+    const reopened = s.service.learningCaseOpen(ctxB, { sourceEvent: event('e9'), hypothesisKey: 'h9' });
+    assert.equal(reopened.duplicate, true);
+    assert.equal(reopened.case.caseId, caseB.caseId);
+    assert.deepEqual(s.service.learningCases(ctxB, {}).map((c) => c.caseId), [caseB.caseId], '重开没有新增个案');
     assert.deepEqual(s.service.learningCases(ctxA, {}), [], 'A 看不到 B 的同事件键个案');
     // 跨项目读取/处置仍按 NOT_FOUND 掩蔽。
     assert.throws(
@@ -322,11 +318,10 @@ test('DSH-005 HttpKnowledgeAccess 学习 open/list/dispose 端到端携带可信
   });
 
   const client = new HttpKnowledgeAccess(`http://127.0.0.1:${port}/`, 'chan-tok');
-  // 打开入口关闭：经 HTTP 也是明确拒绝（400），不产生个案。
-  await assert.rejects(
-    () => client.learningCaseOpen(principal, ctx, { sourceEvent: event('e-http'), hypothesisKey: 'h-http' }),
-    /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-  );
+  // 打开入口恢复：经 HTTP 同事件键重开幂等返回原个案（duplicate），不新增行。
+  const reopened = await client.learningCaseOpen(principal, ctx, { sourceEvent: event('e-http'), hypothesisKey: 'h-http' });
+  assert.equal(reopened.duplicate, true);
+  assert.equal(reopened.case.caseId, legacyCase.caseId);
   // 创建入口关闭：私人草稿写入同样拒绝。
   await assert.rejects(
     () => client.personalDraftCreate(principal, { pluginId: 'dm-dvp', title: 't', body: 'b' }),
@@ -334,7 +329,7 @@ test('DSH-005 HttpKnowledgeAccess 学习 open/list/dispose 端到端携带可信
   );
 
   const listed = await client.learningCases(principal, ctx, {});
-  assert.equal(listed.length, 1, '被拒的打开没有新增个案');
+  assert.equal(listed.length, 1, '幂等重开没有新增个案');
   assert.equal(listed[0]?.caseId, legacyCase.caseId);
   assert.equal(listed[0]?.projectId, 'PROJ-A');
   assert.equal(listed[0]?.orgId, 'acme', '租户来自连接主体，历史行按同一租户读取');

@@ -5,6 +5,123 @@ import { dirname } from "node:path";
 
 // src/schema.ts
 import { createHash } from "node:crypto";
+
+// src/safety.ts
+var CARD_SCENARIO_FAMILIES = ["visit-applicability", "date-window"];
+var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
+var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
+var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
+var KNOWLEDGE_CARD_META_INVALID = "KNOWLEDGE_CARD_META_INVALID";
+var CARD_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
+var CARD_META_KEYS = ["scenarioFamily", "appliesTo", "evidenceSlots", "triage", "conflictsWith"];
+var CARD_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/;
+function cardToken(value) {
+  return typeof value === "string" && CARD_TOKEN.test(value) ? value : void 0;
+}
+function cardTokens(value, max) {
+  if (!Array.isArray(value) || !value.length || value.length > max) return void 0;
+  const out = [];
+  for (const item of value) {
+    const token = cardToken(item);
+    if (!token || out.includes(token)) return void 0;
+    out.push(token);
+  }
+  return out;
+}
+function cardPages(value) {
+  if (!Array.isArray(value) || !value.length || value.length > CARD_PAGES.length) return void 0;
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !CARD_PAGES.includes(item) || out.includes(item))
+      return void 0;
+    out.push(item);
+  }
+  return out;
+}
+function parseCardMeta(value) {
+  if (value === null) return null;
+  const invalid = () => {
+    throw new Error(KNOWLEDGE_CARD_META_INVALID);
+  };
+  if (!exact(value, CARD_META_KEYS)) return invalid();
+  const meta = value;
+  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid();
+  const appliesTo = meta.appliesTo;
+  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid();
+  const applies = appliesTo;
+  const pageSet = cardPages(applies.pageSet);
+  const edcFamilies = cardTokens(applies.edcFamilies, 16);
+  if (!pageSet || !edcFamilies) invalid();
+  const rawSlots = meta.evidenceSlots;
+  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid();
+  const slots = [];
+  for (const raw of rawSlots) {
+    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid();
+    const entry = raw;
+    const slot = cardToken(entry.slot);
+    const sourcePriority = cardTokens(entry.sourcePriority, 16);
+    const requiredWhen = cardToken(entry.requiredWhen);
+    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid();
+    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid();
+    slots.push(Object.freeze({
+      slot,
+      sourcePriority: Object.freeze(sourcePriority),
+      requiredWhen,
+      ...entry.onMissing !== void 0 ? { onMissing: entry.onMissing } : {}
+    }));
+  }
+  const rawTriage = meta.triage;
+  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid();
+  const triage = [];
+  for (const raw of rawTriage) {
+    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid();
+    const entry = raw;
+    const page = typeof entry.page === "string" && CARD_PAGES.includes(entry.page) ? entry.page : void 0;
+    const rule = cardToken(entry.rule);
+    const when = entry.when === void 0 ? void 0 : cardToken(entry.when);
+    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid();
+    triage.push(Object.freeze({ page, rule, ...when !== void 0 ? { when } : {} }));
+  }
+  const rawConflicts = meta.conflictsWith;
+  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid();
+  const conflictsWith = [];
+  for (const raw of rawConflicts) {
+    if (!exact(raw, ["knowledgeId", "relation"])) invalid();
+    const entry = raw;
+    const knowledgeId = typeof entry.knowledgeId === "string" && CARD_ID.test(entry.knowledgeId) ? entry.knowledgeId : void 0;
+    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid();
+    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid();
+    conflictsWith.push(Object.freeze({ knowledgeId, relation: entry.relation }));
+  }
+  return Object.freeze({
+    scenarioFamily: meta.scenarioFamily,
+    appliesTo: Object.freeze({ pageSet: Object.freeze(pageSet), edcFamilies: Object.freeze(edcFamilies) }),
+    evidenceSlots: Object.freeze(slots),
+    triage: Object.freeze(triage),
+    conflictsWith: Object.freeze(conflictsWith)
+  });
+}
+function exact(value, keys) {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  return Reflect.ownKeys(value).length === keys.length && keys.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key]);
+}
+function exactWithOptional(value, required, optionalKeys, opaqueOptional = []) {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const own = Reflect.ownKeys(value);
+  if (own.length > required.length + optionalKeys.length + opaqueOptional.length) return false;
+  if (!required.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key])) return false;
+  return own.every((key) => {
+    const name = String(key);
+    if (required.includes(name)) return true;
+    const descriptor = descriptors[name];
+    if (opaqueOptional.includes(name)) return descriptor !== void 0 && "value" in descriptor;
+    return optionalKeys.includes(name) && descriptor !== void 0 && "value" in descriptor && typeof descriptor.value === "string";
+  });
+}
+
+// src/schema.ts
 var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
 function canonical(value) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
@@ -109,6 +226,10 @@ function normalizeDraft(value) {
   if (value.derivedFrom !== void 0) {
     identifier(value.derivedFrom);
     result.derivedFrom = value.derivedFrom;
+  }
+  if (value.cardMeta !== void 0 && value.cardMeta !== null) {
+    const cardMeta = parseCardMeta(value.cardMeta);
+    if (cardMeta) result.cardMeta = cardMeta;
   }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;
@@ -631,7 +752,24 @@ var KnowledgeStore = class {
         recorded_at TEXT NOT NULL,
         PRIMARY KEY(run_id,knowledge_id,revision)
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);`);
+      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);
+      -- KT-3\uFF1A\u89C4\u5219\u7EA7\u91C7\u7528\u8D26\uFF08\u5BF9\u8D26\u56DB\u5143\u7EC4\u7684\u843D\u8D26\u9762\uFF09\u3002\u4EC5\u6807\u8BC6 + \u6458\u8981\uFF1A\u89C4\u5219 id\u3001\u77E5\u8BC6\u76EE\u6807\u4E0E\u5185\u5BB9\u6458\u8981\u3001
+      -- \u4EA7\u7269 sha256/page/rowKey\u3001\u77E9\u9635\u6458\u8981\u3002\u4E0D\u5B58\u89C4\u5219\u6B63\u6587\u3001\u4E0D\u5B58\u4EA7\u7269\u5185\u5BB9\u3001\u4E0D\u505A\u6A21\u578B\u81EA\u62A5\u5165\u53E3\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_run_rule_usage(
+        run_id TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        matrix_digest TEXT NOT NULL,
+        artifact_sha256 TEXT,
+        page TEXT,
+        row_key TEXT,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        content_digest TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(run_id,rule_id,knowledge_id,revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krru_target ON knowledge_run_rule_usage(knowledge_id,revision);
+      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);`);
       const withdrawalColumns = new Set(
         this.db.prepare("PRAGMA table_info(knowledge_release_withdrawals)").all().map((row) => row.name)
       );
@@ -680,8 +818,23 @@ var KnowledgeStore = class {
   get path() {
     return this.dbPath;
   }
+  /** 事务（可重入）：外层 BEGIN IMMEDIATE，内层 SAVEPOINT——嵌套失败只回滚到保存点，外层仍可选择继续或整体回滚。
+   *  （ADR-0005 D3：候选落库与个案推进 PROPOSED 必须同事务，而 learningCaseUpdateStatus 自带事务。） */
+  txDepth = 0;
   transaction(action) {
+    if (this.txDepth > 0) {
+      this.db.exec("SAVEPOINT nested");
+      try {
+        const r = action();
+        this.db.exec("RELEASE nested");
+        return r;
+      } catch (error) {
+        this.db.exec("ROLLBACK TO nested");
+        throw error;
+      }
+    }
     this.db.exec("BEGIN IMMEDIATE");
+    this.txDepth++;
     try {
       const r = action();
       this.db.exec("COMMIT");
@@ -689,6 +842,8 @@ var KnowledgeStore = class {
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
+    } finally {
+      this.txDepth--;
     }
   }
   event(id, revision, operation, details) {
@@ -1044,6 +1199,43 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
     }
     counts.failureRate = counts.runs > 0 ? counts.failed / counts.runs : null;
     return counts;
+  }
+  /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
+  runRuleUsageUpsert(rows) {
+    const stmt = this.db.prepare(
+      "INSERT INTO knowledge_run_rule_usage(run_id,rule_id,matrix_digest,artifact_sha256,page,row_key,knowledge_id,revision,content_digest,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,rule_id,knowledge_id,revision) DO UPDATE SET matrix_digest=excluded.matrix_digest, artifact_sha256=excluded.artifact_sha256, page=excluded.page, row_key=excluded.row_key, content_digest=excluded.content_digest, recorded_at=excluded.recorded_at"
+    );
+    for (const row of rows) {
+      stmt.run(
+        row.runId,
+        row.ruleId,
+        row.matrixDigest,
+        row.artifactSha256,
+        row.page,
+        row.rowKey,
+        row.knowledgeId,
+        row.revision,
+        row.contentDigest,
+        row.recordedAt
+      );
+    }
+  }
+  /** KT-3：某 Run 的规则级采用账（评审者从规则行回查"用了哪版知识、落在哪个文件哪一格"）。 */
+  runRuleUsageFor(runId) {
+    return this.db.prepare(
+      "SELECT run_id,rule_id,matrix_digest,artifact_sha256,page,row_key,knowledge_id,revision,content_digest,recorded_at FROM knowledge_run_rule_usage WHERE run_id=? ORDER BY rule_id,knowledge_id,revision"
+    ).all(runId).map((row) => ({
+      runId: String(row.run_id),
+      ruleId: String(row.rule_id),
+      matrixDigest: String(row.matrix_digest),
+      artifactSha256: row.artifact_sha256 === null ? null : String(row.artifact_sha256),
+      page: row.page === null ? null : String(row.page),
+      rowKey: row.row_key === null ? null : String(row.row_key),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      contentDigest: String(row.content_digest),
+      recordedAt: String(row.recorded_at)
+    }));
   }
   /** Applied receipts for one target; VALIDATED feedback derives from an ACTIVATED row here. */
   receiptsFor(knowledgeId, revision) {

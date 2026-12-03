@@ -20,11 +20,12 @@ for (const [entry, outfile] of [
   ['src/learning.ts', 'lib/learning.js'],
   ['src/preferences.ts', 'lib/preferences.js'],
   ['src/safety.ts', 'lib/safety.js'],
+  ['src/retrieval.ts', 'lib/retrieval.js'],
 ]) {
   await build({
     entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm',
     target: 'node24', packages: 'external', sourcemap: true,
   });
 }
-execSync('node node_modules/typescript/bin/tsc -p tsconfig.build.json', { stdio: 'inherit' });
+execSync(process.execPath + ' node_modules/typescript/bin/tsc -p tsconfig.build.json', { stdio: 'inherit' });
 console.log('Platform knowledge bundle built.');

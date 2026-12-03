@@ -95,6 +95,7 @@ DSH profile/SDK，默认未配置，配置后可通过 SDK client 执行并登�
 5. [迁移与验收1.0](MIGRATION-AND-ACCEPTANCE.md)：文件级迁移、测试替换、数据保留与分阶段验收。
 6. [开发交付状态](RELEASE-READINESS.md)：历史验证与当前未完成项，不是安全上线认证。
 7. [上游基线](UPSTREAM-BASELINE.md)：固定源码与取得状态；不因本次文档更新改变上游代码。
+8. [ADR-0005](adr/ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md)（2026-12-01）：受控智能体学习闭环——个案台账、知识智能体提炼、卫生检查入库为候选、独立验证后发布；分批实施，未完成批次不视为已有能力。批准目录归属见[知识库架构 §7.5](ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md)。
 
 ## 最新明确范围
 

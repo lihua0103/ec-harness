@@ -23,6 +23,9 @@ export interface ReleaseIdentity {
     input?: PlanContractRef;
     roles?: PlanContractRef;
     view?: PlanContractRef;
+    /** v3 marker: the runtime bundle is recorded as environment metadata, not approval identity.
+     *  Only the exact value `true` selects contract v3; any other identity-bearing release is v2. */
+    environmentIndependent?: boolean;
 }
 export interface ApplicationRelease {
     appId: string;
@@ -43,7 +46,7 @@ export interface ExecutionPlan {
     requirements: CapabilityRequirement[];
     capabilities: PlannedCapability[];
     planDigest: string;
-    planContractVersion?: '2';
+    planContractVersion?: '2' | '3';
     descriptorDigest?: string;
     input?: PlanContractRef | null;
     roles?: PlanContractRef | null;
@@ -58,5 +61,6 @@ export declare function resolveExecutionPlan(release: ApplicationRelease): Execu
 /** Startup check: the plan in hand must be exactly the one this release resolves to, not merely carry
  *  the same digest field. A tampered capability list or dependency set is rejected. The plan
  *  contract format is detected on both sides: a release with identity facts must verify against a
- *  v2 plan, a legacy release against a v1 plan; mixing formats is a digest mismatch. */
+ *  v2 or v3 plan (environmentIndependent selects v3), a legacy release against a v1 plan; mixing
+ *  formats is a digest mismatch. */
 export declare function assertPlanMatchesRelease(release: ApplicationRelease, plan: ExecutionPlan): void;

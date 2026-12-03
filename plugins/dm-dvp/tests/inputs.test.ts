@@ -1,5 +1,5 @@
-/** 输入发现与通用工作簿读取（2026-11-24）：目录扫描的分类、取舍与上限；读取时的 DVP 模板拒绝、
- *  Cover/Approval 名称边界、行窗口与路径越界。夹具全部人工合成，禁止来自临床数据。 */
+/** 输入发现与通用工作簿读取（2026-11-24）：目录扫描的分类、取舍与上限；任意工作簿（含 DVP 模板）
+ *  与 Cover/Approval 的原值读取、行窗口与路径越界。夹具全部人工合成，禁止来自临床数据。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -34,7 +34,7 @@ function withFiles(layout: Record<string, string | Buffer>): string {
 const codeOf = (error: unknown): string => (error instanceof DvpError ? error.code : String(error));
 const isCode = (code: string) => (error: unknown): boolean => codeOf(error) === code;
 
-test('scan lists protocols and workbooks recursively, counts the rest, and reports properties only', () => {
+test('scan lists protocols and workbooks recursively, counts the rest, and reports properties only', async () => {
   const als = makeWorkbook(ALS_SHEETS);
   const directory = withFiles({
     '1-Protocal/study.pdf': '%PDF-1.4 synthetic',
@@ -46,7 +46,7 @@ test('scan lists protocols and workbooks recursively, counts the rest, and repor
     'notes/data.csv': 'a,b',
     'noext': '',
   });
-  const scan = scanInputs(directory);
+  const scan = await scanInputs(directory);
   assert.equal(scan.files.map((file) => file.path).join('|'), '1-Protocal/study.pdf|2-ALS/als.xlsx|2-ALS/legacy.xls|3-DVP/dvp.xlsm', 'sorted by relative path with / separators');
   assert.equal(scan.files.map((file) => file.kind).join(','), 'protocol,workbook,unsupportedWorkbook,workbook');
   assert.equal(JSON.stringify(scan.summary), JSON.stringify({ protocol: 1, workbook: 2, unsupportedWorkbook: 1 }));
@@ -61,7 +61,7 @@ test('scan lists protocols and workbooks recursively, counts the rest, and repor
   assert.equal(JSON.stringify(scan).includes('Adverse Events'), false);
 });
 
-test('scan honours recursion and depth, skips tooling state, and never follows links', () => {
+test('scan honours recursion and depth, skips tooling state, and never follows links', async () => {
   const outside = mkdtempSync(join(tmpdir(), 'dm-dvp-inputs-outside-'));
   writeFileSync(join(outside, 'linked.pdf'), '%PDF-linked');
   const directory = withFiles({
@@ -76,17 +76,17 @@ test('scan honours recursion and depth, skips tooling state, and never follows l
   });
   try {
     symlinkSync(outside, join(directory, 'linked-dir'), process.platform === 'win32' ? 'junction' : 'dir');
-    const paths = (scan: ReturnType<typeof scanInputs>): string => scan.files.map((file) => file.path).join(',');
-    assert.equal(paths(scanInputs(directory, { recursive: false })), 'top.pdf', 'recursive=false reads the top level only');
-    const depth0 = scanInputs(directory, { maxDepth: 0 });
+    const paths = (scan: Awaited<ReturnType<typeof scanInputs>>): string => scan.files.map((file) => file.path).join(',');
+    assert.equal(paths(await scanInputs(directory, { recursive: false })), 'top.pdf', 'recursive=false reads the top level only');
+    const depth0 = await scanInputs(directory, { maxDepth: 0 });
     assert.equal(paths(depth0), 'top.pdf', 'maxDepth=0 reads the top level only');
     assert.match(depth0.notices.join('\n'), /DEPTH_REACHED/, 'unvisited depth is announced, not silently dropped');
-    const depth1 = scanInputs(directory, { maxDepth: 1 });
+    const depth1 = await scanInputs(directory, { maxDepth: 1 });
     assert.equal(paths(depth1), 'nested/inner.pdf,top.pdf', 'depth 1 is read; deeper files and skipped directories are not');
     assert.match(depth1.notices.join('\n'), /DEPTH_REACHED/);
     assert.equal(JSON.stringify(depth1).includes('linked.pdf'), false, 'a linked directory is not followed');
     assert.equal(JSON.stringify(depth1.other), JSON.stringify({ txt: 1 }));
-    const full = scanInputs(directory);
+    const full = await scanInputs(directory);
     assert.equal(paths(full), 'nested/deeper/deep.pdf,nested/inner.pdf,top.pdf', 'the default recursion reaches depth 2 and keeps skipping tooling state');
     assert.equal(full.notices.length, 0);
   } finally {
@@ -95,22 +95,22 @@ test('scan honours recursion and depth, skips tooling state, and never follows l
   }
 });
 
-test('an oversized directory is truncated and says so', () => {
+test('an oversized directory is truncated and says so', async () => {
   const layout: Record<string, string> = {};
   for (let index = 0; index < 501; index += 1) layout[`f${String(index).padStart(4, '0')}.pdf`] = 'x';
-  const scan = scanInputs(withFiles(layout));
+  const scan = await scanInputs(withFiles(layout));
   assert.equal(scan.files.length, 500, 'the list stops at the cap');
   assert.equal(scan.summary.protocol, 501, 'the summary still counts every file that was seen');
   assert.equal(scan.scanned.truncated, true);
   assert.match(scan.notices.join('\n'), /SCAN_TRUNCATED/);
 });
 
-test('scan refuses what is not a directory and an invalid depth', () => {
+test('scan refuses what is not a directory and an invalid depth', async () => {
   const directory = withFiles({ 'file.pdf': 'x' });
-  assert.throws(() => scanInputs(join(directory, 'missing')), isCode('DIRECTORY_NOT_FOUND'));
-  assert.throws(() => scanInputs(join(directory, 'file.pdf')), isCode('NOT_A_DIRECTORY'));
-  assert.throws(() => scanInputs(directory, { maxDepth: -1 }), isCode('SCAN_DEPTH_INVALID'));
-  assert.throws(() => scanInputs(directory, { maxDepth: 1.5 }), isCode('SCAN_DEPTH_INVALID'));
+  await assert.rejects(() => scanInputs(join(directory, 'missing')), isCode('DIRECTORY_NOT_FOUND'));
+  await assert.rejects(() => scanInputs(join(directory, 'file.pdf')), isCode('NOT_A_DIRECTORY'));
+  await assert.rejects(() => scanInputs(directory, { maxDepth: -1 }), isCode('SCAN_DEPTH_INVALID'));
+  await assert.rejects(() => scanInputs(directory, { maxDepth: 1.5 }), isCode('SCAN_DEPTH_INVALID'));
 });
 
 test('an ALS workbook yields an inventory, then a whole sheet or a row window', async () => {
@@ -118,12 +118,11 @@ test('an ALS workbook yields an inventory, then a whole sheet or a row window', 
   const inventory = await readInputWorkbook(directory, 'als.xlsx');
   assert.ok(inventory.kind === 'inventory');
   assert.equal(
-    inventory.sheets.map((sheet) => `${sheet.sheetId}:${sheet.name}:${sheet.role}:${sheet.readable}`).join(' | '),
-    'sheet-1:Cover:cover:false | sheet-2:Datasets:unknown:true | sheet-3:Variables:unknown:true | sheet-4:Hidden Notes:unknown:true',
-    'non-template sheets stay readable whatever their name; hidden state is reported, not hidden',
+    inventory.sheets.map((sheet) => `${sheet.sheetId}:${sheet.name}:${sheet.role}`).join(' | '),
+    'sheet-1:Cover:cover | sheet-2:Datasets:unknown | sheet-3:Variables:unknown | sheet-4:Hidden Notes:unknown',
+    'roles are classified by name; hidden state is reported, not hidden',
   );
   assert.match(inventory.sha256, /^[0-9a-f]{64}$/);
-  assert.match(inventory.boundaryNotice.join('\n'), /DVP_TEMPLATE_USE_DEDICATED_TOOLS/);
   assert.equal(JSON.stringify(inventory).includes('ALS_COVER_CANARY'), false, 'an inventory carries sheet names only');
 
   const whole = await readInputWorkbook(directory, 'als.xlsx', 'sheet-3');
@@ -141,16 +140,20 @@ test('an ALS workbook yields an inventory, then a whole sheet or a row window', 
   assert.equal(window.cells.map((cell) => cell.ref).join(','), 'A2,B2,C2,D2,A3,B3,C3,D3', 'the window is inclusive on both ends');
 });
 
-test('the Cover / Approval name boundary holds for any workbook, and bad references are refused', async () => {
+test('Cover and Approval sheets are read with their original values in any workbook, and bad references are refused', async () => {
   const directory = withFiles({ 'als.xlsx': makeWorkbook([...ALS_SHEETS, { name: 'Approval Form', rows: [['SIGNATURE_CANARY']] }]) });
-  await assert.rejects(readInputWorkbook(directory, 'als.xlsx', 'sheet-1'), isCode('SHEET_CONTENT_NOT_READ'));
-  await assert.rejects(readInputWorkbook(directory, 'als.xlsx', 'sheet-5'), isCode('SHEET_CONTENT_NOT_READ'));
+  const cover = await readInputWorkbook(directory, 'als.xlsx', 'sheet-1');
+  assert.ok(cover.kind === 'sheet');
+  assert.equal(JSON.stringify(cover.cells).includes('ALS_COVER_CANARY'), true, 'Cover cell values come back verbatim');
+  const approval = await readInputWorkbook(directory, 'als.xlsx', 'sheet-5');
+  assert.ok(approval.kind === 'sheet');
+  assert.equal(JSON.stringify(approval.cells).includes('SIGNATURE_CANARY'), true, 'Approval cell values come back verbatim');
   await assert.rejects(readInputWorkbook(directory, 'als.xlsx', 'sheet-99'), isCode('UNKNOWN_SHEET'));
   await assert.rejects(readInputWorkbook(directory, 'als.xlsx', 'sheet-2', { startRow: 0, endRow: 3 }), isCode('WINDOW_INVALID'));
   await assert.rejects(readInputWorkbook(directory, 'als.xlsx', 'sheet-2', { startRow: 5, endRow: 3 }), isCode('WINDOW_INVALID'));
 });
 
-test('a DVP template workbook is refused before any content, even for an innocent sheet name', async () => {
+test('a DVP template workbook is read through the generic tool too, including its Cover and unknown sheets', async () => {
   const directory = withFiles({
     'template.xlsx': makeWorkbook([
       { name: 'Cover', rows: [['COVER_CANARY']] },
@@ -159,10 +162,19 @@ test('a DVP template workbook is refused before any content, even for an innocen
       { name: 'Extra Notes', rows: [['UNKNOWN_CANARY']] },
     ]),
   });
-  const refused = isCode('DVP_TEMPLATE_USE_DEDICATED_TOOLS');
-  await assert.rejects(readInputWorkbook(directory, 'template.xlsx'), refused, 'even the inventory is refused');
-  await assert.rejects(readInputWorkbook(directory, 'template.xlsx', 'sheet-4'), refused, 'an unnamed-role sheet of a template is still template content');
-  await assert.rejects(readInputWorkbook(directory, 'template.xlsx', 'sheet-2'), refused, 'the rule sheet itself points at the dedicated tools');
+  const inventory = await readInputWorkbook(directory, 'template.xlsx');
+  assert.ok(inventory.kind === 'inventory');
+  assert.deepEqual(
+    inventory.sheets.map((sheet) => sheet.role),
+    ['cover', 'crossField', 'manualReview', 'unknown'],
+    'roles are reported for template sheets as well',
+  );
+  const cover = await readInputWorkbook(directory, 'template.xlsx', 'sheet-1');
+  assert.ok(cover.kind === 'sheet');
+  assert.equal(JSON.stringify(cover.cells).includes('COVER_CANARY'), true, 'the template Cover content is readable verbatim');
+  const unknown = await readInputWorkbook(directory, 'template.xlsx', 'sheet-4');
+  assert.ok(unknown.kind === 'sheet');
+  assert.equal(JSON.stringify(unknown.cells).includes('UNKNOWN_CANARY'), true);
 });
 
 test('dynamic / version-history sheet names alone do not make a workbook a DVP template', async () => {
@@ -193,4 +205,50 @@ test('reads stay inside the operator directory and explain legacy formats', asyn
   } finally {
     rmSync(sibling, { recursive: true, force: true });
   }
+});
+
+test('inputPlan ranks inputs by named role: ALS/protocol first, aCRF on-demand, blank CRF not read', async () => {
+  const directory = withFiles({
+    '1-Protocal/study.pdf': '%PDF-1.4 synthetic',
+    '2-ALS/ALS_export.xlsx': makeWorkbook(ALS_SHEETS),
+    '4-aCRF/aCRF_annotated.pdf': '%PDF-annotated',
+    '5-BlankCRF/Blank_CRF.pdf': '%PDF-blank',
+    '3-DVP/DVP_v2.xlsx': makeWorkbook([{ name: 'Cover', rows: [['X']] }]),
+  });
+  const scan = await scanInputs(directory);
+  const plan = scan.inputPlan;
+  // Priority order first, then by path: the main-basis documents come before on-demand, and unread files come last.
+  assert.deepEqual(
+    plan.map((entry) => [entry.role, entry.priority]),
+    [
+      ['protocol', 1],
+      ['als', 1],
+      ['dvpTemplate', 2],
+      ['aCRF', 3],
+      ['blankCRF', null],
+    ],
+  );
+  const acrf = plan.find((entry) => entry.role === 'aCRF');
+  assert.match(acrf?.advice ?? '', /on-demand/, 'aCRF is marked on-demand, not a default read');
+  const blank = plan.find((entry) => entry.role === 'blankCRF');
+  assert.equal(blank?.priority, null, 'blank CRF is not read');
+  // Roles come from the file name only: no file content reaches the plan.
+  assert.equal(JSON.stringify(plan).includes('ALS_COVER_CANARY'), false);
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test('includeAlsSummary reads only sheet inventory plus the row-1 header per sheet', async () => {
+  const directory = withFiles({ '2-ALS/ALS_export.xlsx': makeWorkbook(ALS_SHEETS) });
+  const scan = await scanInputs(directory, { includeAlsSummary: true });
+  assert.equal(scan.alsSummaries.length, 1);
+  const summary = scan.alsSummaries[0] ?? { sheets: [] };
+  const names = summary.sheets.map((sheet) => sheet.name).join(',');
+  assert.ok(names.includes('Datasets') && names.includes('Variables'), 'visible sheets are inventoried');
+  const variables = summary.sheets.find((sheet) => sheet.name === 'Variables');
+  assert.deepEqual(variables?.headers ?? [], ['DATASET', 'VARIABLE', 'LABEL', 'TYPE'], 'headers come from row 1 only');
+  assert.ok(!JSON.stringify(summary).includes('AETERM'), 'data rows beyond the header are not read');
+  // Default stays content-free.
+  const plain = await scanInputs(directory);
+  assert.equal(plain.alsSummaries.length, 0);
+  rmSync(directory, { recursive: true, force: true });
 });

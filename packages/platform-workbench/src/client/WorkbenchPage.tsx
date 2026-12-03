@@ -465,9 +465,13 @@ function RunTranscript({ api, runId, token, onRetryError }: {
   const [detail, setDetail] = useState<{ result: RunDetail['result']; activities: RunActivity[] } | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(true)
+  // B5：运行记录可能很长（单 run 活动数百条、单条含大段工具输出）。一次性 map 进 DOM 会拖僵渲染进程，
+  // 故只挂载最近 limit 条，更早的按需展开（+50），把 DOM 规模封顶。
+  const [limit, setLimit] = useState(50)
   useEffect(() => {
     let live = true
     setLoading(true)
+    setLimit(50)
     void (async () => {
       try {
         const record = await api.runDetail(runId)
@@ -487,6 +491,9 @@ function RunTranscript({ api, runId, token, onRetryError }: {
 
   const activities = detail?.activities ?? []
   const finalResponse = detail?.result?.finalResponse ?? ''
+  // B5：只渲染最近 limit 条，更早的按 +50 展开，避免长历史一次性挂载拖僵页面。
+  const offset = Math.max(0, activities.length - limit)
+  const shown = activities.slice(offset)
   // The final response usually repeats the last text activity; surface it only when it adds content.
   const lastText = [...activities].reverse().find((activity) => activity.kind === 'text')?.text ?? ''
   const showFinal = finalResponse !== '' && finalResponse !== lastText
@@ -507,8 +514,8 @@ function RunTranscript({ api, runId, token, onRetryError }: {
               )
               : (
                 <>
-                  {activities.map((activity, index) => (
-                    <article className={`ec-wb-transcript-item is-${activity.kind}`} key={`${activity.createdAt}-${index}`}>
+                  {shown.map((activity, index) => (
+                    <article className={`ec-wb-transcript-item is-${activity.kind}`} key={`${activity.createdAt}-${activity.kind}-${offset + index}`}>
                       <header>
                         <span className="ec-wb-transcript-kind" data-kind={activity.kind}>{activityKindLabel(activity.kind)}</span>
                         <time>{formatTime(activity.createdAt)}</time>
@@ -517,6 +524,11 @@ function RunTranscript({ api, runId, token, onRetryError }: {
                       {activity.detail ? <pre>{activity.detail}</pre> : null}
                     </article>
                   ))}
+                  {offset > 0 && (
+                    <button onClick={() => setLimit((value) => value + 50)} className="ec-wb-transcript-more">
+                      显示更早（还有 {offset} 条）
+                    </button>
+                  )}
                   {showFinal
                     ? (
                       <article className="ec-wb-transcript-item is-final">

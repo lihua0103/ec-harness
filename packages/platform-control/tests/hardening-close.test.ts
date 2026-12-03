@@ -26,6 +26,7 @@ import { ChildProcessWorkerExecutor } from '../src/child-worker.js';
 const safeSeed = (id: string): SafeSeed => ({
   knowledgeId: id,
   topics: ['row-logic'],
+  cardMeta: null,
   abstraction: {
     applicability: ['Hardening synthetic fixture'],
     method: 'Mark each synthetic duplicate member by an explicit key without filtering other rows.',
@@ -98,7 +99,16 @@ test('C1：控制身份可写的目录被守卫识别；ACL 拒写后通过', as
   assert.equal(await workspaceWritableByControlIdentity(writable), true);
 
   const denied = mkdtempSync(join(tmpdir(), 'acl-denied-'));
-  const restore = await denyCurrentUserWrite(denied);
+  let restore: () => void;
+  try {
+    restore = await denyCurrentUserWrite(denied);
+  } catch (error) {
+    // 环境无法建立 ACL 拒写（无管理员权限 / 沙箱不允许 icacls /deny）时跳过该场景，
+    // 而非硬失败——C1 的可写识别仍由上半段断言覆盖。
+    rmSync(denied, { recursive: true, force: true });
+    t.skip(`ACL 拒写前置条件不可用，跳过拒写识别断言：${(error as Error).message}`);
+    return;
+  }
   t.after(() => { restore(); rmSync(denied, { recursive: true, force: true }); });
   assert.equal(await workspaceWritableByControlIdentity(denied), false, '拒写目录被识别为不可写');
 });

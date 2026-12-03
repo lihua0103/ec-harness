@@ -300,15 +300,15 @@ test('catalog registration is idempotent, audited, and rejects a bundle outside 
       isPlatformError('MODEL_CATALOG_INVALID'),
     );
 
+    // v3：目录按"当前部署环境"解析（bundle 摘要只是元数据）。目录与注册时束不同不再拒绝创建；
+    // 运行快照忠实携带当前目录的束摘要（worker 侧模型门仍以它对照执行环境）。
     const mismatched = catalogDraft({ runtimeBundleDigest: 'c'.repeat(64) });
     const mismatchedService = new PlatformControlService(join(root, 'mismatch.sqlite'));
     try {
       mismatchedService.registerApp(draft(), operator);
       mismatchedService.registerModelCatalog(mismatched, operator);
-      assert.throws(
-        () => mismatchedService.createRun('listing', '1.0.0', {}, operator),
-        isPlatformError('MODEL_CATALOG_RUNTIME_MISMATCH'),
-      );
+      const run = mismatchedService.createRun('listing', '1.0.0', {}, operator);
+      assert.equal(run.model?.runtimeBundleDigest, 'c'.repeat(64), 'snapshot stamps the current catalog bundle');
     } finally {
       mismatchedService.close();
     }

@@ -45,6 +45,20 @@ export interface RunUsageRow {
     outcome: RunKnowledgeOutcome;
     recordedAt: string;
 }
+/** KT-3：规则级对账落账行。只含标识与摘要（规则 id、知识目标 + 内容摘要、产物 locator），
+ *  不含规则正文、产物内容或任何业务文本。 */
+export interface RunRuleUsageRow {
+    runId: string;
+    ruleId: string;
+    matrixDigest: string;
+    artifactSha256: string | null;
+    page: string | null;
+    rowKey: string | null;
+    knowledgeId: string;
+    revision: number;
+    contentDigest: string;
+    recordedAt: string;
+}
 export interface RunUsageSummary {
     runs: number;
     succeeded: number;
@@ -130,6 +144,9 @@ export declare class KnowledgeStore {
     close(): void;
     /** 库文件路径：快照公式共用（service.createSnapshot 委托 snapshot-readonly.readSnapshot 保证逐字节一致）。 */
     get path(): string;
+    /** 事务（可重入）：外层 BEGIN IMMEDIATE，内层 SAVEPOINT——嵌套失败只回滚到保存点，外层仍可选择继续或整体回滚。
+     *  （ADR-0005 D3：候选落库与个案推进 PROPOSED 必须同事务，而 learningCaseUpdateStatus 自带事务。） */
+    private txDepth;
     transaction<T>(action: () => T): T;
     event(id: string, revision: number, operation: string, details: unknown): void;
     private decode;
@@ -233,6 +250,10 @@ export declare class KnowledgeStore {
     revalidationClose(requestId: string, at: string): void;
     runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void;
     runUsageFor(knowledgeId: string, revision: number): RunUsageSummary;
+    /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
+    runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void;
+    /** KT-3：某 Run 的规则级采用账（评审者从规则行回查"用了哪版知识、落在哪个文件哪一格"）。 */
+    runRuleUsageFor(runId: string): RunRuleUsageRow[];
     /** Applied receipts for one target; VALIDATED feedback derives from an ACTIVATED row here. */
     receiptsFor(knowledgeId: string, revision?: number): ReceiptRecord[];
     seedImport(pluginId: string, version: string, hash: string): 'new' | 'existing';

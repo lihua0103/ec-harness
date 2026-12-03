@@ -1,5 +1,6 @@
 // L01 种子 topics（目录元数据）专项：目录审定的 topics 随种子入库并参与 facet 检索；
-// 重复/未批准/超量/非法字符一律失败关闭且不落库；模型侧 captureSafeAbstract 不接受 topics 字段。
+// 重复/未批准/超量/非法字符一律失败关闭且不落库；模型侧 captureSafeAbstract 的 topics 是
+// 受控通道（P0-P4）：只有目录审定对生效，未审定对精确拒绝。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -82,22 +83,51 @@ test('duplicate, unapproved, oversized and malformed topics fail closed without 
   }
 });
 
-test('captureSafeAbstract cannot carry topics: model-facing input has no facet channel', () => {
+test('captureSafeAbstract topics 是受控通道：目录未审定的对精确拒绝，核准对才生效（P0-P4 合同更新）', () => {
   const { service, close } = open('safe-capture');
   try {
+    // ADR-0005 D3：候选必须从 PENDING 学习个案提案（sourceCaseId）。
+    const caseCtx = { ...ctx, projectId: 'proj-a' };
+    const caseId = service.learningCaseOpen(caseCtx, {
+      sourceEvent: { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' },
+      hypothesisKey: 'PENDING_ANALYSIS',
+    }).case.caseId;
     const input = {
       schemaVersion: 1,
       idempotencyKey: randomUUID(),
+      sourceCaseId: caseId,
       abstraction: structuredClone(SAFE_ABSTRACTIONS.generic),
     };
-    const accepted = service.captureSafeAbstract(ctx, input);
+    const accepted = service.captureSafeAbstract(caseCtx, input);
     assert.equal(accepted.status, 'DELIVERED');
-    assert.deepEqual(service.get(ctx, accepted.knowledgeId).topics, [], '工具面捕获不带 topics');
-    const withTopics = service.captureSafeAbstract(ctx, { ...input, idempotencyKey: randomUUID(), topics: ['synthetic.facet'] });
+    assert.deepEqual(service.get(ctx, accepted.knowledgeId).topics, [], '不带 topics 的捕获仍是空 topics');
+    // P0-P4：topics 成为受控元数据通道——形状合法但目录未审定的 (abstraction, topics) 对
+    // 不再是形状错（旧 KNOWLEDGE_SAFE_SHAPE_INVALID），而是精确拒绝 KNOWLEDGE_SAFETY_REJECTED；
+    // 模型仍然不能自选 topics 绕过目录白名单。注意：topics 裁决在个案 PENDING 检查与卫生闸之后，
+    // 已提案个案会先抛 ALREADY_PROPOSED——被拒捕获须用新的 PENDING 个案。
+    const rejectedCaseId = service.learningCaseOpen(caseCtx, {
+      sourceEvent: { eventId: 'run-2', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-2' },
+      hypothesisKey: 'PENDING_ANALYSIS',
+    }).case.caseId;
+    const withTopics = service.captureSafeAbstract(caseCtx, { ...input, idempotencyKey: randomUUID(), sourceCaseId: rejectedCaseId, topics: ['synthetic.facet'] });
     assert.equal(withTopics.status, 'NO_OUTPUT');
-    assert.equal(withTopics.code, 'KNOWLEDGE_SAFE_SHAPE_INVALID');
-    // 已交付一次 + 被拒一次，不产生第二条记录。
-    assert.equal(rows(service), 1);
+    assert.equal(withTopics.code, 'KNOWLEDGE_SAFETY_REJECTED');
+    // 目录审定过的对（faceted 条目）现在可以带 topics 捕获——学习候选自此可寻址（AF-2 修复）。
+    const facetedCaseId = service.learningCaseOpen(caseCtx, {
+      sourceEvent: { eventId: 'run-3', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-3' },
+      hypothesisKey: 'PENDING_ANALYSIS',
+    }).case.caseId;
+    const faceted = service.captureSafeAbstract(caseCtx, {
+      schemaVersion: 1,
+      idempotencyKey: randomUUID(),
+      sourceCaseId: facetedCaseId,
+      abstraction: structuredClone(SAFE_ABSTRACTIONS.faceted),
+      topics: [...SAFE_TOPICS.faceted],
+    });
+    assert.equal(faceted.status, 'DELIVERED');
+    assert.deepEqual(service.get(ctx, faceted.knowledgeId).topics, [...SAFE_TOPICS.faceted]);
+    // 已交付两次 + 被拒一次，共两条记录。
+    assert.equal(rows(service), 2);
   } finally {
     close();
   }

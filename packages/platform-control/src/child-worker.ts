@@ -378,7 +378,10 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       const patchTexts = await Promise.all((this.config.patches ?? []).map((patchPath) => readFile(patchPath, 'utf8')));
       assertEgressAllowlist(patchTexts, this.config.egressAllowlist);
     }
-    if (this.config.runtimeBundleDigest !== plan.runtimeBundleDigest) {
+    // v1/v2 plans pin the exact approved bundle. v3 plans carry the bundle digest as environment
+    // metadata only — the byte gate for them is the per-plugin installed-artifact verification
+    // immediately below, so unrelated plugin rebuilds cannot strand this plan.
+    if (plan.planContractVersion !== '3' && this.config.runtimeBundleDigest !== plan.runtimeBundleDigest) {
       throw new PlatformError('WORKER_RUNTIME_MISMATCH', `config=${this.config.runtimeBundleDigest} plan=${plan.runtimeBundleDigest}`);
     }
     if (model) {

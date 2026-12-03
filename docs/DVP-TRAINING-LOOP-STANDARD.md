@@ -60,6 +60,7 @@
 
 - 结构校验脚本：sheet 顺序、行列数、表头字节（xlsx 先解包到临时目录再查 XML/行读取）。
 - GEN vs STD 统计 diff（**只打印统计**）：总行数、逐 form 计数、ID 词表形态、Type 词表、testcase 填充率、id 多重集差（onlyGEN/onlySTD 必须双空才算零差）。
+- **列级验收（2026-12-02 补）**：输出模板声明的每个填列义务列（如 Visit(s)/Visits Applied To）逐列指定取数源；空值率进验收统计（写簿结果 `columnFidelity` 已按列回报，ALL_EMPTY/PARTIAL 必须处置）。**整列空 = 验收 FAIL**——取数源缺失时降级为「逐条待确认清单」，不许静默放行整列空。
 - 字节保真：xlsx zip 内字面 CR 计数与 STD 模板层模式一致（多行表头/便签行的 CRLF 原文保真）。
 - **模型自报不可信**：验收必须查落盘文件与 runs 存储，不信 run 的 result 文字。
 
@@ -70,6 +71,7 @@
 
 ## 3. 已知残差与坑（写 goal 前核对）
 
+- **孤儿列教训（2026-12-02，EC 访视适用列整列空 197 行）**：模板声明了的列必须有完整链条——任务书指定取数源 + 设计工件携带该维度 + 写簿空值率门禁（`columnFidelity`），缺任何一环就是整列静默空。接入新列时三件同步补，只补表头约束（「表头逐字」）挡不住列级取数缺口。
 - 写簿 bool 强制转换会把 STD 字面 `True` 归一为 `TRUE`（DXP 实测 3/372，知情保留；消除需写簿层加原值透传开关）。
 - HTTP GET run 详情不回 state 时——轮询一律走 runs 存储按 run_id 前缀查 state；终态集 SUCCEEDED/FAILED/CANCELLED/BLOCKED。
 - 取消卡死/死信 run：cancel 接口带 `{expectedRevision}`。

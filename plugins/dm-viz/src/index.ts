@@ -80,9 +80,11 @@ function parseJson<T>(text: string, code: string): T {
   }
 }
 
-/** Interactive capture accepts only the six safe abstraction fields plus the idempotency key. */
+/** Interactive capture accepts the six safe abstraction fields, the idempotency key and the source case/project scope. */
 const SAFE_CAPTURE_KEYS = new Set([
   'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
+  // ADR-0005 D3: source case and project scope are schema-required keys and must pass; the service rejects when missing.
+  'sourceCaseId', 'projectId',
 ]);
 interface SafeCaptureArgs {
   schemaVersion: number;
@@ -93,9 +95,17 @@ interface SafeCaptureArgs {
   limitations: string[];
   syntheticCases: Array<{ input?: string; expected?: string }>;
   version: string;
+  sourceCaseId: string;
+  projectId: string;
 }
 function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
   if (args.schemaVersion !== 1 || Object.keys(args).some(key => !SAFE_CAPTURE_KEYS.has(key))) {
+    throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  }
+  if (typeof args.sourceCaseId !== 'string' || !args.sourceCaseId.trim()) {
+    throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  }
+  if (typeof args.projectId !== 'string' || !args.projectId.trim()) {
     throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
   }
   const syntheticCases = args.syntheticCases.map(item => {
@@ -115,6 +125,7 @@ function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
       syntheticCases,
       version: args.version,
     },
+    sourceCaseId: args.sourceCaseId,
   };
 }
 
@@ -248,22 +259,52 @@ export function apply(ctx: Context): void {
       name: 'dm_viz_methods',
       description:
         '检索图表选型/样式/验收/管线方法知识（种子与已沉淀候选）。种子为 CANDIDATE，未复现验证不称 ACTIVE；知识是方法参考不是授权，不替代当前项目文档。',
-      parameters: { topic: { ...string, required: true, enum: [...VIZ_TOPICS] } },
+      parameters: {
+        topic: { ...string, required: true, enum: [...VIZ_TOPICS] },
+        runId: { type: 'string' as const, description: '当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE 已发布知识）；省略时检索活库并标注 retrieval=LIVE（集合未冻结，含未验证 CANDIDATE）。' },
+      },
       output,
       async execute(args) {
-        return run(() => ({
-          source: 'platform-knowledge',
-          seedVersion: VIZ_SEED_VERSION,
-          seedImport: vizSeedState,
-          ...knowledge.search(
-            { pluginId: VIZ_PLUGIN_ID },
-            {
-              states: ['ACTIVE', 'CANDIDATE'],
-              topics: VIZ_TOPIC_MAP[args.topic as keyof typeof VIZ_TOPIC_MAP],
-              limit: 100,
-            },
-          ),
-        }));
+        return run(() => {
+          const context = { pluginId: VIZ_PLUGIN_ID };
+          const topics = VIZ_TOPIC_MAP[args.topic as keyof typeof VIZ_TOPIC_MAP];
+          const runId = typeof args.runId === 'string' ? args.runId : undefined;
+          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照（知识集合冻结、只含 ACTIVE）；
+          // 省略时维持活库检索（种子为 CANDIDATE，现状合同），但如实标注 retrieval=LIVE，不冒称已冻结。
+          if (runId) {
+            try {
+              return {
+                source: 'platform-knowledge',
+                retrieval: 'PINNED_SNAPSHOT',
+                seedVersion: VIZ_SEED_VERSION,
+                seedImport: vizSeedState,
+                ...knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
+                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+              };
+            } catch (error) {
+              // Run 绑定失败是平台合同错误（KNOWLEDGE_*，不含项目内容）：保留合同码，不回落活库。
+              const message = error instanceof Error ? error.message : '';
+              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
+                return {
+                  source: 'platform-knowledge',
+                  retrieval: 'PINNED_SNAPSHOT',
+                  ok: false,
+                  code: message,
+                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
+                };
+              }
+              throw error;
+            }
+          }
+          return {
+            source: 'platform-knowledge',
+            retrieval: 'LIVE',
+            seedVersion: VIZ_SEED_VERSION,
+            seedImport: vizSeedState,
+            ...knowledge.search(context, { states: ['ACTIVE', 'CANDIDATE'], topics, limit: 100 }),
+            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
+          };
+        });
       },
     }),
   );
@@ -271,8 +312,12 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_viz_knowledge_capture',
       description:
-        '沉淀已核实的图表方法候选：只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），不接受项目/来源/原文/运行标识。是否允许写入由部署安装的可信 checker 决定；无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
+        '把学习个案（PENDING）提炼的图表方法沉淀为 CANDIDATE（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
+        + '只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），正文去项目化，不接受项目代号/来源/原文/运行标识。'
+        + '无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
       parameters: {
+        sourceCaseId: { ...required, description: '来源学习个案 ID（必须处于 PENDING）。' },
+        projectId: { ...required, description: '当前项目 ID（须与运行绑定一致）。' },
         schemaVersion: { type: 'number', required: true, description: '固定 1。' },
         idempotencyKey: { ...required, description: 'UUIDv4 幂等键。' },
         applicability: { type: 'array', items: { type: 'string' }, required: true, description: '适用条件 1–16 条。' },
@@ -293,7 +338,10 @@ export function apply(ctx: Context): void {
       },
       output,
       async execute(args) {
-        return run(() => knowledge.captureSafeAbstract({ pluginId: VIZ_PLUGIN_ID }, safeCaptureInput(args as SafeCaptureArgs)));
+        return run(() => knowledge.captureSafeAbstract(
+          { pluginId: VIZ_PLUGIN_ID, projectId: (args as SafeCaptureArgs).projectId },
+          safeCaptureInput(args as SafeCaptureArgs),
+        ));
       },
     }),
   );

@@ -48,6 +48,18 @@ test('the entry belongs to the application this plugin ships and lives on the co
   for (const index of hooks) assert.ok(index < decision, 'no hook may follow the conditional return');
 });
 
+test('the platform hook arrives through hook-free layers, so a late root contribution cannot change hook order', () => {
+  // 2026-12-02 回归：平台钩子是工作台插件自己的根贡献，可能晚于本插件、晚于开机恢复会话的首屏出现。
+  // 曾经在入口里 `钩子?.()`：钩子出现后同一实例的 Hook 数从 0 变 1，React 抛 #310 并让整个 Web 应用失效。
+  assert.equal(client.includes('useConversationApplication?.('), false, 'the optional platform hook is never called conditionally');
+  const dispatcher = client.slice(client.indexOf('function DvpEntry('), client.indexOf('function DvpEntryWithFact('));
+  assert.ok(dispatcher.length > 0);
+  assert.equal(/use[A-Z][A-Za-z]*\(/.test(dispatcher), false, 'the dispatch layer calls no Hook');
+  assert.match(dispatcher, /useConversationApplication\s*\?/, 'the dispatch layer selects between the two inner components structurally');
+  assert.match(client, /function DvpEntryWithFact\(/, 'one inner component reads the platform hook');
+  assert.match(client, /function DvpEntryWithoutFact\(/, 'one inner component renders without the platform hook');
+});
+
 test('the inserted prompt names only tools that really exist, and names the input capabilities', () => {
   const prompts = [...client.matchAll(/prompt:\s*((?:'[^'\n]*'\s*\+?\s*)+),/g)].map((match) => match[1] ?? '');
   assert.equal(prompts.length, 2, 'one prompt per language (zh, en)');
@@ -72,15 +84,14 @@ test('dm_dvp_status reports exactly the registered tools and the shipped version
   assert.match(statusBlock, /version: DVP_PLUGIN_VERSION,/, 'status must not carry a hand-written copy of the version');
 });
 
-test('the skill text describes the input capabilities together with their boundaries (selected per deployment data-boundary mode)', () => {
+test('the skill text describes the input capabilities and the verbatim-return boundary', () => {
   assert.match(skill, /dm_dvp_scan/, 'directory discovery is part of the advertised capabilities');
-  assert.match(skill, /dm_dvp_read_workbook/, 'non-template workbook reading is part of the advertised capabilities');
-  // 边界文案随部署模式在注册时选定（data-boundary.ts）：skill 引用片段，两种文案都在源码里定义
-  assert.match(skill, /\$\{SKILL_BOUNDARY_READ\}/, 'the generic reader boundary is selected per data-boundary mode');
-  assert.match(skill, /\$\{SKILL_BOUNDARY_SECTION\}/, 'the boundary section is selected per data-boundary mode');
-  assert.match(host, /DVP 模板工作簿不能用该工具/, 'redacted deployments keep the template refusal');
-  assert.match(host, /Cover \/ Approval 的 sheet 都不读/, 'redacted deployments keep the name boundary');
-  assert.match(host, /本部署为全量模式/, 'full deployments announce full access');
+  assert.match(skill, /dm_dvp_read_workbook/, 'workbook reading is part of the advertised capabilities');
+  // skill 引用边界片段：模板工作簿与治理页均可直接读取，内容按原值返回
+  assert.match(skill, /\$\{SKILL_BOUNDARY_READ\}/, 'the generic reader scope is referenced from the skill text');
+  assert.match(skill, /\$\{SKILL_BOUNDARY_SECTION\}/, 'the boundary section is referenced from the skill text');
+  assert.match(host, /DVP 模板工作簿也可以用该工具直接读取任意 sheet/, 'template workbooks are readable through the generic tool');
+  assert.match(host, /数据授权由部署\/IT 源头负责，插件不按 sheet 名或资料类别拒读/, 'authorization belongs to the deployment side (ADR-0001)');
   assert.match(skill, /\.xls（二进制）不能直接读取/, 'the legacy-format limit is announced');
 });
 

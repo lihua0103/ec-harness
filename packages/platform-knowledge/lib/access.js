@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 var SERVICE_ROUTES = /* @__PURE__ */ new Set([
   "/learning/capture-safe",
   "/usage/run",
+  "/usage/rules",
   "/binding/bind",
   "/binding/get",
   "/binding/revalidate",
@@ -34,7 +35,7 @@ var InProcessKnowledgeAccess = class {
   }
   service;
   async captureSafeAbstract(principal, context, input) {
-    return this.service.captureSafeAbstract(safeContext(principal, context), input);
+    return this.service.captureSafeAbstract(safeContext(principal, context), input, principal.actorId);
   }
   preferencesGetMine(principal, options) {
     return Promise.resolve(this.service.preferencesGetMine(principal, options));
@@ -126,6 +127,26 @@ var InProcessKnowledgeAccess = class {
   queryValidationOutcome(principal, input) {
     return Promise.resolve(this.service.queryValidationOutcome(principal, input));
   }
+  /** L01-C：同进程部署同样要落运行使用账——此前本实现缺该方法，控制面 `pushKnowledgeUsage`
+   *  直接跳过，等于同进程部署永不记账（评估报告恒为 0）。服务身份由本适配器固定，
+   *  不接受调用方自报 principal。 */
+  recordRunUsage(input) {
+    return Promise.resolve(
+      this.service.recordRunKnowledgeUsage(
+        { actorId: "service:platform-control", kind: "service" },
+        { runId: input.runId, usages: input.usages }
+      )
+    );
+  }
+  /** KT-3：同进程部署的规则级采用账（对账四元组），同样只落标识与摘要。 */
+  recordRunRuleUsage(input) {
+    return Promise.resolve(
+      this.service.recordRunRuleUsage(
+        { actorId: "service:platform-control", kind: "service" },
+        { runId: input.runId, matrixDigest: input.matrixDigest, rules: input.rules }
+      )
+    );
+  }
 };
 var HttpKnowledgeAccess = class {
   captureSafeAbstract(principal, context, input) {
@@ -133,6 +154,9 @@ var HttpKnowledgeAccess = class {
   }
   recordRunUsage(input) {
     return this.call("/usage/run", { body: input });
+  }
+  recordRunRuleUsage(input) {
+    return this.call("/usage/rules", { body: input });
   }
   baseUrl;
   credentials;

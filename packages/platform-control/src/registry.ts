@@ -230,13 +230,16 @@ export function releaseDigestOf(draft: AppReleaseDraft, planDigest: string): str
     : digest({ descriptor: draft.descriptor, planDigest });
 }
 
-/** Project a validated draft onto the plan resolver's release view. Contract '2' (default)
- *  carries release identity facts — descriptor digest plus input-schema / material-role /
- *  declarative-view contract digests — so any controlled declaration change moves planDigest
- *  and therefore releaseDigest. Contract '1' omits them and reproduces the legacy release view,
- *  used only to re-verify records created before contract v2 in their original format; old
- *  records are never rewritten into v2. */
-export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' = '2'): ApplicationRelease {
+/** Project a validated draft onto the plan resolver's release view. Contract '3' (default)
+ *  carries release identity facts like v2 but marks the environment independent: the runtime
+ *  bundle digest stays a required, recorded field on the release and plan while no longer
+ *  entering planDigest — rebuilding one plugin never voids unrelated app approvals, and the
+ *  per-plugin installed-artifact verification at dispatch remains the byte gate. Contract '2'
+ *  keeps the v2 formula (environment digest inside planDigest) for explicit use and stored
+ *  record re-verification. Contract '1' omits identity entirely and reproduces the legacy
+ *  release view, used only to re-verify records created before contract v2 in their original
+ *  format; old records are never rewritten into a newer contract. */
+export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' | '3' = '3'): ApplicationRelease {
   const base = {
     appId: draft.descriptor.appId,
     version: draft.descriptor.version,
@@ -250,6 +253,7 @@ export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' = '
     ...base,
     identity: {
       descriptorDigest: digest(descriptor),
+      ...(contractVersion === '3' ? { environmentIndependent: true as const } : {}),
       ...(descriptor.inputSchema !== undefined
         ? { input: { version: descriptor.inputSchemaVersion ?? '1', digest: digest(descriptor.inputSchema) } }
         : {}),
@@ -285,6 +289,31 @@ export class ApplicationRegistry {
       if (existing) {
         if (existing.state === 'REVOKED') throw new PlatformError('APP_RELEASE_REVOKED', `${appId}@${appVersion}`);
         if (existing.releaseDigest === releaseDigest) return existing;
+        // Contract migration (v1/v2 → v3): the plan formula changed (the environment digest left
+        // planDigest), so the same approval content re-declared under v3 yields a different
+        // releaseDigest at the SAME version. When descriptor, requiredCapabilities and providers
+        // are byte-identical, migrate the stored record to the incoming contract with audit;
+        // any other digest change at an unchanged version stays a hard conflict (内容变更必须升版本).
+        const sameApprovalContent =
+          canonical(existing.draft.descriptor) === canonical(draft.descriptor) &&
+          canonical(existing.draft.requiredCapabilities) === canonical(draft.requiredCapabilities) &&
+          canonical(existing.draft.providers) === canonical(draft.providers);
+        if (sameApprovalContent) {
+          const migrated: AppRecord = {
+            ...existing,
+            draft,
+            plan,
+            releaseDigest,
+          };
+          this.store.appReplaceEnvelope(migrated);
+          this.store.audit(actor, 'APP_RELEASE_CONTRACT_MIGRATED', `${appId}@${appVersion}`, {
+            fromDigest: existing.releaseDigest,
+            toDigest: releaseDigest,
+            fromContract: existing.plan.planContractVersion ?? '1',
+            toContract: plan.planContractVersion ?? '1',
+          });
+          return migrated;
+        }
         throw new PlatformError('APP_RELEASE_CONFLICT', `${appId}@${appVersion}`);
       }
       const body: StoredAppBody = { draft, plan, releaseDigest };
@@ -312,9 +341,10 @@ export class ApplicationRegistry {
     const record = this.store.appGet(appId, appVersion);
     if (!record) throw new PlatformError('APP_NOT_FOUND', appVersion ? `${appId}@${appVersion}` : appId);
     // Envelope verification (R1): recompute the plan and release digests from the stored draft in
-    // the record's own contract format — legacy records re-verify as v1, never rewritten to v2.
-    const storedV2 = record.plan.planContractVersion === '2';
-    const expectedPlan = resolveExecutionPlan(releaseOf(record.draft, storedV2 ? '2' : '1'));
+    // the record's own contract format — legacy records re-verify as v1, v2 records as v2, v3
+    // records as v3; records are never rewritten into a newer contract.
+    const storedContract = record.plan.planContractVersion ?? '1';
+    const expectedPlan = resolveExecutionPlan(releaseOf(record.draft, storedContract));
     const expectedReleaseDigest = releaseDigestOf(record.draft, expectedPlan.planDigest);
     if (
       expectedPlan.planDigest !== record.plan.planDigest ||

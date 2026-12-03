@@ -67,9 +67,11 @@ export const SAFE_CATALOGUE = Object.freeze(
 
 export const safeChecker = createApprovedAbstractionChecker(SAFE_CATALOGUE);
 
-/** 固定合成 SafeSeed：白名单条目按名字选取并克隆，调用方不能改写目录本体。 */
+/** 固定合成 SafeSeed：白名单条目按名字选取并克隆，调用方不能改写目录本体。
+ *  KT-1 起种子必须显式声明 cardMeta：合成夹具一律 null（非卡）。 */
 export const safeSeed = (knowledgeId, name = 'generic') => ({
   knowledgeId,
   topics: [...SAFE_TOPICS[name]],
+  cardMeta: null,
   abstraction: structuredClone(SAFE_ABSTRACTIONS[name]),
 });

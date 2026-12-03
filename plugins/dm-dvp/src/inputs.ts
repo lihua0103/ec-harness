@@ -4,18 +4,14 @@
  *  dm_dvp_list_files / dm_dvp_scan（全部 UNKNOWN_TOOL），最后停下向操作者要路径。本模块补上
  *  "先看见输入"的能力；工具只给能力与诚实信息，不编排调用步骤：
  *  - scanInputs：列出目录内的方案 PDF 与工作簿文件——只看存在、扩展名、大小、修改时间，不读内容；
- *  - readInputWorkbook：读取非 DVP 模板工作簿（ALS / 数据库结构等）的任意 sheet。
+ *  - readInputWorkbook：读取任意工作簿（含 DVP 模板）的任意 sheet。
  *
- *  数据边界（parse.ts 头注、docs/DVP-TEMPLATE-SCHEMA.md §8，不可协商）在这里同样成立：
- *  - 识别为 DVP 模板的工作簿一律拒绝通用读取——Cover 永不读、Approval 不读、TEST CASE 受试者号与
- *    DM/DBD 评审意见只计数，这些只由 dm_dvp_overview / dm_dvp_parse_workbook 专用工具保证；
- *  - 任何工作簿里名为 Cover / Approval 的 sheet 都不读（与 classifySheet 同一条名称规则）。 */
+ *  工作簿内容按原值返回；数据授权由部署/IT 源头负责（ADR-0001）。 */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { Workbook, WorkbookError, type AlsSheetCell, type AlsSheetContent } from '@ec-clinical/platform-workbook';
 import { classifySheet, DvpError, locateInsideDirectory } from './parse.js';
-import { DATA_BOUNDARY_FULL_NOTICE, fullAccess } from './data-boundary.js';
 
 // ── 输入发现 ──────────────────────────────────────────────────────────────────
 
@@ -37,6 +33,9 @@ export interface ScanOptions {
   recursive?: boolean;
   /** 递归深度上限（0 = 只看顶层）；默认 8，最大 32。 */
   maxDepth?: number;
+  /** 2026-12-01：对按文件名识别出的 ALS 工作簿（最多 2 个）读取 sheet 清单与各 sheet 第 1 行表头，
+   *  生成结构摘要（列名线索）。默认 false——scan 保持"只看属性不读内容"。 */
+  includeAlsSummary?: boolean;
 }
 
 export interface ScanResult {
@@ -50,6 +49,71 @@ export interface ScanResult {
   scanned: { files: number; directories: number; truncated: boolean };
   /** 读取限制与跳过说明；为空表示完整扫描。 */
   notices: string[];
+  /** 2026-12-01：按文件名识别角色的输入优先级清单（默认读序）。aCRF=on-demand、空白 CRF=不读；
+   *  页码线索来自 ALS 表单名锚定，绝不编造页码。 */
+  inputPlan: InputPlanEntry[];
+  /** includeAlsSummary=true 时：ALS 工作簿的结构摘要（sheet 清单 + 前 2 行表头列名）。 */
+  alsSummaries: AlsWorkbookSummary[];
+}
+
+// ── 输入优先级（2026-12-01，文件名识别，不读内容）──────────────────────────────
+// 策略：ALS=EDC 表单字段设计，字段级规则主依据；方案=规则语义主依据（访视窗/入排）；
+// aCRF 仅 ALS 缺口时定点查阅对应页；空白 CRF 不读。页码不做任何猜测，只给锚定方法。
+
+export type InputRole = 'protocol' | 'als' | 'aCRF' | 'crf' | 'blankCRF' | 'dvpTemplate' | 'workbook' | 'unsupportedWorkbook';
+
+export interface InputPlanEntry {
+  path: string;
+  kind: InputKind;
+  role: InputRole;
+  /** 默认读序：1=先读（主依据）；2=按需；3=on-demand（缺口时定点）；null=不读。 */
+  priority: 1 | 2 | 3 | null;
+  advice: string;
+}
+
+export interface AlsSheetSummary {
+  name: string;
+  role: string;
+  /** 该 sheet 前 2 行出现的非空单元格文本（表头/列名线索，按列序去重）。 */
+  headers: string[];
+}
+
+export interface AlsWorkbookSummary {
+  path: string;
+  sha256: string;
+  sheets: AlsSheetSummary[];
+  notices: string[];
+}
+
+const WORD = (name: string, token: string): boolean =>
+  new RegExp(`(^|[^a-z])${token}([^a-z]|$)`).test(name.toLowerCase());
+
+const ROLE_ADVICE: Record<InputRole, { priority: 1 | 2 | 3 | null; advice: string }> = {
+  protocol: { priority: 1, advice: '规则语义主依据（访视窗/入排等）：dm_dvp_read_protocol 按 window 分页读，不全量读 PDF。' },
+  als: { priority: 1, advice: '字段级规则主依据（EDC 表单字段设计）：先 dm_dvp_read_workbook 不带 sheetId 取清单，再按窗口读。' },
+  dvpTemplate: { priority: 2, advice: '公司 DVP 模板：dm_dvp_overview → dm_dvp_parse_workbook 按段落分页读。' },
+  workbook: { priority: 2, advice: '数据库结构或其他参考工作簿：需要时先取 sheet 清单，再按窗口读。' },
+  aCRF: { priority: 3, advice: 'on-demand：仅在 ALS 缺口时定点查阅对应页；用 ALS 表单名锚定页区间后再读，不全量读。' },
+  crf: { priority: 3, advice: '默认不读：如确认为 aCRF 再按 on-demand 定点查页；空白 CRF 不读。' },
+  blankCRF: { priority: null, advice: '不读：空白 CRF 对规则生成没有增量信息。' },
+  unsupportedWorkbook: { priority: null, advice: '旧版格式不可直接读取；确需使用先另存为 .xlsx。' },
+};
+
+/** 按文件名识别角色（保守的词边界匹配，不读内容）。匹配顺序：blank CRF → aCRF/crf → ALS → DVP。 */
+export function roleOf(path: string, kind: InputKind): InputRole {
+  const name = path.split('/').pop() ?? path;
+  const lower = name.toLowerCase();
+  if (kind === 'protocol') {
+    if (WORD(name, 'acrf')) return 'aCRF';
+    if (WORD(name, 'crf')) return lower.includes('blank') ? 'blankCRF' : 'crf';
+    return 'protocol';
+  }
+  if (kind === 'unsupportedWorkbook') return 'unsupportedWorkbook';
+  if (WORD(name, 'crf')) return lower.includes('blank') ? 'blankCRF' : (WORD(name, 'acrf') ? 'aCRF' : 'blankCRF');
+  if (WORD(name, 'acrf')) return 'aCRF';
+  if (WORD(name, 'als')) return 'als';
+  if (WORD(name, 'dvp')) return 'dvpTemplate';
+  return 'workbook';
 }
 
 const LIST_LIMIT = 500;
@@ -64,7 +128,7 @@ const kindOf = (extension: string): InputKind | null =>
       : ['xls', 'xlsb', 'xltx', 'xltm', 'xlt'].includes(extension) ? 'unsupportedWorkbook'
         : null;
 
-export function scanInputs(directory: string, options: ScanOptions = {}): ScanResult {
+export async function scanInputs(directory: string, options: ScanOptions = {}): Promise<ScanResult> {
   const recursive = options.recursive ?? true;
   const maxDepthRaw = options.maxDepth ?? DEFAULT_DEPTH;
   if (!Number.isSafeInteger(maxDepthRaw) || maxDepthRaw < 0) throw new DvpError('SCAN_DEPTH_INVALID', String(maxDepthRaw));
@@ -126,7 +190,54 @@ export function scanInputs(directory: string, options: ScanOptions = {}): ScanRe
   if (tooDeep.size > 0) notices.push(`DEPTH_REACHED：深度 ${maxDepth} 以内的目录已扫描，更深的子目录未扫描（可调大 maxDepth）。`);
   for (const path of unreadable) notices.push(`DIRECTORY_NOT_READABLE：${path}（无权限，已跳过）`);
   if (scanned.truncated) notices.push(`SCAN_TRUNCATED：结果超过上限（列出 ${LIST_LIMIT} 个方案/工作簿文件、遍历 ${WALK_LIMIT} 项），未列全。`);
-  return { directory: base, files, summary, other: otherCounts, scanned, notices };
+
+  // 输入优先级清单：角色来自文件名，advice 只给读法与锚定策略，绝不编造页码。
+  const inputPlan: InputPlanEntry[] = files
+    .map((file) => {
+      const role = roleOf(file.path, file.kind);
+      const { priority, advice } = ROLE_ADVICE[role];
+      return { path: file.path, kind: file.kind, role, priority, advice };
+    })
+    .sort((left, right) => {
+      const leftRank = left.priority ?? 9;
+      const rightRank = right.priority ?? 9;
+      return leftRank !== rightRank ? leftRank - rightRank : left.path.localeCompare(right.path);
+    });
+
+  // ALS 结构摘要（opt-in）：只读 sheet 清单与每个 sheet 前 2 行表头，单簿上限 2 个、每簿上限 8 个可见 sheet。
+  const alsSummaries: AlsWorkbookSummary[] = [];
+  if (options.includeAlsSummary === true) {
+    const alsPaths = files.filter((file) => roleOf(file.path, file.kind) === 'als').slice(0, 2).map((file) => file.path);
+    for (const path of alsPaths) {
+      const summaryNotices: string[] = [];
+      const sheets: AlsSheetSummary[] = [];
+      let sha256 = '';
+      try {
+        const read = await readInputWorkbook(base, path, undefined, undefined);
+        if (read.kind !== 'inventory') throw new DvpError('ALS_SUMMARY_FAILED', 'unexpected read kind');
+        sha256 = read.sha256;
+        for (const sheet of read.sheets.filter((candidate) => candidate.visibility === 'visible').slice(0, 8)) {
+          let headers: string[] = [];
+          try {
+            const head = await readInputWorkbook(base, path, sheet.sheetId, { startRow: 1, endRow: 1 });
+            if (head.kind === 'sheet') {
+              headers = [...new Set(head.cells
+                .map((cell) => (cell.value ?? '').trim())
+                .filter((value) => value.length > 0))];
+            }
+          } catch (error) {
+            summaryNotices.push(`ALS_HEADERS_UNAVAILABLE：sheet ${sheet.name}（${error instanceof DvpError ? error.code : 'READ_FAILED'}）`);
+          }
+          sheets.push({ name: sheet.name, role: sheet.role, headers });
+        }
+      } catch (error) {
+        summaryNotices.push(`ALS_SUMMARY_FAILED：${path}（${error instanceof DvpError ? error.code : 'READ_FAILED'}）`);
+      }
+      alsSummaries.push({ path, sha256, sheets, notices: summaryNotices });
+    }
+  }
+
+  return { directory: base, files, summary, other: otherCounts, scanned, notices, inputPlan, alsSummaries };
 }
 
 // ── 通用工作簿读取 ────────────────────────────────────────────────────────────
@@ -135,11 +246,8 @@ export interface InputSheetSummary {
   sheetId: string;
   name: string;
   visibility: string;
-  /** classifySheet 的角色；这里的工作簿不会含 DVP 规则 sheet。 */
+  /** classifySheet 的角色。 */
   role: string;
-  /** false 仅因名称边界（Cover / Approval）。 */
-  readable: boolean;
-  note?: string;
 }
 
 /** 不带 sheetId 时的返回：sheet 清单，供调用方选择要读的 sheet。 */
@@ -148,7 +256,6 @@ export interface InputWorkbookInventory {
   workbookPath: string;
   sha256: string;
   sheets: InputSheetSummary[];
-  boundaryNotice: string[];
 }
 
 export interface InputSheetRead {
@@ -165,22 +272,6 @@ export interface InputSheetRead {
   hiddenColumns: Array<{ min: number; max: number }>;
   rowCount: number;
   warnings: string[];
-  boundaryNotice: string[];
-}
-
-/** 出现任一即视为 DVP 模板工作簿的 sheet 角色（规则表）。dynamic / versionHistory 单独出现不构成模板。 */
-const DVP_TEMPLATE_ROLES: ReadonlySet<string> = new Set(['crossField', 'fieldLevel', 'manualReview', 'manualReviewProgramming']);
-/** 名称边界：这些 sheet 在任何工作簿里都不读。 */
-const NEVER_READ_ROLES: ReadonlySet<string> = new Set(['cover', 'approval']);
-
-const INPUT_BOUNDARY_NOTICES = [
-  'DVP_TEMPLATE_USE_DEDICATED_TOOLS：DVP 模板工作簿不能经本工具读取，请用 dm_dvp_overview / dm_dvp_parse_workbook。',
-  'COVER_AND_APPROVAL_NOT_READ：名为 Cover / Approval 的 sheet 内容不读取。',
-];
-
-/** 当前部署模式的边界声明（全量模式见 data-boundary.ts）。 */
-function inputBoundaryNotices(): string[] {
-  return fullAccess() ? [DATA_BOUNDARY_FULL_NOTICE] : INPUT_BOUNDARY_NOTICES;
 }
 
 export async function readInputWorkbook(
@@ -188,6 +279,7 @@ export async function readInputWorkbook(
   workbookPath: string,
   sheetId?: string,
   window?: { startRow: number; endRow: number },
+  signal?: AbortSignal,
 ): Promise<InputWorkbookInventory | InputSheetRead> {
   if (window !== undefined) {
     const { startRow, endRow } = window;
@@ -195,44 +287,27 @@ export async function readInputWorkbook(
       throw new DvpError('WINDOW_INVALID', 'startRow / endRow 须为 ≥1 的整数且 endRow ≥ startRow');
     }
   }
-  const full = fullAccess();
   const real = locateInsideDirectory(directory, workbookPath);
   const buffer = readFileSync(real);
   const sha256 = createHash('sha256').update(buffer).digest('hex');
   const workbook = await Workbook.open(buffer);
   try {
+    signal?.throwIfAborted();
     const sheets = await workbook.listSheets();
-    // The template check precedes every content read: a DVP template must never be read around its boundaries
-    // (redacted mode only; a full-access deployment — all catalog models are company-internal — reads everything).
-    const templateRoles = [...new Set(sheets.map((sheet) => classifySheet(sheet.name).role)
-      .filter((role) => DVP_TEMPLATE_ROLES.has(role)))];
-    if (templateRoles.length > 0 && !full) {
-      throw new DvpError('DVP_TEMPLATE_USE_DEDICATED_TOOLS',
-        `该工作簿含 DVP 规则 sheet（${templateRoles.join(' / ')}）：Cover 永不读、Approval 不读、TEST CASE 只计数，只能经 dm_dvp_overview / dm_dvp_parse_workbook 读取`);
-    }
     if (sheetId === undefined) {
       return {
         kind: 'inventory',
         workbookPath: real,
         sha256,
-        sheets: sheets.map((sheet) => {
-          const classified = classifySheet(sheet.name);
-          return {
-            sheetId: sheet.id, name: sheet.name, visibility: sheet.visibility, role: classified.role,
-            readable: full || !NEVER_READ_ROLES.has(classified.role),
-            ...(classified.note ? { note: classified.note } : {}),
-          };
-        }),
-        boundaryNotice: inputBoundaryNotices(),
+        sheets: sheets.map((sheet) => ({
+          sheetId: sheet.id, name: sheet.name, visibility: sheet.visibility,
+          role: classifySheet(sheet.name).role,
+        })),
       };
     }
     const sheet = sheets.find((candidate) => candidate.id === sheetId);
     if (!sheet) {
       throw new DvpError('UNKNOWN_SHEET', `sheetId ${sheetId} 不存在；可用：${sheets.map((candidate) => `${candidate.id}=${candidate.name}`).join(', ')}`);
-    }
-    const classified = classifySheet(sheet.name);
-    if (!full && NEVER_READ_ROLES.has(classified.role)) {
-      throw new DvpError('SHEET_CONTENT_NOT_READ', `${classified.note ?? '该 sheet 内容不读取'}（既定数据边界）`);
     }
     let content: AlsSheetContent;
     try {
@@ -243,6 +318,7 @@ export async function readInputWorkbook(
       }
       throw error;
     }
+    signal?.throwIfAborted();
     const rows = new Set<number>();
     for (const cell of content.cells) rows.add(Number(/[1-9][0-9]*$/.exec(cell.ref)?.[0]));
     return {
@@ -257,7 +333,6 @@ export async function readInputWorkbook(
       hiddenColumns: content.hiddenColumns,
       rowCount: rows.size,
       warnings: content.warnings,
-      boundaryNotice: inputBoundaryNotices(),
     };
   } finally {
     workbook.close();

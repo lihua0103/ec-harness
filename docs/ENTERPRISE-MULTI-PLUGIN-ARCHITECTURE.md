@@ -319,7 +319,7 @@ InteractionKind 至少区分 business-question、tool-authorization、plan-revie
 
 一个应用的有效权限是用户权限、项目授权、应用批准能力与执行域限制的交集；模型或插件提出请求不能扩大权限。工具过滤/提示词不是唯一保护，插件作为宿主代码有高信任要求，不能任意让员工安装社区包进入批准运行环境。
 
-现行插件业务边界按插件分别遵守。Listing 现有读取授权与 DVP 的 Cover、签署信息和评审内容约束不同；本文不将某一应用的规则推广全平台，不按旧总架构文字放开 DVP 的明确边界。
+现行插件业务边界按插件分别遵守。Listing 与 DVP 均不按资料名称或类别拒读：DVP 原有的 Cover、签署信息与评审内容约束已于 2026-12-01 经用户裁定在代码层面撤出（[ADR-0001](adr/ADR-0001-DEVELOPMENT-AND-KNOWLEDGE-ARCHITECTURE.md) §2），数据授权归 IT/部署源头；各领域的候选/UAT 纪律仍分属插件合同，本文不将某一应用的规则推广全平台。
 
 远程中心服务不能直接使用员工浏览器提交的 D:/ 路径。资料进入方式需按部署明确选择受控上传、IT 数据连接器、或员工本地受控 Agent；引用统一为 resourceId/revision，由 worker-side mount/provider 解析。当前原型的路径文本不是企业共享文件接入。
 

@@ -572,8 +572,11 @@ export class DshProfileExecutor implements RunExecutor {
     onStarted?: () => void;
     onActivity?: (activity: RunActivity) => void;
   }, controller: AbortController, preparation: { started: boolean }): Promise<RunLaunch> {
-    // Runtime binding: the worker environment must implement the exact approved bundle of this plan.
-    if (this.config.runtimeBundleDigest !== plan.runtimeBundleDigest) {
+    // Runtime binding: v1/v2 plans pin the exact approved bundle. v3 plans carry the bundle
+    // digest as environment metadata only — the byte gate for them is the per-plugin
+    // installed-artifact verification immediately below (each provider's approved artifactDigest
+    // must equal the mounted lib), so unrelated plugin rebuilds cannot strand this plan.
+    if (plan.planContractVersion !== '3' && this.config.runtimeBundleDigest !== plan.runtimeBundleDigest) {
       throw new PlatformError(
         'WORKER_RUNTIME_MISMATCH',
         `config=${this.config.runtimeBundleDigest} plan=${plan.runtimeBundleDigest}`,

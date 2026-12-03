@@ -27,6 +27,7 @@ const serviceActor: Principal = { actorId: 'service:bootstrap', kind: 'service' 
 const safeSeed = (id: string): SafeSeed => ({
   knowledgeId: id,
   topics: ['row-logic'],
+  cardMeta: null,
   abstraction: {
     applicability: ['Bootstrap tenant-scope synthetic fixture'],
     method: 'Mark each synthetic duplicate member by an explicit key without filtering other rows.',

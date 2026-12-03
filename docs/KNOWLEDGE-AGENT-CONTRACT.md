@@ -43,6 +43,8 @@
 
 ## 4. 事件投影与验证回执
 
+> 2026-12-01 状态：L01-A 已使 `captureFromProjection`、`learningCaseOpen` 与草稿 create/update 首行拒绝（`rejectLegacyExperienceWrite`）；控制面 outbox 泵与重放抛 `KNOWLEDGE_LEGACY_CAPTURE_DISABLED`。本节描述的是合同目标形态；重开按 [ADR-0005](adr/ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md) 分批实施（事件体只含标识与摘要，个案不是知识）。随包种子的批准目录已移到部署数据（根目录 `knowledge-catalogue.json`，见[知识库架构 §7.5](ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md)）。
+
 - `captureFromProjection`：去重键 `(eventId, contributor, projectionVersion)`；重复投递返回原结局且不产生新修订；无证据时显式记录 `NO_REUSABLE_CONCLUSION` / `PENDING_ANALYSIS`；修订冲突记 `CONFLICT`，其余暂态失败记 `RETRY_REQUIRED`。投影失败不改写业务 Run 状态。
 - 控制面在 `run.failed` / `run.unknown` 终结时，把 `(runId, pluginId, projectId, inputDigest)` 投影为 `PENDING_ANALYSIS`，供插件智能体后续提出候选；复核决定以 `qc.completed` 投影（事件 ID `review:<reviewId>`）。
 - `platform_knowledge_projections`：按上下文插件只读列出投影台账（`outcome` 可选、`limit` 夹紧到 200），是智能体读取 `PENDING_ANALYSIS` 的入口；读取不产生候选，提出候选仍走 `capture` 与验证器。

@@ -9,7 +9,15 @@
  *    input-schema / material-role / declarative-view contract references (absent declared as
  *    explicit null), so changing any controlled declaration moves planDigest and therefore
  *    releaseDigest, voiding the old approval. The hashed body never contains planDigest itself
- *    or the releaseDigest-bearing full appReleaseId. */
+ *    or the releaseDigest-bearing full appReleaseId.
+ *  - v3 (identity.environmentIndependent, planContractVersion '3'): the environment identity
+ *    (runtimeBundleDigest) is removed from the hashed body but stays a required, shape-validated
+ *    field on the release and the plan. Approvers bind the app's own bytes (descriptor, contract
+ *    facts, per-provider artifactDigest); the runtime bundle is deployment environment identity —
+ *    recorded on plans and runs for audit, resolved against the CURRENT deployment at dispatch,
+ *    and byte-verified per plugin by the consumption-time installed-artifact rule. Rebuilding one
+ *    plugin no longer voids unrelated app approvals (插件独立演进). v1/v2 records keep their
+ *    original formulas and are never rewritten. */
 import { createHash } from 'node:crypto';
 
 export interface CapabilityRequirement { capabilityId: string; version: string; }
@@ -26,6 +34,9 @@ export interface ReleaseIdentity {
   input?: PlanContractRef;
   roles?: PlanContractRef;
   view?: PlanContractRef;
+  /** v3 marker: the runtime bundle is recorded as environment metadata, not approval identity.
+   *  Only the exact value `true` selects contract v3; any other identity-bearing release is v2. */
+  environmentIndependent?: boolean;
 }
 export interface ApplicationRelease {
   appId: string; version: string;
@@ -43,7 +54,7 @@ export interface ExecutionPlan {
   requirements: CapabilityRequirement[];
   capabilities: PlannedCapability[];
   planDigest: string;
-  planContractVersion?: '2';
+  planContractVersion?: '2' | '3';
   descriptorDigest?: string;
   input?: PlanContractRef | null;
   roles?: PlanContractRef | null;
@@ -158,6 +169,22 @@ export function resolveExecutionPlan(release: ApplicationRelease): ExecutionPlan
     return { ...body, requirements: requirements.map((requirement) => ({ ...requirement })),
       capabilities: capabilities.map(cloneCapability), planDigest: digestOf(body) };
   }
+  // v3 body: same approval identity facts as v2, minus the environment digest. The bundle digest
+  // is validated above and carried on the returned plan as metadata; it never enters planDigest.
+  if (identity.environmentIndependent === true) {
+    const body = {
+      planContractVersion: '3' as const,
+      appId: release.appId, appVersion: release.version,
+      descriptorDigest: identity.descriptorDigest,
+      requirements, capabilities,
+      input: identity.input ?? null,
+      roles: identity.roles ?? null,
+      view: identity.view ?? null,
+    };
+    return { ...body, runtimeBundleDigest: release.runtimeBundleDigest,
+      requirements: requirements.map((requirement) => ({ ...requirement })),
+      capabilities: capabilities.map(cloneCapability), planDigest: digestOf(body) };
+  }
   // v2 body: fixes descriptor and contract facts; absent contracts are recorded as explicit
   // nulls (a missing view is "none", not undefined). Contains neither planDigest itself nor the
   // releaseDigest-bearing full appReleaseId.
@@ -184,13 +211,16 @@ function cloneCapability(capability: PlannedCapability): PlannedCapability {
 /** Startup check: the plan in hand must be exactly the one this release resolves to, not merely carry
  *  the same digest field. A tampered capability list or dependency set is rejected. The plan
  *  contract format is detected on both sides: a release with identity facts must verify against a
- *  v2 plan, a legacy release against a v1 plan; mixing formats is a digest mismatch. */
+ *  v2 or v3 plan (environmentIndependent selects v3), a legacy release against a v1 plan; mixing
+ *  formats is a digest mismatch. */
 export function assertPlanMatchesRelease(release: ApplicationRelease, plan: ExecutionPlan): void {
-  const expectedV2 = release.identity !== undefined;
-  const storedV2 = plan.planContractVersion === '2';
-  if (expectedV2 !== storedV2) {
+  const expectedContract =
+    release.identity === undefined ? '1' :
+    release.identity.environmentIndependent === true ? '3' : '2';
+  const storedContract = plan.planContractVersion ?? '1';
+  if (expectedContract !== storedContract) {
     throw new PlanError('PLAN_DIGEST_MISMATCH',
-      `plan contract ${storedV2 ? 'v2' : 'v1'} does not match release identity ${expectedV2 ? 'v2' : 'v1'}`);
+      `plan contract v${storedContract} does not match release identity v${expectedContract}`);
   }
   const expected = resolveExecutionPlan(release);
   if (expected.planDigest !== plan.planDigest) {

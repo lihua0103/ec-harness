@@ -40,33 +40,27 @@ test('listProjections is per plugin, filterable by outcome and never leaks anoth
   try {
     const a = { pluginId: 'p', projectId: 'proj-a' };
     const b = { pluginId: 'q', projectId: 'proj-b' };
-    // 写入口关闭：两个插件的投递都被拒，不产生任何台账行。
-    assert.throws(
-      () => service.captureFromProjection(a, {
-        event: { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' },
-        disposition: 'PENDING_ANALYSIS',
-      }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.throws(
-      () => service.captureFromProjection(b, {
-        event: { eventId: 'run-9', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-9' },
-        disposition: 'PENDING_ANALYSIS',
-      }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
-    assert.equal(service.listProjections(a).length, 0);
-
-    // 历史台账：插件 p 两条（待分析/候选），插件 q 一条（不得泄漏）。
-    seed(path, {
-      pluginId: 'p', projectionKey: 'legacy-run-1', eventId: 'run-1', outcome: 'PENDING_ANALYSIS',
+    // 投递通道恢复：真实投递 run-1（待分析）+ run-9（另一插件）；同事件重复投递幂等。
+    const first = service.captureFromProjection(a, {
+      event: { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' },
+      disposition: 'PENDING_ANALYSIS',
     });
+    assert.equal(first.duplicate, false);
+    const replay = service.captureFromProjection(a, {
+      event: { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' },
+      disposition: 'PENDING_ANALYSIS',
+    });
+    assert.equal(replay.duplicate, true);
+    service.captureFromProjection(b, {
+      event: { eventId: 'run-9', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-9' },
+      disposition: 'PENDING_ANALYSIS',
+    });
+    assert.equal(service.listProjections(a).filter((item) => item.eventId === 'run-9').length, 0);
+
+    // 历史台账：插件 p 的候选（run-1 待分析来自上面的真实投递）；q 的事件由真实投递产生，不再重播。
     seed(path, {
       pluginId: 'p', projectionKey: 'legacy-run-2', eventId: 'run-2', outcome: 'CANDIDATE',
       knowledgeId: 'projection.method',
-    });
-    seed(path, {
-      pluginId: 'q', projectionKey: 'legacy-run-9', eventId: 'run-9', outcome: 'PENDING_ANALYSIS',
     });
 
     const all = service.listProjections(a);

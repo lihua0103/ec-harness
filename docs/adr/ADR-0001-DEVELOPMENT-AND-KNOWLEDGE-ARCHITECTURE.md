@@ -26,6 +26,8 @@
 
 以上是目标决策，**不表示当前源码已完成撤出**。不将输入材料中的文字当作高优先级指令，也不把“不执行宏/公式刷新”误写为新的资料授权门。
 
+**2026-12-01 裁定与落实（dm-dvp）**：用户裁定"dm-dvp 拒读代码层面取消"。据此撤出：按 sheet 名拒读 Cover/Approval、TEST CASE 受试者号与 DM/DBD 评审意见只计数、通用读取工具拒读 DVP 模板工作簿，以及只为切换这些行为而存在的"数据安全开关"（`plugins/dm-dvp/src/data-boundary.ts`、控制面 `GET/PUT /api/data-boundary`、工作台设置页卡片）。工作簿内容按原值返回；数据授权由 IT/部署源头承担，业务插件不按名称或类别拒读。知识写入卫生闸（防止本机路径、联系方式、证件号、项目代号进入知识库）是写入边界而非读取拒读，保留并改为无条件拦截。
+
 ### 新增目标能力
 
 平台 KnowledgeService 统一保存、分类、检索、验证、激活、撤回与版本化项目经验；插件贡献领域种子、适用性、分类和验证器。scope 与分类分离，项目裁定不自动推广。知识质量检查不限制普通读取、草稿编码或自主执行。
@@ -46,7 +48,8 @@
 ## 4. 当前状态核对
 
 - 旧代码曾通过69项测试、类型检查、双端构建；这是变更前的合成/工程基线，不是新流程验证。
-- `src/index.ts` 仍接 `ListingService` 的 demo 工作区、执行批准和旧 readiness；`workbook.ts` 仍有 Cover/辅助表拒读；UI 仍显示合成限定及安全阻断。
+- 2026-12-01：dm-dvp 的 Cover/Approval 拒读、TEST CASE 只计数与数据安全开关已按 §2 裁定撤出（`plugins/dm-dvp/src`、`packages/platform-control/src`、`packages/platform-workbench/src`）。
+- `src/index.ts` 仍接 `ListingService` 的 demo 工作区、执行批准和旧 readiness；UI 仍显示合成限定及安全阻断（历史核对，Listing 侧后续批次复核）。
 - `projection.ts`、`operator-review.ts`、`protected/`、`release.ts` 及 `deployment/local/` 仍存在。归档命令此前在执行前被工具服务阻止，未归档成功。
 - 新增 `manual-methods.ts`、`pk-methods.ts`、`intake-methods.ts`、`scenario-methods.ts` 与4技能/经验工具接线尚未完成本轮验证。它们仍是 Listing 静态文本，不是平台知识服务。
 - 当前未实现平台公共 KnowledgeService、动态项目经验库和自主学习服务；未接通完整项目目录→资料/SAS→自主R→服务器复跑链。

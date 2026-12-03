@@ -4,15 +4,22 @@
  *  此前 dm-dvp 没有客户端部分，DVP 工作的会话里只看得到别的插件的入口；模型也因不知道有哪些工具而
  *  调用并不存在的工具名。入口里列出的工具名与 dm_dvp_status.tools 同源维护。
  *  会话属于另一项应用时入口自行隐藏（工作台公开的"当前会话所属应用"是平台事实）；没有该事实时
- *  （历史会话、不在工作台里运行）照常显示。平台不认识本插件。 */
-import { createElement as h, useState } from 'react';
+ *  （历史会话、不在工作台里运行）照常显示。平台不认识本插件。
+ *
+ *  装配顺序（2026-12-02）：平台钩子是工作台插件在自己的 apply 里注册的根贡献，可能晚于本插件、
+ *  晚于开机恢复的会话首屏。因此同一入口实例在生命周期内可能先拿不到钩子、后拿到——如果直接在
+ *  入口里 `钩子?.()`，Hook 数量会随钩子出现与否变化，React 抛 #310 并让整个 Web 应用失效。
+ *  入口分两层：外层不调任何 Hook，只决定渲染「有钩子」还是「无钩子」的内层组件；内层各自 Hook
+ *  形状恒定。钩子出现时 React 正常卸载/挂载内层，不会跨渲染改变 Hook 顺序。 */
+import { createElement as h, useState, type ReactNode } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-ui-slots';
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client';
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots';
+import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client';
+import type { SnapshotSelectorHook, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots';
 import { entryApplies } from './entry-visibility.js';
 
 /** 本插件的员工应用（application.json 的 appId）。 */
@@ -53,6 +60,60 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
+/** 平台事实的两种形态：钩子暂未装配时按 null（"不是某项工作的会话"）处理。 */
+type ConversationApplication = { appId: string; appVersion: string; displayName: string } | null;
+type ApplicationHook = SnapshotSelectorHook<ConversationApplication>;
+type EntryText = TranslateNS<'ecDmDvp'>;
+
+/** 入口外层：不调用任何 Hook，只按「平台事实钩子是否存在」选择内层组件。
+ *  钩子出现或消失都只换内层组件类型，React 走卸载/挂载，不会在同一实例上改变 Hook 顺序。 */
+function DvpEntry({ inputActions, t, useConversationApplication }: {
+  inputActions: InputActions;
+  t: EntryText;
+  useConversationApplication?: ApplicationHook;
+}): ReactNode {
+  return useConversationApplication
+    ? h(DvpEntryWithFact, { useApplication: useConversationApplication, inputActions, t })
+    : h(DvpEntryWithoutFact, { inputActions, t });
+}
+function DvpEntryWithFact({ useApplication, inputActions, t }: {
+  useApplication: ApplicationHook;
+  inputActions: InputActions;
+  t: EntryText;
+}): ReactNode {
+  const application = useApplication((value) => value);
+  return h(DvpEntryBody, { application, inputActions, t });
+}
+function DvpEntryWithoutFact({ inputActions, t }: { inputActions: InputActions; t: EntryText }): ReactNode {
+  return h(DvpEntryBody, { application: null, inputActions, t });
+}
+/** 入口本体：Hook 一律在条件返回之前调用；应用不匹配时隐藏。 */
+function DvpEntryBody({ application, inputActions, t }: {
+  application: ConversationApplication;
+  inputActions: InputActions;
+  t: EntryText;
+}): ReactNode {
+  const [stale, setStale] = useState(false);
+  if (!entryApplies(application, APPLICATION_ID)) return null;
+  const label = stale ? `${t('title')} — ${t('stale')}` : t('title');
+  return h(
+    'div',
+    null,
+    h(
+      Button,
+      {
+        'aria-label': label,
+        onClick: () => {
+          // Capture and insert in one tick: the insertion cannot go stale between the two calls; a false
+          // return means the editor refused the edit (submission lock), which the label reports.
+          setStale(!inputActions.insertText(t('prompt'), inputActions.captureInsertion()));
+        },
+      },
+      t('title'),
+    ),
+  );
+}
+
 export const inject = ['slots', 'locale'];
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register('ecDmDvp', { zh, en }));
@@ -67,29 +128,7 @@ export function apply(ctx: Context): void {
         label: () => ctx.locale.bind('ecDmDvp')('title'),
         locale: 'ecDmDvp',
       },
-      ({ inputActions, t, useConversationApplication }) => {
-        // 平台事实：该钩子是否存在在进程生命周期内不变（随工作台 bundle 装配），条件调用不改变 Hook 顺序。
-        const application = useConversationApplication?.((value) => value) ?? null;
-        const [stale, setStale] = useState(false);
-        if (!entryApplies(application, APPLICATION_ID)) return null;
-        const label = stale ? `${t('title')} — ${t('stale')}` : t('title');
-        return h(
-          'div',
-          null,
-          h(
-            Button,
-            {
-              'aria-label': label,
-              onClick: () => {
-                // Capture and insert in one tick: the insertion cannot go stale between the two calls; a false
-                // return means the editor refused the edit (submission lock), which the label reports.
-                setStale(!inputActions.insertText(t('prompt'), inputActions.captureInsertion()));
-              },
-            },
-            t('title'),
-          ),
-        );
-      },
+      (props) => h(DvpEntry, props),
     ),
   );
 }

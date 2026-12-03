@@ -46,10 +46,12 @@ const CATALOGUE = Object.freeze([
 ]);
 const checker = createApprovedAbstractionChecker(CATALOGUE);
 
-/** 固定合成种子：只按名字挑选目录条目，调用方拿不到目录本体。 */
+/** 固定合成种子：只按名字挑选目录条目，调用方拿不到目录本体。
+ *  KT-1 起种子必须显式声明 cardMeta：这里一律 null（非场景判定卡）。 */
 const seed = (knowledgeId, entry, topics) => ({
   knowledgeId,
   topics: [...topics],
+  cardMeta: null,
   abstraction: structuredClone(entry),
 });
 const ALPHA = () => seed('golden.map.schema', ALPHA_MAP, ['schema.mapping']);

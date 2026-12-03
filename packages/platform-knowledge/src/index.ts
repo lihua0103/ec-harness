@@ -2,6 +2,7 @@
 export * from './service.js';
 export * from './schema.js';
 export * from './safety.js';
+export * from './hygiene.js';
 export * from './manifest.js';
 export * from './scope.js';
 export * from './identity-scope.js';
@@ -33,6 +34,7 @@ export * from './validation-protocol.js';
 export * from './knowledge-seeds.js';
 export * from './access.js';
 export * from './binding.js';
+export * from './retrieval.js';
 export * from './consume.js';
 export {
   createKnowledgeServiceServer,

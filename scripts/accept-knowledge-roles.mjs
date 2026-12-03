@@ -62,6 +62,7 @@ const checker = createApprovedAbstractionChecker(
 const safeSeed = (knowledgeId, name = 'generic') => ({
   knowledgeId,
   topics: [],
+  cardMeta: null,
   abstraction: structuredClone(SAFE_ABSTRACTIONS[name]),
 });
 const serviceAt = (path) => new KnowledgeService(path, { safetyChecker: checker });
@@ -264,27 +265,31 @@ const runCases = (suite) => suite.cases.map((c) => ({
 }
 
 // ── A08 旧投影协议已关闭（插件维护者） ──────────────────────────────────────
-// L01 之前 captureFromProjection 接受 run.failed 事件派生经验。现在该入口显式失败关闭：
-// 重复投递/无证据/冲突这些旧语义不再可达，也不产生知识库写入副作用；业务 Run 状态独立。
+// L01 之前 captureFromProjection 接受 run.failed 事件派生经验。L-B 收窄后（2026-12-02 对齐）：
+// draft 投影显式失败关闭（候选只能经 captureSafeAbstract + 来源个案）；bare 个案结局是唯一入口——
+// 成功只记投影台账（无 disposition 时 NO_REUSABLE_CONCLUSION、重复投递幂等），不进修订/索引；
+// 重复投递/无证据/冲突这些旧语义不再产生知识库写入副作用；业务 Run 状态独立。
 {
   const role = '插件维护者';
   const root2 = tmp();
   const service = serviceAt(join(root2, 'knowledge.sqlite'));
   try {
-    const ctx = { pluginId: 'p', orgId: 'org-a' };
+    // L-B 后 bare 是唯一入口，走完整个案语义——需要 projectId（合成租户/项目）。
+    const ctx = { pluginId: 'p', orgId: 'org-a', projectId: 'proj-a' };
     const event = { eventId: 'run-1', contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: 'run-1' };
-    let legacyClosed = false;
-    let bareClosed = false;
+    let draftClosed = false;
     let code = '';
     try {
       service.captureFromProjection(ctx, { event, draft: legacyDraft('proj.m') });
-    } catch (error) { code = error.message; legacyClosed = code === 'KNOWLEDGE_SAFE_ABSTRACT_REQUIRED'; }
-    try {
-      service.captureFromProjection(ctx, { event: { ...event, eventId: 'run-2' } });
-    } catch (error) { bareClosed = error.message === 'KNOWLEDGE_SAFE_ABSTRACT_REQUIRED'; }
+    } catch (error) { code = error.message; draftClosed = code === 'KNOWLEDGE_SAFE_ABSTRACT_REQUIRED'; }
+    // bare（无 draft）合法：只记台账，不产知识。
+    const bare = service.captureFromProjection(ctx, { event: { ...event, eventId: 'run-2' } });
+    const bareCaseOnly = bare.outcome === 'NO_REUSABLE_CONCLUSION' && bare.duplicate === false;
+    const replay = service.captureFromProjection(ctx, { event: { ...event, eventId: 'run-2' } });
+    const duplicateIdempotent = replay.duplicate === true;
     const after = service.search(ctx, { states: ['CANDIDATE'], limit: 100 }).total;
-    record('A08', role, legacyClosed && bareClosed && after === 0 ? 'PASS' : 'FAIL',
-      `旧投影写入关闭=${legacyClosed}/${bareClosed}（${code}）；重复投递/无证据/冲突语义不再可达且无写入副作用 total=${after}；Run 状态不受影响`);
+    record('A08', role, draftClosed && bareCaseOnly && duplicateIdempotent && after === 0 ? 'PASS' : 'FAIL',
+      `draft 投影关闭=${draftClosed}（${code}）；bare 个案结局 outcome=${bare.outcome} 重复投递幂等=${duplicateIdempotent}；知识库无写入副作用 total=${after}（个案不进修订/索引）；Run 状态不受影响`);
   } finally { service.close(); rmSync(root2, { recursive: true, force: true }); }
 }
 

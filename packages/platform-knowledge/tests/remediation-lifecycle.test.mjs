@@ -40,8 +40,10 @@ test('L01 catalogue release rollback, withdrawn-target rejection and restart wit
   service.withdrawRelease(operator,b.release.releaseId,'Synthetic withdrawal');
   assert.throws(()=>service.rollbackRelease(operator,{pluginId:'demo',toReleaseId:b.release.releaseId,expectedVersion:reverted.pointer.version,reason:'No resurrection'}),/RELEASE_ROLLBACK_TARGET_WITHDRAWN/);
   // Disabling writes through deployment wiring does not disable knowledge reads.
-  service.close(); service = new KnowledgeService(path);
-  assert.equal(service.captureSafeAbstract(context,{schemaVersion:1,idempotencyKey:randomUUID(),abstraction:receiptSeed('unused').abstraction}).status,'UNAVAILABLE');
+  service.close(); service = new KnowledgeService(path, {hygieneChecker:null});
+  const caseCtx = {...context, projectId:'proj-a'};
+  const caseId = service.learningCaseOpen(caseCtx,{sourceEvent:{eventId:'run-lc',contributor:'platform-control',projectionVersion:'1',kind:'run.failed',runId:'run-lc'},hypothesisKey:'PENDING_ANALYSIS'}).case.caseId;
+  assert.equal(service.captureSafeAbstract(caseCtx,{schemaVersion:1,idempotencyKey:randomUUID(),sourceCaseId:caseId,abstraction:receiptSeed('unused').abstraction}).status,'UNAVAILABLE');
   assert.equal(service.get(context,first.knowledgeId).state,'ACTIVE');
   assert.equal(service.releasePointerInfo(operator,'demo').releaseId,a.release.releaseId);
   // This only proves knowledge reads survive; ordinary task execution belongs to the business domain.

@@ -4,13 +4,14 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { resolve } from 'node:path';
-import { KnowledgeService } from './service.js';
+import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
 import { KnowledgeScopeBoundary, validateScopeDeclaration, type KnowledgeScopeDeclaration } from './scope.js';
 import type { KnowledgeSnapshot } from './snapshot-readonly.js';
 import type { KnowledgeDraft } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { ProjectionOutcome } from './store.js';
+import type { LearningCaseStatus } from './learning.js';
 import { createKnowledgeServiceServer, credentialAuthenticator, headerIdentityAuthenticator } from './http.js';
 import { CONSUME_MODE, PinnedKnowledgeConsumer, validateConsumeConfig, type KnowledgeConsumeConfig } from './consume.js';
 import type { Server } from 'node:http';
@@ -275,6 +276,33 @@ function registerConsumeTools(ctx: Context, config: KnowledgeConsumeConfig): voi
   );
 }
 
+/** ADR-0005 L-C：知识智能体复盘技能正文。只写目标、可用能力、边界与验收，不编排工具调用顺序（规范 §6.3）。
+ *  提炼由插件知识智能体在操作者触发的任务里完成；个案不是知识，候选止于 CANDIDATE，模型不能自评验证通过。 */
+const KNOWLEDGE_REVIEW_SKILL = `# 知识复盘（knowledge-review）
+
+## 目标
+把本插件 PENDING 学习个案提炼成跨项目可复用的方法抽象，或如实记为无需复用（NO_REUSABLE）/ 仍待分析（PENDING）。
+复盘由操作者触发；每个结论必须可追溯到个案 ID。
+
+## 可用能力
+- platform_knowledge_learning_cases：列出学习个案（只含标识与结局，不含正文）。
+- platform_knowledge_projections：查看事件投影台账（PENDING_ANALYSIS 等结局）。
+- platform_knowledge_candidates：列出现有学习候选（CANDIDATE）元数据。
+- platform_knowledge_search（states:["CANDIDATE"]）/ platform_knowledge_get：在声明范围内检索与读取知识。
+- platform_knowledge_capture_safe：提交受限方法抽象（必带 sourceCaseId；止于 CANDIDATE，内容经平台卫生检查）。
+- platform_knowledge_learning_case_dispose：记录个案处置结局（操作者动作）。
+- 查看运行事实（Run 产物与事件）用控制面既有工具：platform_run_get / platform_run_artifacts / platform_run_events。
+
+## 边界
+- 抽象里不得出现项目正文、本机路径、受试者信息、工具输出原文或项目代号（plugin scope；卫生检查拒绝并只回类别计数）。
+- 候选止于 CANDIDATE：激活由独立验证套件或操作者证据验收完成，模型面不能自评验证通过，任何模型侧工具都不能产生 ACTIVE。
+- 个案不是知识：它只是运行台账的标识与结局，不进修订表、不进索引、不进快照。
+- 不把运行产物内容复制进知识库；需要证据时引用标识（runId、digest），不复制正文。
+
+## 验收
+- 每个被处理的 PENDING 个案：要么有来源它的候选（capture_safe 回执带 sourceCaseId），要么有明确处置结局（NO_REUSABLE / PENDING / CONFLICT）。
+- 复盘报告只列个案 ID、结局与候选 ID，不包含项目正文。`.trim();
+
 export function apply(ctx: Context, config: Config = {}): void {
   const validated = validateConfig(config);
   // D17：worker 固定消费模式不创建 KnowledgeService——没有 storePath，也就没有可回落的活库。
@@ -356,37 +384,60 @@ export function apply(ctx: Context, config: Config = {}): void {
       return JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) });
     }
   };
+  /** KT-2：逐条标注是否为场景判定卡。无卡元数据的条目一律 isCard:false——检索层不按场景族语义
+   *  消费未标注条目（不设静默豁免）。 */
+  const withCards = <T extends { items: ReadonlyArray<{ knowledgeId: string; revision: number; cardMeta?: unknown }> }>(
+    page: T,
+  ): T & { cards: Array<{ knowledgeId: string; revision: number; isCard: boolean; scenarioFamily: string | null }> } => ({
+    ...page,
+    cards: page.items.map((item) => {
+      const meta = item.cardMeta as { scenarioFamily?: string } | null | undefined;
+      return {
+        knowledgeId: item.knowledgeId,
+        revision: item.revision,
+        isCard: Boolean(meta),
+        scenarioFamily: meta?.scenarioFamily ?? null,
+      };
+    }),
+  });
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_search',
       description:
-        '按插件/当前项目/场景检索经验。默认ACTIVE；includeCandidates显式查看未验证候选。范围由平台部署声明，参数只能收窄；无执行或数据读取门禁。',
+        '按插件/当前项目/场景检索经验。默认ACTIVE；includeCandidates显式查看未验证候选；states=[CANDIDATE|ACTIVE]精确指定状态集合（ADR-0005 L-C复盘可用states:["CANDIDATE"]查看学习候选）。范围由平台部署声明，参数只能收窄；无执行或数据读取门禁。本工具是活库检索（非 Run 绑定），排序只按作用域/主题（ranking="topics-only"），返回体 cards[] 逐条标注是否场景判定卡。',
       parameters: {
         ...scope,
         query: string,
         topic: string,
         includeCandidates: { type: 'boolean' },
+        states: { type: 'array', items: { type: 'string', enum: ['CANDIDATE', 'ACTIVE'] } },
         offset: { type: 'number' },
         limit: { type: 'number' },
       },
       output,
       execute: async (args) =>
-        run(() =>
-          boundaryFor(args.pluginId).search(request(args), {
+        run(() => {
+          // enum 由 registry 层校验；service.search 对非法状态抛 KNOWLEDGE_STATE_INVALID 兜底。
+          const states: SearchOptions['states'] = Array.isArray(args.states)
+            ? (args.states as SearchOptions['states'])
+            : args.includeCandidates
+              ? ['ACTIVE', 'CANDIDATE', 'CONFLICT']
+              : undefined;
+          return withCards(boundaryFor(args.pluginId).search(request(args), {
             query: args.query,
             topics: args.topic ? [args.topic] : undefined,
-            states: args.includeCandidates ? ['ACTIVE', 'CANDIDATE', 'CONFLICT'] : undefined,
+            states,
             offset: args.offset,
             limit: args.limit,
-          }),
-        ),
+          }));
+        }),
     }),
   );
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_search_pinned',
       description:
-        '在 Run 创建时绑定的知识快照内检索（snapshotJson=snapshot 对象）。返回 evidence：固定集合、实际返回、被排除（撤回/撤权/不可用）。不读取活库、不换新版。',
+        '在 Run 创建时绑定的知识快照内检索（snapshotJson=snapshot 对象）。返回 evidence：固定集合、实际返回、被排除（撤回/撤权/不可用）。不读取活库、不换新版。客户端自带快照没有 Run 输入工件清单，槽位可满足性无法评估：返回 ranking 与 missingSlots 时如实标注。',
       parameters: {
         ...scope,
         snapshotJson: { ...string, required: true },
@@ -399,12 +450,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       execute: async (args) =>
         run(() => {
           const snapshot = JSON.parse(args.snapshotJson) as KnowledgeSnapshot;
-          return boundaryFor(args.pluginId).searchPinned(request(args), snapshot, {
+          return withCards(boundaryFor(args.pluginId).searchPinned(request(args), snapshot, {
             query: args.query,
             topics: args.topic ? [args.topic] : undefined,
             offset: args.offset,
             limit: args.limit,
-          });
+          }));
         }),
     }),
   );
@@ -412,7 +463,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     defineTool({
       name: 'platform_knowledge_search_run',
       description:
-        '在指定 Run 服务端绑定的知识快照内检索（runId）。快照由服务端按 Run 还原，不信任客户端自带快照；参数只能收窄查询。返回 evidence：实际返回与被排除（撤回/撤权/不可用/已发布撤回）逐条可对账。',
+        '在指定 Run 服务端绑定的知识快照内检索（runId）。快照由服务端按 Run 还原，不信任客户端自带快照；参数只能收窄查询。返回 evidence：实际返回与被排除（撤回/撤权/不可用/已发布撤回）逐条可对账。KT-2：ranking 标注真实排序口径（slots-scenario-topics/scenario-topics/topics-only）；missingSlots 列出命中卡但 Run 输入工件清单无法填充的槽位；conflicts 列出卡片冲突声明及目标是否可消费（不静默丢弃冲突方）；零命中时 matched=0 且给出 reason，不回落活库或候选。',
       parameters: {
         ...scope,
         runId: { ...string, required: true },
@@ -424,12 +475,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       output,
       execute: async (args) =>
         run(() =>
-          boundaryFor(args.pluginId).searchPinnedForRun(request(args), args.runId, {
+          withCards(boundaryFor(args.pluginId).searchPinnedForRun(request(args), args.runId, {
             query: args.query,
             topics: args.topic ? [args.topic] : undefined,
             offset: args.offset,
             limit: args.limit,
-          }),
+          })),
         ),
     }),
   );
@@ -484,8 +535,15 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_capture_safe',
-      description: '提交受限通用方法抽象。inputJson={schemaVersion:1,idempotencyKey:UUIDv4,abstraction:{applicability,method,validationStrategy,limitations,syntheticCases,version}}。仅可信安装checker批准的内容可保存为CANDIDATE；无checker为UNAVAILABLE，不阻断普通任务。禁止项目/来源标识、原文、路径、数据样本和自报批准；激活另需独立合成验证。',
-      parameters: { pluginId: { ...string, required: true }, inputJson: { ...string, required: true } },
+      description: '提交受限通用方法抽象（ADR-0005：学习候选只能从 PENDING_ANALYSIS 来源个案提案，止于 CANDIDATE）。'
+        + 'inputJson={schemaVersion:1,idempotencyKey:UUIDv4,abstraction:{applicability,method,validationStrategy,limitations,syntheticCases,version}}；'
+        + 'sourceCaseId=来源个案 ID；只能从 PENDING_ANALYSIS 个案提案，止于 CANDIDATE，激活另需独立合成验证。'
+        + '内容经平台卫生检查（本机路径/UNC/邮箱/手机号/证件号/项目代号类别计数）；拒绝时只回报类别计数，不含命中原文。',
+      parameters: {
+        ...scope,
+        sourceCaseId: { ...string, required: true },
+        inputJson: { ...string, required: true },
+      },
       output,
       execute: async (args) => {
         if (typeof args.inputJson !== 'string' || args.inputJson.length > 32000)
@@ -493,7 +551,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         let input: Parameters<KnowledgeService['captureSafeAbstract']>[1];
         try { input = JSON.parse(args.inputJson); }
         catch { return JSON.stringify({ status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' }); }
-        return run(() => boundaryFor(args.pluginId).captureSafeAbstract({ pluginId: args.pluginId }, input));
+        return run(() => boundaryFor(args.pluginId).captureSafeAbstract(request(args), { ...input, sourceCaseId: args.sourceCaseId }));
       },
     }),
   );
@@ -614,6 +672,83 @@ export function apply(ctx: Context, config: Config = {}): void {
   );
   ctx.tools.register(
     defineTool({
+      name: 'platform_knowledge_learning_cases',
+      description:
+        '按插件列出学习个案（ADR-0005 L-C 复盘入口）：只含标识与结局（来源事件 ID/runId/假设键/状态/时间戳），不含正文、路径或工具输出。'
+        + '复盘任务从 PENDING 个案中挑选提炼对象；可复用走 platform_knowledge_capture_safe（必带 sourceCaseId），'
+        + '不可复用经 platform_knowledge_learning_case_dispose 记录结局。',
+      parameters: {
+        ...scope,
+        status: { type: 'string', enum: ['PENDING', 'NO_REUSABLE', 'PROPOSED', 'CONFLICT'] },
+        limit: { type: 'number' },
+      },
+      output,
+      execute: async (args) =>
+        run(() => {
+          const boundary = boundaryFor(args.pluginId);
+          const cases = service.learningCases(boundary.context(request(args)), {
+            ...(args.status ? { status: args.status as LearningCaseStatus } : {}),
+            ...(typeof args.limit === 'number' ? { limit: Math.min(Math.max(Math.trunc(args.limit), 1), 200) } : {}),
+          });
+          // 边界只负责建立/校验可信上下文；个案清单按上下文租户与插件过滤。
+          void boundary;
+          return { cases };
+        }),
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'platform_knowledge_learning_case_dispose',
+      description:
+        '把学习个案记为处置结局（ADR-0005 L-C，操作者动作）：NO_REUSABLE=无需复用、PENDING=仍待分析、CONFLICT=冲突（CONFLICT 必须给 reason）。'
+        + '必须在操作者触发、授权的复盘任务中执行；只写个案台账的结局，不改任何知识记录；已提案（PROPOSED）个案不可改判。',
+      parameters: {
+        ...scope,
+        caseId: { ...string, required: true },
+        disposition: { type: 'string', enum: ['NO_REUSABLE', 'PENDING', 'CONFLICT'], required: true },
+        reason: { type: 'string', description: 'CONFLICT 时必填；≤200 字符' },
+      },
+      output,
+      execute: async (args) =>
+        run(() => {
+          if (args.reason !== undefined && (typeof args.reason !== 'string' || args.reason.length > 200))
+            throw new Error('LEARNING_DISPOSITION_INVALID');
+          const boundary = boundaryFor(args.pluginId);
+          const updated = service.learningCaseDispose(boundary.context(request(args)), args.caseId, args.disposition, args.reason);
+          // 边界只负责建立/校验可信上下文；处置只更新个案状态（PROPOSED 个案拒绝改判）。
+          void boundary;
+          return { case: updated };
+        }),
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'platform_knowledge_candidates',
+      description:
+        '列出本插件上下文内的学习候选（CANDIDATE）元数据：knowledgeId/revision/state/contentDigest/createdAt（有来源事件引用就带 eventRef）。'
+        + '不返回方法正文。候选不进入默认检索（默认只搜 ACTIVE）；激活另需独立合成验证或操作者证据验收，模型侧不能自评验证通过。',
+      parameters: { ...scope, limit: { type: 'number' } },
+      output,
+      execute: async (args) =>
+        run(() => {
+          const boundary = boundaryFor(args.pluginId);
+          const limit = typeof args.limit === 'number' ? Math.min(Math.max(Math.trunc(args.limit), 1), 100) : 100;
+          const page = service.search(boundary.context(request(args)), { query: '', states: ['CANDIDATE'], limit });
+          // 只挑元数据字段：绝不透传正文（title/problemSignal/method 等），候选仍止于 CANDIDATE。
+          const records = page.items.map((record) => ({
+            knowledgeId: record.knowledgeId,
+            revision: record.revision,
+            state: record.state,
+            contentDigest: record.contentDigest,
+            createdAt: record.createdAt,
+            ...(record.eventRef !== undefined ? { eventRef: record.eventRef } : {}),
+          }));
+          return { records };
+        }),
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
       name: 'platform_knowledge_status',
       description: '当前插件/项目知识状态与检索实现，不代表业务已验证。',
       parameters: scope,
@@ -630,4 +765,21 @@ export function apply(ctx: Context, config: Config = {}): void {
         }),
     }),
   );
+  // ADR-0005 L-C：知识智能体复盘技能。可选能力（规范 §5.1）：dsh-skill 未装配时跳过，工具面不受影响。
+  // skills.register 的 effect 挂在 registry 的 ctx 上而不是本 bundle 的 ctx，因此把返回的 disposer
+  // 挂进本 ctx.effect，本插件卸载时才撤销注册；同层同名先到先得（重复安装告警并跳过，不报错）。
+  const skills = ctx.get('skills') as
+    | { register: (skill: { name: string; description: string; content: string }) => () => void }
+    | undefined;
+  if (skills && typeof skills.register === 'function') {
+    ctx.effect(() =>
+      skills.register({
+        name: 'knowledge-review',
+        description:
+          '把 PENDING 学习个案提炼成跨项目可复用的方法抽象（ADR-0005 L-C 复盘任务）：'
+          + '或经 capture_safe 提交带来源个案的候选，或如实记录无需复用 / 仍待分析。',
+        content: KNOWLEDGE_REVIEW_SKILL,
+      }),
+    );
+  }
 }

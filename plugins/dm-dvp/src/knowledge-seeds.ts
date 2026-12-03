@@ -6,10 +6,10 @@
  *  与主题映射保留在本文件与 knowledge/manifest.json。导入是否成功只取决于部署安装的 checker：
  *  插件不自造 checker、不自报批准；无 checker 时导入失败关闭并如实降级 seedState。
  */
-import type { SafeAbstraction, SafeSeed } from '@ec-clinical/platform-knowledge/safety';
+import type { SafeAbstraction, SafeSeed, CardMeta } from '@ec-clinical/platform-knowledge/safety';
 
 export const DVP_PLUGIN_ID = 'dm-dvp';
-export const DVP_SEED_VERSION = '2026.11.29.2';
+export const DVP_SEED_VERSION = '2026.12.02.1';
 
 export const METHOD_TOPICS = ['template', 'firewhen', 'protocol', 'uat', 'cases'] as const;
 export type MethodTopic = typeof METHOD_TOPICS[number];
@@ -36,6 +36,7 @@ export const DVP_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
   'dm-dvp.changemark.format': ['template', 'change-mark'],
   'dm-dvp.bulkwrite.scale': ['template', 'writer'],
   'dm-dvp.conventions.evidence': ['template'],
+  'dm-dvp.visits.evidence': ['template', 'writer', 'design'],
   'dm-dvp.classification.visit-matrix': ['template', 'design'],
   'dm-dvp.id.matrix-suffix': ['template'],
   'dm-dvp.text.density': ['template'],
@@ -48,6 +49,9 @@ export const DVP_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
   'dm-dvp.compare.derivations-page': ['template', 'design'],
   'dm-dvp.manualreview.atom-structure': ['uat', 'design'],
   'dm-dvp.template.material-contract': ['template', 'writer'],
+  // KT-1 两张场景判定卡：主题面沿用既有登记词表（不新增主题）。
+  'dm-dvp.visits.conditional-required-matrix': ['template', 'writer', 'design'],
+  'dm-dvp.datewindow.anchor-unit-boundary': ['template', 'firewhen'],
 };
 
 /** 主题名的常见别名（小写、可包含匹配）：模型常用自然语言或连字符写法。 */
@@ -80,9 +84,61 @@ export function resolveMethodTopic(raw: unknown): { topic: MethodTopic | null; m
   return { topic: null, matched: 'all', topics: ALL_METHOD_TOPICS };
 }
 
-function seed(knowledgeId: string, abstraction: SafeAbstraction): SafeSeed {
-  return { knowledgeId, topics: [...(DVP_SEED_TOPICS[knowledgeId] ?? [])], abstraction };
+/** 种子合同：cardMeta 必须显式给出（对象=场景判定卡，null=普通方法种子）。
+ *  平台对非卡条目在检索体标 isCard:false；不设静默豁免，也不允许"缺省即卡"。 */
+function seed(
+  knowledgeId: string,
+  abstraction: SafeAbstraction,
+  cardMeta: CardMeta | null = null,
+): SafeSeed {
+  return { knowledgeId, topics: [...(DVP_SEED_TOPICS[knowledgeId] ?? [])], cardMeta, abstraction };
 }
+
+/** KT-1 合成卡 A 的元数据（架构文档 §4.4）：访视适用填列。 */
+export const CARD_VISIT_APPLICABILITY: CardMeta = {
+  scenarioFamily: 'visit-applicability',
+  appliesTo: { pageSet: ['EC'], edcFamilies: ['any'] },
+  evidenceSlots: [
+    {
+      slot: 'visit_list_per_form',
+      sourcePriority: ['visit_activation_config', 'als_form_visit_matrix', 'event_window_correction'],
+      requiredWhen: 'always',
+      onMissing: 'leave_blank_and_flag',
+    },
+    {
+      slot: 'conditional_required_definition',
+      sourcePriority: ['als_display_and_required_columns'],
+      requiredWhen: 'field_is_conditional',
+      onMissing: 'exclude_rule_from_this_card_scope',
+    },
+  ],
+  triage: [{ page: 'EC', rule: 'one_row_per_check_with_visit_column_filled_per_slot_result' }],
+  // 与既有方法种子 dm-dvp.visits.evidence 同域：卡是它的结构化收口（refines），不是冲突；目标须先入库。
+  conflictsWith: [{ knowledgeId: 'dm-dvp.visits.evidence', relation: 'refines' }],
+};
+
+/** KT-1 合成卡 B 的元数据（架构文档 §4.5）：日期窗锚点/单位/边界。
+ *  conflictsWith 指向卡 A：refines 表示复用其访视判定结论、不推翻；写入时由服务层核对目标可达性。 */
+export const CARD_DATE_WINDOW: CardMeta = {
+  scenarioFamily: 'date-window',
+  appliesTo: { pageSet: ['EC'], edcFamilies: ['any'] },
+  evidenceSlots: [
+    {
+      slot: 'window_definition',
+      sourcePriority: ['protocol_schedule_table', 'protocol_visit_windows_text'],
+      requiredWhen: 'always',
+      onMissing: 'exclude_rule_from_this_card_scope',
+    },
+    {
+      slot: 'anchor_visit',
+      sourcePriority: ['protocol_schedule_table', 'event_window_correction'],
+      requiredWhen: 'window_is_relative',
+      onMissing: 'leave_blank_and_flag',
+    },
+  ],
+  triage: [{ page: 'EC', rule: 'one_row_per_window_check_with_boundary_rows_emitted' }],
+  conflictsWith: [{ knowledgeId: 'dm-dvp.visits.conditional-required-matrix', relation: 'refines' }],
+};
 
 export const dvpSeeds: SafeSeed[] = [
   seed('dm-dvp.template.discipline', {
@@ -243,6 +299,28 @@ export const dvpSeeds: SafeSeed[] = [
     ],
     syntheticCases: [
       { input: '合成字段对 F1 与 F2 数值不一致', expected: '输出一致性型差异提示并以句尾提示词收束' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-dvp.visits.evidence', {
+    applicability: [
+      'template/writer/design 主题：条目清单带访视适用列且该列要求逐条交代',
+      '访视适用证据来自访视×表单矩阵、访视激活配置与事件窗口定义',
+    ],
+    method:
+      'template/writer/design 主题方法：访视适用列是每条都要交代的填列义务，与核查文本同级，不是可选装饰。'
+      + '判定证据按可得性取用：条目自身的访视激活配置（若有）优先，其次表单×访视矩阵推导，再由事件/窗口定义校正；'
+      + '跨表单条目取交集。证据齐全填真实访视名（概括词不算数）；个别行证据不足就留空并进待确认清单——'
+      + '既不猜名，也不因个别行缺证据放弃整列，更不整列静默留空。写簿结果按列回报空值率与空值行标识，'
+      + '整列空或部分空都要在交付汇报中处置（回填/待确认/说明依据）。',
+    validationStrategy: '合成条目在矩阵中归属两个访视时填两个真实访视名；矩阵无该表单行时留空并列入待确认清单',
+    limitations: [
+      '矩阵与事件定义都缺失时不推导，逐条留空并给待确认清单',
+      '不携带任何项目的访视名、表单名或矩阵实例',
+    ],
+    syntheticCases: [
+      { input: '合成条目在访视矩阵中归属 V1 与 V3', expected: '访视适用列填 V1、V3 真实访视名' },
+      { input: '合成条目的表单在矩阵中无行', expected: '留空并进待确认清单，不猜访视名' },
     ],
     version: '1.0.0',
   }),
@@ -480,6 +558,57 @@ export const dvpSeeds: SafeSeed[] = [
     ],
     version: '1.0.0',
   }),
+  // ── KT-1 场景判定卡（两张，合成内容，不含任何项目原文/OID/专属阈值） ──
+  seed('dm-dvp.visits.conditional-required-matrix', {
+    applicability: [
+      '输入含字段设计工件，且字段带“显示条件”与“必填”两个独立属性',
+      '存在表单×访视映射工件（矩阵页或访视激活配置），可回答某表单在哪些访视采集',
+      '目标产物规则页含访视适用列，列形与母本骨架一致',
+    ],
+    method:
+      '判定：某字段对某访视需要填“适用”，当且仅当该访视采集该表单、字段显示条件在该访视为真（或无显示条件）、'
+      + '且字段必填属性为必填。取数按证据槽位优先级：先访视激活配置，缺失则用表单×访视矩阵推导，'
+      + '再用事件/窗口定义校正；跨表单条目取各表单结果的交集。分流：结果写入规则页（EC）的访视适用列，'
+      + '一条规则一行、访视列填清单；矩阵缺该表单行时逐条留空并进入待确认清单，不猜访视名，'
+      + '也不因个别行缺证据放弃整列。必填属性为否时该字段不产生本卡范围的规则行。',
+    validationStrategy:
+      '合成矩阵中表单在某访视采集且字段在该访视显示并必填时访视适用列填该访视；矩阵缺该表单行时留空并列入待确认清单',
+    limitations: [
+      '仅适用于“访视适用”为静态填列的产物形态；运行期动态显隐不适用',
+      '不适用于没有表单×访视映射工件的单访视简化设计',
+      '不判定必填属性本身的对错（那是字段设计审查，不是访视适用判定）',
+    ],
+    syntheticCases: [
+      { input: '合成矩阵：表单 F1 在访视 V1、V2 采集；字段 F1.a 显示条件为 V2、必填=是', expected: '该行访视适用列=V2；待确认清单为空' },
+      { input: '合成矩阵缺表单 F1 行；字段 F1.a 必填=是', expected: '访视适用列留空；待确认清单新增一条（表单 F1、原因=矩阵缺失）' },
+    ],
+    version: '1.0.0',
+  }, CARD_VISIT_APPLICABILITY),
+  seed('dm-dvp.datewindow.anchor-unit-boundary', {
+    applicability: [
+      '方案含访视日程表或访视窗定义（相对锚点的线性天/小时窗）',
+      '目标产物规则页支持日期范围核查行形态，且能承载边界值断言',
+    ],
+    method:
+      '判定：日期窗核查以锚点访视日期为基准，按方案窗定义计算允许区间，再对采集日期做越界判定。'
+      + '单位纪律：窗宽单位以方案原文为准（天/小时），换算只允许发生在卡内声明的固定系数处，'
+      + '规则文本不内联换算后的数字——数字由消费时项目证据填充。边界：每个窗产出上、下两条边界断言，'
+      + '端点是否包含按方案原文；锚点日期缺失时不判越界、产出待确认条目，不虚构区间。'
+      + '分流：越界判定落规则页（EC）；缺锚点、单位不明等情况写入边界断言行，动态页（Dynamic）不承载本判定。',
+    validationStrategy:
+      '合成锚点与窗定义下，含端点窗按原单位产出上下边界断言且边界值本身判为窗内；缺锚点时不产出越界结论并列出待确认条目',
+    limitations: [
+      '仅适用于以单一锚点访视为基准的线性天/小时窗；多锚点联合窗不适用（另卡）',
+      '方案未给单位时不得默认“天”，留空进待确认清单',
+      '不判定锚点访视本身的日程合理性',
+    ],
+    syntheticCases: [
+      { input: '合成锚点 V1=D0；窗=锚点后 7 至 14 天（含端点）；采集日期=D0+14', expected: '上边界断言命中（含端点），不产生越界结论' },
+      { input: '合成锚点日期缺失；窗定义完整', expected: '不产出越界结论；待确认清单新增一条（原因=缺锚点）' },
+      { input: '合成窗定义=±48 小时，方案单位=小时', expected: '断言按小时单位生成；规则文本不含换算成天后的数字' },
+    ],
+    version: '1.0.0',
+  }, CARD_DATE_WINDOW),
 ];
 
 export const dvpKnowledgeContribution = { pluginId: DVP_PLUGIN_ID, scenarioAliases: {} as Record<string, string[]> };

@@ -87,9 +87,9 @@ test('registration rejects schema keywords outside the declared closed subset �
         `unsupported schema must be refused: ${JSON.stringify(unsupported)}`,
       );
     }
-    // 封闭子集内的良构 schema 正常登记，并进入计划身份。
+    // 封闭子集内的良构 schema 正常登记，并进入计划身份（v3：环境摘要不再是批准身份的一部分）。
     const record = service.registerApp(schemaApp(), operator);
-    assert.equal(record.plan.planContractVersion, '2');
+    assert.equal(record.plan.planContractVersion, '3');
     assert.ok(record.plan.input && /^[a-f0-9]{64}$/.test(record.plan.input.digest));
   } finally {
     service.close();

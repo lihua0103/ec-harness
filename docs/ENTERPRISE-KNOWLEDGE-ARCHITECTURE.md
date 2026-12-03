@@ -185,6 +185,8 @@ REVOKED → 退出默认检索，仍可追查；受影响 Run 快照不静默修
 
 **晋升不是改 scope**（现有 `KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID` 已强制）：project → plugin → shared 必须新建记录、去项目化（去掉患者行、项目常量、访视 OID）、重新完成 claims 与验证。平台拒绝「原地提级」。
 
+**2026-12-01 现状与目标**：L01-A 已退役本节的自动投影链路（控制面 outbox、`captureFromProjection`、个案开案首行即拒），唯一活写入是精确允许列表；固定绑定、验证/发布账本与检索可用。学习闭环按 [ADR-0005](adr/ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md) 重开为受控智能体学习：运行结局先成只含标识与摘要的个案台账 → 插件知识智能体提炼 → 卫生检查入库为候选 → 独立验证或操作者验收 → 发布 → 新 Run 固定消费。实施分批进行；未完成的批次不视为已有能力。
+
 ---
 
 ## 4. 存储与索引
@@ -422,6 +424,15 @@ plugins/<pluginId>/
 - Skill 文本由 seed 渲染（标题 + 摘要 + 「详见 knowledgeId」），不再冗长复述正文；
 - 规范检查器拒绝「与 manifest digest 不一致的种子正文」。
 
+### 7.5 批准目录与入库检查（2026-12-01）
+
+| 路径 | 检查器 | 内容归属 | 通过后 |
+|---|---|---|---|
+| 随包种子（`importSeeds`） | `clinicalKnowledgeSafetyChecker`：精确匹配摘要与主题 | **部署/发布方**。平台包 `packages/platform-knowledge/src/catalogue.ts` 只提供加载与判定；条目在部署数据文件（本仓库为根目录 `knowledge-catalogue.json`），经 profile 覆盖层给 `ec-platform-knowledge-catalogue` 行写 `config.path` | `CANDIDATE` |
+| 学习候选（`captureSafeAbstract`） | `clinicalKnowledgeHygieneChecker`：受限形状 + 敏感内容负例（路径/邮箱/手机号/证件号/项目代号），不记录原文，不可用即拒 | 平台提供的通用实现（ADR-0005 L-B） | `CANDIDATE` |
+
+目录缺失或非法时种子导入失败关闭（`KNOWLEDGE_SAFETY_UNAVAILABLE` / `KNOWLEDGE_CATALOGUE_INVALID`），其余知识功能不受影响。改目录等于改部署输入，须走发布评审。
+
 ---
 
 ## 8. 租户、身份与数据驻留
@@ -475,7 +486,7 @@ plugins/<pluginId>/
 
 ## 10. 运行绑定与快照
 
-现状：`KnowledgeService.snapshot()` 存在但除测试外无生产调用方，`runs` 表也没有知识快照列。目标：
+2026-11-10 原文："现状：`KnowledgeService.snapshot()` 存在但除测试外无生产调用方，`runs` 表也没有知识快照列。" **2026-12-01 核对：已过时。** 现状是 `createWorkRun` 在写事务前同步调用 `planRunKnowledge`（`packages/platform-control/src/service.ts`），按部署策略三态绑定：`development-double`（本地只读文件口快照，`bindingMode:'file'`，派发前不复核）、`service`（经同步绑定器 `bindKnowledge`，带 bindId/epoch/TTL，派发前复核；仓库内尚无调用方注入绑定器，跨机仍不可达）、`unconfigured`（知识应用拒绝创建）。目标形态不变：
 
 ```ts
 // 平台控制面：创建 Run 时

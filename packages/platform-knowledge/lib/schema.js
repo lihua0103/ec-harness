@@ -1,5 +1,122 @@
 // src/schema.ts
 import { createHash } from "node:crypto";
+
+// src/safety.ts
+var CARD_SCENARIO_FAMILIES = ["visit-applicability", "date-window"];
+var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
+var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
+var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
+var KNOWLEDGE_CARD_META_INVALID = "KNOWLEDGE_CARD_META_INVALID";
+var CARD_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
+var CARD_META_KEYS = ["scenarioFamily", "appliesTo", "evidenceSlots", "triage", "conflictsWith"];
+var CARD_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/;
+function cardToken(value) {
+  return typeof value === "string" && CARD_TOKEN.test(value) ? value : void 0;
+}
+function cardTokens(value, max) {
+  if (!Array.isArray(value) || !value.length || value.length > max) return void 0;
+  const out = [];
+  for (const item of value) {
+    const token = cardToken(item);
+    if (!token || out.includes(token)) return void 0;
+    out.push(token);
+  }
+  return out;
+}
+function cardPages(value) {
+  if (!Array.isArray(value) || !value.length || value.length > CARD_PAGES.length) return void 0;
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !CARD_PAGES.includes(item) || out.includes(item))
+      return void 0;
+    out.push(item);
+  }
+  return out;
+}
+function parseCardMeta(value) {
+  if (value === null) return null;
+  const invalid = () => {
+    throw new Error(KNOWLEDGE_CARD_META_INVALID);
+  };
+  if (!exact(value, CARD_META_KEYS)) return invalid();
+  const meta = value;
+  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid();
+  const appliesTo = meta.appliesTo;
+  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid();
+  const applies = appliesTo;
+  const pageSet = cardPages(applies.pageSet);
+  const edcFamilies = cardTokens(applies.edcFamilies, 16);
+  if (!pageSet || !edcFamilies) invalid();
+  const rawSlots = meta.evidenceSlots;
+  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid();
+  const slots = [];
+  for (const raw of rawSlots) {
+    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid();
+    const entry = raw;
+    const slot = cardToken(entry.slot);
+    const sourcePriority = cardTokens(entry.sourcePriority, 16);
+    const requiredWhen = cardToken(entry.requiredWhen);
+    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid();
+    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid();
+    slots.push(Object.freeze({
+      slot,
+      sourcePriority: Object.freeze(sourcePriority),
+      requiredWhen,
+      ...entry.onMissing !== void 0 ? { onMissing: entry.onMissing } : {}
+    }));
+  }
+  const rawTriage = meta.triage;
+  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid();
+  const triage = [];
+  for (const raw of rawTriage) {
+    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid();
+    const entry = raw;
+    const page = typeof entry.page === "string" && CARD_PAGES.includes(entry.page) ? entry.page : void 0;
+    const rule = cardToken(entry.rule);
+    const when = entry.when === void 0 ? void 0 : cardToken(entry.when);
+    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid();
+    triage.push(Object.freeze({ page, rule, ...when !== void 0 ? { when } : {} }));
+  }
+  const rawConflicts = meta.conflictsWith;
+  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid();
+  const conflictsWith = [];
+  for (const raw of rawConflicts) {
+    if (!exact(raw, ["knowledgeId", "relation"])) invalid();
+    const entry = raw;
+    const knowledgeId = typeof entry.knowledgeId === "string" && CARD_ID.test(entry.knowledgeId) ? entry.knowledgeId : void 0;
+    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid();
+    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid();
+    conflictsWith.push(Object.freeze({ knowledgeId, relation: entry.relation }));
+  }
+  return Object.freeze({
+    scenarioFamily: meta.scenarioFamily,
+    appliesTo: Object.freeze({ pageSet: Object.freeze(pageSet), edcFamilies: Object.freeze(edcFamilies) }),
+    evidenceSlots: Object.freeze(slots),
+    triage: Object.freeze(triage),
+    conflictsWith: Object.freeze(conflictsWith)
+  });
+}
+function exact(value, keys) {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  return Reflect.ownKeys(value).length === keys.length && keys.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key]);
+}
+function exactWithOptional(value, required, optionalKeys, opaqueOptional = []) {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const own = Reflect.ownKeys(value);
+  if (own.length > required.length + optionalKeys.length + opaqueOptional.length) return false;
+  if (!required.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key])) return false;
+  return own.every((key) => {
+    const name = String(key);
+    if (required.includes(name)) return true;
+    const descriptor = descriptors[name];
+    if (opaqueOptional.includes(name)) return descriptor !== void 0 && "value" in descriptor;
+    return optionalKeys.includes(name) && descriptor !== void 0 && "value" in descriptor && typeof descriptor.value === "string";
+  });
+}
+
+// src/schema.ts
 var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
 function canonical(value) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
@@ -114,6 +231,10 @@ function normalizeDraft(value) {
   if (value.derivedFrom !== void 0) {
     identifier(value.derivedFrom);
     result.derivedFrom = value.derivedFrom;
+  }
+  if (value.cardMeta !== void 0 && value.cardMeta !== null) {
+    const cardMeta = parseCardMeta(value.cardMeta);
+    if (cardMeta) result.cardMeta = cardMeta;
   }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;

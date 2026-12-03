@@ -43,6 +43,7 @@ export declare class KnowledgeScopeBoundary {
     constructor(service: KnowledgeService, declaration: KnowledgeScopeDeclaration);
     context(request?: ScopeRequest): KnowledgeContext;
     search(request: ScopeRequest, options?: SearchOptions): {
+        reason?: "FILTERS_EXCLUDED_ALL" | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
         })[];
@@ -51,7 +52,10 @@ export declare class KnowledgeScopeBoundary {
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "FTS5_TRIGRAM";
+        matched: number;
+        ranking: "topics-only";
     } | {
+        reason?: "FILTERS_EXCLUDED_ALL" | "NO_RECORD_IN_SCOPE" | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
         })[];
@@ -60,8 +64,11 @@ export declare class KnowledgeScopeBoundary {
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "SCOPED_UNICODE_SUBSTRING";
+        matched: number;
+        ranking: "topics-only";
     };
     searchPinned(request: ScopeRequest, snapshot: KnowledgeSnapshot, options?: SearchOptions): {
+        reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         items: KnowledgeRecord[];
         total: number;
         offset: number;
@@ -69,9 +76,18 @@ export declare class KnowledgeScopeBoundary {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         evidence: import("./evidence.ts").KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.ts").ConflictDisclosure[];
     };
     /** 服务端按 runRef 还原绑定快照（解析器由控制面装配注入，§5：不信任客户端自带快照）。 */
     searchPinnedForRun(request: ScopeRequest, runId: string, options?: SearchOptions): {
+        reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         items: KnowledgeRecord[];
         total: number;
         offset: number;
@@ -79,6 +95,14 @@ export declare class KnowledgeScopeBoundary {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         evidence: import("./evidence.ts").KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.ts").ConflictDisclosure[];
     };
     get(request: ScopeRequest, knowledgeId: string, revision?: number): KnowledgeRecord;
     events(request: ScopeRequest, knowledgeId: string, offset?: number, limit?: number): {

@@ -208,7 +208,7 @@ test('学习个案与发布面经服务：身份派生租户、错误掩蔽', as
   );
   try {
     const context = { pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu' };
-    // 个案打开入口关闭：明确拒绝（400）且不产生个案。
+    // 个案打开入口恢复：同事件键重开幂等返回原个案（duplicate），不新增行。
     const opened = await ctx.call('/learning/cases/open', {
       subject: 'user:agent', orgId: 'acme', region: 'eu',
       body: {
@@ -220,14 +220,15 @@ test('学习个案与发布面经服务：身份派生租户、错误掩蔽', as
         hypothesisKey: 'h1',
       },
     });
-    assert.equal(opened.status, 400);
-    assert.equal(opened.payload.error, 'KNOWLEDGE_SAFE_ABSTRACT_REQUIRED');
+    assert.equal(opened.status, 200);
+    assert.equal(opened.payload.result.duplicate, true);
+    assert.equal(opened.payload.result.case.caseId, 'case-http-1');
     // 读取面：历史个案按连接主体派生的租户可见；另一组织看不到。
     const mine = await ctx.call('/learning/cases/list', {
       subject: 'user:agent', orgId: 'acme', region: 'eu', body: { context },
     });
     assert.equal(mine.status, 200);
-    assert.equal(mine.payload.result.length, 1, '被拒的打开没有新增个案');
+    assert.equal(mine.payload.result.length, 1, '幂等重开没有新增个案');
     assert.equal(mine.payload.result[0].caseId, 'case-http-1');
     assert.equal(mine.payload.result[0].orgId, 'acme');
     const otherList = await ctx.call('/learning/cases/list', {

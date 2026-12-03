@@ -146,12 +146,13 @@ export class KnowledgeScopeBoundary {
     return this.service.capture(this.context(request), draft, expectedRevision);
   }
   captureSafeAbstract(request: ScopeRequest, input: Parameters<KnowledgeService['captureSafeAbstract']>[1]) {
-    if (Object.keys(request).some(key => !['pluginId', 'orgId', 'region'].includes(key)))
+    if (Object.keys(request).some(key => !['pluginId', 'orgId', 'region', 'projectId'].includes(key)))
       deny('KNOWLEDGE_SAFE_SHAPE_INVALID');
     const context = this.context(request);
     return this.service.captureSafeAbstract({ pluginId: context.pluginId,
       ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
       ...(context.region !== undefined ? { region: context.region } : {}),
+      ...(context.projectId !== undefined ? { projectId: context.projectId } : {}),
     }, input);
   }
   /** D29 legacy 收口：门面不提供"无主体即激活"的通道。激活必须由带 Principal 的调用方发起，

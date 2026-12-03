@@ -21,8 +21,18 @@ test('application releases register, stay deterministic across restart, and reje
     assert.equal(registered.state, 'ACTIVE');
     assert.equal(registered.plan.planDigest, registry.register(draft(), 'operator:test').plan.planDigest);
     assert.equal(registry.list('ACTIVE').length, 1);
+    // v3: the environment digest is metadata, not approval identity — re-declaring the same
+    // content under another runtime bundle is idempotent at the same version, not a conflict.
+    const redeclared = registry.register({ ...draft(), runtimeBundleDigest: 'c'.repeat(64) }, 'operator:test');
+    assert.equal(redeclared.releaseDigest, registered.releaseDigest);
+    assert.equal(registry.list('ACTIVE').length, 1);
+    // Content change at an unchanged version stays a hard conflict (内容变更必须升版本).
     assert.throws(
-      () => registry.register({ ...draft(), runtimeBundleDigest: 'c'.repeat(64) }, 'operator:test'),
+      () =>
+        registry.register(
+          { ...draft(), descriptor: { ...draft().descriptor, displayName: 'Listing (rewritten)' } },
+          'operator:test',
+        ),
       (error: unknown) => error instanceof PlatformError && error.code === 'APP_RELEASE_CONFLICT',
     );
     assert.throws(
@@ -67,17 +77,61 @@ test('revocation is recorded and keeps existing release facts intact', async () 
   }
 });
 
-test('new registrations store plan contract v2 and re-verify through the envelope', async () => {
+test('new registrations store plan contract v3 and re-verify through the envelope', async () => {
   const { root, store, registry } = await open();
   try {
     const record = registry.register(draft(), 'operator:test');
-    assert.equal(record.plan.planContractVersion, '2');
+    assert.equal(record.plan.planContractVersion, '3');
     assert.equal(record.plan.descriptorDigest?.length, 64);
     assert.equal(record.plan.view, null, 'no declared view is recorded as explicit null');
+    // v3 keeps the bundle digest as required, shape-validated metadata on the plan.
+    assert.match(record.plan.runtimeBundleDigest, /^[a-f0-9]{64}$/);
     // Re-reading re-runs the envelope verification and does not change identity.
     const readBack = registry.get('listing', '1.0.0');
     assert.equal(readBack.releaseDigest, record.releaseDigest);
     assert.equal(readBack.plan.planDigest, record.plan.planDigest);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('v2 records migrate to v3 in place when the approval content is unchanged', async () => {
+  const { root, store, registry } = await open();
+  try {
+    // A record registered under contract v2 (environment digest inside planDigest).
+    const base = draft();
+    const v2Plan = resolveExecutionPlan(releaseOf(base, '2'));
+    assert.equal(v2Plan.planContractVersion, '2');
+    store.appInsert({
+      draft: base,
+      plan: v2Plan,
+      releaseDigest: releaseDigestOf(base, v2Plan.planDigest),
+      appId: 'listing',
+      appVersion: '1.0.0',
+      state: 'ACTIVE' as const,
+      createdAt: new Date().toISOString(),
+    });
+    const before = registry.get('listing', '1.0.0');
+    assert.equal(before.plan.planContractVersion, '2');
+    // Re-declaring the same content (new deployment generation) migrates v2 → v3 in place.
+    const migrated = registry.register({ ...base, runtimeBundleDigest: 'c'.repeat(64) }, 'operator:test');
+    assert.equal(migrated.plan.planContractVersion, '3');
+    assert.equal(migrated.appId, 'listing');
+    assert.equal(registry.list('ACTIVE').length, 1);
+    // The migrated record re-verifies in its NEW contract and keeps the version (no bump).
+    const readBack = registry.get('listing', '1.0.0');
+    assert.equal(readBack.plan.planContractVersion, '3');
+    assert.equal(readBack.releaseDigest, migrated.releaseDigest);
+    // A content change at the same version is still a conflict after migration.
+    assert.throws(
+      () =>
+        registry.register(
+          { ...base, descriptor: { ...base.descriptor, displayName: 'Listing (rewritten)' } },
+          'operator:test',
+        ),
+      (error: unknown) => error instanceof PlatformError && error.code === 'APP_RELEASE_CONFLICT',
+    );
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });

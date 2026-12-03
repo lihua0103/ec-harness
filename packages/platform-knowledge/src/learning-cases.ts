@@ -10,11 +10,6 @@ import type { LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus } 
 import { parseLearningCaseSourceEvent } from './learning.js';
 import { validateContext, identifier, normalizeDraft, digest } from './schema.js';
 
-/** 旧经验写入一律拒绝（与 KnowledgeService.rejectLegacyExperienceWrite 同语义）。 */
-function rejectLegacyExperienceWrite(): void {
-  throw new Error('KNOWLEDGE_SAFE_ABSTRACT_REQUIRED');
-}
-
 /** 个案可见性：租户/插件/项目掩蔽。 */
 export function learningCaseVisible(
   store: KnowledgeStore,
@@ -33,13 +28,13 @@ export function learningCaseVisible(
   return record;
 }
 
-/** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。 */
+/** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。
+ *  ADR-0005 D2：个案是运行台账的延伸（只有标识与摘要），由控制面投影投递打开，永远不是知识。 */
 export function learningCaseOpen(
   store: KnowledgeStore,
   context: KnowledgeContext,
   input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
 ): { case: LearningCaseRecord; duplicate: boolean } {
-  rejectLegacyExperienceWrite();
   validateContext(context);
   const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
   identifier(input.hypothesisKey);

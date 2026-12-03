@@ -180,6 +180,8 @@ const service = new PlatformControlService(storePath, null, new LocalOperatorPol
 // WP4: shared assembly with the DSH bundle entry — executor registration, knowledge tenant scope
 // and the read-only Run knowledge snapshot source are wired identically for both entries.
 configureControlService(service, deploymentConfig);
+// KT-0h：部署声明的受控文件清单接入；未声明时保持 null，每个 Run 如实记录 BOUNDARY_NOT_ENFORCED。
+service.setReadBoundary(deployment?.readBoundary ?? null);
 if (deployment) {
   for (const application of deployment.applications) service.registerApp(application, principal);
   service.registerModelCatalog(deployment.catalog, principal);

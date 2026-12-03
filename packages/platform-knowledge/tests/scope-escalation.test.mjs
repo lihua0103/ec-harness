@@ -27,6 +27,12 @@ const open = (name) => {
   return { root, service, close: () => { service.close(); rmSync(root, { recursive: true, force: true }); } };
 };
 
+const openCase = (service, projectId = 'proj-a', eventId = 'run-1') =>
+  service.learningCaseOpen(
+    { pluginId: 'p', projectId },
+    { sourceEvent: { eventId, contributor: 'platform-control', projectionVersion: '1', kind: 'run.failed', runId: eventId }, hypothesisKey: 'PENDING_ANALYSIS' },
+  ).case.caseId;
+
 test('boundary.capture refuses shared scope; nothing is written and other plugins stay blind', () => {
   const { service, close } = open('shared');
   try {
@@ -36,8 +42,9 @@ test('boundary.capture refuses shared scope; nothing is written and other plugin
       /KNOWLEDGE_SCOPE_ESCALATION/,
     );
     assert.equal(service.search({ pluginId: 'p' }, { states: ['CANDIDATE'] }).total, 0, '被拒的候选没有落库');
-    // 工具面的正向写入只有受限合成抽象：插件域 CANDIDATE。
-    const delivered = boundary.captureSafeAbstract({}, safeInput());
+    // 工具面的正向写入只有受限合成抽象：从 PENDING 个案提案，落插件域 CANDIDATE（ADR-0005 D3）。
+    const caseId = openCase(service);
+    const delivered = boundary.captureSafeAbstract({ projectId: 'proj-a' }, { ...safeInput(), sourceCaseId: caseId });
     assert.equal(delivered.status, 'DELIVERED');
     assert.equal(service.get({ pluginId: 'p' }, delivered.knowledgeId).state, 'CANDIDATE');
     assert.equal(service.search({ pluginId: 'p' }, { states: ['CANDIDATE'] }).total, 1);
@@ -67,20 +74,25 @@ test('project scope writes are closed; stored project records stay isolated to t
       () => boundary.capture({ projectId: 'proj-b' }, draft({ scope: 'project', projectId: 'proj-a' })),
       /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
     );
+    // 安全写入必须带来源个案（ADR-0005 D3）：项目域参数本身合法，缺 sourceCaseId 才是失败。
     assert.throws(
       () => boundary.captureSafeAbstract({ projectId: 'proj-a' }, safeInput()),
-      /KNOWLEDGE_SAFE_SHAPE_INVALID/,
-      '安全写入不接受项目域参数',
+      /KNOWLEDGE_SOURCE_CASE_REQUIRED/,
+      '安全写入必须从 PENDING 个案提案',
     );
     assert.equal(service.search({ pluginId: 'p', projectId: 'proj-a' }, { states: ['CANDIDATE'] }).items
       .filter((r) => r.knowledgeId === 'p.project.legacy').length, 1);
     assert.equal(service.search({ pluginId: 'p', projectId: 'proj-b' }, { states: ['CANDIDATE'] }).total, 0, '项目专属知识不跨项目');
     assert.equal(service.search({ pluginId: 'p' }, { states: ['CANDIDATE'] }).total, 0, '无项目上下文读不到项目专属知识');
-    // plugin 域合成抽象仍可写入，且不因项目上下文而跨项目泄漏。
-    const delivered = boundary.captureSafeAbstract({}, safeInput());
+    // plugin 域合成抽象仍可写入（带各自项目的来源个案），且不因项目上下文而跨项目泄漏。
+    const caseA = openCase(service, 'proj-a', 'run-a');
+    const delivered = boundary.captureSafeAbstract({ projectId: 'proj-a' }, { ...safeInput(), sourceCaseId: caseA });
     assert.equal(delivered.status, 'DELIVERED');
-    assert.equal(service.search({ pluginId: 'p', projectId: 'proj-a' }, { states: ['CANDIDATE'] }).total, 2);
-    assert.equal(service.search({ pluginId: 'p', projectId: 'proj-b' }, { states: ['CANDIDATE'] }).total, 1);
+    const caseB = openCase(service, 'proj-b', 'run-b');
+    const deliveredB = boundary.captureSafeAbstract({ projectId: 'proj-b' }, { ...safeInput(), sourceCaseId: caseB });
+    assert.equal(deliveredB.status, 'DELIVERED');
+    assert.equal(service.search({ pluginId: 'p', projectId: 'proj-a' }, { states: ['CANDIDATE'] }).total, 3);
+    assert.equal(service.search({ pluginId: 'p', projectId: 'proj-b' }, { states: ['CANDIDATE'] }).total, 2);
   } finally {
     service.close();
     rmSync(root, { recursive: true, force: true });

@@ -75,21 +75,27 @@ const seedCase = (rig: Rig, projectId: string | undefined, eventId: string, hypo
   }
 };
 
-test('legacy case writes are closed; an explicit authorized project still reads its historical rows', async () => {
+test('case open is the learning entry (ADR-0005 D2) while the legacy draft path stays closed; an explicit authorized project still reads its historical rows', async () => {
   const rig = setup();
   try {
+    // ADR-0005 D2：开案是合法的学习入口（只记标识与结局）；旧 draft 投影路径保持关闭。
     assert.throws(
-      () => rig.knowledge.learningCaseOpen({ pluginId: 'dm-dvp', projectId: 'PROJ-A' }, {
-        sourceEvent: event('closed'), hypothesisKey: 'h-closed',
-      }),
+      () => rig.knowledge.captureFromProjection({ pluginId: 'dm-dvp', projectId: 'PROJ-A' }, {
+        event: event('closed'),
+        draft: { knowledgeId: 'x' },
+      } as never),
       /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
     );
+    const opened = rig.knowledge.learningCaseOpen({ pluginId: 'dm-dvp', projectId: 'PROJ-A' }, {
+      sourceEvent: event('opened'), hypothesisKey: 'PENDING_ANALYSIS',
+    });
+    assert.equal(opened.case.status, 'PENDING');
     seedCase(rig, 'PROJ-A', 'e1', 'h1');
     seedCase(rig, 'PROJ-B', 'e2', 'h1');
 
     const items = await rig.service.learningCasesList(operator, { pluginId: 'dm-dvp', projectId: 'PROJ-A' });
-    assert.equal(items.length, 1);
-    assert.equal(items[0]?.projectId, 'PROJ-A');
+    assert.equal(items.length, 2, 'the opened case and the seeded PROJ-A case are both visible');
+    assert.ok(items.every((item) => item.projectId === 'PROJ-A'));
 
     assert.throws(
       () => rig.service.learningCasesList(operator, { pluginId: 'dm-dvp', projectId: 'PROJ-B' }),
@@ -116,7 +122,7 @@ test('explicit project pagination is filtered before LIMIT', async () => {
   }
 });
 
-test('cross-project dispose/propose stays masked; open/propose writes fail closed', async () => {
+test('cross-project dispose/propose stays masked; case open is project-scoped (ADR-0005 D2)', async () => {
   const rig = setup();
   try {
     const caseB = seedCase(rig, 'PROJ-B', 'e3', 'h1');
@@ -133,12 +139,13 @@ test('cross-project dispose/propose stays masked; open/propose writes fail close
       }),
       /LEARNING_CASE_NOT_FOUND/,
     );
-    assert.throws(
-      () => rig.service.learningCaseOpen(operator, {
-        pluginId: 'dm-dvp', projectId: 'PROJ-A', sourceEvent: event('e9'), hypothesisKey: 'h9',
-      }),
-      /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/,
-    );
+    // 开案按传入项目作用域落库：PROJ-A 上下文开出的案不进 PROJ-B 的可见集合。
+    const opened = await rig.service.learningCaseOpen(operator, {
+      pluginId: 'dm-dvp', projectId: 'PROJ-A', sourceEvent: event('e9'), hypothesisKey: 'PENDING_ANALYSIS',
+    });
+    assert.equal(opened.case.projectId, 'PROJ-A');
+    const visible = await rig.service.learningCasesList(operator, { pluginId: 'dm-dvp', projectId: 'PROJ-A' });
+    assert.deepEqual(visible.map((item) => item.caseId), [opened.case.caseId]);
   } finally {
     rig.close();
   }

@@ -5,7 +5,7 @@
  *  放进转发头（x-dsh-subject/org/region），绝不放进请求体；服务端 authenticator 从连接派生主体。 */
 import type { KnowledgeService } from './service.js';
 import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
-type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>;
+type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>;
 function safeContext(principal: KnowledgePrincipal, context: SafeContext): SafeContext {
   if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
   if ((context.orgId !== undefined && context.orgId !== principal.orgId) ||
@@ -48,6 +48,18 @@ export interface ValidationOutcomeReport {
 export interface KnowledgeRunUsageInput {
   runId: string;
   usages: Array<{ knowledgeId: string; revision: number; outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' }>;
+}
+
+/** KT-3：规则级采用账入参——规则 → 知识目标（含内容摘要）+ 产物 locator + 矩阵摘要。
+ *  只有标识与摘要；不含规则正文或产物内容（数据边界：正文不进知识库）。 */
+export interface KnowledgeRunRuleUsageInput {
+  runId: string;
+  matrixDigest: string;
+  rules: Array<{
+    ruleId: string;
+    artifactRef?: { sha256: string; page: string; rowKey: string } | null;
+    knowledgeRefs: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
+  }>;
 }
 
 export interface KnowledgeAccess {
@@ -126,6 +138,8 @@ export interface KnowledgeAccess {
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & { duplicate: boolean }>;
   getBinding(principal: KnowledgePrincipal, input: { bindId: string; bindDigest?: string }): Promise<KnowledgeBind>;
   recordRunUsage?(input: KnowledgeRunUsageInput): Promise<{ recorded: number }>;
+  /** KT-3：规则级采用账（对账四元组）的受控写入面——只收标识与摘要。 */
+  recordRunRuleUsage?(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }>;
   revalidateBinding(
     principal: KnowledgePrincipal,
     input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
@@ -159,7 +173,7 @@ export interface KnowledgeAccess {
 export class InProcessKnowledgeAccess implements KnowledgeAccess {
   constructor(private readonly service: KnowledgeService) {}
   async captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult> {
-    return this.service.captureSafeAbstract(safeContext(principal, context), input);
+    return this.service.captureSafeAbstract(safeContext(principal, context), input, principal.actorId);
   }
   preferencesGetMine(principal: KnowledgePrincipal, options?: { pluginId?: string }) {
     return Promise.resolve(this.service.preferencesGetMine(principal, options));
@@ -308,6 +322,26 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   ) {
     return Promise.resolve(this.service.queryValidationOutcome(principal, input));
   }
+  /** L01-C：同进程部署同样要落运行使用账——此前本实现缺该方法，控制面 `pushKnowledgeUsage`
+   *  直接跳过，等于同进程部署永不记账（评估报告恒为 0）。服务身份由本适配器固定，
+   *  不接受调用方自报 principal。 */
+  recordRunUsage(input: KnowledgeRunUsageInput): Promise<{ recorded: number }> {
+    return Promise.resolve(
+      this.service.recordRunKnowledgeUsage(
+        { actorId: 'service:platform-control', kind: 'service' },
+        { runId: input.runId, usages: input.usages },
+      ),
+    );
+  }
+  /** KT-3：同进程部署的规则级采用账（对账四元组），同样只落标识与摘要。 */
+  recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }> {
+    return Promise.resolve(
+      this.service.recordRunRuleUsage(
+        { actorId: 'service:platform-control', kind: 'service' },
+        { runId: input.runId, matrixDigest: input.matrixDigest, rules: input.rules },
+      ),
+    );
+  }
 }
 
 interface KnowledgeCallInit {
@@ -337,6 +371,9 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   }
   recordRunUsage(input: KnowledgeRunUsageInput): Promise<{ recorded: number }> {
     return this.call('/usage/run', { body: input });
+  }
+  recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }> {
+    return this.call('/usage/rules', { body: input });
   }
   private readonly baseUrl: string;
   private readonly credentials: HttpKnowledgeAccessOptions;

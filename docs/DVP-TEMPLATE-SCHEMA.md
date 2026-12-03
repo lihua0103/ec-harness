@@ -8,7 +8,7 @@
 
 | 层 | Sheet | 规模（V2.0 实例） | 角色 |
 |---|---|---|---|
-| 治理 | Cover | 15x2 | 研究信息页（**按既定惯例禁读**） |
+| 治理 | Cover | 15x2 | 研究信息页（治理页，无规则语义；内容可按原值读取） |
 | 治理 | DVP Approval Form | 33x6 | 审批签字页 |
 | 治理 | Version History | 13x4 | Version / Version Date / Modified By / Comments（V1.0 Final 起） |
 | **规则** | **Edit Checks** | 710 规则 × 9 列 | **跨字段逻辑核查（DVP 核心）** |
@@ -26,7 +26,7 @@
 |---|---|
 | Unique ID (provided by DBD) | 域/表单代码前缀+序号，由 DB 编程分配；实例 47 个前缀，前 5：TR/QS/PR/DS/CF（每表单 15–90 条） |
 | Add/Delete/Update | **行内变更控制**：仅在版本变更时填，值形如 `Add/V2.0`、`Update/V2.0`（实例 12 Add + 5 Update）；未变更行为空 |
-| Visit(s) Applied To | 适用访视范围（含 `All`） |
+| Visit(s) Applied To | 适用访视范围（含 `All`）。**填列义务列**：每条规则都要交代——从输入证据（访视×表单矩阵、访视激活配置、事件窗口定义）推导真实访视名；个别行推导不出就留空并列入待确认清单，不猜名也不整列放弃。写簿结果 `columnFidelity` 按列回报空值率与空值行标识（2026-12 教训：此前该列整列静默空 197 行无人察觉） |
 | Form Name | 规则绑定表单，710/710 全填 |
 | Query Targeted Field | 质疑指向字段 |
 | Related Field | 关联字段（跨字段比较对象） |
@@ -79,11 +79,10 @@ Type 8 枚举：Dynamic Field(303) / Dynamic Search list(99) / Dynamic Page(77) 
 6. 字段级四开关（IsRequired/IsLog/QueryFutureDate/QueryNonConformance）是**方案可达成的布尔判断**（如"某日期不允许未来日期"），生成器可从方案条款直接推断候选值，交人确认。
 7. 规模参考：中型项目 V2.0 即 710 跨字段规则 + 1042 字段级行——IR 与检索需按千级条目设计（Unicode 子串检索需升级为索引方案）。
 
-## 8. 数据边界（用户指示，长期有效）
+## 8. 数据边界（2026-12-01 修订）
 
-- Cover sheet 与受试者级/原始数据：禁读。
-- **2026-11-24 起本节边界由数据安全开关控制**（`plugins/dm-dvp/src/data-boundary.ts`，与模型无关）：开关文件 `.runtime/data-boundary.json` 的 `dataSecurity=false`（关闭，命令 `node .runtime/data-boundary.cjs off [--restart]`）时——`dm_dvp_overview / parse_workbook / read_workbook` 对 Cover、Approval、TEST CASE 受试者号与 DM/DBD 评审意见**原值返回**；`dataSecurity=true`（开启，默认；文件缺失或损坏也按开启）即回到上述禁读（插件测试默认锁定开启时的行为）。
-- 规则原文、质疑文案、访视/表单清单等临床项目内容：只做本地聚合分析，不写入对话上下文、不复制入本项目仓库。
+- 插件对 Cover、Approval、TEST CASE 等全部 sheet 按原值读取；2026-11-10 的"Cover 禁读"与 2026-11-24 的数据安全开关均已撤出（用户 2026-12-01 裁定，见 [ADR-0001](adr/ADR-0001-DEVELOPMENT-AND-KNOWLEDGE-ARCHITECTURE.md) §2）。数据授权由 IT/部署源头承担，插件不按 sheet 名或资料类别拒读。
+- 规则原文、质疑文案、访视/表单清单等临床项目内容：只做本地聚合分析，不写入对话上下文、不复制入本项目仓库（这是开发过程纪律，不是插件读取限制）。
 - 本模板 schema 文档只含列语义、枚举与统计惯例，可安全用于插件开发。
 
 ## 9. 真实实例对照与生成惯例（2026-11-21，第二份实物 V6.0 对照蒸馏）

@@ -33,10 +33,12 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
     assert(ctx.tools.get('dm_listing_manual_methods'));
     assert.equal((await ctx.skills.get('dm-listing-scenario-methods'))?.name,'dm-listing-scenario-methods');
     assert(ctx.tools.get('dm_listing_scenario_methods'));
-    assert.equal((await ctx.skills.list()).length,4);
+    // 3 Listing skills + platform-knowledge 的 knowledge-review（ADR-0005 L-C，随 skills ctx 注册）。
+    assert.equal((await ctx.skills.list()).length,5);
     await fiber.dispose();
     assert.equal(ctx.tools.get('dm_listing_open_demo'),undefined);
-    assert.equal((await ctx.skills.list()).length,0);
+    // Listing 三个 skill 随 dm-listing 卸载撤销；platform-knowledge 的 knowledge-review 仍在（PlatformKnowledge 未卸载）。
+    assert.equal((await ctx.skills.list()).length,1);
     assert(ctx.tools.get('platform_knowledge_search'),'platform tools survive Listing disposal');
     assert(ctx.clinicalKnowledge);
     assert.equal(ctx.clinicalKnowledge.search({pluginId:'dm-listing'},{states:['CANDIDATE']}).total,6,'seed history survives contribution disposal');

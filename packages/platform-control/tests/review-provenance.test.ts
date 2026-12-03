@@ -216,32 +216,35 @@ test('a succeeded run can request and record one review decision, but no further
   }
 });
 
-test('a terminal run cannot revive the retired knowledge projection', async () => {
+test('a terminal run without a bound knowledge plugin opens no learning case (ADR-0005 D2)', async () => {
   const failed: RunOutcome = { status: 'failed', error: 'WORKER_FAILED', exitProven: true, cleanedUp: true };
   const { root, service } = await setup(failed);
   try {
+    let deliveries = 0;
+    service.setKnowledgeCaptureSink(() => { deliveries++; return { outcome: 'PENDING_ANALYSIS' }; });
     const run = service.createRun('listing', '1.0.0', { goal: 'synthetic' }, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'FAILED');
-    assert.throws(() => service.setKnowledgeCaptureSink(() => undefined), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
-    await assert.rejects(service.drainKnowledgeCaptureOutbox(), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
-    assert.equal(Object.values(service.knowledgeCaptureOutboxStatus()).reduce((a, b) => a + b, 0), 0);
+    assert.deepEqual(await service.drainKnowledgeCaptureOutbox(), { claimed: 0, done: 0, retried: 0, dead: 0 });
+    assert.equal(deliveries, 0);
+    assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test('a legacy sink refusal never changes the run outcome', async () => {
+test('a sink refusal never changes the run outcome', async () => {
   const failed: RunOutcome = { status: 'failed', error: 'WORKER_FAILED', exitProven: true, cleanedUp: true };
   const { root, service } = await setup(failed);
   try {
+    service.setKnowledgeCaptureSink(() => { throw new Error('sink-down'); });
     const run = service.createRun('listing', '1.0.0', {}, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'FAILED');
-    assert.throws(() => service.setKnowledgeCaptureSink(() => { throw new Error('sink-down') }), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
+    assert.deepEqual(await service.drainKnowledgeCaptureOutbox(), { claimed: 0, done: 0, retried: 0, dead: 0 });
     assert.equal(service.getRun(run.runId, operator).snapshot.state, 'FAILED');
-    assert.equal(Object.values(service.knowledgeCaptureOutboxStatus()).reduce((a, b) => a + b, 0), 0);
+    assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -334,13 +337,14 @@ test('a release registered without provenance keeps a stable digest across resta
   }
 });
 
-test('a review decision remains auditable without projecting into experience storage', async () => {
+test('a review decision remains auditable and opens no case without a bound knowledge plugin', async () => {
   const { root, service } = await setup(succeeded, true);
   try {
+    let deliveries = 0;
+    service.setKnowledgeCaptureSink(() => { deliveries++; return { outcome: 'PENDING_ANALYSIS' }; });
     const run = service.createRun('listing', '1.0.0', { goal: 'review-knowledge' }, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'SUCCEEDED');
-    assert.throws(() => service.setKnowledgeCaptureSink(() => undefined), /KNOWLEDGE_LEGACY_CAPTURE_DISABLED/);
     const review = service.requestReview(run.runId, operator, '请复核');
     const approved = service.recordReviewDecision(
       review.reviewId, 'APPROVED', '已核对', 1, review.deliverable?.manifestDigest, operator,
@@ -350,7 +354,8 @@ test('a review decision remains auditable without projecting into experience sto
       () => service.recordReviewDecision(review.reviewId, 'REJECTED', '翻案', 2, review.deliverable?.manifestDigest, operator),
       isPlatformError('RUN_REVIEW_NOT_OPEN'),
     );
-    assert.equal(Object.values(service.knowledgeCaptureOutboxStatus()).reduce((a, b) => a + b, 0), 0);
+    assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+    assert.equal(deliveries, 0);
     assert.equal(service.reviewsForRun(run.runId, operator)[0]?.state, 'APPROVED');
   } finally {
     service.close();

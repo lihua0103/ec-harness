@@ -96,10 +96,11 @@ test('写出边界：Cover 脚手架占位、UAT 三列留空、未知顶层键�
     const result = writeDvpWorkbook(dir, 'draft2.xlsx', payload);
     assert.equal(result.notices.some((n) => n.includes('UNKNOWN_KEYS_IGNORED:notASection')), true);
     assert.equal(result.issues.crossField ?? 0, 0);
-    const { document } = await parseDvpWorkbook(dir, 'draft2.xlsx');
-    // 脚手架：Cover/Approval 无 project 元数据时全占位（由 dm-dvp 解析端按边界仍不读 Cover 内容）。
-    const coverContent = document.sheets.find((s) => s.role === 'cover');
-    assert.equal(coverContent?.note?.includes('CONTENT_NEVER_READ'), true);
+    const { document, stats } = await parseDvpWorkbook(dir, 'draft2.xlsx');
+    // 脚手架：Cover/Approval 无 project 元数据时全占位（解析端按原值读取脚手架内容）。
+    const coverReport = stats.sheets.find((s) => s.role === 'cover');
+    assert.ok(coverReport?.content?.length, 'Cover scaffold rows come back verbatim');
+    assert.ok(document.sheets.some((s) => s.role === 'cover'));
     // UAT 三列留空的真断言在 round-trip：TEST CASE 数据行计数为 0。
     const buffer = readWrittenWorkbook(join(dir, 'draft2.xlsx'));
     assert.ok(buffer.length > 0);

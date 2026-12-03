@@ -35,6 +35,7 @@ interface Ctx {
 const safeSeed = (id: string): SafeSeed => ({
   knowledgeId: id,
   topics: ['row-logic'],
+  cardMeta: null,
   abstraction: {
     applicability: ['Run learning binding synthetic fixture'],
     method: 'Mark each synthetic duplicate member by an explicit key without filtering other rows.',

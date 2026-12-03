@@ -10,6 +10,9 @@ import type { ModelCatalogRecord, ModelConfigSnapshot } from './models.js';
 import type { RunFinding } from './service.js';
 import { currentCorrelation } from './observability.js';
 import { PlatformError } from './registry.js';
+import { parseKnowledgeCaseEvent } from './knowledge-case-payload.js';
+import type { ReadReceipt } from './controlled-files.js';
+import type { RunInputManifest } from '@ec-clinical/platform-knowledge/retrieval';
 
 export const CONTROL_APPLICATION_ID = 1162038092;
 
@@ -170,6 +173,9 @@ export interface RunRecord {
   };
   runId: string;
   workId: string | null;
+  /** KT-2 / 架构 §13 D-GAP1：Run 创建时冻结的**输入工件类型清单**（只含标签与摘要，不含正文/路径）。
+   *  知识检索的槽位可满足性只按它评估；未声明时如实缺省，检索降级为 scenario/topics 排序。 */
+  inputManifest?: RunInputManifest;
   /** D20：创建方声明的幂等键（同一 app 内唯一）。重复提交按现有 Run 拒绝，不产生第二次执行。 */
   idempotencyKey?: string;
   appId: string;
@@ -1089,6 +1095,17 @@ export class PlatformStore {
       this.db.exec('CREATE INDEX IF NOT EXISTS reviews_by_run ON delivery_reviews(run_id, created_at)');
       this.db.exec('CREATE INDEX IF NOT EXISTS packages_by_work ON delivery_packages(work_id, created_at)');
       this.db.exec('CREATE INDEX IF NOT EXISTS eval_runs_by_set ON evaluation_runs(evaluation_set_id, created_at)');
+      // KT-0h / 架构 §15：读取事实登记（只留证）。同一 (Run, 工具, 逻辑名, 摘要) 唯一，
+      // 重复回执幂等忽略，避免重试放大审计。
+      this.db.exec(`CREATE TABLE IF NOT EXISTS run_read_receipts(
+        run_id TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        logical_name TEXT NOT NULL,
+        content_digest TEXT NOT NULL,
+        at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(run_id, tool, logical_name, content_digest)
+      ) STRICT`);
       this.db.exec(`CREATE TABLE IF NOT EXISTS run_findings(
         run_id TEXT NOT NULL,
         finding_key TEXT NOT NULL,
@@ -1261,6 +1278,34 @@ export class PlatformStore {
       .all(target, limit) as Array<Record<string, unknown>>;
     return rows.map(decodeAuditRow);
   }
+  /** 读取事实登记：同一事实只留一条；返回是否新落库（重复不报错、不覆盖时刻）。 */
+  insertReadReceipt(receipt: ReadReceipt): boolean {
+    const result = this.db
+      .prepare(`INSERT OR IGNORE INTO run_read_receipts(run_id,tool,logical_name,content_digest,at,recorded_at)
+        VALUES(?,?,?,?,?,?)`)
+      .run(
+        receipt.runId,
+        receipt.tool,
+        receipt.logicalName,
+        receipt.contentDigest,
+        receipt.at,
+        new Date().toISOString(),
+      );
+    return Number(result.changes) > 0;
+  }
+  /** 某 Run 的读取事实，按登记顺序返回（回执只增不改）。 */
+  readReceipts(runId: string): ReadReceipt[] {
+    const rows = this.db
+      .prepare('SELECT run_id,tool,logical_name,content_digest,at FROM run_read_receipts WHERE run_id=? ORDER BY recorded_at, tool, logical_name')
+      .all(runId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      runId: String(row.run_id),
+      tool: String(row.tool),
+      logicalName: String(row.logical_name),
+      contentDigest: String(row.content_digest),
+      at: String(row.at),
+    }));
+  }
   appGet(appId: string, appVersion?: string): AppRecord | undefined {
     const row = appVersion
       ? this.db.prepare('SELECT * FROM app_releases WHERE app_id=? AND app_version=?').get(appId, appVersion)
@@ -1290,6 +1335,14 @@ export class PlatformStore {
         "UPDATE app_releases SET state='REVOKED', revoked_at=?, revoke_reason=? WHERE app_id=? AND app_version=?",
       )
       .run(revokedAt, reason, appId, appVersion);
+  }
+  /** Contract migration (v1/v2 → v3, registry-verified identical approval content): replace the
+   *  stored envelope bytes (draft/plan/releaseDigest) for the SAME appId@version. State and
+   *  provenance columns are untouched; the caller must audit the migration. */
+  appReplaceEnvelope(app: AppRecord): void {
+    this.db
+      .prepare('UPDATE app_releases SET release_digest=?, body=? WHERE app_id=? AND app_version=?')
+      .run(app.releaseDigest, canonical(app), app.appId, app.appVersion);
   }
   // ── Default release pointers (W2/R6) ───────────────────────────────────────
   defaultReleaseGet(appId: string): AppDefaultReleaseRecord | undefined {
@@ -2340,27 +2393,82 @@ export class PlatformStore {
     return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.count)]));
   }
 
-  // Legacy incident queue is quarantined in place. No unchecked writes or replay.
-  knowledgeOutboxEnqueue(_kind: string, _eventId: string, _payload: unknown, _at: string): 'new' | 'existing' | 'done' {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  // ── Knowledge capture outbox (ADR-0005 D2)：学习个案事件先持久入队，泵投递；消费崩溃不丢失 ──
+  /** 同一 (kind, eventId) 只占一条：重复终态/重投幂等；已 DONE 不复活，未 DONE 保持原状态与预算。 */
+  knowledgeOutboxEnqueue(kind: string, eventId: string, payload: unknown, at: string): 'new' | 'existing' | 'done' {
+    // 经验侧持久化介质的第一道门：学习个案事件体必须已是 D2 封闭形态，否则落库前拒绝。
+    if (!parseKnowledgeCaseEvent(payload)) throw new PlatformError('KNOWLEDGE_CASE_PAYLOAD_INVALID');
+    const messageId = `kcap:${kind}:${eventId}`;
+    const result = this.db
+      .prepare(
+        "INSERT OR IGNORE INTO knowledge_capture_outbox(message_id,kind,event_id,state,attempts,next_attempt_at,payload,created_at,updated_at) VALUES(?,?,?,'PENDING',0,?,?,?,?)",
+      )
+      .run(messageId, kind, eventId, at, JSON.stringify(payload ?? null), at, at);
+    if (Number(result.changes) === 1) return 'new';
+    const row = this.db.prepare('SELECT state FROM knowledge_capture_outbox WHERE message_id=?').get(messageId) as
+      | { state: string }
+      | undefined;
+    return row && row.state === 'DONE' ? 'done' : 'existing';
   }
-  knowledgeOutboxReclaimStale(_nowIso: string): void {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  knowledgeOutboxReclaimStale(nowIso: string): void {
+    this.db
+      .prepare(
+        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
+      )
+      .run(nowIso, nowIso);
   }
-  knowledgeOutboxClaim(_nowIso: string, _limit: number, _claimTtlMs: number): KnowledgeOutboxMessage[] {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  knowledgeOutboxClaim(nowIso: string, limit: number, claimTtlMs: number): KnowledgeOutboxMessage[] {
+    return this.transaction(() => {
+      this.knowledgeOutboxReclaimStale(nowIso);
+      const due = this.db
+        .prepare(
+          "SELECT * FROM knowledge_capture_outbox WHERE state='PENDING' AND next_attempt_at<=? ORDER BY next_attempt_at, created_at LIMIT ?",
+        )
+        .all(nowIso, limit) as Array<Record<string, unknown>>;
+      const expires = new Date(Date.parse(nowIso) + claimTtlMs).toISOString();
+      const claimed: KnowledgeOutboxMessage[] = [];
+      const claim = this.db.prepare(
+        "UPDATE knowledge_capture_outbox SET state='CLAIMED', claimed_by='knowledge-pump', claim_expires_at=?, attempts=attempts+1, updated_at=? WHERE message_id=? AND state='PENDING'",
+      );
+      for (const row of due) {
+        const result = claim.run(expires, nowIso, String(row.message_id));
+        if (Number(result.changes) === 1) {
+          const claimedRow = this.db.prepare('SELECT * FROM knowledge_capture_outbox WHERE message_id=?').get(String(row.message_id));
+          if (claimedRow) claimed.push(decodeKnowledgeOutbox(claimedRow as Record<string, unknown>));
+        }
+      }
+      return claimed;
+    });
   }
-  knowledgeOutboxComplete(_messageId: string): void {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  knowledgeOutboxComplete(messageId: string): void {
+    this.db
+      .prepare(
+        "UPDATE knowledge_capture_outbox SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=?",
+      )
+      .run(new Date().toISOString(), messageId);
   }
-  knowledgeOutboxRetry(_messageId: string, _error: string, _nextAttemptAt: string): void {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  knowledgeOutboxRetry(messageId: string, error: string, nextAttemptAt: string): void {
+    this.db
+      .prepare(
+        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, last_error=?, next_attempt_at=?, updated_at=? WHERE message_id=?",
+      )
+      .run(error.slice(0, 2000), nextAttemptAt, new Date().toISOString(), messageId);
   }
-  knowledgeOutboxDeadLetter(_messageId: string, _error: string): void {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  knowledgeOutboxDeadLetter(messageId: string, error: string): void {
+    this.db
+      .prepare(
+        "UPDATE knowledge_capture_outbox SET state='DEAD', claimed_by=NULL, claim_expires_at=NULL, last_error=?, updated_at=? WHERE message_id=?",
+      )
+      .run(error.slice(0, 2000), new Date().toISOString(), messageId);
   }
-  knowledgeOutboxReplayDead(_nowIso: string): number {
-    throw new PlatformError('KNOWLEDGE_LEGACY_CAPTURE_DISABLED');
+  /** 人工重放（§5 故障语义）：死信回到队列并重置预算；证据不删（last_error 保留）。 */
+  knowledgeOutboxReplayDead(nowIso: string): number {
+    const result = this.db
+      .prepare(
+        "UPDATE knowledge_capture_outbox SET state='PENDING', attempts=0, next_attempt_at=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='DEAD'",
+      )
+      .run(nowIso, nowIso);
+    return Number(result.changes);
   }
   knowledgeOutboxCounts(): Record<string, number> {
     // Legacy queue is retired; the table may not exist in a migrated/fresh DB. Counts are
@@ -2382,9 +2490,22 @@ export class PlatformStore {
       .prepare('INSERT OR IGNORE INTO knowledge_usage_outbox(message_id,run_id,state,attempts,next_attempt_at,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
       .run(value.messageId, value.runId, 'PENDING', 0, value.at, JSON.stringify(value.payload), value.at, value.at);
   }
+  /** KT-0b：过期认领回收。调度器崩溃/被 kill 会留下 `CLAIMED` 且租约已过的消息，此前永远不再投递。
+   *  回收与认领在同一 `BEGIN IMMEDIATE` 事务内完成（先回收后认领），避免与并发认领交错；
+   *  `attempts` 不递增（回收不是投递失败），`next_attempt_at` 保持原值（到期即下一次 tick 可取），
+   *  `payload` 字节不变；DONE/DEAD 终态不受影响。 */
+  knowledgeUsageReclaimStale(nowIso: string): number {
+    const result = this.db
+      .prepare(
+        "UPDATE knowledge_usage_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
+      )
+      .run(nowIso, nowIso);
+    return Number(result.changes);
+  }
   knowledgeUsageClaim(nowIso: string, limit: number, claimTtlMs: number): Array<{ messageId: string; runId: string; payload: string; attempts: number }> {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      this.knowledgeUsageReclaimStale(nowIso);
       const rows = this.db
         .prepare("SELECT message_id,run_id,payload,attempts FROM knowledge_usage_outbox WHERE state='PENDING' AND next_attempt_at<=? ORDER BY created_at LIMIT ?")
         .all(nowIso, limit) as Array<{ message_id: string; run_id: string; payload: string; attempts: number }>;

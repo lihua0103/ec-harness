@@ -25,6 +25,8 @@ const optionAll = (name) => {
   return values;
 };
 const root = path.resolve(__dirname, '..');
+// 批准目录是部署数据：内容在部署侧维护（本部署为仓库根的 knowledge-catalogue.json），路径随部署变化。
+const knowledgeCataloguePath = path.join(root, 'knowledge-catalogue.json').replaceAll('\\', '/');
 const home = path.resolve(option('--home', path.join(root, '.runtime', 'worker-home')));
 const profile = path.join(home, 'profiles', 'worker');
 const link = (target) => `link:${target.replaceAll('\\', '/')}`;
@@ -38,6 +40,7 @@ const GOVERNANCE_PATCH = [
   '# Worker governance: runtime plugin installation, native schedule auto-resume and goal tools',
   '# are disabled. The model/provider route and credentials are deployment inputs; add the llm',
   '# patch used by the worker environment here. Do not commit credentials.',
+  '# The knowledge approved catalogue is deployment data; its path varies per deployment.',
   '- id: tool-plugin-manager',
   '  disabled: true',
   '- id: schedule',
@@ -53,6 +56,26 @@ const GOVERNANCE_PATCH = [
   '  disabled: true',
   '- id: hmr',
   '  disabled: true',
+  // 批准目录（部署数据，路径随部署变化）：给目录 bundle 写 config.path。
+  '- id: ec-platform-knowledge-catalogue',
+  '  config:',
+  `    path: ${knowledgeCataloguePath}`,
+  // M1-01 知识工具作用域（部署装配方声明）：缺这一段时 platform_knowledge_* 对所有插件
+  // KNOWLEDGE_SCOPE_UNAVAILABLE 失败关闭——2026-12-02 R5 训练轮检索 0 命中的根因。
+  // 本地单租户部署用 allProjects=true，不写 orgId/region（与 local 模式空租户个案一致，
+  // 避免 learningCaseVisible 精确匹配把已开个案挡掉）。
+  '- id: ec-platform-knowledge',
+  '  config:',
+  "    corpusDocPrefixes: ['docs/']",
+  '    scopes:',
+  '      - pluginId: dm-dvp',
+  '        allProjects: true',
+  '      - pluginId: dm-listing',
+  '        allProjects: true',
+  '      - pluginId: ec-clinical-dm-viz',
+  '        allProjects: true',
+  '      - pluginId: ec-clinical-dm-participants',
+  '        allProjects: true',
   '',
 ].join('\n');
 

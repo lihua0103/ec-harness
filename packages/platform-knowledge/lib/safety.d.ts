@@ -1,5 +1,6 @@
 /** L01 experience boundary. Shape validation is not a privacy detector. Only installed,
  * independent, non-logging checker code may allow an abstraction; absence fails closed. */
+import type { HygieneHits } from './hygiene.js';
 export interface SafeAbstraction {
     applicability: string[];
     method: string;
@@ -11,12 +12,59 @@ export interface SafeAbstraction {
     }>;
     version: string;
 }
+/** KT-1 场景判定卡元数据（closed-key）。卡主体仍是 SafeAbstraction 六字段；cardMeta 只做检索与
+ *  分流元数据，不携带权限、信任或激活语义（激活仍只走 claims/coverage 与操作者验收两道门）。
+ *  场景族是封闭枚举，新族随软件变更注册——不接受请求/模型自造族名。 */
+export declare const CARD_SCENARIO_FAMILIES: readonly ["visit-applicability", "date-window"];
+export type CardScenarioFamily = (typeof CARD_SCENARIO_FAMILIES)[number];
+export declare const CARD_PAGES: readonly ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
+export type CardPage = (typeof CARD_PAGES)[number];
+export declare const CARD_CONFLICT_RELATIONS: readonly ["conflicts", "refines", "variant-of"];
+export type CardConflictRelation = (typeof CARD_CONFLICT_RELATIONS)[number];
+/** 取不到证据时的行为只有两种：留空进待确认清单，或把规则排除出本卡范围；不猜、不整列放弃。 */
+export declare const CARD_SLOT_MISSING_BEHAVIORS: readonly ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
+export type CardSlotMissingBehavior = (typeof CARD_SLOT_MISSING_BEHAVIORS)[number];
+/** 证据槽位：{slot, sourcePriority[], requiredWhen}，可选 onMissing 声明取不到证据时的行为。 */
+export interface CardEvidenceSlot {
+    slot: string;
+    sourcePriority: readonly string[];
+    requiredWhen: string;
+    onMissing?: CardSlotMissingBehavior;
+}
+/** 产物分流：判定结果落到哪个产物页、以什么行键形态。 */
+export interface CardTriage {
+    page: CardPage;
+    rule: string;
+    when?: string;
+}
+/** 冲突声明：目标在写入时核对存在且对本卡 scope 可达（服务层校验，见 D-GAP2 裁定）。 */
+export interface CardConflictRef {
+    knowledgeId: string;
+    relation: CardConflictRelation;
+}
+export interface CardAppliesTo {
+    pageSet: readonly CardPage[];
+    edcFamilies: readonly string[];
+}
+export interface CardMeta {
+    scenarioFamily: CardScenarioFamily;
+    appliesTo: CardAppliesTo;
+    evidenceSlots: readonly CardEvidenceSlot[];
+    triage: readonly CardTriage[];
+    conflictsWith: readonly CardConflictRef[];
+}
+export declare const KNOWLEDGE_CARD_META_INVALID = "KNOWLEDGE_CARD_META_INVALID";
+/** cardMeta 封闭解析：null 表示"显式声明不是卡"（不设静默豁免）；对象则逐键校验，未知键整条拒绝。
+ *  只报错误码，不回声任何正文；冲突目标的存活性由服务层核对（这里没有库）。 */
+export declare function parseCardMeta(value: unknown): CardMeta | null;
 /** Installed method seeds retain stable IDs and catalogue-authored facet topics.
  *  `topics` is independent catalogue metadata: it is never accepted from a request/model and
- *  must match the installed approved entry, so a caller cannot re-file a method under new facets. */
+ *  must match the installed approved entry, so a caller cannot re-file a method under new facets.
+ *  `cardMeta` 必须显式给出（对象或 null）：null = 非卡（检索体标 isCard:false），不设静默豁免。 */
 export interface SafeSeed {
     knowledgeId: string;
     topics: readonly string[];
+    cardMeta: CardMeta | null;
     abstraction: SafeAbstraction;
 }
 /** Facet topics are identifier-shaped, unique, and bounded; empty means "no facet". */
@@ -26,6 +74,14 @@ export interface SafeCaptureInput {
     schemaVersion: 1;
     idempotencyKey: string;
     abstraction: SafeAbstraction;
+    /** 可选卡元数据：候选可以是卡（复盘归并后走同一 cardMeta 校验）；缺省 = 非卡，不落盘 null。 */
+    cardMeta?: CardMeta;
+    /** P0-P4/AF-2 受控 topics 通道：调用方可声明 facet topics，但只有已安装目录检查器核准的
+     *  (abstraction, topics) 对才生效——未装检查器或对未审定一律拒绝候选写入（installed code
+     *  decides 不变：请求 topics 永远不能绕过目录白名单）。 */
+    topics?: string[];
+    /** ADR-0005 D3：学习候选的来源个案（PENDING_ANALYSIS）；缺失由服务层显式拒绝。 */
+    sourceCaseId?: string;
 }
 /** The checker sees both the abstraction and its catalogue topics: installed code decides,
  *  request input never supplies topics. */
@@ -47,7 +103,8 @@ export type SafeCaptureResult = {
     duplicate: boolean;
 } | {
     status: 'NO_OUTPUT';
-    code: 'KNOWLEDGE_SAFETY_REJECTED' | 'KNOWLEDGE_SAFE_SHAPE_INVALID';
+    code: 'KNOWLEDGE_SAFETY_REJECTED' | 'KNOWLEDGE_SAFE_SHAPE_INVALID' | 'KNOWLEDGE_SOURCE_CASE_REQUIRED' | 'HYGIENE_REJECTED' | 'LEARNING_DISABLED';
+    hits?: HygieneHits;
 } | {
     status: 'UNAVAILABLE';
     code: 'KNOWLEDGE_SAFETY_UNAVAILABLE';

@@ -58,9 +58,9 @@ export interface FieldLevelSpec {
 
 export interface ManualReviewProgramming {
   assign: string; columnHeading: string;
-  /** 脱敏模式下只记条数；条数在任何模式下都返回（用户既定边界：外部模型部署时临床项目内容不外显）。 */
+  /** 条数在任何情况下都返回。 */
   testCaseSubjectCount: number; dmCommentCount: number; dbdCommentCount: number;
-  /** 全量模式（模型目录全部为公司内部模型，data-boundary.ts）：TEST CASE / DM / DBD 评审意见原值。 */
+  /** TEST CASE / DM / DBD 评审意见原值一并返回。 */
   testCase?: string; dmComment?: string; dbdComment?: string;
 }
 

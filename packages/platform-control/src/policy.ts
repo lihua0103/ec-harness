@@ -57,7 +57,6 @@ export type PlatformAction =
   // 学习平台（开发设计 §5）：个人偏好读写、学习个案/提案、知识发布清单治理。
   | 'preference.read'
   | 'preference.write'
-  | 'data-boundary.write'
   | 'learning.case.read'
   | 'learning.case.propose'
   | 'knowledge.release.read'
@@ -138,7 +137,6 @@ const operatorActions = new Set<PlatformAction>([
   'evaluation.read',
   'preference.read',
   'preference.write',
-  'data-boundary.write',
   'learning.case.read',
   'learning.case.propose',
   'knowledge.release.read',

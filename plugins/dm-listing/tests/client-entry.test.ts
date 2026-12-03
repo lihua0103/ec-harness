@@ -43,6 +43,18 @@ test('every declared Listing mode stays selectable and reaches the inserted prom
   );
 });
 
+test('the platform hook arrives through hook-free layers, so a late root contribution cannot change hook order', () => {
+  // 2026-12-02 回归：平台钩子是工作台插件自己的根贡献，可能晚于本插件、晚于开机恢复会话的首屏出现。
+  // 曾经在入口里 `钩子?.()`：钩子出现后同一实例的 Hook 数从 0 变 1，React 抛 #310 并让整个 Web 应用失效。
+  assert.equal(source.includes('useConversationApplication?.('), false, 'the optional platform hook is never called conditionally');
+  const dispatcher = source.slice(source.indexOf('function ListingEntry('), source.indexOf('function ListingEntryWithFact('));
+  assert.ok(dispatcher.length > 0);
+  assert.equal(/use[A-Z][A-Za-z]*\(/.test(dispatcher), false, 'the dispatch layer calls no Hook');
+  assert.match(dispatcher, /useConversationApplication\s*\?/, 'the dispatch layer selects between the two inner components structurally');
+  assert.match(source, /function ListingEntryWithFact\(/, 'one inner component reads the platform hook');
+  assert.match(source, /function ListingEntryWithoutFact\(/, 'one inner component renders without the platform hook');
+});
+
 test('the conditional return comes after every hook, so the hook order never depends on the application', () => {
   const decision = source.indexOf('if (!entryApplies(application, APPLICATION_ID)) return null;');
   const hooks = [...source.matchAll(/useState[<(]/g)].map((match) => match.index ?? -1);

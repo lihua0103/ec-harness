@@ -46,6 +46,8 @@
 
 控制面 `knowledge_capture_outbox` 表：终端运行事实先入队（幂等键 (kind,eventId)），泵 `drainKnowledgeCaptureOutbox` 投递 + 退避重试 + 死信 + `replayKnowledgeCaptureDeadLetters` 人工重放；`RunScheduler.tick` 与派发同拍。sink 可返回 outcome：`RETRY_REQUIRED` 重试、`CONFLICT`/`PENDING_ANALYSIS` 等显式结局即交付完成。知识投影失败不改业务 Run 状态。
 
+**2026-12-01 状态**：L01-A 已退役本节的泵与重放（`KNOWLEDGE_LEGACY_CAPTURE_DISABLED`），表保留仅计数。按 [ADR-0005](ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md) 重开时，事件体限定为只含标识与摘要的个案（不含正文、路径、工具输出），机制沿用本节。
+
 ### D7 控制面授权面
 
 `PlatformAction` 新增 `preference.read/write`、`learning.case.read/propose`、`knowledge.release.read/publish/withdraw/rollback`（operator 集合）。发布角色决定受众；技术激活（claims/coverage）与业务放行（发布指针）保持分离。

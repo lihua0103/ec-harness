@@ -72,7 +72,8 @@ test('W6/R1+R3: a third synthetic app onboards purely by declaration — catalog
 
     const record = service.registerApp(synthetic, operator);
     // 声明进入合同身份：视图与输入合同都有摘要，缺失不再被静默丢弃（W6 修复的映射缺口）。
-    assert.equal(record.plan.planContractVersion, '2');
+    // v3：环境摘要只作元数据，批准身份仍由视图/输入合同摘要承载。
+    assert.equal(record.plan.planContractVersion, '3');
     assert.ok(record.plan.view && /^[a-f0-9]{64}$/.test(record.plan.view.digest), '声明的视图进入计划身份');
     assert.ok(record.plan.input && /^[a-f0-9]{64}$/.test(record.plan.input.digest), '声明的输入合同进入计划身份');
     assert.deepEqual(record.draft.descriptor.resultViews, application.resultViews);

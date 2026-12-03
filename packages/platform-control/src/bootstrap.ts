@@ -126,6 +126,23 @@ export function knowledgeServiceBinder(knowledge: KnowledgeService): RunKnowledg
   };
 }
 
+/** KT-0e：同进程权威知识服务 → **同步**绑定器装配（Run 绑定 bindingMode='service'）。
+ *  远程 `knowledgeServiceUrl` 是异步 HTTP 通道，不能满足 Run 创建点的同步绑定：显式配置远程时
+ *  不装配（保持 `RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE` 失败关闭），且绝不退回文件口
+ *  （文件替身只由显式 `knowledgeStorePath` 的 development-double 选择）。部署已显式选择
+ *  development-double 时不覆盖其选择。返回 true 表示本次完成装配。 */
+export function attachInProcessKnowledgeBinder(
+  service: PlatformControlService,
+  knowledge: KnowledgeService | undefined,
+  options: { remoteServiceConfigured?: boolean } = {},
+): boolean {
+  if (!knowledge || options.remoteServiceConfigured) return false;
+  if (service.knowledgeBindingPolicyOf() === 'development-double') return false;
+  service.setKnowledgeBinder(knowledgeServiceBinder(knowledge));
+  service.setKnowledgeBindingPolicy('service');
+  return true;
+}
+
 /** Register the deployment-scoped executor, tenant scope and knowledge snapshot source on a
  *  freshly constructed service. Both entry points call this instead of duplicating the wiring. */
 export function configureControlService(service: PlatformControlService, config: Config): void {
@@ -178,6 +195,44 @@ export function configureControlService(service: PlatformControlService, config:
   } else {
     // 既无服务也无显式文件口：知识应用拒绝创建，不静默无绑定（D14）。
     service.setKnowledgeBindingPolicy('unconfigured');
+  }
+  // ADR-0005 D2/T04：学习个案投递面（分进程部署）。只装配投递访问面，不改变 Run 知识绑定
+  // 策略——绑定仍由上面 knowledgeServiceUrl/knowledgeStorePath 分支裁决。capture sink 在无
+  // 进程内 knowledge bundle 的部署经此访问面把个案开到权威服务（KA11：控制面仍不直接写库）。
+  if (!config.knowledgeServiceUrl && config.knowledgeCaptureServiceUrl) {
+    service.setKnowledgeAccess(
+      new HttpKnowledgeAccess(config.knowledgeCaptureServiceUrl, {
+        ...(config.knowledgeServiceToken !== undefined ? { token: config.knowledgeServiceToken } : {}),
+        ...(config.knowledgeServiceRouteToken !== undefined
+          ? { serviceToken: config.knowledgeServiceRouteToken }
+          : {}),
+      }),
+    );
+  }
+  // api-cli 独立进程入口没有 cordis bundle，不会跑 cordis apply 里的 sink 装配——这里按已装配
+  // 的访问面装配投递 sink（学习个案 → 权威服务 /learning/cases/open，幂等开案）。DSH bundle 入口
+  // 随后在 cordis apply 用三级 sink（进程内优先）覆盖本装配。没有访问面时不装配：泵如实返回
+  // 零投递，绝不静默吞事件。
+  const captureAccess = service.getKnowledgeAccess();
+  if (captureAccess) {
+    service.setKnowledgeCaptureSink(({ event, context }) => {
+      const knowledgeKind = event.kind === 'run.unknown' ? 'run.failed' : event.kind;
+      return captureAccess.learningCaseOpen(
+        { actorId: 'service:platform-control', kind: 'service' },
+        context,
+        {
+          sourceEvent: {
+            eventId: event.eventId,
+            contributor: event.contributor,
+            projectionVersion: event.projectionVersion,
+            kind: knowledgeKind,
+            runId: event.runId,
+            ...(event.inputDigest !== undefined ? { inputDigest: event.inputDigest } : {}),
+          },
+          hypothesisKey: 'PENDING_ANALYSIS',
+        },
+      ).then((opened) => ({ outcome: 'PENDING_ANALYSIS', caseId: opened.case.caseId, duplicate: opened.duplicate }));
+    });
   }
   // KA11：默认路径 = DSH_HOME/platform/knowledge.sqlite，与知识 bundle 一致；控制面只读知识库，
   // 知识库唯一写者仍是 KnowledgeService。

@@ -102,16 +102,20 @@ export interface ReadPinnedInput {
     limit?: number;
 }
 /** 服务端按 runId 还原的关联：legacy=内嵌快照；binding=引用中心绑定（readPinned 用）。
- *  control 平面持有 Run 存储，经 setRunSnapshotResolver/setRunBindingResolver 注入。 */
+ *  control 平面持有 Run 存储，经 setRunSnapshotResolver/setRunBindingResolver 注入。
+ *  KT-2：`inputManifest` 是 Run 创建时冻结的输入工件清单（只含类型标签与摘要），
+ *  槽位可满足性**只**按它评估；缺省 = 未声明，检索如实降级为 scenario/topics 排序。 */
 export type RunBindingResolution = {
     snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
     context: KnowledgeContext;
+    inputManifest?: import('./retrieval.js').RunInputManifest;
 } | {
     bindId: string;
     bindDigest?: string;
     bindingEpoch?: number;
     snapshotDigest?: string;
     context: KnowledgeContext;
+    inputManifest?: import('./retrieval.js').RunInputManifest;
 };
 /** bindingEpoch = 发布指针版本（无指针=0）· 100000 + 绑定序号。序号在同一服务进程内单调递增。 */
 export declare function bindingEpochFor(releaseVersion: number | undefined, seq: number): number;

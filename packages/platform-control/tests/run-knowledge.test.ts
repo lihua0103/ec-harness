@@ -15,6 +15,7 @@ const operator: Principal = { actorId: 'session:knowledge-test', kind: 'operator
 const runBoundSeed: SafeSeed = {
   knowledgeId: 'dm-listing.run-bound',
   topics: ['run-bound'],
+  cardMeta: null,
   abstraction: {
     applicability: ['Run knowledge binding synthetic fixture'],
     method: 'Validate one synthetic claim against a fixed positive, negative and boundary suite.',

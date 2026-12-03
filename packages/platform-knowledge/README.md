@@ -53,6 +53,20 @@ Principal（身份服务派生，非模型自报）映射到各插件的知识�
 - `searchPinned(context, snapshot)` 在固定修订集合内检索：升级不改变原 Run；撤回/撤权/不可用逐条进入 `evidence.excluded`；`cite` 记录最终引用并与实际返回对账。详见[插件知识智能体合同](../../docs/KNOWLEDGE-AGENT-CONTRACT.md)。
 - 事件投影 `captureFromProjection` 按 `(eventId, contributor, projectionVersion)` 幂等；跨进程回执按摘要与请求幂等且一次性，重复不产生第二次状态变化。
 
+## 部署批准目录
+
+种子导入的批准目录是**部署数据**，不在平台包源码里：本仓库部署为根目录 `knowledge-catalogue.json`
+（与 `knowledge-assembly.json` 同级），由部署/发布方维护；平台包只提供加载与精确判定
+（`src/catalogue.ts` 的 `parseApprovedCatalogue` / `loadApprovedCatalogue` / `createCatalogueChecker`，
+不含任何默认路径或默认条目）。
+
+- 通过 profile 覆盖层（如 `scripts/setup-worker-profile.cjs` 的 governance patch）给
+  `ec-platform-knowledge-catalogue` 行写 `config.path`（指向目录 JSON 的**绝对路径**，随部署变化）。
+- 目录缺失或非法时目录 bundle 装配失败，知识服务取不到 checker，种子导入失败关闭
+  （`KNOWLEDGE_SAFETY_UNAVAILABLE`）；检索、消费等其余知识功能不受影响。
+- 改目录等于改部署输入：新增/修改条目必须走发布评审，并在条目上登记 `pluginId` / `reviewedAt` /
+  `reviewRef`（仅供覆盖报告与追溯，不参与判定）。
+
 ## 激活语义
 
 - `CANDIDATE` 候选可检索（显式 `states`），不进入默认 ACTIVE 检索。
@@ -127,5 +141,18 @@ L1 HTTP 面按路由类分通道：员工/模型路由走 `headerIdentityAuthent
 - **运行使用聚合（跨服务评估通道）**：控制面在 Run 终态把 `{runId, knowledgeId, revision, outcome}`
   推给知识服务（`POST /usage/run`，service 凭据；无业务内容、无项目标识）。`evaluationReport` 据此给出
   `runUsage`（runs/succeeded/failed/failureRate）；复发率/回归率的语义分类仍列在 `requiresRunHistory`。
+
+## 复盘任务（ADR-0005 L-C）
+
+学习个案 → 候选的提炼由**插件知识智能体**完成，且必须在**操作者触发**的任务里进行；不是运行结束时的自动副作用，也不是产生该运行的 agent 自提自批。bundle 装配时（可选探测 `ctx.get('skills')`，dsh-skill 未装配则跳过）注册技能 `knowledge-review`，注册 disposer 挂进本包 `ctx.effect`，插件卸载即撤销。
+
+- **工具清单与用途**（均为按插件 scope 的只读/受限动作）：
+  - `platform_knowledge_learning_cases`：按插件列出学习个案（`status` 可过滤 `PENDING`/`NO_REUSABLE`/`PROPOSED`/`CONFLICT`，`limit` ≤200）。个案只含标识与结局（来源事件 ID/runId/假设键/状态/时间戳），不含正文、路径或工具输出。
+  - `platform_knowledge_candidates`：列出本插件 CANDIDATE 候选元数据（`knowledgeId`/`revision`/`state`/`contentDigest`/`createdAt`，有来源事件引用则带 `eventRef`），**不返回方法正文**；候选不进入默认检索。
+  - `platform_knowledge_learning_case_dispose`：把个案记为 `NO_REUSABLE` / `PENDING` / `CONFLICT`（CONFLICT 必须给 ≤200 字符 reason）。**操作者动作**：必须在操作者触发、授权的复盘任务中执行；只写个案台账结局，不改任何知识记录；已提案（PROPOSED）个案不可改判。
+  - `platform_knowledge_search` 新增可选 `states`（`CANDIDATE`/`ACTIVE`，默认仍 `['ACTIVE']`）精确指定状态集合；`includeCandidates` 行为不变。
+  - 候选提交仍走 `platform_knowledge_capture_safe`（必带 `sourceCaseId`，止于 CANDIDATE）；查看运行事实用控制面既有工具（`platform_run_get` / `platform_run_artifacts` / `platform_run_events`）。
+- **边界**：提炼出的抽象不得含项目正文、本机路径、受试者信息、工具输出原文或项目代号（卫生检查拒绝并只回类别计数）；候选止于 CANDIDATE，激活另需独立合成验证或操作者证据验收，任何模型侧工具都不能产生 ACTIVE；个案不是知识——不进修订表、不进索引、不进快照。
+- **验收**：每个被处理的 PENDING 个案要么有来源它的候选（capture_safe 回执带 sourceCaseId），要么有明确处置结局；复盘报告只列个案 ID、结局与候选 ID。
 
 本包只负责状态与回执，不声称任何方法正文已被业务评审。

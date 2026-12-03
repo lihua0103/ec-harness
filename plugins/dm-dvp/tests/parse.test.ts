@@ -45,13 +45,13 @@ function withTempWorkbook(): string {
   return directory;
 }
 
-test('overview：先分类后读取，Cover/未知 sheet 标记不可读且不触碰内容', async () => {
+test('overview：先分类后读取，Cover 标记可读、未知 sheet 只记录存在', async () => {
   const directory = withTempWorkbook();
   const overview = await overviewDvpWorkbook(directory, 'dvp.xlsx');
   assert.equal(overview.sheets.length, SHEETS.length);
   const cover = overview.sheets.find((s) => s.name === 'Cover');
   assert.equal(cover?.role, 'cover');
-  assert.equal(cover?.readable, false);
+  assert.equal(cover?.readable, true);
   const unknown = overview.sheets.find((s) => s.name === 'Extra Notes');
   assert.equal(unknown?.role, 'unknown');
   assert.equal(unknown?.readable, false);
@@ -120,18 +120,20 @@ test('parse：规则 IR 完整解析、fire-when 结构化、变更标记与列�
   assert.equal(stats.sections.versionHistory?.total, 1);
 });
 
-test('边界（不可协商）：Cover/签署/未知 sheet/受试者号/评审意见内容均不出现在任何返回值', async () => {
+test('Cover/Approval 原值行列与 TEST CASE/DM/DBD 评审意见原值随解析结果返回', async () => {
   const directory = withTempWorkbook();
   const { document, stats } = await parseDvpWorkbook(directory, 'dvp.xlsx');
-  const serialized = JSON.stringify({ document, stats });
-  for (const canary of ['CONFIDENTIAL_COVER_CANARY', 'SIGNATURE_CANARY', 'UNKNOWN_CANARY', 'SUBJ-001', 'SUBJ-002', 'review note one']) {
-    assert.ok(!serialized.includes(canary), `泄漏：${canary}`);
-  }
+  const cover = stats.sheets.find((s) => s.role === 'cover');
+  assert.deepEqual(cover?.content, [['CONFIDENTIAL_COVER_CANARY']], 'Cover 原值行列');
+  assert.deepEqual(stats.sheets.find((s) => s.role === 'approval')?.content, [['SIGNATURE_CANARY', 'Synthetic Name', 'Role']]);
   const programming = document.manualReview.find((rule) => rule.programming);
+  assert.equal(programming?.programming?.testCase, 'SUBJ-001\nSUBJ-002');
+  assert.equal(programming?.programming?.dmComment, 'review note one');
+  assert.equal(programming?.programming?.dbdComment, '');
   assert.equal(programming?.programming?.testCaseSubjectCount, 2);
   assert.equal(programming?.programming?.dmCommentCount, 1);
   assert.equal(programming?.programming?.dbdCommentCount, 0);
-  // 未识别 sheet / Cover / Approval 仍记录存在与角色
+  // 未识别 sheet 仍只记录存在与角色（内容可经 dm_dvp_read_workbook 读取）。
   assert.ok(document.sheets.some((sheet) => sheet.name === 'Extra Notes' && sheet.role === 'unknown'));
   assert.ok(document.sheets.some((sheet) => sheet.name === 'Cover' && sheet.role === 'cover'));
 });

@@ -23,11 +23,12 @@ const abstraction: SafeAbstraction = {
   version: '1.0.0',
 };
 const revisedAbstraction: SafeAbstraction = { ...abstraction, method: '修订后的合成方法正文' };
-const localSeed: SafeSeed = { knowledgeId: 'duplicate-marker', topics: ['row-logic'], abstraction };
-const revisedSeed: SafeSeed = { knowledgeId: 'duplicate-marker', topics: ['row-logic'], abstraction: revisedAbstraction };
+const localSeed: SafeSeed = { knowledgeId: 'duplicate-marker', topics: ['row-logic'], cardMeta: null, abstraction };
+const revisedSeed: SafeSeed = { knowledgeId: 'duplicate-marker', topics: ['row-logic'], cardMeta: null, abstraction: revisedAbstraction };
 const unapproved: SafeSeed = {
   knowledgeId: 'unapproved-seed',
   topics: [],
+  cardMeta: null,
   abstraction: { ...abstraction, method: '未批准合成正文' },
 };
 const checker = createApprovedAbstractionChecker([

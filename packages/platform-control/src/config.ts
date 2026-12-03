@@ -44,6 +44,10 @@ export interface Config {
   /** /receipt/apply 凭据（DSH-006/007）：必须是签发时分配的 validator 执行实例
    *  （issuedTo 匹配由服务端裁决）。必须与 knowledgeServiceToken/routeToken 不同值。 */
   knowledgeServiceValidatorToken?: string;
+  /** ADR-0005 D2/T04：学习个案投递面（分进程部署）。控制面 outbox 泵经该地址把学习个案
+   *  开到权威知识服务（/learning/cases/open）。只装配投递访问面，不改变 Run 知识绑定策略
+   *  （绑定仍由 knowledgeServiceUrl / knowledgeStorePath 裁决）；凭据回落 knowledgeServiceToken。 */
+  knowledgeCaptureServiceUrl?: string;
 }
 
 const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
@@ -407,6 +411,7 @@ export function validateConfig(value: unknown): Config {
         'knowledgeServiceToken',
         'knowledgeServiceRouteToken',
         'knowledgeServiceValidatorToken',
+        'knowledgeCaptureServiceUrl',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
@@ -477,6 +482,21 @@ export function validateConfig(value: unknown): Config {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeServiceUrl');
     }
   }
+  if (config.knowledgeCaptureServiceUrl !== undefined) {
+    const url = String(config.knowledgeCaptureServiceUrl);
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeCaptureServiceUrl');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeCaptureServiceUrl');
+    }
+    if (parsed.username || parsed.password || parsed.search) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeCaptureServiceUrl');
+    }
+  }
   if (config.knowledgeServiceToken !== undefined && (typeof config.knowledgeServiceToken !== 'string' || !config.knowledgeServiceToken)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeServiceToken');
   }
@@ -542,6 +562,7 @@ export function validateConfig(value: unknown): Config {
     ...(config.scheduler !== undefined ? { scheduler: validateScheduler(config.scheduler) } : {}),
     ...(config.reconcileOnStartup !== undefined ? { reconcileOnStartup: config.reconcileOnStartup } : {}),
     ...(config.knowledgeScope !== undefined ? { knowledgeScope: validateKnowledgeScope(config.knowledgeScope) } : {}),
+    ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
     ...(config.knowledgeServiceUrl !== undefined ? { knowledgeServiceUrl: String(config.knowledgeServiceUrl) } : {}),
     ...(config.knowledgeServiceToken !== undefined ? { knowledgeServiceToken: String(config.knowledgeServiceToken) } : {}),
     ...(config.knowledgeServiceRouteToken !== undefined
@@ -549,6 +570,9 @@ export function validateConfig(value: unknown): Config {
       : {}),
     ...(config.knowledgeServiceValidatorToken !== undefined
       ? { knowledgeServiceValidatorToken: String(config.knowledgeServiceValidatorToken) }
+      : {}),
+    ...(config.knowledgeCaptureServiceUrl !== undefined
+      ? { knowledgeCaptureServiceUrl: String(config.knowledgeCaptureServiceUrl) }
       : {}),
   };
 }

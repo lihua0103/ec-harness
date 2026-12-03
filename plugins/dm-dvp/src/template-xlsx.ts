@@ -50,12 +50,22 @@ export interface TransplantReceipt {
   unfilledTemplateColumns?: number[];
   /** 母本表头行号（1 基）。 */
   headerRow?: number;
+  /** 映射失败时从输出剔除的母本旧数据行数（D6；0 表示母本该页本无数据行）。 */
+  dataRowsCleared?: number;
+  /** P0-P3：旧数据行剔除失败（定位不到 sheetData），旧行保留——调用方必须进 templateIssues，无静默路径。 */
+  dataRowsClearFailed?: boolean;
 }
 
 export interface TransplantResult {
   buffer: Buffer;
   receipts: TransplantReceipt[];
+  /** P0-P3：映射清单外的母本自带数据页（治理页除外，含 <row> 即算）。显式列出，不静默保留。 */
+  templateSideDataSheets: string[];
 }
+
+/** 治理页：母本逐字节保留、生成侧不落位属设计意图（架构 D-GAP3）。移植侧映射外母本页的分类也用它，
+ *  两处共用同一集合，避免"治理页"口径分裂。 */
+export const GOVERNANCE_SHEETS = new Set(['Cover', 'DVP Approval Form', 'Version History']);
 
 export class TransplantError extends Error {
   constructor(readonly code: string) { super(code); }
@@ -85,6 +95,12 @@ function colIndexOf(ref: string): number {
 
 /** 表头语义归一：小写并去掉全部非字母数字汉字字符（空白、括号、斜杠、换行、尾随空格都不参与比较）。 */
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+
+/** 表头语义匹配（写簿层保真终局化复用）：与移植列对齐同一套规则，保证"落没落位"的判定
+ *  与移植本身用的是同一个语义口径，不会出现移植说没落、保真说落了的分裂。 */
+export function headerSemanticallyMatches(a: string, b: string): boolean {
+  return headerMatch(a, b);
+}
 
 interface TCell { col: number; style: string | null; text: string; }
 interface TRow { num: number; attrs: string; raw: string; end: number; cells: Map<number, TCell>; }
@@ -151,6 +167,68 @@ function readSharedStrings(files: Record<string, Uint8Array>): string[] {
   }
   return out;
 }
+
+/** 读回最终工作簿的页名与行数（D5/D7：回执必须以最终文件为准，不能报移植前的生成页）。 */
+export function workbookSheetStats(bytes: Uint8Array): Array<{ name: string; rows: number }> {
+  const files = unzipSync(bytes);
+  const paths = sheetPathMap(files);
+  const wb = strFromU8(files['xl/workbook.xml']);
+  const order: string[] = [];
+  for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
+    const name = attr(m[0], 'name');
+    if (name) order.push(decode(name));
+  }
+  return order.map((name) => {
+    const path = paths.get(name);
+    const xml = path && files[path] ? strFromU8(files[path]) : '';
+    // <row\b 不会命中 <rowBreaks（w 与 B 之间无词边界）。
+    return { name, rows: [...xml.matchAll(/<row\b/g)].length };
+  });
+}
+
+/** 读回最终工作簿指定页的行值矩阵（P0-P2 保真终局化）：按行号序返回稀疏行（0 基列下标→解码文本）。
+ *  页不存在或无法解析返回空数组——调用方按"读不回=未解析"诚实降级，不猜。 */
+export function workbookSheetRowValues(bytes: Uint8Array, sheetName: string): Array<{ num: number; cells: Map<number, string> }> {
+  let files: Record<string, Uint8Array>;
+  try {
+    files = unzipSync(bytes);
+  } catch {
+    return [];
+  }
+  const path = sheetPathMap(files).get(sheetName);
+  if (!path || !files[path]) return [];
+  const shared = readSharedStrings(files);
+  const xml = strFromU8(files[path]);
+  const start = xml.indexOf('<sheetData');
+  const closeTag = xml.indexOf('</sheetData>');
+  if (start < 0 || closeTag < 0) return [];
+  return extractRows(xml.slice(xml.indexOf('>', start) + 1, closeTag), shared)
+    .map((r) => {
+      const cells = new Map<number, string>();
+      for (const c of r.cells.values()) cells.set(c.col, c.text);
+      return { num: r.num, cells };
+    });
+}
+
+/** 剔除母本旧数据行：保留前 keepRows 行（表头及其之上），其余删除；dimension 同步收缩。
+ *  只动 sheetData 内的行，列宽/样式/合并区/打印设置不动。无法定位 sheetData 时返回 null。 */
+function clearSheetData(xml: string, rows: readonly TRow[], keepRows: number): string | null {
+  const start = xml.indexOf('<sheetData');
+  const closeTag = xml.indexOf('</sheetData>');
+  if (start < 0 || closeTag < 0) return null;
+  const openEnd = xml.indexOf('>', start) + 1;
+  const keep = Math.max(0, Math.min(keepRows, rows.length));
+  const kept = rows.slice(0, keep).map((r) => r.raw).join('');
+  const last = keep > 0 ? rows[keep - 1] : undefined;
+  const maxCol = last ? Math.max(0, ...last.cells.keys()) : 0;
+  let next = xml.slice(0, openEnd) + kept + xml.slice(closeTag);
+  next = next.replace(
+    /<dimension ref="[^"]*"\s*\/>/,
+    `<dimension ref="A1:${colLetter(maxCol)}${Math.max(1, last?.num ?? 1)}"/>`,
+  );
+  return next;
+}
+
 
 /** workbook.xml + rels → 页名 → sheet 路径（Target 相对 xl/，绝对路径去首斜杠）。 */
 function sheetPathMap(files: Record<string, Uint8Array>): Map<string, string> {
@@ -368,8 +446,45 @@ export function transplantToTemplate(
     receipts.push(receipt);
   }
 
+  // D6：映射失败的母本页必须剔除旧数据行——否则最终文件会保留旧项目的规则数据（"报告说写了、文件里是旧数据"）。
+  // 保留表头行仅在映射显式声明 headerRows 时成立；无法确认表头位置时清空全部行（诚实空页，不猜）。
+  for (const receipt of receipts) {
+    if (receipt.status === 'TRANSPLANTED') continue;
+    const path = paths.get(receipt.templateSheet);
+    if (!path || !template[path]) continue;
+    const spec = mappings.find((m) => m.templateSheet === receipt.templateSheet && m.generatedSheet === receipt.generatedSheet);
+    const xml = strFromU8(template[path]);
+    const start = xml.indexOf('<sheetData');
+    const closeTag = xml.indexOf('</sheetData>');
+    if (start < 0 || closeTag < 0) {
+      // P0-P3：剔除失败（定位不到 sheetData）必须显式上报，旧行保留不再是静默路径。
+      receipt.dataRowsClearFailed = true;
+      continue;
+    }
+    const rows = extractRows(xml.slice(xml.indexOf('>', start) + 1, closeTag), shared);
+    const keep = spec?.headerRows !== undefined ? spec.headerRows : 0;
+    const cleared = clearSheetData(xml, rows, keep);
+    if (cleared !== null) {
+      out[path] = strToU8(cleared);
+      receipt.dataRowsCleared = Math.max(0, rows.length - Math.min(keep, rows.length));
+    } else {
+      receipt.dataRowsClearFailed = true;
+    }
+  }
+
+  // P0-P3：映射清单外的母本自带页显式披露——治理页属设计保留不列；其余含 <row> 的页逐页列出，
+  // 由写簿层升级 TEMPLATE_TEMPLATE_SIDE_DATA_SHEET 通知与 templateIssues。选择"显式列出"而不是
+  // 按页类清理：母本映射外页可能承载说明/对照等合法内容，删除是破坏性动作，披露后由人工处置。
+  const mappedSheets = new Set(receipts.map((r) => r.templateSheet));
+  const templateSideDataSheets: string[] = [];
+  for (const [name, path] of paths) {
+    if (mappedSheets.has(name) || GOVERNANCE_SHEETS.has(name)) continue;
+    if (!template[path]) continue;
+    if (/<row\b/.test(strFromU8(template[path]))) templateSideDataSheets.push(name);
+  }
+
   const buffer = Buffer.from(zipSync(out, { level: 6, mtime: new Date('2020-01-01T00:00:00Z') }));
-  return { buffer, receipts };
+  return { buffer, receipts, templateSideDataSheets };
 }
 
 /** SHC 标准母本（7 页：Approval Form/Cover/Version History/Field Edit Checks/Edit Checks/Manual Review/Dynamic）缺省页映射。 */

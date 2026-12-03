@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { parseCardMeta, type CardMeta } from './safety.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -53,6 +54,9 @@ export interface KnowledgeDraft {
   /** Machine-reproducible assertions this knowledge makes. Activation is limited to these claims;
    *  a method without claims may still be captured and reviewed but cannot become ACTIVE. */
   claims?: string[];
+  /** KT-1 场景判定卡元数据（封闭键，由 safety.parseCardMeta 单点校验）：只做检索/分流元数据，
+   *  不携带权限或激活语义；缺省 = 非卡（不落盘 null，检索体按 isCard:false 标注）。 */
+  cardMeta?: CardMeta;
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
   revision: number;
@@ -231,6 +235,12 @@ export function normalizeDraft(value: KnowledgeDraft): KnowledgeDraft {
   if (value.derivedFrom !== undefined) {
     identifier(value.derivedFrom);
     result.derivedFrom = value.derivedFrom;
+  }
+  // 卡元数据：封闭键校验只有 safety.parseCardMeta 一处（四插件共用，不自带第二套解析）。
+  // 显式 null 与缺省同义（非卡），不写入记录体——避免给全部存量种子制造无意义的修订哈希漂移。
+  if (value.cardMeta !== undefined && value.cardMeta !== null) {
+    const cardMeta = parseCardMeta(value.cardMeta);
+    if (cardMeta) result.cardMeta = cardMeta;
   }
   if (canonical(result).length > 200000) throw new Error('KNOWLEDGE_DRAFT_TOO_LARGE');
   return result as unknown as KnowledgeDraft;

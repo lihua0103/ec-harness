@@ -7,12 +7,13 @@ import { PlatformError } from './registry.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
-import { configureControlService, startControlRuntime } from './bootstrap.js';
+import { configureControlService, startControlRuntime, attachInProcessKnowledgeBinder } from './bootstrap.js';
 import { publicCatalog } from './models.js';
 import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/schema';
 import type { KnowledgeSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
+import type { RunBindingResolution } from '@ec-clinical/platform-knowledge/binding';
 import type { AppState, AppReleaseDraft, WorkState } from './store.js';
 
 export type { Config } from './config.js';
@@ -73,9 +74,14 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (clinicalKnowledge && !validated.knowledgeServiceUrl) {
     service.setKnowledgeAccess(new InProcessKnowledgeAccess(clinicalKnowledge));
   }
+  // KT-0e：同进程权威服务必须装配**同步**绑定器（bindingMode='service'）；远程 URL 是异步通道，
+  // 装配不上就保持 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 失败关闭，绝不退回文件口。
+  attachInProcessKnowledgeBinder(service, clinicalKnowledge, {
+    remoteServiceConfigured: Boolean(validated.knowledgeServiceUrl),
+  });
   // §5 run.bindLearning：服务端按 runRef 还原绑定快照——不信任客户端自带的 scope 或快照。
   if (clinicalKnowledge) {
-    clinicalKnowledge.setRunSnapshotResolver((runId: string): { snapshot: KnowledgeSnapshot; context: KnowledgeContext } | undefined => {
+    clinicalKnowledge.setRunSnapshotResolver((runId: string): RunBindingResolution | undefined => {
       try {
         const record = service.getRun(runId, { actorId: 'service:knowledge-binding', kind: 'service' });
         const knowledge = record.knowledge;
@@ -91,14 +97,61 @@ export function apply(ctx: Context, config: Config = {}): void {
           records: (knowledge.records ?? []).map((ref) => ({ ...ref })),
           snapshotDigest: knowledge.snapshotDigest,
         };
-        return { snapshot, context };
+        // KT-2：会话 Run 的输入工件清单随绑定关联一起交给知识服务；只由服务端还原，不接受客户端自带。
+        return {
+          snapshot,
+          context,
+          ...(record.inputManifest ? { inputManifest: record.inputManifest } : {}),
+        };
       } catch {
         return undefined;
       }
     });
   }
-  // L01: run/QC facts remain in the authorized task domain. Do not install a
-  // legacy projection sink: experience writes use the independently checked API.
+  // ADR-0005 D2：把学习个案事件（只有标识与摘要）投影为知识服务的“待分析”结局——不是候选，
+  // 也不改写 Run 状态。知识智能体随后按同一 eventId 的个案提炼候选（captureSafeAbstract + sourceCaseId）；
+  // 重复投递由知识服务按 (eventId, contributor, projectionVersion) 去重。
+  // T04：控制面已把事件持久入队（knowledge_capture_outbox），本 sink 在泵投递时执行；
+  // 返回 outcome 让泵区分交付成功 / RETRY_REQUIRED / 已记录的显式冲突结局。
+  // 投递分三级：DSH bundle 同进程（clinicalKnowledge）走 captureFromProjection（带投影台账）；
+  // 分进程部署走装配好的 knowledgeAccess（HttpKnowledgeAccess）经 /learning/cases/open 开案
+  // （个案开案自带 (tenant, pluginId, eventId, hypothesisKey) 幂等）；两者都缺 = 部署缺口，
+  // 必须显式失败让泵按退避重试→死信→审计留痕，绝不静默吞事件（否则消息会被标 DONE 而个案永远不开）。
+  service.setKnowledgeCaptureSink(({ event, context }) => {
+    const knowledge = ctx.get('clinicalKnowledge') as
+      | {
+          captureFromProjection: (
+            context: { pluginId: string; projectId?: string; orgId?: string; region?: string },
+            input: unknown,
+          ) => { outcome?: string } | void;
+        }
+      | undefined;
+    // 知识事件合同只认 run.failed / program.revised / qc.completed / business.clarified；
+    // run.unknown 投影为 run.failed（同一去重键与处置），复核决定投影为 qc.completed。
+    const knowledgeKind = event.kind === 'run.unknown' ? 'run.failed' : event.kind;
+    const sourceEvent = {
+      eventId: event.eventId,
+      contributor: event.contributor,
+      projectionVersion: event.projectionVersion,
+      kind: knowledgeKind,
+      runId: event.runId,
+      ...(event.inputDigest !== undefined ? { inputDigest: event.inputDigest } : {}),
+    };
+    if (knowledge) {
+      return knowledge.captureFromProjection(context, {
+        event: sourceEvent,
+        disposition: 'PENDING_ANALYSIS',
+      });
+    }
+    const access = service.getKnowledgeAccess();
+    if (!access) throw new PlatformError('KNOWLEDGE_CAPTURE_SINK_UNAVAILABLE',
+      '未装配知识服务（同进程 clinicalKnowledge 或 knowledgeCaptureServiceUrl 均缺失），学习个案无法投递');
+    return access.learningCaseOpen(
+      { actorId: 'service:platform-control', kind: 'service' },
+      context,
+      { sourceEvent, hypothesisKey: 'PENDING_ANALYSIS' },
+    ).then((opened) => ({ outcome: 'PENDING_ANALYSIS', caseId: opened.case.caseId, duplicate: opened.duplicate }));
+  });
   ctx.provide('platformControl', service);
   ctx.effect(() => () => service.close());
   // WP4: identical reconcile-before-schedule ordering as the HTTP entry.
@@ -548,6 +601,11 @@ export function apply(ctx: Context, config: Config = {}): void {
         scenario: { ...string, description: 'D20 场景标签（部署元数据，1..80 位字母数字/._:-）；缺省 default。' },
         riskLevel: { ...string, description: 'D20 风险等级标签；缺省 standard。' },
         idempotencyKey: { ...string, description: 'D20 幂等键（同一 app 内唯一）；同一键重复提交按既有 Run 拒绝。' },
+        inputArtifacts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'KT-2：本次输入实际包含的工件类型标签（如 als_form_visit_matrix / visit_activation_config / protocol_schedule_table）。只影响知识检索的槽位可满足性排序，不阻断读取、不扩权；缺省=未声明（检索如实降级）。',
+        },
       },
       output,
       async execute(args, exec) {
@@ -564,6 +622,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               ...(args.scenario !== undefined ? { scenario: args.scenario } : {}),
               ...(args.riskLevel !== undefined ? { riskLevel: args.riskLevel } : {}),
               ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
+              ...(Array.isArray(args.inputArtifacts) ? { inputArtifacts: args.inputArtifacts as string[] } : {}),
             }),
           );
         });

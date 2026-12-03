@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
-import { transplantToTemplate, TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS, TransplantError } from '../src/template-xlsx.js';
+import { transplantToTemplate, TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS, TransplantError, workbookSheetStats } from '../src/template-xlsx.js';
 import { writeDvpWorkbook } from '../src/write.js';
 import { InputError } from '../src/input.js';
 
@@ -188,6 +188,62 @@ test('input 归一：templateMapping 非法形状硬拒（TEMPLATE_BAD_TEMPLATE_
     assert.throws(() => writeDvpWorkbook(dir, 'out.xlsx', JSON.stringify({
       template: { templatePath: 'mother.xlsx', templateMapping: [{ templateSheet: 'A', generatedSheet: 'B', map: { x: 1 } }] },
     })), (e: unknown) => e instanceof InputError && e.code === 'TEMPLATE_BAD_TEMPLATE_MAPPING');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('KT-0c 回执=最终文件：页清单/行数从落盘文件读回，治理页与数据页未映射分列', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-receipt-final-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildMother());
+    const document = JSON.stringify({
+      template: { templatePath: 'mother.xlsx' },
+      manualReview: [{
+        id: 'MR-01', visits: 'All', formName: 'Adverse Event',
+        relatedFields: 'AE Term', reportDescription: 'Reviewer inspects duplicates.',
+        discrepancyText: 'Potential duplicate.', logic: 'fire when AE Term is not missing',
+      }],
+    });
+    const result = writeDvpWorkbook(dir, 'out.xlsx', document);
+    const finalBytes = new Uint8Array(readFileSync(join(dir, 'out.xlsx')));
+    const finalStats = workbookSheetStats(finalBytes);
+    // 回执页清单 = 最终文件页清单（母本两页），不是移植前的 8 个生成页。
+    assert.deepEqual(result.sheets.map((s) => s.name), finalStats.map((s) => s.name));
+    assert.deepEqual(finalStats.map((s) => s.name), ['Field Edit Checks', 'Manual Review']);
+    // 治理页与数据页未映射分列，不合并计数。
+    const gov = result.notices.find((n) => n.startsWith('TEMPLATE_GOVERNANCE_SHEET_PRESERVED:'));
+    const data = result.notices.find((n) => n.startsWith('TEMPLATE_DATA_SHEET_NOT_MAPPED:'));
+    assert.ok(gov?.includes('Cover'), '治理页归入保留清单');
+    assert.ok(!gov?.includes('Dynamic'), '数据页不得混入治理页清单');
+    assert.ok(data?.includes('Dynamic'), '数据页未映射显式列出');
+    // 保真度只报最终文件里存在的页。
+    assert.deepEqual(result.columnFidelity.map((f) => f.sheet), ['Manual Review']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('KT-0c 失败映射页剔除旧母本数据行，回执汇总 templateIssues（D6）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-clear-old-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildMother());
+    // 只给字段级页一列表头：与母本 3 列表头匹配不足 2 列 → HEADER_ROW_UNRESOLVED。
+    const document = JSON.stringify({
+      template: { templatePath: 'mother.xlsx' },
+      fieldLevel: [{ changeMark: { action: 'Add', version: 'V2.0' }, formOid: 'AE', formName: 'Adverse Event', fieldOid: 'AEEND', preText: 'End Date', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
+    });
+    const result = writeDvpWorkbook(dir, 'out.xlsx', document);
+    const receipt = result.template?.receipts.find((r) => r.templateSheet === 'Field Edit Checks');
+    assert.equal(receipt?.status, 'HEADER_ROW_UNRESOLVED');
+    assert.ok((receipt?.dataRowsCleared ?? 0) >= 1, '旧母本数据行被剔除');
+    assert.ok(result.notices.some((n) => n.startsWith('TEMPLATE_DATA_ROWS_CLEARED:Field Edit Checks:')), '剔除动作如实回报');
+    assert.ok(result.templateIssues?.some((n) => n.startsWith('TEMPLATE_MAPPING_FAILED:Field Edit Checks:')), '失败页进入汇总');
+    // 最终文件里该母本页不再保留旧数据行（只剩 0 行；表头无法确认时清空而非猜）。
+    const finalBytes = unzipSync(new Uint8Array(readFileSync(join(dir, 'out.xlsx'))));
+    const sheet1 = strFromU8(finalBytes['xl/worksheets/sheet1.xml']);
+    assert.equal([...sheet1.matchAll(/<row\b/g)].length, 0, '不残留旧母本行');
+    assert.ok(sheet1.includes('<cols>'), '列宽等非 sheetData 内容保留');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

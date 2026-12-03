@@ -5,11 +5,14 @@ import { validateConfig, type Config } from './config.js';
 import { PlatformError } from './registry.js';
 import type { AppReleaseDraft } from './store.js';
 import { validateModelCatalog, type ModelCatalogDraft } from './models.js';
+import { parseControlledFileManifest, type ControlledFileManifest } from './controlled-files.js';
 
 export interface WorkbenchDeployment {
   config: Config;
   applications: AppReleaseDraft[];
   catalog: ModelCatalogDraft;
+  /** KT-0h：可选的受控文件清单声明（IT/执行环境资产）。缺省=读取边界未生效，如实标注。 */
+  readBoundary: ControlledFileManifest | null;
 }
 export async function readDeployment(file: string): Promise<WorkbenchDeployment> {
   const root = dirname(resolve(file));
@@ -26,9 +29,11 @@ export async function readDeployment(file: string): Promise<WorkbenchDeployment>
     applications.push(JSON.parse(await readFile(resolve(root, entry), 'utf8')) as AppReleaseDraft);
   }
   const catalog = validateModelCatalog(value.catalog);
+  // KT-0h：清单是部署声明，损坏即拒绝启动（否则会把"本该生效的控制"静默降级成未生效）。
+  const readBoundary = value.readBoundary === undefined ? null : parseControlledFileManifest(value.readBoundary);
   if (catalog.runtimeBundleDigest !== config.worker.runtimeBundleDigest ||
       applications.some((app) => app.runtimeBundleDigest !== config.worker!.runtimeBundleDigest)) {
     throw new PlatformError('DEPLOYMENT_RUNTIME_MISMATCH');
   }
-  return { config, applications, catalog };
+  return { config, applications, catalog, readBoundary };
 }

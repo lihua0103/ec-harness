@@ -2,6 +2,100 @@
 import { randomUUID as randomUUID6 } from "node:crypto";
 
 // src/safety.ts
+var CARD_SCENARIO_FAMILIES = ["visit-applicability", "date-window"];
+var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
+var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
+var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
+var KNOWLEDGE_CARD_META_INVALID = "KNOWLEDGE_CARD_META_INVALID";
+var CARD_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
+var CARD_META_KEYS = ["scenarioFamily", "appliesTo", "evidenceSlots", "triage", "conflictsWith"];
+var CARD_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/;
+function cardToken(value) {
+  return typeof value === "string" && CARD_TOKEN.test(value) ? value : void 0;
+}
+function cardTokens(value, max) {
+  if (!Array.isArray(value) || !value.length || value.length > max) return void 0;
+  const out = [];
+  for (const item of value) {
+    const token = cardToken(item);
+    if (!token || out.includes(token)) return void 0;
+    out.push(token);
+  }
+  return out;
+}
+function cardPages(value) {
+  if (!Array.isArray(value) || !value.length || value.length > CARD_PAGES.length) return void 0;
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !CARD_PAGES.includes(item) || out.includes(item))
+      return void 0;
+    out.push(item);
+  }
+  return out;
+}
+function parseCardMeta(value) {
+  if (value === null) return null;
+  const invalid = () => {
+    throw new Error(KNOWLEDGE_CARD_META_INVALID);
+  };
+  if (!exact(value, CARD_META_KEYS)) return invalid();
+  const meta = value;
+  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid();
+  const appliesTo = meta.appliesTo;
+  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid();
+  const applies = appliesTo;
+  const pageSet = cardPages(applies.pageSet);
+  const edcFamilies = cardTokens(applies.edcFamilies, 16);
+  if (!pageSet || !edcFamilies) invalid();
+  const rawSlots = meta.evidenceSlots;
+  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid();
+  const slots = [];
+  for (const raw of rawSlots) {
+    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid();
+    const entry = raw;
+    const slot = cardToken(entry.slot);
+    const sourcePriority = cardTokens(entry.sourcePriority, 16);
+    const requiredWhen = cardToken(entry.requiredWhen);
+    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid();
+    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid();
+    slots.push(Object.freeze({
+      slot,
+      sourcePriority: Object.freeze(sourcePriority),
+      requiredWhen,
+      ...entry.onMissing !== void 0 ? { onMissing: entry.onMissing } : {}
+    }));
+  }
+  const rawTriage = meta.triage;
+  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid();
+  const triage = [];
+  for (const raw of rawTriage) {
+    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid();
+    const entry = raw;
+    const page = typeof entry.page === "string" && CARD_PAGES.includes(entry.page) ? entry.page : void 0;
+    const rule = cardToken(entry.rule);
+    const when = entry.when === void 0 ? void 0 : cardToken(entry.when);
+    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid();
+    triage.push(Object.freeze({ page, rule, ...when !== void 0 ? { when } : {} }));
+  }
+  const rawConflicts = meta.conflictsWith;
+  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid();
+  const conflictsWith = [];
+  for (const raw of rawConflicts) {
+    if (!exact(raw, ["knowledgeId", "relation"])) invalid();
+    const entry = raw;
+    const knowledgeId = typeof entry.knowledgeId === "string" && CARD_ID.test(entry.knowledgeId) ? entry.knowledgeId : void 0;
+    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid();
+    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid();
+    conflictsWith.push(Object.freeze({ knowledgeId, relation: entry.relation }));
+  }
+  return Object.freeze({
+    scenarioFamily: meta.scenarioFamily,
+    appliesTo: Object.freeze({ pageSet: Object.freeze(pageSet), edcFamilies: Object.freeze(edcFamilies) }),
+    evidenceSlots: Object.freeze(slots),
+    triage: Object.freeze(triage),
+    conflictsWith: Object.freeze(conflictsWith)
+  });
+}
 var SAFE_SEED_TOPIC_LIMIT = 16;
 var TOPIC = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/;
 function parseSafeTopics(value) {
@@ -17,16 +111,18 @@ function parseSafeTopics(value) {
 }
 function parseSafeSeed(value) {
   try {
-    if (!exact(value, ["knowledgeId", "topics", "abstraction"]) || typeof value.knowledgeId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(value.knowledgeId)) return void 0;
+    if (!exact(value, ["knowledgeId", "topics", "cardMeta", "abstraction"]) || typeof value.knowledgeId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(value.knowledgeId)) return void 0;
     const topics = parseSafeTopics(value.topics);
     if (!topics) return void 0;
+    const cardMeta = parseCardMeta(value.cardMeta);
     const parsed = parseSafeCapture({
       schemaVersion: 1,
       idempotencyKey: "00000000-0000-4000-8000-000000000000",
       abstraction: value.abstraction
     });
-    return parsed ? Object.freeze({ knowledgeId: value.knowledgeId, topics: Object.freeze(topics), abstraction: parsed.abstraction }) : void 0;
-  } catch {
+    return parsed ? Object.freeze({ knowledgeId: value.knowledgeId, topics: Object.freeze(topics), cardMeta, abstraction: parsed.abstraction }) : void 0;
+  } catch (error) {
+    if (error instanceof Error && error.message === KNOWLEDGE_CARD_META_INVALID) throw error;
     return void 0;
   }
 }
@@ -34,6 +130,20 @@ function exact(value, keys) {
   if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const descriptors = Object.getOwnPropertyDescriptors(value);
   return Reflect.ownKeys(value).length === keys.length && keys.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key]);
+}
+function exactWithOptional(value, required, optionalKeys, opaqueOptional = []) {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const own = Reflect.ownKeys(value);
+  if (own.length > required.length + optionalKeys.length + opaqueOptional.length) return false;
+  if (!required.every((key) => descriptors[key] !== void 0 && "value" in descriptors[key])) return false;
+  return own.every((key) => {
+    const name = String(key);
+    if (required.includes(name)) return true;
+    const descriptor = descriptors[name];
+    if (opaqueOptional.includes(name)) return descriptor !== void 0 && "value" in descriptor;
+    return optionalKeys.includes(name) && descriptor !== void 0 && "value" in descriptor && typeof descriptor.value === "string";
+  });
 }
 var text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
 var list = (value) => Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every((item) => text(item, 512));
@@ -46,11 +156,18 @@ function freeze(value) {
 }
 function parseSafeCapture(value) {
   try {
-    if (!exact(value, ["schemaVersion", "idempotencyKey", "abstraction"]) || value.schemaVersion !== 1 || typeof value.idempotencyKey !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.idempotencyKey)) return void 0;
+    if (!exactWithOptional(value, ["schemaVersion", "idempotencyKey", "abstraction"], ["sourceCaseId"], ["cardMeta", "topics"]) || value.schemaVersion !== 1 || typeof value.idempotencyKey !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.idempotencyKey)) return void 0;
+    if (value.sourceCaseId !== void 0 && (typeof value.sourceCaseId !== "string" || !value.sourceCaseId.trim() || value.sourceCaseId.length > 160)) return void 0;
+    if (value.topics !== void 0 && parseSafeTopics(value.topics) === void 0) return void 0;
     const a = value.abstraction;
     if (!exact(a, ["applicability", "method", "validationStrategy", "limitations", "syntheticCases", "version"]) || !list(a.applicability) || !text(a.method, 4096) || !text(a.validationStrategy, 512) || !list(a.limitations) || typeof a.version !== "string" || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(a.version) || !Array.isArray(a.syntheticCases) || !a.syntheticCases.length || a.syntheticCases.length > 16 || !a.syntheticCases.every((c) => exact(c, ["input", "expected"]) && text(c.input, 1024) && text(c.expected, 1024))) return void 0;
-    return freeze(structuredClone(value));
-  } catch {
+    const parsedCard = value.cardMeta === void 0 || value.cardMeta === null ? void 0 : parseCardMeta(value.cardMeta);
+    const result = structuredClone(value);
+    if (parsedCard === void 0) delete result.cardMeta;
+    else result.cardMeta = parsedCard;
+    return freeze(result);
+  } catch (error) {
+    if (error instanceof Error && error.message === KNOWLEDGE_CARD_META_INVALID) throw error;
     return void 0;
   }
 }
@@ -64,6 +181,50 @@ function checkSafeAbstraction(value, checker, topics = []) {
   } catch {
     return "UNAVAILABLE";
   }
+}
+
+// src/hygiene.ts
+var NOT_IN_PATH = `\\s"'<>|\uFF0C\u3002\uFF1B`;
+var PATTERNS = {
+  // 盘符绝对路径与类 Unix 家目录；冒号前是字母的不算（排除 http:// 这类 URL）。
+  LOCAL_PATH: new RegExp(`(?<![A-Za-z])[A-Za-z]:[\\\\/][^${NOT_IN_PATH}]{3,}|(?<![\\w/.-])/(?:home|Users|mnt|media|srv|opt)/[^${NOT_IN_PATH}]{3,}`, "g"),
+  UNC_PATH: /\\\\[A-Za-z0-9._-]+\\[^\s"'<>|，。；]{2,}/g,
+  EMAIL: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g,
+  // 中国大陆手机号 / 18 位证件号；前后不紧邻字母数字，避免命中十六进制摘要里的数字片段。
+  PHONE: /(?<![0-9A-Za-z-])1[3-9]\d{9}(?![0-9A-Za-z-])/g,
+  ID_NUMBER: /(?<![0-9A-Za-z-])\d{17}[0-9Xx](?![0-9A-Za-z-])/g,
+  // 项目代号形态：大写字母 + 连字符 + 数字。两位数字须再接分段（排除 ICD-10 这类标准词），三位以上直接命中。
+  PROJECT_CODE: /(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{3,}(?:-[A-Z0-9]{1,8})*|(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{2}(?:-[A-Z0-9]{1,8})+(?![A-Za-z0-9_-])/g
+};
+var ID_CODE_SEGMENT = /(^|\.)[a-z]{2,6}\d{2,4}(?=\.|$)/gi;
+var FATAL_ANY_SCOPE = /* @__PURE__ */ new Set(["LOCAL_PATH", "UNC_PATH", "EMAIL", "PHONE", "ID_NUMBER"]);
+function scanSensitive(text2, knowledgeId) {
+  const hits = {};
+  const add = (category, count) => {
+    if (count > 0) hits[category] = (hits[category] ?? 0) + count;
+  };
+  for (const category of Object.keys(PATTERNS)) add(category, (text2.match(PATTERNS[category]) ?? []).length);
+  add("PROJECT_CODE", (knowledgeId.match(ID_CODE_SEGMENT) ?? []).length);
+  return hits;
+}
+function createSensitiveContentHygieneChecker() {
+  return (input) => {
+    const hits = scanSensitive(input.text, input.knowledgeId);
+    const fatal = Object.keys(PATTERNS).some(
+      (category) => (hits[category] ?? 0) > 0 && (FATAL_ANY_SCOPE.has(category) || input.scope === "plugin" && category === "PROJECT_CODE")
+    );
+    return { decision: fatal ? "REJECT" : "ALLOW", hits };
+  };
+}
+function abstractionText(value) {
+  return [
+    ...value.applicability,
+    value.method,
+    value.validationStrategy,
+    ...value.limitations,
+    ...value.syntheticCases.flatMap((testCase) => [testCase.input, testCase.expected]),
+    value.version
+  ].join("\n");
 }
 
 // src/store.ts
@@ -187,6 +348,10 @@ function normalizeDraft(value) {
   if (value.derivedFrom !== void 0) {
     identifier(value.derivedFrom);
     result.derivedFrom = value.derivedFrom;
+  }
+  if (value.cardMeta !== void 0 && value.cardMeta !== null) {
+    const cardMeta = parseCardMeta(value.cardMeta);
+    if (cardMeta) result.cardMeta = cardMeta;
   }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;
@@ -709,7 +874,24 @@ var KnowledgeStore = class {
         recorded_at TEXT NOT NULL,
         PRIMARY KEY(run_id,knowledge_id,revision)
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);`);
+      CREATE INDEX IF NOT EXISTS kru_target ON knowledge_run_usage(knowledge_id,revision);
+      -- KT-3\uFF1A\u89C4\u5219\u7EA7\u91C7\u7528\u8D26\uFF08\u5BF9\u8D26\u56DB\u5143\u7EC4\u7684\u843D\u8D26\u9762\uFF09\u3002\u4EC5\u6807\u8BC6 + \u6458\u8981\uFF1A\u89C4\u5219 id\u3001\u77E5\u8BC6\u76EE\u6807\u4E0E\u5185\u5BB9\u6458\u8981\u3001
+      -- \u4EA7\u7269 sha256/page/rowKey\u3001\u77E9\u9635\u6458\u8981\u3002\u4E0D\u5B58\u89C4\u5219\u6B63\u6587\u3001\u4E0D\u5B58\u4EA7\u7269\u5185\u5BB9\u3001\u4E0D\u505A\u6A21\u578B\u81EA\u62A5\u5165\u53E3\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_run_rule_usage(
+        run_id TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        matrix_digest TEXT NOT NULL,
+        artifact_sha256 TEXT,
+        page TEXT,
+        row_key TEXT,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        content_digest TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(run_id,rule_id,knowledge_id,revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS krru_target ON knowledge_run_rule_usage(knowledge_id,revision);
+      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);`);
       const withdrawalColumns = new Set(
         this.db.prepare("PRAGMA table_info(knowledge_release_withdrawals)").all().map((row) => row.name)
       );
@@ -758,8 +940,23 @@ var KnowledgeStore = class {
   get path() {
     return this.dbPath;
   }
+  /** 事务（可重入）：外层 BEGIN IMMEDIATE，内层 SAVEPOINT——嵌套失败只回滚到保存点，外层仍可选择继续或整体回滚。
+   *  （ADR-0005 D3：候选落库与个案推进 PROPOSED 必须同事务，而 learningCaseUpdateStatus 自带事务。） */
+  txDepth = 0;
   transaction(action) {
+    if (this.txDepth > 0) {
+      this.db.exec("SAVEPOINT nested");
+      try {
+        const r = action();
+        this.db.exec("RELEASE nested");
+        return r;
+      } catch (error) {
+        this.db.exec("ROLLBACK TO nested");
+        throw error;
+      }
+    }
     this.db.exec("BEGIN IMMEDIATE");
+    this.txDepth++;
     try {
       const r = action();
       this.db.exec("COMMIT");
@@ -767,6 +964,8 @@ var KnowledgeStore = class {
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
+    } finally {
+      this.txDepth--;
     }
   }
   event(id, revision, operation, details) {
@@ -1122,6 +1321,43 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
     }
     counts.failureRate = counts.runs > 0 ? counts.failed / counts.runs : null;
     return counts;
+  }
+  /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
+  runRuleUsageUpsert(rows) {
+    const stmt = this.db.prepare(
+      "INSERT INTO knowledge_run_rule_usage(run_id,rule_id,matrix_digest,artifact_sha256,page,row_key,knowledge_id,revision,content_digest,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,rule_id,knowledge_id,revision) DO UPDATE SET matrix_digest=excluded.matrix_digest, artifact_sha256=excluded.artifact_sha256, page=excluded.page, row_key=excluded.row_key, content_digest=excluded.content_digest, recorded_at=excluded.recorded_at"
+    );
+    for (const row of rows) {
+      stmt.run(
+        row.runId,
+        row.ruleId,
+        row.matrixDigest,
+        row.artifactSha256,
+        row.page,
+        row.rowKey,
+        row.knowledgeId,
+        row.revision,
+        row.contentDigest,
+        row.recordedAt
+      );
+    }
+  }
+  /** KT-3：某 Run 的规则级采用账（评审者从规则行回查"用了哪版知识、落在哪个文件哪一格"）。 */
+  runRuleUsageFor(runId) {
+    return this.db.prepare(
+      "SELECT run_id,rule_id,matrix_digest,artifact_sha256,page,row_key,knowledge_id,revision,content_digest,recorded_at FROM knowledge_run_rule_usage WHERE run_id=? ORDER BY rule_id,knowledge_id,revision"
+    ).all(runId).map((row) => ({
+      runId: String(row.run_id),
+      ruleId: String(row.rule_id),
+      matrixDigest: String(row.matrix_digest),
+      artifactSha256: row.artifact_sha256 === null ? null : String(row.artifact_sha256),
+      page: row.page === null ? null : String(row.page),
+      rowKey: row.row_key === null ? null : String(row.row_key),
+      knowledgeId: String(row.knowledge_id),
+      revision: Number(row.revision),
+      contentDigest: String(row.content_digest),
+      recordedAt: String(row.recorded_at)
+    }));
   }
   /** Applied receipts for one target; VALIDATED feedback derives from an ACTIVATED row here. */
   receiptsFor(knowledgeId, revision) {
@@ -1847,6 +2083,138 @@ function verifySnapshotDigest(snapshot) {
     }))
   };
   return digest(body) === snapshot.snapshotDigest;
+}
+
+// src/retrieval.ts
+import { createHash as createHash3 } from "node:crypto";
+var RUN_INPUT_MANIFEST_INVALID = "RUN_INPUT_MANIFEST_INVALID";
+var MANIFEST_KEYS = ["artifacts", "digest"];
+var ARTIFACT_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
+var MANIFEST_MAX_ARTIFACTS = 64;
+var canonicalJson = (value) => JSON.stringify(value, (_key, item) => {
+  if (item && typeof item === "object" && !Array.isArray(item)) {
+    return Object.fromEntries(
+      Object.keys(item).sort().map((key) => [key, item[key]])
+    );
+  }
+  return item;
+});
+var sha256 = (value) => createHash3("sha256").update(canonicalJson(value)).digest("hex");
+var normalizeArtifacts = (value) => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MANIFEST_MAX_ARTIFACTS) {
+    throw new Error(RUN_INPUT_MANIFEST_INVALID);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of value) {
+    if (typeof item !== "string" || !ARTIFACT_TOKEN.test(item)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
+    seen.add(item);
+  }
+  return [...seen].sort();
+};
+function parseRunInputManifest(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
+  const raw = value;
+  const keys = Object.keys(raw).sort();
+  if (keys.length !== MANIFEST_KEYS.length || keys.some((key) => !MANIFEST_KEYS.includes(key))) {
+    throw new Error(RUN_INPUT_MANIFEST_INVALID);
+  }
+  const artifacts = normalizeArtifacts(raw.artifacts);
+  if (typeof raw.digest !== "string" || !/^[a-f0-9]{64}$/.test(raw.digest)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
+  if (raw.digest !== sha256(artifacts)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
+  return { artifacts, digest: raw.digest };
+}
+var cardOf = (record) => record.cardMeta ?? null;
+function rankPinnedRecords(records, input = {}) {
+  const manifest = input.manifest;
+  const artifactSet = manifest ? new Set(manifest.artifacts) : void 0;
+  const scenarios = input.scenarios;
+  const topics = input.topics ?? [];
+  const hasCards = records.some((record) => cardOf(record) !== null);
+  const missingOf = (record) => {
+    const meta = cardOf(record);
+    if (!meta) return { slots: [], satisfied: false };
+    const slots = [];
+    for (const slot of meta.evidenceSlots) {
+      const usable = artifactSet ? slot.sourcePriority.some((type) => artifactSet.has(type)) : false;
+      if (usable) continue;
+      slots.push({
+        knowledgeId: record.knowledgeId,
+        revision: record.revision,
+        scenarioFamily: meta.scenarioFamily,
+        slot: slot.slot,
+        sourcePriority: [...slot.sourcePriority],
+        requiredWhen: slot.requiredWhen,
+        ...slot.onMissing !== void 0 ? { onMissing: slot.onMissing } : {},
+        reason: artifactSet ? "ARTIFACT_TYPE_ABSENT" : "MANIFEST_ABSENT"
+      });
+    }
+    return { slots, satisfied: slots.length === 0 };
+  };
+  const missingByRecord = /* @__PURE__ */ new Map();
+  for (const record of records) missingByRecord.set(`${record.knowledgeId}@${record.revision}`, missingOf(record));
+  const familyMatch = (record) => {
+    const meta = cardOf(record);
+    return Boolean(meta && scenarios && scenarios.has(meta.scenarioFamily));
+  };
+  const topicHits = (record) => topics.length === 0 ? 0 : topics.filter((topic) => record.topics.includes(topic)).length;
+  const ranking = hasCards ? manifest ? "slots-scenario-topics" : "scenario-topics" : "topics-only";
+  const ordered = [...records];
+  if (!hasCards) {
+    ordered.sort((a, b) => {
+      const rank = (r) => r.scope === "project" ? 0 : r.scope === "plugin" ? 1 : 2;
+      return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
+    });
+  } else {
+    ordered.sort((a, b) => {
+      if (manifest) {
+        const sa = missingByRecord.get(`${a.knowledgeId}@${a.revision}`)?.satisfied ? 1 : 0;
+        const sb = missingByRecord.get(`${b.knowledgeId}@${b.revision}`)?.satisfied ? 1 : 0;
+        if (sa !== sb) return sb - sa;
+      }
+      const fa = familyMatch(a) ? 1 : 0;
+      const fb = familyMatch(b) ? 1 : 0;
+      if (fa !== fb) return fb - fa;
+      const ta = topicHits(a);
+      const tb = topicHits(b);
+      if (ta !== tb) return tb - ta;
+      if (a.revision !== b.revision) return b.revision - a.revision;
+      return a.knowledgeId.localeCompare(b.knowledgeId);
+    });
+  }
+  const missingSlots = ordered.flatMap((record) => missingByRecord.get(`${record.knowledgeId}@${record.revision}`)?.slots ?? []);
+  const visible = /* @__PURE__ */ new Map();
+  for (const record of records) visible.set(record.knowledgeId, record);
+  const exclusionOf = /* @__PURE__ */ new Map();
+  for (const entry of input.excluded ?? []) exclusionOf.set(entry.knowledgeId, entry.reason);
+  const conflicts = [];
+  const seenPairs = /* @__PURE__ */ new Set();
+  for (const record of ordered) {
+    const meta = cardOf(record);
+    if (!meta) continue;
+    for (const ref of meta.conflictsWith) {
+      const pair = [record.knowledgeId, ref.knowledgeId].sort().join("|");
+      const key = `${pair}|${ref.relation}`;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key);
+      const target = visible.get(ref.knowledgeId);
+      const exclusionReason = exclusionOf.get(ref.knowledgeId);
+      conflicts.push({
+        knowledgeId: record.knowledgeId,
+        revision: record.revision,
+        scenarioFamily: meta.scenarioFamily,
+        with: ref.knowledgeId,
+        relation: ref.relation,
+        status: target ? "PRESENT_IN_SNAPSHOT" : exclusionReason ? "TARGET_NOT_VISIBLE" : "TARGET_NOT_IN_SNAPSHOT",
+        ...target ? {} : exclusionReason ? { exclusionReason } : {}
+      });
+    }
+  }
+  return { items: ordered, ranking, missingSlots, conflicts };
+}
+function zeroMatchReason(total, excluded) {
+  if (total === 0) return "SNAPSHOT_EMPTY";
+  if (excluded >= total) return "ALL_EXCLUDED";
+  return "FILTERS_EXCLUDED_ALL";
 }
 
 // src/binding.ts
@@ -2603,9 +2971,6 @@ function parseLearningCaseSourceEvent(value) {
 }
 
 // src/learning-cases.ts
-function rejectLegacyExperienceWrite2() {
-  throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
-}
 function learningCaseVisible(store, context, caseId) {
   const record = store.learningCaseGet(caseId);
   if (!record || record.orgId !== (context.orgId ?? "") || record.region !== (context.region ?? "") || record.pluginId !== context.pluginId || record.projectId !== context.projectId)
@@ -2613,7 +2978,6 @@ function learningCaseVisible(store, context, caseId) {
   return record;
 }
 function learningCaseOpen(store, context, input) {
-  rejectLegacyExperienceWrite2();
   validateContext(context);
   const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
   identifier(input.hypothesisKey);
@@ -3592,11 +3956,15 @@ var KnowledgeService = class {
   /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
   agentRegistry = new KnowledgeAgentRegistry();
   safetyChecker;
+  /** ADR-0005 D4：学习候选走独立卫生检查（默认平台实现；显式传 null 表示部署未装配 → 候选写入失败关闭）。
+   *  种子导入（importSeeds）与 capture 仍走精确目录 safetyChecker，不受本检查器影响。 */
+  hygieneChecker;
   /** L01-C：纠正阈值自动召回是**显式 opt-in** 的部署策略；未配置时纠正只记账，绝不自动撤回。 */
   autoRecallThreshold;
   constructor(path, options = {}) {
     this.store = new KnowledgeStore(path);
     this.safetyChecker = options.safetyChecker;
+    this.hygieneChecker = options.hygieneChecker === void 0 ? createSensitiveContentHygieneChecker() : options.hygieneChecker;
     const autoRecall = options.feedbackPolicy?.autoRecall;
     if (autoRecall !== void 0) {
       const threshold = autoRecall.correctionsThreshold;
@@ -3606,24 +3974,59 @@ var KnowledgeService = class {
     }
   }
   /** Only restricted, independently checked abstractions may enter experience storage.
-   * The checker is trusted installed code, never a request/model-supplied approval. */
-  captureSafeAbstract(context, input) {
+   * The checker is trusted installed code, never a request/model-supplied approval.
+   * ADR-0005 D3/D4：学习候选必须带 PENDING 来源个案（sourceCaseId），经平台卫生检查器放行后
+   * 止于 CANDIDATE，并把个案推进到 PROPOSED（回写提案人/修订）；种子导入不受本方法影响。 */
+  captureSafeAbstract(context, input, proposedBy) {
     const invalid = { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFE_SHAPE_INVALID" };
     let parsed;
     try {
-      if (!context || Object.keys(context).some((key2) => !["pluginId", "orgId", "region"].includes(key2))) return invalid;
+      if (!context || Object.keys(context).some((key2) => !["pluginId", "orgId", "region", "projectId"].includes(key2))) return invalid;
       validateContext(context);
       parsed = parseSafeCapture(input);
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === KNOWLEDGE_CARD_META_INVALID) throw error;
       return invalid;
     }
     if (!parsed) return invalid;
-    const decision = checkSafeAbstraction(parsed.abstraction, this.safetyChecker);
-    if (decision === "UNAVAILABLE") return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
-    if (decision !== "ALLOW") return { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFETY_REJECTED" };
+    this.ensureLearningEnabled(context);
+    if (!parsed.sourceCaseId) throw new Error("KNOWLEDGE_SOURCE_CASE_REQUIRED");
+    if (!context.projectId) throw new Error("KNOWLEDGE_EVENT_CONTEXT_REQUIRED");
+    const source = learningCaseVisible(this.store, context, parsed.sourceCaseId);
+    const actor = proposedBy ?? "tool:platform_knowledge_capture_safe";
+    identifier(actor);
     const a = parsed.abstraction;
-    const key = "safe-capture:" + digest({ pluginId: context.pluginId, orgId: context.orgId ?? "", region: context.region ?? "", key: parsed.idempotencyKey });
     const fingerprint = digest(a);
+    const key = "safe-capture:" + digest({ pluginId: context.pluginId, orgId: context.orgId ?? "", region: context.region ?? "", key: parsed.idempotencyKey });
+    if (source.status !== "PENDING") {
+      const existing = this.store.optionalSnapshot(key);
+      if (existing && existing.fingerprint === fingerprint) {
+        return { status: "DELIVERED", knowledgeId: existing.knowledgeId, revision: existing.revision, duplicate: true };
+      }
+      throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
+    }
+    if (!this.hygieneChecker) return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
+    const knowledgeId = randomUUID6();
+    let hygiene;
+    try {
+      hygiene = this.hygieneChecker({ knowledgeId, text: abstractionText(a), scope: "plugin" });
+      if (hygiene instanceof Promise) {
+        void hygiene.catch(() => void 0);
+        return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
+      }
+    } catch {
+      return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
+    }
+    if (hygiene.decision === "REJECT") {
+      return { status: "NO_OUTPUT", code: "HYGIENE_REJECTED", ...Object.keys(hygiene.hits).length ? { hits: hygiene.hits } : {} };
+    }
+    if (hygiene.decision !== "ALLOW") return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
+    let topics = [];
+    if (parsed.topics?.length) {
+      const decision = checkSafeAbstraction(a, this.safetyChecker, parsed.topics);
+      if (decision !== "ALLOW") return { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFETY_REJECTED" };
+      topics = parsed.topics;
+    }
     try {
       return this.store.transaction(() => {
         const existing = this.store.optionalSnapshot(key);
@@ -3631,20 +4034,34 @@ var KnowledgeService = class {
           if (existing.fingerprint !== fingerprint) return invalid;
           return { status: "DELIVERED", knowledgeId: existing.knowledgeId, revision: existing.revision, duplicate: true };
         }
-        const body = this.safeDraft(context, randomUUID6(), a);
+        const current = this.store.learningCaseGet(source.caseId);
+        if (!current || current.status !== "PENDING") throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
+        const body = this.safeDraft(context, knowledgeId, a, topics, parsed.cardMeta);
+        this.assertCardConflictTargets(body);
         const record = this.store.insert(body, 0);
         this.store.saveSnapshot(key, { fingerprint, knowledgeId: record.knowledgeId, revision: record.revision });
+        this.store.learningCaseUpdateStatus(source.caseId, "PROPOSED", {
+          knowledgeId: record.knowledgeId,
+          revision: record.revision,
+          proposedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          proposedBy: actor
+        });
         return { status: "DELIVERED", knowledgeId: record.knowledgeId, revision: record.revision, duplicate: false };
       });
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message === "LEARNING_CASE_ALREADY_PROPOSED" || message === "LEARNING_CASE_NOT_FOUND") throw error;
       return { status: "RETRY", code: "KNOWLEDGE_CAPTURE_RETRY" };
     }
   }
-  safeDraft(context, knowledgeId, a, topics = []) {
+  safeDraft(context, knowledgeId, a, topics = [], cardMeta) {
+    const { pluginId, orgId, region } = context;
     return normalizeDraft({
       knowledgeId,
       scope: "plugin",
-      ...context,
+      pluginId,
+      ...orgId !== void 0 ? { orgId } : {},
+      ...region !== void 0 ? { region } : {},
       kind: "technical_method",
       title: `Safe abstraction ${a.version}`,
       problemSignal: a.applicability.join("\n"),
@@ -3659,8 +4076,30 @@ var KnowledgeService = class {
       // Source category only: never copy incident identifiers or source fragments.
       // Independent content-bound validation is still required for activation.
       sources: ["safe-abstraction/synthetic-cases"],
-      claims: [a.validationStrategy]
+      claims: [a.validationStrategy],
+      // KT-1：卡元数据随草稿落盘（封闭键已在 parseCardMeta/normalizeDraft 校验）；null = 非卡，不写入。
+      ...cardMeta ? { cardMeta } : {}
     });
+  }
+  /** KT-1/D-GAP2：卡声明的冲突目标必须真实存在且对卡的 scope 可达，否则拒绝写入。
+   *  可达性：shared 只引用 shared；plugin 引用 shared 或同插件 plugin；project 只引用 shared 或同项目记录；
+   *  租户/区域必须一致（借道 store 的 latest 修订与既有 visible() 语义，不让卡声明成为越权读取通道）。 */
+  assertCardConflictTargets(card) {
+    const meta = card.cardMeta;
+    if (!meta) return;
+    for (const ref of meta.conflictsWith) {
+      if (ref.knowledgeId === card.knowledgeId) throw new Error("KNOWLEDGE_CARD_CONFLICT_TARGET_INVALID");
+      const target = this.store.get(ref.knowledgeId);
+      if (!target || !this.cardTargetReachable(card, target)) throw new Error("KNOWLEDGE_CARD_CONFLICT_TARGET_INVALID");
+    }
+  }
+  cardTargetReachable(card, target) {
+    if (target.orgId !== void 0 && target.orgId !== card.orgId) return false;
+    if (target.region !== void 0 && target.region !== card.region) return false;
+    if (card.scope === "shared") return target.scope === "shared";
+    if (card.scope === "plugin")
+      return target.scope === "shared" || target.scope === "plugin" && target.pluginId === card.pluginId;
+    return target.scope === "shared" || target.scope === "project" && target.projectId === card.projectId && target.pluginId === card.pluginId;
   }
   get agents() {
     return this.agentRegistry;
@@ -3771,7 +4210,7 @@ var KnowledgeService = class {
     const decision = checkSafeAbstraction(seed.abstraction, this.safetyChecker, seed.topics);
     if (decision === "UNAVAILABLE") throw new Error("KNOWLEDGE_SAFETY_UNAVAILABLE");
     if (decision !== "ALLOW") throw new Error("KNOWLEDGE_SAFETY_REJECTED");
-    const body = this.safeDraft(context, seed.knowledgeId, seed.abstraction, seed.topics);
+    const body = this.safeDraft(context, seed.knowledgeId, seed.abstraction, seed.topics, seed.cardMeta);
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("KNOWLEDGE_REVISION_INVALID");
     if (body.orgId === void 0 && context.orgId !== void 0) body.orgId = context.orgId;
     else if (body.orgId !== void 0 && body.orgId !== context.orgId) throw new Error("KNOWLEDGE_CONTEXT_MISMATCH");
@@ -3779,7 +4218,10 @@ var KnowledgeService = class {
     else if (body.region !== void 0 && body.region !== context.region) throw new Error("KNOWLEDGE_CONTEXT_MISMATCH");
     if (!this.visible(context, { ...body, revision: 0, contentDigest: "", state: "CANDIDATE", createdAt: "" }))
       throw new Error("KNOWLEDGE_CONTEXT_MISMATCH");
-    return this.store.transaction(() => this.store.insert(body, expectedRevision));
+    return this.store.transaction(() => {
+      this.assertCardConflictTargets(body);
+      return this.store.insert(body, expectedRevision);
+    });
   }
   /** KA12：从可信运行事件自动提炼候选。事件由平台/Worker 提供，模型只可补充方法语义；
    *  runId 与摘要不可由模型自报为“已验证”。候选仍为 CANDIDATE，激活仍走 claims/coverage。 */
@@ -3796,15 +4238,18 @@ var KnowledgeService = class {
       }
     });
   }
-  /** 运行事件投影（M2-02）：同一 (eventId, contributor, projectionVersion) 只产生一个结局。
+  /** 运行事件投影（M2-02 / ADR-0005 D2）：同一 (eventId, contributor, projectionVersion) 只产生一个结局。
    *  重复投递返回原结局；无证据时显式记录待处理/无法提炼；失败只记台账，不改写业务 Run 状态。
-   *  候选仍是 CANDIDATE，激活仍走 claims/coverage 与验证回执。 */
+   *  L-B 收窄：投影只接受无 draft 的个案结局（draft 路径保持关闭）；PENDING_ANALYSIS 同时打开
+   *  学习个案（幂等键自带），个案永远不是知识——不进修订表、不进索引、不进快照。 */
   captureFromProjection(context, input) {
-    this.rejectLegacyExperienceWrite();
+    this.ensureLearningEnabled(context);
     validateContext(context);
     identifier(input.event.eventId);
     identifier(input.event.contributor);
     identifier(input.event.projectionVersion);
+    identifier(input.event.runId);
+    if (input.draft) throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
     if (!context.projectId) throw new Error("KNOWLEDGE_EVENT_CONTEXT_REQUIRED");
     const projectionKey = digest({
       eventId: input.event.eventId,
@@ -3821,42 +4266,33 @@ var KnowledgeService = class {
       };
     }
     const createdAt = (/* @__PURE__ */ new Date()).toISOString();
-    const record = (outcome, detail, knowledgeId) => this.store.recordProjection({
+    const record = (outcome2, detail, knowledgeId) => this.store.recordProjection({
       projectionKey,
       pluginId: context.pluginId,
       eventId: input.event.eventId,
       contributor: input.event.contributor,
       projectionVersion: input.event.projectionVersion,
-      outcome,
+      outcome: outcome2,
       ...knowledgeId !== void 0 ? { knowledgeId } : {},
       detail,
       createdAt
     });
-    if (!input.draft) {
-      const outcome = input.disposition ?? "NO_REUSABLE_CONCLUSION";
-      record(outcome, { reason: "NO_DRAFT_SUPPLIED", runId: input.event.runId });
-      return { projectionKey, outcome, duplicate: false };
-    }
-    try {
-      const captured = this.capture(context, {
-        ...input.draft,
-        eventRef: {
+    const outcome = input.disposition ?? "NO_REUSABLE_CONCLUSION";
+    record(outcome, { reason: "NO_DRAFT_SUPPLIED", runId: input.event.runId });
+    if (input.disposition === "PENDING_ANALYSIS") {
+      learningCaseOpen(this.store, context, {
+        sourceEvent: {
+          eventId: input.event.eventId,
+          contributor: input.event.contributor,
+          projectionVersion: input.event.projectionVersion,
           kind: input.event.kind,
           runId: input.event.runId,
-          ...input.event.inputDigest !== void 0 ? { inputDigest: input.event.inputDigest } : {},
-          ...input.event.artifactDigest !== void 0 ? { artifactDigest: input.event.artifactDigest } : {},
-          at: createdAt
-        }
+          ...input.event.inputDigest !== void 0 ? { inputDigest: input.event.inputDigest } : {}
+        },
+        hypothesisKey: "PENDING_ANALYSIS"
       });
-      record("CANDIDATE", { runId: input.event.runId, revision: captured.revision }, captured.knowledgeId);
-      return { projectionKey, outcome: "CANDIDATE", duplicate: false, knowledgeId: captured.knowledgeId };
-    } catch (error) {
-      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.name || "ERROR" : "ERROR";
-      const reason = code;
-      const outcome = reason.includes("KNOWLEDGE_REVISION_STALE") || reason.includes("KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID") ? "CONFLICT" : "RETRY_REQUIRED";
-      record(outcome, { runId: input.event.runId, reason });
-      return { projectionKey, outcome, duplicate: false, reason };
     }
+    return { projectionKey, outcome, duplicate: false };
   }
   /** M2-02 智能体侧链路：按插件读取最近的投影台账，供智能体把 PENDING_ANALYSIS 事故
    *  提炼为候选（候选仍走 capture/validate，不可由模型自报通过）。只读，按上下文插件过滤。 */
@@ -3891,7 +4327,7 @@ var KnowledgeService = class {
       const decision = checkSafeAbstraction(seed.abstraction, this.safetyChecker, seed.topics);
       if (decision === "UNAVAILABLE") throw new Error("KNOWLEDGE_SAFETY_UNAVAILABLE");
       if (decision !== "ALLOW") throw new Error("KNOWLEDGE_SAFETY_REJECTED");
-      return this.safeDraft({ pluginId }, seed.knowledgeId, seed.abstraction, seed.topics);
+      return this.safeDraft({ pluginId }, seed.knowledgeId, seed.abstraction, seed.topics, seed.cardMeta);
     });
     if (!this.safetyChecker) throw new Error("KNOWLEDGE_SAFETY_UNAVAILABLE");
     if (normalized.some((r) => r.scope !== "plugin" || r.pluginId !== pluginId) || new Set(normalized.map((r) => r.knowledgeId)).size !== normalized.length)
@@ -3921,6 +4357,7 @@ var KnowledgeService = class {
           conflictsRef.push({ knowledgeId: record.knowledgeId, reason: "DYNAMICALLY_REVISED" });
           continue;
         }
+        this.assertCardConflictTargets(record);
         this.store.insert(record, previous ? previous.revision : 0);
         if (previous) revised++;
         else imported++;
@@ -3978,7 +4415,11 @@ var KnowledgeService = class {
         resultDigest: digest(
           page.refs.map((r) => ({ id: r.id, revision: r.revision, digest: r.digest, state: r.state }))
         ),
-        searchMode: "FTS5_TRIGRAM"
+        searchMode: "FTS5_TRIGRAM",
+        // 活库检索没有 Run 输入工件清单，排序只能按作用域/主题：如实标注，不假称场景排序。
+        matched: page.total,
+        ranking: "topics-only",
+        ...page.total === 0 ? { reason: "FILTERS_EXCLUDED_ALL" } : {}
       };
     }
     const rows = this.store.scoped(context.pluginId, context.projectId, {
@@ -4008,7 +4449,11 @@ var KnowledgeService = class {
       resultDigest: digest(
         matching.map((r) => ({ id: r.knowledgeId, revision: r.revision, digest: r.contentDigest, state: r.state }))
       ),
-      searchMode: "SCOPED_UNICODE_SUBSTRING"
+      searchMode: "SCOPED_UNICODE_SUBSTRING",
+      // 活库检索无 Run 输入工件清单：排序只按作用域/主题，如实标注。
+      matched: matching.length,
+      ranking: "topics-only",
+      ...matching.length === 0 ? { reason: rows.length === 0 ? "NO_RECORD_IN_SCOPE" : "FILTERS_EXCLUDED_ALL" } : {}
     };
   }
   /** 绑定快照必须来自同一可信上下文，且摘要可由实际修订集合重新计算。 */
@@ -4022,8 +4467,10 @@ var KnowledgeService = class {
   }
   /** M1-02：在 Run 创建时绑定的固定修订集合内检索。
    *  新修订/升级不改变原 Run（原修订照常读取）；撤权（不可见）与撤回（REVOKED/CONFLICT）失败关闭，
-   *  逐条进入 evidence.excluded，绝不改读活库或暗换新版。 */
-  searchPinned(context, snapshot, options = {}) {
+   *  逐条进入 evidence.excluded，绝不改读活库或暗换新版。
+   *  KT-2：槽位可满足性只按 Run 输入工件清单评估（`retrieval.inputManifest`）；未声明时降级排序并
+   *  如实标注 ranking，缺证/冲突只披露、不丢卡、不回落。 */
+  searchPinned(context, snapshot, options = {}, retrieval = {}) {
     validateContext(context);
     this.boundSnapshot(context, snapshot);
     const { offset = 0, limit = 20 } = options;
@@ -4071,30 +4518,40 @@ var KnowledgeService = class {
       }
       matching.push(record);
     }
-    matching.sort((a, b) => {
-      const rank = (r) => r.scope === "project" ? 0 : r.scope === "plugin" ? 1 : 2;
-      return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
+    const ranked = rankPinnedRecords(matching, {
+      ...retrieval.inputManifest ? { manifest: parseRunInputManifest(retrieval.inputManifest) } : {},
+      ...scenarios ? { scenarios } : {},
+      ...options.topics?.length ? { topics: options.topics } : {},
+      excluded
     });
-    const returned = matching.map((record) => ({
+    const ordered = ranked.items;
+    const returned = ordered.map((record) => ({
       knowledgeId: record.knowledgeId,
       revision: record.revision,
       contentDigest: record.contentDigest,
       state: record.state
     }));
     const evidence = {
-      status: excluded.length ? "DEGRADED" : matching.length ? "BOUND" : "EMPTY",
+      status: excluded.length ? "DEGRADED" : ordered.length ? "BOUND" : "EMPTY",
       snapshot: { digest: snapshot.snapshotDigest, total: snapshot.records.length },
       returned,
       excluded
     };
     return {
-      items: matching.slice(offset, offset + limit),
-      total: matching.length,
+      items: ordered.slice(offset, offset + limit),
+      total: ordered.length,
       offset,
-      nextOffset: offset + limit < matching.length ? offset + limit : null,
+      nextOffset: offset + limit < ordered.length ? offset + limit : null,
       resultDigest: digest(returned.map((ref) => ({ id: ref.knowledgeId, revision: ref.revision, digest: ref.contentDigest, state: ref.state }))),
       searchMode: "PINNED_SNAPSHOT",
-      evidence
+      evidence,
+      // 五级过滤链第 4/5 级：零命中给结构化原因，不回落活库、不读候选。
+      matched: ordered.length,
+      ranking: ranked.ranking,
+      inputManifest: retrieval.inputManifest ? { digest: retrieval.inputManifest.digest, artifacts: [...retrieval.inputManifest.artifacts] } : null,
+      missingSlots: ranked.missingSlots,
+      conflicts: ranked.conflicts,
+      ...ordered.length === 0 ? { reason: zeroMatchReason(snapshot.records.length, excluded.length) } : {}
     };
   }
   /** 服务端按 runRef 解析关联的接缝（§5：不信任客户端自带快照）。由控制面装配注入。
@@ -4162,7 +4619,12 @@ var KnowledgeService = class {
     const bound = resolved.context;
     if (bound.pluginId !== context.pluginId || (bound.orgId ?? void 0) !== (context.orgId ?? void 0) || (bound.region ?? void 0) !== (context.region ?? void 0) || (bound.projectId ?? void 0) !== (context.projectId ?? void 0))
       throw new Error("KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH");
-    return this.searchPinned(bound, resolved.snapshot, options);
+    return this.searchPinned(
+      bound,
+      resolved.snapshot,
+      options,
+      resolved.inputManifest ? { inputManifest: resolved.inputManifest } : {}
+    );
   }
   frameReadPinned(meta, result) {
     return { bind: meta, ...result };
@@ -4200,7 +4662,12 @@ var KnowledgeService = class {
         records: bind.snapshot.records,
         snapshotDigest: bind.snapshot.snapshotDigest
       };
-      const result2 = this.searchPinned(boundContext, snapshot, merged);
+      const result2 = this.searchPinned(
+        boundContext,
+        snapshot,
+        merged,
+        resolved.inputManifest ? { inputManifest: resolved.inputManifest } : {}
+      );
       return this.frameReadPinned(
         {
           bindId: bind.bindId,
@@ -4214,7 +4681,12 @@ var KnowledgeService = class {
     }
     const bound = resolved.context;
     this.assertContextMatches(context, bound, "KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH", "KNOWLEDGE_BIND_PLUGIN_MISMATCH");
-    const result = this.searchPinned(bound, resolved.snapshot, merged);
+    const result = this.searchPinned(
+      bound,
+      resolved.snapshot,
+      merged,
+      resolved.inputManifest ? { inputManifest: resolved.inputManifest } : {}
+    );
     return this.frameReadPinned(
       { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
       result
@@ -4712,6 +5184,77 @@ var KnowledgeService = class {
     }
     this.store.runUsageUpsert(rows);
     return { recorded: rows.length };
+  }
+  /** KT-3：规则级采用账的受控写入面。只接受服务身份（控制面/评分端），只收标识与摘要：
+   *  规则 id、知识目标 + 内容摘要、产物 locator（sha256/page/rowKey）与矩阵摘要；
+   *  不接受规则正文、产物内容或模型自报的 used/validated 结论。
+   *  引用校验：`knowledgeId@revision` 必须存在且 `contentDigest` 与当前记录一致——越快照/过期修订
+   *  一律拒绝（`KNOWLEDGE_REF_NOT_IN_SNAPSHOT` / `KNOWLEDGE_REF_DIGEST_MISMATCH`）。 */
+  recordRunRuleUsage(principal, input) {
+    identifier(principal.actorId);
+    if (principal.kind !== "service") throw new Error("KNOWLEDGE_RUN_USAGE_NOT_ALLOWED");
+    identifier(input.runId);
+    if (typeof input.matrixDigest !== "string" || !/^[a-f0-9]{64}$/.test(input.matrixDigest))
+      throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+    if (!Array.isArray(input.rules) || input.rules.length === 0 || input.rules.length > 512)
+      throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+    const at = (/* @__PURE__ */ new Date()).toISOString();
+    const rows = [];
+    const seenRules = /* @__PURE__ */ new Set();
+    for (const rule of input.rules) {
+      identifier(rule.ruleId);
+      if (seenRules.has(rule.ruleId)) throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+      seenRules.add(rule.ruleId);
+      const artifact = rule.artifactRef ?? null;
+      if (artifact !== null) {
+        if (typeof artifact.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(artifact.sha256) || typeof artifact.page !== "string" || !artifact.page || typeof artifact.rowKey !== "string" || !artifact.rowKey) throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+      }
+      if (!Array.isArray(rule.knowledgeRefs) || rule.knowledgeRefs.length > 64)
+        throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+      for (const ref of rule.knowledgeRefs) {
+        identifier(ref.knowledgeId);
+        if (!Number.isSafeInteger(ref.revision) || ref.revision < 1) throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+        if (typeof ref.contentDigest !== "string" || !/^[a-f0-9]{64}$/.test(ref.contentDigest))
+          throw new Error("KNOWLEDGE_RUN_RULE_USAGE_INVALID");
+        const record = this.store.get(ref.knowledgeId, ref.revision);
+        if (!record) throw new Error("KNOWLEDGE_REF_NOT_IN_SNAPSHOT");
+        if (record.contentDigest !== ref.contentDigest) throw new Error("KNOWLEDGE_REF_DIGEST_MISMATCH");
+        rows.push({
+          runId: input.runId,
+          ruleId: rule.ruleId,
+          matrixDigest: input.matrixDigest,
+          artifactSha256: artifact?.sha256 ?? null,
+          page: artifact?.page ?? null,
+          rowKey: artifact?.rowKey ?? null,
+          knowledgeId: ref.knowledgeId,
+          revision: ref.revision,
+          contentDigest: ref.contentDigest,
+          recordedAt: at
+        });
+      }
+    }
+    this.store.runRuleUsageUpsert(rows);
+    return { recorded: rows.length, rules: seenRules.size };
+  }
+  /** KT-3：规则级采用账读取（评审/评分端）。只读，不改运行事实。 */
+  runRuleUsage(principal, input) {
+    identifier(principal.actorId);
+    identifier(input.runId);
+    const rows = this.store.runRuleUsageFor(input.runId);
+    const byRule = /* @__PURE__ */ new Map();
+    let recordedAt = null;
+    for (const row of rows) {
+      const entry = byRule.get(row.ruleId) ?? {
+        ruleId: row.ruleId,
+        matrixDigest: row.matrixDigest,
+        artifactRef: row.artifactSha256 && row.page && row.rowKey ? { sha256: row.artifactSha256, page: row.page, rowKey: row.rowKey } : null,
+        knowledgeRefs: []
+      };
+      entry.knowledgeRefs.push({ knowledgeId: row.knowledgeId, revision: row.revision, contentDigest: row.contentDigest });
+      byRule.set(row.ruleId, entry);
+      if (recordedAt === null || row.recordedAt < recordedAt) recordedAt = row.recordedAt;
+    }
+    return { runId: input.runId, rules: [...byRule.values()], recordedAt };
   }
   /** 评估报告：只报告账本与回执可度量的事实（采用率、纠正率、验证通过率）。
    *  同类失败复发率/回归需要控制面 Run 历史与独立评测，本方法不伪造这些指标。 */
