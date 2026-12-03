@@ -34,9 +34,13 @@ export interface RuleReconciliationClaim {
   evidenceRefs: EvidenceRefTuple[];
   artifactRef: ArtifactRefTuple | null;
 }
-/** 每条引用的事实标签（工具能证明的部分只有 retrieved/used；validated 永远只能由别处产生）。 */
+/** 每条引用的事实标签（FR-011 采用账四标签）。
+ *  considered：快照命中且被判定记录（对账链规则声明）显式引用——P1-P0 补齐的中间标签；
+ *  used：引用的 revision+contentDigest 与快照逐字节命中（用的确是绑定那版）；
+ *  validated 永远只能由验证回执/独立评分产生，工具绝不代盖。 */
 export interface KnowledgeRefFacts {
   retrieved: boolean;
+  considered: boolean;
   used: boolean;
   validated: boolean;
 }
@@ -232,8 +236,11 @@ function dedupeSorted(keys: string[]): string[] {
 function refFacts(ref: KnowledgeRefTuple, snapshotIndex: Map<string, string>): ReconciledKnowledgeRef {
   const snapshotDigest = snapshotIndex.get(`${ref.knowledgeId}@${ref.revision}`);
   const retrieved = snapshotDigest !== undefined;
-  const used = retrieved && snapshotDigest === ref.contentDigest;
-  return { knowledgeId: ref.knowledgeId, revision: ref.revision, contentDigest: ref.contentDigest, retrieved, used, validated: false };
+  // FR-011 considered：本引用出现在判定记录（规则声明）且快照命中 → 纳入判定考量；
+  // 未命中快照的引用不构成 considered（"命中"前提不成立），used 也不成立。
+  const considered = retrieved;
+  const used = considered && snapshotDigest === ref.contentDigest;
+  return { knowledgeId: ref.knowledgeId, revision: ref.revision, contentDigest: ref.contentDigest, retrieved, considered, used, validated: false };
 }
 
 /** 构建规范化对账矩阵。
@@ -300,6 +307,7 @@ export function buildReconciliationMatrix(input: unknown): ReconciliationMatrix 
       revision: ref.revision,
       contentDigest: ref.contentDigest,
       retrieved: ref.retrieved,
+      considered: ref.considered,
       used: ref.used,
       validated: ref.validated,
     })),

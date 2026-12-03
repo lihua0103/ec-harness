@@ -107,6 +107,7 @@ test('① 快照内引用通过：retrieved/used 真、validated 恒 false（工
   assert.equal(matrix.gaps.length, 0);
   for (const ref of matrix.rules[0]!.knowledgeRefs) {
     assert.equal(ref.retrieved, true, '快照内出现的引用 retrieved 为真');
+    assert.equal(ref.considered, true, 'FR-011 considered：命中且被判定记录（对账链）显式引用');
     assert.equal(ref.used, true, 'revision+摘要命中的引用 used 为真');
     assert.equal(ref.validated, false, 'validated 恒为 false：只有验证回执/独立评分能改变它');
   }
@@ -163,6 +164,7 @@ test('⑤ 撤回修订标注：id 在快照、被引 revision 不在 → annotat
   assert.match(matrix.rules[0]!.annotation ?? '', /可能已撤回或更版/);
   const ref = matrix.rules[0]!.knowledgeRefs[0]!;
   assert.equal(ref.retrieved, false, '被引修订不在快照：retrieved 如实为假');
+  assert.equal(ref.considered, false, '未命中快照不构成 considered（"命中"前提不成立）');
   assert.equal(ref.used, false, '未命中 revision+摘要：used 如实为假');
   assert.equal(ref.validated, false);
 });

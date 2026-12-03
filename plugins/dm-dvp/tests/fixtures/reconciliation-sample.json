@@ -86,7 +86,7 @@
   },
   "matrix": {
     "runId": "run-synth-2026-12-03",
-    "matrixDigest": "4979128eb8350da470402fee36031502944005553faf1ed556b559662b8c11b7",
+    "matrixDigest": "ae178cf5cd620d071a13533135593ef337d1f0cda4e1251a781d8cc021d610a4",
     "rules": [
       {
         "ruleId": "EC-FIELD-003",
@@ -96,6 +96,7 @@
             "revision": 2,
             "contentDigest": "39b1b1009a968d00bf1038009af80800be0b9800033fe8004ae5f83828dbf000",
             "retrieved": true,
+            "considered": true,
             "used": true,
             "validated": false
           }
@@ -112,6 +113,7 @@
             "revision": 1,
             "contentDigest": "dafc8680b5807400230994004e2c3400f8aa5400be1df400cb19140095c5b400",
             "retrieved": true,
+            "considered": true,
             "used": true,
             "validated": false
           },
@@ -120,6 +122,7 @@
             "revision": 1,
             "contentDigest": "1605ae00af6f46402f489a005cd5c200b41fca009d15320003427a00007a2238",
             "retrieved": true,
+            "considered": true,
             "used": true,
             "validated": false
           }
@@ -149,6 +152,7 @@
             "revision": 2,
             "contentDigest": "57cbfc0070a27c005ef6fc0097f17c002d99fc003d587c00fc74fc000a977c00",
             "retrieved": false,
+            "considered": false,
             "used": false,
             "validated": false
           }
