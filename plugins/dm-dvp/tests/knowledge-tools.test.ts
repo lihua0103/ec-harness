@@ -17,6 +17,7 @@ import { dvpSeeds, DVP_PLUGIN_ID } from '../src/knowledge-seeds.js';
 import { dvpMethodSuite } from '../src/knowledge-validators.js';
 
 const ctx = { pluginId: DVP_PLUGIN_ID };
+const validator = { actorId: 'exec-1', kind: 'validator' as const };
 
 interface Tool {
   execute: (args: unknown, exec: unknown) => Promise<unknown>;
@@ -81,7 +82,7 @@ test('dm_dvp_methods resolves the fixed set server-side per run and labels snaps
   assert.ok(methods);
   // 操作者侧激活（服务层无 principal 进程内通道，与 knowledge.test.ts 同配方），随后由服务端造 Run 快照。
   const firewhen = service.get(ctx, 'dm-dvp.firewhen.dialect');
-  const activated = await service.validate(ctx, firewhen.knowledgeId, firewhen.revision, 'dm-dvp.methods-suite');
+  const activated = await service.validate(ctx, firewhen.knowledgeId, firewhen.revision, 'dm-dvp.methods-suite', validator);
   assert.equal(activated.state, 'ACTIVE');
   const snapshot = service.snapshot(ctx, 'run-e2e');
   service.setRunSnapshotResolver((runId) => (runId === 'run-e2e' ? { snapshot, context: ctx } : undefined));

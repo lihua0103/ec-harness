@@ -5,6 +5,7 @@ import {
   CONVERSATION_STORE_KEY,
   embeddedViewTabs,
   initialEmbeddedView,
+  initialEmbeddedViewForSession,
   persistedConversationView,
 } from '../src/client/embedded-views.js'
 
@@ -41,3 +42,14 @@ test('persisted view reads the store preference without creating it', () => {
   assert.equal(persistedConversationView('session-1', fakeStorage({})), undefined)
   assert.equal(persistedConversationView('session-1', null), undefined)
 })
+// 2026-12-04 缺陷回归：嵌入会话无论这个会话上次停在哪个视图（例如工具调用「查看」打开的轨迹），
+// 重新进入时都应从"对话"开始——否则 AI 回复不在屏上，看起来像"只看得到自己发的消息"。
+test('an embedded session opens on chat even when the persisted view says trajectory', () => {
+  assert.equal(initialEmbeddedViewForSession(['chat', 'trajectory']), 'chat')
+  assert.equal(initialEmbeddedViewForSession(['trajectory', 'chat'], 'chat'), 'chat', 'registration order does not matter')
+  // A composer-supplied chat id wins over the default name.
+  assert.equal(initialEmbeddedViewForSession(['chat', 'conversation'], 'conversation'), 'conversation')
+  // No chat view registered: fall back to the first registered view (never a blank area).
+  assert.equal(initialEmbeddedViewForSession(['trajectory']), 'trajectory')
+  assert.equal(initialEmbeddedViewForSession([], 'chat'), undefined)
+});

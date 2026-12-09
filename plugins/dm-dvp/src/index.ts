@@ -4,15 +4,18 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { dirname } from 'node:path';
 import { WorkbookError } from '@ec-clinical/platform-workbook';
 import { DvpError, overviewDvpWorkbook, parseDvpWorkbook, presenceNotices, type DvpSection } from './parse.js';
 import { RulesInputError, parseRulesJson, withLogicParse } from './rules.js';
 import { suggestCases } from './cases.js';
 import { readInputWorkbook, scanInputs } from './inputs.js';
-import { writeDvpWorkbook } from './write.js';
+import { writeDvpWorkbook, resolveWithinDirectory, type RegistryTemplate } from './write.js';
 import { renderChecks, RENDER_TARGETS } from './render.js';
 import { readProtocol } from './protocol.js';
+import { parseCoverageManifest, materializeUniversalRules, reconcileCoverage, pageRulesFromSections, type CoveragePage } from './coverage.js';
 import {
   dvpSeeds,
   dvpKnowledgeContribution,
@@ -24,7 +27,8 @@ import {
 import { dvpMethodSuite } from './knowledge-validators.js';
 import { captureHygiene, summarizeKnowledgeItems } from './knowledge-hygiene.js';
 import { buildReconciliationMatrix, type SnapshotEntry } from './reconciliation.js';
-import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
+import { materializeScenarioCard, MATERIALIZER_INPUT_INVALID, type MaterializeScenarioCardInput } from './card-materializer.js';
+import { CARD_SCENARIO_FAMILIES, type SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
 import type {} from '@ec-clinical/platform-knowledge/cordis';
 
 export const name = 'ec-clinical-dm-dvp';
@@ -33,14 +37,22 @@ export const inject = ['tools', 'skills', 'clinicalKnowledge'];
 /** 随包 package.json 的版本：dm_dvp_status 如实上报，不再手写一份会过期的版本号。 */
 export const DVP_PLUGIN_VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
+/** R6 合约：一次写、写后不改。按工作区目录记录已成功的写簿回执；同一工作区的第二次写簿直接拒绝，
+ *  杜绝 R4/R5 出现的“先写异常中间版本、再改写最终件”（写后补写/重写会与对比结果耦合）。 */
+const writtenWorkbooks = new Map<string, { target: string; sha256: string }>();
+
 /** 交互式捕获只接受安全抽象六字段与幂等键；项目/来源/原文等字段一律拒绝（不靠工具 schema 兜底）。 */
 const SAFE_CAPTURE_KEYS = new Set([
   'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
   // ADR-0005 D3：来源个案与项目作用域是 schema 强制键，必须放行；缺失由服务层显式拒绝。
   'sourceCaseId', 'projectId',
+  // 缺陷 g：沉淀输入合同——必须引用本轮差异集 manifest（对比先于沉淀，机制性堵住「模型觉得值得记」）。
+  'directory', 'diffManifestPath',
   // P0-P4/AF-2 受控元数据通道：facet topics 与卡元数据。topics 是否生效由已安装目录检查器核准
   // (abstraction, topics) 对裁决；cardMeta 封闭键校验在平台 parseCardMeta（KNOWLEDGE_CARD_META_INVALID）。
   'topics', 'cardMeta',
+  // R6 合约：title 必填——审核面必须能按内容化标题区分候选，不能只用平台模板化的 `Safe abstraction <version>`。
+  'title',
 ]);
 interface SafeCaptureArgs {
   schemaVersion: number;
@@ -53,16 +65,21 @@ interface SafeCaptureArgs {
   version: string;
   sourceCaseId: string;
   projectId: string;
-  topics?: unknown;
+  directory: string;
+  diffManifestPath: string;
+  topics: string[];
+  title: string;
   cardMeta?: unknown;
 }
 function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
   if (args.schemaVersion !== 1 || Object.keys(args).some((key) => !SAFE_CAPTURE_KEYS.has(key)))
-    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', '只接受安全抽象六字段、idempotencyKey 与 sourceCaseId/projectId/topics/cardMeta');
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', '只接受安全抽象六字段、idempotencyKey、sourceCaseId/projectId、directory/diffManifestPath 与 topics/cardMeta');
   if (typeof args.sourceCaseId !== 'string' || !args.sourceCaseId.trim())
     throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'sourceCaseId 必填：只能从 PENDING 学习个案提案');
   if (typeof args.projectId !== 'string' || !args.projectId.trim())
-    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'projectId 必填：须与运行绑定的项目一致');
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'projectId 必填：须为平台项目 UUID（不是项目名/代号），与个案所属项目一致');
+  if (typeof args.directory !== 'string' || !args.directory.trim() || typeof args.diffManifestPath !== 'string' || !args.diffManifestPath.trim())
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'directory 与 diffManifestPath 必填：沉淀必须引用本轮差异集 manifest（对比先于沉淀）');
   const syntheticCases = args.syntheticCases.map((item) => {
     const input = item?.input,
       expected = item?.expected;
@@ -70,11 +87,13 @@ function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
       throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'syntheticCases 每项必须是 {input,expected} 字符串对');
     return { input, expected };
   });
+  // R6 合约：title/topics 必填且非空——审核面必须能仅凭标题/主题区分候选，不能落成空 topics 或模板化标题。
+  if (typeof args.title !== 'string' || !args.title.trim() || args.title.trim().length > 200)
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'title 必填：1–200 字符的内容化标题（去项目化，不得为空或用 Safe abstraction 模板标题）');
+  if (!Array.isArray(args.topics) || !args.topics.length || args.topics.some((t) => typeof t !== 'string' || !t.trim()))
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'topics 必填：非空字符串数组（词形与目录核准由平台服务层裁决）');
   // P0-P4/AF-2：受控元数据通道——工具层只做形状封闭校验；topics 是否生效由已安装目录检查器
   // 核准 (abstraction, topics) 对裁决，cardMeta 封闭键校验在平台 parseCardMeta。
-  if (args.topics !== undefined &&
-      (!Array.isArray(args.topics) || !args.topics.length || args.topics.some((t) => typeof t !== 'string')))
-    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'topics 必须是非空字符串数组（词形与目录核准由平台服务层裁决）');
   if (args.cardMeta !== undefined &&
       (!args.cardMeta || typeof args.cardMeta !== 'object' || Array.isArray(args.cardMeta)))
     throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'cardMeta 必须是对象（封闭键校验由平台服务层执行）');
@@ -89,8 +108,135 @@ function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
       syntheticCases,
       version: args.version,
     },
-    ...(args.topics !== undefined ? { topics: args.topics as string[] } : {}),
+    title: args.title.trim(),
+    topics: args.topics.map((t) => t.trim()),
     ...(args.cardMeta !== undefined ? { cardMeta: args.cardMeta as SafeCaptureInput['cardMeta'] } : {}),
+  };
+}
+
+/** 缺陷 g：沉淀输入合同——本轮差异集 manifest（口径 docs/DVP-RULE-COUNTING-SPEC.md §差异集）。
+ *  封闭形状硬校验；differing 合计为 0 拒绝（无差异无可沉淀，且 0 差异按 R4 教训须走过程审计怀疑抄袭）。
+ *  基线必须等于平台模板注册表登记的已交付母本 sha256，产物必须真实落盘且 sha256 实算一致——
+ *  模型自造基线/虚报产物一律拒绝。校验只证「对比发生过、差异非零」，不代做归因结论。 */
+const DIFF_MANIFEST_KEYS = new Set(['schemaVersion', 'kind', 'roundId', 'runId', 'baseline', 'generated', 'pages', 'attribution', 'rulesRef', 'rulesSha256']);
+const DIFF_PAGE_KEYS = new Set(['page', 'baselineRows', 'generatedRows', 'matched', 'differing']);
+const DIFF_PAGE_SET = new Set(['EditChecks', 'FieldEditChecks', 'ManualReview', 'Dynamic']);
+const DIFF_ATTRIBUTION_KEYS = new Set(['t1', 't2', 't3', 'templateDrift', 'pluginDefect', 'unclassified']);
+const DIFF_ARM_KEYS = new Set(['path', 'sha256']);
+export interface DiffEvidenceSummary {
+  roundId: string;
+  runId: string;
+  sha256: string;
+  differingTotal: number;
+  pages: Array<{ page: string; baselineRows: number; generatedRows: number; matched: number; differing: number }>;
+  attribution: Record<string, number>;
+}
+function validateDiffEvidence(base: string, diffManifestPath: string, expectedBaselineSha256: string): DiffEvidenceSummary {
+  let manifestPath: string;
+  try {
+    manifestPath = resolveWithinDirectory(base, diffManifestPath, 'DIFF_MANIFEST_OUTSIDE_DIRECTORY');
+  } catch {
+    throw new DvpError('DIFF_MANIFEST_OUTSIDE_DIRECTORY', '差异集 manifest 必须落在 directory 内');
+  }
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(manifestPath);
+  } catch {
+    throw new DvpError('DIFF_MANIFEST_NOT_FOUND', `差异集 manifest 不存在：${diffManifestPath}（先跑 scripts/dvp-round-comparison.mjs 产出本轮对比）`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw new DvpError('DIFF_MANIFEST_INVALID', '差异集 manifest 不是合法 JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new DvpError('DIFF_MANIFEST_INVALID', 'manifest 必须是对象');
+  const rec = parsed as Record<string, unknown>;
+  for (const k of Object.keys(rec)) if (!DIFF_MANIFEST_KEYS.has(k)) throw new DvpError('DIFF_MANIFEST_INVALID', `manifest 未识别键：${k}`);
+  if (rec.schemaVersion !== 1) throw new DvpError('DIFF_MANIFEST_INVALID', 'schemaVersion 必须 1');
+  if (rec.kind !== 'dvp-round-diff') throw new DvpError('DIFF_MANIFEST_INVALID', 'kind 必须 dvp-round-diff（由 dvp-round-comparison.mjs 产出）');
+  const roundId = typeof rec.roundId === 'string' && rec.roundId.trim() ? rec.roundId.trim() : '';
+  const runId = typeof rec.runId === 'string' && rec.runId.trim() ? rec.runId.trim() : '';
+  if (!roundId || !runId) throw new DvpError('DIFF_MANIFEST_INVALID', 'roundId 与 runId 必填');
+  for (const arm of ['baseline', 'generated'] as const) {
+    const v = rec[arm];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new DvpError('DIFF_MANIFEST_INVALID', `${arm} 必须是对象`);
+    for (const k of Object.keys(v as Record<string, unknown>)) if (!DIFF_ARM_KEYS.has(k)) throw new DvpError('DIFF_MANIFEST_INVALID', `${arm} 未识别键：${k}`);
+    const sha = (v as Record<string, unknown>).sha256;
+    if (typeof sha !== 'string' || !/^[a-f0-9]{64}$/i.test(sha)) throw new DvpError('DIFF_MANIFEST_INVALID', `${arm}.sha256 必须是 64 位十六进制`);
+    const path = (v as Record<string, unknown>).path;
+    if (typeof path !== 'string' || !path.trim()) throw new DvpError('DIFF_MANIFEST_INVALID', `${arm}.path 必须是非空字符串`);
+  }
+  // 基线强制=平台模板注册表的最新版母本（即操作者交付的真实 DVP）。模型自造 baseline（例如拿 ALS
+  // 或生成件当基线）一律拒绝：自学习/自证差异不构成可沉淀证据。
+  const declaredBaselineSha = String((rec.baseline as Record<string, unknown>).sha256).toLowerCase();
+  if (declaredBaselineSha !== expectedBaselineSha256.toLowerCase())
+    throw new DvpError(
+      'DIFF_BASELINE_NOT_DELIVERED',
+      `差异集基线 sha256=${declaredBaselineSha} 不是平台模板注册表已登记母本（${expectedBaselineSha256}）。`
+      + '对比基线必须是操作者交付的真实 DVP（经 /templates/register 注册的母本）；不得用 ALS、生成件或自造文件充当基线。',
+    );
+  // 产物必须真实存在于 directory 内且与 manifest 声明一致（防止"声称对比了某产物"却没有落盘文件）。
+  let generatedPath: string;
+  try {
+    generatedPath = resolveWithinDirectory(base, String((rec.generated as Record<string, unknown>).path), 'DIFF_GENERATED_OUTSIDE_DIRECTORY');
+  } catch {
+    throw new DvpError('DIFF_GENERATED_OUTSIDE_DIRECTORY', 'generated.path 必须落在 directory 内');
+  }
+  let generatedBytes: Buffer;
+  try {
+    generatedBytes = readFileSync(generatedPath);
+  } catch {
+    throw new DvpError('DIFF_GENERATED_NOT_FOUND', `generated.path 文件不存在：${String((rec.generated as Record<string, unknown>).path)}`);
+  }
+  const actualGeneratedSha = createHash('sha256').update(generatedBytes).digest('hex');
+  if (actualGeneratedSha !== String((rec.generated as Record<string, unknown>).sha256).toLowerCase())
+    throw new DvpError(
+      'DIFF_GENERATED_SHA_MISMATCH',
+      `generated.sha256 与盘上产物不一致（声明 ${String((rec.generated as Record<string, unknown>).sha256)}，实算 ${actualGeneratedSha}）：对比对象必须就是本轮产物。`,
+    );
+  if (!Array.isArray(rec.pages) || rec.pages.length === 0) throw new DvpError('DIFF_MANIFEST_INVALID', 'pages 必须是非空数组');
+  const pages: DiffEvidenceSummary['pages'] = [];
+  for (const [i, item] of rec.pages.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new DvpError('DIFF_MANIFEST_INVALID', `pages[${i}] 必须是对象`);
+    const p = item as Record<string, unknown>;
+    for (const k of Object.keys(p)) if (!DIFF_PAGE_KEYS.has(k)) throw new DvpError('DIFF_MANIFEST_INVALID', `pages[${i}] 未识别键：${k}`);
+    const page = typeof p.page === 'string' ? p.page : '';
+    if (!DIFF_PAGE_SET.has(page)) throw new DvpError('DIFF_MANIFEST_INVALID', `pages[${i}].page 不在枚举：${page}`);
+    for (const field of ['baselineRows', 'generatedRows', 'matched', 'differing'] as const) {
+      if (typeof p[field] !== 'number' || !Number.isInteger(p[field]) || (p[field] as number) < 0)
+        throw new DvpError('DIFF_MANIFEST_INVALID', `pages[${i}].${field} 必须是非负整数`);
+    }
+    pages.push({
+      page,
+      baselineRows: p.baselineRows as number,
+      generatedRows: p.generatedRows as number,
+      matched: p.matched as number,
+      differing: p.differing as number,
+    });
+  }
+  const differingTotal = pages.reduce((s, p) => s + p.differing, 0);
+  if (differingTotal === 0)
+    throw new DvpError('CAPTURE_EMPTY_DIFF_REFUSED', '本轮差异为 0：无差异无可沉淀；且 0 差异按过程审计纪律须先排除抄袭（对照已交付件读取足迹），不允许直接沉淀。');
+  if (!rec.attribution || typeof rec.attribution !== 'object' || Array.isArray(rec.attribution))
+    throw new DvpError('DIFF_MANIFEST_INVALID', 'attribution 必须是对象');
+  const attribution: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rec.attribution as Record<string, unknown>)) {
+    if (!DIFF_ATTRIBUTION_KEYS.has(k)) throw new DvpError('DIFF_MANIFEST_INVALID', `attribution 未识别键：${k}`);
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new DvpError('DIFF_MANIFEST_INVALID', `attribution.${k} 必须是非负整数`);
+    attribution[k] = v;
+  }
+  for (const k of DIFF_ATTRIBUTION_KEYS) if (attribution[k] === undefined) attribution[k] = 0;
+  const attributed = Object.values(attribution).reduce((s, v) => s + v, 0);
+  if (attributed !== differingTotal)
+    throw new DvpError('DIFF_MANIFEST_INVALID', `attribution 合计 ${attributed} ≠ pages.differing 合计 ${differingTotal}：每条差异都要归因（口径 §三分账）`);
+  return {
+    roundId,
+    runId,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    differingTotal,
+    pages,
+    attribution,
   };
 }
 
@@ -162,7 +308,14 @@ function ruleUsageSink(scoped: Context): RuleUsageSink | undefined {
   return candidate && typeof candidate.recordRunRuleUsage === 'function' ? (candidate as RuleUsageSink) : undefined;
 }
 
-const SKILL_CONTENT = `# dm-dvp 方法（DVP 内容生成）
+const SKILL_CONTENT = `# dm-dvp（资深临床数据管理编制角色）
+
+## 编制职责
+- 以资深临床 DM 身份在 Harness 中编制。先明确本项目适用的方案版本、ALS 版本、目标 EDC、交付语言和模板版本。输出语言、术语和方言按项目交付要求及目标模板选择，原始字段标识和访视标识保持原样。
+- 仅使用 Run 授权提供的方案设计与 ALS 元数据。原始受试者记录、真实交付母本评分数据及差异明细不得进入模型上下文。
+- 按证据识别场景，按需检索本 Run 固定快照中的 ACTIVE 方法。逐条判断适用前提、反例和证据槽位。检索命中仅为候选，草稿只记录实际影响该规则的知识修订。没有适用方法且证据充分时可直接编写，知识引用留空。证据冲突或缺失时保留待确认项，注明待核实的证据和受影响的范围。
+- FieldEditChecks 以字段配置为单位。EditChecks 按有明确独立触发条件或不同动作的分支拆行，访视集合保留在适用范围内。ManualReview 以独立审阅事项为单位。Dynamic 的多动作粒度按目标模板和已确认项目口径处理。分别保留源规则身份、输出分支身份及交付显示编号，并记录选择页面和拆合行依据。
+- 粗稿完成后应用 dm_dvp_reconcile 对账证据与实际采用的方法，使用 dm_dvp_write_workbook 的 preview 预审模板、覆盖和规则。集中修订一次后重新预审，仍有缺口时随草稿提交。正式生成时传入最终预审的 expectedSha256。草稿始终等待有权的人工审核者定稿。项目特例、工程缺陷和可迁移的 DM 方法应分别流向项目决定、工程回归和知识候选审核。
 
 ## 输入与可用能力
 - 工作目录内容：dm_dvp_scan 列出方案 PDF 与工作簿（含 ALS 导出）的存在、大小与修改时间，不读内容；
@@ -173,12 +326,18 @@ const SKILL_CONTENT = `# dm-dvp 方法（DVP 内容生成）
 - 公司 DVP 模板 workbook（12 sheet 四层结构：治理/规则/人工/系统功能）：dm_dvp_overview 返回 sheet 角色；
   dm_dvp_parse_workbook 返回规则 IR（跨字段规则/字段级规格/人工评审/动态/版本历史 + 逐条诊断），
   可按 section + paging.nextOffset 继续读取；dm_dvp_validate_rules 复核完整性；dm_dvp_suggest_cases 生成
-  正例/反例/恰边界候选；dm_dvp_render_checks 给出目标 EDC 配置参考；dm_dvp_write_workbook 写出草稿工作簿。
+  正例/反例/恰边界候选；dm_dvp_render_checks 给出目标 EDC 配置参考；dm_dvp_write_workbook 写出草稿工作簿
+  （templatePath 缺省时自动用平台模板注册表最新版母本做移植，内置模板自行跟随最新；显式 templatePath 仍可覆盖；
+  带 coverage 应写清单时写盘前强制锚点对账+量级护栏——应写多少由清单决定，不由模型自我感觉决定）。
 - ALS / 数据库结构等工作簿（含 DVP 模板）：dm_dvp_read_workbook 读取任意 sheet（先省略 sheetId 取清单；大表用
   startRow/endRow 分窗口）。${SKILL_BOUNDARY_READ}
   旧版 .xls（二进制）不能直接读取，需另存为 .xlsx。
 - 方法知识：dm_dvp_methods 检索 template/firewhen/protocol/uat/cases（需在 Run 内调用并给出 runId，固定集合由服务端按 Run 还原，不接受自带快照）；
   dm_dvp_knowledge_capture/validate/events 沉淀、技术自检（不激活）和查看学习事件。
+  沉淀方向纪律：沉淀的唯一合法输入是「与已交付 DVP 对比出的差异归因」——capture 必带本轮差异集 manifest
+  （dvp-round-comparison 产出），无差异集或零差异会被拒绝；projectId 是平台项目 UUID 不是项目名。
+  生成前先出应写清单（dm_dvp_coverage_plan 校验/写出）：锚点来自 ALS/方案消化，T1 统一规则（固定模式）
+  由插件物化，其余锚点按方案/ALS 编写；写簿带 coverage 强制对账。
 - 规则对账（KT-3）：dm_dvp_reconcile 把本 Run 的规则级采用声明（规则 → 知识引用 + 证据 + 产物 locator）整理成
   规范化对账矩阵（可复算 matrixDigest）并如实上报（telemetry 回报 QUEUED/UNAVAILABLE；上报缺席或失败不改变矩阵结果）。
   矩阵只标注 retrieved/used 事实；validated 恒为 false——验证结论只能来自验证回执或独立评分，不因工具成功而成立。
@@ -319,7 +478,12 @@ export function apply(ctx: Context): void {
           // 不设 enum/必填：真实会话里模型 15 次把自然语言描述传进来被 INVALID_ARGS 挡回（2026-11-24）。
           // 参数校验不该替模型做归类——执行时按关键词归入最接近的主题，归不进去就检索全部主题。
           description:
-            '要检索的方法主题。可写主题名：template（模板结构/列语义）、firewhen（fire-when 方言）、protocol（方案 PDF 抽取）、uat（用例与 UAT 边界）、cases（用例设计）；也可以直接用自然语言描述想查什么，会按关键词归入最接近的主题，归不进去或省略时检索全部主题。没有 directory 参数——知识库检索不需要目录。',
+            '要检索的方法主题。可写主题名：template（模板结构/列语义）、firewhen（fire-when 方言）、protocol（方案 PDF 抽取）、uat（用例与 UAT 边界）、cases（用例设计）；也可用自然语言。省略时按已登记主题查询，指定场景族时可跨主题查该族。',
+        },
+        scenarioFamily: {
+          ...string_type,
+          enum: [...CARD_SCENARIO_FAMILIES],
+          description: '按判定卡场景分类收窄：visit-design（访视）、form-design（表单）、field-design（字段）、rule-design（规则）；也可精确查 visit-applicability 或 date-window。',
         },
         projectId: { ...string_type, description: '当前项目 ID（须与 Run 绑定的项目一致；服务端按 runId 校验上下文一致，只能收窄不得跨项目）。' },
         runId: {
@@ -339,9 +503,11 @@ export function apply(ctx: Context): void {
           const resolved = resolveMethodTopic(args.topic);
           // Run 固定快照只含 ACTIVE（架构 D2 / ADR-0005 D5）：请求候选恒为空，只会误导模型以为有候选可参考。
           // 候选评审走授权通道（platform_knowledge_candidates 仅元数据），不进入 Run 检索。
+          const scenarioFamily = args.scenarioFamily;
           const options = {
             states: ['ACTIVE'] as Array<'ACTIVE' | 'CANDIDATE'>,
-            topics: resolved.topics,
+            ...(scenarioFamily && resolved.topic === null ? {} : { topics: resolved.topics }),
+            ...(scenarioFamily ? { scenarioFamilies: [scenarioFamily] } : {}),
             limit: 100,
           };
           // 如实告诉模型主题是怎么归类的；归不进去时给出可选的精确主题名，下一轮自然收窄
@@ -350,11 +516,18 @@ export function apply(ctx: Context): void {
             resolvedTopic: resolved.topic,
             topicMatch: resolved.matched,
             validTopics: [...METHOD_TOPICS],
-            ...(resolved.topic === null ? { topicNotice: '主题未指定或无法归入既定主题，已检索全部主题；下一次可从 validTopics 里选一个主题名以收窄结果。' } : {}),
+            requestedScenarioFamily: scenarioFamily ?? null,
+            validScenarioFamilies: [...CARD_SCENARIO_FAMILIES],
+            ...(resolved.topic === null && !scenarioFamily ? { topicNotice: '主题未指定或无法归入既定主题，已检索全部登记主题；可按主题或场景族收窄。' } : {}),
           };
+          // H02-05/REG-06：受管消费必须 runId——参数层已 required，执行期再拦一道空白值（框架校验之外的直接调用）。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            throw new DvpError('KNOWLEDGE_RUN_ID_REQUIRED', 'KNOWLEDGE_RUN_ID_REQUIRED：受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。');
+          }
           let found;
           try {
-            found = knowledge.searchPinnedForRun(context, args.runId, options);
+            found = knowledge.searchPinnedForRun(context, runId, options);
           } catch (error) {
             // 服务端按 Run 还原固定集合：绑定缺失、上下文不一致等服务语义错误包装成结构化回执；
             // 非服务语义（基础设施）异常原样上抛，保留真实诊断。
@@ -381,6 +554,100 @@ export function apply(ctx: Context): void {
             })),
             notice: 'Run 绑定的固定修订集合；撤回/撤权条目在 evidence.excluded 中显式列出。',
           };
+        });
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'dm_dvp_materialize_card',
+      description:
+        '把 Run 内检索到的 DVP 场景判定卡应用于当前项目证据，生成带 anchorRef/evidenceRefs 的候选规则 IR 与 coverage 清单。'
+        + '需在 Run 内调用并给出 runId：知识引用必须命中该 Run 固定快照的 ACTIVE 修订（revision+摘要），否则拒绝；'
+        + '不接受调用方自报的知识引用作为授权，也不回落活库或文件快照。'
+        + '项目值只能来自 evidence；缺证、冲突和排除逐项返回，不猜测、不静默择一。',
+      parameters: {
+        scenarioFamily: { ...string_type, enum: [...CARD_SCENARIO_FAMILIES], required: true },
+        evidenceJson: { ...string_type, required: true, description: '当前项目已授权证据的封闭 JSON：forms/dateWindows/universalRules/artifacts。不得放入知识卡正文或评分母本。' },
+        runId: {
+          ...string_type,
+          required: true,
+          description: '当前 Run 的 ID：服务端按它还原该 Run 创建时绑定的知识快照，仅在该固定集合内校验知识引用。',
+        },
+        projectId: { ...string_type, description: '当前项目 ID（须与 Run 绑定的项目一致；服务端按 runId 校验上下文一致，只能收窄不得跨项目）。' },
+        knowledgeRefJson: { ...string_type, description: '可选知识引用 JSON：knowledgeId/revision/contentDigest；必须命中当前 Run 固定快照的 ACTIVE 修订，否则拒绝。' },
+        availableArtifactsJson: { ...string_type, description: '可选输入工件类型数组 JSON；省略时取 Run 绑定输入工件清单（服务端），缺少卡所需工件时显式返回 pending。' },
+        conflictsJson: { ...string_type, description: '可选冲突卡标识数组 JSON；只披露，不自动解决。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => {
+          // 每个可选 JSON 参数只解析一次：避免同一大 payload 被重复 JSON.parse（旧实现 2–4 次/参数），
+          // 且解析结果带类型，直接喂给物化函数的封闭输入合同（未知键/形状不符由物化函数 fail-closed）。
+          const parseOptional = <T>(value: unknown, label: string): T | undefined => {
+            if (value === undefined || value === '') return undefined;
+            try { return JSON.parse(String(value)) as T; }
+            catch { throw new DvpError(MATERIALIZER_INPUT_INVALID, `${label} 不是合法 JSON`); }
+          };
+          // H02-05/REG-06：物化不是授权入口——知识引用必须由服务端按 runId 还原的固定快照背书。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            throw new DvpError('KNOWLEDGE_RUN_ID_REQUIRED', 'KNOWLEDGE_RUN_ID_REQUIRED：受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。');
+          }
+          const context: { pluginId: string; projectId?: string } = {
+            pluginId: DVP_PLUGIN_ID,
+            ...(args.projectId ? { projectId: args.projectId } : {}),
+          };
+          type MaterializerSnapshotEntry = SnapshotEntry & { cardMeta?: { scenarioFamily: string } };
+          const snapshot: MaterializerSnapshotEntry[] = [];
+          let boundArtifacts: string[] | undefined;
+          let offset = 0;
+          try {
+            for (;;) {
+              const page: {
+                items: MaterializerSnapshotEntry[];
+                nextOffset: number | null;
+                inputManifest?: { digest: string; artifacts: string[] } | null;
+              } = knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], offset, limit: 100 });
+              if (boundArtifacts === undefined && page.inputManifest) {
+                boundArtifacts = [...page.inputManifest.artifacts];
+              }
+              snapshot.push(...page.items);
+              if (page.nextOffset === null || snapshot.length >= 2000) break;
+              offset = page.nextOffset;
+            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (message.startsWith('KNOWLEDGE_'))
+              throw new DvpError(message, `${message}：Run 绑定不可用或上下文不一致。请在 Run 内调用，并使用该 Run 的真实 runId 与一致的项目上下文。`);
+            throw error;
+          }
+          const knowledgeRef = parseOptional<MaterializeScenarioCardInput['knowledgeRef']>(args.knowledgeRefJson, 'knowledgeRefJson');
+          if (knowledgeRef !== undefined) {
+            const hit = snapshot.find((entry) => entry.knowledgeId === knowledgeRef.knowledgeId);
+            if (!hit) {
+              throw new DvpError('KNOWLEDGE_REF_NOT_IN_SNAPSHOT', 'KNOWLEDGE_REF_NOT_IN_SNAPSHOT：知识引用不在当前 Run 的固定快照内，拒绝物化。');
+            }
+            if (hit.revision !== knowledgeRef.revision || hit.contentDigest !== knowledgeRef.contentDigest) {
+              throw new DvpError('KNOWLEDGE_REF_DIGEST_MISMATCH', 'KNOWLEDGE_REF_DIGEST_MISMATCH：知识引用的修订或内容摘要与当前 Run 固定快照不一致，拒绝物化。');
+            }
+            if (hit.cardMeta?.scenarioFamily !== args.scenarioFamily) {
+              throw new DvpError('KNOWLEDGE_REF_SCENARIO_MISMATCH', '已选知识引用未声明适用于当前物化场景。请重新判断适用性，或依据项目证据编制。');
+            }
+          }
+          const declaredArtifacts = parseOptional<string[]>(args.availableArtifactsJson, 'availableArtifactsJson');
+          const availableArtifacts = boundArtifacts === undefined || !Array.isArray(declaredArtifacts)
+            ? declaredArtifacts ?? boundArtifacts
+            : declaredArtifacts.filter((artifact) => boundArtifacts.includes(artifact));
+          const conflicts = parseOptional<string[]>(args.conflictsJson, 'conflictsJson');
+          return materializeScenarioCard({
+            scenarioFamily: args.scenarioFamily,
+            evidence: parseOptional(args.evidenceJson, 'evidenceJson'),
+            ...(knowledgeRef !== undefined ? { knowledgeRef } : {}),
+            ...(availableArtifacts !== undefined ? { availableArtifacts } : {}),
+            ...(conflicts !== undefined ? { conflicts } : {}),
+          });
         });
       },
     }),
@@ -421,12 +688,17 @@ export function apply(ctx: Context): void {
             ...(args.projectId ? { projectId: args.projectId } : {}),
           };
           // 全量取 Run 固定快照（服务端单页上限 100，按 nextOffset 翻页；上限 2000 条防御性截断）。
+          // H02-05/REG-06：受管消费必须 runId——参数层已 required，执行期再拦一道空白值。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            throw new DvpError('KNOWLEDGE_RUN_ID_REQUIRED', 'KNOWLEDGE_RUN_ID_REQUIRED：受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。');
+          }
           const snapshot: SnapshotEntry[] = [];
           let offset = 0;
           for (;;) {
             let page: { items: Array<{ knowledgeId: string; revision: number; contentDigest: string }>; nextOffset: number | null };
             try {
-              page = knowledge.searchPinnedForRun(context, args.runId, { states: ['ACTIVE'], offset, limit: 100 });
+              page = knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], offset, limit: 100 });
             } catch (error) {
               // 服务端按 Run 还原固定集合：绑定缺失、上下文不一致等服务语义错误包装成结构化回执；
               // 非服务语义（基础设施）异常原样上抛，保留真实诊断（与 dm_dvp_methods 同款）。
@@ -447,14 +719,14 @@ export function apply(ctx: Context): void {
           } catch {
             throw new DvpError('RECONCILE_INPUT_INVALID', 'claimsJson 不是合法 JSON。');
           }
-          const matrix = buildReconciliationMatrix({ runId: args.runId, snapshot, claims });
+          const matrix = buildReconciliationMatrix({ runId, snapshot, claims });
           // 上报规则采用账：鸭子类型通道（方法存在才调）；失败吞掉，telemetry 如实回报，矩阵照常返回。
           let telemetry: 'QUEUED' | 'UNAVAILABLE' = 'UNAVAILABLE';
           const sink = ruleUsage.sink;
           if (sink) {
             try {
               const receipt = sink.recordRunRuleUsage({
-                runId: args.runId,
+                runId,
                 matrixDigest: matrix.matrixDigest,
                 // 只上报封闭形状（标识 + 摘要）：retrieved/used/validated 事实标签与 annotation 不出插件——
                 // 平台账只收引用三元组，结论类字段由验证回执/评分端另行产生。
@@ -475,7 +747,7 @@ export function apply(ctx: Context): void {
           }
           return {
             ok: true,
-            runId: args.runId,
+            runId,
             matrixDigest: matrix.matrixDigest,
             rules: matrix.rules,
             gaps: matrix.gaps,
@@ -494,8 +766,11 @@ export function apply(ctx: Context): void {
       description:
         '把学习个案（PENDING）提炼的 DVP 方法沉淀为 CANDIDATE 知识（ADR-0005 D3：只能从 PENDING 个案提案）。'
         + '必带 sourceCaseId=来源个案 ID（platform_knowledge_learning_cases 列出的 PENDING 个案）；同一幂等键重复提交幂等返回。'
+        + '必带 directory+diffManifestPath=本轮差异集 manifest（dvp-round-comparison 产出的 dvp-round-diff）：'
+        + '沉淀的唯一合法输入是对比出的差异归因——没有差异集不许沉淀（无差异时显式拒绝），差异归因合计必须等于差异总数。'
         + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）：正文去项目化，'
         + '禁止项目正文、本机路径、联系方式、证件号、工具输出原文与项目代号——平台卫生检查拒绝时只回报类别计数。'
+        + 'title 与 topics 均必填：title 为 1–200 字符内容化标题，topics 为非空 facet 数组，缺一即形状错。'
         + '写入后候选止于 CANDIDATE，激活另需独立合成验证或操作者证据验收；来源个案推进到 PROPOSED。',
       parameters: {
         sourceCaseId: {
@@ -506,7 +781,17 @@ export function apply(ctx: Context): void {
         projectId: {
           ...string_type,
           required: true,
-          description: '当前项目 ID（须与运行绑定的项目一致；个案按项目掩蔽可见）。',
+          description: '平台项目 UUID（learning/cases/open 或 platform_knowledge_learning_cases 里的项目标识；不是项目名/代号）。传错会得到 LEARNING_CASE_NOT_FOUND，错误详情会列出当前可用的 projectId 值域。',
+        },
+        directory: {
+          ...string_type,
+          required: true,
+          description: '工作目录绝对路径（与写簿工具同义）；差异集 manifest 必须落在此目录内。',
+        },
+        diffManifestPath: {
+          ...string_type,
+          required: true,
+          description: '本轮差异集 manifest 路径（相对 directory）：dvp-round-comparison.mjs 产出的 dvp-round-diff JSON。缺失/形状不符/差异为 0/attribution 与差异合计不符都会显式拒绝。',
         },
         schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
         idempotencyKey: {
@@ -543,10 +828,16 @@ export function apply(ctx: Context): void {
           },
         },
         version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
+        title: {
+          ...string_type,
+          required: true,
+          description: '必填：1–200 字符的内容化标题（去项目化）。审核面只凭标题/主题区分候选，不得留空或复用模板标题 Safe abstraction <version>。',
+        },
         topics: {
           type: 'array',
           items: { type: 'string' },
-          description: '可选 facet topics（封闭词形，去重）：只有平台已安装目录检查器核准的 (抽象, topics) 对才生效，未核准整条拒绝（KNOWLEDGE_SAFETY_REJECTED）。',
+          required: true,
+          description: '必填 facet topics（封闭词形，去重）：只有平台已安装目录检查器核准的 (抽象, topics) 对才生效，未核准整条拒绝（KNOWLEDGE_SAFETY_REJECTED）。空数组按形状错拒绝。',
         },
         cardMeta: {
           type: 'object',
@@ -558,6 +849,21 @@ export function apply(ctx: Context): void {
       async execute(args, exec) {
         exec.signal.throwIfAborted();
         return run(() => {
+          // 缺陷 g：差异集校验先于一切——沉淀的唯一合法输入是对比出的差异。
+          let base: string;
+          try {
+            base = resolveWithinDirectory(args.directory, '.', 'DIRECTORY_NOT_FOUND');
+          } catch {
+            throw new DvpError('DIRECTORY_NOT_FOUND', `工作目录不存在：${args.directory}`);
+          }
+          // 基线只认平台模板注册表里的已交付母本：注册表不可读/为空时拒绝沉淀，
+          // 不允许模型用自造文件证明「对比发生过」。
+          if (typeof knowledge.templateLatest !== 'function')
+            throw new DvpError('DIFF_BASELINE_UNVERIFIABLE', '知识通道未提供模板注册表读取，无法核验对比基线=已交付 DVP；拒绝沉淀。');
+          const latestTemplate = knowledge.templateLatest({ pluginId: DVP_PLUGIN_ID });
+          if (!latestTemplate || typeof latestTemplate.sha256 !== 'string')
+            throw new DvpError('DIFF_BASELINE_UNVERIFIABLE', '模板注册表为空：先由操作者注册已交付 DVP 母本，再跑对比与沉淀。');
+          const diff = validateDiffEvidence(base, args.diffManifestPath, latestTemplate.sha256);
           const input = safeCaptureInput(args);
           // 卫生体检只做非敏感诊断：命中类别计数随回执返回，不打印命中值；
           // 是否允许写入由平台服务侧裁决（ADR-0005 D3/D4：sourceCaseId 个案门 + 平台卫生检查）。
@@ -572,11 +878,41 @@ export function apply(ctx: Context): void {
               abstraction.version,
             ].join('\n'),
           });
-          const result = knowledge.captureSafeAbstract(
-            { pluginId: DVP_PLUGIN_ID, projectId: args.projectId },
-            { ...input, sourceCaseId: args.sourceCaseId },
-          );
-          return { ...result, hygiene: { hits: hygiene.hits } };
+          let result: ReturnType<typeof knowledge.captureSafeAbstract>;
+          try {
+            result = knowledge.captureSafeAbstract(
+              { pluginId: DVP_PLUGIN_ID, projectId: args.projectId },
+              { ...input, sourceCaseId: args.sourceCaseId },
+            );
+          } catch (error) {
+            // 缺陷 b：个案不可见时给可行动上下文——projectId 必须是平台 UUID，并列出可用值域
+            // （标识级披露：本项目/租户的个案项目枚举，不含个案正文）。
+            if (error instanceof Error && error.message === 'LEARNING_CASE_NOT_FOUND') {
+              let projects: Array<{ projectId: string; total: number; pending: number }> = [];
+              try {
+                if (typeof knowledge.learningCaseProjects === 'function')
+                  projects = knowledge.learningCaseProjects({ pluginId: DVP_PLUGIN_ID });
+              } catch { /* 枚举失败不掩盖原错误 */ }
+              // 当前可见 PENDING 个案所在项目 = 正确 projectId 的第一手指引（不猜值，只回标识级计数）。
+              const pendingProjects = projects.filter((p) => p.pending > 0);
+              const pendingHint = pendingProjects.length
+                ? `其中当前有 PENDING 个案的项目（应优先使用）：${pendingProjects.map((p) => p.projectId).join('、')}`
+                : '当前没有 PENDING 个案——先经 /learning/cases/open 供给本轮 PENDING 个案，再用其所属项目 UUID';
+              const enumeration = projects.length
+                ? projects.map((p) => `${p.projectId}（${p.pending} PENDING / 共 ${p.total}）`).join('； ')
+                : '（当前租户与插件下没有登记个案项目——先经 /learning/cases/open 供给个案）';
+              throw new DvpError(
+                'LEARNING_CASE_NOT_FOUND',
+                `个案不存在或对 projectId="${args.projectId}" 不可见。常见原因：projectId 传了项目名/代号——它必须是平台项目 UUID（形如 a5d2c33e-f7b8-4323-a7d9-a2a578f16113）。${pendingHint}。当前可用的项目值域：${enumeration}`,
+              );
+            }
+            throw error;
+          }
+          return {
+            ...result,
+            diffEvidence: { roundId: diff.roundId, runId: diff.runId, sha256: diff.sha256, differingTotal: diff.differingTotal, attribution: diff.attribution },
+            hygiene: { hits: hygiene.hits },
+          };
         });
       },
     }),
@@ -663,9 +999,27 @@ export function apply(ctx: Context): void {
           version: DVP_PLUGIN_VERSION,
           templateSchema: 'docs/DVP-TEMPLATE-SCHEMA.md',
           research: 'docs/DVP-GENERATION-RESEARCH.md',
+          countingSpec: 'docs/DVP-RULE-COUNTING-SPEC.md',
           boundaries: presenceNotices(),
           knowledge: { pluginId: DVP_PLUGIN_ID, seedVersion: seedState.version, topics: [...METHOD_TOPICS], seedState },
-          discipline: '全部生成物为候选（CANDIDATE）；不伪报验证结果；UAT 用例由项目团队在行内留档执行。',
+          templateRegistry: (() => {
+            try {
+              if (typeof knowledge.templateLatest !== 'function') return { state: 'UNAVAILABLE' };
+              const latest = knowledge.templateLatest({ pluginId: DVP_PLUGIN_ID });
+              return latest
+                ? {
+                  state: 'READY',
+                  version: latest.version,
+                  sha256: latest.sha256,
+                  pinnedVersion: latest.pinnedVersion,
+                  ...(latest.sourceProject !== undefined ? { sourceProject: latest.sourceProject } : {}),
+                }
+                : { state: 'EMPTY', hint: '先经控制面 /templates/register 注册母本，或生成时显式传 template.templatePath / template.useRegistry=false' };
+            } catch (error) {
+              return { state: 'UNAVAILABLE', error: error instanceof Error ? error.message : 'UNKNOWN' };
+            }
+          })(),
+          discipline: '全部生成物为候选（CANDIDATE）；不伪报验证结果；UAT 用例由项目团队在行内留档执行。沉淀必须引用本轮差异集（对比先于沉淀）；写簿建议携带 coverage 应写清单（锚点覆盖率是评判标准）。',
           harness: '本插件不限制 Harness 通用工具或模型能力；通用工具（文件、搜索、Shell、代码等）照常可用。以下仅列本插件提供的领域工具。',
           tools: [
             'dm_dvp_scan',
@@ -677,8 +1031,10 @@ export function apply(ctx: Context): void {
             'dm_dvp_suggest_cases',
             'dm_dvp_render_checks',
             'dm_dvp_write_workbook',
+            'dm_dvp_coverage_plan',
             'dm_dvp_methods',
             'dm_dvp_reconcile',
+            'dm_dvp_materialize_card',
             'dm_dvp_knowledge_capture',
             'dm_dvp_knowledge_validate',
             'dm_dvp_knowledge_events',
@@ -884,7 +1240,7 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_dvp_scan',
       description:
-        '列出工作目录内的输入文件并给出输入优先级清单 inputPlan（ALS=字段级规则主依据 priority 1；方案 PDF=规则语义主依据 1；DVP 模板/其他工作簿 2；aCRF=on-demand 仅 ALS 缺口时定点查页；空白 CRF=不读）。'
+        '列出工作目录内的输入文件并给出输入优先级清单 inputPlan（ALS=字段级规则主依据 priority 1；方案 PDF=规则语义主依据 1；其他工作簿（含文件名带 DVP 的交付件，仅作参考不作生成模板）2；aCRF=on-demand 仅 ALS 缺口时定点查页；空白 CRF=不读）。'
         + '只看存在与属性，不读内容：方案 PDF（protocol）、可读工作簿 .xlsx/.xlsm（workbook）、旧版或二进制工作簿 .xls/.xlsb 等（unsupportedWorkbook，需另存为 .xlsx 才能读取）；其他类型按扩展名计数。'
         + '不跟随符号链接，跳过点开头的目录与 node_modules。recursive=false 或 maxDepth=0 只看顶层；相关文件超过 500 个时截断并在 notices 标明。'
         + 'includeAlsSummary=true 时额外对 ALS 工作簿（最多 2 个）读取 sheet 清单与前 2 行表头（列名线索），仍是小窗口读取、不全量啃表。',
@@ -955,7 +1311,7 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_dvp_write_workbook',
       description:
-        '把规则 IR 写出为公司模板结构的 DVP 草稿工作簿（默认 8 sheet：Cover/Approval 脚手架 + Version History + Edit Checks + Field Level + Manual Review×2 + Dynamic；template 可按实物差量配置 sheet 集与列；提供 template.templatePath 时改为母本移植——生成数据行落进公司实物母本，治理页/列宽/样式/页可见性逐字节保留，回执逐页回报移植状态）。各内容区可为内联数组或文件引用（NDJSON/JSON 数组，路径相对 directory 且不得越界）——千级规则的全量物化走 bulk 引用，模型只产映射不逐条内联。生成物为候选（CANDIDATE）；TEST CASE/DM/DBD Comments 永远留空；辅助 sheet 不生成。outputPath 必须在 directory 内，默认拒绝覆盖。',
+        '把规则 IR 写出为公司模板结构的 DVP 草稿工作簿（默认 8 sheet：Cover/Approval 脚手架 + Version History + Edit Checks + Field Level + Manual Review×2 + Dynamic；template 可按实物差量配置 sheet 集与列；提供 template.templatePath 时改为母本移植——生成数据行落进公司实物母本，治理页/列宽/样式/页可见性逐字节保留，回执逐页回报移植状态）。一次写、写后不改：同一工作区只允许一次成功写簿，第二次调用（含 overwrite:true）返回 WRITE_ONCE_VIOLATION。各内容区可为内联数组或文件引用（NDJSON/JSON 数组，路径相对 directory 且不得越界）——千级规则的全量物化走 bulk 引用，模型只产映射不逐条内联。生成物为候选（CANDIDATE）；TEST CASE/DM/DBD Comments 永远留空；辅助 sheet 不生成。outputPath 必须在 directory 内，默认拒绝覆盖。',
       parameters: {
         directory: { ...string_type, required: true },
         outputPath: {
@@ -969,27 +1325,165 @@ export function apply(ctx: Context): void {
           description: [
             '工作簿内容 JSON，区键：{project?, template?, crossField?, fieldLevel?, manualReview?, manualReviewProgramming?, dynamic?, versionHistory?, subjectStatus?, matrix?}。',
             '区值两类写法：① 内联数组；② 文件引用字符串（相对 directory 的 NDJSON——每行一个 JSON 对象、空行跳过——或 JSON 数组文件，≤8MB，必须落在 directory 内，越界/缺文件/坏行按 BULK_REF_OUTSIDE_DIRECTORY/BULK_FILE_NOT_FOUND/BULK_FILE_BAD_LINE:<行号> 拒绝；成功后在结果 notices 回报 BULK_SOURCE:<区>=<相对路径>(<n> rows)）。千级规则一律走 ②。',
-            'template（可选，模板差量配置）：{governanceOrder?: "cover-first"|"approval-first"（默认 cover-first；实物 V6.0 为 approval-first）, editChecksQueryType?: boolean（默认 true；V6.0 实物无 Query Type 列设 false）, fieldLevelSheetName?: string（默认 "Edit Checks(Field Level)"；V6.0 实物为 "Edit Checks Rave"，≤31 字符且不含 []:*?/\\）, dynamicSheetName?: string（默认 "Dynamic"；个别实物为 "Dynamics"，限制同上）, includeProgramming?: boolean（默认 true；V6.0 无 Programming 页设 false）, includeSubjectStatus?: boolean, includeMatrix?: boolean（默认 false；对应区有行时自动生成该页）, templatePath?: string（母本移植：公司实物 DVP 母本 xlsx 路径，相对 directory 且不得越界；设置后生成数据行落进母本对应页——治理页/样式/页可见性逐字节保留、数据行逐格沿用母本 s= 样式只换值；缺省映射 Edit Checks/Field Edit Checks/Manual Review/Dynamic 四页，可用 templateMapping 覆盖：[{templateSheet, generatedSheet, map?, headerRows?, maxCols?}]，map 为 {生成列下标: 母本列下标}，省略 map 按表头语义自动对齐。母本治理页不在映射内会逐字节保留并回报 UNMAPPED_GENERATED_SHEET）}。旋钮中性只约束工具不替调用方判断：调用方（模型）须在汇报中逐项说明各旋钮最终取值与依据（识别到的实物形态，或「未识别，用默认」），不得静默套默认。',
+            'template（可选，模板差量配置）：{governanceOrder?: "cover-first"|"approval-first"（默认 cover-first；实物 V6.0 为 approval-first）, editChecksQueryType?: boolean（默认 true；V6.0 实物无 Query Type 列设 false）, fieldLevelSheetName?: string（默认 "Edit Checks(Field Level)"；V6.0 实物为 "Edit Checks Rave"，≤31 字符且不含 []:*?/\\）, dynamicSheetName?: string（默认 "Dynamic"；个别实物为 "Dynamics"，限制同上）, includeProgramming?: boolean（默认 true；V6.0 无 Programming 页设 false）, includeSubjectStatus?: boolean, includeMatrix?: boolean（默认 false；对应区有行时自动生成该页）, templatePath?: string（母本移植：公司实物 DVP 母本 xlsx 路径，相对 directory 且不得越界；设置后生成数据行落进母本对应页——治理页/样式/页可见性逐字节保留、数据行逐格沿用母本 s= 样式只换值；缺省映射 Version History/Edit Checks/Field Edit Checks/Manual Review/Dynamic 五页，可用 templateMapping 覆盖：[{templateSheet, generatedSheet, map?, headerRows?, maxCols?}]，map 为 {生成列下标: 母本列下标}，省略 map 按表头语义自动对齐。母本治理页不在映射内会逐字节保留并回报 UNMAPPED_GENERATED_SHEET）, useRegistry?: boolean（默认 true：templatePath 缺省时自动解析平台模板注册表最新版母本做移植——内置模板自行跟随最新；注册表为空显式报错，显式 false 恢复无母本骨架生成）}。旋钮中性只约束工具不替调用方判断：调用方（模型）须在汇报中逐项说明各旋钮最终取值与依据（识别到的实物形态，或「未识别，用默认」），不得静默套默认。',
+            'coverage（可选，锚点对账门禁）：应写清单对象或文件引用字符串（相对 directory，dm_dvp_coverage_plan 可校验/写出）。结构 {schemaVersion:1, kind:"dvp-coverage-manifest", roundId?, anchors:[{anchorId, page: EditChecks|FieldEditChecks|ManualReview|Dynamic, source: ALS|PROTOCOL|FORM_VISIT|UNIVERSAL, ref, title, pattern?:{kind: MISSING_REQUIRED|DATE_ORDER|FUTURE_DATE|RANGE_NUMERIC, field, secondField?, operator?, min?, max?}}]}。提供时写盘前强制对账：锚漏写（清单有簿上无）与锚外写（簿上有清单无）逐条进 notices，量级护栏（某页 已写/锚点 <50%）直接拒绝写盘（COVERAGE_GUARDRAIL_FAIL）——先补齐或修正清单再写。规则行可用 anchorRef 指向锚点 anchorId 参与对账（各规则区行均接受 anchorRef 键）。',
             'crossField 行：{id, formName, targetField, relatedFields?, queryType, discrepancyText, logic, visits?, changeMark?}；',
             'fieldLevel 行：{formOid, formName, fieldOid, preText?, controlType?, dataFormat?, isLog, isRequired, queryFutureDate, queryNonConformance, changeMark?}（布尔接受 true/false）；',
-            'manualReview / manualReviewProgramming 行：{id, formName, reportDescription, discrepancyText?, logic?, visits?, relatedFields?, programming?:{assign?, columnHeading?}}（TEST CASE/DM/DBD 三列恒空）；',
-            'dynamic 行：{id, formName, fieldName, type, visits?, discrepancyText?, condition?}，type 限 8 枚举 Dynamic Field/Dynamic Search list/Dynamic Page/Derivation/Dynamic Visit/Participant Status/Dynamic Option/Add Event，越枚举记 DYNAMIC_TYPE_UNRECOGNIZED 诊断；',
+            'manualReview / manualReviewProgramming 行：{id, formName, relatedFields, reportDescription, discrepancyText?, logic?, visits?, programming?:{assign?, columnHeading?}}（relatedFields=Query Targeted Field，必填；整列为空时母本移植写簿拒绝落盘 REQUIRED_COLUMN_ALL_EMPTY；TEST CASE/DM/DBD 三列恒空）；',
+            'dynamic 行：{id, formName, fieldName, type, discrepancyText, visits?, condition?}（discrepancyText=Discrepancy Text Message，必填；整列为空时母本移植写簿拒绝落盘 REQUIRED_COLUMN_ALL_EMPTY），type 限 8 枚举 Dynamic Field/Dynamic Search list/Dynamic Page/Derivation/Dynamic Visit/Participant Status/Dynamic Option/Add Event，越枚举记 DYNAMIC_TYPE_UNRECOGNIZED 诊断；',
             'versionHistory 行：{version, date, modifiedBy?, comments?}；',
             'subjectStatus 行：{status, condition}（受试者状态定义，条件用【表单.字段】记法）；matrix 行：{id, folder?, oid?, forms?: string[]}（访视→表单矩阵，folder 亦接受实物拼写 folrder，forms 可为分号/换行分隔文本）；',
-            'project：{studyCode?, studyTitle?, protocolNumber?, sponsor?, dvpVersion?, dvpDate?, createdBy?}。零编造纪律：versionHistory 只写有输入证据的行（协议版本/日期 + 本次生成行），实物惯例是历史版本行由人类维护、日期列留空。',
-            '填列义务：各规则页的 visits 列（Visit(s)/Visits Applied To）逐条都要交代——从输入证据（访视×表单矩阵、访视激活配置、事件窗口定义）推导真实访视名填入，概括词不算数；个别行推导不出就留空并列入待确认清单，不猜名，也不因个别行缺证据放弃整列。写簿结果 columnFidelity 按列回报空值率与空值行标识（emptyKeys=待确认清单底稿）；ALL_EMPTY/PARTIAL 必须在交付汇报中处置（回填/待确认/说明依据），整列静默空是缺陷。',
-            '宽容别名：form→formName、fields→targetField(首)+relatedFields(余)、message→discrepancyText、targetedField→targetField、crfPageDomain→formName（dynamic）、author/by→modifiedBy、change/description→comments、code→studyCode、name/title→studyTitle、protocolNo/registry→protocolNumber、version→dvpVersion、date→dvpDate。',
+            'project：{studyCode?, studyTitle?, protocolNumber?, sponsor?, dvpVersion?, dvpDate?, createdBy?}。零编造纪律：Version History 不在母本里预置历史——母本历史行不继承，只写本次运行有输入证据的行；versionHistory 缺省时按 project 的 dvpVersion/dvpDate/createdBy 合成一条本次生成行，无证据的列留空。',
+            '填列义务：各规则页的 visits 列（Visit(s)/Visits Applied To）逐条都要交代——从输入证据（访视×表单矩阵、访视激活配置、事件窗口定义）推导真实访视名填入，概括词不算数；个别行推导不出就留空并列入待确认清单，不猜名，也不因个别行缺证据放弃整列。Manual Review 的 Query Targeted Field（relatedFields）与 Dynamic 的 Discrepancy Text Message（discrepancyText）是行身份/业务提示列，必须逐行有真实值：母本真实声明该列却整列空时写簿直接拒绝 REQUIRED_COLUMN_ALL_EMPTY（不落盘、不消耗写簿配额），不能靠写后补写或特判绕过。写簿结果 columnFidelity 按列回报空值率与空值行标识（emptyKeys=待确认清单底稿）；ALL_EMPTY/PARTIAL 必须在交付汇报中处置（回填/待确认/说明依据），整列静默空是缺陷。',
+            '宽容别名：form→formName、fields→targetField(首)+relatedFields(余)、message→discrepancyText、targetedField→targetField、targetField/targetedField/Query Targeted Field→relatedFields（manualReview）、message/Discrepancy Text Message→discrepancyText（dynamic）、CRF Page / Domain Name→formName（dynamic）、Unique ID (provide by DBD)→id（dynamic）、author/by→modifiedBy、change/description→comments、code→studyCode、name/title→studyTitle、protocolNo/registry→protocolNumber、version→dvpVersion、date→dvpDate。',
             '未识别键照常写出能识别的部分，并在结果 notices 逐条列出未识别键（UNKNOWN_KEYS_IGNORED）供核对；issues 是带诊断的行数统计，覆盖已存在文件需显式 overwrite:true。',
           ].join(''),
         },
         overwrite: { type: 'boolean', description: '默认 false；显式 true 才允许覆盖已存在文件。' },
+        preview: { type: 'boolean', description: '写前预审。仅在内存生成并校验草稿，返回候选摘要和诊断，不消耗写簿配额。' },
+        expectedSha256: { ...string_type, description: '写前预审返回的候选摘要。写入内容或模板变化时必须重新预审。' },
       },
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() =>
-          writeDvpWorkbook(args.directory, args.outputPath, args.documentJson, { overwrite: args.overwrite }),
-        );
+        return run(() => {
+          // 缺陷 c：模板注册表解析（工具层注入，write 层保持无 ctx 依赖）。
+          // 显式 templatePath 优先（写簿层处理）；缺省时解析注册表最新版；注册表空显式失败。
+          const registryReady = typeof knowledge.templateLatest === 'function';
+          const hasExplicitTemplate = (() => {
+            try {
+              const parsed = JSON.parse(args.documentJson) as { template?: { templatePath?: unknown; useRegistry?: unknown } };
+              return parsed?.template?.templatePath !== undefined && parsed.template.templatePath !== ''
+                || parsed?.template?.useRegistry === false;
+            } catch { return true; /* 形状错误由写簿层显式拒绝，这里不重复报 */ }
+          })();
+          // §6：模板消费者显式失败，不静默用默认版——模板缺失/坏摘要/未知归属一律拒绝，
+          // 不静默回退无母本骨架。注册表通道不可用且未显式指定模板（templatePath / useRegistry=false）时直接拒绝写簿。
+          if (!registryReady && !hasExplicitTemplate) {
+            throw new DvpError('TEMPLATE_UNRESOLVED', '模板未解析：知识通道未提供模板注册表读取（旧服务或 consume 模式），且未显式传 template.templatePath / template.useRegistry=false。模板消费不静默回退默认版——请先经控制面 /templates/register 注册母本，或显式指定模板后重试。');
+          }
+          const resolveTemplate = registryReady
+            ? (): RegistryTemplate | undefined => {
+              const latest = knowledge.templateLatest({ pluginId: DVP_PLUGIN_ID });
+              return latest
+                ? {
+                  assetBase64: latest.assetBase64,
+                  version: latest.version,
+                  sha256: latest.sha256,
+                  ...(latest.sourceProject !== undefined ? { sourceProject: latest.sourceProject } : {}),
+                  pinnedVersion: latest.pinnedVersion,
+                }
+                : undefined;
+            }
+            : undefined;
+          // R6 合约：同一工作区只允许一次成功写簿；写后不改（重写/补写一律拒绝，即便 overwrite:true）。
+          const baseDir = resolveWithinDirectory(args.directory, '.', 'DIRECTORY_NOT_FOUND');
+          const prior = writtenWorkbooks.get(baseDir);
+          if (prior)
+            throw new DvpError(
+              'WRITE_ONCE_VIOLATION',
+              `本工作区已写簿一次（${prior.target}，sha256 ${prior.sha256}）。一次写、写后不改：`
+              + '请修正输入/映射后重新开始（新工作区）一次产出；不得重写或写后补写。',
+            );
+          const result = writeDvpWorkbook(args.directory, args.outputPath, args.documentJson, {
+            overwrite: args.overwrite,
+            preview: args.preview,
+            expectedSha256: args.expectedSha256,
+            ...(resolveTemplate ? { resolveTemplate } : {}),
+          });
+          if (args.preview) return { ...result, preview: true };
+          writtenWorkbooks.set(baseDir, { target: result.outputPath, sha256: result.sha256 });
+          return result;
+        });
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'dm_dvp_coverage_plan',
+      description:
+        '锚点驱动的应写清单工具（缺陷 f）：校验 coverage 清单（封闭形状），给出逐页锚点计数、T1 固定模式物化规则 IR 与对账预演。'
+        + '清单在生成前产出（锚点来自 ALS/方案消化），写簿时 documentJson.coverage 引用同一清单即可强制对账+量级护栏——'
+        + '评判标准是锚点覆盖率，不是模型的自我感觉；清单文件可由本工具写出（outPath）。',
+      parameters: {
+        directory: { ...string_type, required: true, description: '工作目录绝对路径；manifestPath/outPath 必须落在其中。' },
+        manifestPath: {
+          ...string_type,
+          description: '应写清单文件路径（相对 directory）：JSON（kind=dvp-coverage-manifest）。与 anchorsJson 二选一。',
+        },
+        anchorsJson: {
+          type: 'string',
+          description: '内联清单 JSON 字符串（与 manifestPath 二选一；同结构 {schemaVersion:1, kind:"dvp-coverage-manifest", anchors:[...]}）。',
+        },
+        outPath: {
+          ...string_type,
+          description: '可选：校验通过后把规范清单写到该相对路径（供写簿时 documentJson.coverage 文件引用）。',
+        },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => {
+          let base: string;
+          try {
+            base = resolveWithinDirectory(args.directory, '.', 'DIRECTORY_NOT_FOUND');
+          } catch {
+            throw new DvpError('DIRECTORY_NOT_FOUND', `工作目录不存在：${args.directory}`);
+          }
+          let raw: unknown;
+          if (args.manifestPath) {
+            let manifestFile: string;
+            try {
+              manifestFile = resolveWithinDirectory(base, args.manifestPath, 'COVERAGE_REF_OUTSIDE_DIRECTORY');
+            } catch {
+              throw new DvpError('COVERAGE_REF_OUTSIDE_DIRECTORY', '应写清单必须落在 directory 内');
+            }
+            try {
+              raw = JSON.parse(readFileSync(manifestFile, 'utf8'));
+            } catch (error) {
+              if (error instanceof DvpError) throw error;
+              throw new DvpError('COVERAGE_FILE_NOT_FOUND', `应写清单不可读：${args.manifestPath}`);
+            }
+          } else if (args.anchorsJson) {
+            try {
+              raw = JSON.parse(args.anchorsJson);
+            } catch {
+              throw new DvpError('COVERAGE_MANIFEST_INVALID', 'anchorsJson 不是合法 JSON');
+            }
+          } else {
+            throw new DvpError('COVERAGE_MANIFEST_INVALID', 'manifestPath 与 anchorsJson 二选一必填');
+          }
+          const manifest = parseCoverageManifest(raw);
+          const materialized = materializeUniversalRules(manifest);
+          // 对账预演（无已写规则）：全量锚点都算待写，给出护栏目标。
+          const preview = reconcileCoverage(manifest, pageRulesFromSections({}));
+          const counts = {} as Record<CoveragePage, { anchors: number; universal: number }>;
+          for (const row of preview.rows) {
+            counts[row.page] = {
+              anchors: row.anchors,
+              universal: manifest.anchors.filter((a) => a.page === row.page && a.pattern !== undefined).length,
+            };
+          }
+          const manifestJson = JSON.stringify(manifest);
+          let writtenPath: string | undefined;
+          if (args.outPath) {
+            const outAbs = resolveWithinDirectory(base, args.outPath, 'COVERAGE_REF_OUTSIDE_DIRECTORY');
+            mkdirSync(dirname(outAbs), { recursive: true });
+            writeFileSync(outAbs, manifestJson, 'utf8');
+            writtenPath = outAbs;
+          }
+          return {
+            ok: true,
+            roundId: manifest.roundId ?? null,
+            counts,
+            totals: preview.totals,
+            guardrailRatioTarget: 0.5,
+            materializedRules: materialized.rules,
+            unmaterializedAnchors: materialized.unmaterialized,
+            manifestSha256: createHash('sha256').update(manifestJson).digest('hex'),
+            ...(writtenPath ? { writtenPath, notice: '写簿时在 documentJson.coverage 引用该清单文件即可强制对账+量级护栏。' } : {}),
+          };
+        });
       },
     }),
   );

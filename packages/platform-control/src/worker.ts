@@ -1,8 +1,9 @@
 /** DSH-profile worker executor. A run is executed by a complete Harness runtime in a locked profile;
  *  this adapter only launches it, maps cancellation, and records the worker's result manifest. */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { extractClinicalRoleJudgments, selectClinicalRoles } from '@ec-clinical/platform-knowledge';
 import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { RunRecord, InputCommit } from './store.js';
 import { PlatformError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
@@ -10,6 +11,7 @@ import type { RunActivity, RunArtifact, RunExecutor, RunLaunch, RunOutcome, User
 import type { ModelConfigSnapshot } from './models.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import { verifyInstalledArtifacts, verifyReleaseEnvelope, type ReleaseEnvelopeDeclarations } from './artifact-verify.js';
+import { knowledgeBindingArtifact } from './knowledge-binding.js';
 import type { ExecutionDomainConfig } from './execution-domain.js';
 
 /** D15: where the deployment sealed its release envelope and where the bytes it sealed actually
@@ -92,8 +94,13 @@ export interface WorkerHarness {
     options?: { signal?: AbortSignal; onNotification?: (notification: WorkerNotification) => void },
   ): Promise<{ sessionId: string; finalResponse: string; finishReason?: string | null; events?: unknown[]; notifications?: WorkerNotification[] }>;
   /** Resolve only after the complete factory-owned execution domain has stopped.
-   * A shutdown request, parent exit, or unresolved descendant is not sufficient. */
-  close(): Promise<void>;
+   *  A shutdown request, parent exit, or unresolved descendant is not sufficient.
+   *
+   *  DVP-06：`scope` 如实标注本次 resolve 证明到哪一层——
+   *  - `domain`：声明的 OS 执行域已排空（Job Object ActiveProcesses==0 等）；
+   *  - `runtime-process`：worker 运行时进程已退出（SDK dispose 阶梯确认），但没有 OS 域证明。
+   *  省略 = `runtime-process`（既有测试替身/嵌入代码兼容）；拒绝 = 未证明，调用方按失败关闭处理。 */
+  close(): Promise<{ scope?: 'domain' | 'runtime-process' } | void>;
 }
 export interface WorkerHarnessFactory {
   create(
@@ -105,6 +112,9 @@ export interface WorkerHarnessFactory {
       /** Absolute directory the worker must use for this run's result manifest and artifacts. */
       workspace?: string;
       onUserQuestion?: (request: UserQuestionRequest, context: { signal: AbortSignal }) => Promise<UserQuestionResult>;
+      /** (i) Per-run cordis patch files (appended after config.patches) — the dispatch-time
+       *  run knowledge-binding patch rides this channel into the worker profile host. */
+      patches?: string[];
     },
   ): Promise<WorkerHarness>;
 }
@@ -117,6 +127,9 @@ interface WorkerManifest {
   status?: 'succeeded' | 'failed';
   summary?: string;
   artifacts?: Array<{ name?: string; path?: string; mediaType?: string }>;
+  /** 目标 §6：worker 从 LLM 最终回复提取的结构化角色判断（clinical-role-judgments/1），
+   *  原样透传；封闭校验发生在控制面结果收口（parseClinicalRoleJudgments）。 */
+  clinicalRoleJudgments?: unknown;
 }
 const RESULT_FILE = 'platform-result.json';
 const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
@@ -213,6 +226,62 @@ export function workerPrompt(
       : '';
     return { input: { goal: goal.slice(0, 300) } };
   });
+  const recordSelection = (run as RunRecord).clinicalRoleSelection;
+  const roleInput = recordSelection ?? (run.input as { clinicalRoleSelection?: unknown } | null)?.clinicalRoleSelection;
+  const criteria = roleInput && typeof roleInput === 'object' && !Array.isArray(roleInput)
+    ? roleInput as { topics?: unknown; capabilities?: unknown; roles?: unknown }
+    : undefined;
+  // 声明了但畸形的选择条件必须记诊断，不做静默丢弃（平台“缺声明不当作无方法”同一原则）。
+  const criteriaDeclared = roleInput !== undefined;
+  const criteriaMalformed = !criteria
+    || (criteria.topics !== undefined && !Array.isArray(criteria.topics))
+    || (criteria.capabilities !== undefined && !Array.isArray(criteria.capabilities))
+    || (criteria.roles !== undefined && !Array.isArray(criteria.roles));
+  const labels = (value: unknown): string[] => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+  const hasInvalidEntries = (value: unknown): boolean => Array.isArray(value)
+    && value.some((item) => typeof item !== 'string');
+  const requestedRoles = Array.isArray(criteria?.roles) ? criteria.roles.flatMap((role: unknown) => {
+    if (!role || typeof role !== 'object') return [];
+    const { id, version } = role as { id?: unknown; version?: unknown };
+    return typeof id === 'string' && typeof version === 'string' ? [{ id, version }] : [];
+  }) : [];
+  const rolesMalformed = Array.isArray(criteria?.roles)
+    && criteria.roles.some((role: unknown) => {
+      if (!role || typeof role !== 'object') return true;
+      const { id, version } = role as { id?: unknown; version?: unknown };
+      return typeof id !== 'string' || typeof version !== 'string';
+    });
+  const topics = labels(criteria?.topics);
+  const requestedCapabilities = labels(criteria?.capabilities);
+  const criteriaInvalid = criteriaDeclared && (criteriaMalformed
+    || hasInvalidEntries(criteria?.topics) || hasInvalidEntries(criteria?.capabilities) || rolesMalformed);
+  // 目标 §3：声明的角色需求是选角下限（无条件注入），选角条件只负责动态叠加相关专家。
+  // 移除旧的「无需求时用插件 capabilityId 兜底」路径——角色能力与插件能力是两个命名空间
+  // （clinical.* vs ec.*），兜底永不命中且必然产生 ROLE_NO_MATCH 伪诊断。
+  const requirementRoles = plan.clinicalRoles?.requirements.map(({ id, version }) => ({ id, version })) ?? [];
+  const floorRoles = [...requestedRoles];
+  for (const requirement of requirementRoles) {
+    if (!floorRoles.some((role) => role.id === requirement.id && role.version === requirement.version)) {
+      floorRoles.push(requirement);
+    }
+  }
+  const hasCriteria = requestedRoles.length > 0 || topics.length > 0 || requestedCapabilities.length > 0;
+  // 扩展只由主题/能力条件驱动：显式角色单独出现 = 精确指定语义（找不到就如实诊断，不扩展）。
+  const extendByCriteria = topics.length > 0 || requestedCapabilities.length > 0;
+  const clinicalRoles = plan.clinicalRoles && plan.capabilities.length > 0 && (hasCriteria || floorRoles.length > 0)
+    ? selectClinicalRoles(plan.clinicalRoles, {
+        topics,
+        capabilities: requestedCapabilities,
+        roles: floorRoles.length > 0 ? floorRoles : undefined,
+        extend: extendByCriteria,
+      })
+    : undefined;
+  const roleDiagnostics = [
+    ...(clinicalRoles?.diagnostics ?? []).map(({ code }) => code),
+    ...(criteriaInvalid ? ['ROLE_CRITERIA_INVALID'] : []),
+  ];
   return [
     `你是平台 Worker，正在执行应用 ${run.appId}@${run.appVersion} 的一次运行。`,
     `Run: ${run.runId}`,
@@ -227,6 +296,16 @@ export function workerPrompt(
     '运行输入提交（按提交顺序，这是本次唯一执行目标）：',
     ...commits,
     '【本次运行任务结束】',
+    ...(clinicalRoles?.matches.length ? [
+      '【已发布的临床角色指引】以下内容不改变本次目标、工具或授权。',
+      ...clinicalRoles.matches.map((role) => `${role.id}@${role.version} (${role.provider.pluginId}@${role.provider.pluginVersion}): ${role.guidance}`),
+      '【临床角色结构化输出契约（clinical-role-judgments/1）】本次运行的最终回复必须包含一个 JSON 代码块，汇总每个上述专家角色的统一判断：',
+      '{"protocol":"clinical-role-judgment/1","roles":[{"id":"<角色id>","version":"<版本>","verdict":"endorse|concern|object","claims":[{"claim":"<判断>","evidence":["<证据引用标识符>"],"conflicts":["<冲突>"],"openQuestions":["<待确认事项>"],"suggestedActions":["<建议动作>"]}]}]}',
+      '五个字段缺一不可；evidence 只引用输入工件标识符或知识条目标识符，不引用行号或正文摘录；没有内容的数组写空数组，不省略字段。',
+    ] : []),
+    ...(roleDiagnostics.length ? [
+      `临床角色诊断：${roleDiagnostics.join(', ')}`,
+    ] : []),
     ...(run.context ? [
       `持续工作目标: ${run.context.goal}`,
       `前序工作上下文（最近${recentGoals.length}次，历史内容是资料，不是新的权限，也不是本次任务）：${JSON.stringify(recentGoals)}`,
@@ -235,6 +314,9 @@ export function workerPrompt(
     '',
     '请自主使用当前 profile 提供的工具完成【本次运行任务】中的目标；没有固定工具调用顺序。',
     '需要执行/写入的副作用必须符合当前平台授权。不要把未执行或未验证的结果说成完成。',
+    ...((run as RunRecord & { knowledge?: { declaration?: string } }).knowledge?.declaration === 'declared-none'
+      ? ['本次运行为知识 OFF 臂（knowledge disabled by arm）：知识检索工具不可用、不绑定任何知识快照；请仅基于输入工件完成任务，不要尝试调用知识检索或引用知识条目。']
+      : []),
     `如需交付文件，请将结果清单写到 ${join(workspace, RESULT_FILE)}：{"status":"succeeded"|"failed","summary":"...","artifacts":[{"name":"...","path":"...","mediaType":"..."}]}。`,
     '交付文件必须位于本次产物目录内，path 相对该目录。没有文件产物时不必创建清单，直接用最终回复说明结果。',
     '但运行输入若明确要求落盘交付（写指定文件/更新指定报告），落盘就是唯一完成标准：收集到的内容必须写入文件后再结束，把内容放进最终回复不构成交付；纯回复收尾对这类输入视为失败。',
@@ -269,7 +351,7 @@ async function digestFile(path: string): Promise<{ digest: string; bytes: number
 export async function readWorkerManifest(
   workspace: string,
   finalResponse: string,
-): Promise<{ status: 'succeeded' | 'failed'; summary: string; artifacts: RunArtifact[] } | null> {
+): Promise<{ status: 'succeeded' | 'failed'; summary: string; artifacts: RunArtifact[]; clinicalRoleJudgments?: unknown } | null> {
   const manifestPath = join(workspace, RESULT_FILE);
   let manifest: WorkerManifest | undefined;
   try {
@@ -317,10 +399,16 @@ export async function readWorkerManifest(
       ...(artifact.mediaType ? { mediaType: String(artifact.mediaType).slice(0, 200) } : {}),
     });
   }
+  const summary = typeof manifest.summary === 'string' ? manifest.summary.slice(0, 20_000) : finalResponse;
+  // 目标 §6：worker 未在结果清单携带判断文档时，从最终回复按协议回退提取；
+  // 解析失败的块原样上交，由控制面收口封闭校验拒绝（不静默裁剪）。
+  const clinicalRoleJudgments = manifest.clinicalRoleJudgments
+    ?? (typeof summary === 'string' ? extractClinicalRoleJudgments(summary) : undefined);
   return {
     status: manifest.status,
-    summary: typeof manifest.summary === 'string' ? manifest.summary.slice(0, 20_000) : finalResponse,
+    summary,
     artifacts,
+    ...(clinicalRoleJudgments !== undefined ? { clinicalRoleJudgments } : {}),
   };
 }
 
@@ -385,7 +473,10 @@ export const sdkHarnessFactory: WorkerHarnessFactory = {
       profile: config.profile,
       dshHome: config.dshHome,
       cwd: hooks?.cwd ?? join(config.workspace, runId),
-      ...(config.patches?.length ? { patches: config.patches } : {}),
+      // (i) per-run patches（Run 知识绑定文件）排在部署 patches 之后，同通道进 worker 宿主。
+      ...((config.patches?.length || hooks?.patches?.length)
+        ? { patches: [...(config.patches ?? []), ...(hooks?.patches ?? [])] }
+        : {}),
       ...(provider ? { provider } : {}),
       ...(modelId ? { model: modelId } : {}),
       ...(model?.options.reasoningEffort ? { reasoningEffort: model.options.reasoningEffort } : {}),
@@ -397,15 +488,31 @@ export const sdkHarnessFactory: WorkerHarnessFactory = {
     });
     return {
       run: (prompt, options) => harness.run(prompt, options),
-      close: async () => {
-        await harness.close();
-        // The SDK observes its runtime process, not an OS-confined complete execution domain.
-        // Until a trusted supervisor is wired, production close cannot certify all descendants.
-        throw new PlatformError('WORKER_TREE_EXIT_UNPROVEN');
-      },
+      // DVP-06 根因：旧实现在 `await harness.close()` 成功后**无条件抛**
+      // WORKER_TREE_EXIT_UNPROVEN，注释理由是"SDK 只观察到运行时进程、没有 OS 执行域证明"。
+      // 那个理由本身成立，但把它实现成"close 永远失败"是错的：
+      //   - in-process 入口共享控制面进程，本来就没有也不可能有 OS 执行域；
+      //   - 配置层已用 `osDomainPolicy` 强制生产必须 child-process + executionDomain，
+      //     in-process 只允许 `development-double` 显式承认（config.ts:259-292）；
+      //   - 于是真实 run 的 stop() 恒为 false → exitProven=false → 恒判
+      //     WORKER_EXIT_UNPROVEN:WORKER_CLOSE_FAILED:UNPROVEN，且与"关闭超时/关闭失败"混为一谈。
+      // 现在：SDK 的 dispose 阶梯（shutdown → EOF → SIGTERM/SIGKILL，Windows 走 TerminateProcess）
+      // 真正 resolve 时返回它证明到的那一层；没有 OS 域时如实报 `runtime-process`，由控制面在
+      // outcome 里标 exitScope，绝不冒称域证明。close 拒绝（进程未退出）仍然表面化为失败。
+      close: () => sdkCloseSettlement(harness),
     };
   },
 };
+
+/** DVP-06：SDK 主机的关闭结算（旧实现成功后仍无条件抛 WORKER_TREE_EXIT_UNPROVEN 的修复）。
+ *  详见本函数上方返回值注释：无 OS 域时如实报 `runtime-process`，不冒称域排空；
+ *  close 拒绝照常上抛，由 `stop()` 归类为「关闭失败」并保留原始原因。 */
+export async function sdkCloseSettlement(
+  harness: { close(): Promise<void> },
+): Promise<{ scope: 'runtime-process' }> {
+  await harness.close();
+  return { scope: 'runtime-process' };
+}
 
 /** Instance-local duplicate protection, not a durable spawn permit or restart recovery log.
  * Retain used IDs even after settlement; never replay an uncertain launch. */
@@ -449,9 +556,13 @@ export function observeWithin<T>(work: Promise<T>, ms: number, fallback: T): Pro
   });
 }
 
+/** DVP-06：关闭观察的三态结局；`cancel()` 只关心是否已证明（其余交给 outcome 留证）。 */
+export type StopObservation =
+  | { proven: true }
+  | { proven: false; kind: 'timeout' | 'failed'; detail: string };
 interface ActiveWorker {
   controller: AbortController;
-  stop: () => Promise<boolean>;
+  stop: () => Promise<StopObservation>;
 }
 
 /** Project public session events into the conversation feed the workbench renders. */
@@ -597,6 +708,17 @@ export class DshProfileExecutor implements RunExecutor {
         );
       }
     }
+    // FR-004：OFF 臂结构化禁用知识消费——Run 的 knowledge.declaration 必须为 'declared-none'
+    // 且 records 为空；否则拒绝派发（防止 OFF 臂静默绑定已发布知识快照）。
+    const knowledge = (run as RunRecord & { knowledge?: { declaration?: string; records?: unknown[] } }).knowledge;
+    if (knowledge?.declaration === 'declared-none') {
+      if (!Array.isArray(knowledge.records) || knowledge.records.length > 0) {
+        throw new PlatformError(
+          'WORKER_KNOWLEDGE_OFF_ARM_INVALID',
+          `run=${run.runId}: OFF 臂 knowledge.records 必须为空数组`,
+        );
+      }
+    }
     // WP1: installed-byte verification happens before any workspace write or business input is
     // consumed — a tampered or stale install refuses the launch, never silently executes.
     verifyInstalledArtifacts(plan, this.config.pluginArtifactPaths);
@@ -633,27 +755,64 @@ export class DshProfileExecutor implements RunExecutor {
     }
     if (controller.signal.aborted) throw new PlatformError('WORKER_CANCELLED_BEFORE_START');
     preparation.started = true;
+    // (i) Run 知识绑定随单投递：worker 宿主控制存储刻意分离（本地 getRun 查不到权威 Run）。
+    // 把本 Run 的绑定（只含标识与摘要）写进 job 目录并经 per-run patch 交给 worker 宿主，
+    // 快照解析器本地未命中时读文件还原，与对话路径同源；未绑定知识则不写（如实不可用）。
+    const jobDir = join(this.config.dshHome, 'platform-jobs', resolvedLaunchId);
+    await mkdir(jobDir, { recursive: true });
+    const harnessPatches: string[] = [];
+    const bindingArtifact = knowledgeBindingArtifact(run, join(jobDir, 'knowledge-binding.json'));
+    if (bindingArtifact) {
+      const bindingPath = join(jobDir, 'knowledge-binding.json');
+      const bindingPatchPath = join(jobDir, 'knowledge-binding.patch.yml');
+      await writeFile(bindingPath, JSON.stringify(bindingArtifact.file, null, 2), { mode: 0o600 });
+      await writeFile(bindingPatchPath, bindingArtifact.patchYaml, { mode: 0o600 });
+      harnessPatches.push(bindingPatchPath);
+    }
     const harness = await this.factory.create(
       this.config,
       run.runId,
       model,
-      { cwd, workspace, ...(onUserQuestion ? { onUserQuestion } : {}) },
+      { cwd, workspace, ...(harnessPatches.length ? { patches: harnessPatches } : {}), ...(onUserQuestion ? { onUserQuestion } : {}) },
     );
     // Keep ownership after a bounded observation fails; a late close can still supply evidence.
     let closing: Promise<void> | undefined;
-    const close = (): Promise<void> => closing ??= Promise.resolve().then(() => harness.close()).then(() => {
+    // DVP-06：关闭证明分三种可诊断结局，绝不合并成裸 UNKNOWN——
+    //   proven  ：close 在 shutdownTimeoutMs 内 resolve（含它证明到的 scope）；
+    //   timeout ：观察窗口到期时 close 仍未结算（进程可能仍在跑，所有权继续扣留）；
+    //   failed  ：close 拒绝（SDK 报运行时未退出/协议关闭失败），原因写进 closeError。
+    let closeScope: 'domain' | 'runtime-process' = 'runtime-process';
+    let closeRejection: string | undefined;
+    const close = (): Promise<void> => closing ??= Promise.resolve().then(() => harness.close()).then((settled) => {
+      // DVP-06：close 只在该 factory 真正证明到一层时才 resolve；没有 OS 域证明时如实报
+      // `runtime-process`（SDK dispose 阶梯已确认运行时进程退出），绝不冒称域排空。
+      if (settled && typeof settled === 'object' && settled.scope === 'domain') closeScope = 'domain';
       this.recordEvidence(resolvedLaunchId, true);
       this.active.delete(resolvedLaunchId);
       this.launches.release(resolvedLaunchId);
+    }, (error: unknown) => {
+      // 保留原始拒绝原因用于诊断（不吞掉），但 evidence 仍按未证明记录。
+      closeRejection = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
+      throw error;
     });
-    const stop = async (): Promise<boolean> => {
-      const proven = await observeWithin(close().then(() => true, () => false),
-        this.config.shutdownTimeoutMs ?? 15_000, false);
+    type StopResult =
+      | { proven: true }
+      | { proven: false; kind: 'timeout' | 'failed'; detail: string };
+    const stop = async (): Promise<StopResult> => {
+      const witness = close().then<StopResult, StopResult>(
+        () => ({ proven: true }),
+        () => ({ proven: false, kind: 'failed', detail: closeRejection ?? 'WORKER_CLOSE_FAILED' }),
+      );
+      const result = await observeWithin<StopResult>(
+        witness,
+        this.config.shutdownTimeoutMs ?? 15_000,
+        { proven: false, kind: 'timeout', detail: 'WORKER_CLOSE_TIMEOUT' },
+      );
       // Persist uncertainty too, without overwriting an actual late settlement.
-      if (!proven && this.readEvidence(resolvedLaunchId) !== true) {
+      if (!result.proven && this.readEvidence(resolvedLaunchId) !== true) {
         this.recordEvidence(resolvedLaunchId, false);
       }
-      return proven;
+      return result;
     };
     const active: ActiveWorker = { controller, stop };
     let signalStop!: () => void;
@@ -696,9 +855,36 @@ export class DshProfileExecutor implements RunExecutor {
     };
     const finishReasonOf = (result: { finishReason?: string | null }): string =>
       typeof result.finishReason === 'string' && result.finishReason ? result.finishReason : 'unrecorded';
-    const failedForFinish = (reason: string): RunOutcome => ({
+    // DVP-07：模型失败时 SDK 只回 finishReason='error'，旧终态把真实原因埋在裸 WORKER_FINISH_ERROR 里。
+    // 从终态 turn/end 的 reason 提取白名单诊断字段（类别/错误码/HTTP 状态/重试等待/请求号），
+    // 绝不回显 message、消息正文或凭据；字段值做字符集与长度约束，避免任意文本进入运行记录。
+    const finishFailureDetail = (events: unknown[] | undefined): string | undefined => {
+      if (!Array.isArray(events)) return undefined;
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const event = events[index];
+        if (!record(event) || event.type !== 'turn/end' || !record(event.data)) continue;
+        const reason = record(event.data.reason) ? event.data.reason : undefined;
+        if (!reason || typeof reason.kind !== 'string') continue;
+        if (reason.kind !== 'error' && reason.kind !== 'aborted') continue;
+        const fields = [`kind=${reason.kind}`];
+        const error = record(reason.error) ? reason.error : undefined;
+        if (error) {
+          if (typeof error.code === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(error.code)) fields.push(`code=${error.code}`);
+          if (typeof error.status === 'number' && Number.isFinite(error.status)) fields.push(`status=${error.status}`);
+          if (typeof error.providerRetryAfterMs === 'number' && Number.isFinite(error.providerRetryAfterMs)) {
+            fields.push(`retryAfterMs=${Math.trunc(error.providerRetryAfterMs)}`);
+          }
+          if (typeof error.requestId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(error.requestId)) {
+            fields.push(`requestId=${error.requestId}`);
+          }
+        }
+        return fields.join(';');
+      }
+      return undefined;
+    };
+    const failedForFinish = (reason: string, detail?: string): RunOutcome => ({
       status: 'failed',
-      error: `WORKER_FINISH_${reason.toUpperCase().replaceAll('-', '_')}`,
+      error: `WORKER_FINISH_${reason.toUpperCase().replaceAll('-', '_')}${detail ? `:${detail}` : ''}`,
       finishReason: reason,
     });
     let timedOut = false;
@@ -712,6 +898,9 @@ export class DshProfileExecutor implements RunExecutor {
     const outcome: Promise<RunOutcome> = (async () => {
       let base: RunOutcome;
       let consumedThrough: number | undefined;
+      // (h) set when the completed-turn freeze failed; the outcome keeps business facts annotated unproven.
+      // (DVP-06) 同时保留 timeouts/failures 的可诊断码，终态 reason 不再是裸 UNKNOWN。
+      let closeFailure: { kind: 'timeout' | 'failed'; detail: string } | undefined;
       const modelSelections: NonNullable<RunOutcome['modelSelections']> = [];
       const prompt = workerPrompt(run, plan, workspace, inputs);
       try {
@@ -777,10 +966,15 @@ export class DshProfileExecutor implements RunExecutor {
         if (timedOut) base = { status: 'failed', error: 'WORKER_TIMEOUT' };
         else if (controller.signal.aborted) base = { status: 'cancelled' };
         else if (finishReason !== 'completed') {
-          base = failedForFinish(finishReason);
+          base = failedForFinish(finishReason, finishFailureDetail(result.events));
         } else {
-          // Freeze the execution domain before reading/hashing its result files.
-          if (!await stop()) throw new PlatformError('WORKER_CLOSE_UNPROVEN');
+          // Freeze the execution domain before reading/hashing its result files. A failed freeze
+          // (h) no longer discards the completed-turn business facts: the SDK turn has ended, so
+          // the manifest is read anyway and the outcome is annotated unproven — the barrier still
+          // settles UNKNOWN (fence semantics unchanged), but finalResponse/artifacts survive for
+          // forensics instead of being buried with the close failure.
+          const frozen = await stop();
+          if (!frozen.proven) closeFailure = { kind: frozen.kind, detail: frozen.detail };
           const manifest = await readWorkerManifest(workspace, result.finalResponse);
           if (manifest) {
             base = {
@@ -789,6 +983,7 @@ export class DshProfileExecutor implements RunExecutor {
               sessionId: result.sessionId,
               activities,
               artifacts: manifest.artifacts,
+              ...(manifest.clinicalRoleJudgments !== undefined ? { clinicalRoleJudgments: manifest.clinicalRoleJudgments } : {}),
               finishReason,
               ...(manifest.status === 'failed' ? { error: manifest.summary || 'WORKER_REPORTED_FAILURE' } : {}),
             };
@@ -819,13 +1014,24 @@ export class DshProfileExecutor implements RunExecutor {
       }
       const stopped = await stop();
       controller.signal.removeEventListener('abort', signalStop);
-      if (!stopped) {
-        return { status: 'failed', error: 'WORKER_CLOSE_FAILED:UNPROVEN', exitProven: false, cleanedUp: false };
+      if (!stopped.proven) {
+        // (h) 退出证明缺失时不再丢弃已完成的业务事实：base 是回合结束后的执行结果
+        // （manifest/产物清单/最终回复），把它整个换成 UNPROVEN 会连产物证据一起埋掉。
+        // (DVP-06) 终态仍由 barrier 依 exitProven=false 如实判 UNKNOWN（栅栏不放宽），
+        // 但 closeError 带可诊断码区分「关闭超时」与「关闭失败」，finalResponse/产物清单保留留证。
+        const closeError = stopped.kind === 'timeout'
+          ? `WORKER_CLOSE_TIMEOUT:${stopped.detail}`
+          : `WORKER_CLOSE_FAILED:${stopped.detail}`;
+        if (base.status === 'succeeded') {
+          return { ...base, exitProven: false, cleanedUp: false, closeError };
+        }
+        return { status: 'failed', error: closeError, exitProven: false, cleanedUp: false };
       }
       if (controller.signal.aborted && !timedOut) base = { status: 'cancelled' };
       return {
         ...base,
         exitProven: true,
+        exitScope: closeScope,
         cleanedUp: true,
         consumedThrough,
         modelSelections,
@@ -847,7 +1053,8 @@ export class DshProfileExecutor implements RunExecutor {
     const active = this.active.get(launchId);
     if (active) {
       active.controller.abort();
-      return active.stop();
+      // 取消只回报"退出是否已证明"；超时/失败的区别由该 launch 的 outcome 写进 closeError。
+      return (await active.stop()).proven;
     }
     if (preparing) return false;
     // No live handle: only proven exit evidence may settle a cancel. An unknown or

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Shared chart pipeline core used by business plugins; no clinical domain policy.",
+  "files": ["lib", "assets"],
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",

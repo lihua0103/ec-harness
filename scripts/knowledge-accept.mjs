@@ -46,7 +46,10 @@ try {
   );
   const suite = buildAcceptanceSuite({ record, spec, evidence });
   service.registerValidator(pluginId, suite);
-  const out = await service.validate(ctx, knowledgeId, revision, suite.id);
+  // H03-01：人工入口亦必有独立主体证据——操作者发起的验收以显式 validator 主体提交，
+  // 不再走无主体的旧匿名激活路径（缺 principal 一律 KNOWLEDGE_ACTIVATION_NOT_ALLOWED）。
+  const operatorValidator = { actorId: 'operator:knowledge-accept', kind: 'validator' };
+  const out = await service.validate(ctx, knowledgeId, revision, suite.id, operatorValidator);
   console.log(JSON.stringify({
     knowledgeId,
     revision,

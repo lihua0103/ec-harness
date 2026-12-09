@@ -1,0 +1,12 @@
+{
+  "http://json-schema.org/draft-07/schema#": "draft7/metaschema.json",
+  "https://json-schema.org/draft/2020-12/schema": "draft202012/metaschema.json",
+  "https://json-schema.org/draft/2020-12/meta/applicator": "draft202012/vocabularies/applicator",
+  "https://json-schema.org/draft/2020-12/meta/content": "draft202012/vocabularies/content",
+  "https://json-schema.org/draft/2020-12/meta/core": "draft202012/vocabularies/core",
+  "https://json-schema.org/draft/2020-12/meta/format-annotation": "draft202012/vocabularies/format-annotation",
+  "https://json-schema.org/draft/2020-12/meta/format-assertion": "draft202012/vocabularies/format-assertion",
+  "https://json-schema.org/draft/2020-12/meta/meta-data": "draft202012/vocabularies/meta-data",
+  "https://json-schema.org/draft/2020-12/meta/unevaluated": "draft202012/vocabularies/unevaluated",
+  "https://json-schema.org/draft/2020-12/meta/validation": "draft202012/vocabularies/validation"
+}

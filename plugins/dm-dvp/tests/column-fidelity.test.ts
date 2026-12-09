@@ -52,8 +52,8 @@ test('整列空：四张规则页全报 ALL_EMPTY，notices 升级 FILL_COLUMN_A
       assert.equal(entry.emptyKeys.length, entry.total, `${sheet} emptyKeys 应逐行给标识`);
     }
     assert.deepEqual(fidelityFor(result, 'Edit Checks').emptyKeys, ['EC-R01', 'EC-R02']);
-    const allEmptyNotices = result.notices.filter((n) => n.startsWith('FILL_COLUMN_ALL_EMPTY'));
-    assert.equal(allEmptyNotices.length, VISIT_SHEETS.length, '四页各一条 ALL_EMPTY notice');
+    const allEmptyNotices = result.notices.filter((n) => n.startsWith('FILL_COLUMN_ALL_EMPTY') && /visit/i.test(n));
+    assert.equal(allEmptyNotices.length, VISIT_SHEETS.length, '四页各一条访视义务列 ALL_EMPTY notice');
     assert.ok(allEmptyNotices.some((n) => n.includes('Edit Checks|Visit(s) Applied To')), 'notice 携带页名与列名');
     // 表头原文含字面 CRLF 的页，报告列名折叠空白但仍可辨认。
     assert.equal(fidelityFor(result, 'Manual Review').column, 'Visits Applied To');
@@ -68,12 +68,12 @@ test('填满：全部 FILLED，不产 FILL_COLUMN notice', () => {
   try {
     const documentJson = JSON.stringify({
       crossField: [ecRow('EC-R01', 'All')],
-      manualReview: [{ id: 'MR-R01', visits: 'All', formName: 'Adverse Event', reportDescription: 'Review duplicates.' }],
-      manualReviewProgramming: [{ id: 'MRP-R01', visits: 'All', formName: 'Adverse Event', reportDescription: 'Programmed review.' }],
-      dynamic: [{ id: 'DY-R01', formName: 'VS', fieldName: 'VSPOS', type: 'Dynamic Field', visits: 'All' }],
+      manualReview: [{ id: 'MR-R01', visits: 'All', formName: 'Adverse Event', relatedFields: 'AE Term', reportDescription: 'Review duplicates.', discrepancyText: 'Check duplicates.' }],
+      manualReviewProgramming: [{ id: 'MRP-R01', visits: 'All', formName: 'Adverse Event', relatedFields: 'AE Term', reportDescription: 'Programmed review.', discrepancyText: 'Check duplicates.' }],
+      dynamic: [{ id: 'DY-R01', formName: 'VS', fieldName: 'VSPOS', type: 'Dynamic Field', visits: 'All', discrepancyText: 'Check position.' }],
     });
     const result = writeDvpWorkbook(dir, 'dvp-filled-visits.xlsx', documentJson);
-    assert.equal(result.columnFidelity.length, VISIT_SHEETS.length);
+    assert.ok(result.columnFidelity.length >= VISIT_SHEETS.length);
     for (const entry of result.columnFidelity) {
       assert.equal(entry.status, 'FILLED', entry.sheet);
       assert.deepEqual(entry.emptyKeys, [], entry.sheet);

@@ -1,0 +1,11 @@
+{
+  "ticket": "H07-01",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：工程就绪、夹具再冻结与 QC 矩阵；真实金标/盲测待独立 QC",
+  "signer": "dev:qc",
+  "role": "BUSINESS_QC",
+  "date": "2026-12-05",
+  "evidence_ref": "evidence/h07-01/qc-readiness.json + evidence/h07-01/qc-matrix.md",
+  "note": "开发阶段默认角色账号（synthetic）签署；BUSINESS_QC_VERIFIED 必须以真实金标/盲测由独立业务 QC 重签。"
+}

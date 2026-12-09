@@ -134,6 +134,42 @@ export interface KnowledgeAccess {
     input: { pluginId: string; expectedVersion: number; toReleaseId?: string; reason: string },
   ): Promise<{ pointer: KnowledgeReleasePointer; release: KnowledgeReleaseRecord }>;
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+  /** H03-04 审核面：候选只读清单（控制面审核路由专用；业务 Run 视图不可达）。 */
+  reviewCandidates(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    options?: { pluginId?: string; projectId?: string; limit?: number },
+  ): Promise<import('./review.js').ReviewCandidateView[]>;
+  /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活）。 */
+  acceptReviewCandidate(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { candidateId: string; expectedRevision: number },
+  ): Promise<import('./review.js').ReviewCandidateView>;
+  /** H01-02/REG-03①：DVP 母本模板注册表（控制面代理；租户来自可信主体，请求体不参与）。 */
+  templateRegister(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; assetBase64: string; sha256?: string; sourceProject?: string; note?: string },
+  ): Promise<{ version: number; sha256: string; duplicate: boolean; pinnedVersion: number | null }>;
+  templateLatest(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; orgId?: string; region?: string },
+  ): Promise<{
+    version: number;
+    sha256: string;
+    assetBase64: string;
+    sourceProject?: string;
+    registeredAt: string;
+    pinnedVersion: number | null;
+  } | undefined>;
+  templateList(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; orgId?: string; region?: string },
+  ): Promise<import('./store.js').TemplateRegistrySummary[]>;
+  templatePin(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; version: number | null },
+  ): Promise<{ pinnedVersion: number | null }>;
   // D11 中心固定绑定（服务间通道；草稿/候选仍按本人，发布/撤回仅服务/操作者通道）。
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & { duplicate: boolean }>;
   getBinding(principal: KnowledgePrincipal, input: { bindId: string; bindDigest?: string }): Promise<KnowledgeBind>;
@@ -166,6 +202,11 @@ export interface KnowledgeAccess {
     principal: KnowledgePrincipal,
     input: { pluginId: string; knowledgeId: string; revision?: number },
   ): Promise<ValidationOutcomeReport>;
+  /** 候选自动验证泵（operator/service）：签发 → 独立套件 → 回执 → 激活条件写。 */
+  drainValidationTasks(
+    principal: KnowledgePrincipal,
+    options?: { limit?: number; executorId?: string; leaseTtlMs?: number; maxAttempts?: number },
+  ): Promise<{ claimed: number; activated: number; notActivated: number; retried: number; dead: number }>;
   close?(): void | Promise<void>;
 }
 
@@ -265,6 +306,20 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string) {
     return Promise.resolve(this.service.releasePointerInfo(principal, pluginId));
   }
+  reviewCandidates(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    options: { pluginId?: string; projectId?: string; limit?: number } = {},
+  ) {
+    return Promise.resolve(this.service.reviewCandidates(principal, context, options));
+  }
+  acceptReviewCandidate(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { candidateId: string; expectedRevision: number },
+  ) {
+    return Promise.resolve(this.service.acceptReviewCandidate(principal, context, input.candidateId, input.expectedRevision));
+  }
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
     return Promise.resolve(this.service.bindKnowledge(principal, input));
   }
@@ -322,6 +377,12 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   ) {
     return Promise.resolve(this.service.queryValidationOutcome(principal, input));
   }
+  drainValidationTasks(
+    _principal: KnowledgePrincipal,
+    options?: { limit?: number; executorId?: string; leaseTtlMs?: number; maxAttempts?: number },
+  ) {
+    return this.service.drainValidationTasks(options);
+  }
   /** L01-C：同进程部署同样要落运行使用账——此前本实现缺该方法，控制面 `pushKnowledgeUsage`
    *  直接跳过，等于同进程部署永不记账（评估报告恒为 0）。服务身份由本适配器固定，
    *  不接受调用方自报 principal。 */
@@ -341,6 +402,26 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
         { runId: input.runId, matrixDigest: input.matrixDigest, rules: input.rules },
       ),
     );
+  }
+  templateRegister(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; assetBase64: string; sha256?: string; sourceProject?: string; note?: string },
+  ) {
+    return Promise.resolve(this.service.templateRegister(principal, input));
+  }
+  templateLatest(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; orgId?: string; region?: string },
+  ) {
+    void principal;
+    return Promise.resolve(this.service.templateLatest(input));
+  }
+  templateList(principal: KnowledgePrincipal, input: { pluginId: string; orgId?: string; region?: string }) {
+    void principal;
+    return Promise.resolve(this.service.templateList(input));
+  }
+  templatePin(principal: KnowledgePrincipal, input: { pluginId: string; version: number | null }) {
+    return Promise.resolve(this.service.templatePin(principal, input));
   }
 }
 
@@ -404,6 +485,9 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     if (authorization !== undefined) headers.authorization = authorization;
     if (principal) {
       headers['x-dsh-subject'] = principal.actorId;
+      // 主体种类随同一转发头通道声明（服务端 headerIdentityAuthenticator 封闭词汇表校验）；
+      // 服务凭据通道不携带主体转发头，种类仍由服务端凭据映射裁决（DSH-006）。
+      if (principal.kind !== undefined) headers['x-dsh-kind'] = principal.kind;
       if (principal.orgId !== undefined) headers['x-dsh-org'] = principal.orgId;
       if (principal.region !== undefined) headers['x-dsh-region'] = principal.region;
     }
@@ -529,6 +613,47 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string) {
     return this.call<KnowledgeReleasePointer | undefined>('/releases/pointer', { principal, body: { pluginId } });
   }
+  reviewCandidates(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    options: { pluginId?: string; projectId?: string; limit?: number } = {},
+  ) {
+    return this.call<import('./review.js').ReviewCandidateView[]>('/review/candidates', {
+      principal,
+      body: { context, ...options },
+    });
+  }
+  acceptReviewCandidate(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { candidateId: string; expectedRevision: number },
+  ) {
+    return this.call<import('./review.js').ReviewCandidateView>('/review/candidates/accept', {
+      principal,
+      body: { context, ...input },
+    });
+  }
+  templateRegister(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; assetBase64: string; sha256?: string; sourceProject?: string; note?: string },
+  ) {
+    return this.call<{ version: number; sha256: string; duplicate: boolean; pinnedVersion: number | null }>(
+      '/templates/register',
+      { principal, body: input },
+    );
+  }
+  templateLatest(principal: KnowledgePrincipal, input: { pluginId: string; orgId?: string; region?: string }) {
+    return this.call<Awaited<ReturnType<KnowledgeAccess['templateLatest']>>>('/templates/latest', {
+      principal,
+      body: input,
+    });
+  }
+  templateList(principal: KnowledgePrincipal, input: { pluginId: string; orgId?: string; region?: string }) {
+    return this.call<import('./store.js').TemplateRegistrySummary[]>('/templates/list', { principal, body: input });
+  }
+  templatePin(principal: KnowledgePrincipal, input: { pluginId: string; version: number | null }) {
+    return this.call<{ pinnedVersion: number | null }>('/templates/pin', { principal, body: input });
+  }
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
     return this.call<KnowledgeBind & { duplicate: boolean }>('/binding/bind', { principal, body: input });
   }
@@ -569,5 +694,14 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     input: { pluginId: string; knowledgeId: string; revision?: number },
   ) {
     return this.call<ValidationOutcomeReport>('/receipt/outcome', { principal, body: input });
+  }
+  drainValidationTasks(
+    principal: KnowledgePrincipal,
+    options?: { limit?: number; executorId?: string; leaseTtlMs?: number; maxAttempts?: number },
+  ) {
+    return this.call<{ claimed: number; activated: number; notActivated: number; retried: number; dead: number }>(
+      '/validation/tasks/drain',
+      { principal, body: options ?? {} },
+    );
   }
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Script } from 'node:vm';
-import { buildModel, escapeHtml, renderHtml } from '../src/render.js';
+import { buildModel, escapeHtml, localEchartsScript, renderHtml } from '../src/render.js';
 import { bundleOf, cardsDataset, layout, sitesDataset, spec, tableDataset } from './fixtures.js';
 
 const datasets = [sitesDataset(), tableDataset(), cardsDataset()];
@@ -56,6 +56,13 @@ test('renderHtml contains each title and the chart mount point', () => {
   assert.ok(html.includes('viz-kpi'));
 });
 
+test('REG/ECharts：默认内联随包本地固定版本，页面不发 CDN 出站请求', () => {
+  const html = renderHtml(buildModel(bundleOf(specs, page, datasets)));
+  assert.ok(!html.includes('cdn.jsdelivr'), '默认不得引用 CDN');
+  assert.ok(!/<script\s+src=/.test(html), '默认不得有外部脚本引用');
+  assert.ok(html.includes(localEchartsScript().slice(0, 200)), '必须内联本地 ECharts 源码');
+});
+
 test('renderHtml escapes markup in titles and payload', () => {
   const hostile = layout([
     { kind: 'chart', i: 'c1', specId: 's_bar', x: 0, y: 0, w: 12, h: 6 },
@@ -93,7 +100,7 @@ test('escapeHtml covers the five markup characters', () => {
 test('the inline render shell parses as JavaScript', () => {
   const html = renderHtml(buildModel(bundleOf(specs, page, datasets)));
   const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]!);
-  assert.equal(inline.length, 1);
+  assert.equal(inline.length, 2, '本地内联 ECharts + 渲染脚本各一段');
   // 只编译不执行；用 vm.Script 而非 new Function，避免把字符串当可执行代码构造。
-  assert.doesNotThrow(() => new Script(inline[0]!));
+  for (const source of inline) assert.doesNotThrow(() => new Script(source));
 });

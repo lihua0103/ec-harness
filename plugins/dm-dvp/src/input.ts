@@ -9,10 +9,37 @@ import {
   validateCrossFieldRule, validateDynamic, validateFieldLevel,
   type CrossFieldRule, type DynamicSpec, type FieldLevelSpec, type ManualReviewRule, type VersionRow,
 } from './rules.js';
+import { parseCoverageManifest, type CoverageManifest } from './coverage.js';
 import type { TemplateSheetMapping } from './template-xlsx.js';
 
 const asString = (value: unknown): string => typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value).trim();
 const asBool = (value: unknown): boolean | null => typeof value === 'boolean' ? value : parseBool(asString(value));
+
+/** 列头语义归一：与 template-xlsx 的 norm 同口径（小写、去空白/括号/斜杠等非字母数字汉字）。 */
+const normKey = (value: string): string => value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+
+/** 按语义别名取值：模型常直接拿模板列头原文（含换行/括号/True/False）当 JSON 键，
+ *  只认 camelCase 会把整列值静默丢掉（R3：FEC H/I/J、MR E 写后补写的根因）。
+ *  canonical 命中优先；否则按归一后的键名匹配别名。 */
+function pickAlias(rec: Record<string, unknown>, canonical: string, aliases: readonly string[] = []): unknown {
+  if (rec[canonical] !== undefined) return rec[canonical];
+  const wanted = new Set([canonical, ...aliases].map(normKey));
+  for (const [key, value] of Object.entries(rec)) {
+    if (wanted.has(normKey(key))) return value;
+  }
+  return undefined;
+}
+
+/** 布尔列别名：允许模板列头的 "(True/False)" 限定后缀（归一后为 ...truefalse）。 */
+function pickBoolean(rec: Record<string, unknown>, canonical: string): unknown {
+  if (rec[canonical] !== undefined) return rec[canonical];
+  const target = normKey(canonical);
+  for (const [key, value] of Object.entries(rec)) {
+    const normalized = normKey(key);
+    if (normalized === target || normalized === `${target}truefalse`) return value;
+  }
+  return undefined;
+}
 
 export interface ProjectMeta {
   studyCode?: string; studyTitle?: string; protocolNumber?: string; sponsor?: string;
@@ -30,6 +57,8 @@ export interface WorkbookInput {
   subjectStatus: SubjectStatusRow[];
   matrix: MatrixRow[];
   template: TemplateOptions;
+  /** 锚点对账（缺陷 f）：应写清单——内联对象或文件引用（相对 directory）；提供时写簿前强制对账+量级护栏。 */
+  coverage?: CoverageManifest;
 }
 
 export class InputError extends Error { constructor(readonly code: string) { super(code); } }
@@ -90,6 +119,9 @@ export interface TemplateOptions {
   /** 母本移植页映射（templatePath 模式下生效）：缺省替换默认映射（不合并）。
    *  map 键=生成列下标（0 基字符串），值=母本列下标；省略 map 时按表头语义自动对齐。 */
   templateMapping?: TemplateSheetMapping[];
+  /** 缺省模板注册表（缺陷 c）：templatePath 缺省时是否解析平台模板注册表最新版。
+   *  默认 true（内置模板自动跟随最新）；显式 false 恢复无母本骨架生成。 */
+  useRegistry?: boolean;
 }
 
 function asRecord(value: unknown, code: string): Record<string, unknown> {
@@ -100,12 +132,23 @@ function asRecord(value: unknown, code: string): Record<string, unknown> {
 export function coerceFieldLevel(value: unknown): FieldLevelSpec {
   const rec = asRecord(value, 'FIELD_LEVEL_NOT_OBJECT');
   const spec: FieldLevelSpec = {
-    changeMark: coerceChangeMark(rec.changeMark),
+    changeMark: coerceChangeMark(pickAlias(rec, 'changeMark', [
+      'Add/Delete/Update', 'Add / Delete / Update', 'Add-Delete-Update',
+      'Add/Delete/Update (applicable for database amendment)',
+      'Add/ Delete/ Update (applicable for database amendment)',
+    ])),
     changeMarkRaw: typeof rec.changeMarkRaw === 'string' ? rec.changeMarkRaw : undefined,
-    formOid: asString(rec.formOid), formName: asString(rec.formName), fieldOid: asString(rec.fieldOid),
-    preText: asString(rec.preText), controlType: asString(rec.controlType), dataFormat: asString(rec.dataFormat),
-    isLog: asBool(rec.isLog), isRequired: asBool(rec.isRequired),
-    queryFutureDate: asBool(rec.queryFutureDate), queryNonConformance: asBool(rec.queryNonConformance),
+    formOid: asString(pickAlias(rec, 'formOid')),
+    formName: asString(pickAlias(rec, 'formName', ['Form Name', 'Form'])),
+    fieldOid: asString(pickAlias(rec, 'fieldOid')),
+    preText: asString(pickAlias(rec, 'preText')),
+    controlType: asString(pickAlias(rec, 'controlType')),
+    dataFormat: asString(pickAlias(rec, 'dataFormat')),
+    isLog: asBool(pickBoolean(rec, 'isLog')),
+    isRequired: asBool(pickBoolean(rec, 'isRequired')),
+    queryFutureDate: asBool(pickBoolean(rec, 'queryFutureDate')),
+    queryNonConformance: asBool(pickBoolean(rec, 'queryNonConformance')),
+    anchorRef: rec.anchorRef === undefined ? undefined : asString(rec.anchorRef) || undefined,
     issues: [],
   };
   // 源模板原值透传：字符串原样保留（不 trim 不归一），写簿层原样输出；缺省走 boolText 归一。
@@ -123,15 +166,25 @@ export function coerceFieldLevel(value: unknown): FieldLevelSpec {
 export function coerceManualReview(value: unknown): ManualReviewRule {
   const rec = asRecord(value, 'MANUAL_REVIEW_NOT_OBJECT');
   const rule: ManualReviewRule = {
-    id: asString(rec.id),
-    changeMark: coerceChangeMark(rec.changeMark),
+    id: asString(pickAlias(rec, 'id', ['Unique ID', 'Unique ID (provided by DBD)'])),
+    changeMark: coerceChangeMark(pickAlias(rec, 'changeMark', [
+      'Add/Delete/Update', 'Add / Delete / Update', 'Add-Delete-Update',
+      'Add/Delete/Update (applicable for database amendment)',
+      'Add/ Delete/ Update (applicable for database amendment)',
+    ])),
     changeMarkRaw: typeof rec.changeMarkRaw === 'string' ? rec.changeMarkRaw : undefined,
-    visits: asString(rec.visits),
-    formName: asString(rec.formName ?? rec.form),
-    relatedFields: asString(rec.relatedFields),
-    reportDescription: asString(rec.reportDescription),
-    discrepancyText: asString(rec.discrepancyText),
-    logic: asString(rec.logic),
+    visits: asString(pickAlias(rec, 'visits', ['Visits Applied To', 'Visit(s) Applied To', 'Visit'])),
+    formName: asString(pickAlias(rec, 'formName', ['Form Name', 'Form', 'CRF Name'])),
+    // 母本/交付件 MR 列头常为 Field Name / Query Targeted Field（模板核对口径），
+    // 模型按列头或 crossField 习惯键（targetField/targetedField）传值时不得静默丢值。
+    relatedFields: asString(pickAlias(rec, 'relatedFields', [
+      'Field Name', 'Field Name(s)', 'Related Field', 'Field',
+      'Query Targeted Field', 'targetField', 'targetedField',
+    ])),
+    reportDescription: asString(pickAlias(rec, 'reportDescription', ['Report Description'])),
+    discrepancyText: asString(pickAlias(rec, 'discrepancyText', ['Discrepancy Text Message', 'Discrepancy Text'])),
+    logic: asString(pickAlias(rec, 'logic', ['Logic'])),
+    anchorRef: rec.anchorRef === undefined ? undefined : asString(rec.anchorRef) || undefined,
     programming: null,
     issues: [],
   };
@@ -150,18 +203,29 @@ export function coerceManualReview(value: unknown): ManualReviewRule {
   if (Array.isArray(rec.sourceCells)) rule.sourceCells = rec.sourceCells.map(asString);
   if (!rule.id) rule.issues.push('MISSING_UNIQUE_ID');
   if (!rule.formName) rule.issues.push('MISSING_FORM_NAME');
+  // Query Targeted Field 是 Manual Review 的行身份列：整列空会让该页结构失效（R6：332/332 空）。
+  // 必填诊断在行级暴露，写簿层另对母本交付件做整列空硬门禁。
+  if (!rule.relatedFields) rule.issues.push('MISSING_TARGET_FIELD');
   if (!rule.reportDescription && !rule.discrepancyText) rule.issues.push('MISSING_REVIEW_DESCRIPTION');
   return rule;
 }
 export function coerceDynamic(value: unknown): DynamicSpec {
   const rec = asRecord(value, 'DYNAMIC_NOT_OBJECT');
   const spec: DynamicSpec = {
-    id: asString(rec.id),
-    changeMark: coerceChangeMark(rec.changeMark),
+    id: asString(pickAlias(rec, 'id', ['Unique ID', 'Unique ID (provide by DBD)', 'Unique ID (provided by DBD)'])),
+    changeMark: coerceChangeMark(pickAlias(rec, 'changeMark', [
+      'Add/Delete/Update', 'Add / Delete / Update', 'Add-Delete-Update',
+      'Add/Delete/Update (applicable for database amendment)',
+      'Add/ Delete/ Update (applicable for database amendment)',
+    ])),
     changeMarkRaw: typeof rec.changeMarkRaw === 'string' ? rec.changeMarkRaw : undefined,
-    formName: asString(rec.formName ?? rec.crfPageDomain),
-    fieldName: asString(rec.fieldName), type: asString(rec.type),
-    visits: asString(rec.visits), discrepancyText: asString(rec.discrepancyText), condition: asString(rec.condition),
+    formName: asString(pickAlias(rec, 'formName', ['CRF Page / Domain Name', 'CRF Page/Domain Name', 'crfPageDomain'])),
+    fieldName: asString(pickAlias(rec, 'fieldName', ['Field Name'])),
+    type: asString(pickAlias(rec, 'type', ['Type'])),
+    visits: asString(pickAlias(rec, 'visits', ['Visits Applied To', 'Visit(s) Applied To', 'Visit'])),
+    discrepancyText: asString(pickAlias(rec, 'discrepancyText', ['Discrepancy Text Message', 'Discrepancy Text', 'message'])),
+    condition: asString(pickAlias(rec, 'condition', ['Condition ( For internal use)', 'Condition (For internal use)', 'Condition'])),
+    anchorRef: rec.anchorRef === undefined ? undefined : asString(rec.anchorRef) || undefined,
     issues: [],
   };
   if (Array.isArray(rec.extra)) spec.extra = rec.extra.map((v) => asString(v));
@@ -228,27 +292,61 @@ export function coerceProject(value: unknown): ProjectMeta {
 }
 
 /** 逐条目未知键上报清单：canonical 键 + 已声明别名都算已知；其余记 `区[i].键`，不静默丢弃。 */
-const MANUAL_REVIEW_KEYS = new Set(['id', 'changeMark', 'changeMarkRaw', 'visits', 'formName', 'form', 'relatedFields', 'relatedField', 'reportDescription', 'discrepancyText', 'message', 'logic', 'programming', 'extra', 'extraCells', 'sourceCells']);
+const MANUAL_REVIEW_KEYS = new Set(['id', 'changeMark', 'changeMarkRaw', 'visits', 'formName', 'form', 'relatedFields', 'relatedField', 'targetField', 'targetedField', 'Query Targeted Field', 'reportDescription', 'discrepancyText', 'message', 'logic', 'anchorRef', 'programming', 'extra', 'extraCells', 'sourceCells']);
 const KNOWN_ITEM_KEYS: Record<SectionKey, ReadonlySet<string>> = {
-  crossField: new Set(['id', 'changeMark', 'changeMarkRaw', 'visits', 'formName', 'form', 'targetField', 'targetedField', 'fields', 'relatedFields', 'relatedFieldsRaw', 'sourceCells', 'relatedField', 'queryType', 'discrepancyText', 'message', 'logic', 'testcaseFired', 'testcaseNotFired']),
-  fieldLevel: new Set(['changeMark', 'changeMarkRaw', 'formOid', 'formName', 'fieldOid', 'preText', 'controlType', 'dataFormat', 'isLog', 'isRequired', 'queryFutureDate', 'queryNonConformance', 'isLogRaw', 'isRequiredRaw', 'queryFutureDateRaw', 'queryNonConformanceRaw', 'extra', 'extraCells', 'sourceCells']),
+  crossField: new Set(['id', 'changeMark', 'changeMarkRaw', 'visits', 'formName', 'form', 'targetField', 'targetedField', 'fields', 'relatedFields', 'relatedFieldsRaw', 'sourceCells', 'relatedField', 'queryType', 'discrepancyText', 'message', 'logic', 'testcaseFired', 'testcaseNotFired', 'anchorRef']),
+  fieldLevel: new Set(['changeMark', 'changeMarkRaw', 'formOid', 'formName', 'fieldOid', 'preText', 'controlType', 'dataFormat', 'isLog', 'isRequired', 'queryFutureDate', 'queryNonConformance', 'isLogRaw', 'isRequiredRaw', 'queryFutureDateRaw', 'queryNonConformanceRaw', 'extra', 'extraCells', 'sourceCells', 'anchorRef']),
   manualReview: MANUAL_REVIEW_KEYS,
   manualReviewProgramming: MANUAL_REVIEW_KEYS,
-  dynamic: new Set(['id', 'changeMark', 'changeMarkRaw', 'formName', 'crfPageDomain', 'fieldName', 'type', 'visits', 'discrepancyText', 'message', 'condition', 'extra', 'extraCells', 'sourceCells']),
+  dynamic: new Set([
+    'id', 'Unique ID', 'Unique ID (provide by DBD)', 'Unique ID (provided by DBD)',
+    'changeMark', 'changeMarkRaw', 'Add/Delete/Update', 'Add / Delete / Update', 'Add-Delete-Update',
+    'Add/Delete/Update (applicable for database amendment)', 'Add/ Delete/ Update (applicable for database amendment)',
+    'formName', 'CRF Page / Domain Name', 'CRF Page/Domain Name', 'crfPageDomain',
+    'fieldName', 'Field Name', 'type', 'Type',
+    'visits', 'Visits Applied To', 'Visit(s) Applied To', 'Visit',
+    'discrepancyText', 'Discrepancy Text Message', 'Discrepancy Text', 'message',
+    'condition', 'Condition ( For internal use)', 'Condition (For internal use)',
+    'extra', 'extraCells', 'sourceCells', 'anchorRef',
+  ]),
   versionHistory: new Set(['version', 'date', 'modifiedBy', 'author', 'by', 'comments', 'change', 'description']),
   subjectStatus: new Set(['status', 'state', 'name', 'condition', 'rule', 'criteria']),
   matrix: new Set(['id', 'matrix', 'matrices', 'folder', 'folrder', 'oid', 'forms', 'formList']),
 };
 const KNOWN_PROJECT_KEYS = new Set(['studyCode', 'code', 'studyTitle', 'name', 'title', 'protocolNumber', 'protocolNo', 'registry', 'sponsor', 'dvpVersion', 'version', 'dvpDate', 'date', 'createdBy', 'author']);
 
+/** 列头别名键（归一后）同样算已知：coerceFieldLevel/coerceManualReview 会消费它们，
+ *  不能再落入 UNKNOWN_KEYS_IGNORED（R3：按模板列头传键时被误报为未知键）。 */
+const COLUMN_ALIAS_KEYS: Partial<Record<SectionKey, ReadonlySet<string>>> = {
+  fieldLevel: new Set([
+    'adddeleteupdate', 'adddeleteupdateapplicablefordatabaseamendment',
+    'formname', 'form', 'islog', 'isrequired', 'isrequiredtruefalse',
+    'queryfuturedate', 'queryfuturedatetruefalse',
+    'querynonconformance', 'querynonconformancetruefalse',
+  ].map(normKey)),
+  manualReview: new Set([
+    'uniqueid', 'uniqueidprovidedbydbd',
+    'adddeleteupdate', 'adddeleteupdateapplicablefordatabaseamendment', 'adddeleteupdate',
+    'visitsappliedto', 'visitsappliedto', 'visit',
+    'formname', 'form', 'crfname',
+    'fieldname', 'fieldnames', 'relatedfield', 'field',
+    'reportdescription', 'discrepancytextmessage', 'discrepancytext', 'logic',
+  ].map(normKey)),
+};
+
 function unknownItemKeys(section: SectionKey, raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const known = KNOWN_ITEM_KEYS[section];
+  const knownNorm = new Set([...known].map(normKey));
+  const aliases = COLUMN_ALIAS_KEYS[section];
   const out: string[] = [];
   raw.forEach((item, i) => {
     if (item && typeof item === 'object' && !Array.isArray(item)) {
       for (const k of Object.keys(item as Record<string, unknown>)) {
-        if (!known.has(k)) out.push(`${section}[${i}].${k}`);
+        const normalized = normKey(k);
+        if (!known.has(k) && !knownNorm.has(normalized) && !(aliases?.has(normalized) ?? false)) {
+          out.push(`${section}[${i}].${k}`);
+        }
       }
     }
   });
@@ -267,13 +365,18 @@ export function parseWorkbookInputJson(text: string, directory?: string): { inpu
   const templateUnknown: string[] = [];
   const template = coerceTemplateOptions(rec.template, templateUnknown);
   const unknownList = [
-    ...Object.keys(rec).filter((k) => !(k in SECTION_CAPS) && k !== 'project' && k !== 'template'),
+    ...Object.keys(rec).filter((k) => !(k in SECTION_CAPS) && k !== 'project' && k !== 'template' && k !== 'coverage'),
     ...templateUnknown,
     ...(rec.project === undefined || rec.project === null ? [] : unknownProjectKeys(rec.project)),
     ...(Object.keys(SECTION_CAPS) as SectionKey[]).flatMap((key) => unknownItemKeys(key, rec[key])),
   ];
   const unknownKeys = unknownList.length > 80 ? [...unknownList.slice(0, 80), `(+${unknownList.length - 80} more)`] : unknownList;
   const issues: Record<string, number> = {};
+  const coverage = rec.coverage === undefined || rec.coverage === null
+    ? undefined
+    : typeof rec.coverage === 'string'
+      ? parseCoverageManifest(JSON.parse(readCoverageRef(directory, rec.coverage)))
+      : parseCoverageManifest(rec.coverage);
   return {
     input: {
       project: rec.project === undefined || rec.project === null ? undefined : coerceProject(rec.project),
@@ -291,10 +394,26 @@ export function parseWorkbookInputJson(text: string, directory?: string): { inpu
       subjectStatus: sectionOf(rec, 'subjectStatus', SECTION_CAPS.subjectStatus, coerceSubjectStatus, directory, bulkSources) as SubjectStatusRow[],
       matrix: sectionOf(rec, 'matrix', SECTION_CAPS.matrix, coerceMatrixRow, directory, bulkSources) as MatrixRow[],
       template,
+      ...(coverage !== undefined ? { coverage } : {}),
     },
     unknownKeys,
     bulkSources,
   };
+}
+
+/** coverage 文件引用：相对 directory、不得越界、≤8MB（与 bulk 引用同边界纪律）。 */
+function readCoverageRef(directory: string | undefined, ref: string): string {
+  if (!directory) throw new InputError('COVERAGE_REF_REQUIRES_DIRECTORY');
+  let base: string;
+  try { base = realpathSync(resolve(directory)); } catch { throw new InputError('BULK_DIRECTORY_NOT_FOUND'); }
+  const target = resolve(base, ref);
+  const prefix = base.endsWith(sep) ? base : base + sep;
+  if (target !== base && !target.startsWith(prefix)) throw new InputError('COVERAGE_REF_OUTSIDE_DIRECTORY');
+  let st: import('node:fs').Stats;
+  try { st = statSync(target); } catch { throw new InputError('COVERAGE_FILE_NOT_FOUND'); }
+  if (!st.isFile()) throw new InputError('COVERAGE_FILE_NOT_FOUND');
+  if (st.size > 8_000_000) throw new InputError('COVERAGE_FILE_TOO_LARGE');
+  return readFileSync(target, 'utf8');
 }
 
 function unknownProjectKeys(raw: unknown): string[] {
@@ -337,7 +456,7 @@ function readBulkItems(directory: string, ref: string, cap: number, key: Section
   return { items, notice: `BULK_SOURCE:${key}=${rel}(${items.length} rows)` };
 }
 
-const KNOWN_TEMPLATE_KEYS = new Set(['governanceOrder', 'editChecksQueryType', 'fieldLevelSheetName', 'dynamicSheetName', 'includeProgramming', 'includeSubjectStatus', 'includeMatrix', 'editChecksTestcaseColumns', 'fieldLevelLayout', 'discrepancyTail', 'manualReviewNote', 'sheetHeaders', 'changeMarkStyle', 'sheetOrder', 'templatePath', 'templateMapping']);
+const KNOWN_TEMPLATE_KEYS = new Set(['governanceOrder', 'editChecksQueryType', 'fieldLevelSheetName', 'dynamicSheetName', 'includeProgramming', 'includeSubjectStatus', 'includeMatrix', 'editChecksTestcaseColumns', 'fieldLevelLayout', 'discrepancyTail', 'manualReviewNote', 'sheetHeaders', 'changeMarkStyle', 'sheetOrder', 'templatePath', 'templateMapping', 'useRegistry']);
 
 /** template 配置宽容归一：未知键上报（记 `template.键`）；非法治理顺序/表名硬拒。 */
 function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOptions {
@@ -437,6 +556,7 @@ function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOpti
     sheetOrder: sheetOrderRaw === undefined || sheetOrderRaw === null ? undefined : [...sheetOrderRaw as string[]],
     templatePath,
     templateMapping,
+    useRegistry: asBool(rec.useRegistry) ?? undefined,
   };
 }
 

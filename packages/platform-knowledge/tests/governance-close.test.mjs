@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../src/service.ts';
 import { createValidationReceipt } from '../src/validation-protocol.ts';
+// 内容激活要求回执携带真实退出证据（V-01 与 V-02 同口径）；期望激活的回执一律带上。
+const EXIT_PROOF = { exit: { outcome: 'COMPLETED', code: 0 } };
 import { digest } from '../src/schema.ts';
 import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
@@ -36,7 +38,7 @@ const activate = (service, id, name = 'claimA') => {
     execute: (_r, c) => c.input,
   });
   const request = service.createValidationRequestFor(context, id, record.revision, `suite-${id}`, 'worker-1');
-  const receipt = createValidationReceipt(request, validator.actorId, resultsFor(cases));
+  const receipt = createValidationReceipt(request, validator.actorId, resultsFor(cases), EXIT_PROOF);
   const applied = service.validateWithReceipt(context, id, record.revision, request, receipt, [validator.actorId]);
   assert.equal(applied.state, 'ACTIVE');
   return record;
@@ -127,16 +129,18 @@ test('revalidation requests flag search results, gate on role, and auto-close wh
     execute: (_r, c) => c.input,
   });
   const request2 = service.createValidationRequestFor(context, record.knowledgeId, revised.revision, 'suite-rv2', 'worker-1');
-  const receipt = createValidationReceipt(request2, validator.actorId, resultsFor(cases));
+  const receipt = createValidationReceipt(request2, validator.actorId, resultsFor(cases), EXIT_PROOF);
   service.validateWithReceipt(context, record.knowledgeId, revised.revision, request2, receipt, [validator.actorId]);
   assert.equal(service.revalidationRequests(context, { state: 'OPEN' }).length, 0);
   const cleared = service.search(context).items.find((item) => item.knowledgeId === record.knowledgeId);
   assert.equal(cleared?.revalidationPending, undefined);
   assert.equal(service.revalidationRequests(context, { state: 'DONE' })[0]?.requestId, request.requestId);
 
-  // 人工关闭：operator 可把 OPEN 请求标记 DONE。
+  // 人工关闭：operator 可把 OPEN 请求标记 DONE —— 前提是该修订已有合格验证证据（QA P0-7）。
+  // revised.revision 已经过 CONTENT_CLAIMS 验证 → 允许关闭；「无证据则拒绝」见下一个测试块。
   const manual = service.requestRevalidation(context, operator, { knowledgeId: record.knowledgeId, revision: revised.revision, reasonCode: 'OTHER' });
   service.resolveRevalidation(context, manual.request.requestId, operator);
+  assert.equal(service.revalidationRequests(context, { state: 'OPEN' }).length, 0);
   assert.equal(service.revalidationRequests(context, { state: 'OPEN' }).length, 0);
 });
 

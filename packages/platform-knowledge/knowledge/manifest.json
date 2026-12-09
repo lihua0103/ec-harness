@@ -1,6 +1,49 @@
 {
   "schemaVersion": 2,
   "pluginId": "ec-platform-knowledge",
+  "clinicalRoles": [
+    {
+      "id": "clinical.pm",
+      "version": "1.0.0",
+      "topics": ["project-management", "delivery"],
+      "capabilities": ["clinical.project-management"],
+      "priority": 100,
+      "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release."
+    },
+    {
+      "id": "clinical.dbd",
+      "version": "1.0.0",
+      "topics": ["database-design", "data-management"],
+      "capabilities": ["clinical.database-design"],
+      "priority": 100,
+      "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation."
+    },
+    {
+      "id": "clinical.dm",
+      "version": "1.0.0",
+      "topics": ["review", "data-management"],
+      "capabilities": ["clinical.review", "clinical.data-management"],
+      "priority": 100,
+      "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check."
+    },
+    {
+      "id": "clinical.stats",
+      "version": "1.0.0",
+      "topics": ["analysis", "review"],
+      "capabilities": ["clinical.statistics", "clinical.review"],
+      "priority": 100,
+      "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions."
+    },
+    {
+      "id": "clinical.medical",
+      "version": "1.0.0",
+      "topics": ["medical-review", "review"],
+      "capabilities": ["clinical.medical-review"],
+      "priority": 100,
+      "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review."
+    }
+  ],
+
   "owner": "平台知识服务负责人",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {

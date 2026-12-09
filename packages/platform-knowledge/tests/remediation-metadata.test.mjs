@@ -26,7 +26,7 @@ test('L01 request metadata cannot enter events, withdrawal ledger or backup', as
   const request = service.createValidationRequestFor(context, record.knowledgeId, record.revision, 'synthetic', 'executor-1');
   const receipt = createValidationReceipt(request, 'executor-1', cases.map(c => ({
     id: c.id, group: c.group, passed: true, actualDigest: digest(c.input), expectedDigest: digest(c.expected),
-  })));
+  })), { exit: { outcome: 'COMPLETED', code: 0 } }); // 内容激活要求真实退出证据
   const applied = service.validateWithReceipt(context, record.knowledgeId, record.revision, request, receipt, ['executor-1']);
   assert.equal(applied.state, 'ACTIVE');
   // 可信引用：必须命中本次已应用的 ACTIVATED 回执摘要，而不是任意 64 位句柄。

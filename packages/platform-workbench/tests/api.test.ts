@@ -397,6 +397,20 @@ test('findings reads and the key-aligned diff address their exact resources (E1-
   ]);
 });
 
+test('clinical role judgments read their exact resource and pass the document through (target §6)', async () => {
+  const seen: string[] = [];
+  const doc = { protocol: 'clinical-role-judgment/1', roles: [{ id: 'clinical.dm', version: '1.0.0', verdict: 'endorse', claims: [] }] };
+  const api = new Api('', fakeFetch((url) => {
+    seen.push(url);
+    return { status: 200, body: { document: url.includes('r%2F1') ? doc : null } };
+  }));
+  const withDocument = await api.runClinicalJudgments('r/1');
+  assert.equal(withDocument.document?.protocol, 'clinical-role-judgment/1');
+  const absent = await api.runClinicalJudgments('r2');
+  assert.equal(absent.document, null);
+  assert.deepEqual(seen, ['/api/runs/r%2F1/clinical-judgments', '/api/runs/r2/clinical-judgments']);
+});
+
 test('catalog reads use the approved-catalog endpoint with keyset parameters (W5/R2)', async () => {
   const seen: string[] = [];
   const api = new Api('', fakeFetch((url) => {
@@ -443,4 +457,37 @@ test('a legacy review decision never sends an unexpected manifest digest (W5/R4)
   assert.ok(body);
   assert.deepEqual(body, { decision: 'REJECTED', expectedRevision: 1, note: '旧记录，仅绑定 Run' });
   assert.equal('expectedManifestDigest' in body, false);
+});
+
+// ── x-sync-reason：宿主把模型路由失败原因放响应头，前端必须透传 ──────────────
+
+test('a model-route failure surfaces the x-sync-reason header as the error detail', async () => {
+  const reason = encodeURIComponent('[控制面目录] 写入被拒（400）：MODEL_CATALOG_INVALID');
+  const api = new Api('', (async () => ({
+    ok: false,
+    status: 502,
+    text: async () => JSON.stringify({ ok: false, code: 'MODEL_ROUTE_FAILED' }),
+    headers: { get: (name: string) => (name.toLowerCase() === 'x-sync-reason' ? reason : null) },
+  })) as never);
+  await assert.rejects(
+    () => api.saveModelRoute({ provider: 'p', displayName: 'P', models: [{ id: 'm' }] }),
+    (error: unknown) =>
+      error instanceof PlatformApiError &&
+      error.code === 'MODEL_ROUTE_FAILED' &&
+      error.status === 502 &&
+      error.message.includes('MODEL_CATALOG_INVALID'),
+  );
+});
+
+test('a model-route failure without x-sync-reason keeps the bare code', async () => {
+  const api = new Api('', (async () => ({
+    ok: false,
+    status: 502,
+    text: async () => JSON.stringify({ ok: false, code: 'MODEL_ROUTE_FAILED' }),
+    headers: { get: () => null },
+  })) as never);
+  await assert.rejects(
+    () => api.saveModelRoute({ provider: 'p', displayName: 'P', models: [{ id: 'm' }] }),
+    (error: unknown) => error instanceof PlatformApiError && error.code === 'MODEL_ROUTE_FAILED' && error.message === 'MODEL_ROUTE_FAILED',
+  );
 });

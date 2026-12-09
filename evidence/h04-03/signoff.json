@@ -1,0 +1,11 @@
+{
+  "ticket": "H04-03",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：R0-R6/A10-A16 工程侧复验；真实宿主与灾备待 QA 环境",
+  "signer": "dev:qa",
+  "role": "QA_LEAD",
+  "date": "2026-12-05",
+  "evidence_ref": "evidence/h04-03/rc-reverify.json + docs/H-DECISION-H04-03-20261205.md",
+  "note": "开发阶段默认角色账号（synthetic）签署；线下人工复核后须由具名人员重签，本记录不构成临床/生产证据。"
+}

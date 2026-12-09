@@ -34,6 +34,7 @@ import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { InputCommit, RunRecord } from './store.js';
 import { PlatformError, WorkerNotStartedError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
 import { verifyInstalledArtifacts } from './artifact-verify.js';
+import { knowledgeBindingArtifact } from './knowledge-binding.js';
 import {
   DOMAIN_CONTROL_FILE,
   PosixProcessGroupSupervisor,
@@ -161,10 +162,18 @@ export function declaredEgressHosts(patchTexts: ReadonlyArray<string>): string[]
   }
   return [...hosts];
 }
+/** 出网白名单：fail-closed。未配置（空数组）时**拒绝任何已声明出网主机**，而不是放行全部——
+ *  否则「忘了配 allowlist」就等于「没有任何出网限制」，与 worker.ts 里「未配置即拒绝」的承诺相反。
+ *  需要放开时显式写 `['*']`（部署方签署的显式决定），而不是靠遗漏配置。 */
 export function assertEgressAllowlist(patchTexts: ReadonlyArray<string>, allowlist: ReadonlyArray<string>): void {
-  if (!allowlist.length) return;
+  const declared = declaredEgressHosts(patchTexts);
+  if (declared.length === 0) return; // 没有任何出网声明，无需校验
+  if (!allowlist.length) {
+    throw new PlatformError('WORKER_EGRESS_NOT_ALLOWLISTED', `allowlist unset; declared hosts: ${declared.join(',')}`);
+  }
+  if (allowlist.includes('*')) return; // 显式全放行（须部署方书面批准）
   const allowed = new Set(allowlist.map((host) => host.toLowerCase()));
-  const offenders = declaredEgressHosts(patchTexts).filter((host) => !allowed.has(host));
+  const offenders = declared.filter((host) => !allowed.has(host));
   if (offenders.length) {
     throw new PlatformError('WORKER_EGRESS_NOT_ALLOWLISTED', offenders.join(','));
   }
@@ -293,8 +302,20 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
   }
 
   /** Terminate the whole tree. A bound job supervisor terminates the complete OS domain; without
-   *  one, Windows uses taskkill /T and POSIX kills the process group. */
-  private async killTree(pid: number, stillOwned: () => boolean, domain?: DomainLaunch): Promise<void> {
+   *  one, Windows uses taskkill /T and POSIX kills the process group.
+   *
+   *  `killDirect` terminates the owned child handle itself and is the last resort: taskkill has to
+   *  spawn another process, and under load that spawn can exceed the whole kill budget (the call
+   *  above then returns without having killed anything — its callback carries no usable reason).
+   *  REG-08 实证：两例「子进程不理会 cancel」的用例在满载下各留下一个永不退出的孤儿，把整个
+   *  测试套件挂到门禁硬超时。树杀先走（要趁根进程还活着才能遍历后代），回调一到或超时，只要子进程
+   *  仍归本执行器所有，就对句柄兜底终止——worker 绝不比它的执行器活得更久。 */
+  private async killTree(
+    pid: number,
+    stillOwned: () => boolean,
+    domain?: DomainLaunch,
+    killDirect?: () => void,
+  ): Promise<void> {
     if (pid <= 0 || !stillOwned()) return;
     if (domain) {
       // Job-wide termination; the supervisor proves the drain (ActiveProcesses == 0) itself.
@@ -303,15 +324,17 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     }
     const timeout = this.config.killTimeoutMs ?? 5000;
     if (process.platform === 'win32') {
+      // taskkill 只拿半个预算：必须给句柄兜底留出在预算内生效的时间。
       await new Promise<void>((resolveKill) => {
-        execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout }, () => resolveKill());
+        execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: Math.max(200, timeout >> 1) }, () => resolveKill());
       });
-      return;
+    } else {
+      try { process.kill(-pid, 'SIGTERM') } catch { /* already gone */ }
+      await delay(Math.min(timeout, 2000));
+      if (!stillOwned()) { if (killDirect) killDirect(); return; }
+      try { process.kill(-pid, 'SIGKILL') } catch { /* already gone */ }
     }
-    try { process.kill(-pid, 'SIGTERM') } catch { /* already gone */ }
-    await delay(Math.min(timeout, 2000));
-    if (!stillOwned()) return;
-    try { process.kill(-pid, 'SIGKILL') } catch { /* already gone */ }
+    if (stillOwned() && killDirect) killDirect();
   }
 
   async dispatch(input: Parameters<RunExecutor['dispatch']>[0]): Promise<RunLaunch> {
@@ -392,6 +415,17 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
         throw new PlatformError('WORKER_MODEL_ROUTE_MISMATCH', `model=${model.adapter} worker=${this.config.adapter}`);
       }
     }
+    // FR-004：OFF 臂结构化禁用知识消费——Run 的 knowledge.declaration 必须为 'declared-none'
+    // 且 records 为空；否则拒绝派发（防止 OFF 臂静默绑定已发布知识快照）。
+    const knowledge = (run as RunRecord & { knowledge?: { declaration?: string; records?: unknown[] } }).knowledge;
+    if (knowledge?.declaration === 'declared-none') {
+      if (!Array.isArray(knowledge.records) || knowledge.records.length > 0) {
+        throw new PlatformError(
+          'WORKER_KNOWLEDGE_OFF_ARM_INVALID',
+          `run=${run.runId}: OFF 臂 knowledge.records 必须为空数组`,
+        );
+      }
+    }
     // WP1: same installed-byte rule as the in-process entrance, before any input is consumed.
     // DP03: the managed entrance additionally requires a complete path declaration; a partial
     // map would otherwise let unlisted capabilities run on unverified bytes.
@@ -466,6 +500,15 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     await mkdir(jobDir, { recursive: true });
     const jobPath = join(jobDir, 'job.json');
     const prompt = workerPrompt(run, plan, workspace, inputs);
+    // (i) Run 知识绑定随单投递（child-process 模式同款）：绑定文件 + per-run patch 进 job 目录，
+    // worker 宿主快照解析器本地未命中（worker-home 存储分离）时读文件还原，与对话路径同源。
+    const harnessPatches = [...(this.config.patches ?? [])];
+    const bindingArtifact = knowledgeBindingArtifact(run, join(jobDir, 'knowledge-binding.json'));
+    if (bindingArtifact) {
+      await writeFile(join(jobDir, 'knowledge-binding.json'), JSON.stringify(bindingArtifact.file, null, 2), { mode: 0o600 });
+      await writeFile(join(jobDir, 'knowledge-binding.patch.yml'), bindingArtifact.patchYaml, { mode: 0o600 });
+      harnessPatches.push(join(jobDir, 'knowledge-binding.patch.yml'));
+    }
     await writeFile(jobPath, JSON.stringify({
       runId: run.runId,
       prompt,
@@ -474,7 +517,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       harness: {
         profile: this.config.profile,
         dshHome: runHome,
-        ...(this.config.patches?.length ? { patches: this.config.patches } : {}),
+        ...(harnessPatches.length ? { patches: harnessPatches } : {}),
         ...(model?.provider ?? this.config.provider ? { provider: model?.provider ?? this.config.provider } : {}),
         ...(model?.model ?? this.config.model ? { model: model?.model ?? this.config.model } : {}),
         ...(model?.options.reasoningEffort ? { reasoningEffort: model.options.reasoningEffort } : {}),
@@ -489,12 +532,21 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     const runnerFile = await stat(runner).then((info) => info.isFile()).catch(() => false);
     if (!runnerFile) throw new PlatformError('WORKER_RUNNER_MISSING', runner);
     // P0-3：子进程环境白名单——只透传运行必需的变量，绝不展开控制面 process.env。
+    // H01-05：直接构造入口（未显式声明 envAllowlist）默认最小白名单，而非全量继承；
+    //  合成红标 env / 兄弟目录凭据不可见。受管 child-process 部署由 validateConfig 强制
+    //  显式 envAllowlist（可为空数组），此处默认白名单是开发替身的失败关闭兜底。
+    //  显式 developmentDouble 豁免：开发替身不强制 OS 域隔离，保持全量继承（仅测试用）。
+    const DEFAULT_ENV_ALLOWLIST = [
+      'PATH', 'Path', 'SystemRoot', 'windir', 'TEMP', 'TMP', 'USERPROFILE',
+      'HOMEDRIVE', 'HOMEPATH', 'ComSpec', 'PATHEXT',
+      'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+    ];
+    const envAllowlist = this.config.envAllowlist
+      ?? (this.config.developmentDouble === true ? undefined : DEFAULT_ENV_ALLOWLIST);
     const env: NodeJS.ProcessEnv =
-      this.config.envAllowlist !== undefined
-        ? { DSH_HOME: runHome }
-        : { ...process.env, DSH_HOME: runHome };
-    if (this.config.envAllowlist) {
-      for (const name of this.config.envAllowlist) {
+      envAllowlist === undefined ? { ...process.env, DSH_HOME: runHome } : { DSH_HOME: runHome };
+    if (envAllowlist) {
+      for (const name of envAllowlist) {
         // Defense at spawn as well as configuration parsing: direct executor callers must
         // not override the job's home. Windows treats environment keys case-insensitively.
         if (name.toUpperCase() === 'DSH_HOME') continue;
@@ -682,7 +734,10 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       if (!parentExited) {
         write({ type: 'cancel' });
         // Never issue a kill against a PID after its owned handle has exited.
-        killing ??= this.killTree(pid, () => !parentExited, domainLaunch).catch(() => {});
+        killing ??= this.killTree(pid, () => !parentExited, domainLaunch, () => {
+          // 对句柄本身终止：不派生新进程，满载下也能在预算内生效（见 killTree）。
+          try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        }).catch(() => {});
       }
       const observed = await observeWithin(exited.then(() => true), killTimeout, false);
       return observed ? settle() : false;
@@ -787,6 +842,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
             finalResponse: manifest.summary,
             sessionId: result.sessionId,
             artifacts: manifest.artifacts,
+            ...(manifest.clinicalRoleJudgments !== undefined ? { clinicalRoleJudgments: manifest.clinicalRoleJudgments } : {}),
             finishReason,
             ...(manifest.status === 'failed' ? { error: manifest.summary || 'WORKER_REPORTED_FAILURE' } : {}),
           }
@@ -828,6 +884,19 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     if (active) return active.stop();
     if (preparing) return false;
     return this.readEvidence(launchId) ?? false;
+  }
+
+  /** 确定性收尾：直接终止本执行器拥有的每一个子进程句柄，不等杀树预算、也不要求停树证明。
+   *  `cancel()` 给不出「绝无残留」的保证——它只等一个预算，退出未被证明时保留所有权；而进程关闭
+   *  与测试收尾必须能保证「没有 worker 比执行器活得更久」（REG-08：孤儿持有 stdio 管道，会让宿主
+   *  进程的事件循环排不空）。收尾不是证据：退出证明仍只由正常的 settle() 路径记录。 */
+  async close(): Promise<void> {
+    const owned = [...this.active.values()];
+    for (const entry of owned) {
+      try { entry.child.kill('SIGKILL'); } catch { /* already gone */ }
+    }
+    await Promise.all(owned.map((entry) =>
+      observeWithin(entry.exited.then(() => undefined), this.config.killTimeoutMs ?? 5000, undefined)));
   }
 }
 

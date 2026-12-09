@@ -192,7 +192,7 @@ export function apply(ctx: Context): void {
         '获取Manual/Medical通用成功纠错方法。可选headersJson返回全部原始标题与非强制语义线索；不丢未知列，不执行或替代AI需求理解。',
       parameters: {
         headersJson: { type: 'string', description: '可选标题字符串数组JSON；只提供导航，不设固定schema。' },
-        runId: { type: 'string' as const, description: '可选当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE）；省略时检索活库并标注 retrieval=LIVE。' },
+        runId: { type: 'string' as const, required: true as const, description: '当前 Run 的 ID（必填）：按该 Run 绑定快照检索（只含 ACTIVE）。省略即拒绝，不提供活库回落。' },
       },
       output,
       async execute(args, exec) {
@@ -211,43 +211,42 @@ export function apply(ctx: Context): void {
             columnHints: suggestManualColumnRoles(headers),
             authoritative: false,
           };
-          const runId = typeof args.runId === 'string' ? args.runId : undefined;
-          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照；省略时维持活库并如实标注 retrieval=LIVE。
-          if (runId) {
-            try {
+          // H02-05/REG-06：受管消费必须 runId。省略/空白一律结构化拒绝（retrieval=NONE），不回落活库——
+          // 活库集合未冻结，正式任务用它等于绕开 Run 绑定。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            return {
+              ...base,
+              retrieval: 'NONE',
+              ok: false,
+              code: 'KNOWLEDGE_RUN_ID_REQUIRED',
+              detail: '受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。',
+            };
+          }
+          try {
+            return {
+              ...base,
+              retrieval: 'PINNED_SNAPSHOT',
+              ...knowledge.searchPinnedForRun(
+                { pluginId: LISTING_PLUGIN_ID, scenario: 'manual' },
+                runId,
+                { states: ['ACTIVE'], topics: ['manual'], limit: 100 },
+              ),
+              notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+            };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
               return {
                 ...base,
                 retrieval: 'PINNED_SNAPSHOT',
-                ...knowledge.searchPinnedForRun(
-                  { pluginId: LISTING_PLUGIN_ID, scenario: 'manual' },
-                  runId,
-                  { states: ['ACTIVE'], topics: ['manual'], limit: 100 },
-                ),
-                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+                ok: false,
+                code: message,
+                detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
               };
-            } catch (error) {
-              const message = error instanceof Error ? error.message : '';
-              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
-                return {
-                  ...base,
-                  retrieval: 'PINNED_SNAPSHOT',
-                  ok: false,
-                  code: message,
-                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
-                };
-              }
-              throw error;
             }
+            throw error;
           }
-          return {
-            ...base,
-            retrieval: 'LIVE',
-            ...knowledge.search(
-              { pluginId: LISTING_PLUGIN_ID, scenario: 'manual' },
-              { states: ['ACTIVE', 'CANDIDATE'], topics: ['manual'], limit: 100 },
-            ),
-            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
-          };
         });
       },
     }),
@@ -259,7 +258,7 @@ export function apply(ctx: Context): void {
         '按需检索已交付Manual、PK BE、PK SAD/MAD的通用成功纠错方法。Medical复用Manual；方法不替代当前项目需求，不加载旧业务答案。',
       parameters: {
         topic: { type: 'string', required: true, enum: [...METHOD_TOPICS] },
-        runId: { type: 'string' as const, description: '可选当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE）；省略时检索活库并标注 retrieval=LIVE。' },
+        runId: { type: 'string' as const, required: true as const, description: '当前 Run 的 ID（必填）：按该 Run 绑定快照检索（只含 ACTIVE）。省略即拒绝，不提供活库回落。' },
       },
       output,
       async execute(args, exec) {
@@ -284,45 +283,43 @@ export function apply(ctx: Context): void {
                   : topic === 'pk'
                     ? ['pk']
                     : [topic];
-          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照；省略时维持活库并如实标注 retrieval=LIVE。
-          const runId = typeof args.runId === 'string' ? args.runId : undefined;
-          if (runId) {
-            try {
+          // H02-05/REG-06：受管消费必须 runId。省略/空白一律结构化拒绝（retrieval=NONE），不回落活库。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            return {
+              source: 'platform-knowledge',
+              seedVersion: LISTING_SEED_VERSION,
+              retrieval: 'NONE',
+              ok: false,
+              code: 'KNOWLEDGE_RUN_ID_REQUIRED',
+              detail: '受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。',
+            };
+          }
+          try {
+            return {
+              source: 'platform-knowledge',
+              retrieval: 'PINNED_SNAPSHOT',
+              seedVersion: LISTING_SEED_VERSION,
+              ...knowledge.searchPinnedForRun(
+                { pluginId: LISTING_PLUGIN_ID, scenario: scenarioName[topic] },
+                runId,
+                { states: ['ACTIVE'], topics, limit: 100 },
+              ),
+              notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+            };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
               return {
                 source: 'platform-knowledge',
                 retrieval: 'PINNED_SNAPSHOT',
-                seedVersion: LISTING_SEED_VERSION,
-                ...knowledge.searchPinnedForRun(
-                  { pluginId: LISTING_PLUGIN_ID, scenario: scenarioName[topic] },
-                  runId,
-                  { states: ['ACTIVE'], topics, limit: 100 },
-                ),
-                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+                ok: false,
+                code: message,
+                detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
               };
-            } catch (error) {
-              const message = error instanceof Error ? error.message : '';
-              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
-                return {
-                  source: 'platform-knowledge',
-                  retrieval: 'PINNED_SNAPSHOT',
-                  ok: false,
-                  code: message,
-                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
-                };
-              }
-              throw error;
             }
+            throw error;
           }
-          return {
-            source: 'platform-knowledge',
-            retrieval: 'LIVE',
-            seedVersion: LISTING_SEED_VERSION,
-            ...knowledge.search(
-              { pluginId: LISTING_PLUGIN_ID, scenario: scenarioName[topic] },
-              { states: ['ACTIVE', 'CANDIDATE'], topics, limit: 100 },
-            ),
-            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
-          };
         });
       },
     }),

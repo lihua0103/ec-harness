@@ -21,5 +21,11 @@
   ],
   "capabilityId": "ec.listing.develop",
   "knowledgePluginId": "dm-listing",
-  "capabilityVersion": "1.0.0"
+  "capabilityVersion": "1.0.0",
+  "clinicalRoleTopicHints": {
+    "als_form_visit_matrix": ["database-design", "data-management"],
+    "protocol_schedule_table": ["review", "data-management"],
+    "listing_output": ["review", "analysis"],
+    "summary_report": ["project-management", "delivery"]
+  }
 }

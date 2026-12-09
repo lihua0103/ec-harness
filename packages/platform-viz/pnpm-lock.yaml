@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@ec-clinical/platform-workbook':
+        specifier: link:../platform-workbook
+        version: link:../platform-workbook
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

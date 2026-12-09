@@ -48,6 +48,9 @@ export interface KnowledgeReleaseRecord {
     approver: string;
     prevReleaseId?: string;
     state: 'CURRENT' | 'WITHDRAWN';
+    /** H04-01/QA P0-4：发布阶段必须持久化（STAGED→SHADOW→CANARY→ACTIVE），
+     *  否则阶段推进的 from 由调用方自报，可跳级。 */
+    stage?: 'STAGED' | 'SHADOW' | 'CANARY' | 'ACTIVE';
     createdAt: string;
 }
 export interface KnowledgeReleasePointer {

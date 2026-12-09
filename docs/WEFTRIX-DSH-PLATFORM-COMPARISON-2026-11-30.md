@@ -131,7 +131,7 @@ Cordis 一切皆插件、注册随 effect 回滚；profile → bundle → patch 
 | dm-dvp 13 个 `execute` 全部不接收 `exec`；listing 10/19、viz 12/16、participants 8/11 接收 | 各插件 `index.ts` | §6.2 L162 | 中（异步解析不可取消） |
 | 59/64 工具 output schema 是无字段信封（`additionalProperties:true`，`render` 全 `JSON.stringify`） | 各插件 `output` 定义；dm-viz 3 个 typed output 是样板 | §6.1 L156 实质未达 | 中 |
 | `platform-knowledge/src/catalogue.ts` 硬编码 20 条 `dm-dvp.*` 知识 ID 并经 `cordis.patch.yml:3` 默认装配 | `catalogue.ts:34-53` | §3.3 L104"公共包不得因具体业务插件 ID 增加专用内容" | 中（见 §六.3） |
-| dm-dvp 默认（开关文件缺失时 `dataSecurity=true`）按 sheet 名拒读 Cover/Approval | `parse.ts:43-47`、`inputs.ts:174, 209-222`、`data-boundary.ts:78-87` | 与 §8 L189、ADR-0001 §2 冲突；但 ADR-0001 §3 又保留 DVP 领域边界 | 需裁定（§六.1） |
+| dm-dvp 默认（开关文件缺失时 `dataSecurity=true`）按 sheet 名拒读 Cover/Approval | `parse.ts:43-47`、`inputs.ts:174, 209-222`、`data-boundary.ts:78-87` | 与 §8 L189、ADR-0001 §2 冲突；但 ADR-0001 §3 又保留 DVP 领域边界 | 需裁定（§六.1）。**2026-12-05 更正**：产品代码已无 `dataSecurity` 分支，本行不再是现状描述，仅保留为历史对比 |
 | `platform-workbench` 导出 `./src/*`，仓库内仅自身测试引用 | `package.json` exports | §5.1 L132 | 低 |
 | `boundary-baseline.json` 23 条登记已全部过时；检查器只提示不失败 | 检查器输出 | §1.1"不设存量豁免"与基线机制有张力 | 低（运行 `--update-baseline` 收缩） |
 | 插件互引、插件被平台包 import：未发现；`Manual/Medical/PK/Report` 字面量未进入平台包；4 插件知识 manifest 通过 5 条检查器规则 | — | — | — |

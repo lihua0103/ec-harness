@@ -19,6 +19,7 @@ import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 // 写入侧只接受租户上下文（pluginId/orgId/region）；绑定/Run 侧仍带具体项目。
 const tenant = { pluginId: 'demo', orgId: 'acme', region: 'eu' };
 const context = { ...tenant, projectId: 'P-1' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 
 /** L01 之后写入只接受受限合成抽象：claimK1 是审定目录条目（claims=['claim k1']）。 */
 const activate = async (service) => {
@@ -34,7 +35,7 @@ const activate = async (service) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  return service.validate(tenant, seed.knowledgeId, captured.revision, 'suite-consume');
+  return service.validate(tenant, seed.knowledgeId, captured.revision, 'suite-consume', validator);
 };
 
 /** 中心知识服务（唯一写者）；Worker 侧只有 HTTP 消费端，没有本地库。 */

@@ -1,0 +1,13 @@
+{"at":"2026-12-05T15:23:25.886Z","step":"00 合成 store 就绪","status":"PASS","detail":{"works":1,"runs":2,"storeSha256":"4fb06460d1ce7fe29ceea19fdca7db700097d68fbd716a79cf0b0066535b387b"}}
+{"at":"2026-12-05T15:23:25.938Z","step":"01 备份完成","status":"PASS","detail":{"manifest":"C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\d27-drill-m4285j\\backup-clean\\manifest.json","storeBytes":20480,"storeDigest":"501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415","artifactFiles":2}}
+{"at":"2026-12-05T15:23:25.942Z","step":"02 干净备份校验通过","status":"PASS","detail":{"ok":true,"problems":[]}}
+{"at":"2026-12-05T15:23:25.981Z","step":"03 篡改备份内 store 一个字节","status":"PASS","detail":{"offset":10240,"before":0,"after":255}}
+{"at":"2026-12-05T15:23:25.984Z","step":"04 篡改备份校验被拒绝","status":"PASS","detail":{"ok":false,"problems":["STORE_DIGEST_MISMATCH"]}}
+{"at":"2026-12-05T15:23:25.986Z","step":"05 篡改备份恢复被阻止且目标不落盘","status":"PASS","detail":{"blocked":true,"code":"BACKUP_VERIFY_FAILED","targetExists":false}}
+{"at":"2026-12-05T15:23:26.005Z","step":"06 干净备份恢复成功","status":"PASS","detail":{"ok":true}}
+{"at":"2026-12-05T15:23:26.006Z","step":"07 恢复 store 字节摘要与清单一致","status":"PASS","detail":{"restoredDigest":"501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415","manifestDigest":"501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415"}}
+{"at":"2026-12-05T15:23:26.008Z","step":"08 恢复产物字节逐项一致","status":"PASS","detail":{"aBinDigest":"945b59e082015436805d661f24ec2ee92b93c6c36ed52f5717a45224419c3c23","aBinExpected":"945b59e082015436805d661f24ec2ee92b93c6c36ed52f5717a45224419c3c23"}}
+{"at":"2026-12-05T15:23:26.009Z","step":"09 恢复库数据行与原始逐项相等","status":"PASS","detail":{"works":1,"runs":2}}
+{"at":"2026-12-05T15:23:26.009Z","step":"08/审计 DEAD_LETTER_REPLAY","status":"INFO","detail":{"actorId":"session:d27-drill","kind":"operator","allowed":true,"reason":"AUTHORIZED"}}
+{"at":"2026-12-05T15:23:26.009Z","step":"08/审计 DEAD_LETTER_REPLAY","status":"INFO","detail":{"actorId":"service:d27-drill","kind":"service","allowed":false,"reason":"PLATFORM_AUTHORIZATION_DENIED"}}
+{"at":"2026-12-05T15:23:26.009Z","step":"10 死信重放授权：操作者放行、非操作者拒绝且两类尝试均留审计","status":"PASS","detail":{"operatorAllowed":true,"serviceDenied":true,"serviceDenyCode":"PLATFORM_AUTHORIZATION_DENIED","auditEvents":2}}

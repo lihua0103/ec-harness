@@ -86,7 +86,7 @@ test('parseRulesJson：数组与 {crossField} 两种形态，垃圾输入显式�
 
 const baseDynamic = (): DynamicSpec => ({
   id: 'DY-001', changeMark: null, formName: 'VS', fieldName: 'VSPOS', type: 'Dynamic Field',
-  visits: 'All', discrepancyText: '', condition: '', issues: [],
+  visits: 'All', discrepancyText: 'Check position per visit.', condition: '', issues: [],
 });
 
 test('validateDynamic：8 枚举全通过，越枚举/缺项记诊断不硬拒', () => {
@@ -97,6 +97,8 @@ test('validateDynamic：8 枚举全通过，越枚举/缺项记诊断不硬拒',
   assert.ok(validateDynamic({ ...baseDynamic(), type: 'Show' }).includes('DYNAMIC_TYPE_UNRECOGNIZED:Show'));
   assert.ok(validateDynamic({ ...baseDynamic(), type: '' }).includes('MISSING_TYPE'));
   assert.ok(validateDynamic({ ...baseDynamic(), id: '' }).includes('MISSING_UNIQUE_ID'));
+  assert.ok(validateDynamic({ ...baseDynamic(), formName: '' }).includes('MISSING_FORM_NAME'));
+  assert.ok(validateDynamic({ ...baseDynamic(), discrepancyText: '' }).includes('MISSING_DISCREPANCY_TEXT'));
   // 大小写/拼写漂移不静默归一，如实上报（与 Query Type 对称）。
   assert.ok(validateDynamic({ ...baseDynamic(), type: 'dynamic field' }).includes('DYNAMIC_TYPE_UNRECOGNIZED:dynamic field'));
 });

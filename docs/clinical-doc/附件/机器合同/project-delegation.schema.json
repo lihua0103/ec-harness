@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "issuer",
+    "audience",
+    "subjectService",
+    "orgId",
+    "region",
+    "projectId",
+    "actions",
+    "issuedAt",
+    "expiresAt",
+    "grantRef",
+    "credentialId"
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    }
+  },
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "issuer": {
+      "$ref": "#/$defs/id"
+    },
+    "audience": {
+      "$ref": "#/$defs/id"
+    },
+    "subjectService": {
+      "$ref": "#/$defs/id"
+    },
+    "orgId": {
+      "$ref": "#/$defs/id"
+    },
+    "region": {
+      "$ref": "#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "runId": {
+      "$ref": "#/$defs/id"
+    },
+    "roleRef": {
+      "$ref": "#/$defs/id"
+    },
+    "leaseEpoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "issuedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "grantRef": {
+      "$ref": "#/$defs/id"
+    },
+    "credentialId": {
+      "$ref": "#/$defs/id"
+    }
+  },
+  "dependentRequired": {
+    "leaseEpoch": [
+      "runId",
+      "roleRef"
+    ],
+    "roleRef": [
+      "runId"
+    ]
+  }
+}

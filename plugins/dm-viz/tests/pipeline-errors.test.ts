@@ -23,8 +23,9 @@ async function withHost(
     registerContribution: () => () => {},
     registerAgentManifest: () => () => {},
     importSeeds: () => ({ imported: 0, revised: 0, conflicts: [], digest: 'synthetic-seed-fixture' }),
-    search,
-  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'search'>;
+    // H02-05/REG-06：受管消费必须 runId——方法工具只走 Run 固定快照，故障注入点随之改为 searchPinnedForRun。
+    searchPinnedForRun: search,
+  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'searchPinnedForRun'>;
   try {
     ctx.provide('systemPrompt', prompt);
     await ctx.plugin(Tools);
@@ -90,7 +91,7 @@ for (const failure of [
   test(`P07: dm_viz_methods ${failure.label} becomes sanitized isError`, async () => {
     let calls = 0;
     await withHost(() => { calls++; throw failure.make(); }, async (invoke) => {
-      const result = await invoke('dm_viz_methods', { topic: 'pipeline' });
+      const result = await invoke('dm_viz_methods', { topic: 'pipeline', runId: 'run-p07' });
       assert.equal(calls, 1, 'failure must originate inside the real tool body');
       const expected = failure.label.includes('permission') ? 'VIZ_PERMISSION_DENIED' : 'VIZ_OPERATION_FAILED';
       assertSanitizedFailure(result, expected);
@@ -110,7 +111,7 @@ for (const kind of ['AbortError', 'ASK_ABORTED'] as const) {
       controller.abort(error);
       throw error;
     }, async (invoke) => {
-      const result = await invoke('dm_viz_methods', { topic: 'pipeline' }, controller.signal);
+      const result = await invoke('dm_viz_methods', { topic: 'pipeline', runId: 'run-p07' }, controller.signal);
       assert.equal(calls, 1, 'do not merely test a host pre-dispatch cancellation');
       assertSanitizedFailure(result, 'VIZ_OPERATION_CANCELLED');
       assert.deepEqual(result.error?.info, { name: 'AbortError', code: 'ABORTED' });
@@ -121,7 +122,7 @@ for (const kind of ['AbortError', 'ASK_ABORTED'] as const) {
 test('P07: pre-cancelled dm_viz_methods never enters the dependency', async () => {
   let calls = 0;
   await withHost(() => { calls++; throw new Error(diagnostic); }, async (invoke) => {
-    const result = await invoke('dm_viz_methods', { topic: 'pipeline' }, AbortSignal.abort(new Error(diagnostic)));
+    const result = await invoke('dm_viz_methods', { topic: 'pipeline', runId: 'run-p07' }, AbortSignal.abort(new Error(diagnostic)));
     assert.equal(calls, 0);
     assertSanitizedFailure(result, 'tool call aborted before dispatch');
     assert.deepEqual(result.error?.info, { name: 'AbortError', code: 'ABORTED_BEFORE_DISPATCH' });

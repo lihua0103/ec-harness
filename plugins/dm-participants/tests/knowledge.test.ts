@@ -129,8 +129,11 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       apply(makeContext(bare as unknown as Record<string, unknown>) as never);
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
       assert.ok(methods, '插件装配必须完成并注册方法工具');
-      const payload = (await methods!.execute({ topic: 'channel' }, {})) as unknown as Record<string, any>;
+      const payload = (await methods!.execute({ topic: 'channel', runId: '   ' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
+      // H02-05/REG-06：受管消费必须 runId——省略即结构化拒绝（retrieval=NONE），不回落活库。
+      assert.equal(payload.retrieval, 'NONE');
+      assert.equal(payload.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
       assert.ok(tools.some((tool) => tool.name === 'pt_viz_build'), '普通工具不得因种子降级而缺失');
     } finally { bare.close(); rmSync(bareRoot, { recursive: true, force: true }); }
     tools.length = 0; cleanups.length = 0;
@@ -146,11 +149,16 @@ test('without a deployment checker plugin assembly still mounts and reports seed
         searchPinnedForRun: () => { throw new Error('KNOWLEDGE_RUN_SNAPSHOT_NOT_FOUND'); },
       }) as never);
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
-      const payload = (await methods!.execute({ topic: 'channel' }, {})) as unknown as Record<string, any>;
+      const payload = (await methods!.execute({ topic: 'channel', runId: '   ' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.result.imported, ptSeeds.length);
-      // KT-0i/D-GAP7：省略 runId=活库检索，必须如实标注集合未冻结（含未验证 CANDIDATE）。
-      assert.equal(payload.retrieval, 'LIVE');
-      assert.match(String(payload.notice), /CANDIDATE/);
+      // H02-05/REG-06：受管消费必须 runId——省略/空白即结构化拒绝（retrieval=NONE），活库 search 桩不得被调用。
+      assert.equal(payload.retrieval, 'NONE');
+      assert.equal(payload.ok, false);
+      assert.equal(payload.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
+      const blank = (await methods!.execute({ topic: 'channel', runId: ' ' }, {})) as unknown as Record<string, any>;
+      assert.equal(blank.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
+      const parameters = (methods as unknown as { parameters: { properties: Record<string, unknown>; required: string[] } }).parameters;
+      assert.ok(parameters.required.includes('runId'), 'pt_viz_methods.runId must be required');
       const pinned = (await methods!.execute({ topic: 'channel', runId: 'run-unknown' }, {})) as unknown as Record<string, any>;
       assert.equal(pinned.retrieval, 'PINNED_SNAPSHOT');
       assert.equal(pinned.ok, false);

@@ -185,10 +185,18 @@ export function configureControlService(service: PlatformControlService, config:
           : {}),
       }),
     );
-    // D14：服务模式禁止回落到文件口。异步 HTTP 访问面不能满足同步创建点的绑定，所以部署必须
-    // 注入同步绑定器（knowledgeServiceBinder / InProcessKnowledgeAccess 同进程装配）；否则知识
-    // 应用在创建时以 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 明确拒绝。
-    service.setKnowledgeBindingPolicy('service');
+    // 混合装配（常驻权威服务 + 本地只读库路径）：交互面（偏好/话题/发布/审核代理）走认证 HTTP，
+    // Run 创建绑定保持文件口——快照源读同一权威库的只读快照（bindKnowledgeSnapshot），同步事务
+    // 语义不受 HTTP 异步面限制，且 KA11（控制面只读）不变。仅声明服务 URL 而无本地库路径时
+    // 保持 service 策略失败关闭（HTTP 无法满足同步绑定，D14），绝不静默退回文件口。
+    if (config.knowledgeStorePath !== undefined) {
+      service.setKnowledgeBindingPolicy('development-double');
+    } else {
+      // D14：服务模式禁止回落到文件口。异步 HTTP 访问面不能满足同步创建点的绑定，所以部署必须
+      // 注入同步绑定器（knowledgeServiceBinder / InProcessKnowledgeAccess 同进程装配）；否则知识
+      // 应用在创建时以 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 明确拒绝。
+      service.setKnowledgeBindingPolicy('service');
+    }
   } else if (config.knowledgeStorePath !== undefined) {
     // 显式声明知识库路径 = 显式选择本地只读文件口（开发替身），Run 绑定会记录 bindingMode=file。
     service.setKnowledgeBindingPolicy('development-double');

@@ -2,13 +2,35 @@
  *  表头语义自动对齐、显式映射覆盖、页缺失/表头未解析如实回报。不使用任何真实项目数据。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
-import { transplantToTemplate, TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS, TransplantError, workbookSheetStats } from '../src/template-xlsx.js';
+import { transplantToTemplate, TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS, TransplantError, workbookSheetRowValues, workbookSheetStats } from '../src/template-xlsx.js';
 import { writeDvpWorkbook } from '../src/write.js';
+import { DvpError } from '../src/parse.js';
 import { InputError } from '../src/input.js';
+
+function ecRow(id: string): Record<string, unknown> {
+  return {
+    id, changeMark: 'Add/V1.0', visits: 'All',
+    formName: 'Adverse Event', targetField: 'AE End Date',
+    relatedFields: ['AE Start Date'], queryType: 'Date',
+    discrepancyText: 'End date precedes start date.',
+    logic: 'fire when AE End Date < AE Start Date',
+  };
+}
+
+/** 合成数据页 XML（表头 + 骨架行），供多页母本测试复用。 */
+const dataPageXml = (rows: readonly string[]): string => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+  + rows.join('') + '</sheetData></worksheet>';
+
+const headerRowXml = (headers: readonly string[]): string =>
+  `<row r="1">${headers.map((h, i) => `<c r="${String.fromCharCode(65 + i)}1" s="1" t="inlineStr"><is><t>${h}</t></is></c>`).join('')}</row>`;
+
+const skeletonRowXml = (cols: number): string =>
+  `<row r="2">${Array.from({ length: cols }, (_, i) => `<c r="${String.fromCharCode(65 + i)}2" s="2"/>`).join('')}</row>`;
 
 /** 构造一个带样式池与共享串的最小母本：2 页（Field Edit Checks 数据页 + Manual Review 治理页，
  *  表头前有说明行）。每数据页 1 行表头 + 1 行骨架数据（逐列不同 s=）。 */
@@ -56,6 +78,41 @@ function buildMother(): Buffer {
   };
   return Buffer.from(zipSync(files, { mtime: new Date('2020-01-01T00:00:00Z') }));
 }
+
+test('母本移植：Version History 不继承母本历史行，写入本次运行记录', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-version-history-'));
+  try {
+    // 在最小母本上追加 Version History 页（表头 + 一条母本历史行）。
+    const files = unzipSync(new Uint8Array(buildMother()));
+    files['xl/worksheets/sheet3.xml'] = Buffer.from(dataPageXml([
+      headerRowXml(['Version\r\n版本', 'Version Date\r\n版本日期', 'Modified By\r\n更新者', 'Comments\r\n备注'])
+      + '<row r="2"><c r="A2" t="inlineStr"><is><t>V9.9</t></is></c><c r="B2" t="inlineStr"><is><t>2001-01-01</t></is></c>'
+      + '<c r="C2" t="inlineStr"><is><t>Mother History</t></is></c><c r="D2" t="inlineStr"><is><t>should not survive</t></is></c></row>',
+    ]));
+    files['xl/workbook.xml'] = Buffer.from(strFromU8(files['xl/workbook.xml'])
+      .replace('</sheets>', '<sheet name="Version History" sheetId="3" r:id="rId3"/></sheets>'));
+    files['xl/_rels/workbook.xml.rels'] = Buffer.from(strFromU8(files['xl/_rels/workbook.xml.rels'])
+      .replace('</Relationships>', '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>'));
+    writeFileSync(join(dir, 'mother.xlsx'), Buffer.from(zipSync(files, { mtime: new Date('2020-01-01T00:00:00Z') })));
+
+    const result = writeDvpWorkbook(dir, 'out.xlsx', JSON.stringify({
+      template: {
+        templatePath: 'mother.xlsx',
+        templateMapping: TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS.filter((m) => m.templateSheet === 'Version History'),
+      },
+      project: { dvpVersion: 'V2.0', dvpDate: '2026-12-06', createdBy: 'DM-R1' },
+    }));
+    const receipt = result.template?.receipts.find((r) => r.templateSheet === 'Version History');
+    assert.equal(receipt?.status, 'TRANSPLANTED');
+    assert.equal(receipt?.dataRows, 1, '只写本次运行合成的一条历史行');
+    const rows = workbookSheetRowValues(new Uint8Array(readFileSync(join(dir, 'out.xlsx'))), 'Version History');
+    const text = rows.map((r) => [...r.cells.values()].join('|')).join('\n');
+    assert.ok(text.includes('V2.0') && text.includes('2026-12-06') && text.includes('DM-R1'), text);
+    assert.ok(!text.includes('V9.9') && !text.includes('Mother History'), '母本历史行不得保留：' + text);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('母本移植：治理页/表头逐字节保留，数据行克隆骨架逐格沿用 s=', () => {
   const mother = buildMother();
@@ -150,22 +207,24 @@ test('母本移植：同输入字节可复现（sha256 稳定）', () => {
 test('writeDvpWorkbook 母本移植模式：回执与 UNMAPPED_GENERATED_SHEET 通知', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-transplant-'));
   try {
+    // 用默认两页母本（Field Edit Checks 数据页 + Manual Review 治理页），只提供字段级数据，
+    // 其余生成页缺失如实回报；手动数据页残留旧行（HEADER_ROW_UNRESOLVED + 剔除）。
     writeFileSync(join(dir, 'mother.xlsx'), buildMother());
     const document = JSON.stringify({
-      template: { templatePath: 'mother.xlsx' },
-      manualReview: [{
-        id: 'MR-01', visits: 'All', formName: 'Adverse Event',
-        relatedFields: 'AE Term', reportDescription: 'Reviewer inspects duplicates.',
-        discrepancyText: 'Potential duplicate.', logic: 'fire when AE Term is not missing',
-      }],
+      template: {
+        templatePath: 'mother.xlsx',
+        templateMapping: TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS
+          .filter((m) => m.templateSheet === 'Field Edit Checks')
+          .map((m) => ({ ...m, headerRows: 1, map: { 1: 0, 2: 1, 3: 2 } })),
+      },
+      fieldLevel: [{ changeMark: { action: 'Add', version: 'V2.0' }, formOid: 'AE', formName: 'Adverse Event', fieldOid: 'AEEND', preText: 'End Date', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
     });
     const result = writeDvpWorkbook(dir, 'dvp-transplanted.xlsx', document);
     assert.ok(result.template, 'template 回执存在');
-    const manual = result.template.receipts.find((r) => r.templateSheet === 'Manual Review');
-    assert.equal(manual?.status, 'TRANSPLANTED');
-    assert.equal(manual?.dataRows, 1);
+    const field = result.template.receipts.find((r) => r.templateSheet === 'Field Edit Checks');
+    assert.equal(field?.status, 'TRANSPLANTED');
     assert.ok(result.notices.some((n) => n.startsWith('TEMPLATE_TRANSPLANT_SOURCE:')));
-    assert.ok(result.notices.some((n) => n.startsWith('TEMPLATE_TRANSPLANT:TRANSPLANTED:Manual Review<-Manual Review:1rows/')));
+    assert.ok(result.notices.some((n) => n.startsWith('TEMPLATE_TRANSPLANT:TRANSPLANTED:Field Edit Checks<-Edit Checks(Field Level):')));
     assert.ok(result.notices.some((n) => n.startsWith('TEMPLATE_TRANSPLANT_UNMAPPED_GENERATED_SHEET:')), '未映射的生成页如实列出');
     const transplanted = unzipSync(new Uint8Array(readFileSync(join(dir, 'dvp-transplanted.xlsx'))));
     assert.ok(strFromU8(transplanted['xl/workbook.xml']).includes('state="hidden"'), '交付簿保留母本隐藏态');
@@ -196,14 +255,17 @@ test('input 归一：templateMapping 非法形状硬拒（TEMPLATE_BAD_TEMPLATE_
 test('KT-0c 回执=最终文件：页清单/行数从落盘文件读回，治理页与数据页未映射分列', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-receipt-final-'));
   try {
+    // 默认两页母本（Field Edit Checks 数据页 + Manual Review 治理页），只提供字段级数据，
+    // 其余生成页缺失如实回报；手动数据页残留旧行（HEADER_ROW_UNRESOLVED + 剔除）。
     writeFileSync(join(dir, 'mother.xlsx'), buildMother());
     const document = JSON.stringify({
-      template: { templatePath: 'mother.xlsx' },
-      manualReview: [{
-        id: 'MR-01', visits: 'All', formName: 'Adverse Event',
-        relatedFields: 'AE Term', reportDescription: 'Reviewer inspects duplicates.',
-        discrepancyText: 'Potential duplicate.', logic: 'fire when AE Term is not missing',
-      }],
+      template: {
+        templatePath: 'mother.xlsx',
+        templateMapping: TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS
+          .filter((m) => m.templateSheet === 'Field Edit Checks')
+          .map((m) => ({ ...m, headerRows: 1, map: { 1: 0, 2: 1, 3: 2 } })),
+      },
+      fieldLevel: [{ changeMark: { action: 'Add', version: 'V2.0' }, formOid: 'AE', formName: 'Adverse Event', fieldOid: 'AEEND', preText: 'End Date', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
     });
     const result = writeDvpWorkbook(dir, 'out.xlsx', document);
     const finalBytes = new Uint8Array(readFileSync(join(dir, 'out.xlsx')));
@@ -217,33 +279,51 @@ test('KT-0c 回执=最终文件：页清单/行数从落盘文件读回，治理
     assert.ok(gov?.includes('Cover'), '治理页归入保留清单');
     assert.ok(!gov?.includes('Dynamic'), '数据页不得混入治理页清单');
     assert.ok(data?.includes('Dynamic'), '数据页未映射显式列出');
-    // 保真度只报最终文件里存在的页。
-    assert.deepEqual(result.columnFidelity.map((f) => f.sheet), ['Manual Review']);
+    // 保真度只报最终文件里存在的页（本测试无义务列数据，保真条目为空）。
+    assert.deepEqual(result.columnFidelity.map((f) => f.sheet), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('KT-0c 失败映射页剔除旧母本数据行，回执汇总 templateIssues（D6）', () => {
+test('KT-0c 失败映射页剔除旧母本数据行并汇总 templateIssues；DATA_ROWS_CLEAR_FAILED 时写簿拒绝落盘（D6 + DVP-04）', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-clear-old-'));
   try {
-    writeFileSync(join(dir, 'mother.xlsx'), buildMother());
-    // 只给字段级页一列表头：与母本 3 列表头匹配不足 2 列 → HEADER_ROW_UNRESOLVED。
+    // Field Edit Checks 有 sheetData 但表头无法解析 → 映射失败 + 剔除失败（TEMPLATE_DATA_ROWS_CLEAR_FAILED）。
+    // 用 buildMother 的两页母本 + 手动追加一个表头不可解析的 Field Edit Checks 页。
+    const base = buildMother();
+    const files = unzipSync(new Uint8Array(base));
+    const fieldXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+      + '<row r="1"><c r="A1" t="inlineStr"><is><t>Form</t></is></c></row>'
+      + '<row r="2"><c r="A2" t="inlineStr"><is><t>FIELD-OLD</t></is></c></row>'
+      + '</sheetData></worksheet>';
+    files['xl/worksheets/sheet3.xml'] = Buffer.from(fieldXml);
+    const wb = strFromU8(files['xl/workbook.xml'])
+      .replace('</sheets>', '<sheet name="Field Edit Checks" sheetId="3" r:id="rId3"/></sheets>');
+    files['xl/workbook.xml'] = Buffer.from(wb);
+    const rels = strFromU8(files['xl/_rels/workbook.xml.rels'])
+      .replace('</Relationships>', '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>');
+    files['xl/_rels/workbook.xml.rels'] = Buffer.from(rels);
+    writeFileSync(join(dir, 'mother.xlsx'), Buffer.from(zipSync(files, { mtime: new Date('2020-01-01T00:00:00Z') })));
     const document = JSON.stringify({
       template: { templatePath: 'mother.xlsx' },
+      crossField: [ecRow('EC-R01')],
       fieldLevel: [{ changeMark: { action: 'Add', version: 'V2.0' }, formOid: 'AE', formName: 'Adverse Event', fieldOid: 'AEEND', preText: 'End Date', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
+      manualReview: [{ id: 'MR-01', visits: 'All', formName: 'AE', reportDescription: 'desc', discrepancyText: 'disc', logic: 'fire when x' }],
+      dynamic: [{ id: 'DY-01', formName: 'AE', fieldName: 'FLD', type: 'Dynamic Field', visits: 'All' }],
     });
-    const result = writeDvpWorkbook(dir, 'out.xlsx', document);
-    const receipt = result.template?.receipts.find((r) => r.templateSheet === 'Field Edit Checks');
-    assert.equal(receipt?.status, 'HEADER_ROW_UNRESOLVED');
-    assert.ok((receipt?.dataRowsCleared ?? 0) >= 1, '旧母本数据行被剔除');
-    assert.ok(result.notices.some((n) => n.startsWith('TEMPLATE_DATA_ROWS_CLEARED:Field Edit Checks:')), '剔除动作如实回报');
-    assert.ok(result.templateIssues?.some((n) => n.startsWith('TEMPLATE_MAPPING_FAILED:Field Edit Checks:')), '失败页进入汇总');
-    // 最终文件里该母本页不再保留旧数据行（只剩 0 行；表头无法确认时清空而非猜）。
-    const finalBytes = unzipSync(new Uint8Array(readFileSync(join(dir, 'out.xlsx'))));
-    const sheet1 = strFromU8(finalBytes['xl/worksheets/sheet1.xml']);
-    assert.equal([...sheet1.matchAll(/<row\b/g)].length, 0, '不残留旧母本行');
-    assert.ok(sheet1.includes('<cols>'), '列宽等非 sheetData 内容保留');
+    // 剔除失败（DATA_ROWS_CLEAR_FAILED）即阻断写盘：绝不产出必需页不完整的候选件（零产物）。
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'out.xlsx', document),
+      (e: unknown) => e instanceof DvpError && e.code === 'TEMPLATE_DATA_RESIDUE_REFUSED',
+    );
+    assert.match(
+      (() => { try { writeDvpWorkbook(dir, 'out.xlsx', document); } catch (e) { return (e as Error).message; } return ''; })(),
+      /TEMPLATE_DATA_ROWS_CLEAR_FAILED|TEMPLATE_MAPPING_FAILED/,
+      '阻断原因含剔除/映射失败',
+    );
+    assert.equal(existsSync(join(dir, 'out.xlsx')), false, '零产物：不得落盘');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

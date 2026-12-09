@@ -1,5 +1,8 @@
 # DVP 知识链路转移架构（详细设计）
 
+> **代际标注（2026-12-09，ENG-02）**：本文是专项设计文档，在其范围内继续有效，上位为现行架构；与现行架构冲突时以下列单一入口为准。现行架构单一入口：[DSH 知识 AI 智能体平台 · 架构核心设计（2.1 开发定稿）](clinical-doc/01-系统架构设计.md)，配套[详细需求说明书](clinical-doc/02-详细需求说明书.md)与[详细开发计划](clinical-doc/03-详细开发计划.md)。
+<!-- doc-generation: role=specialized-input; generation=4; entry=clinical-doc/01-系统架构设计.md -->
+
 版本：1.2（架构口径已定稿；全文以【现状】/【拟议】区分真实现状与拟议接口，拟议部分一律未实现、未验证）
 日期：2026-12-02
 撰写人：本文档会话（唯一写入者；本次只改本文件并新增 `docs/DVP-KNOWLEDGE-TRANSFER-DEVELOPMENT.md`，不改其他文件，不提交，不运行实现）
@@ -423,7 +426,7 @@ D1=已修（KT-0a 权威侧 + P0-P1 控制面透传 NO_OUTPUT）；D2=设计事�
 
 ### D-GAP3 KT-0c 拒写盘合同会误伤治理页合法不落位
 
-开发手册 KT-0c 的 `TEMPLATE_GENERATED_SHEET_UNMAPPED` 拒绝写盘若不区分页类，会把现状合法行为判为违规：治理页（Cover / DVP Approval Form / Version History）"不落位 + `UNMAPPED_GENERATED_SHEET` 如实回报"是设计意图（§3.2 第三分区注与 template-xlsx 模块注释），非违规。
+开发手册 KT-0c 的 `TEMPLATE_GENERATED_SHEET_UNMAPPED` 拒绝写盘若不区分页类，会把现状合法行为判为违规：治理页（Cover / DVP Approval Form）"不落位 + `UNMAPPED_GENERATED_SHEET` 如实回报"是设计意图（§3.2 第三分区注与 template-xlsx 模块注释），非违规。Version History 不属治理页（母本不预置历史行）：它在默认映射内，由本次运行写入数据行替换母本历史。
 
 **裁定**：合同拆分——治理页不落位维持现状回报语义（`TEMPLATE_GOVERNANCE_SHEET_PRESERVED`）；**数据页**未映射逐页显式列出（`TEMPLATE_DATA_SHEET_NOT_MAPPED`）且回执只报最终文件真实存在的页，不虚报；映射失败的母本页剔除旧数据行（`TEMPLATE_DATA_ROWS_CLEARED`）并进 `templateIssues` 汇总。两类分列、不得合并计数。**未选"拒绝写盘"支**：母本缺某生成页（如母本无 Manual Review for Programming 页）是合法交付形态，一刀切拒绝会误伤真实产物。落工单进 KT-0c（v1.3，已按此实施）。
 

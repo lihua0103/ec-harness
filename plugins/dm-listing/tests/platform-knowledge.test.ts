@@ -14,6 +14,7 @@ import { listingSeeds, listingKnowledgeContribution, LISTING_PLUGIN_ID, LISTING_
 import { METHOD_TOPICS, type MethodTopic } from '../src/scenario-methods.ts';
 
 const context = { pluginId: 'dm-listing' };
+const validator = { actorId: 'exec-1', kind: 'validator' as const };
 const abstraction: SafeAbstraction = {
   applicability: ['需求明确要求重复标记'],
   method: '按明确键标记每个重复成员，不筛除其他行',
@@ -72,7 +73,7 @@ test('safe candidate activates through real cases and stays isolated to its plug
     assert.deepEqual(record.topics, ['row-logic']);
     assert.equal(service.search(context).total, 0, 'CANDIDATE is not returned by the default ACTIVE search');
     service.registerValidator(LISTING_PLUGIN_ID, suiteFor(record));
-    const receipt = await service.validate(context, 'duplicate-marker', 1, 'duplicate-check');
+    const receipt = await service.validate(context, 'duplicate-marker', 1, 'duplicate-check', validator);
     assert.equal(receipt.passed, true);
     assert.equal(receipt.state, 'ACTIVE');
     assert.equal(service.search(context, { query: '重复 标记' }).total, 1);
@@ -116,7 +117,7 @@ test('failed cases cannot activate; a validator bound to another target is refus
   try {
     const record = service.capture(context, localSeed);
     const unregister = service.registerValidator(LISTING_PLUGIN_ID, suiteFor(record, async () => true));
-    const receipt = await service.validate(context, 'duplicate-marker', record.revision, 'duplicate-check');
+    const receipt = await service.validate(context, 'duplicate-marker', record.revision, 'duplicate-check', validator);
     assert.equal(receipt.passed, false);
     assert.equal(receipt.state, 'CANDIDATE');
     unregister();
@@ -125,7 +126,7 @@ test('failed cases cannot activate; a validator bound to another target is refus
       knowledgeIds: ['another-target'],
       coverage: [],
     });
-    await assert.rejects(service.validate(context, 'duplicate-marker', record.revision, 'duplicate-check'), /TARGET_MISMATCH/);
+    await assert.rejects(service.validate(context, 'duplicate-marker', record.revision, 'duplicate-check', validator), /TARGET_MISMATCH/);
     assert.equal(service.search(context).total, 0);
   } finally {
     service.close();
@@ -140,7 +141,7 @@ test('snapshots persist across restart and revocation never rewrites history', a
   try {
     const record = service.capture(context, localSeed);
     service.registerValidator(LISTING_PLUGIN_ID, suiteFor(record));
-    await service.validate(context, 'duplicate-marker', record.revision, 'duplicate-check');
+    await service.validate(context, 'duplicate-marker', record.revision, 'duplicate-check', validator);
     const snapshot = service.snapshot(context, 'run-1');
     service.capture(context, revisedSeed, record.revision);
     assert.equal(service.search(context).items[0]?.revision, 1);

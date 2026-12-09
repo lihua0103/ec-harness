@@ -1,0 +1,259 @@
+{
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "orgId",
+    "region",
+    "requestId",
+    "knowledgeId",
+    "revision",
+    "contentDigest",
+    "claimsDigest",
+    "applicabilityDigest",
+    "sourceManifestDigest",
+    "validatorId",
+    "validatorVersion",
+    "validatorArtifactDigest",
+    "caseSetDigest",
+    "executionPlanDigest",
+    "runtimeBundleDigest",
+    "executorId",
+    "executionEpoch",
+    "executionReceiptRef",
+    "processStatus",
+    "exitCode",
+    "coverage"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "orgId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "region": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "knowledgeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "contentDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "claimsDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "applicabilityDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sourceManifestDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "validatorId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "validatorVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "validatorArtifactDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "caseSetDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "executionPlanDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "runtimeBundleDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "executorId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "executionEpoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "executionReceiptRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "processStatus": {
+      "const": "COMPLETED"
+    },
+    "exitCode": {
+      "const": 0
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "claimId",
+          "claimDigest",
+          "bodyLocators",
+          "positive",
+          "negative",
+          "boundary"
+        ],
+        "properties": {
+          "claimId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "claimDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bodyLocators": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "positive": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "caseId",
+                "approvedExpectedDigest",
+                "observationDigest",
+                "outcome"
+              ],
+              "properties": {
+                "caseId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "approvedExpectedDigest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "observationDigest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "outcome": {
+                  "const": "PASS"
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "negative": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "caseId",
+                "approvedExpectedDigest",
+                "observationDigest",
+                "outcome"
+              ],
+              "properties": {
+                "caseId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "approvedExpectedDigest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "observationDigest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "outcome": {
+                  "const": "PASS"
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "boundary": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "caseId",
+                "approvedExpectedDigest",
+                "observationDigest",
+                "outcome"
+              ],
+              "properties": {
+                "caseId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "approvedExpectedDigest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "observationDigest": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "outcome": {
+                  "const": "PASS"
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "拟议 CONTENT_CLAIMS 技术验证成功证据投影 v1",
+  "description": "QA 重放用只读投影，不是提交回执的 HTTP 请求。资格、范围、逐项期望和全文覆盖由权威端另验。"
+}

@@ -1,0 +1,69 @@
+# 架构 G0 决策登记册（H00-01）
+
+日期：2026-12-04 · 基线：`feat/enterprise-platform-20261125` @ c251a2b
+依据：[全量开发计划](ENTERPRISE-HARNESS-FULL-DEV-PLAN-2026-12-04.md) Phase 0 / §11、[架构草案](AI-AUTONOMOUS-KNOWLEDGE-HARNESS-ARCHITECTURE-DRAFT-20261204.md) §10–§11
+状态：**12 项均待签署**；签署前对应自动化不得开启（计划 §0 权威顺序）。本册只登记建议裁决、责任岗位与阻断期限，不代替 ADR 签署。
+
+## 1. 十二项未决裁决
+
+| # | 问题（草案 §10） | 建议裁决（计划 §11） | ADR 落点 | 签署责任（岗位） | 最晚闸 | 状态 |
+|---|---|---|---|---|---|---|
+| 1 | Run/Session 真源 | Control Run 持有业务派发、命令及状态；DSH Session 提供原生执行观察；外部 workflow/Runtime 仅适配 | 运行事实/状态归属 ADR | P+I | G0 | 待签 |
+| 2 | 编排器选型 | 先用现有持久状态机、outbox/lease/CAS 加最小编排；证据显示吞吐/恢复不足再单独立项替换，保持同一真源 | 编排 ADR | P+Ops | G0（未签禁自动恢复） | 待签 |
+| 3 | 多 Runtime | 允许列白名单的多实现不同 Run 并行；原生 DSH 作参考；LangGraph/OpenHands 只列备选，不据名称认定合格 | 统一适配 ADR＋每适配器 ADR | P+I+Q | 接口 G1 / H06 前 | 待签 |
+| 4 | ExecutableClaim | 插件注册批准执行器与固定守护案例；候选提交声明式参数，新式判据必须独立批准、签版本 | 修订验证合同/验证器 ADR | K+B+Q | H03 前 | 待签 |
+| 5 | 自动 VALIDATED 边界 | 仅稳定技术知识、全覆盖/独立回执/预算内可自动；项目专属、业务裁定、缺覆盖、不明结局交独立人工 | ADR-0005 修订及验证合同 | K+QA | H03 前 | 待签 |
+| 6 | 自动 canary/生产默认 | 允许 A4 受众 canary；A5 由版本化组织策略显式批准范围可自动晋级，组织授权不可由 Agent 修改 | 发布策略/缩减保护 ADR | K+发布方+QA | H04 前 | 待签 |
+| 7 | 四域与账本归属 | 四域分离；项目经验账本归 Control 项目域，知识只持摘要 Episode 与去项目化候选；QC 证据与方法发布不相互代替 | ADR-0004/0005 修订 | P+K+B | G1 | 待签 |
+| 8 | ANN/vector | 首轮不引入新权威；将来如有确定需求，ANN 仅可丢弃可重建的召回投影，授权/版本/撤回仍在中心判定 | 检索 ADR | K+I | G1（无签不加向量路径） | 待签 |
+| 9 | 插件智能体共享 | 共享公共协议、注册目录、服务和证据标准；按插件/区域隔离内容和工具，跨领域需显式发布原则 | 插件贡献及范围 ADR | K+领域维护者 | G1 | 待签 |
+| 10 | 开源与升级/回滚 | P 登记 SBOM/锁定/制品 provenance，IT 安全验证、法务审许可、QA 审替换/恢复；每适配器禁未经核验的依赖或遥测；附单写迁移、两库回退与 schema 兼容决策 | 供应链 ADR＋迁移/退场 ADR | P+IT+法务+Ops | G0 定责任、H02/H06 前签变更 | 待签 |
+| 11 | 预算和停止 | §9 签最大深度、重试、并发、费用等，设原子预留、硬停止、不可静默扩限；评测与环境变更重签 | 自主策略/预算 ADR | P+成本方+QA | H03 前 | 待签 |
+| 12 | 真实项目正文 | 仅临时授权项目执行域读；通过区域、模型/连接器、日志、保留、QC 审批；无 Agent 长期记忆 | 临床数据边界 ADR/受控 QA 文件 | IT+B+QA | H07 前 | 待签 |
+
+签署方式：由签署责任岗位在对应 ADR（或受控 ADR 修订）上签署；签署记录进入证据台账（计划 §8 封套），本册登记同步改「已签（日期/签署人/ADR 号）」。未签项对应能力保持 BLOCKED。
+
+## 2. 本票已完成的口径修正（H00-01 工程部分）
+
+| 项 | 修正 |
+|---|---|
+| 草案编号 | 草案 §4.4 重复（「同等场景复用」与「Learner 自主权限」同号）→ 后者改为 §4.6（2026-12-04）。 |
+| 缺陷报告错引 | K-01 引用改为函数定位（`captureKnowledge`/`captureFromProjection`）；K-03 由误引 `store.ts:1090`（supersedeActive）改为知识 `service.ts` 检索默认 `states ?? ['ACTIVE']`；K-05 错因由「缺 claims」改为「claims 为自由文本 validationStrategy，非结构化可执行断言」（`captureSafeAbstract` 已写 claims）。 |
+| 候选可见边界 | CANDIDATE 只进复盘/验证/审核面（草案 §6.1 `review`）与零命中诊断面（仅存在性计数，不回正文）；业务 `run-pinned` 检索只读 ACTIVE。缺陷报告 K-03 期望已按此改写。 |
+| KT 状态统一 | 以 KT 手册 §5 分段状态表为准（2026-12-03 更新）：G1 合成段过待复核、G2/G3 过（合成）、G4 过（合成演练，截图 NOT_RUN）、G0/G5 未过。手册 §10「全部工单未实施」为编写时点声明，不再作为现行状态引用。 |
+| 错误码统一 | 本计划新增失败码统一登记于下节；HTTP 映射按 G1 冻结：未认证 401、已认证无能力 403、输入不合规 400/413、CAS/同键异载荷 409。 |
+
+## 3. 失败码统一登记（计划 §3 表 + Phase 1–4 新增）
+
+| 失败码 | 语义 | HTTP |
+|---|---|---|
+| `RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE` | 中心绑定服务不可达（失败关闭，不回落） | 503 |
+| `KNOWLEDGE_RUN_BINDING_UNAVAILABLE` | Run 绑定缺失/损坏（执行端失败关闭） | 404/400 |
+| `TRAINING_ARM_AUTH_REQUIRED` | 无受权实验策略+已批准 arm 却请求 OFF 臂 | 403 |
+| `STALE_LEASE` | 租约/epoch 过期写入 | 409 |
+| `STALE_INTERACTION` | 交互请求过期复活 | 409 |
+| `ANSWER_SUBMISSION_UNKNOWN` | 回答投递结果不明 | 409 |
+| `FINALIZATION_CONFLICT` | 结算截止冲突 | 409 |
+| `ALREADY_TERMINAL` | 终态 Run 再转移 | 409 |
+| `EXIT_SCOPE_INSUFFICIENT` | 退出证明 scope 不足（required 下仅 runtime-process） | 409 |
+| `COMPLETION_PROOF_MISSING` | 完成证明缺失 → UNKNOWN | 409 |
+| `COMPLETION_FACTS_INCOMPLETE` | 结算屏障事实不齐 → UNKNOWN | 409 |
+| `RECOVERY_NOT_PROVEN` | 恢复未证明（冻结执行） | 409 |
+| `LEDGER_SCOPE_DENIED` / `LEDGER_REVISION_CONFLICT` | 项目账本越权 / 修订冲突 | 403 / 409 |
+| `LEARNING_DISABLED` | 学习停用（NO_OUTPUT 终态） | 200（终态体） |
+| `LEASE_NOT_AVAILABLE` | 租约不可得 | 409 |
+| `BUDGET_EXHAUSTED` | 预算耗尽 | 429 |
+| `KNOWLEDGE_SAFETY_UNAVAILABLE` / `KNOWLEDGE_SAFETY_REJECTED` | 卫生闸不可用 / 拒绝 | 503 / 422 |
+| `CANDIDATE_REVISION_CONFLICT` | 候选修订竞争 | 409 |
+| `VALIDATION_SCOPE_INSUFFICIENT` / `VALIDATOR_UNAVAILABLE` | 验证范围不足 / 执行域不可用 | 422 / 503 |
+| `RECEIPT_CONFLICT` / `STALE_RECEIPT` | 回执冲突 / 陈旧回执 | 409 / 410 |
+| `REVALIDATION_REQUIRED` | 待重验（旧回执不作新证据） | 409 |
+| `RELEASE_POLICY_DENIED` / `RELEASE_SHRINK_BLOCKED` / `POINTER_CONFLICT` | 发布策略拒绝 / 缩减阻断 / 指针 CAS 冲突 | 403 / 409 / 409 |
+| `KNOWLEDGE_RELEASE_UNAVAILABLE` | 发布不可用（撤回后无健康旧版） | 503 |
+| `TEMPLATE_FORBIDDEN` | 模板注册/固定无操作者角色或越项目（新增，H01-02） | 403 |
+| `TEMPLATE_ASSET_TOO_LARGE` | 模板资产超冻结上限（新增统一，H01-02） | 413 |
+
+## 4. 签署与生效
+
+- 本册登记即生效的工程口径（§2/§3）随本票交付；§1 的 12 项裁决待签。
+- 签署完成前：Phase 1 的 P0 安全修复（越权 OFF、绑定串用、退出屏障、模板授权、路由代际）按「失败关闭」方向实施——这些是收紧口子，不需要等待裁决；涉及新能力开启（A2/A3/A4/A5、多 Runtime、真实项目）的自动化一律 BLOCKED。

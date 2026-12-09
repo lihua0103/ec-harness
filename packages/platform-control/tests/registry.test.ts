@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveExecutionPlan } from '@ec-clinical/platform-runtime';
+import { createClinicalRoleSnapshot, type ClinicalRoleManifestInput } from '@ec-clinical/platform-knowledge';
 import { PlatformStore } from '../src/store.js';
 import { ApplicationRegistry, PlatformError, releaseDigestOf, releaseOf } from '../src/registry.js';
 import { draft, provider } from './helpers.js';
@@ -178,6 +179,61 @@ test('legacy-format records re-verify in their original format and detect tamper
   } finally {
     tamperedCase.store.close();
     await rm(tamperedCase.root, { recursive: true, force: true });
+  }
+});
+
+test('changing a published role guide conflicts at the same release version', async () => {
+  const { root, store, registry } = await open();
+  try {
+    const base = draft();
+    const role = {
+      id: 'fake-role', version: '1', topics: ['fake-topic'], capabilities: ['listing'], priority: 1,
+      guidance: 'fake original guidance',
+      provider: { pluginId: 'fake-provider', pluginVersion: '1', agentVersion: '1', manifestDigest: 'a'.repeat(64) },
+    };
+    const snapshotFor = (guidance: string) => createClinicalRoleSnapshot([{
+      pluginVersion: '1',
+      manifest: {
+        pluginId: 'fake-provider', agent: { version: '1' },
+        clinicalRoles: [{ ...role, guidance }],
+      } as unknown as ClinicalRoleManifestInput['manifest'],
+    }]);
+    const registered = registry.register({ ...base, clinicalRoles: snapshotFor('fake original guidance') }, 'fake-actor');
+    assert.deepEqual(
+      registry.get(registered.appId, registered.appVersion).plan.clinicalRoles,
+      snapshotFor('fake original guidance'),
+    );
+    assert.throws(
+      () => registry.register({ ...base, clinicalRoles: snapshotFor('fake changed guidance') }, 'fake-actor'),
+      { code: 'APP_RELEASE_CONFLICT' },
+    );
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('malformed clinical role snapshots are rejected at registration, never deferred to dispatch', async () => {
+  const { root, store, registry } = await open();
+  try {
+    const base = draft();
+    const malformed: Array<[string, Record<string, unknown>]> = [
+      ['roles-not-array', { version: '1', digest: 'b'.repeat(64), roles: 'x', requirements: [] }],
+      ['digest-mismatch', { version: '1', digest: 'b'.repeat(64), roles: [], requirements: [] }],
+      ['unknown-field', { version: '1', digest: 'b'.repeat(64), roles: [], requirements: [], extra: true }],
+      ['bad-role-entry', { version: '1', digest: 'b'.repeat(64), roles: [{ id: 'r' }], requirements: [] }],
+      ['bad-requirement-entry', { version: '1', digest: 'b'.repeat(64), roles: [], requirements: [{ pluginId: 'p', id: 'r' }] }],
+    ];
+    for (const [label, snapshot] of malformed) {
+      assert.throws(
+        () => registry.register({ ...base, clinicalRoles: snapshot } as unknown as typeof base, 'fake-actor'),
+        (error: unknown) => error instanceof PlatformError && error.code === 'APP_RELEASE_CLINICAL_ROLES_INVALID',
+        `expected APP_RELEASE_CLINICAL_ROLES_INVALID for ${label}`,
+      );
+    }
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 

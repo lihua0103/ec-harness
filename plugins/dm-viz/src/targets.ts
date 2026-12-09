@@ -156,6 +156,7 @@ export function createRbqmTarget(options: RbqmOptions = {}): Target {
     const gaps = collectGaps(bundle, capabilitiesValue);
     const operations: ApplyOperation[] = [];
     const configRefs = new Map<string, string>();
+    const typeRefs = new Map<string, string>();
 
     for (const dataset of bundle.datasets) {
       operations.push({
@@ -181,6 +182,7 @@ export function createRbqmTarget(options: RbqmOptions = {}): Target {
       }
       const needsRegistration = capabilitiesValue.runtimeTypeRegistration;
       const typeRef = needsRegistration ? `type:${spec.id}` : `type:${spec.type}`;
+      typeRefs.set(spec.id, typeRef);
       if (needsRegistration) {
         operations.push({
           op: 'registerChartType',
@@ -231,7 +233,7 @@ export function createRbqmTarget(options: RbqmOptions = {}): Target {
         i: item.i,
         type: 1,
         ref: configRefs.get(item.specId) ?? null,
-        chartType: `type:${item.specId}`,
+        chartType: typeRefs.get(item.specId) ?? null,
         chartName: spec.title,
         x: item.x,
         y: item.y,

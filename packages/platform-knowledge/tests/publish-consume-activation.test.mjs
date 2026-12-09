@@ -18,6 +18,7 @@ const makeService = () => {
 };
 
 const ctx = (over = {}) => ({ pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu', ...over });
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 // L01：写入上下文只含可信租户字段（plugin 域）；项目仅出现在读取/验证上下文。
 const writeCtx = { pluginId: 'demo', orgId: 'acme', region: 'eu' };
 const principal = (kind, over = {}) => ({

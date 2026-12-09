@@ -1,6 +1,6 @@
 {
   "name": "@ec-clinical/dsh-dm-dvp",
-  "version": "0.3.18",
+  "version": "0.3.30",
   "description": "临床 DVP（数据核查计划）：公司模板工作簿解析、fire-when 逻辑校验、正/反/恰边界测试用例候选。生成物一律为候选，交 DM/医学/统计/DBD 审核。",
   "type": "module",
   "main": "./lib/index.js",

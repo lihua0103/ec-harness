@@ -75,6 +75,24 @@ export function initialEmbeddedView(tabs: readonly EmbeddedViewTab[]): string | 
   return tabs[0]?.id
 }
 
+/**
+ * 嵌入会话每次进入时的初始视图（纯函数，供单测）：对话可用就用对话，不论这个会话上次停在哪个
+ * 视图。轨迹视图只应由员工在本页签里主动切换进入，而不是由持久化偏好把会话打开成轨迹。
+ * @param ids - 已注册的视图 id（顺序保留）。
+ * @param chatViewId - 发起方指定的"对话"视图 id；缺省回落到 `chat`。
+ * @returns 初始视图 id；没有任何视图时是 undefined。
+ */
+export function initialEmbeddedViewForSession(
+  ids: readonly string[],
+  chatViewId: string | undefined = CHAT_VIEW_ID,
+): string | undefined {
+  const tabs = embeddedViewTabs(ids)
+  const preferred = chatViewId ?? CHAT_VIEW_ID
+  return tabs.some((tab) => tab.id === preferred)
+    ? preferred
+    : initialEmbeddedView(tabs)
+}
+
 const NO_TABS: readonly EmbeddedViewTab[] = Object.freeze([])
 
 interface EmbeddedViewsContextValue {
@@ -113,6 +131,7 @@ export function EmbeddedConversationViews(rawProps: unknown) {
 export function useEmbeddedViewElection(
   sessionId: string | undefined,
   viewIds: readonly string[],
+  chatViewId: string | undefined = undefined,
 ): {
   tabs: readonly EmbeddedViewTab[]
   selected: string | undefined
@@ -121,13 +140,21 @@ export function useEmbeddedViewElection(
   const locale = getPreferences().locale
   const tabs = embeddedViewTabs(viewIds, locale)
   const signature = tabs.map((tab) => tab.id).join('\u0000')
-  const [selected, setSelected] = useState<string | undefined>(() => initialEmbeddedView(tabs))
+  const [selected, setSelected] = useState<string | undefined>(() => initialEmbeddedViewForSession(viewIds, chatViewId))
+  // 嵌入会话（2026-12-04）：工作台中心是"对话"——除非员工在本页签里主动切到别的视图
+  // （如工具调用「查看」打开的轨迹），否则每个会话都从对话开始。修复：离开上一会话时轮询
+  // 采纳的持久化视图（例如轨迹）会让下一个会话即使对话可用也停在轨迹，AI 回复根本不在屏上。
+  const chatPinned = chatViewId !== undefined && signature.split('\u0000').includes(chatViewId)
 
-  // A different Session starts from the same deterministic election.
-  const electionFor = (ids: readonly string[]): string | undefined =>
-    initialEmbeddedView(embeddedViewTabs(ids, getPreferences().locale))
+  // A different Session starts from the deterministic election above (chat whenever available).
+  const electionFor = (ids: readonly string[]): string | undefined => (chatPinned
+    ? chatViewId
+    : initialEmbeddedViewForSession(ids, chatViewId))
   useEffect(() => {
     setSelected(electionFor(signature === '' ? [] : signature.split('\u0000')))
+    // Handle-less sessions re-created under one reference (a new Work with the same id) still start
+    // from the deterministic election; the signature alone would not move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, signature])
 
   // Follow View selections made elsewhere (the tool-call 「查看」 action selects Trajectory in the

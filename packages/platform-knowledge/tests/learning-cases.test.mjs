@@ -277,3 +277,33 @@ test('无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；
     close();
   }
 });
+
+/** 缺陷 b：capture 报 LEARNING_CASE_NOT_FOUND 时，调用方（可能传错 projectId）要能看到
+ *  可用的 projectId 值域。项目枚举不做 projectId 掩蔽，只回标识与计数（无正文披露）。 */
+test('learningCaseProjects 枚举项目值域：指定项目只聚合该项目、租户隔离、只回标识与计数', () => {
+  const { root, path, service, close } = makeService();
+  try {
+    seedLegacyCase(path, { projectId: 'PROJ-A', hypothesisKey: 'missing-vs-na', sourceEvent: sourceEvent('run-proj-a-1') });
+    seedLegacyCase(path, { projectId: 'PROJ-B', hypothesisKey: 'visit-derive', sourceEvent: sourceEvent('run-proj-b-1') });
+    seedLegacyCase(path, { projectId: 'PROJ-A', hypothesisKey: 'qnc-direction', sourceEvent: sourceEvent('run-proj-a-2') });
+    // H02-04：指定存在的 projectId 只聚合该项目（原项目遮蔽）。
+    assert.deepEqual(service.learningCaseProjects(context({ projectId: 'PROJ-A' })), [
+      { projectId: 'PROJ-A', total: 2, pending: 2 },
+    ]);
+    assert.deepEqual(service.learningCaseProjects(context({ projectId: 'PROJ-B' })), [
+      { projectId: 'PROJ-B', total: 1, pending: 1 },
+    ]);
+    // 不存在的 projectId → 跨域枚举为零（失败关闭，不泄露他项目）。
+    assert.deepEqual(service.learningCaseProjects(context({ projectId: 'SHC-2020' })), []);
+    // 租户隔离：另一组织枚举为空。
+    assert.deepEqual(service.learningCaseProjects(context({ projectId: 'PROJ-A', orgId: 'other' })), []);
+    // 一个案推进 PROPOSED 后 pending 计数下降，total 不变。
+    const proposed = seedLegacyCase(path, { projectId: 'PROJ-C', hypothesisKey: 'dyn-all-keep', sourceEvent: sourceEvent('run-proj-c-1') });
+    service.learningCaseDispose(context({ projectId: 'PROJ-C' }), proposed.caseId, 'PENDING');
+    service.learningCaseDispose(context({ projectId: 'PROJ-C' }), proposed.caseId, 'NO_REUSABLE', '一次性');
+    const after = service.learningCaseProjects(context({ projectId: 'PROJ-C' })).find((row) => row.projectId === 'PROJ-C');
+    assert.deepEqual(after, { projectId: 'PROJ-C', total: 1, pending: 0 });
+  } finally {
+    close();
+  }
+});

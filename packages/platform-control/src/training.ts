@@ -54,6 +54,11 @@ export interface RunArm {
   state: ArmState;
   /** FR-004：OFF 臂必须如实标注结构化禁用，不得伪装零命中。 */
   knowledgeAnnotation?: 'disabled-by-arm';
+  /** FR-004 冻结项：模型路由（selectionId + runtimeBundleDigest），双臂必须相同。 */
+  modelSelectionId?: string;
+  modelRuntimeBundleDigest?: string;
+  /** FR-004 冻结项：评分器版本（脚本 digest），双臂必须相同。 */
+  scorerVersion?: string;
 }
 
 export interface TrainingRound {
@@ -334,9 +339,24 @@ export class TrainingLedger {
   roundList(projectId?: string): TrainingRound[] {
     return this.data.rounds.filter((r) => !projectId || r.projectId === projectId).map((r) => ({ ...r, arms: r.arms.map((a) => ({ ...a })) }));
   }
+  /** H01-04：按 armId 取训练臂（只读副本）——控制面 OFF 臂先验授权校验（存在性/模式/状态）。 */
+  armGet(armId: string): RunArm | undefined {
+    for (const round of this.data.rounds) {
+      const arm = round.arms.find((a) => a.armId === armId);
+      if (arm) return { ...arm };
+    }
+    return undefined;
+  }
 
   // ── 双臂（FR-004 / P1-P4）───────────────────────────────────────
-  armPlan(roundId: string, knowledgeMode: ArmMode, spec: { budget?: string } = {}): RunArm {
+  armPlan(roundId: string, knowledgeMode: ArmMode, spec: {
+    budget?: string;
+    /** FR-004 冻结项：模型路由（selectionId + runtimeBundleDigest），双臂必须相同。 */
+    modelSelectionId?: string;
+    modelRuntimeBundleDigest?: string;
+    /** FR-004 冻结项：评分器版本（脚本 digest），双臂必须相同。 */
+    scorerVersion?: string;
+  } = {}): RunArm {
     const r = this.round(roundId);
     if (r.arms.some((a) => a.knowledgeMode === knowledgeMode)) throw new TrainingError('TRAINING_ARM_DUPLICATE');
     if (r.arms.length >= 2) throw new TrainingError('TRAINING_ARM_LIMIT');
@@ -345,6 +365,9 @@ export class TrainingLedger {
       roundId,
       knowledgeMode,
       ...(spec.budget !== undefined ? { budget: spec.budget } : {}),
+      ...(spec.modelSelectionId !== undefined ? { modelSelectionId: spec.modelSelectionId } : {}),
+      ...(spec.modelRuntimeBundleDigest !== undefined ? { modelRuntimeBundleDigest: spec.modelRuntimeBundleDigest } : {}),
+      ...(spec.scorerVersion !== undefined ? { scorerVersion: spec.scorerVersion } : {}),
       // FR-004：OFF 臂显式结构化禁用标注，绝不伪装"零命中"。
       ...(knowledgeMode === 'OFF' ? { knowledgeAnnotation: 'disabled-by-arm' as const } : {}),
       state: 'PLANNED',
@@ -354,25 +377,53 @@ export class TrainingLedger {
     return { ...arm };
   }
 
-  /** 绑定 Run 与基线指纹：双臂必须同输入/同任务书/同预算，仅 knowledgeMode 不同（FR-004 等价校验）。 */
+  /** 绑定 Run 与基线指纹：双臂必须同输入/同任务书/同模型路由/同评分器版本，仅 knowledgeMode 不同（FR-004 等价校验）。
+   *  H02-03：五项冻结指纹（inputManifestDigest/taskBookHash/modelSelectionId/modelRuntimeBundleDigest/
+   *  scorerVersion）两臂均服务端冻结、每项必填——任一臂缺项即拒绝（ON 缺/OFF 缺/双缺/错值），
+   *  杜绝「缺项臂无有效评分」。OFF 臂不承载快照（禁用检索），ON 臂必须有固定快照。 */
   armBind(armId: string, binding: {
     runId: string; snapshotDigest?: string; inputManifestDigest?: string; taskBookHash?: string;
+    /** FR-004：模型路由指纹（selectionId + runtimeBundleDigest），双臂必须相同。 */
+    modelSelectionId?: string;
+    modelRuntimeBundleDigest?: string;
+    /** FR-004：评分器版本，双臂必须相同。 */
+    scorerVersion?: string;
   }): RunArm {
     const arm = this.data.rounds.flatMap((r) => r.arms).find((a) => a.armId === armId);
     if (!arm) throw new TrainingError('TRAINING_ARM_NOT_FOUND');
     if (arm.state !== 'PLANNED') throw new TrainingError(`TRAINING_ARM_TRANSITION_INVALID:${arm.state}->BOUND`);
     const round = this.round(arm.roundId);
     const twin = round.arms.find((a) => a.armId !== armId);
+    // H02-03：五项冻结指纹每项必填（服务端冻结，不接受缺省）。
+    const REQUIRED_FINGERPRINTS = ['inputManifestDigest', 'taskBookHash', 'modelSelectionId', 'modelRuntimeBundleDigest', 'scorerVersion'] as const;
+    for (const key of REQUIRED_FINGERPRINTS) {
+      if (binding[key] === undefined || binding[key] === '') {
+        throw new TrainingError(`TRAINING_ARM_FINGERPRINT_REQUIRED:${key}`);
+      }
+    }
+    // FR-004：OFF 臂绑定空快照（禁用检索），不得承载任何已发布知识快照摘要；ON 臂必须有固定快照。
+    if (arm.knowledgeMode === 'OFF' && binding.snapshotDigest !== undefined && binding.snapshotDigest !== '') {
+      throw new TrainingError('TRAINING_ARM_OFF_SNAPSHOT_FORBIDDEN');
+    }
+    if (arm.knowledgeMode === 'ON' && (binding.snapshotDigest === undefined || binding.snapshotDigest === '')) {
+      throw new TrainingError('TRAINING_ARM_ON_SNAPSHOT_REQUIRED');
+    }
     if (twin && twin.state !== 'PLANNED') {
-      const same = (k: 'inputManifestDigest' | 'taskBookHash') =>
+      const same = (k: 'inputManifestDigest' | 'taskBookHash' | 'modelSelectionId' | 'modelRuntimeBundleDigest' | 'scorerVersion') =>
         (binding[k] ?? '') === (twin[k] ?? '');
-      if (twin.inputManifestDigest !== undefined && !same('inputManifestDigest')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:inputManifestDigest');
-      if (twin.taskBookHash !== undefined && !same('taskBookHash')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:taskBookHash');
+      if (!same('inputManifestDigest')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:inputManifestDigest');
+      if (!same('taskBookHash')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:taskBookHash');
+      if (!same('modelSelectionId')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:modelSelectionId');
+      if (!same('modelRuntimeBundleDigest')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:modelRuntimeBundleDigest');
+      if (!same('scorerVersion')) throw new TrainingError('TRAINING_ARM_BASELINE_MISMATCH:scorerVersion');
     }
     arm.runId = binding.runId;
     if (binding.snapshotDigest !== undefined) arm.snapshotDigest = binding.snapshotDigest;
-    if (binding.inputManifestDigest !== undefined) arm.inputManifestDigest = binding.inputManifestDigest;
-    if (binding.taskBookHash !== undefined) arm.taskBookHash = binding.taskBookHash;
+    arm.inputManifestDigest = binding.inputManifestDigest;
+    arm.taskBookHash = binding.taskBookHash;
+    arm.modelSelectionId = binding.modelSelectionId;
+    arm.modelRuntimeBundleDigest = binding.modelRuntimeBundleDigest;
+    arm.scorerVersion = binding.scorerVersion;
     arm.state = 'BOUND';
     this.save();
     return { ...arm };

@@ -48,6 +48,25 @@ export interface Config {
    *  开到权威知识服务（/learning/cases/open）。只装配投递访问面，不改变 Run 知识绑定策略
    *  （绑定仍由 knowledgeServiceUrl / knowledgeStorePath 裁决）；凭据回落 knowledgeServiceToken。 */
   knowledgeCaptureServiceUrl?: string;
+  /** (i) 执行端 Run 绑定文件：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job 目录，
+   *  经 per-run cordis patch 把该路径注入 worker 宿主的 `ec-platform-knowledge` bundle（worker
+   *  profile 中真实存在、承载快照解析器的实体）——快照解析器本地未命中（worker-home 控制
+   *  存储刻意分离）时同步读文件还原绑定，与对话路径同源。缺省不启用（web 宿主本地即可
+   *  解析，行为不变）。 */
+  runBindingFile?: string;
+  // REG-06：曾有一个 `runBindingTargetId` 配置项，文档声称「配置成 profile 里不存在的 id 会在派发时以
+  // KNOWLEDGE_BINDING_TARGET_MISMATCH 拒绝」——实际全仓没有任何读取方（per-run patch 的目标 bundle
+  // 固定为 worker profile 中的 `ec-platform-knowledge`）。死配置已删除：再出现在配置里会按未知键拒绝启动，
+  // 不再「配了没用」。
+  /** H01-04：训练 OFF 臂先验授权表（部署级，员工请求体不参与）。`mode:'required'` 时，
+   *  普通 Run 创建带 `knowledgeMode='OFF'` 必须同时满足：请求声明的 `trainingArmId` 在
+   *  `trainingArmIds` 已批准清单内，且该 arm 在训练台账中存在、为 OFF 臂、状态 PLANNED。
+   *  任一不满足 → `TRAINING_ARM_AUTH_REQUIRED`（403）/`TRAINING_ARM_STATE_INVALID`（400），
+   *  零 Run、零派发。缺省（未配置）时按 required 语义处理：任何显式 OFF 均拒绝。 */
+  experimentPolicy?: { mode?: 'required'; trainingArmIds?: readonly string[] };
+  /** H01-04：训练台账 JSON 路径（绝对或相对 DSH_HOME）。配置时装配 arm 只读查询，
+   *  供 OFF 臂先验授权校验存在性/模式/状态；缺省时不装配查询（仅按允许清单校验）。 */
+  trainingLedgerPath?: string;
 }
 
 const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
@@ -412,6 +431,9 @@ export function validateConfig(value: unknown): Config {
         'knowledgeServiceRouteToken',
         'knowledgeServiceValidatorToken',
         'knowledgeCaptureServiceUrl',
+        'runBindingFile',
+        'experimentPolicy',
+        'trainingLedgerPath',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
@@ -500,11 +522,28 @@ export function validateConfig(value: unknown): Config {
   if (config.knowledgeServiceToken !== undefined && (typeof config.knowledgeServiceToken !== 'string' || !config.knowledgeServiceToken)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeServiceToken');
   }
+  // 知识服务凭据支持 `env:VAR` secretRef（与知识服务端 resolveHttpConfig 同一形态）：
+  // deployment.json 不落凭据，仅声明环境变量名；解析失败/变量缺失在配置校验期拒绝。
+  const resolveKnowledgeSecret = (value: unknown, field: string): string | undefined => {
+    if (value === undefined) return undefined;
+    const raw = String(value);
+    if (!raw.startsWith('env:')) return raw;
+    const name = raw.slice('env:'.length);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new PlatformError('PLATFORM_CONFIG_INVALID', `${field} (${raw})`);
+    const actual = process.env[name];
+    if (actual === undefined || actual === '') throw new PlatformError('PLATFORM_CONFIG_INVALID', `${field} (env:${name} 未设置)`);
+    return actual;
+  };
+  const resolvedKnowledgeTokens = {
+    knowledgeServiceToken: resolveKnowledgeSecret(config.knowledgeServiceToken, 'knowledgeServiceToken'),
+    knowledgeServiceRouteToken: resolveKnowledgeSecret(config.knowledgeServiceRouteToken, 'knowledgeServiceRouteToken'),
+    knowledgeServiceValidatorToken: resolveKnowledgeSecret(config.knowledgeServiceValidatorToken, 'knowledgeServiceValidatorToken'),
+  };
   // DSH-006/007：通道隔离在装配时强制——员工通道 token 与服务/验证凭据同值会让普通 token
   // 进入服务专属路由，与知识服务端 resolveHttpConfig 的封闭校验一致地拒绝。
   const knowledgeTokens: Array<[keyof Config, unknown]> = [
-    ['knowledgeServiceRouteToken', config.knowledgeServiceRouteToken],
-    ['knowledgeServiceValidatorToken', config.knowledgeServiceValidatorToken],
+    ['knowledgeServiceRouteToken', resolvedKnowledgeTokens.knowledgeServiceRouteToken],
+    ['knowledgeServiceValidatorToken', resolvedKnowledgeTokens.knowledgeServiceValidatorToken],
   ];
   for (const [key, value] of knowledgeTokens) {
     if (value !== undefined && (typeof value !== 'string' || !value)) {
@@ -512,9 +551,9 @@ export function validateConfig(value: unknown): Config {
     }
   }
   {
-    const employee = config.knowledgeServiceToken as string | undefined;
-    const route = config.knowledgeServiceRouteToken as string | undefined;
-    const validator = config.knowledgeServiceValidatorToken as string | undefined;
+    const employee = resolvedKnowledgeTokens.knowledgeServiceToken;
+    const route = resolvedKnowledgeTokens.knowledgeServiceRouteToken;
+    const validator = resolvedKnowledgeTokens.knowledgeServiceValidatorToken;
     const shared: Array<[string, string | undefined, string | undefined]> = [
       ['knowledgeServiceRouteToken', employee, route],
       ['knowledgeServiceValidatorToken', employee, validator],
@@ -523,6 +562,22 @@ export function validateConfig(value: unknown): Config {
     for (const [key, left, right] of shared) {
       if (left !== undefined && right !== undefined && left === right) {
         throw new PlatformError('PLATFORM_CONFIG_INVALID', `${key}: 必须与员工/其他服务通道凭据不同值`);
+      }
+    }
+  }
+  if (config.experimentPolicy !== undefined) {
+    const ep = config.experimentPolicy;
+    if (!ep || typeof ep !== 'object' || Array.isArray(ep)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'experimentPolicy');
+    }
+    const mode = (ep as Record<string, unknown>).mode;
+    const trainingArmIds = (ep as Record<string, unknown>).trainingArmIds;
+    if (mode !== undefined && mode !== 'required') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'experimentPolicy.mode');
+    }
+    if (trainingArmIds !== undefined) {
+      if (!Array.isArray(trainingArmIds) || trainingArmIds.some((id) => typeof id !== 'string' || !id.trim())) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', 'experimentPolicy.trainingArmIds');
       }
     }
   }
@@ -564,16 +619,41 @@ export function validateConfig(value: unknown): Config {
     ...(config.knowledgeScope !== undefined ? { knowledgeScope: validateKnowledgeScope(config.knowledgeScope) } : {}),
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
     ...(config.knowledgeServiceUrl !== undefined ? { knowledgeServiceUrl: String(config.knowledgeServiceUrl) } : {}),
-    ...(config.knowledgeServiceToken !== undefined ? { knowledgeServiceToken: String(config.knowledgeServiceToken) } : {}),
-    ...(config.knowledgeServiceRouteToken !== undefined
-      ? { knowledgeServiceRouteToken: String(config.knowledgeServiceRouteToken) }
+    // token 字段输出 envRef 解析后的实际值（进程内使用）；绝不回写配置文件或日志。
+    ...(resolvedKnowledgeTokens.knowledgeServiceToken !== undefined
+      ? { knowledgeServiceToken: resolvedKnowledgeTokens.knowledgeServiceToken }
       : {}),
-    ...(config.knowledgeServiceValidatorToken !== undefined
-      ? { knowledgeServiceValidatorToken: String(config.knowledgeServiceValidatorToken) }
+    ...(resolvedKnowledgeTokens.knowledgeServiceRouteToken !== undefined
+      ? { knowledgeServiceRouteToken: resolvedKnowledgeTokens.knowledgeServiceRouteToken }
+      : {}),
+    ...(resolvedKnowledgeTokens.knowledgeServiceValidatorToken !== undefined
+      ? { knowledgeServiceValidatorToken: resolvedKnowledgeTokens.knowledgeServiceValidatorToken }
       : {}),
     ...(config.knowledgeCaptureServiceUrl !== undefined
       ? { knowledgeCaptureServiceUrl: String(config.knowledgeCaptureServiceUrl) }
       : {}),
+    ...(config.runBindingFile !== undefined ? { runBindingFile: String(config.runBindingFile) } : {}),
+    ...(config.experimentPolicy !== undefined && typeof config.experimentPolicy === 'object' && !Array.isArray(config.experimentPolicy)
+      ? {
+          experimentPolicy: {
+            ...((config.experimentPolicy as { mode?: 'required'; trainingArmIds?: readonly string[] }).mode !== undefined
+              ? {
+                  mode: (config.experimentPolicy as { mode?: 'required'; trainingArmIds?: readonly string[] }).mode,
+                }
+              : {}),
+            ...((config.experimentPolicy as { mode?: 'required'; trainingArmIds?: readonly string[] }).trainingArmIds !==
+            undefined
+              ? {
+                  trainingArmIds: [
+                    ...((config.experimentPolicy as { mode?: 'required'; trainingArmIds?: readonly string[] })
+                      .trainingArmIds as readonly string[]),
+                  ],
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(config.trainingLedgerPath !== undefined ? { trainingLedgerPath: String(config.trainingLedgerPath) } : {}),
   };
 }
 

@@ -2,6 +2,32 @@
 
 企业级开发规范：[DSH 插件开发规范 v1.0](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)——**当前系统及所有后续开发必须遵守**，不设存量豁免，不为错误实现保留兼容层；不符合项须修正或重做并通过对应检查。规范唯一维护于该正文。
 
+## 现行架构、需求与开发计划（2.2 开发定稿，2026-12-09）
+
+平台定位为**知识 AI 智能体平台**。现行架构单一入口是 `clinical-doc/` 下的三份 2.2 开发定稿（架构核心设计、详细需求说明书 208 项、详细开发计划 WP-01 至 WP-21）；docs/ 顶层的两份 2026-12-08 文档是 1.0 定稿，已被取代，只作历史记录；`REVIEW-PACKAGE-20261208/` 是 1.0 评审原包存档；下方各节的历史架构文档已加代际标注，降为专项输入。`docs/clinical-doc/附件/` 下有现行合同、机器合同、依据文档与锁定版本的上游摘录。
+
+1. [架构核心设计（2.2 开发定稿）](clinical-doc/01-系统架构设计.md)：平台边界与核心决定、架构核心（五支柱、不变量、三条主链路与 §3.7 决策权矩阵护栏）、临床专业角色与自主编排、Knowledge Plane 企业知识的生产与消费、存储底座 SQLite 到 PostgreSQL、缺陷复核、决策记录、演进路线、原包记录的实现与证据、验证与评审、异常与突发情况处置。
+2. [详细需求说明书（2.2 开发定稿）](clinical-doc/02-详细需求说明书.md)：读法与范围、平台级需求、分域功能需求（含故障与异常处置）、非功能需求、追溯矩阵、批次、验收与证据、外部输入与前置条件。
+3. [详细开发计划（2.2 开发定稿）](clinical-doc/03-详细开发计划.md)：团队与交付责任、里程碑与关键路径、前十个工作日、开发工作包 WP-01 至 WP-21、实施接口与联调顺序、质量/环境与放行、迁移与风险应对、项目跟踪与最终移交。
+4. 配套 ADR（2026-12-09，均已接受、未实施）：
+   - [ADR-0006](adr/ADR-0006-LEARNING-LOOP-AMENDMENT.md)：学习闭环修订——成功轮开个案、已安装套件自动激活、用例草案须具名批准（修订 ADR-0005）。
+   - [ADR-0007](adr/ADR-0007-POSTGRESQL-STORAGE.md)：存储底座迁 PostgreSQL。
+   - [ADR-0008](adr/ADR-0008-KNOWLEDGE-BINDING-SERVICE-MODE.md)：知识绑定统一到服务模式，文件通道退役。
+   - [ADR-0009](adr/ADR-0009-SIGNOFF-SPLIT-MACHINE-RECEIPT.md)：开发验证签核二分——机器回执与具名签署。
+   - [ADR-0010](adr/ADR-0010-G0-SCOPE-APPROVAL.md)：G0 第 2、4、5、6 项的开发阶段范围批准。
+   - [ADR-0011](adr/ADR-0011-FIRST-PHASE-ORCHESTRATION.md)：首期范围——同场景内多角色编排先行。
+   - [ADR-0012](adr/ADR-0012-DELIVERY-RELEASE-TIERS.md)：交付放行分三层。
+
+## 历史架构文档（已加代际标注）
+
+以下历史架构文档已在文首插入机器可查的代际标注（HTML 注释 `<!-- doc-generation: … -->`）并指向现行架构单一入口，只作专项输入与溯源；可用 `node scripts/verify-doc-generations.mjs` 校验。
+
+- **第 1 代（2026-11-08 至 2026-11-11，已取代）**：[企业级 Agent 平台架构](ENTERPRISE-PLATFORM-ARCHITECTURE.md)、[企业级 Agent 平台架构评审](ENTERPRISE-PLATFORM-ARCHITECTURE-REVIEW.md)、[EMERALD 多插件架构设计](ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE.md)、[EMERALD 多插件架构评审](ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE-REVIEW.md)、[企业级 DSH 插件化架构设计](ENTERPRISE-WORKBENCH-PLUGIN-ARCHITECTURE.md)、[企业级工作台 UX 方案](ENTERPRISE-WORKBENCH-UX-SOLUTION.md)、[国际化企业级知识库架构](ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md)、[DM Listing 架构设计](DSH-CLINICAL-ARCHITECTURE.md)、[临床工作台解决方案](CLINICAL-WORKBENCH-SOLUTION.md)。
+- **第 2 代（2026-11-17 至 2026-11-25，已取代）**：[公司 DSH 平台总体架构](DSH-PLATFORM-TARGET-ARCHITECTURE.md)、[DeepSeek Harness 设计意图分析](DSH-PLATFORM-HARNESS-DESIGN-INTENT.md)、[安全、数据与临床治理](DSH-PLATFORM-SECURITY-DATA-AND-CLINICAL-GOVERNANCE.md)、[企业 DSH 平台架构集](ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET.md)、[企业 DSH 平台架构集评审](ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET-REVIEW.md)、[工作台单侧边栏架构](WORKBENCH-SINGLE-SIDEBAR-ARCHITECTURE.md)、[工作台会话优先重构设计](WORKBENCH-CHAT-FIRST-REFACTOR-DESIGN.md)。
+- **第 3 代（2026-11-26，已取代）**：[临床 DSH 平台架构设计](DSH-CLINICAL-PLATFORM-ARCHITECTURE-DESIGN-2026-11-26.md)。
+- **第 4 代（2026-12-02 至 2026-12-08）**：[DVP 知识转移架构](DVP-KNOWLEDGE-TRANSFER-ARCHITECTURE.md)（专项输入）、[Harness AI 自主知识闭环架构草案](AI-AUTONOMOUS-KNOWLEDGE-HARNESS-ARCHITECTURE-DRAFT-20261204.md)（已取代）、[架构核心设计 1.0](DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md)与[详细需求说明书 1.0](DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md)（1.0 定稿，已被 clinical-doc 的 2.2 开发定稿取代）。
+- **插件专项（专项输入）**：[DM 可视化插件设计](DM-VIZ-PLUGIN-DESIGN.md)、[dm-participants 插件设计](DM-PARTICIPANTS-PLUGIN-DESIGN.md)、[本地临床脱敏架构](LOCAL-CLINICAL-DEID-ARCHITECTURE.md)。
+
 ## 平台架构设计七项交付（2026-11-25）
 
 以下为本轮静态扫描与目标设计稿，**不是完整安全审计、运行验收、临床批准或生产放行**。证据范围、原始要求与未决事项见第 7 项；既有开发规范、ADR 和专项合同仍为约束，文本冲突须正式裁决。
@@ -95,7 +121,7 @@ DSH profile/SDK，默认未配置，配置后可通过 SDK client 执行并登�
 5. [迁移与验收1.0](MIGRATION-AND-ACCEPTANCE.md)：文件级迁移、测试替换、数据保留与分阶段验收。
 6. [开发交付状态](RELEASE-READINESS.md)：历史验证与当前未完成项，不是安全上线认证。
 7. [上游基线](UPSTREAM-BASELINE.md)：固定源码与取得状态；不因本次文档更新改变上游代码。
-8. [ADR-0005](adr/ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md)（2026-12-01）：受控智能体学习闭环——个案台账、知识智能体提炼、卫生检查入库为候选、独立验证后发布；分批实施，未完成批次不视为已有能力。批准目录归属见[知识库架构 §7.5](ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md)。
+8. [ADR-0005](adr/ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md)（2026-12-01）：受控智能体学习闭环——个案台账、知识智能体提炼、卫生检查入库为候选、独立验证后发布；分批实施，未完成批次不视为已有能力。批准目录归属见[知识库架构 §7.5](ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md)。2026-12-08 由 [ADR-0006](adr/ADR-0006-LEARNING-LOOP-AMENDMENT.md) 修订。
 
 ## 最新明确范围
 

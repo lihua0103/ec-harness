@@ -50,6 +50,15 @@
 
 尚未完成：按锁定源码核对架构与真实公开 exports/UI/provider 调用链、依赖和运行环境检查、插件装配及安全测试。在线文档与源码获取成功不能替代这些验证。
 
+## 2026-12-05 复核（唯一化基线）
+
+本节是只读复核，不替代上文 2026-11-08 的取得记录。
+
+- 实际参与构建与联调的 checkout 是 `upstream/deepseek-harness-git`，`git rev-parse HEAD` = `9c2670d3bce5275e0d1610272958121af87787bb`，根 `package.json` 版本 `0.2.2-rc.5`。上文记录的 `fcc0ad46…`（rc.1）已不是当前基线。
+- `upstream/deepseek-harness` 是坏检出（只有 `.git`，`git rev-parse HEAD` 失败、残留 `shallow.lock`），**不得**作为基线或构建输入；删除/重建属需用户确认的破坏性动作，本轮未处理。
+- 本仓库插件 `engines.dsh` 统一声明 `0.2.2-rc.5`，与上述 checkout 一致。
+- 结论：发布制品与文档中的上游基线必须以 `9c2670d3…`（rc.5）为准；`fcc0ad46…` 仅保留为历史记录。
+
 ## 后续核对
 
 无需重新下载同一目标提交。以现有 checkout 为只读基线，继续核对 README、安全说明、package manifests、公开扩展点及现有能力，记录与本项目架构的差异；在依赖安装或运行前另行确认，不自动运行下载代码。

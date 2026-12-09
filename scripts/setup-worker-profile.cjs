@@ -67,6 +67,9 @@ const GOVERNANCE_PATCH = [
   '- id: ec-platform-knowledge',
   '  config:',
   "    corpusDocPrefixes: ['docs/']",
+  // 生成面边界：worker 默认不暴露复盘枚举工具（learning_cases/candidates/dispose）。
+  // 复盘走操作者控制面（reviewer principal）；生成任务只保留 capture_safe 与 ACTIVE 检索。
+  '    reviewTools: false',
   '    scopes:',
   '      - pluginId: dm-dvp',
   '        allProjects: true',

@@ -16,7 +16,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import { Readable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import type { IncomingMessage } from 'node:http'
-import { routeSyncCapability, saveModelRoutes } from './model-route-host.js'
+import { routeSyncCapability, saveModelRoutes, syncHostDefaultModel } from './model-route-host.js'
 import type { ModelRouteDraft } from './model-route-sync.js'
 
 export const name = 'ec-platform-workbench-host'
@@ -27,6 +27,9 @@ export const CONTROL_PREFIX = '/platform-workbench'
 
 /** 平台保存模型路由的宿主路径（与代理同前缀，前端不需要第二个地址）。 */
 export const MODEL_ROUTE_PATH = `${CONTROL_PREFIX}/api/model-routes`
+
+/** 把目录选择项同步到宿主默认模型（agent-default-model）的路径。 */
+export const MODEL_ROUTE_DEFAULT_PATH = `${CONTROL_PREFIX}/api/model-routes/default`
 
 /** Methods the workbench page needs; anything else is refused before a socket is opened. */
 export const ALLOWED_METHODS = ['GET', 'HEAD', 'POST', 'PUT'] as const
@@ -45,6 +48,33 @@ const target = (): URL | null => {
   } catch {
     return null
   }
+}
+
+/** 控制面授权预检地址：按控制面根路径拼接，不含本宿主的代理前缀。 */
+export function modelAuthorizationUrl(configured: URL): URL {
+  return new URL('/api/models/authorization', configured)
+}
+
+/** H01-03：宿主写模型路由前的授权预检请求（GET 控制面 /api/models/authorization）。
+ *  无管理权主体 → 控制面 403；宿主据此在零写入前拒绝。
+ *  身份头随调用方转发（不伪造主体），路径按控制面根路径拼接（不含代理前缀）。 */
+async function proxyFetch(configured: URL, url: URL, headers: Record<string, string>): Promise<{ ok: boolean; status: number }> {
+  try {
+    const response = await fetch(url, { method: 'GET', headers: { accept: 'application/json', ...headers } })
+    return { ok: response.ok, status: response.status }
+  } catch {
+    return { ok: false, status: 502 }
+  }
+}
+
+/** 只转发控制面识别身份所需的头；不把请求正文相关头或任意头带过去。 */
+function controlIdentityHeaders(req: IncomingMessage): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name of ['authorization', 'cookie', 'x-dsh-subject', 'x-dsh-org', 'x-dsh-region']) {
+    const value = req.headers[name]
+    if (typeof value === 'string' && value) out[name] = value
+  }
+  return out
 }
 
 /** Build the upstream request URL from the incoming path, dropping the proxy prefix.
@@ -185,6 +215,13 @@ export function apply(ctx: Context): void {
           reply(405, 'METHOD_NOT_ALLOWED', { allow: 'POST' });
           return;
         }
+        // H01-03：写前授权预检（model.register 门禁），无管理权主体→403，宿主零写入。
+        const identity = controlIdentityHeaders(req);
+        const auth = await proxyFetch(configured, modelAuthorizationUrl(configured), identity);
+        if (!auth.ok) {
+          reply(auth.status === 401 ? 401 : 403, 'CROSS_ORIGIN_REFUSED');
+          return;
+        }
         const capability = routeSyncCapability(ctx);
         if (!capability.available) {
           reply(501, 'MODEL_ROUTE_UNAVAILABLE', { 'x-sync-reason': encodeURIComponent(capability.reason ?? '') });
@@ -192,7 +229,7 @@ export function apply(ctx: Context): void {
         }
         try {
           const raw = await readBody(req);
-          const parsed = JSON.parse(raw.toString('utf8')) as { draft?: ModelRouteDraft; apiKey?: string };
+          const parsed = JSON.parse(raw.toString('utf8')) as { draft?: ModelRouteDraft; apiKey?: string; setDefault?: boolean };
           if (!parsed?.draft) {
             reply(400, 'REQUEST_JSON_INVALID');
             return;
@@ -200,9 +237,46 @@ export function apply(ctx: Context): void {
           const outcome = await saveModelRoutes(ctx, {
             draft: parsed.draft,
             ...(typeof parsed.apiKey === 'string' ? { apiKey: parsed.apiKey } : {}),
+            ...(parsed.setDefault === true ? { setDefault: true } : {}),
             controlUrl: configured,
+            authHeaders: identity,
           });
           const text = JSON.stringify({ ok: true, ...outcome });
+          res.writeHead(200, {
+            'content-type': 'application/json; charset=utf-8',
+            'content-length': String(Buffer.byteLength(text)),
+            'cache-control': 'no-store',
+          });
+          res.end(text);
+        } catch (error) {
+          reply(502, 'MODEL_ROUTE_FAILED', {
+            'x-sync-reason': encodeURIComponent(error instanceof Error ? error.message : 'unknown'),
+          });
+        }
+        return;
+      }
+      // 平台「设为默认」同步到宿主 agent-default-model：原生会话菜单与执行端默认据此生效。
+      if (targetUrl.pathname === MODEL_ROUTE_DEFAULT_PATH) {
+        if (method !== 'PUT') {
+          reply(405, 'METHOD_NOT_ALLOWED', { allow: 'PUT' });
+          return;
+        }
+        // H01-03：写前授权预检（model.register 门禁），无管理权主体→403，宿主零写入。
+        const identity = controlIdentityHeaders(req);
+        const auth = await proxyFetch(configured, modelAuthorizationUrl(configured), identity);
+        if (!auth.ok) {
+          reply(auth.status === 401 ? 401 : 403, 'CROSS_ORIGIN_REFUSED');
+          return;
+        }
+        try {
+          const raw = await readBody(req);
+          const parsed = JSON.parse(raw.toString('utf8')) as { selectionId?: string };
+          if (typeof parsed?.selectionId !== 'string' || !parsed.selectionId) {
+            reply(400, 'REQUEST_JSON_INVALID');
+            return;
+          }
+          const outcome = await syncHostDefaultModel(ctx, { selectionId: parsed.selectionId, controlUrl: configured, authHeaders: identity });
+          const text = JSON.stringify(outcome);
           res.writeHead(200, {
             'content-type': 'application/json; charset=utf-8',
             'content-length': String(Buffer.byteLength(text)),

@@ -1,4 +1,4 @@
-/** Complete, independently verifiable delivery; failed acceptance is retained as evidence. */
+/** Complete, independently verifiable delivery; a delivery is sealed only when acceptance passes, otherwise nothing is written. */
 import { createHash } from 'node:crypto';
 import { lstat, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
@@ -68,6 +68,9 @@ export async function sealDelivery(
   const { signal, faultInjector } = options;
   signal?.throwIfAborted();
   const content = deliveryContent(bundle, pairs);
+  if (content.acceptance.result !== 'pass') {
+    throw new Error('DELIVERY_ACCEPTANCE_REQUIRED');
+  }
   let primaryPage = 'page.html';
   if (options.primaryPage) {
     primaryPage = options.primaryPage.name;

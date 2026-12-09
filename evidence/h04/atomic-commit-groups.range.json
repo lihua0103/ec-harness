@@ -1,0 +1,117 @@
+{
+  "schema": "dsh.atomic-commit-groups/2",
+  "head": "HEAD",
+  "source": {
+    "kind": "range",
+    "base": "HEAD~1",
+    "head": "HEAD"
+  },
+  "generatedAt": "2026-12-05T15:23:08.048Z",
+  "totalChanged": 1,
+  "groups": [
+    {
+      "id": "G1-identity-runtime",
+      "title": "身份/运行：主体、绑定、退出屏障、Worker 隔离",
+      "files": [],
+      "tests": [
+        "packages/platform-control/tests/run-binding-cross-run.test.ts",
+        "packages/platform-control/tests/worker-isolation.test.ts",
+        "packages/platform-control/tests/worker-close-proof.test.ts"
+      ],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "id": "G2-knowledge-migration",
+      "title": "知识迁移：schema、审计链、模板资产、outbox",
+      "files": [],
+      "tests": [
+        "packages/platform-knowledge/tests/audit-chain.test.mjs",
+        "packages/platform-knowledge/tests/audit-chain-hardening.test.mjs",
+        "packages/platform-knowledge/tests/audit-anchor-external.test.mjs",
+        "packages/platform-knowledge/tests/scope-and-pointer.test.mjs",
+        "packages/platform-control/tests/outbox-claim-fence.test.ts"
+      ],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "id": "G3-validation",
+      "title": "验证：可执行断言、独立 Validator、回执 CAS",
+      "files": [],
+      "tests": [
+        "packages/platform-knowledge/tests/activation-bypass.test.mjs",
+        "packages/platform-knowledge/tests/executable-claims.test.mjs",
+        "packages/platform-knowledge/tests/validation-receipt-identity.test.mjs",
+        "packages/platform-knowledge/tests/review-candidates.test.mjs",
+        "packages/platform-control/tests/knowledge-review-http.test.ts"
+      ],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "id": "G4-release",
+      "title": "发布：策略、阶段推进、缩减与撤回",
+      "files": [],
+      "tests": [
+        "packages/platform-knowledge/tests/release-policy.test.mjs",
+        "packages/platform-knowledge/tests/releases.test.mjs",
+        "packages/platform-control/tests/project-ledger.test.ts",
+        "packages/platform-control/tests/training.test.ts"
+      ],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "id": "G5-plugins-workbench",
+      "title": "插件/工作台：受管消费、审核面、员工入口",
+      "files": [],
+      "tests": [
+        "plugins/dm-listing/tests/knowledge-loop.test.ts",
+        "plugins/dm-participants/tests/knowledge.test.ts",
+        "packages/platform-workbench/tests/knowledge-review.test.ts"
+      ],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "id": "G6-tests-config",
+      "title": "测试与配置：夹具、套件、构建脚本",
+      "files": [
+        {
+          "path": "plugins/dm-dvp/package.json",
+          "status": "M",
+          "sha256": "98a8c987f2f1dc648236bd30df750278fe4213bf"
+        }
+      ],
+      "tests": [],
+      "unowned": [],
+      "fileCount": 1,
+      "groupDigest": "e5344d814c8788a6b04026a37c76af9eb30947de30eeba31bdb10f701ad70684"
+    },
+    {
+      "id": "G7-build-outputs",
+      "title": "构建产物：lib/*.js 与 sourcemap（由各自 build 重新生成，不手工编辑）",
+      "files": [],
+      "tests": [],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "id": "G8-docs-evidence",
+      "title": "文档与证据：计划、ADR、缺陷报告、验收证据（不参与运行时）",
+      "files": [],
+      "tests": [],
+      "unowned": [],
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  ],
+  "unassigned": []
+}

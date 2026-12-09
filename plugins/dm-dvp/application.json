@@ -15,5 +15,10 @@
   ],
   "capabilityId": "ec.dvp.develop",
   "knowledgePluginId": "dm-dvp",
-  "capabilityVersion": "1.0.0"
+  "capabilityVersion": "1.0.0",
+  "clinicalRoleTopicHints": {
+    "dvp_check_sheet": ["review", "data-management"],
+    "check_rule_sheet": ["review", "data-management"],
+    "summary_report": ["project-management", "delivery"]
+  }
 }

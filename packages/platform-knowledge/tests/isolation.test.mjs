@@ -18,6 +18,7 @@ const makeService = (path) => {
 };
 
 const context = (overrides = {}) => ({ pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu', ...overrides });
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 const writeContext = (overrides = {}) => {
   const { projectId: _projectId, ...rest } = { pluginId: 'demo', orgId: 'acme', region: 'eu', ...overrides };
   return rest;
@@ -37,7 +38,7 @@ const activate = async (service, id, tenant = {}) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  return service.validate(context(tenant), id, captured.revision, `suite-${id}`);
+  return service.validate(context(tenant), id, captured.revision, `suite-${id}`, validator);
 };
 
 test('列表/计数/分页：跨租户条目不泄漏，无租户条目对同插件各租户可见', async () => {

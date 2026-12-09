@@ -14,5 +14,9 @@
   ],
   "capabilityId": "ec.participants.profile",
   "capabilityVersion": "1.0.0",
-  "knowledgePluginId": "ec-clinical-dm-participants"
+  "knowledgePluginId": "ec-clinical-dm-participants",
+  "clinicalRoleTopicHints": {
+    "visit_activation_config": ["database-design", "data-management"],
+    "participant_listing": ["review", "data-management"]
+  }
 }

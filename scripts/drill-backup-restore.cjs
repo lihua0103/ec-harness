@@ -79,6 +79,9 @@ function check(condition, step, detail) {
 function seedSyntheticStore(storePath) {
   const db = new DatabaseSync(storePath);
   try {
+    // 备份入口（P0-1）只接受带平台身份的库：application_id/user_version 全 0 会被拒绝。
+    // 这里是合成控制面库，因此写入控制面自己的身份，而不是绕过校验。
+    db.exec('PRAGMA application_id=1162038092; PRAGMA user_version=1;');
     db.exec('PRAGMA journal_mode=WAL');
     db.exec('CREATE TABLE works (work_id TEXT PRIMARY KEY, title TEXT)');
     db.exec('CREATE TABLE runs (run_id TEXT PRIMARY KEY, work_id TEXT, state TEXT, goal TEXT)');

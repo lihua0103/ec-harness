@@ -43,30 +43,39 @@ function snapshotFromRelease(db, context, tenantKey) {
   const pointer = db.prepare("SELECT release_id FROM knowledge_release_pointers WHERE plugin_id=? AND org_id=? AND region=?").get(context.pluginId, tenantKey.orgId, tenantKey.region);
   if (!pointer) return void 0;
   const release = db.prepare("SELECT entries FROM knowledge_releases WHERE release_id=?").get(String(pointer.release_id));
-  if (!release) return void 0;
+  if (!release) return null;
   let entries;
   try {
     entries = JSON.parse(String(release.entries));
   } catch {
-    return void 0;
+    return null;
   }
-  if (!Array.isArray(entries)) return void 0;
+  if (!Array.isArray(entries)) return null;
+  if (entries.length === 0) return [];
   const withdrawnTable = tableExists(db, "knowledge_release_withdrawals");
   const withdrawn = db.prepare("SELECT 1 FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=?");
+  const revalidationTable = tableExists(db, "knowledge_revalidation_requests");
+  const revalidationOpen = revalidationTable ? db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'") : void 0;
   const byRevision = db.prepare(
     "SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?"
   );
   const refs = [];
   const seen = /* @__PURE__ */ new Set();
+  let allWithdrawn = true;
   for (const entry of entries) {
-    if (typeof entry?.knowledgeId !== "string" || !Number.isSafeInteger(entry?.revision)) continue;
+    if (typeof entry?.knowledgeId !== "string" || !Number.isSafeInteger(entry?.revision)) {
+      allWithdrawn = false;
+      continue;
+    }
     if (seen.has(entry.knowledgeId)) continue;
+    seen.add(entry.knowledgeId);
     if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue;
+    allWithdrawn = false;
     const row = byRevision.get(entry.knowledgeId, entry.revision);
     if (!row) continue;
     if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
-    seen.add(entry.knowledgeId);
+    if (revalidationOpen?.get(entry.knowledgeId, entry.revision)) continue;
     refs.push({ knowledgeId: row.id, revision: row.revision, contentDigest: row.digest });
   }
   if (context.projectId !== void 0 && tableExists(db, "knowledge_revisions")) {
@@ -94,6 +103,7 @@ function snapshotFromRelease(db, context, tenantKey) {
       refs.push({ knowledgeId: String(row.id), revision: Number(row.revision), contentDigest: String(row.digest) });
     }
   }
+  if (refs.length === 0 && !allWithdrawn) return null;
   return refs;
 }
 function readSnapshot(path, context) {
@@ -109,6 +119,7 @@ function readSnapshot(path, context) {
     if (!tableExists(db, "knowledge_revisions")) return void 0;
     const tenantKey = { orgId: context.orgId ?? "", region: context.region ?? "" };
     const releaseRefs = snapshotFromRelease(db, context, tenantKey);
+    if (releaseRefs === null) return void 0;
     if (releaseRefs) {
       const cleanContext2 = Object.fromEntries(Object.entries(context).filter(([, v]) => v !== void 0));
       const body2 = { context: cleanContext2, records: releaseRefs };
@@ -139,11 +150,14 @@ function readSnapshot(path, context) {
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";
+    const revalExclude = tableExists(db, "knowledge_revalidation_requests") ? `AND NOT EXISTS (SELECT 1 FROM knowledge_revalidation_requests rr
+           WHERE rr.knowledge_id=r.id AND rr.revision=r.revision AND rr.state='OPEN')` : "";
     const rows = db.prepare(
       `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE' AND (
           r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
           OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
         ${tenantClause}
+        ${revalExclude}
         AND NOT EXISTS (
           SELECT 1 FROM knowledge_revisions newer WHERE newer.id = r.id AND newer.revision > r.revision
           AND newer.state='ACTIVE' AND (newer.scope='shared' OR (newer.plugin_id=? AND newer.scope='plugin')

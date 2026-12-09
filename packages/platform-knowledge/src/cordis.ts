@@ -3,7 +3,9 @@
  *  未声明范围的插件调用一律失败关闭（KNOWLEDGE_SCOPE_UNAVAILABLE），不回落到模型自报身份。 */
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseKnowledgeManifest } from './manifest.js';
 import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
 import { KnowledgeScopeBoundary, validateScopeDeclaration, type KnowledgeScopeDeclaration } from './scope.js';
@@ -14,8 +16,10 @@ import type { ProjectionOutcome } from './store.js';
 import type { LearningCaseStatus } from './learning.js';
 import { createKnowledgeServiceServer, credentialAuthenticator, headerIdentityAuthenticator } from './http.js';
 import { CONSUME_MODE, PinnedKnowledgeConsumer, validateConsumeConfig, type KnowledgeConsumeConfig } from './consume.js';
+import { FileAuditAnchorSink } from './audit-anchor-file.js';
+import { resolveRunBindingFile } from './run-binding-file.js';
+import { validateReleasePolicyShape } from './release.js';
 import type { Server } from 'node:http';
-
 export const name = 'ec-platform-knowledge';
 export const inject = ['tools'];
 /** D29 legacy 收口：模型/员工工具面的固定主体。工具调用方永远不是独立验证执行域，
@@ -31,6 +35,8 @@ declare module '@deepseek-ai/cordis' {
     clinicalKnowledge: KnowledgeService;
     /** Installed code only; absence disables experience writes, not ordinary task tools. */
     clinicalKnowledgeSafetyChecker: SafetyChecker;
+    /** Approved catalogue topic union; installed code only. */
+    clinicalKnowledgeTopicVocabulary: ReadonlySet<string>;
   }
 }
 export interface KnowledgeServiceCredentialConfig {
@@ -52,6 +58,23 @@ export interface ResolvedHttpConfig {
 export interface Config {
   /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/knowledge.sqlite`. */
   storePath?: string;
+  /** H04-01：组织发布策略（生产部署必须显式给出，否则自动晋级/缩减保护不可达）。 */
+  releasePolicy?: unknown;
+  /** H04-01：强制策略模式。开启后无策略即拒绝发布。
+   *
+   *  REG-02：受控回环开发模式（未配置 http，或 http 不带 token）缺省为 false；**其余部署必须显式声明**，
+   *  缺省即拒绝启动——此前缺省 false，导致三道闸门（策略/缩减/指针 CAS）在任何生产装配里都不生效。
+   *  生产应设 true 并在 `releasePolicy` 给出已签策略；确需关闭的组织兼容路径必须显式写 false。 */
+  enforceReleasePolicy?: boolean;
+  /** 部署级模板租户：模板是插件资产（计划 §6），生成端不带租户时按此对齐注册记录。 */
+  templateTenant?: { orgId?: string; region?: string };
+  /** H02-01 / REG-07：审计链独立受控锚点的库外文件（只增、自带哈希链）。应位于知识服务数据库
+   *  之外的受控位置（独立盘/只增存储，由运维提供）。相对路径按 DSH_HOME 解析。未配置 = 只有库内锚点。 */
+  auditAnchorFile?: string;
+  /** 复盘工具面开关（默认关闭）：learning_cases / learning_case_dispose / candidates 与 knowledge-review 技能
+   *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
+   *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
+  reviewTools?: boolean;
   /** 可信授权范围（按插件）。未列出的插件不可通过工具访问知识服务。 */
   scopes?: KnowledgeScopeDeclaration[];
   /** 语料入口默认前缀；每个 scope 可覆盖。未声明则语料检索整体拒绝。 */
@@ -70,6 +93,12 @@ export interface Config {
   /** D17 Worker 固定消费（跨 home/机器）：配置后本进程不建/不读本机活库，
    *  知识检索只走中心服务的 R-01 readPinned。未配置 knowledgePluginId = 应用声明不消费知识。 */
   consume?: KnowledgeConsumeConfig;
+  /** (i) 执行端 Run 绑定随单投递：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job
+   *  目录，并经 per-run cordis patch 把该路径注入本 bundle（worker profile 中真实存在、
+   *  承载快照解析器的实体）。配置后，Run 快照解析器本地未命中时同步读该文件还原绑定，
+   *  与对话路径同源；缺省不启用（web 宿主本地即可解析，行为不变）。
+   *  失败关闭：文件缺失/损坏/形状不符或 `runId` 与请求不符 → 绑定不可用（不静默造快照）。 */
+  runBindingFile?: string;
 }
 const resolveSecretRef = (value: string, field: string): string => {
   if (!value.startsWith('env:')) return value;
@@ -164,11 +193,26 @@ const validateConfig = (
   scopes: KnowledgeScopeDeclaration[];
   http?: ResolvedHttpConfig;
   consume?: KnowledgeConsumeConfig;
+  runBindingFile?: string;
+  /** H04-01：组织发布策略。生产部署必须显式给出，否则自动晋级/缩减保护不可达（QA P0-5）。 */
+  releasePolicy?: unknown;
+  /** H04-01：强制策略模式（REG-02：非开发部署必须显式声明；开发模式缺省 false）。 */
+  enforceReleasePolicy?: boolean;
+  /** 部署级模板租户：模板是插件资产，生成端不带租户时按此对齐注册记录。 */
+  templateTenant?: { orgId?: string; region?: string };
+  /** H02-01 / REG-07：审计链库外锚点文件（绝对路径）。 */
+  auditAnchorFile?: string;
+  /** 复盘工具面开关（默认 false）。 */
+  reviewTools?: boolean;
 } => {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('KNOWLEDGE_CONFIG_INVALID');
   for (const key of Object.keys(config))
-    if (key !== 'storePath' && key !== 'scopes' && key !== 'corpusDocPrefixes' && key !== 'http' && key !== 'consume')
+    if (key !== 'storePath' && key !== 'scopes' && key !== 'corpusDocPrefixes' && key !== 'http' && key !== 'consume'
+      && key !== 'runBindingFile' && key !== 'releasePolicy' && key !== 'enforceReleasePolicy' && key !== 'templateTenant'
+      && key !== 'auditAnchorFile' && key !== 'reviewTools')
       throw new Error(`KNOWLEDGE_CONFIG_INVALID:${key}`);
+  if (config.reviewTools !== undefined && typeof config.reviewTools !== 'boolean')
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:reviewTools');
   if (config.storePath !== undefined && (typeof config.storePath !== 'string' || !config.storePath.trim())) {
     throw new Error('KNOWLEDGE_CONFIG_INVALID:storePath');
   }
@@ -189,11 +233,62 @@ const validateConfig = (
     });
   }
   const home = resolve(process.env.DSH_HOME ?? '.runtime/dsh-home');
+  if (config.runBindingFile !== undefined && (typeof config.runBindingFile !== 'string' || !config.runBindingFile.trim()))
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:runBindingFile');
+  // H04-01 生产装配：策略形状在此校验（部署写错就启动失败，而不是静默不生效）。
+  if (config.enforceReleasePolicy !== undefined && typeof config.enforceReleasePolicy !== 'boolean')
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:enforceReleasePolicy');
+  // REG-02：受控回环开发模式 = 未配置 http，或 http 不带 token（非回环无 token 已被上面拒绝）。
+  // 开发模式缺省不强制；其余部署必须显式声明——不再有「忘了配 = 策略门静默关闭」这条路。
+  const developmentMode = http === undefined || http.token === undefined;
+  let enforceReleasePolicy = config.enforceReleasePolicy;
+  if (enforceReleasePolicy === undefined) {
+    if (!developmentMode) {
+      throw new Error('KNOWLEDGE_CONFIG_INVALID:enforceReleasePolicy（带 token 的服务部署必须显式声明 true/false；'
+        + '生产应为 true 并在 releasePolicy 给出已签策略）');
+    }
+    enforceReleasePolicy = false;
+  }
+  if (config.auditAnchorFile !== undefined
+    && (typeof config.auditAnchorFile !== 'string' || !config.auditAnchorFile.trim() || config.auditAnchorFile.length > 1024)) {
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:auditAnchorFile');
+  }
+  if (config.templateTenant !== undefined) {
+    const tenant = config.templateTenant;
+    if (!tenant || typeof tenant !== 'object' || Array.isArray(tenant)) throw new Error('KNOWLEDGE_CONFIG_INVALID:templateTenant');
+    for (const key of Object.keys(tenant)) {
+      if (key !== 'orgId' && key !== 'region') throw new Error(`KNOWLEDGE_CONFIG_INVALID:templateTenant.${key}`);
+    }
+    for (const key of ['orgId', 'region'] as const) {
+      const value = (tenant as Record<string, unknown>)[key];
+      if (value !== undefined && (typeof value !== 'string' || value.length > 160)) {
+        throw new Error(`KNOWLEDGE_CONFIG_INVALID:templateTenant.${key}`);
+      }
+    }
+  }
+  let releasePolicy;
+  if (config.releasePolicy !== undefined) {
+    // H04-01 生产装配：策略形状在此校验（部署写错就启动失败，而不是静默不生效）。
+    // 判定与 authority-cli 受管供给共用 validateReleasePolicyShape（单一来源）。
+    releasePolicy = validateReleasePolicyShape(config.releasePolicy, (field) => {
+      throw new Error(field === 'shape' ? 'KNOWLEDGE_CONFIG_INVALID:releasePolicy' : `KNOWLEDGE_CONFIG_INVALID:releasePolicy.${field}`);
+    });
+  }
   return {
     storePath: config.storePath ? resolve(home, config.storePath) : resolve(home, 'platform', 'knowledge.sqlite'),
     scopes: [...byPlugin.values()],
     ...(http !== undefined ? { http } : {}),
     ...(config.consume !== undefined ? { consume: config.consume } : {}),
+    // dispatch 写进 job 目录的是绝对路径；相对路径按 DSH_HOME 解析，避免按控制面进程 cwd 误读。
+    ...(config.runBindingFile !== undefined ? { runBindingFile: resolve(home, config.runBindingFile) } : {}),
+    // H04-01 生产装配：策略与强制位必须能被部署注入（QA P0-5：此前白名单拒绝，导致策略门不可达）。
+    ...(releasePolicy !== undefined ? { releasePolicy } : {}),
+    // REG-02：解析后的强制位总是有值（开发模式 false / 其余部署显式声明）。
+    enforceReleasePolicy,
+    ...(config.templateTenant !== undefined ? { templateTenant: config.templateTenant } : {}),
+    // REG-07：锚点文件与知识库分离；相对路径按 DSH_HOME 解析，不按进程 cwd 误读。
+    ...(config.auditAnchorFile !== undefined ? { auditAnchorFile: resolve(home, config.auditAnchorFile) } : {}),
+    reviewTools: config.reviewTools === true,
   };
 };
 
@@ -316,11 +411,46 @@ export function apply(ctx: Context, config: Config = {}): void {
   // writable service: the first installed provider owns the store for the whole profile.
   if (ctx.get('clinicalKnowledge')) return;
   const installedChecker = ctx.get('clinicalKnowledgeSafetyChecker');
+  const installedTopicVocabulary = ctx.get('clinicalKnowledgeTopicVocabulary');
+  const manifest = parseKnowledgeManifest(JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')));
   const service = new KnowledgeService(validated.storePath, {
     safetyChecker: typeof installedChecker === 'function' ? installedChecker : undefined,
+    ...(installedTopicVocabulary && typeof installedTopicVocabulary.has === 'function'
+      ? { topicVocabulary: installedTopicVocabulary }
+      : {}),
+    // H04-01：策略与强制位随部署配置进入服务（REG-02：强制位在装配层已解析为确定值）。
+    ...(validated.releasePolicy !== undefined ? { releasePolicy: validated.releasePolicy as never } : {}),
+    enforceReleasePolicy: validated.enforceReleasePolicy === true,
+    // REG-07：装配了库外锚点文件才有独立见证；未装配时链校验如实报告 external.configured=false。
+    ...(validated.auditAnchorFile !== undefined
+      ? { auditAnchorSink: new FileAuditAnchorSink(validated.auditAnchorFile) }
+      : {}),
   });
+  // REG-07：锚点文件不可读 / 损坏 / 不属于本库 = 审计链失去独立见证。装配期拒绝启动（失败关闭优于带病运行）：
+  // 先关掉已打开的库再抛，不留游离句柄。运维须先修复锚点位置或恢复正确的库。
+  const witness = service.auditWitnessState();
+  if (witness.problem) {
+    service.close();
+    throw new Error(witness.problem);
+  }
+  // 模板是插件资产：部署声明租户后，dm-dvp 等生成端只传 pluginId 也能解析到已注册母本。
+  if (validated.templateTenant !== undefined) service.setTemplateTenant(validated.templateTenant);
+  const unregister = service.registerAgentManifest(manifest);
   ctx.provide('clinicalKnowledge', service);
-  ctx.effect(() => () => service.close());
+  ctx.effect(() => () => {
+    unregister();
+    service.close();
+  });
+  // (i) 执行端 Run 绑定随单投递：dispatch 经 per-run patch 注入本 Run 的绑定文件路径。
+  // worker 宿主控制存储刻意与权威控制面分离（本地 getRun 查不到 Run），通过本配置项在
+  // 解析器本地未命中时同步读文件还原绑定，与对话路径同源（web 宿主同进程可读权威 Run 时由
+  // control bundle 装配更强的解析器；worker profile 不装 control，只靠本文件）。
+  // 语义与 platform-control/knowledge-binding.resolveRunBindingFile 一致（失败关闭），
+  // 由 run-binding-file.test.ts 锁定；`runId` 必须与请求一致，绝不跨 Run 串用绑定。
+  if (validated.runBindingFile) {
+    const bindingPath = validated.runBindingFile;
+    service.setRunBindingResolver((runId: string) => resolveRunBindingFile(bindingPath, runId));
+  }
   // L1 权威服务 HTTP 面（可选）：控制面/工作台经认证访问同一服务实例（§3）。
   // token 校验通道；主体来自上游认证方转发的 x-dsh-subject 头（合同见 ADR-0004）。
   // 服务间路由（DSH-006）：配置 serviceCredentials 时走封闭凭据映射——主体种类/身份来自
@@ -354,6 +484,12 @@ export function apply(ctx: Context, config: Config = {}): void {
   const boundaryFor = (pluginId: unknown): KnowledgeScopeBoundary => {
     if (typeof pluginId !== 'string' || !boundaries.has(pluginId)) throw new Error('KNOWLEDGE_SCOPE_UNAVAILABLE');
     return boundaries.get(pluginId)!;
+  };
+  /** R6 生成面边界：复盘枚举与候选读取只在 reviewTools 显式开启的复盘 profile 暴露。
+   *  生成/执行 profile 默认关闭；候选元数据不得经 search/get 侧门绕过。 */
+  const reviewSurface = config.reviewTools === true;
+  const requireReviewSurface = (): void => {
+    if (!reviewSurface) throw new Error('KNOWLEDGE_REVIEW_SCOPE_REQUIRED');
   };
   const reachable = (): KnowledgeScopeBoundary | undefined => boundaries.values().next().value;
   const string = { type: 'string' as const };
@@ -404,7 +540,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     defineTool({
       name: 'platform_knowledge_search',
       description:
-        '按插件/当前项目/场景检索经验。默认ACTIVE；includeCandidates显式查看未验证候选；states=[CANDIDATE|ACTIVE]精确指定状态集合（ADR-0005 L-C复盘可用states:["CANDIDATE"]查看学习候选）。范围由平台部署声明，参数只能收窄；无执行或数据读取门禁。本工具是活库检索（非 Run 绑定），排序只按作用域/主题（ranking="topics-only"），返回体 cards[] 逐条标注是否场景判定卡。',
+        '按插件/当前项目/场景检索经验。默认ACTIVE；CANDIDATE/CONFLICT 只在复盘 profile（reviewTools=true）可用，生成/执行 profile 传入 includeCandidates 或 states 含候选会返回 KNOWLEDGE_REVIEW_SCOPE_REQUIRED。范围由平台部署声明，参数只能收窄。本工具是活库检索（非 Run 绑定），排序只按作用域/主题（ranking="topics-only"），返回体 cards[] 逐条标注是否场景判定卡。',
       parameters: {
         ...scope,
         query: string,
@@ -423,6 +559,9 @@ export function apply(ctx: Context, config: Config = {}): void {
             : args.includeCandidates
               ? ['ACTIVE', 'CANDIDATE', 'CONFLICT']
               : undefined;
+          // 候选/冲突状态只在复盘 profile 可见；生成面只允许 ACTIVE。
+          if (args.includeCandidates === true || (states?.some((state) => state !== 'ACTIVE') ?? false))
+            requireReviewSurface();
           return withCards(boundaryFor(args.pluginId).search(request(args), {
             query: args.query,
             topics: args.topic ? [args.topic] : undefined,
@@ -508,10 +647,15 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_get',
-      description: '读取明确知识修订，返回实际状态/前提/反例/可验证claims。',
+      description: '读取明确知识修订，返回实际状态/前提/反例/可验证claims。候选/冲突（CANDIDATE/CONFLICT）只在复盘 profile（reviewTools=true）可读；生成/执行 profile 返回 KNOWLEDGE_REVIEW_SCOPE_REQUIRED。',
       parameters: { ...scope, knowledgeId: { ...string, required: true }, revision: { type: 'number' } },
       output,
-      execute: async (args) => run(() => boundaryFor(args.pluginId).get(request(args), args.knowledgeId, args.revision)),
+      execute: async (args) =>
+        run(() => {
+          const record = boundaryFor(args.pluginId).get(request(args), args.knowledgeId, args.revision);
+          if (record.state === 'CANDIDATE' || record.state === 'CONFLICT') requireReviewSurface();
+          return record;
+        }),
     }),
   );
   ctx.tools.register(
@@ -659,6 +803,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       output,
       execute: async (args) =>
         run(() => {
+          requireReviewSurface();
           const boundary = boundaryFor(args.pluginId);
           const projections = service.listProjections(request(args), {
             ...(args.outcome ? { outcome: args.outcome as ProjectionOutcome } : {}),
@@ -670,6 +815,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         }),
     }),
   );
+  if (config.reviewTools === true) {
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_learning_cases',
@@ -747,6 +893,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         }),
     }),
   );
+  }
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_status',
@@ -771,7 +918,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   const skills = ctx.get('skills') as
     | { register: (skill: { name: string; description: string; content: string }) => () => void }
     | undefined;
-  if (skills && typeof skills.register === 'function') {
+  if (config.reviewTools === true && skills && typeof skills.register === 'function') {
     ctx.effect(() =>
       skills.register({
         name: 'knowledge-review',

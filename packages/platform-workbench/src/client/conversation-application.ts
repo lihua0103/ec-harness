@@ -27,6 +27,26 @@ export interface ConversationApplicationSource {
   publish(next: ConversationApplication | null): void
 }
 
+/** 控制面 `GET /api/works/:id/context` 的 `app` 最少字段（结构性类型，不依赖 api.ts）。 */
+export interface WorkApplicationFactsLike {
+  readonly appId: string
+  readonly appVersion: string
+  readonly displayName?: string
+}
+
+/**
+ * 从"这项工作自己的上下文"得到要发布的平台事实。
+ * @param app - 工作上下文的 `app`；未取到时传 null。
+ * @returns 展示用快照；`displayName` 缺失时回落 `appId`（与控制面一致），永远不会是空串。
+ */
+export function applicationFromWork(
+  app: WorkApplicationFactsLike | null | undefined,
+): ConversationApplication | null {
+  if (app == null || app.appId === '') return null
+  const displayName = app.displayName !== undefined && app.displayName !== '' ? app.displayName : app.appId
+  return { appId: app.appId, appVersion: app.appVersion, displayName }
+}
+
 const sameApplication = (
   left: ConversationApplication | null,
   right: ConversationApplication | null,

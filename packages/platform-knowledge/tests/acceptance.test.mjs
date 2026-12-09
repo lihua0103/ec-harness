@@ -18,6 +18,7 @@ const CLI = resolve(here, '..', '..', '..', 'scripts', 'knowledge-accept.mjs');
 const TSX_LOADER = createRequire(import.meta.url).resolve('tsx');
 const SRC_LOADER = join(here, 'src-loader.mjs');
 const ctx = { pluginId: 'p' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 const CLAIM = 'tail rate is 100 percent';
 // 固定合成候选：claim 来自白名单条目的 validationStrategy（acceptanceTail）。
 const seed = (id) => safeSeed(id, 'acceptanceTail');
@@ -52,7 +53,7 @@ test('a runtime candidate activates when every claim is backed by a passing evid
     assert.equal(record.state, 'CANDIDATE', '新沉淀的候选默认不可激活路径之外的状态');
     const suite = buildAcceptanceSuite({ record, spec: spec(), evidence: evidence() });
     service.registerValidator('p', suite);
-    const out = await service.validate(ctx, record.knowledgeId, record.revision, suite.id);
+    const out = await service.validate(ctx, record.knowledgeId, record.revision, suite.id, validator);
     assert.equal(out.state, 'ACTIVE');
     assert.equal(out.validationScope, 'CONTENT_CLAIMS');
     assert.equal(out.results.length, 3, '一条 claim 检查 + 负例 + 边界');
@@ -99,7 +100,7 @@ test('a failing check keeps the candidate CANDIDATE and records the failure', as
     const wrong = spec();
     wrong.checks[0] = { ...wrong.checks[0], value: 99 };
     service.registerValidator('p', buildAcceptanceSuite({ record, spec: wrong, evidence: evidence() }));
-    const out = await service.validate(ctx, record.knowledgeId, record.revision, wrong.suiteId);
+    const out = await service.validate(ctx, record.knowledgeId, record.revision, wrong.suiteId, validator);
     assert.equal(out.state, 'CANDIDATE');
     assert.equal(out.passed, false);
     assert.match(lastEvents(service, record.knowledgeId), /VALIDATION_FAILED/);
@@ -115,7 +116,7 @@ test('the suite only accepts the candidate revision it was built for', async () 
     const first = service.capture(ctx, seed('p.method.note'));
     service.registerValidator('p', buildAcceptanceSuite({ record: first, spec: spec(), evidence: evidence() }));
     const second = service.capture(ctx, safeSeed('p.method.note', 'revised'), first.revision);
-    const out = await service.validate(ctx, second.knowledgeId, second.revision, 'accept.note');
+    const out = await service.validate(ctx, second.knowledgeId, second.revision, 'accept.note', validator);
     assert.equal(out.state, 'CANDIDATE', '新修订不能借用旧候选的证据套件激活');
     assert.equal(out.passed, false);
   } finally {

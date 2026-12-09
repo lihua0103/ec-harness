@@ -143,7 +143,7 @@ test('普通通道无激活权：agent 不能签发请求，agent/operator 提�
       pluginId: 'demo', projectId: 'P-1', knowledgeId: 'receipt.noagent', revision: record.revision,
       validatorId: 'receipt-suite', executionEpoch: 1, executorId: 'exec-1',
     });
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suiteFor('receipt.noagent', record.contentDigest)));
+    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suiteFor('receipt.noagent', record.contentDigest)), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
     const forgedByAgent = { ...receipt, executorId: 'agent:planner' };
     assert.throws(
       () => s.service.applyValidationReceipt(agent(), {
@@ -177,7 +177,7 @@ test('K02 伪造回执：自造 requestId、借用他人权限、跨租户执行
       pluginId: 'demo', projectId: 'P-1', knowledgeId: 'receipt.forge', revision: record.revision,
       validatorId: 'receipt-suite', executionEpoch: 2, executorId: 'exec-1',
     });
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite));
+    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
 
     // 执行器自造请求：中心没有签发记录。
     assert.throws(
@@ -240,7 +240,7 @@ test('epoch 不符与权限过期：回执不入库为有效证据', () => {
       pluginId: 'demo', projectId: 'P-1', knowledgeId: 'receipt.epoch', revision: record.revision,
       validatorId: 'receipt-suite', executionEpoch: 5, executorId: 'exec-1',
     });
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite));
+    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
     assert.throws(
       () => s.service.applyValidationReceipt(executor(), {
         requestId: request.requestId, executionEpoch: 6,
@@ -282,7 +282,7 @@ test('K05 一次性回执：重复回执幂等返回原结局，同请求第二�
       pluginId: 'demo', projectId: 'P-1', knowledgeId: 'receipt.once', revision: record.revision,
       validatorId: 'receipt-suite', executionEpoch: 1, executorId: 'exec-1',
     });
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite));
+    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
     const first = s.service.applyValidationReceipt(executor(), {
       requestId: request.requestId, executionEpoch: 1,
       permissionId: request.receiptPermission.permissionId, receipt,

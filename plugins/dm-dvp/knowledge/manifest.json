@@ -1,6 +1,12 @@
 {
   "schemaVersion": 2,
   "pluginId": "dm-dvp",
+  "clinicalRoleRequirements": [
+    {"id": "clinical.dbd", "version": "1.0.0"},
+    {"id": "clinical.dm", "version": "1.0.0"},
+    {"id": "clinical.stats", "version": "1.0.0"}
+  ],
+
   "owner": "dm-dvp 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {
@@ -263,6 +269,13 @@
         "cases",
         "change-mark"
       ]
+    },
+    {
+      "tool": "dm_dvp_coverage_plan",
+      "topics": [
+        "template",
+        "design"
+      ]
     }
   ],
   "noMethodKnowledge": [
@@ -281,6 +294,10 @@
     {
       "tool": "dm_dvp_read_workbook",
       "reason": "非 DVP 模板工作簿的通用 sheet 读取：格式正确性由公共包 platform-workbook 承担，DVP 模板由专用工具拒绝并保证边界，本工具没有 DVP 方法语义"
+    },
+    {
+      "tool": "dm_dvp_materialize_card",
+      "reason": "场景卡物化工具：消费调用方提供的已授权合成证据，确定性生成规则 IR 与 coverage 清单，不做主题检索，也不含 DVP 方法判断"
     }
   ],
   "agent": {

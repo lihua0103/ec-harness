@@ -17,6 +17,7 @@ import {
 } from './participant-model.js';
 import { PT_CHART_IDS, ptOption } from './participant-charts.js';
 import { rebuildCustomOption } from './participant-rebuild.js';
+import { localEchartsScript } from '@ec-clinical/platform-viz';
 import type { Bundle, ChartSpec, Layout, RenderItem, RenderModel } from '@ec-clinical/platform-viz';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -226,7 +227,11 @@ const htmlEsc = (s: string): string => s.replace(/[&<>"']/g, (ch) => ({ '&': '&a
 
 export async function renderParticipantsPage(opts: PageOptions): Promise<string> {
   const bundle = opts.bundle ?? (await readFile(resolve(HERE, opts.bundlePath ?? '../lib/pt-charts.js'), 'utf8'));
-  const echarts = opts.echartsScript ? `<script>${opts.echartsScript}</script>` : `<script src="${opts.echartsUrl ?? 'https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js'}"></script>`;
+  const echarts = opts.echartsScript
+    ? `<script>${opts.echartsScript.replaceAll('</script>', '<\\/script>')}</script>`
+    : opts.echartsUrl !== undefined
+      ? `<script src="${htmlEsc(opts.echartsUrl)}"></script>`
+      : `<script>${localEchartsScript().replaceAll('</script>', '<\\/script>')}</script>`;
   // PT_DATA 在 bundle 之前求值；< 转义防止数据字符串提前闭合 script 标签。
   const ptData = JSON.stringify({ participants: opts.data.participants, panel: opts.data.panel ?? null, matrixPins: opts.data.matrixPins ?? null, source: opts.data.source }).replace(/</g, '\\u003c');
   const ptDataScript = `<script>window.PT_DATA=${ptData};</script>`;

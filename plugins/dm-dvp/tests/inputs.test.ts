@@ -218,12 +218,13 @@ test('inputPlan ranks inputs by named role: ALS/protocol first, aCRF on-demand, 
   const scan = await scanInputs(directory);
   const plan = scan.inputPlan;
   // Priority order first, then by path: the main-basis documents come before on-demand, and unread files come last.
+  // 文件名带 DVP 的交付件不再判为模板（DVP-04）：与 ALS/方案同为参考工作簿，不作生成模板。
   assert.deepEqual(
     plan.map((entry) => [entry.role, entry.priority]),
     [
       ['protocol', 1],
       ['als', 1],
-      ['dvpTemplate', 2],
+      ['workbook', 2],
       ['aCRF', 3],
       ['blankCRF', null],
     ],
@@ -234,6 +235,41 @@ test('inputPlan ranks inputs by named role: ALS/protocol first, aCRF on-demand, 
   assert.equal(blank?.priority, null, 'blank CRF is not read');
   // Roles come from the file name only: no file content reaches the plan.
   assert.equal(JSON.stringify(plan).includes('ALS_COVER_CANARY'), false);
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test('模板注册表缓存不是可读输入：read_workbook 拒绝 .dvp-template-cache/registry-*.xlsx', async () => {
+  const cache = makeWorkbook([{ name: 'Edit Checks', rows: [['Unique ID', 'Logic'], ['EC-01', 'fire when A > B']] }]);
+  const directory = withFiles({
+    '.dvp-template-cache/registry-v1-0d714be6d300.xlsx': cache,
+    '2-ALS/als.xlsx': makeWorkbook(ALS_SHEETS),
+  });
+  await assert.rejects(
+    readInputWorkbook(directory, '.dvp-template-cache/registry-v1-0d714be6d300.xlsx'),
+    isCode('TEMPLATE_CACHE_READ_FORBIDDEN'),
+  );
+  await assert.rejects(
+    readInputWorkbook(directory, '.dvp-template-cache/registry-v1-0d714be6d300.xlsx', '1'),
+    isCode('TEMPLATE_CACHE_READ_FORBIDDEN'),
+  );
+});
+
+test('a workbook whose name contains DVP is a reference workbook, never a template (DVP-04)', async () => {
+  const directory = withFiles({
+    '3-DVP/DVP_delivered.xlsx': makeWorkbook([{ name: 'Cover', rows: [['X']] }]),
+    '3-DVP/dvp.xlsm': 'xlsm-bytes',
+    '4-Other/notes.xlsx': makeWorkbook([{ name: 'Data', rows: [['Y']] }]),
+  });
+  const scan = await scanInputs(directory);
+  assert.deepEqual(
+    scan.inputPlan.map((entry) => [entry.path, entry.role]),
+    [
+      ['3-DVP/DVP_delivered.xlsx', 'workbook'],
+      ['3-DVP/dvp.xlsm', 'workbook'],
+      ['4-Other/notes.xlsx', 'workbook'],
+    ],
+    '文件名含 DVP 的工作簿一律 workbook，不得判为模板',
+  );
   rmSync(directory, { recursive: true, force: true });
 });
 

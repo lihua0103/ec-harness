@@ -53,6 +53,9 @@
 - **输入批次**：`input_baselines` 按 Work 追加 revision，旧基线不重写；`GET/POST
   /api/works/:id/input-baselines` 分页读取/追加（POST 需 `work.input`，归档工作拒绝）。
   批次记录来源引用与 SHA-256 摘要，员工不在工作台手填摘要。
+- **模板注册表代理（REG-03①）**：`POST /api/templates/register`、`GET /api/templates/latest|list`、
+  `POST /api/templates/pin` 是控制面唯一入口；租户只来自连接主体（请求体不能覆盖），读与写使用同一
+  租户键。部署声明 `templateTenant` 后，异租户写按 `TEMPLATE_TENANT_MISMATCH` 403 拒绝。
 - **工作上下文与提交接缝**：`GET /api/works/:id/context` 一次授权返回项目/空间/应用/绑定/域；
   `POST /api/submissions` 由认证主体派生提交者；`(domainId,sessionId,requestId)` 幂等，
   回执丢失保持 UNKNOWN，不自动重放。
@@ -199,3 +202,22 @@ operator principal；它**不是**身份网关，生产必须替换认证与项�
 
 真实模型 E2E：`scripts/platform-worker-e2e.mjs`（需 `ZAI_CODING_CN_API_KEY` 与生成的 worker profile）。
 2026-11-11 首轮成功产出 21 字节 `out.txt` 并登记产物；重复运行曾超 210 秒被取消，尚不稳定。
+
+## 开发角色账号（职责分离）
+
+开发/本地部署默认使用固定角色账号（见 `src/dev-accounts.ts`），默认账号为 **admin**；生产必须由企业身份服务映射同名角色，不能直接复用 `dev:*` 账号。
+
+| 账号 | 角色 | 用途 |
+|---|---|---|
+| `dev:admin` | admin | 开发默认，拥有全量治理动作 |
+| `dev:publisher` | publisher | 发布/撤回/回滚、模型默认 |
+| `dev:reviewer` | reviewer | 知识候选审核/验收（不能发布） |
+| `dev:qa` | qa | 审计与指标只读（不能发布/审核） |
+| `dev:qc` | qc | 业务 QC 证据登记 |
+| `dev:pilot` | pilot | 试点运行（不能治理发布） |
+| `dev:employee` | employee | 普通员工业务动作 |
+| `dev:legal` / `dev:supply` | legal / supply | 法务/供应链只读复核 |
+
+- CLI 默认 principal 可用 `PLATFORM_DEV_ACCOUNT=dev:publisher` 切换；工作台工具会话默认 `admin`。
+- 角色只收敛治理动作；业务读取的授权来源不变。`operator`（无 role）保留旧兼容路径。
+- 开发签署（`signoff.json` 的 `stage=development`）只在 `--fixture synthetic` 下被 Harness 接受；真实环境必须具名重签。

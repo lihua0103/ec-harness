@@ -13,6 +13,8 @@ declare module '@deepseek-ai/cordis' {
         clinicalKnowledge: KnowledgeService;
         /** Installed code only; absence disables experience writes, not ordinary task tools. */
         clinicalKnowledgeSafetyChecker: SafetyChecker;
+        /** Approved catalogue topic union; installed code only. */
+        clinicalKnowledgeTopicVocabulary: ReadonlySet<string>;
     }
 }
 export interface KnowledgeServiceCredentialConfig {
@@ -34,6 +36,26 @@ export interface ResolvedHttpConfig {
 export interface Config {
     /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/knowledge.sqlite`. */
     storePath?: string;
+    /** H04-01：组织发布策略（生产部署必须显式给出，否则自动晋级/缩减保护不可达）。 */
+    releasePolicy?: unknown;
+    /** H04-01：强制策略模式。开启后无策略即拒绝发布。
+     *
+     *  REG-02：受控回环开发模式（未配置 http，或 http 不带 token）缺省为 false；**其余部署必须显式声明**，
+     *  缺省即拒绝启动——此前缺省 false，导致三道闸门（策略/缩减/指针 CAS）在任何生产装配里都不生效。
+     *  生产应设 true 并在 `releasePolicy` 给出已签策略；确需关闭的组织兼容路径必须显式写 false。 */
+    enforceReleasePolicy?: boolean;
+    /** 部署级模板租户：模板是插件资产（计划 §6），生成端不带租户时按此对齐注册记录。 */
+    templateTenant?: {
+        orgId?: string;
+        region?: string;
+    };
+    /** H02-01 / REG-07：审计链独立受控锚点的库外文件（只增、自带哈希链）。应位于知识服务数据库
+     *  之外的受控位置（独立盘/只增存储，由运维提供）。相对路径按 DSH_HOME 解析。未配置 = 只有库内锚点。 */
+    auditAnchorFile?: string;
+    /** 复盘工具面开关（默认关闭）：learning_cases / learning_case_dispose / candidates 与 knowledge-review 技能
+     *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
+     *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
+    reviewTools?: boolean;
     /** 可信授权范围（按插件）。未列出的插件不可通过工具访问知识服务。 */
     scopes?: KnowledgeScopeDeclaration[];
     /** 语料入口默认前缀；每个 scope 可覆盖。未声明则语料检索整体拒绝。 */
@@ -52,6 +74,12 @@ export interface Config {
     /** D17 Worker 固定消费（跨 home/机器）：配置后本进程不建/不读本机活库，
      *  知识检索只走中心服务的 R-01 readPinned。未配置 knowledgePluginId = 应用声明不消费知识。 */
     consume?: KnowledgeConsumeConfig;
+    /** (i) 执行端 Run 绑定随单投递：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job
+     *  目录，并经 per-run cordis patch 把该路径注入本 bundle（worker profile 中真实存在、
+     *  承载快照解析器的实体）。配置后，Run 快照解析器本地未命中时同步读该文件还原绑定，
+     *  与对话路径同源；缺省不启用（web 宿主本地即可解析，行为不变）。
+     *  失败关闭：文件缺失/损坏/形状不符或 `runId` 与请求不符 → 绑定不可用（不静默造快照）。 */
+    runBindingFile?: string;
 }
 /** DSH-007 启动前解析与校验（在 validateConfig/apply 内强制执行，配置错误拒绝启动）：
  *  - `env:VAR` secretRef 就地解析；env 缺失拒绝。解析值只存在于返回对象，不写回配置、不进日志。

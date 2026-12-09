@@ -109,7 +109,7 @@ test('KA13: request/receipt bind digests; verification rejects unapproved execut
     assert.equal(receiptDigest(receipt), receiptDigest({ ...receipt }));
     // 实际激活仍走 service.validate（claims/coverage）
     service.registerValidator('p', suite);
-    const activation = await service.validate(ctx, 'proto.method', captured.revision, 'proto-suite');
+    const activation = await service.validate(ctx, 'proto.method', captured.revision, 'proto-suite', { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' });
     assert.equal(activation.state, 'ACTIVE');
   } finally {
     close();
@@ -131,7 +131,7 @@ test('KA14: snapshot impact reports revoked/superseded bindings without rewritin
       ],
       execute: async (_r, c) => c.input,
     });
-    await service.validate(ctx, 'impact.method', captured.revision, 'impact-suite');
+    await service.validate(ctx, 'impact.method', captured.revision, 'impact-suite', { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' });
     const snapshot = service.snapshot(ctx, 'run-impact');
     assert.equal(service.checkSnapshotImpact(ctx, snapshot).affected.length, 0);
     // 撤回后：快照引用进入 affected，历史不改写

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,7 +70,7 @@ test('re-sealing the same configuration yields identical file digests', async ()
   }
 });
 
-test('a failing page is still sealed and marked fail', async () => {
+test('a failing page is refused: nothing is sealed and DELIVERY_ACCEPTANCE_REQUIRED is reported', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dm-viz-deliver-'));
   try {
     const page = await bundle();
@@ -87,10 +88,11 @@ test('a failing page is still sealed and marked fail', async () => {
         },
       ],
     };
-    const sealed = await sealDelivery(root, broken);
-    assert.equal(sealed.manifest.result, 'fail');
-    const acceptance = JSON.parse(await readFile(join(sealed.directory, 'acceptance.json'), 'utf8'));
-    assert.deepEqual(acceptance.structure.blankItems, ['c1']);
+    assert.equal(deliveryContent(broken).acceptance.result, 'fail');
+    const before = readdirSync(root).sort().join('\n');
+    await assert.rejects(sealDelivery(root, broken), (error) => error instanceof Error && error.message === 'DELIVERY_ACCEPTANCE_REQUIRED');
+    const after = readdirSync(root).sort().join('\n');
+    assert.equal(after, before);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

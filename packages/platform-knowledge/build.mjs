@@ -21,6 +21,9 @@ for (const [entry, outfile] of [
   ['src/preferences.ts', 'lib/preferences.js'],
   ['src/safety.ts', 'lib/safety.js'],
   ['src/retrieval.ts', 'lib/retrieval.js'],
+  ['src/run-binding-file.ts', 'lib/run-binding-file.js'],
+  ['src/authority-cli.ts', 'lib/authority-cli.js'],
+  ['src/clinicalRoleJudgment.ts', 'lib/clinical-role-judgment.js'],
 ]) {
   await build({
     entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm',

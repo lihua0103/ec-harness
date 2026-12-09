@@ -1,5 +1,24 @@
-// src/snapshot-readonly.ts
+// src/hygiene.ts
+var NOT_IN_PATH = `\\s"'<>|\uFF0C\u3002\uFF1B`;
+var PATTERNS = {
+  // 盘符绝对路径与类 Unix 家目录；冒号前是字母的不算（排除 http:// 这类 URL）。
+  LOCAL_PATH: new RegExp(`(?<![A-Za-z])[A-Za-z]:[\\\\/][^${NOT_IN_PATH}]{3,}|(?<![\\w/.-])/(?:home|Users|mnt|media|srv|opt)/[^${NOT_IN_PATH}]{3,}`, "g"),
+  UNC_PATH: /\\\\[A-Za-z0-9._-]+\\[^\s"'<>|，。；]{2,}/g,
+  EMAIL: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g,
+  // 中国大陆手机号 / 18 位证件号；前后不紧邻字母数字，避免命中十六进制摘要里的数字片段。
+  PHONE: /(?<![0-9A-Za-z-])1[3-9]\d{9}(?![0-9A-Za-z-])/g,
+  ID_NUMBER: /(?<![0-9A-Za-z-])\d{17}[0-9Xx](?![0-9A-Za-z-])/g,
+  // 项目代号形态：大写字母 + 连字符 + 数字。两位数字须再接分段（排除 ICD-10 这类标准词），三位以上直接命中。
+  PROJECT_CODE: /(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{3,}(?:-[A-Z0-9]{1,8})*|(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{2}(?:-[A-Z0-9]{1,8})+(?![A-Za-z0-9_-])/g
+};
+
+// src/store.ts
 import { DatabaseSync } from "node:sqlite";
+import { createHash, randomUUID } from "node:crypto";
+var AUDIT_GENESIS = createHash("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+
+// src/snapshot-readonly.ts
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/http.ts
 var SERVICE_ROUTES = /* @__PURE__ */ new Set([
@@ -14,9 +33,20 @@ var SERVICE_ROUTES = /* @__PURE__ */ new Set([
   "/releases/publish",
   "/releases/withdraw",
   "/releases/rollback",
+  // H03-04 审核面：验收是操作者命令，走服务凭据（控制面代操作者调用）。
+  "/review/candidates",
+  "/review/candidates/accept",
   "/receipt/issue",
   "/receipt/apply",
-  "/receipt/outcome"
+  "/receipt/outcome",
+  // REG-07：审计链治理面（校验/锚点/重设基线/导出）走服务凭据通道。
+  "/audit/verify",
+  "/audit/anchor",
+  "/audit/anchor/rebaseline",
+  "/audit/export",
+  // H01-02：模板注册/固定=操作者/控制面动作，走服务凭据通道（员工 token 不得访问）。
+  "/templates/register",
+  "/templates/pin"
 ]);
 
 // src/access.ts
@@ -90,6 +120,12 @@ var InProcessKnowledgeAccess = class {
   releasePointerInfo(principal, pluginId) {
     return Promise.resolve(this.service.releasePointerInfo(principal, pluginId));
   }
+  reviewCandidates(principal, context, options = {}) {
+    return Promise.resolve(this.service.reviewCandidates(principal, context, options));
+  }
+  acceptReviewCandidate(principal, context, input) {
+    return Promise.resolve(this.service.acceptReviewCandidate(principal, context, input.candidateId, input.expectedRevision));
+  }
   bindKnowledge(principal, input) {
     return Promise.resolve(this.service.bindKnowledge(principal, input));
   }
@@ -127,6 +163,9 @@ var InProcessKnowledgeAccess = class {
   queryValidationOutcome(principal, input) {
     return Promise.resolve(this.service.queryValidationOutcome(principal, input));
   }
+  drainValidationTasks(_principal, options) {
+    return this.service.drainValidationTasks(options);
+  }
   /** L01-C：同进程部署同样要落运行使用账——此前本实现缺该方法，控制面 `pushKnowledgeUsage`
    *  直接跳过，等于同进程部署永不记账（评估报告恒为 0）。服务身份由本适配器固定，
    *  不接受调用方自报 principal。 */
@@ -146,6 +185,20 @@ var InProcessKnowledgeAccess = class {
         { runId: input.runId, matrixDigest: input.matrixDigest, rules: input.rules }
       )
     );
+  }
+  templateRegister(principal, input) {
+    return Promise.resolve(this.service.templateRegister(principal, input));
+  }
+  templateLatest(principal, input) {
+    void principal;
+    return Promise.resolve(this.service.templateLatest(input));
+  }
+  templateList(principal, input) {
+    void principal;
+    return Promise.resolve(this.service.templateList(input));
+  }
+  templatePin(principal, input) {
+    return Promise.resolve(this.service.templatePin(principal, input));
   }
 };
 var HttpKnowledgeAccess = class {
@@ -182,6 +235,7 @@ var HttpKnowledgeAccess = class {
     if (authorization !== void 0) headers.authorization = authorization;
     if (principal) {
       headers["x-dsh-subject"] = principal.actorId;
+      if (principal.kind !== void 0) headers["x-dsh-kind"] = principal.kind;
       if (principal.orgId !== void 0) headers["x-dsh-org"] = principal.orgId;
       if (principal.region !== void 0) headers["x-dsh-region"] = principal.region;
     }
@@ -266,6 +320,36 @@ var HttpKnowledgeAccess = class {
   releasePointerInfo(principal, pluginId) {
     return this.call("/releases/pointer", { principal, body: { pluginId } });
   }
+  reviewCandidates(principal, context, options = {}) {
+    return this.call("/review/candidates", {
+      principal,
+      body: { context, ...options }
+    });
+  }
+  acceptReviewCandidate(principal, context, input) {
+    return this.call("/review/candidates/accept", {
+      principal,
+      body: { context, ...input }
+    });
+  }
+  templateRegister(principal, input) {
+    return this.call(
+      "/templates/register",
+      { principal, body: input }
+    );
+  }
+  templateLatest(principal, input) {
+    return this.call("/templates/latest", {
+      principal,
+      body: input
+    });
+  }
+  templateList(principal, input) {
+    return this.call("/templates/list", { principal, body: input });
+  }
+  templatePin(principal, input) {
+    return this.call("/templates/pin", { principal, body: input });
+  }
   bindKnowledge(principal, input) {
     return this.call("/binding/bind", { principal, body: input });
   }
@@ -286,6 +370,12 @@ var HttpKnowledgeAccess = class {
   }
   queryValidationOutcome(principal, input) {
     return this.call("/receipt/outcome", { principal, body: input });
+  }
+  drainValidationTasks(principal, options) {
+    return this.call(
+      "/validation/tasks/drain",
+      { principal, body: options ?? {} }
+    );
   }
 };
 export {

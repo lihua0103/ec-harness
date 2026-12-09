@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { KnowledgeService, createKnowledgeServiceServer, headerIdentityAuthenticator } from '../lib/index.js';
 
 const context = { pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 import { receiptChecker, receiptSeed } from './fixtures/safe-receipt-catalogue.mjs';
 const draft = receiptSeed('demo.k1');
 
@@ -26,7 +27,7 @@ const setup = async () => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  await service.validate(context, 'demo.k1', captured.revision, 'suite-http');
+  await service.validate(context, 'demo.k1', captured.revision, 'suite-http', validator);
   const server = createKnowledgeServiceServer({
     service,
     authenticator: headerIdentityAuthenticator({ token: 'emp-token' }),

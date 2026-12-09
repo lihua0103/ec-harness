@@ -16,6 +16,8 @@ export type KnowledgeCardStateKind =
   | 'case'
   /** 候选：候选知识草稿，未通过独立验收，对 Run 不可见。 */
   | 'candidate'
+  /** 已验证（未激活）：技术验证通过（VALIDATED），但不自动 ACTIVE——发布消费另由受众指针决定。 */
+  | 'validated'
   /** 已验证：通过独立验收并激活（ACTIVE）；是否经发布清单消费另看发布指针。 */
   | 'verified'
   /** 已退场：REVOKED / SUPERSEDED / CONFLICT 的历史条目，不再当作已验证可用知识。 */
@@ -52,6 +54,7 @@ const RETIRED_STATES = new Set(['CONFLICT', 'SUPERSEDED', 'REVOKED'])
 
 function lifecycleKind(state: unknown): KnowledgeCardStateKind | null {
   if (state === CANDIDATE) return 'candidate'
+  if (state === 'VALIDATED') return 'validated'
   if (state === ACTIVE) return 'verified'
   if (typeof state === 'string' && RETIRED_STATES.has(state)) return 'retired'
   return null
@@ -75,6 +78,14 @@ function viewFor(kind: KnowledgeCardStateKind): KnowledgeCardStateView {
         icon: 'draft',
         tone: 'warn',
         hint: '候选未通过独立验收，对 Run 不可见；不得当作已验证知识引用，也不因带方法形状就更可信。',
+      }
+    case 'validated':
+      return {
+        kind,
+        label: '已验证（未激活）',
+        icon: 'check',
+        tone: 'ok',
+        hint: '技术验证已通过（VALIDATED），但不自动进入 ACTIVE；只有受众指针下发布后才可被业务消费，验证不等于激活。',
       }
     case 'verified':
       return {
@@ -142,4 +153,106 @@ export function knowledgeStateLines(binding: RunKnowledgeBinding | undefined): s
     '候选（未验证）：不出现在本运行——候选不进快照，对 Run 不可见；查看候选请走授权评审通道。',
     '个案：不计入知识条目——个案是项目侧复盘记录（只含标识与结局），不是知识。',
   ]
+}
+
+// ===== H03-04 审核面（W 泳道）：候选 / 回执 / 运行证据的只读视图 =====
+//
+//  语义合同（与 §3 状态表一致，只读引用不重新定义）：
+//  - CANDIDATE：仅评审面可见，恒标「未验证」，对业务 Run 不可见。
+//  - VALIDATED：技术验证通过（回执 PASSED），但**不自动 ACTIVE**；业务检索仍不可见。
+//  - ACTIVE：仅表示当前受众指针下获批可消费，验证通过本身不产生 ACTIVE。
+//  审核面只读展示候选 / 回执 / 运行证据（runId、candidateId、revision、validation outcome），
+//  不提供模型可自批的激活入口；操作者验收动作只发命令（走后端标准事务，前端不新增绕过）。
+//  候选存在性计数**只允许**出现在评审面 / 零命中诊断面；业务 Run 视图零候选命中、零计数泄露。
+
+/** 审核面可读的三态生命周期（评审域专属；业务检索与快照只读 ACTIVE）。 */
+export type ReviewLifecycle = 'CANDIDATE' | 'VALIDATED' | 'ACTIVE'
+
+/** 技术验证结局（回执结算）；缺省 = 尚无有效回执（未验证）。 */
+export type ReviewValidationOutcome = 'PASSED' | 'FAILED' | 'UNKNOWN' | 'STALE'
+
+/** 审核面一行候选证据（只读）：标识、修订、来源 Run 与技术验证结局。 */
+export interface KnowledgeReviewRow {
+  /** 候选标识。 */
+  candidateId: string
+  /** 候选修订（新修订不覆盖旧证据）。 */
+  revision: number
+  /** 候选当前生命周期（评审面三态之一）。 */
+  lifecycle: ReviewLifecycle
+  /** 服务端记录的创建时间；用于区分既有条目与本轮新增候选。 */
+  createdAt?: string
+  /** 来源插件 / 项目；历史记录可能未携带。 */
+  pluginId?: string
+  projectId?: string
+  /** 运行证据：候选来源 / 验证关联的 Run。 */
+  runId?: string
+  /** 技术验证回执结局；缺省 = 未验证。 */
+  validation?: {
+    outcome: ReviewValidationOutcome
+    /** 验证请求标识（回执绑定）。 */
+    requestId?: string
+    /** 回执摘要。 */
+    receiptDigest?: string
+  }
+}
+
+/** 审核面单行视图：三态各自独立标签，CANDIDATE 恒「未验证」，任何态都不自动激活。 */
+export interface KnowledgeReviewRowView {
+  lifecycle: ReviewLifecycle
+  /** 员工可读短标签；CANDIDATE 恒含「未验证」。 */
+  label: string
+  /** 是否未验证（CANDIDATE 恒 true）。 */
+  unverified: boolean
+  /** 是否自动激活——审核面恒 false（不提供模型可自批的激活）。 */
+  autoActive: false
+  /** 技术验证结局的可读文本；无回执时说明「未验证」。 */
+  validationText: string
+}
+
+const REVIEW_LIFECYCLE_LABEL: Record<ReviewLifecycle, string> = {
+  CANDIDATE: '候选（未验证）',
+  VALIDATED: '已验证（未激活）',
+  ACTIVE: '已激活（可消费）',
+}
+
+/** 把一行候选证据映射为审核面视图。CANDIDATE 恒未验证；任何态都不自动激活。 */
+export function reviewRowView(row: KnowledgeReviewRow): KnowledgeReviewRowView {
+  const unverified = row.lifecycle === 'CANDIDATE'
+  const validationText = row.validation
+    ? `验证结局：${row.validation.outcome}${row.validation.requestId ? `（请求 ${row.validation.requestId}）` : ''}`
+    : '验证结局：未验证（无有效回执）'
+  return {
+    lifecycle: row.lifecycle,
+    label: REVIEW_LIFECYCLE_LABEL[row.lifecycle],
+    unverified,
+    autoActive: false,
+    validationText,
+  }
+}
+
+/** 审核面候选清单（只读）：按修订升序稳定排序，CANDIDATE / VALIDATED / ACTIVE 全部可见。 */
+export function reviewCandidateRows(rows: readonly KnowledgeReviewRow[]): KnowledgeReviewRow[] {
+  return [...rows].sort((a, b) => a.revision - b.revision || a.candidateId.localeCompare(b.candidateId))
+}
+
+/** 零命中诊断面：候选存在性计数（**仅此面**可返回计数；业务 Run 视图永不调用）。 */
+export interface ZeroHitDiagnosis {
+  candidateCount: number
+  /** 诊断行文本，含候选存在性计数与「仅评审面可见」声明。 */
+  line: string
+}
+
+/** 零命中诊断：给出候选存在性计数，供评审 / 零命中诊断面诚实显示「有候选但本运行不可见」。 */
+export function zeroHitDiagnosis(rows: readonly KnowledgeReviewRow[]): ZeroHitDiagnosis {
+  const candidateCount = rows.length
+  return {
+    candidateCount,
+    line: `候选存在性：${candidateCount} 条（仅评审面可见；业务 Run 零命中、不计数、不泄露正文）`,
+  }
+}
+
+/** 业务 Run 视图的候选存在性计数：**恒为 undefined**（零计数泄露）。
+ *  候选计数只属于评审 / 零命中诊断面；普通业务 Run 视图既不命中候选，也不暴露任何候选计数。 */
+export function businessRunCandidateCount(): undefined {
+  return undefined
 }

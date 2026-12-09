@@ -1,0 +1,11 @@
+{
+  "ticket": "H07-02",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：撤权/撤回/灾备 20 项演练；真实受众与 RPO/RTO 待目标环境",
+  "signer": "dev:pilot",
+  "role": "PILOT_OWNER",
+  "date": "2026-12-05",
+  "evidence_ref": "evidence/h07-02/revoke-drill.json + fixtures/s1-listing-rerun",
+  "note": "开发阶段默认角色账号（synthetic）签署；PILOT_APPROVED 须在 H07-01 人工重签后由试点负责人具名重签。"
+}

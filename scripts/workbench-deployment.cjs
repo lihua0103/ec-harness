@@ -66,6 +66,139 @@ const runRoot = path.resolve(option('--runs', path.join(outDir, 'runs')));
 mkdirSync(outDir, { recursive: true });
 mkdirSync(runRoot, { recursive: true });
 
+// ================= 签署 releasePolicy 装配与知识权威工件（完整生成与 --knowledge-only 迁移共用） =================
+// 受管部署的 signed releasePolicy（2026-12-07 缺陷修复）：此前受管分支写 enforceReleasePolicy:false
+// 规避缺策略——策略门在所有受管部署里静默关闭。现在受管装配生成签署策略文件（组织签署主体、
+// 版本、A4/A5 授权位、缩减阈值与到期日均可显式指定），并以 SHA-256 摘要在 knowledge-service.json
+// 封印引用（权威启动时按文件字节复算，文件被改而封印未更新即拒绝启动）。凭据仍只走 env secretRef。
+const buildReleasePolicy = () => {
+  const policyApprovedBy = option('--release-policy-approved-by', 'org:platform-deployment');
+  const policyVersion = option('--release-policy-version', `managed-${new Date().toISOString().slice(0, 10)}`);
+  const policyExpiresAt = option('--release-policy-expires-at', new Date(Date.now() + 365 * 86400000).toISOString());
+  const maxShrinkRatio = Number(option('--release-policy-max-shrink-ratio', '0.5'));
+  if (!Number.isFinite(maxShrinkRatio) || maxShrinkRatio <= 0 || maxShrinkRatio > 1) {
+    throw new Error(`--release-policy-max-shrink-ratio invalid: ${option('--release-policy-max-shrink-ratio', '0.5')}`);
+  }
+  const maxShrinkEntriesRaw = option('--release-policy-max-shrink-entries', '');
+  const maxShrinkEntries = maxShrinkEntriesRaw ? Number(maxShrinkEntriesRaw) : undefined;
+  if (maxShrinkEntries !== undefined && (!Number.isSafeInteger(maxShrinkEntries) || maxShrinkEntries < 1)) {
+    throw new Error(`--release-policy-max-shrink-entries invalid: ${maxShrinkEntriesRaw}`);
+  }
+  const minObservationMsRaw = option('--release-policy-min-observation-ms', '');
+  const minObservationMs = minObservationMsRaw ? Number(minObservationMsRaw) : undefined;
+  if (minObservationMs !== undefined && (!Number.isFinite(minObservationMs) || minObservationMs < 0)) {
+    throw new Error(`--release-policy-min-observation-ms invalid: ${minObservationMsRaw}`);
+  }
+  const minCanarySamplesRaw = option('--release-policy-min-canary-samples', '');
+  const minCanarySamples = minCanarySamplesRaw ? Number(minCanarySamplesRaw) : undefined;
+  if (minCanarySamples !== undefined && (!Number.isSafeInteger(minCanarySamples) || minCanarySamples < 1)) {
+    throw new Error(`--release-policy-min-canary-samples invalid: ${minCanarySamplesRaw}`);
+  }
+  return {
+    policyVersion,
+    approvedBy: policyApprovedBy,
+    // 受管部署授权自动发布通道：A4（shadow/canary 与限定受众）与 A5（默认受众晋级）双开；
+    // 组织需要收紧时用 --release-policy-approved-by 与授权位显式改签，而不是靠缺省失能。
+    allowAudienceRelease: true,
+    allowDefaultPromote: true,
+    maxShrinkRatio,
+    ...(maxShrinkEntries !== undefined ? { maxShrinkEntries } : {}),
+    ...(minObservationMs !== undefined ? { minObservationMs } : {}),
+    ...(minCanarySamples !== undefined ? { minCanarySamples } : {}),
+    expiresAt: policyExpiresAt,
+  };
+};
+
+const resolveKnowledgePort = () => {
+  const raw = option('--knowledge-http-port', '4310');
+  const port = Number(raw);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`--knowledge-http-port invalid: ${raw}`);
+  }
+  return port;
+};
+
+const resolveKnowledgeTokenEnv = () => {
+  const name = option('--knowledge-token-env', 'DSH_KNOWLEDGE_HTTP_TOKEN');
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error(`--knowledge-token-env invalid: ${name}`);
+  }
+  return name;
+};
+
+/** 写出 knowledge-service.json（与可选的 release-policy.json + 摘要封印）。
+ *  - enforceWithPolicy=true：生成签署策略文件并写 enforceReleasePolicy:true + 封印摘要；
+ *  - tokenEnvRef：受管通道 token（`env:VAR` secretRef）；回环迁移不带 token（不引入启动期 env 依赖）。 */
+const writeKnowledgeServiceArtifacts = ({ storePath, port, tokenEnvRef, enforceWithPolicy }) => {
+  const knowledgePort = resolveKnowledgePort();
+  let releasePolicyFile;
+  let releasePolicyDigest;
+  if (enforceWithPolicy) {
+    releasePolicyFile = path.join(outDir, 'release-policy.json');
+    const policyBytes = Buffer.from(`${JSON.stringify(buildReleasePolicy(), null, 2)}\n`, 'utf8');
+    writeFileSync(releasePolicyFile, policyBytes);
+    releasePolicyDigest = createHash('sha256').update(policyBytes).digest('hex');
+  }
+  const knowledgeServiceConfig = {
+    storePath,
+    port: knowledgePort,
+    host: '127.0.0.1',
+    // 受管部署必须声明通道 token（env 间接）并强制策略门（signed releasePolicy 文件 + 摘要封印）；
+    // 回环迁移（--knowledge-only）不带 token：REG-02 的显式声明要求只约束带 token 的部署，
+    // 这里显式 enforceReleasePolicy:true + 已签策略，是比开发回环更强（而非更弱）的姿态。
+    ...(tokenEnvRef !== undefined ? { token: tokenEnvRef } : {}),
+    ...(enforceWithPolicy ? {
+      enforceReleasePolicy: true,
+      releasePolicyFile,
+      releasePolicyDigest,
+    } : {}),
+  };
+  writeFileSync(path.join(outDir, 'knowledge-service.json'), `${JSON.stringify(knowledgeServiceConfig, null, 2)}\n`);
+  return { knowledgePort, releasePolicyFile, releasePolicyDigest };
+};
+
+// --knowledge-only：就地迁移既有部署的知识面（signed releasePolicy 供给，2026-12-07 缺陷修复收口）。
+// 不重写发布制品（release-*.json / model-route.patch.yml 保持登记摘要有效）、绝不挪动既有知识库，
+// 只补齐 knowledge-service.json + release-policy.json + deployment.json 的 knowledge 键。
+// 迁移 = 显式升级到强制策略姿态：回环权威 + enforceReleasePolicy:true + 已签策略（无需凭据 env）。
+const migrateKnowledgeArtifacts = () => {
+  const deploymentPath = path.join(outDir, 'deployment.json');
+  if (!existsSync(deploymentPath)) {
+    throw new Error(`--knowledge-only 需要既有部署（${deploymentPath} 缺失）；新部署请完整生成。`);
+  }
+  const previous = readFileSync(deploymentPath, 'utf8');
+  const deployment = JSON.parse(previous);
+  if (!deployment.config || typeof deployment.config !== 'object' || Array.isArray(deployment.config)) {
+    throw new Error('deployment.json 缺少 config 对象，无法就地迁移');
+  }
+  // Windows 文件名不含冒号：ISO 时间的 ':' 一律替换为 '-'（与 platform-live 既有备份命名一致）。
+  const backupPath = path.join(outDir, `deployment.backup-${new Date().toISOString().replaceAll(':', '-')}.json`);
+  writeFileSync(backupPath, previous);
+  // 保留既有知识库（就地迁移绝不挪库）：旧部署已声明的 store 原样沿用；未声明的落部署目录。
+  const storePath = typeof deployment.config.knowledgeStorePath === 'string' && deployment.config.knowledgeStorePath.trim()
+    ? deployment.config.knowledgeStorePath
+    : path.join(outDir, 'knowledge', 'knowledge.sqlite');
+  mkdirSync(path.dirname(storePath), { recursive: true });
+  const { knowledgePort, releasePolicyFile, releasePolicyDigest } = writeKnowledgeServiceArtifacts({
+    storePath,
+    port: resolveKnowledgePort(),
+    enforceWithPolicy: true,
+  });
+  deployment.config.knowledgeServiceUrl = `http://127.0.0.1:${knowledgePort}`;
+  deployment.config.knowledgeStorePath = storePath;
+  writeFileSync(deploymentPath, `${JSON.stringify(deployment, null, 2)}\n`);
+  console.log(`Knowledge artifacts migrated in place: ${outDir}`);
+  console.log(`  deployment.json patched (backup: ${path.basename(backupPath)}); knowledge store preserved: ${storePath}`);
+  console.log(`  signed release policy: ${releasePolicyFile} (digest ${releasePolicyDigest})`);
+  console.log(`  start the authority: node packages/platform-knowledge/lib/authority-cli.js --config ${path.join(outDir, 'knowledge-service.json')} (port ${knowledgePort}, enforceReleasePolicy=true)`);
+};
+
+// --knowledge-only 在任何装配动作之前分叉：迁移只动知识面工件，不触碰发布制品。
+if (args.includes('--knowledge-only')) {
+  migrateKnowledgeArtifacts();
+  process.exit(0);
+}
+
 // 装配所有声明了 application.json 的插件（与 verify-applications 同一扫描口径）：
 // 平台面向几十到上百插件，部署面不硬编码任何具体应用。
 const plugins = readdirSync(path.join(root, 'plugins'), { withFileTypes: true })
@@ -82,7 +215,10 @@ async function main() {
   const control = await import(
     pathToFileURL(path.join(root, 'packages', 'platform-control', 'lib', 'index.js')).href
   );
-  const { buildAppReleaseDraft, pluginIdFrom, directoryDigest, buildReleaseEnvelope } = control;
+  const {
+    buildAppReleaseDraft, pluginIdFrom, directoryDigest, buildReleaseEnvelope,
+    readClinicalRoleManifests, assertClinicalRolesAssembled,
+  } = control;
 
   const profileManifest = JSON.parse(
     readFileSync(path.join(workerHome, 'profiles', 'worker', 'package.json'), 'utf8'),
@@ -200,6 +336,13 @@ async function main() {
     } : {}),
   };
 
+  // 临床角色清单：与 verify-applications 门禁完全同一来源（平台知识包 + 全部插件目录）。
+  // 部署与门禁必须看到相同字节；缺失角色快照会使 plan.clinicalRoles 不存在、worker 选角
+  // 整条链路静默失效（2026-12-07 缺陷），由 assertClinicalRolesAssembled 在装配期拒绝。
+  const clinicalRoleManifests = readClinicalRoleManifests([
+    path.join(root, 'packages', 'platform-knowledge'),
+    ...plugins.map(({ dir }) => dir),
+  ]);
   const applications = pluginData.map(({ pkg, app, digest, pluginId }) =>
     buildAppReleaseDraft({
       application: app,
@@ -207,8 +350,10 @@ async function main() {
       pluginId,
       artifactDigest: digest,
       runtimeBundleDigest,
+      clinicalRoleManifests,
     }).draft,
   );
+  assertClinicalRolesAssembled(applications, clinicalRoleManifests);
 
   for (const [index, application] of applications.entries()) {
     writeFileSync(path.join(outDir, `release-${pluginData[index].appDir}.json`), `${JSON.stringify(application, null, 2)}\n`);
@@ -237,11 +382,25 @@ async function main() {
     `    model: ${model}`,
     '',
   ].join('\n'));
+  // 常驻知识权威服务（D05 §3）：部署级单一权威实例，控制面经认证 HTTP 访问；Run 绑定保持
+  // 同一权威库的本地只读文件口（bootstrap 混合装配：knowledgeServiceUrl + knowledgeStorePath）。
+  // 凭据只以 `env:VAR` secretRef 声明，值永不落盘；开发回环（127.0.0.1）无 token = 受控开发模式。
+  // 策略装配与工件写出与 --knowledge-only 迁移共用同一助手（单一来源，防两条路径漂移）。
+  const knowledgeStorePath = path.join(outDir, 'knowledge', 'knowledge.sqlite');
+  const { knowledgePort, releasePolicyFile, releasePolicyDigest } = writeKnowledgeServiceArtifacts({
+    storePath: knowledgeStorePath,
+    port: resolveKnowledgePort(),
+    ...(managed ? { tokenEnvRef: `env:${resolveKnowledgeTokenEnv()}` } : {}),
+    enforceWithPolicy: managed,
+  });
   writeFileSync(path.join(outDir, 'deployment.json'), `${JSON.stringify({
     config: {
       storePath: path.join(outDir, 'workbench.sqlite'),
       requireArtifacts: false,
       scheduler: { intervalMs: 1000 },
+      knowledgeStorePath,
+      knowledgeServiceUrl: `http://127.0.0.1:${knowledgePort}`,
+      ...(managed ? { knowledgeServiceToken: `env:${resolveKnowledgeTokenEnv()}` } : {}),
       worker: {
         profile: 'worker',
         dshHome: workerHome,
@@ -365,6 +524,10 @@ async function main() {
   console.log(`Envelope source=${envelope.source.digest} effective=${envelope.effective.digest}`);
   console.log(`Deployment written to ${path.join(outDir, 'deployment.json')}`);
   console.log(`Provider ${provider}/${model}; credential env ${credentialEnv} (not written).`);
+  console.log(
+    `Knowledge authority: start node packages/platform-knowledge/lib/authority-cli.js --config ${path.join(outDir, 'knowledge-service.json')} ` +
+    `(port ${knowledgePort}, store ${knowledgeStorePath}${managed ? `; token env ${resolveKnowledgeTokenEnv()} must be set; signed release policy ${releasePolicyFile} (digest ${releasePolicyDigest})` : ' (controlled loopback development mode)'})`,
+  );
 }
 
 main().catch((error) => {

@@ -57,6 +57,9 @@ export interface ModelCatalogRecord extends ModelCatalogDraft {
   catalogDigest: string;
   createdAt: string;
   updatedAt: string;
+  /** H01-03：默认模型代际计数。管理员每次按代际变更 defaultSelectionId 时 +1；
+   *  员工偏好只写本人记录，不改此值与 defaultSelectionId。 */
+  defaultGeneration?: number;
 }
 export interface ModelSelectionOptions {
   reasoningEffort?: string;

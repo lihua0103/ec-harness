@@ -9,7 +9,7 @@ import { DvpError } from './parse.js';
 import { serializeXlsx, type XlsxSheet } from './xlsx-out.js';
 import {
   GOVERNANCE_SHEETS,
-  TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS,
+  defaultTemplateMappings,
   headerSemanticallyMatches,
   transplantToTemplate,
   workbookSheetRowValues,
@@ -17,6 +17,7 @@ import {
   type TransplantReceipt,
 } from './template-xlsx.js';
 import { parseWorkbookInputJson, type TemplateOptions, type WorkbookInput } from './input.js';
+import { pageRulesFromSections, reconcileCoverage } from './coverage.js';
 
 const PLACEHOLDER = '（由项目团队填写）';
 
@@ -161,6 +162,15 @@ function sourceCellRow(headers: string[], values: string[]): string[] {
   return Array.from({ length: width }, (_, i) => isReservedUatHeader(headers[i]) ? '' : values[i] ?? '');
 }
 
+/** Version History 是运行时记录页：母本不预置历史行。调用方未提供 versionHistory 时，用本次生成的
+ *  版本/日期/操作者（project 元数据）合成一条运行历史行；无证据的列留空，不编造签署人与备注。 */
+function runtimeVersionRows(project: WorkbookInput['project']): WorkbookInput['versionHistory'] {
+  const version = project?.dvpVersion ? String(project.dvpVersion) : '';
+  const date = project?.dvpDate ? String(project.dvpDate) : '';
+  const modifiedBy = project?.createdBy ? String(project.createdBy) : '';
+  return version || date || modifiedBy ? [{ version, date, modifiedBy, comments: '' }] : [];
+}
+
 /** 按模板差量配置组 sheet。默认（无 template 配置）保持既有 8 页输出；V6.0 形态按需开启。
  *  随 sheet 一并产出填列义务列保真度报告（sheet 组装点才知道各页表头/数据行的确切结构）。 */
 function buildSheets(input: WorkbookInput): { sheets: XlsxSheet[]; fidelity: ColumnFidelity[] } {
@@ -176,12 +186,13 @@ function buildSheets(input: WorkbookInput): { sheets: XlsxSheet[]; fidelity: Col
     return withTestcase ? [...body, r.testcaseFired ?? '', r.testcaseNotFired ?? ''] : body;
   };
   const dynamicName = t.dynamicSheetName ?? 'Dynamic';
+  const versionRows = input.versionHistory.length ? input.versionHistory : runtimeVersionRows(input.project);
   const sheets: XlsxSheet[] = [
     { name: 'Cover', rows: coverRows(input.project) },
     { name: 'DVP Approval Form', rows: approvalRows() },
     {
       name: 'Version History',
-      rows: [headerFor(t, 'Version History', VERSION_HEADERS), ...input.versionHistory.map((r) => [r.version, r.date, r.modifiedBy, r.comments])],
+      rows: [headerFor(t, 'Version History', VERSION_HEADERS), ...versionRows.map((r) => [r.version, r.date, r.modifiedBy, r.comments])],
     },
     {
       name: 'Edit Checks',
@@ -291,6 +302,17 @@ function buildSheets(input: WorkbookInput): { sheets: XlsxSheet[]; fidelity: Col
 const FILL_OBLIGATION_COLUMN_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   // 注意列形是「Visit(s) Applied To」——visit 与 applied 之间隔着 "(s) "，不能用 visits?\s*applied。
   ['visits-applied', /visit.*applied/i],
+  // R6 教训：MR「Query Targeted Field」332/332 空、Dynamic「Discrepancy Text Message」236/236 空——
+  // 两列是规则页的身份/业务列，整列为空等于该页结构失效，必须进入保真口径。
+  ['query-targeted-field', /query\s*targeted\s*field/i],
+  ['discrepancy-text', /discrepancy\s*text/i],
+];
+
+/** 母本交付件硬门禁：这两类列（语义同上）整列为空时拒绝落盘，而不是只发通知。
+ *  与 visits-applied 的区别：访视列允许个别行缺证据留空并进待确认清单；行身份/业务提示列不允许整列空。 */
+const REQUIRED_FILL_COLUMN_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
+  ['query-targeted-field', /query\s*targeted\s*field/i],
+  ['discrepancy-text', /discrepancy\s*text/i],
 ];
 
 /** 空值行标识截断上限：待确认清单底稿够用即可，全量以源 documentJson 为准。 */
@@ -307,6 +329,9 @@ export interface ColumnFidelity {
   status: 'ALL_EMPTY' | 'PARTIAL' | 'FILLED';
   /** 空值行标识（首列 Unique ID；缺标识时给 #行号），截前 EMPTY_KEYS_CAP 条——待确认清单底稿。 */
   emptyKeys: string[];
+  /** true=最终/生成表头真实声明了该列；false=生成侧义务列未落位时的合成条目。
+   *  硬门禁只看真实声明的列——母本页本来就没有该列时走映射/结构诊断，不在列保真层重复拒绝。 */
+  declared?: boolean;
 }
 
 function collectColumnFidelity(sheets: XlsxSheet[], t: TemplateOptions): ColumnFidelity[] {
@@ -333,6 +358,7 @@ function collectColumnFidelity(sheets: XlsxSheet[], t: TemplateOptions): ColumnF
         total: dataRows.length,
         status: filled === 0 ? 'ALL_EMPTY' : filled === dataRows.length ? 'FILLED' : 'PARTIAL',
         emptyKeys,
+        declared: true,
       });
     });
   }
@@ -364,7 +390,7 @@ function finalColumnFidelity(
       for (const f of pageGenerated) {
         out.push({
           sheet: receipt.templateSheet, column: f.column, filled: 0,
-          total: receipt.dataRows ?? f.total, status: 'ALL_EMPTY', emptyKeys: [],
+          total: receipt.dataRows ?? f.total, status: 'ALL_EMPTY', emptyKeys: [], declared: false,
         });
       }
       continue;
@@ -390,6 +416,7 @@ function finalColumnFidelity(
         total: dataRows.length,
         status: filled === 0 ? 'ALL_EMPTY' : filled === dataRows.length ? 'FILLED' : 'PARTIAL',
         emptyKeys,
+        declared: true,
       });
     });
     if (declared) continue; // 最终文件已声明义务列：以上终局值即唯一口径，不叠加合成条目（防同一丢列双计数）。
@@ -404,6 +431,7 @@ function finalColumnFidelity(
         total: dataRows.length,
         status: 'ALL_EMPTY',
         emptyKeys: dataRows.slice(0, EMPTY_KEYS_CAP).map((row, i) => keyOf(row.cells, i)),
+        declared: false,
       });
     }
   }
@@ -437,6 +465,15 @@ export interface WriteResult {
   columnFidelity: ColumnFidelity[];
   /** 母本移植模式（template.templatePath）下的移植回执：母本路径/摘要 + 逐页状态。 */
   template?: { templatePath: string; sha256: string; receipts: TransplantReceipt[] };
+  /** 模板注册表解析回执（缺陷 c）：templatePath 缺省且解析到注册表版本时回报——run 记录模板指纹用。 */
+  registry?: { version: number; sha256: string; sourceProject?: string; pinnedVersion: number | null };
+  /** 锚点对账回执（缺陷 f）：提供 coverage 清单时的三分账结果（锚漏写/锚外写/量级护栏）。 */
+  coverage?: {
+    manifestSha256: string;
+    rows: import('./coverage.js').ReconcileRow[];
+    guardrailFail: boolean;
+    totals: import('./coverage.js').ReconcileResult['totals'];
+  };
   /** 移植级问题汇总（映射失败页、数据页未映射等）；非空即表示回执/最终文件有需要人工处置的点。 */
   templateIssues?: string[];
   /** KT-0f 预留：列回归批次栅栏要求回执携带**当前批次制品摘要**（worker 的 runtimeBundleDigest，
@@ -445,6 +482,16 @@ export interface WriteResult {
    *  **不提供调用方（模型）自行声明的入口**，未填充时保持缺省而不是编造。 */
   runtimeBundleDigest?: string;
   buildDigest?: string;
+}
+
+/** 模板注册表解析回调（缺陷 c）：工具层注入（读平台注册表最新版），write 层保持无 ctx 依赖。
+ *  返回 undefined = 注册表为空（调用方决定报错语义）。 */
+export interface RegistryTemplate {
+  assetBase64: string;
+  version: number;
+  sha256: string;
+  sourceProject?: string;
+  pinnedVersion?: number | null;
 }
 
 /** 治理页集合上移至 template-xlsx（P0-P3：移植侧映射外母本页分类共用同一口径，防"治理页"定义分裂）。 */
@@ -461,7 +508,7 @@ const NOTICES = [
 
 /** 目录内路径归一：拒绝越界。先 realpath 解析 base 与 resolved 的真实路径（含符号链接重解析），
  *  再比前缀，不能只比字符串（§8 真实路径语义；对齐 dm-listing service.assertDirectory）。 */
-function resolveWithinDirectory(base: string, ref: string, code: string): string {
+export function resolveWithinDirectory(base: string, ref: string, code: string): string {
   let realBase: string;
   try { realBase = realpathSync(base); } catch { throw new DvpError(code); }
   const resolved = resolve(realBase, ref);
@@ -487,12 +534,16 @@ function resolveWithinDirectory(base: string, ref: string, code: string): string
 }
 
 /** 写出 DVP 草稿工作簿。outputPath 必须落在 directory 内；默认拒绝覆盖已存在文件。
- *  template.templatePath 提供时改为母本移植：生成数据行落进公司实物母本（治理页/样式/页可见性逐字节保留）。 */
+ *  template.templatePath 提供时改为母本移植：生成数据行落进公司实物母本（治理页/样式/页可见性逐字节保留；
+ *  Version History 由本次运行写入，不继承母本历史行）。
+ *  templatePath 缺省且 useRegistry!==false 时经 options.resolveTemplate 解析平台模板注册表最新版
+ *  （缺陷 c：内置模板自动跟随最新；注册表空 → TEMPLATE_REGISTRY_EMPTY 显式失败，不静默降级骨架）。
+ *  documentJson 带 coverage 清单时写盘前强制锚点对账 + 量级护栏（缺陷 f；护栏 FAIL 硬拒）。 */
 export function writeDvpWorkbook(
   directory: string,
   outputPath: string,
   documentJson: string,
-  options: { overwrite?: boolean } = {},
+  options: { overwrite?: boolean; preview?: boolean; expectedSha256?: string; resolveTemplate?: () => RegistryTemplate | undefined } = {},
 ): WriteResult {
   let base: string;
   try { base = realpathSync(resolve(directory)); } catch { throw new DvpError('DIRECTORY_NOT_FOUND'); }
@@ -508,19 +559,98 @@ export function writeDvpWorkbook(
   const { sheets, fidelity } = buildSheets(input);
   let buffer: Buffer;
   let templateInfo: WriteResult['template'];
+  let registryInfo: WriteResult['registry'];
   let templateNotices: string[] = [];
   let effectiveFidelity: ColumnFidelity[] = fidelity;
   const templateIssues: string[] = [];
-  if (input.template.templatePath !== undefined) {
-    const resolvedTemplate = resolveWithinDirectory(base, input.template.templatePath, 'TEMPLATE_PATH_OUTSIDE_DIRECTORY');
-    if (!/\.xlsx$/i.test(resolvedTemplate)) throw new DvpError('TEMPLATE_NOT_XLSX');
+  // 缺陷 c：显式 templatePath 优先；缺省时解析注册表（resolveTemplate 由工具层注入，
+  // 未注入（如单测直调）保持既有骨架行为——契约不变）。
+  let registryNotice: string | undefined;
+  let registryAssetBytes: Buffer | undefined;
+  if (input.template.templatePath === undefined && input.template.useRegistry !== false && options.resolveTemplate) {
+    const resolved = options.resolveTemplate();
+    if (!resolved) throw new DvpError('TEMPLATE_REGISTRY_EMPTY', '模板注册表为空：请先经控制面 /templates/register 注册母本，或显式传 template.templatePath，或 template.useRegistry=false');
+    // H02-02 导出校验（§6）：按模板版本、归属、长度、内容 digest、授权及固定引用逐项校验，
+    // 核对每个 pin 能读回相同字节；未知归属/坏摘要/空模板/依赖缺失隔离并报错，模板消费不静默用默认版。
+    if (!Number.isInteger(resolved.version) || resolved.version < 1)
+      throw new DvpError('TEMPLATE_VERSION_INVALID', `模板版本非法：${String(resolved.version)}（须为正整数）`);
+    if (typeof resolved.sourceProject !== 'string' || !resolved.sourceProject.trim())
+      throw new DvpError('TEMPLATE_UNRESOLVED', '模板归属未知：受控资产库模板必须声明 sourceProject（归属），拒绝消费无归属模板');
+    if (resolved.pinnedVersion !== undefined && resolved.pinnedVersion !== null && resolved.pinnedVersion !== resolved.version)
+      throw new DvpError('TEMPLATE_PIN_MISMATCH', `固定引用失配：pinnedVersion=${String(resolved.pinnedVersion)} 与解析版本 v${resolved.version} 不一致，拒绝消费`);
+    if (typeof resolved.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(resolved.sha256))
+      throw new DvpError('TEMPLATE_DIGEST_INVALID', `模板摘要非法：${String(resolved.sha256)}（须为 64 位十六进制）`);
+    if (typeof resolved.assetBase64 !== 'string' || !resolved.assetBase64)
+      throw new DvpError('TEMPLATE_ASSET_EMPTY', '模板资产为空：受控资产库未返回母本字节，拒绝消费空模板');
+    // base64 字符集先行校验（Node 解码对非法字符静默忽略，会掩盖坏输入）。
+    if (!/^[A-Za-z0-9+/=\r\n]+$/.test(resolved.assetBase64))
+      throw new DvpError('TEMPLATE_ASSET_INVALID_BASE64', '模板资产不是合法 base64');
+    if (resolved.assetBase64.length > 42_000_000)
+      throw new DvpError('TEMPLATE_ASSET_TOO_LARGE', '模板资产 base64 长度超出 42MB 编码上限（解码≈32MB）');
+    const assetBytes = Buffer.from(resolved.assetBase64, 'base64');
+    if (!assetBytes.length)
+      throw new DvpError('TEMPLATE_ASSET_EMPTY', '模板资产解码后为空：拒绝消费空模板');
+    if (assetBytes.length > 32_000_000)
+      throw new DvpError('TEMPLATE_ASSET_TOO_LARGE', `模板资产解码后 ${assetBytes.length} 字节，超出 32MB 上限`);
+    // 内容 digest 核对：读回字节 sha256 必须与声明摘要逐字节一致（坏摘要隔离，绝不静默用默认版）。
+    const actualSha256 = createHash('sha256').update(assetBytes).digest('hex');
+    if (actualSha256 !== resolved.sha256)
+      throw new DvpError('TEMPLATE_DIGEST_MISMATCH', `模板内容摘要失配：声明 ${resolved.sha256}，读回 ${actualSha256}，坏摘要隔离`);
+    // 边界契约：注册表母本只在内存中消费，不落工作区磁盘。
+    // 母本含已交付 DVP 的规则行；落盘到 agent 工作区（原 .dvp-template-cache）会让通用 shell/脚本
+    // 绕过 dm_dvp_read_workbook 的护栏直接读取，等于向生成侧暴露已交付 DVP。此处改为纯内存传递。
+    registryAssetBytes = assetBytes;
+    registryInfo = {
+      version: resolved.version,
+      sha256: resolved.sha256,
+      ...(resolved.sourceProject !== undefined ? { sourceProject: resolved.sourceProject } : {}),
+      pinnedVersion: resolved.pinnedVersion ?? null,
+    };
+    // 移植分支会整体重赋 templateNotices——注册表指纹在最终 notices 组装处合并（不在此处 push）。
+    registryNotice = `TEMPLATE_REGISTRY:v${resolved.version}:${resolved.sha256}（内置模板自动跟随最新版）`;
+  }
+  // 缺陷 f：锚点对账门禁——先量级护栏（抓巨差）后逐条三分账（锚漏写/锚外写）；护栏 FAIL 硬拒写盘。
+  let coverageReceipt: WriteResult['coverage'];
+  if (input.coverage) {
+    const manifestJson = JSON.stringify(input.coverage);
+    const result = reconcileCoverage(input.coverage, pageRulesFromSections({
+      crossField: input.crossField,
+      fieldLevel: input.fieldLevel,
+      manualReview: input.manualReview,
+      manualReviewProgramming: input.manualReviewProgramming,
+      dynamic: input.dynamic,
+    }));
+    coverageReceipt = {
+      manifestSha256: createHash('sha256').update(manifestJson).digest('hex'),
+      rows: result.rows,
+      guardrailFail: result.guardrailFail,
+      totals: result.totals,
+    };
+    if (result.guardrailFail) {
+      const detail = result.rows
+        .filter((r) => r.guardrail === 'FAIL')
+        .map((r) => `${r.page}: 已写 ${r.written} / 锚点 ${r.anchors}（${Math.round((r.ratio ?? 0) * 100)}%）`)
+        .join('；');
+      throw new DvpError('COVERAGE_GUARDRAIL_FAIL', `量级护栏未过：${detail}。写簿条数显著低于应写清单——按锚点补齐规则或修正清单，不接受「模型认为写完了」。`);
+    }
+  }
+  if (input.template.templatePath !== undefined || registryAssetBytes !== undefined) {
     let bytes: Buffer;
-    try { bytes = readFileSync(resolvedTemplate); } catch { throw new DvpError('TEMPLATE_FILE_NOT_FOUND'); }
-    const mappings = input.template.templateMapping ?? TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS;
+    let templateLabel: string;
+    if (registryAssetBytes !== undefined) {
+      bytes = registryAssetBytes;
+      templateLabel = `registry:v${registryInfo!.version}:${registryInfo!.sha256}`;
+    } else {
+      const resolvedTemplate = resolveWithinDirectory(base, input.template.templatePath!, 'TEMPLATE_PATH_OUTSIDE_DIRECTORY');
+      if (!/\.xlsx$/i.test(resolvedTemplate)) throw new DvpError('TEMPLATE_NOT_XLSX');
+      try { bytes = readFileSync(resolvedTemplate); } catch { throw new DvpError('TEMPLATE_FILE_NOT_FOUND'); }
+      templateLabel = resolvedTemplate;
+    }
+    const mappings = input.template.templateMapping ?? defaultTemplateMappings(input.template.fieldLevelLayout);
     const transplanted = transplantToTemplate(new Uint8Array(bytes), sheets, mappings);
     buffer = transplanted.buffer;
     templateInfo = {
-      templatePath: resolvedTemplate,
+      templatePath: templateLabel,
       sha256: createHash('sha256').update(bytes).digest('hex'),
       receipts: transplanted.receipts,
     };
@@ -532,10 +662,26 @@ export function writeDvpWorkbook(
     const unmapped = sheets.map((s) => s.name).filter((n) => !transplantedNames.has(n));
     const unmappedGovernance = unmapped.filter((n) => GOVERNANCE_SHEETS.has(n));
     const unmappedData = unmapped.filter((n) => !GOVERNANCE_SHEETS.has(n));
+    // 可选映射（如 Version History）母本缺页不算映射失败，不阻断写盘。
+    const optionalTemplates = new Set(mappings.filter((m) => m.optional).map((m) => m.templateSheet));
     for (const r of transplanted.receipts) {
-      if (r.status !== 'TRANSPLANTED') templateIssues.push(`TEMPLATE_MAPPING_FAILED:${r.templateSheet}:${r.status}`);
+      if (r.status !== 'TRANSPLANTED' && !optionalTemplates.has(r.templateSheet))
+        templateIssues.push(`TEMPLATE_MAPPING_FAILED:${r.templateSheet}:${r.status}`);
       // P0-P3：旧数据行剔除失败（定位不到 sheetData）必须进 templateIssues——旧行保留不再是静默路径。
       if (r.dataRowsClearFailed) templateIssues.push(`TEMPLATE_DATA_ROWS_CLEAR_FAILED:${r.templateSheet}`);
+    }
+    // DVP-RUN-ISSUES 20261204 ②：写簿落盘前对必需规则页强制零残留校验——映射失败的必需页若
+    // 未能清除母本旧数据行（dataRowsClearFailed，即旧行仍保留）即拒绝写盘；templateIssues 中
+    // DATA_ROWS_CLEAR_FAILED/MAPPING_FAILED 同样阻断（映射失败=旧行可能残留或缺页）。
+    // 治理页（GOVERNANCE_SHEETS）属母本逐字节保留，不在必需规则页之列。已映射成功的页，母本
+    // 数据行已被生成行逐格替换，不存在旧数据残留。
+    const blockingIssues = templateIssues.filter((i) =>
+      i.startsWith('TEMPLATE_DATA_ROWS_CLEAR_FAILED:') || i.startsWith('TEMPLATE_MAPPING_FAILED:'));
+    if (blockingIssues.length) {
+      throw new DvpError(
+        'TEMPLATE_DATA_RESIDUE_REFUSED',
+        `${blockingIssues.join('、')}，写簿拒绝落盘：必需规则页必须零母本旧数据行残留且映射完整（治理页除外）。请修正母本/映射后重试，绝不交付含旧数据或缺页的候选件。`,
+      );
     }
     // P0-P3：映射清单外的母本自带数据页显式列出（治理页不列，属设计保留）——无静默保留路径。
     for (const name of transplanted.templateSideDataSheets) {
@@ -544,9 +690,27 @@ export function writeDvpWorkbook(
     // P0-P2 保真终局化（AF-6）：保真按最终 buffer 逐列重算（不再沿用生成页数值）；
     // 生成侧义务列语义映射丢失时合成 ALL_EMPTY 条目——杜绝"保真全绿 + 最终文件整列空"。
     effectiveFidelity = finalColumnFidelity(new Uint8Array(buffer), transplanted.receipts, fidelity, templateIssues);
+    // R6 契约缺口：MR「Query Targeted Field」与 Dynamic「Discrepancy Text Message」整列为空仍落盘，
+    // 交付件因此 100% 差异。两列是行身份/业务提示列，不是可留空的可选列——母本真实声明了该列却整列空即拒绝落盘。
+    // 只看 declared=true（母本页本来没有该列时走映射/结构诊断，不在列保真层重复拒绝）。
+    // 拒绝发生在落盘与 write-once 记账之前：本次不产文件、不消耗写簿配额，补齐输入后可在同一工作区重试。
+    const requiredEmpty = effectiveFidelity.filter((f) =>
+      f.declared === true
+      && REQUIRED_FILL_COLUMN_PATTERNS.some(([, pattern]) => pattern.test(f.column))
+      && f.status === 'ALL_EMPTY');
+    if (requiredEmpty.length > 0) {
+      const detail = requiredEmpty
+        .map((f) => `${f.sheet}|${f.column}|${f.filled}/${f.total} empty${f.emptyKeys.length ? `（如 ${f.emptyKeys.slice(0, 5).join(', ')}）` : ''}`)
+        .join('；');
+      throw new DvpError(
+        'REQUIRED_COLUMN_ALL_EMPTY',
+        `必需业务列整列为空：${detail}。这两类列是规则页的行身份/业务提示，不允许整列静默空。`
+        + '请从 ALS/CRF/方案/应写清单推导逐行真实值后重建输入；本次未落盘、未消耗一次写簿配额，可在同一工作区重试。',
+      );
+    }
     templateNotices = [
       `TEMPLATE_TRANSPLANT_SOURCE:${templateInfo.sha256}`,
-      'TEMPLATE_TRANSPLANT：治理页与母本其余内容逐字节保留；数据行克隆母本骨架行（逐格沿用 s= 样式，只换值）。',
+      'TEMPLATE_TRANSPLANT：治理页（Cover/Approval Form）与母本其余内容逐字节保留；Version History 按本次运行写入（不继承母本历史）；数据行克隆母本骨架行（逐格沿用 s= 样式，只换值）。',
       ...transplanted.receipts.map((r) => `TEMPLATE_TRANSPLANT:${r.status}:${r.templateSheet}<-${r.generatedSheet}:${r.dataRows ?? 0}rows/${r.columns ?? 0}cols/${r.mappedColumns ?? 0}mapped`),
       ...transplanted.receipts
         .filter((r) => r.status !== 'TRANSPLANTED' && r.dataRowsCleared !== undefined)
@@ -571,29 +735,53 @@ export function writeDvpWorkbook(
     : sheets.map((s) => s.name);
   const missingSheets = expectedSheets.filter((n) => !finalStats.some((s) => s.name === n));
   if (missingSheets.length) throw new DvpError('WRITE_RECEIPT_MISMATCH', `最终文件缺失回执声明的页：${missingSheets.join(',')}`);
-  mkdirSync(parent, { recursive: true });
-  // 原子提交：写临时文件后 rename，避免写失败留下半成品（§6.2 推荐；对齐 dm-viz writeArtifact）。
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    writeFileSync(tmp, buffer);
-    renameSync(tmp, target);
-  } catch (cause) {
-    try { unlinkSync(tmp); } catch { /* 清理失败不掩盖原错误 */ }
-    throw cause;
+  const receiptSha256 = createHash('sha256').update(buffer).digest('hex');
+  if (options.expectedSha256 !== undefined && options.expectedSha256 !== receiptSha256) {
+    throw new DvpError('DVP_PREVIEW_MISMATCH', '预审后草稿或模板已变化，请重新预审。');
+  }
+  if (!options.preview) {
+    mkdirSync(parent, { recursive: true });
+    const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      writeFileSync(tmp, buffer);
+      renameSync(tmp, target);
+    } catch (cause) {
+      try { unlinkSync(tmp); } catch { /* 清理失败不掩盖原错误 */ }
+      throw cause;
+    }
+    const onDiskSha256 = createHash('sha256').update(readFileSync(target)).digest('hex');
+    if (onDiskSha256 !== receiptSha256) {
+      throw new DvpError('WRITE_RECEIPT_MISMATCH', '落盘文件与写簿回执摘要不一致。');
+    }
   }
   return {
     outputPath: target,
-    sha256: createHash('sha256').update(buffer).digest('hex'),
+    sha256: receiptSha256,
     // 回执行数来自最终文件（行数-1 = 首行表头之后），与既有口径一致；治理页按母本实际行数。
     sheets: finalStats.map((s) => ({ name: s.name, rows: Math.max(0, s.rows - 1) })),
     issues: countIssues(input),
     columnFidelity: effectiveFidelity,
     ...(templateInfo ? { template: templateInfo } : {}),
+    ...(registryInfo ? { registry: registryInfo } : {}),
+    ...(coverageReceipt ? { coverage: coverageReceipt } : {}),
     ...(templateIssues.length ? { templateIssues } : {}),
     notices: [
       ...NOTICES,
+      ...(registryNotice ? [registryNotice] : []),
       ...templateNotices,
       ...bulkSources,
+      // 缺陷 f：三分账结果进 notices——锚漏写/锚外写由调用方逐条处置（补齐或说明来源），插件不静默。
+      ...(coverageReceipt
+        ? [
+          `COVERAGE_RECONCILE:锚点 ${coverageReceipt.totals.anchors}/已写 ${coverageReceipt.totals.written}/命中 ${coverageReceipt.totals.matched}`,
+          ...coverageReceipt.rows
+            .filter((r) => r.anchorMissing.length)
+            .map((r) => `COVERAGE_ANCHOR_MISSING:${r.page}:${r.anchorMissing.join(',')}`),
+          ...coverageReceipt.rows
+            .filter((r) => r.uncovered.length)
+            .map((r) => `COVERAGE_UNCOVERED_RULES:${r.page}:${r.uncovered.slice(0, 50).join(',')}${r.uncovered.length > 50 ? ` (+${r.uncovered.length - 50} more)` : ''}`),
+        ]
+        : []),
       ...effectiveFidelity
         .filter((f) => f.status !== 'FILLED')
         .map((f) => `${f.status === 'ALL_EMPTY' ? 'FILL_COLUMN_ALL_EMPTY' : 'FILL_COLUMN_PARTIAL'}:${f.sheet}|${f.column}|${f.total - f.filled}/${f.total} empty`),

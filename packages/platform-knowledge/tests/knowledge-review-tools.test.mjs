@@ -12,7 +12,7 @@ const scope = { pluginId: context.pluginId, projectId: project };
 
 /** ADR-0005 L-C 工具测试的假 ctx 与 bundle 装配（照包内 remediation-safety 同款构造）。
  *  extra 里可注入可选服务（如 skills）；返回 cleanup 以便用例先行验证撤销行为。 */
-function harness(t, extra = {}) {
+function harness(t, extra = {}, configExtra = {}) {
   const root = mkdtempSync(join(tmpdir(), 'knowledge-review-'));
   const provided = new Map(Object.entries(extra));
   const tools = new Map();
@@ -26,6 +26,9 @@ function harness(t, extra = {}) {
     },
     {
       storePath: join(root, 'db.sqlite'),
+      // 复盘工具面默认关闭；本文件的用例验证复盘 profile，显式开启。
+      reviewTools: true,
+      ...configExtra,
       scopes: [
         { pluginId: context.pluginId, orgId: context.orgId, region: context.region, projectIds: [project], locale: 'en-US' },
       ],
@@ -181,4 +184,34 @@ test('L-C：skills 可用时注册 knowledge-review 且随 ctx.effect 撤销；�
   assert.ok(plain.tools.get('platform_knowledge_learning_cases'));
   assert.ok(plain.tools.get('platform_knowledge_learning_case_dispose'));
   assert.ok(plain.tools.get('platform_knowledge_candidates'));
+});
+
+test('R6 生成面：候选读取不能经 search 侧门绕过，projections 也只在复盘 profile 暴露', async (t) => {
+  const generation = harness(t, {}, { reviewTools: false });
+  const byState = await call(generation.tools, 'platform_knowledge_search', { ...scope, states: ['CANDIDATE'] });
+  assert.equal(byState.ok, false);
+  assert.equal(byState.error, 'KNOWLEDGE_REVIEW_SCOPE_REQUIRED');
+  const includeCandidates = await call(generation.tools, 'platform_knowledge_search', { ...scope, includeCandidates: true });
+  assert.equal(includeCandidates.ok, false);
+  assert.equal(includeCandidates.error, 'KNOWLEDGE_REVIEW_SCOPE_REQUIRED');
+  const activeOnly = await call(generation.tools, 'platform_knowledge_search', { ...scope, states: ['ACTIVE'] });
+  assert.equal(activeOnly.ok, undefined, JSON.stringify(activeOnly));
+  assert.ok(Array.isArray(activeOnly.items));
+  const projections = await call(generation.tools, 'platform_knowledge_projections', scope);
+  assert.equal(projections.ok, false);
+  assert.equal(projections.error, 'KNOWLEDGE_REVIEW_SCOPE_REQUIRED');
+});
+
+test('生成面默认不暴露复盘工具：reviewTools 未开启时个案/候选/dispose 与 knowledge-review 技能都不注册', (t) => {
+  const registered = [];
+  const generation = harness(t, {
+    skills: { register: (skill) => { registered.push(skill); return () => {}; } },
+  }, { reviewTools: false });
+  assert.equal(generation.tools.get('platform_knowledge_learning_cases'), undefined);
+  assert.equal(generation.tools.get('platform_knowledge_learning_case_dispose'), undefined);
+  assert.equal(generation.tools.get('platform_knowledge_candidates'), undefined);
+  assert.equal(registered.length, 0, '生成面不注册复盘技能');
+  // 普通检索与状态工具不受影响。
+  assert.ok(generation.tools.get('platform_knowledge_search'));
+  assert.ok(generation.tools.get('platform_knowledge_status'));
 });

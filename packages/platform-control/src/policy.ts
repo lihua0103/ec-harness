@@ -1,8 +1,14 @@
+/** 平台角色账号：开发阶段默认账号见 dev-accounts.ts；生产由企业身份服务映射同名角色。
+ *  角色只收敛治理动作，不改变业务读取的授权来源。 */
+export type PlatformRole = 'admin' | 'publisher' | 'reviewer' | 'qa' | 'qc' | 'pilot' | 'employee' | 'legal' | 'supply';
+
 /** Local single-operator policy. A deployment replaces this with its identity and project authorization
  *  service; plugin/tool arguments never carry an actor. */
 export interface Principal {
   actorId: string;
   kind: 'operator' | 'service';
+  /** 开发/企业角色账号；未给时按 kind 走兼容路径（operator=全量，service=服务动作）。 */
+  role?: PlatformRole;
   /** Owning organization when the identity source supplies one; used to reject cross-org scope. */
   orgId?: string;
   /** Owning region when the identity source supplies one; bound into knowledge snapshots. */
@@ -33,6 +39,7 @@ export type PlatformAction =
   | 'model.read'
   | 'model.register'
   | 'model.preference'
+  | 'model.default.set'
   | 'model.approve'
   | 'work.create'
   | 'work.read'
@@ -62,7 +69,10 @@ export type PlatformAction =
   | 'knowledge.release.read'
   | 'knowledge.release.publish'
   | 'knowledge.release.withdraw'
-  | 'knowledge.release.rollback';
+  | 'knowledge.release.rollback'
+  // H03-04 审核面：候选只读清单与操作者验收（仅 operator；模型/员工面不可达）。
+  | 'knowledge.review.read'
+  | 'knowledge.review.accept';
 export interface ResourceScope {
   appId?: string;
   modelSelectionId?: string;
@@ -114,6 +124,7 @@ const operatorActions = new Set<PlatformAction>([
   'model.read',
   'model.register',
   'model.preference',
+  'model.default.set',
   'model.approve',
   'work.create',
   'work.read',
@@ -143,6 +154,8 @@ const operatorActions = new Set<PlatformAction>([
   'knowledge.release.publish',
   'knowledge.release.withdraw',
   'knowledge.release.rollback',
+  'knowledge.review.read',
+  'knowledge.review.accept',
 ]);
 const serviceActions = new Set<PlatformAction>([
   'run.read',
@@ -158,6 +171,70 @@ const serviceActions = new Set<PlatformAction>([
   'work.read',
   'binding.read',
 ]);
+
+/** 只读底座：各角色都能读自己业务域的既有视图，不能借读接口写。 */
+const roleReadBase: PlatformAction[] = [
+  'app.read',
+  'run.read',
+  'work.read',
+  'delivery.read',
+  'conversation.read',
+  'model.read',
+  'project.read',
+  'workspace.read',
+  'preference.read',
+  'learning.case.read',
+  'learning.case.propose',
+  'knowledge.release.read',
+  'submission.read',
+  'evaluation.read',
+  'binding.read',
+  'domain.read',
+];
+/** 角色动作集：admin 等价旧 operator 全量；其余角色只拿到职责内动作。 */
+const roleActions: Record<PlatformRole, Set<PlatformAction>> = {
+  admin: operatorActions,
+  publisher: new Set<PlatformAction>([
+    ...roleReadBase,
+    'knowledge.release.publish',
+    'knowledge.release.withdraw',
+    'knowledge.release.rollback',
+    'app.default.set',
+    'model.default.set',
+    'audit.read',
+  ]),
+  reviewer: new Set<PlatformAction>([
+    ...roleReadBase,
+    'knowledge.review.read',
+    'knowledge.review.accept',
+    'audit.read',
+  ]),
+  qa: new Set<PlatformAction>([...roleReadBase, 'audit.read', 'metrics.read']),
+  qc: new Set<PlatformAction>([...roleReadBase, 'submission.record']),
+  legal: new Set<PlatformAction>([...roleReadBase, 'audit.read']),
+  supply: new Set<PlatformAction>([...roleReadBase, 'audit.read']),
+  pilot: new Set<PlatformAction>([
+    ...roleReadBase,
+    'run.create',
+    'run.input',
+    'run.answer',
+    'run.cancel',
+    'preference.write',
+  ]),
+  employee: new Set<PlatformAction>([
+    ...roleReadBase,
+    'run.create',
+    'run.input',
+    'run.answer',
+    'run.cancel',
+    'work.create',
+    'work.input',
+    'work.draft',
+    'preference.write',
+    'fs.pick',
+    'submission.record',
+  ]),
+};
 
 export class AuthorizationError extends Error {
   constructor(
@@ -180,7 +257,11 @@ export class LocalOperatorPolicy implements PlatformPolicy {
     this.allowedProjects = options.allowedProjects ? new Set(options.allowedProjects) : undefined;
   }
   authorize(principal: Principal, action: PlatformAction, resource?: ResourceScope): void {
-    const allowed = principal.kind === 'operator' ? operatorActions : serviceActions;
+    const allowed = principal.kind === 'service'
+      ? serviceActions
+      : principal.role
+        ? roleActions[principal.role] ?? new Set<PlatformAction>()
+        : operatorActions;
     if (!allowed.has(action)) throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED', action);
     if (this.allowedModels && resource?.modelSelectionId && !this.allowedModels.has(resource.modelSelectionId)) {
       throw new AuthorizationError('MODEL_SELECTION_UNKNOWN');

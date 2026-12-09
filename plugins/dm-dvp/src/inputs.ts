@@ -60,7 +60,7 @@ export interface ScanResult {
 // 策略：ALS=EDC 表单字段设计，字段级规则主依据；方案=规则语义主依据（访视窗/入排）；
 // aCRF 仅 ALS 缺口时定点查阅对应页；空白 CRF 不读。页码不做任何猜测，只给锚定方法。
 
-export type InputRole = 'protocol' | 'als' | 'aCRF' | 'crf' | 'blankCRF' | 'dvpTemplate' | 'workbook' | 'unsupportedWorkbook';
+export type InputRole = 'protocol' | 'als' | 'aCRF' | 'crf' | 'blankCRF' | 'workbook' | 'unsupportedWorkbook';
 
 export interface InputPlanEntry {
   path: string;
@@ -91,15 +91,15 @@ const WORD = (name: string, token: string): boolean =>
 const ROLE_ADVICE: Record<InputRole, { priority: 1 | 2 | 3 | null; advice: string }> = {
   protocol: { priority: 1, advice: '规则语义主依据（访视窗/入排等）：dm_dvp_read_protocol 按 window 分页读，不全量读 PDF。' },
   als: { priority: 1, advice: '字段级规则主依据（EDC 表单字段设计）：先 dm_dvp_read_workbook 不带 sheetId 取清单，再按窗口读。' },
-  dvpTemplate: { priority: 2, advice: '公司 DVP 模板：dm_dvp_overview → dm_dvp_parse_workbook 按段落分页读。' },
-  workbook: { priority: 2, advice: '数据库结构或其他参考工作簿：需要时先取 sheet 清单，再按窗口读。' },
+  workbook: { priority: 2, advice: '数据库结构或其他参考工作簿（含文件名带 DVP 的交付件——仅作参考，不作生成模板）：需要时先取 sheet 清单，再按窗口读。' },
   aCRF: { priority: 3, advice: 'on-demand：仅在 ALS 缺口时定点查阅对应页；用 ALS 表单名锚定页区间后再读，不全量读。' },
   crf: { priority: 3, advice: '默认不读：如确认为 aCRF 再按 on-demand 定点查页；空白 CRF 不读。' },
   blankCRF: { priority: null, advice: '不读：空白 CRF 对规则生成没有增量信息。' },
   unsupportedWorkbook: { priority: null, advice: '旧版格式不可直接读取；确需使用先另存为 .xlsx。' },
 };
 
-/** 按文件名识别角色（保守的词边界匹配，不读内容）。匹配顺序：blank CRF → aCRF/crf → ALS → DVP。 */
+/** 按文件名识别角色（保守的词边界匹配，不读内容）。匹配顺序：blank CRF → aCRF/crf → ALS → 其他工作簿。
+ *  文件名带 DVP 的工作簿不再判为模板（生成只用正式注册模板；交付件仅作参考，见 ROLE_ADVICE.workbook）。 */
 export function roleOf(path: string, kind: InputKind): InputRole {
   const name = path.split('/').pop() ?? path;
   const lower = name.toLowerCase();
@@ -112,7 +112,6 @@ export function roleOf(path: string, kind: InputKind): InputRole {
   if (WORD(name, 'crf')) return lower.includes('blank') ? 'blankCRF' : (WORD(name, 'acrf') ? 'aCRF' : 'blankCRF');
   if (WORD(name, 'acrf')) return 'aCRF';
   if (WORD(name, 'als')) return 'als';
-  if (WORD(name, 'dvp')) return 'dvpTemplate';
   return 'workbook';
 }
 

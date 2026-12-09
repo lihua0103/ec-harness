@@ -23,6 +23,7 @@ import { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 import { ChildProcessWorkerExecutor } from '../src/child-worker.js';
 
+const validatorPrincipal = { actorId: 'exec:control-suite', kind: 'validator' as const };
 const safeSeed = (id: string): SafeSeed => ({
   knowledgeId: id,
   topics: ['row-logic'],
@@ -130,7 +131,13 @@ test('C2：出网白名单按补丁声明主机校验，未列出即拒绝', () 
     () => assertEgressAllowlist([patchText], ['open.bigmodel.cn']),
     (error: unknown) => error instanceof PlatformError && error.code === 'WORKER_EGRESS_NOT_ALLOWLISTED',
   );
-  assert.doesNotThrow(() => assertEgressAllowlist([patchText], []), '空白名单=不启用校验');
+  assert.throws(
+    () => assertEgressAllowlist([patchText], []),
+    (error: unknown) => error instanceof PlatformError && error.code === 'WORKER_EGRESS_NOT_ALLOWLISTED',
+    '空白名单=fail-closed 拒绝（有出网声明而未配置 allowlist 即拒绝，不是放行）',
+  );
+  assert.doesNotThrow(() => assertEgressAllowlist([patchText], ['*']), '显式 * 全放行（部署方签署的显式决定）');
+  assert.doesNotThrow(() => assertEgressAllowlist(['- id: no-egress\n  config: {}'], []), '无出网声明时无需校验');
 });
 
 test('C3：短时凭据租约按环境变量与 TTL 解析；缺失即拒绝', async (t) => {
@@ -262,7 +269,7 @@ test('B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通
     ],
     execute: async (_r, c) => c.input,
   });
-  await knowledge.validate({ pluginId: 'kn-p', orgId: 'acme', region: 'eu' }, captured.knowledgeId, captured.revision, 'suite-acme');
+  await knowledge.validate({ pluginId: 'kn-p', orgId: 'acme', region: 'eu' }, captured.knowledgeId, captured.revision, 'suite-acme', validatorPrincipal);
 
   const pushed: Array<{ runId: string; usages: Array<{ knowledgeId: string; revision: number; outcome: string }> }> = [];
   // 测试替身同时把聚合写进真实知识服务（等价于服务端 /usage/run 的落账），断言两条腿都有证据。

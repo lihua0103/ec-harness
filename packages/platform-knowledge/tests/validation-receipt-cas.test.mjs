@@ -115,7 +115,7 @@ test('覆盖不足：用例全通过但 claims 未被套件覆盖 → 只记 TOO
     const suite = suiteFor('cas.partial', record.contentDigest, ['claim-a']);
     s.service.registerValidator('demo', suite);
     const request = issue(s.service, 'cas.partial', record.revision);
-    const applied = apply(s.service, request, createValidationReceiptV2(request, 'exec-1', executeCases(suite)));
+    const applied = apply(s.service, request, createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } }));
     assert.equal(applied.state, 'CANDIDATE');
     assert.equal(applied.validationScope, 'TOOL_REGRESSION_ONLY');
     assert.equal(applied.reason, 'VALIDATION_SCOPE_INSUFFICIENT');
@@ -137,7 +137,7 @@ test('K04 修订漂移：签发后候选被新修订替代 → 事务内重读�
     const suite = suiteFor('cas.drift', record.contentDigest);
     s.service.registerValidator('demo', suite);
     const request = issue(s.service, 'cas.drift', record.revision);
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite));
+    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
     // 验证期间候选被修改为新修订；旧修订仍是 CANDIDATE，但当前修订已不是回执绑定的那一版。
     const newer = s.service.capture({pluginId:'demo',orgId:'acme',region:'eu'}, draft('cas.drift', ['claim-a'], { method: 'm2' }), record.revision);
     assert.equal(newer.revision, record.revision + 1);
@@ -165,7 +165,7 @@ test('撤回台账命中：回执不得激活已撤回的修订', () => {
     const suite = suiteFor('cas.withdrawn', record.contentDigest);
     s.service.registerValidator('demo', suite);
     const request = issue(s.service, 'cas.withdrawn', record.revision);
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite));
+    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
     // 台账由发布撤回写入；这里直接写台账行，验证 CAS "撤回优先于任何重建/激活"。
     const db = new DatabaseSync(s.dbPath);
     try {
@@ -189,7 +189,7 @@ test('已撤回正文不可再取：固定绑定读取把撤回条目逐条排�
     const record = s.service.capture({pluginId:'demo',orgId:'acme',region:'eu'}, draft('cas.publish', ['claim-a']));
     const suite = suiteFor('cas.publish', record.contentDigest);
     s.service.registerValidator('demo', suite);
-    const validated = await s.service.validate(ctx(), 'cas.publish', record.revision, 'receipt-suite');
+    const validated = await s.service.validate(ctx(), 'cas.publish', record.revision, 'receipt-suite', executor());
     assert.equal(validated.state, 'ACTIVE');
     const { release } = s.service.publishRelease(dispatcher(), {
       pluginId: 'demo', audience: 'clinical-team',

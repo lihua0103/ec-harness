@@ -17,6 +17,7 @@ import { draft } from './helpers.js';
 const operator: Principal = { actorId: 'session:outbox', kind: 'operator', orgId: 'acme', region: 'eu' };
 const supervisor: Principal = { actorId: 'service:outbox', kind: 'service' };
 
+const validatorPrincipal = { actorId: 'exec:control-suite', kind: 'validator' as const };
 const outcomeOf = (status: RunOutcome['status']): RunOutcome =>
   status === 'succeeded'
     ? ({ status, exitProven: true, cleanedUp: true, finishReason: 'completed', descendantsDone: true, consumedThrough: 1 } as RunOutcome)
@@ -110,7 +111,7 @@ const setup = async (outcome: RunOutcome, options: { sink?: boolean } = {}) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  await knowledge.validate(context, 'acme.method', captured.revision, 'suite-acme');
+  await knowledge.validate(context, 'acme.method', captured.revision, 'suite-acme', validatorPrincipal);
   const service = new PlatformControlService(join(root, 'control.sqlite'), new OutcomeExecutor(outcome), undefined, {
     requireArtifacts: false,
   });

@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import { ChildProcessWorkerExecutor, type ChildWorkerConfig } from '../src/child-worker.js';
-import { buildJobSupervisor, defaultJobSupervisorPath, WindowsJobSupervisor } from '../src/execution-domain.js';
+import {
+  buildJobSupervisor,
+  defaultJobSupervisorPath,
+  DOMAIN_CONTROL_FILE,
+  readDomainEvidence,
+  WindowsJobSupervisor,
+} from '../src/execution-domain.js';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
@@ -82,6 +88,34 @@ setTimeout(() => process.exit(0), 100);
     assert.equal(proof.activeProcesses, 0);
     assert.equal(proof.supervisorExit, 0);
     assert.equal(alive(grandchildPid), false, 'the job termination must take the descendants with it');
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('the supervisor starts its target when the control path exceeds MAX_PATH', { skip: windows ? false : 'windows-only' }, async () => {
+  const helper = await buildJobSupervisor();
+  const root = await mkdtemp(join(tmpdir(), 'domain-longpath-'));
+  // run-home/<runId>/platform-jobs/<launchId> on a real deployment is ~290 chars. A legacy
+  // FileStream cannot open that control file, so the helper used to exit 65 without a receipt and
+  // the launch surfaced as an anonymous UNKNOWN (field D-002).
+  const deep = join(root, 'x'.repeat(200));
+  const controlPath = join(deep, DOMAIN_CONTROL_FILE);
+  assert.ok(controlPath.length > 260, `fixture must exceed MAX_PATH (got ${controlPath.length})`);
+  try {
+    await mkdir(deep, { recursive: true });
+    const supervisorProcess = new WindowsJobSupervisor({ kind: 'windows-job', helperPath: helper });
+    const launch = await supervisorProcess.launch(
+      process.execPath,
+      ['-e', 'process.exit(0)'],
+      { cwd: root, env: { ...process.env }, controlDir: deep },
+    );
+    assert.ok(launch.pid > 0, 'the target must have started despite the long control path');
+    const proof = await launch.proof();
+    assert.equal(proof.drained, true, JSON.stringify(proof));
+    assert.equal(proof.supervisorExit, 0);
+    const evidence = await readDomainEvidence(controlPath);
+    assert.equal(evidence.started?.pid, launch.pid, 'the started receipt must be readable at the long path');
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

@@ -2,6 +2,65 @@ import { type KnowledgeDraft, type KnowledgeRecord, type State } from './schema.
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type { KnowledgeReleaseEntry, KnowledgeReleasePointer, KnowledgeReleaseRecord, LearningCaseProposal, LearningCaseRecord, LearningCaseStatus } from './learning.js';
 import type { CorrectionCode, FeedbackKind, FeedbackRecord, RevocationCode } from './feedback.js';
+/** H02-01 审计链创世锚点：首条链内事件 prev_hash 必须等于该值（旧链外历史 prev_hash=NULL 明示）。 */
+export declare const AUDIT_GENESIS: string;
+/** H02-01：审计事件写时链 hash = sha256(prevHash|id|revision|operation|details|created_at)。 */
+export declare function auditEventHash(prevHash: string, id: string, revision: number, operation: string, details: string, createdAt: string): string;
+/** H02-01 / REG-07：独立受控锚点——库外只增锚点写入面。
+ *
+ *  库内 `knowledge_audit_anchors` 与被审计的数据同库同文件：整库被替换或回滚到旧副本时，库内锚点
+ *  随之一起被换掉，仅凭库内锚点无从发现（独立审计 §三 P1-5）。锚点因此必须同时落在知识服务
+ *  数据库**之外**的受控位置（独立盘 / 只增存储，路径由运维提供），校验时逐条与库内比对。 */
+export interface AuditAnchorRecord {
+    storeId: string;
+    anchorId: number;
+    headSequence: number;
+    headHash: string | null;
+    total: number;
+    recordedAt: string;
+    reason: string;
+}
+export interface ExternalAuditAnchorEntry {
+    /** anchor = 常规锚点；rebaseline = 经批准的恢复/回退之后重设基线（列出库中确认缺失的锚点）。 */
+    kind: 'anchor' | 'rebaseline';
+    storeId: string;
+    at: string;
+    reason: string;
+    anchor?: Omit<AuditAnchorRecord, 'storeId'>;
+    /** rebaseline：库外已记录、库内确认不存在、经批准不再追认的锚点 id。 */
+    superseded?: number[];
+    /** rebaseline：重设基线时的库内链头。 */
+    head?: {
+        headSequence: number;
+        headHash: string | null;
+        total: number;
+    };
+    /** rebaseline：批准凭据引用（受控记录编号；只记标识，不记正文）。 */
+    ticket?: string;
+    /** rebaseline：重设基线时锚点文件的记录条数（文件曾被截短/清空时，丢失的历史条数由此可对账）。 */
+    fileEntries?: number;
+}
+export interface AuditAnchorSink {
+    /** 追加一条记录（只增）。任何失败必须抛错——绝不静默丢锚点。 */
+    append(entry: ExternalAuditAnchorEntry): void;
+    /** 按追加顺序读回全部记录。文件损坏 / 链断必须抛错，不得当成「没有锚点」。 */
+    list(): ExternalAuditAnchorEntry[];
+}
+/** 周期锚点间隔（事件条数）：链每前进这么多步落一个锚点，不依赖任何外部调用方，
+ *  使「末个锚点之后被截断/替换」的可检测窗口有界。 */
+export declare const AUDIT_ANCHOR_INTERVAL = 128;
+/** 链校验里库外锚点的比对结果。`configured=false` 表示未装配库外锚点面（缺口仍在，只是如实标注）。 */
+export interface AuditChainExternalReport {
+    configured: boolean;
+    /** 锚点文件里的记录总数（含 rebaseline 与别的库的记录）。 */
+    entries: number;
+    /** 属于本库、且未被重设基线豁免的锚点数。 */
+    live: number;
+    missing: number[];
+    mismatched: number[];
+    superseded: number[];
+    problems: string[];
+}
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export declare function searchText(record: KnowledgeRecord | KnowledgeDraft): string;
 /** 标签面：供 SQL 侧过滤（scenario/edc/topic）。值为空的数组不写入标签行，检索时按“无该面标签即通过”处理。 */
@@ -80,6 +139,30 @@ export interface ReceiptRecord {
     appliedAt: string;
 }
 /** 中心签发记录：请求体原样保存（canonical），回执只能按 requestId 回读，不接受调用方自造请求。 */
+export interface ValidationTaskRow {
+    taskId: string;
+    idempotencyKey: string;
+    pluginId: string;
+    orgId: string;
+    region: string;
+    projectId?: string;
+    knowledgeId: string;
+    revision: number;
+    candidateDigest: string;
+    validatorId: string;
+    state: 'QUEUED' | 'LEASED' | 'RETRY' | 'COMPLETED' | 'DEAD';
+    attempt: number;
+    executionEpoch: number;
+    executorId?: string;
+    leaseExpiresAt?: string;
+    requestId?: string;
+    nextAttemptAt: string;
+    outcome?: string;
+    reason?: string;
+    detail?: unknown;
+    createdAt: string;
+    updatedAt: string;
+}
 export interface ValidationRequestRow {
     requestId: string;
     idempotencyKey: string;
@@ -132,10 +215,27 @@ export interface CitationRecord {
     citedBy: string;
     citedAt: string;
 }
+/** v11 模板注册表记录（元数据面；asset 字节仅在读取单版本/解析最新时随行）。 */
+export interface TemplateRegistryRecord {
+    pluginId: string;
+    orgId: string;
+    region: string;
+    version: number;
+    sha256: string;
+    sourceProject?: string;
+    note?: string;
+    registeredBy: string;
+    registeredAt: string;
+    pinned: boolean;
+}
+/** 清单面：不含租户列与字节体。 */
+export type TemplateRegistrySummary = Omit<TemplateRegistryRecord, 'asset' | 'orgId' | 'region'>;
 export declare class KnowledgeStore {
     private readonly db;
     private readonly dbPath;
     private closed;
+    /** REG-12：库外内容寻址资产库（模板字节等不可变资产），与库同目录、随备份一起覆盖。 */
+    private readonly assetsDir;
     /** FTS5 + trigram 是否可用（运行时探测；不可用时检索降级为作用域子串扫描并如实上报）。 */
     readonly ftsEnabled: boolean;
     /** 文档语料 FTS 是否可用。 */
@@ -148,7 +248,132 @@ export declare class KnowledgeStore {
      *  （ADR-0005 D3：候选落库与个案推进 PROPOSED 必须同事务，而 learningCaseUpdateStatus 自带事务。） */
     private txDepth;
     transaction<T>(action: () => T): T;
+    private externalAnchorSink?;
+    private pendingExternalAnchors;
+    private auditStoreIdValue?;
+    /** 装配时发现的锚点面问题（不可读 / 损坏 / 不属于本库 / 被截短或改写）。置位后本进程内全部审计写入
+     *  失败关闭，直到重新装配（换新锚点文件或恢复正确的库）；读与校验照常，便于运维取证。 */
+    private anchorStartProblem?;
+    /** 重设基线自身的追加不受「截短/改写」守卫拦截（它正是对这两种状态的经批准处置）。 */
+    private anchorRebaselinePending;
+    /** 装配库外锚点写入面（运维提供的受控位置）。未装配 = 只有库内锚点（独立审计指出的缺口仍在）。
+     *  有排队中的锚点时不得更换写入面。装配即固化库标识并核对锚点文件：库外第一条记录之前库里就有
+     *  storeId，任何一份之后的库副本都带同一标识（否则恢复出的旧副本会被误判为「别的库」）。 */
+    setExternalAuditAnchorSink(sink: AuditAnchorSink | undefined): void;
+    /** 锚点面状态（装配期核对结果；只读）。部署装配据此决定是否拒绝启动。 */
+    auditWitnessState(): {
+        configured: boolean;
+        problem?: string;
+    };
+    private assertAuditWritable;
+    /** 库标识的只读窥视（校验路径不借机创建标识）。 */
+    private peekAuditStoreId;
+    /** 库外见证的尾巴：库里记住「在锚点文件写到了第几条、最后一条是什么」。锚点文件被整个清空或换成
+     *  空文件时，文件自身的哈希链读回是「零条记录」——没有这份库内记忆，外部见证会被静默关掉而校验照样通过。
+     *  元数据缺失 = 从未写出过；元数据损坏 → n=NaN（按不可信处理）。 */
+    private readExternalTail;
+    private writeExternalTail;
+    /** 锚点文件 vs 库内记忆（只读）。调用方保证 sink.list() 已校验文件自身哈希链（损坏即抛）。
+     *  foreign：文件里有别的库的记录（文件被挪用，或本库被换成了另一个库）；
+     *  truncated：文件比库里记的短（被清空/截短/换了新路径的空文件）；
+     *  rewritten：文件不短于库里记的，但第 n 条不是库里记的那条（清空后重长/中段改写），或库内记忆不可读。 */
+    private anchorFileState;
+    /** 每个库一个不可变标识（首开时生成并固化）：库外锚点记录都带上它，使一份锚点文件无法被
+     *  挪去给另一个库背书——库被换成别的库 → storeId 对不上 → 校验失败。 */
+    auditStoreId(): string;
+    private emitExternalAnchor;
+    private flushExternalAnchors;
+    /** 在已有事务内落一个锚点（库内一行 + 库外一条）。 */
+    private insertAuditAnchor;
+    /** H02-01/P0-5a：写时审计链。**读链头与追加在同一事务内**（外层调用已有事务时走 SAVEPOINT），
+     *  因此并发写者不会读到同一链头；prev_hash 唯一索引让任何事务外分叉写入直接失败。
+     *  首条链式事件 = GENESIS；旧链外历史（迁移前写入、prev_hash NULL 且 ≤ 水位线）在导出时明示，不重签、不伪造。 */
     event(id: string, revision: number, operation: string, details: unknown): void;
+    /** H02-01/P0-5b：迁移水位线——只有 sequence ≤ 水位线的行允许 prev_hash IS NULL（旧链外历史）。
+     *  水位线在库首次以 v13 打开时固化：有链式事件则取首条链式事件之前的 NULL 行上界，否则取当前最大 sequence；
+     *  固化后不再重算（否则伪造的 NULL 会被吸收进边界），水位线之后的 NULL 锚点一律判伪造。 */
+    private auditLegacyWatermark;
+    /** P0-5c：已提交过的最大 sequence（只增）。当前最大 sequence 低于它 = 尾部被删或序号被复用。 */
+    private auditHighWater;
+    /** 从当前库读出链头（只读）。链头 hash 与导出/锚点同口径：sha256(prev_hash ?? GENESIS | 行字段)。 */
+    private readAuditChainHead;
+    /** P0-5c：持久锚点（只增）。每次链头被读取或显式记录时追加一行；
+     *  锚点一旦记录不会被删除或改写，verifyAuditChain 以最严格锚点判定尾部截断/锚点行改写。 */
+    recordAuditAnchor(reason: string): {
+        anchorId: number;
+        headSequence: number;
+        headHash: string | null;
+        total: number;
+        recordedAt: string;
+    };
+    /** H02-01：审计链头（最大 sequence 事件的计算 hash；空库返回 null）。P0-5c：读取即追加持久锚点。 */
+    auditChainHead(): {
+        headSequence: number;
+        headHash: string | null;
+        total: number;
+    };
+    /** REG-07：库外锚点比对（只读）。返回库外锚点里库内缺失/不一致的锚点 id，供校验与重设基线共用。 */
+    private externalAnchorDiff;
+    private externalAnchorProblems;
+    /** REG-07：经批准的恢复/回退之后重设基线。把「库外已见证、库内确认不存在」的锚点登记为不再追认
+     *  （只增一条 rebaseline 记录，带批准凭据引用与当时库内链头）——截断事实保留在锚点文件里，
+     *  后续校验不再把它们当问题。锚点文件曾被清空/截短/改写时同样在此经批准接受其现状（当时的文件条数记入
+     *  rebaseline 记录）。没有非空的批准凭据引用不得重设基线；锚点文件不属于本库时不得借重设基线追认。 */
+    auditAnchorRebaseline(reason: string, ticket: string): {
+        superseded: number[];
+        head: {
+            headSequence: number;
+            headHash: string | null;
+            total: number;
+        };
+        fileEntries: number;
+    };
+    /** H02-01/P0-5b/P0-5c：从锚点重算写时链（只验不造）。
+     *  - 每条 hash 按写者口径自洽重算：sha256(prev_hash ?? GENESIS | 行字段)；
+     *  - 只有 sequence ≤ 迁移水位线的 NULL 锚点行算 legacy，水位线之后 NULL → NULL_ANCHOR_AFTER_WATERMARK；
+     *  - 当前 headSequence/total 低于任一持久锚点 → TRUNCATED_BELOW_ANCHOR；
+     *  - 当前最大 sequence 低于已提交高水位 → TRUNCATED_BELOW_HIGH_WATER（尾部删除/序号复用）；
+     *  - 锚点行的重算 hash 与锚点记录不一致 → ANCHOR_HEAD_HASH_MISMATCH；
+     *  - REG-07：装配了库外锚点面时逐条比对 → EXTERNAL_ANCHOR_MISSING_IN_DB / EXTERNAL_ANCHOR_MISMATCH /
+     *    EXTERNAL_ANCHOR_STORE_MISMATCH / TRUNCATED_BELOW_EXTERNAL_ANCHOR；锚点文件被清空/截短/改写
+     *    （靠库内记忆 audit_external_tail 发现）→ EXTERNAL_ANCHOR_FILE_TRUNCATED / EXTERNAL_ANCHOR_FILE_REWRITTEN；
+     *    库外不可读或损坏 → EXTERNAL_ANCHOR_UNREADABLE / EXTERNAL_ANCHOR_FILE_BROKEN。 */
+    verifyAuditChain(): {
+        chainValid: boolean;
+        total: number;
+        breaks: Array<{
+            sequence: number;
+            id: string;
+            expectedPrevHash: string;
+            actualPrevHash: string | null;
+        }>;
+        problems: string[];
+        genesis: string;
+        legacyRows: number;
+        watermark: number;
+        headSequence: number;
+        anchor: {
+            anchorId: number;
+            headSequence: number;
+            headHash: string | null;
+            total: number;
+        } | null;
+        external: AuditChainExternalReport;
+    };
+    /** H02-01/P0-5b：审计导出（只验不造）。逐条给出 prevHash/computedHash/ok；只有水位线以内的
+     *  NULL 锚点行才算 legacy（ok），水位线之后的 NULL 一律 ok=false。不改库、不补链。 */
+    auditExport(): Array<{
+        sequence: number;
+        id: string;
+        revision: number;
+        operation: string;
+        details: unknown;
+        createdAt: string;
+        prevHash: string | null;
+        computedHash: string;
+        ok: boolean;
+        legacy: boolean;
+    }>;
     private decode;
     get(id: string, revision?: number): KnowledgeRecord | undefined;
     /** Scope filtering occurs in SQL before bodies are loaded or text searched. */
@@ -156,6 +381,15 @@ export declare class KnowledgeStore {
         orgId?: string;
         region?: string;
     }): KnowledgeRecord[];
+    /**
+     * 审核面（H03-04）：租户可见范围内指定状态的记录（跨插件；只读）。
+     * 与 scoped() 的区别：不按插件收窄——审核面是租户级「独立有权评审」视图；
+     * NULL 旧行仅在未提供对应过滤值时可见（与 scoped() 同口径，不猜测迁移归属）。
+     */
+    listByStates(states: readonly State[], tenant?: {
+        orgId?: string;
+        region?: string;
+    }, limit?: number): KnowledgeRecord[];
     /**
      * 全文检索：匹配、作用域、状态、标签过滤、按 id 取最新命中修订、排序（作用域级别 → bm25 → id）
      * 与分页全部在 SQL 内完成；只解码当前页正文。命中语义 = trigram 短语包含于记录字段值
@@ -198,6 +432,14 @@ export declare class KnowledgeStore {
     insert(value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord;
     setState(id: string, revision: number, state: State, details: unknown): void;
     supersedeActive(id: string, exceptRevision: number): void;
+    /** 某修订的全部验证证据（in-process 与 cross-process 两条路径都落在这里或 receipts 表）。
+     *  QA P0-7 的重验清除需要「有合格验证证据」而不是「operator 点一下」。 */
+    validationsFor(knowledgeId: string, revision: number): Array<{
+        id: string;
+        digest: string;
+        passed: boolean;
+        scope: string;
+    }>;
     validation(id: string, record: KnowledgeRecord, body: unknown): void;
     countEvents(id: string): number;
     /** Newest-first event feed for one knowledge id; the caller owns visibility checks. */
@@ -286,6 +528,14 @@ export declare class KnowledgeStore {
     receiptByDigest(receipt: string): ReceiptRecord | undefined;
     receiptByRequest(requestId: string): ReceiptRecord | undefined;
     recordReceipt(value: ReceiptRecord): void;
+    validationTaskInsert(value: ValidationTaskRow): boolean;
+    validationTask(taskId: string): ValidationTaskRow | undefined;
+    validationTaskByKey(idempotencyKey: string): ValidationTaskRow | undefined;
+    validationTaskClaim(executorId: string, now: string, leaseExpiresAt: string): ValidationTaskRow | undefined;
+    validationTaskUpdateLease(taskId: string, executorId: string, epoch: number, leaseExpiresAt: string, updatedAt: string): boolean;
+    validationTaskComplete(taskId: string, executorId: string, epoch: number, requestId: string, outcome: string, detail: unknown, updatedAt: string): boolean;
+    validationTaskRetry(taskId: string, executorId: string, epoch: number, nextAttemptAt: string, reason: string, dead: boolean, updatedAt: string): boolean;
+    validationTasks(limit?: number): ValidationTaskRow[];
     /** V-01：请求签发记录（唯一写者是中心服务；body 为 canonical 的 ValidationRequestV2）。 */
     validationRequestInsert(value: ValidationRequestRow): void;
     validationRequest(requestId: string): ValidationRequestRow | undefined;
@@ -388,7 +638,60 @@ export declare class KnowledgeStore {
         contentDigest: string;
         draftDigest: string;
     }): void;
+    learningCaseProjectStats(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string, status?: LearningCaseStatus, projectId?: string): Array<{
+        projectId: string;
+        total: number;
+        pending: number;
+    }>;
+    /** 旧 `dvp_templates`（asset BLOB）→ 通用资产引用 + 资产文件。幂等；旧表只读保留。 */
+    private migrateLegacyTemplates;
+    private writeAsset;
+    private readAsset;
+    templateInsert(record: Omit<TemplateRegistryRecord, 'version' | 'pinned' | 'orgId' | 'region'> & {
+        orgId: string;
+        region: string;
+        asset: Buffer;
+    }): {
+        version: number;
+        duplicate: boolean;
+    };
+    private assetVersionRow;
+    templateByDigest(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string, sha256: string): (TemplateRegistryRecord & {
+        asset: Buffer;
+    }) | undefined;
+    templateGetVersion(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string, version: number): (TemplateRegistryRecord & {
+        asset: Buffer;
+    }) | undefined;
+    /** 解析生效版本：有 pin 用 pin（pin 指向的版本被删/不存在时回退最新并如实返回 pinnedVersion），否则最新版。 */
+    templateResolveLatest(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string): {
+        record: TemplateRegistryRecord & {
+            asset: Buffer;
+        };
+        pinnedVersion: number | null;
+    } | undefined;
+    templateList(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string): TemplateRegistrySummary[];
+    templateSetPin(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string, version: number | null): void;
     releaseInsert(record: KnowledgeReleaseRecord): void;
+    /** QA P0-4：把阶段推进持久化，并与库内当前阶段比对（调用方的 from 只是「它以为的当前阶段」）。 */
+    releaseSetStage(releaseId: string, from: string, to: string): boolean;
     releaseGet(releaseId: string): KnowledgeReleaseRecord | undefined;
     releasesList(tenant: {
         orgId?: string;

@@ -1,0 +1,51 @@
+2026-12-09T09:12:04+08:00
+v24.9.0
+c251a2bec5887e09daaa570e4a519abac3942a2e
+358
+87133f5cb7d3e2b5fcf1b2f55bc9dfef3fef627cdc541b743f31e6af31029c87 *-
+warning: in the working copy of 'docs/DVP-KNOWLEDGE-TRANSFER-ARCHITECTURE.md', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/src/backup.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/src/index.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/tests/bootstrap.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/tests/hardening-close.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/tests/learning-outbox.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/tests/run-knowledge.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-control/tests/run-learning-binding.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/src/feedback-ledger.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/src/http.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/src/learning.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/src/store.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/src/validation.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/acceptance.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/backup.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/binding-consume-migrate.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/binding-consume-pinned.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/binding-http.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/binding-service.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/capture-topics-cardmeta.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/claim-evidence.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/governance-close.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/http.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/isolation.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/learning-protocol.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/pinned-snapshot.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/publish-consume-activation.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/releases.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/remediation-safety.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/snapshot-readonly.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/store.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/validation-receipt-cas.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-knowledge/tests/validation-receipt-identity.test.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'packages/platform-workbench/tests/client-bundle.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-dvp/knowledge/manifest.json', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-dvp/src/index.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-dvp/tests/knowledge-tools.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-dvp/tests/knowledge.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-dvp/tests/reconciliation.test.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-listing/src/index.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-participants/src/index.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'plugins/dm-viz/src/index.ts', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'scripts/accept-knowledge-roles.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'scripts/dvp-training-cleanup.mjs', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'scripts/verify-all.test.cjs', CRLF will be replaced by LF the next time Git touches it
+ 230 files changed, 22919 insertions(+), 2600 deletions(-)

@@ -28,7 +28,7 @@ test('storage facts state the real store path and name what backup does not cove
     assert.deepEqual(facts.backupCoverage, {
       controlStore: true,
       sealedArtifacts: true,
-      knowledgeStore: false,
+      knowledgeStore: true,
       nativeSessionHomes: false,
     });
     assert.equal(facts.recoveryRestrictionMarkers, false);

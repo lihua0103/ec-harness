@@ -10,6 +10,7 @@ import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
 const PLUGIN = 't-plugin';
 const ctx = { pluginId: PLUGIN, projectId: 'project-a' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 // 写入上下文只含可信租户字段；projectId 只出现在读取/快照上下文（L01 写入为 plugin 域）。
 const writeCtx = { pluginId: PLUGIN };
 
@@ -45,7 +46,7 @@ test('computeSnapshotDigest matches the service snapshot byte for byte, without 
       ],
       execute: async (_r, c) => c.input,
     });
-    const receipt = await service.validate(ctx, 'activate-me', captured.revision, 't-suite2');
+    const receipt = await service.validate(ctx, 'activate-me', captured.revision, 't-suite2', validator);
     assert.equal(receipt.state, 'ACTIVE');
     const bound = computeSnapshotDigest(path, ctx);
     assert.equal(bound.total, 1);

@@ -23,12 +23,37 @@ bundle 配置可指定存储路径（相对 `DSH_HOME` 或绝对路径）；缺�
   config:
     storePath: platform/knowledge.sqlite
     corpusDocPrefixes: ['docs/']
+    # 模板作为插件资产：生成端只传 pluginId 时用此租户对齐注册记录（跨租户显式读取仍隔离）。
+    # 声明后，异租户注册/固定按 TEMPLATE_TENANT_MISMATCH 拒绝（写读同键，避免注册成功却永远 EMPTY）。
+    templateTenant: { orgId: org-a, region: cn }
+    # 生产发布闸门：给出策略并把强制位打开，否则 A4/A5 闸门不生效。
+    # enforceReleasePolicy: true
+    # releasePolicy:
+    #   policyVersion: h05-policy-1
+    #   approvedBy: <组织发布方具名主体>
+    #   allowAudienceRelease: true
+    #   allowDefaultPromote: false
+    #   maxShrinkEntries: 2
+    #   maxShrinkRatio: 0.1
+    #   minObservationMs: 259200000
+    #   minCanarySamples: 20
+    #   expiresAt: '2027-03-31T00:00:00.000Z'
     scopes:
       - pluginId: dm-dvp
         orgId: org-a
         region: cn
         allProjects: true
 ```
+
+## 模板资产存储（v14 / REG-12、REG-03③）
+
+- 公共库**不再**把模板字节作为 `asset BLOB` 存入 `dvp_templates`；新库不创建该表。
+- 库内只存通用不可变引用：`knowledge_assets`（sha256、字节数、媒体类型、相对路径）+
+  `knowledge_asset_versions`（owner_plugin_id/租户/版本/资产引用/pin）。
+- 字节按内容寻址落在**库外** `<storePath 所在目录>/knowledge-assets/<sha256>.bin`，写入走
+  tmp→rename 原子替换；资产文件缺失时解析失败关闭，不退回默认版。
+- 控制面备份清单同时覆盖 `knowledge-assets/`（`knowledgeAssets` 段），篡改/缺失会在恢复前被校验拒绝。
+- 旧 `dvp_templates` 表迁移后**只读保留**；清退需保留期限、备份复验与另行批准（计划 §6）。
 
 ## 身份接线（M1-01 剩余）
 

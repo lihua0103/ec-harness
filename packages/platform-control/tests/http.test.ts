@@ -59,6 +59,20 @@ const call = async (api: RunningWorkbenchApi, method: string, path: string, body
   return { status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers };
 };
 
+test('health endpoint returns a minimal readiness response', async () => {
+  const { root, service, api } = await setup();
+  try {
+    const response = await call(api, 'GET', '/health');
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { ok: true });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  } finally {
+    await api.close();
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('bootstrap returns apps, empty works, models and honest executor status', async () => {
   const { root, service, api } = await setup();
   try {

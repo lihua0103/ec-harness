@@ -120,6 +120,24 @@ test('parse：规则 IR 完整解析、fire-when 结构化、变更标记与列�
   assert.equal(stats.sections.versionHistory?.total, 1);
 });
 
+test('实物列头回归：MR "Query Targeted Field" 抽取为 relatedFields，Dynamic 缺提示语行级诊断', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dm-dvp-parse-alias-'));
+  writeFileSync(join(directory, 'physical.xlsx'), makeWorkbook([
+    { name: 'Manual Review', rows: [
+      ['Unique ID', 'Form Name', 'Query Targeted Field', 'Report Description', 'Discrepancy Text Message', 'Logic'],
+      ['MR-001', 'AE', 'AE Term', '复核重复记录', '存在疑似重复，请核查', ''],
+    ] },
+    { name: 'Dynamic', rows: [
+      ['Unique ID', 'CRF Page / Domain Name', 'Field Name', 'Type', 'Visits Applied To', 'Discrepancy Text Message', 'Condition'],
+      ['DY-001', 'VS', 'VSPOS', 'Dynamic Field', 'All', '', '体位变化时核查'],
+    ] },
+  ]));
+  const { document } = await parseDvpWorkbook(directory, 'physical.xlsx');
+  assert.equal(document.manualReview[0].relatedFields, 'AE Term', '实物 E 列头必须映射到 relatedFields');
+  assert.deepEqual(document.manualReview[0].issues, []);
+  assert.ok(document.dynamic[0].issues.includes('MISSING_DISCREPANCY_TEXT'), 'Dynamic 缺提示语必须行级诊断');
+});
+
 test('Cover/Approval 原值行列与 TEST CASE/DM/DBD 评审意见原值随解析结果返回', async () => {
   const directory = withTempWorkbook();
   const { document, stats } = await parseDvpWorkbook(directory, 'dvp.xlsx');

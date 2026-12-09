@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync, type SQLInputValue } from 'node:sqlite';
-import { mkdirSync, lstatSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { canonical, digest, normalizeDraft, type KnowledgeDraft, type KnowledgeRecord, type State } from './schema.js';
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type {
@@ -13,6 +14,79 @@ import type {
 } from './learning.js';
 import type { CorrectionCode, FeedbackKind, FeedbackRecord, RevocationCode } from './feedback.js';
 const APPLICATION_ID = 1162038091;
+/** H02-01 审计链创世锚点：首条链内事件 prev_hash 必须等于该值（旧链外历史 prev_hash=NULL 明示）。 */
+export const AUDIT_GENESIS = createHash('sha256').update('knowledge-audit-genesis-v12').digest('hex');
+/** H02-01：审计事件写时链 hash = sha256(prevHash|id|revision|operation|details|created_at)。 */
+export function auditEventHash(prevHash: string, id: string, revision: number, operation: string, details: string, createdAt: string): string {
+  return createHash('sha256').update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest('hex');
+}
+/** H02-01 / REG-07：独立受控锚点——库外只增锚点写入面。
+ *
+ *  库内 `knowledge_audit_anchors` 与被审计的数据同库同文件：整库被替换或回滚到旧副本时，库内锚点
+ *  随之一起被换掉，仅凭库内锚点无从发现（独立审计 §三 P1-5）。锚点因此必须同时落在知识服务
+ *  数据库**之外**的受控位置（独立盘 / 只增存储，路径由运维提供），校验时逐条与库内比对。 */
+export interface AuditAnchorRecord {
+  storeId: string;
+  anchorId: number;
+  headSequence: number;
+  headHash: string | null;
+  total: number;
+  recordedAt: string;
+  reason: string;
+}
+export interface ExternalAuditAnchorEntry {
+  /** anchor = 常规锚点；rebaseline = 经批准的恢复/回退之后重设基线（列出库中确认缺失的锚点）。 */
+  kind: 'anchor' | 'rebaseline';
+  storeId: string;
+  at: string;
+  reason: string;
+  anchor?: Omit<AuditAnchorRecord, 'storeId'>;
+  /** rebaseline：库外已记录、库内确认不存在、经批准不再追认的锚点 id。 */
+  superseded?: number[];
+  /** rebaseline：重设基线时的库内链头。 */
+  head?: { headSequence: number; headHash: string | null; total: number };
+  /** rebaseline：批准凭据引用（受控记录编号；只记标识，不记正文）。 */
+  ticket?: string;
+  /** rebaseline：重设基线时锚点文件的记录条数（文件曾被截短/清空时，丢失的历史条数由此可对账）。 */
+  fileEntries?: number;
+}
+export interface AuditAnchorSink {
+  /** 追加一条记录（只增）。任何失败必须抛错——绝不静默丢锚点。 */
+  append(entry: ExternalAuditAnchorEntry): void;
+  /** 按追加顺序读回全部记录。文件损坏 / 链断必须抛错，不得当成「没有锚点」。 */
+  list(): ExternalAuditAnchorEntry[];
+}
+/** 周期锚点间隔（事件条数）：链每前进这么多步落一个锚点，不依赖任何外部调用方，
+ *  使「末个锚点之后被截断/替换」的可检测窗口有界。 */
+export const AUDIT_ANCHOR_INTERVAL = 128;
+/** 库外锚点记录的指纹（库内记忆「最后写出的是哪一条」的比较口径；只取不可变字段）。 */
+const entryFingerprint = (entry: ExternalAuditAnchorEntry): string =>
+  JSON.stringify([entry.kind, entry.storeId, entry.at, entry.kind === 'anchor' && entry.anchor ? entry.anchor.anchorId : null, entry.ticket ?? null, entry.reason]);
+/** REG-07 错误码归一：锚点面的已知故障保留原码（调用方与 HTTP 状态映射据此区分），其余写入故障一律 UNWRITABLE。 */
+const ANCHOR_FAULT_CODES = new Set([
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_BROKEN',
+  'KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH',
+  'KNOWLEDGE_AUDIT_ANCHOR_REPLAY',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN',
+]);
+const anchorFaultCode = (error: unknown): string => {
+  const code = error instanceof Error ? error.message : '';
+  return ANCHOR_FAULT_CODES.has(code) ? code : 'KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE';
+};
+/** 链校验里库外锚点的比对结果。`configured=false` 表示未装配库外锚点面（缺口仍在，只是如实标注）。 */
+export interface AuditChainExternalReport {
+  configured: boolean;
+  /** 锚点文件里的记录总数（含 rebaseline 与别的库的记录）。 */
+  entries: number;
+  /** 属于本库、且未被重设基线豁免的锚点数。 */
+  live: number;
+  missing: number[];
+  mismatched: number[];
+  superseded: number[];
+  problems: string[];
+}
 /** v1: 修订/事件/验证/种子/快照表。v2: 作用域索引、FTS5 trigram 全文索引与标签表。v3: 文档语料分片表。
  *  v4: 租户 org/region 列与索引（KA07/08）。
  *  v5: 事件投影去重（M2-02）、一次性验证回执（M2-03）与引用对账（M1-03）。
@@ -20,8 +94,19 @@ const APPLICATION_ID = 1162038091;
  *      不可变发布清单 + 当前指针 + 撤回台账（ADR-0004）。
  *  v8: 独立验证回执链路（D23/D05 V 族）：中心签发请求、一次性回执权限、结局持久投影。
  *  v9: L01-B/C 经验反馈账本、学习运行时开关（停用/恢复）与撤回原因码。
- *  v10: 再验证请求台账 + 运行→知识版本聚合使用账（评估失败率）。 */
-const SCHEMA_VERSION = 10;
+ *  v10: 再验证请求台账 + 运行→知识版本聚合使用账（评估失败率）。
+ *  v11: DVP 母本模板注册表（跨轮资产，版本化托管，随已交付项目晋升；缺陷 c：插件默认跟随最新）。
+ *  v12: 审计写时链（H02-01）：knowledge_events 增加 prev_hash 列，event() 同事务写
+ *       hash=sha256(prevHash|id|revision|operation|details|created_at)，序号连续；
+ *       导出只验不造（verifyAuditChain 从锚点重算，插删改重排/截断可检测）；旧链外历史 prev_hash NULL 明示。
+ *  v13: 审计链硬化（P0-5a/5b/5c）：event() 读写链头同一 BEGIN IMMEDIATE 事务 + prev_hash 唯一索引；
+ *       knowledge_audit_meta 固化迁移水位线（水位线之后 NULL 即断链）与链头缓存；
+ *       knowledge_audit_anchors 只增持久锚点（截断/复用可检测）；sequence 改 AUTOINCREMENT 防复用。
+ *  v14: REG-12/REG-03③ 模板资产迁出 BLOB：知识库只存通用不可变资产引用（sha256/大小/相对路径），
+ *       字节落在库外内容寻址资产库（<库目录>/knowledge-assets/<sha256>.bin），纳入备份覆盖。
+ *       旧 `dvp_templates` 表只读保留（清退需保留期限/备份复验/另行批准，见计划 §6）。
+ *  v15: 候选自动验证任务台账：幂等入队、租约/epoch、退避重试与终态恢复。 */
+const SCHEMA_VERSION = 15;
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export function searchText(record: KnowledgeRecord | KnowledgeDraft): string {
   const parts = [
@@ -141,6 +226,44 @@ export interface ReceiptRecord {
   appliedAt: string;
 }
 /** 中心签发记录：请求体原样保存（canonical），回执只能按 requestId 回读，不接受调用方自造请求。 */
+export interface ValidationTaskRow {
+  taskId: string;
+  idempotencyKey: string;
+  pluginId: string;
+  orgId: string;
+  region: string;
+  projectId?: string;
+  knowledgeId: string;
+  revision: number;
+  candidateDigest: string;
+  validatorId: string;
+  state: 'QUEUED' | 'LEASED' | 'RETRY' | 'COMPLETED' | 'DEAD';
+  attempt: number;
+  executionEpoch: number;
+  executorId?: string;
+  leaseExpiresAt?: string;
+  requestId?: string;
+  nextAttemptAt: string;
+  outcome?: string;
+  reason?: string;
+  detail?: unknown;
+  createdAt: string;
+  updatedAt: string;
+}
+function decodeValidationTask(row: Record<string, unknown>): ValidationTaskRow {
+  return {
+    taskId: String(row.task_id), idempotencyKey: String(row.idempotency_key), pluginId: String(row.plugin_id),
+    orgId: String(row.org_id), region: String(row.region),
+    ...(row.project_id !== null ? { projectId: String(row.project_id) } : {}),
+    knowledgeId: String(row.knowledge_id), revision: Number(row.revision), candidateDigest: String(row.candidate_digest),
+    validatorId: String(row.validator_id), state: String(row.state) as ValidationTaskRow['state'], attempt: Number(row.attempt),
+    executionEpoch: Number(row.execution_epoch), ...(row.executor_id !== null ? { executorId: String(row.executor_id) } : {}),
+    ...(row.lease_expires_at !== null ? { leaseExpiresAt: String(row.lease_expires_at) } : {}),
+    ...(row.request_id !== null ? { requestId: String(row.request_id) } : {}), nextAttemptAt: String(row.next_attempt_at),
+    ...(row.outcome !== null ? { outcome: String(row.outcome) } : {}), ...(row.reason !== null ? { reason: String(row.reason) } : {}),
+    ...(row.detail !== null ? { detail: JSON.parse(String(row.detail)) } : {}), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+  };
+}
 export interface ValidationRequestRow {
   requestId: string;
   idempotencyKey: string;
@@ -332,6 +455,38 @@ function decodeCase(row: Record<string, unknown>): LearningCaseRecord {
     updatedAt: String(row.updated_at),
   };
 }
+/** v11 模板注册表记录（元数据面；asset 字节仅在读取单版本/解析最新时随行）。 */
+export interface TemplateRegistryRecord {
+  pluginId: string;
+  orgId: string;
+  region: string;
+  version: number;
+  sha256: string;
+  sourceProject?: string;
+  note?: string;
+  registeredBy: string;
+  registeredAt: string;
+  pinned: boolean;
+}
+/** 清单面：不含租户列与字节体。 */
+export type TemplateRegistrySummary = Omit<TemplateRegistryRecord, 'asset' | 'orgId' | 'region'>;
+/** 模板资产媒体类型（xlsx）；资产本体在库外内容寻址目录，库内只存引用。 */
+const TEMPLATE_MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function decodeAssetVersion(row: Record<string, unknown>, asset: Buffer): TemplateRegistryRecord & { asset: Buffer } {
+  return {
+    pluginId: String(row.owner_plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    version: Number(row.version),
+    sha256: String(row.asset_id),
+    asset,
+    ...(row.source_project === null || row.source_project === undefined ? {} : { sourceProject: String(row.source_project) }),
+    ...(row.note === null || row.note === undefined ? {} : { note: String(row.note) }),
+    registeredBy: row.registered_by === null || row.registered_by === undefined ? '' : String(row.registered_by),
+    registeredAt: String(row.registered_at),
+    pinned: Number(row.pinned) === 1,
+  };
+}
 function decodeRelease(row: Record<string, unknown>): KnowledgeReleaseRecord {
   return {
     releaseId: String(row.release_id),
@@ -345,6 +500,7 @@ function decodeRelease(row: Record<string, unknown>): KnowledgeReleaseRecord {
     approver: String(row.approver),
     ...(row.prev_release_id === null ? {} : { prevReleaseId: String(row.prev_release_id) }),
     state: String(row.state) as KnowledgeReleaseRecord['state'],
+    stage: (String(row.stage ?? 'STAGED')) as 'STAGED' | 'SHADOW' | 'CANARY' | 'ACTIVE',
     createdAt: String(row.created_at),
   };
 }
@@ -352,12 +508,15 @@ export class KnowledgeStore {
   private readonly db: DatabaseSync;
   private readonly dbPath: string;
   private closed = false;
+  /** REG-12：库外内容寻址资产库（模板字节等不可变资产），与库同目录、随备份一起覆盖。 */
+  private readonly assetsDir: string;
   /** FTS5 + trigram 是否可用（运行时探测；不可用时检索降级为作用域子串扫描并如实上报）。 */
   readonly ftsEnabled: boolean;
   /** 文档语料 FTS 是否可用。 */
   readonly chunksFtsEnabled: boolean;
   constructor(path: string) {
     this.dbPath = path;
+    this.assetsDir = join(dirname(path), 'knowledge-assets');
     mkdirSync(dirname(path), { recursive: true });
     let existing = false;
     try {
@@ -393,7 +552,17 @@ export class KnowledgeStore {
         scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
         PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS knowledge_events(sequence INTEGER PRIMARY KEY,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT) STRICT;
+      -- P0-5b/5c：审计链元数据（迁移水位线/序号高水位）与只增持久锚点。
+      CREATE TABLE IF NOT EXISTS knowledge_audit_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_audit_anchors(
+        anchor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        head_sequence INTEGER NOT NULL,
+        head_hash TEXT,
+        total INTEGER NOT NULL,
+        recorded_at TEXT NOT NULL,
+        reason TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_validations(id TEXT PRIMARY KEY,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,candidate_digest TEXT NOT NULL,body TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_seed_imports(plugin_id TEXT NOT NULL,package_version TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(plugin_id,package_version)) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_seed_states(plugin_id TEXT NOT NULL,knowledge_id TEXT NOT NULL,digest TEXT NOT NULL,package_version TEXT NOT NULL,PRIMARY KEY(plugin_id,knowledge_id)) STRICT;
@@ -468,6 +637,18 @@ export class KnowledgeStore {
         recorded_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS kvo_target ON knowledge_validation_outcomes(knowledge_id,revision);
+      CREATE TABLE IF NOT EXISTS knowledge_validation_tasks(
+        task_id TEXT PRIMARY KEY,idempotency_key TEXT NOT NULL UNIQUE,plugin_id TEXT NOT NULL,org_id TEXT NOT NULL,
+        region TEXT NOT NULL,project_id TEXT,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,candidate_digest TEXT NOT NULL,
+        validator_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('QUEUED','LEASED','RETRY','COMPLETED','DEAD')),
+        attempt INTEGER NOT NULL,execution_epoch INTEGER NOT NULL,executor_id TEXT,lease_expires_at TEXT,request_id TEXT,
+        next_attempt_at TEXT NOT NULL,outcome TEXT,reason TEXT,detail TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_validation_task_requests(
+        request_id TEXT PRIMARY KEY, task_id TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kvt_ready ON knowledge_validation_tasks(state,next_attempt_at);
+      CREATE INDEX IF NOT EXISTS kvt_target ON knowledge_validation_tasks(knowledge_id,revision);
       CREATE TABLE IF NOT EXISTS knowledge_citations(
         run_id TEXT NOT NULL,
         snapshot_digest TEXT NOT NULL,
@@ -515,6 +696,71 @@ export class KnowledgeStore {
       );
       if (!projectionColumns.has('claimed_at')) this.db.exec('ALTER TABLE knowledge_projections ADD COLUMN claimed_at TEXT');
       if (!projectionColumns.has('claimant')) this.db.exec('ALTER TABLE knowledge_projections ADD COLUMN claimant TEXT');
+      // v12（H02-01 审计写时链）：旧库 knowledge_events 增加 prev_hash 列；旧行 prev_hash 为 NULL =
+      // 旧链外历史（导出时明示，不重签、不伪造 prevHash）。新事件由 event() 同事务写链。
+      const eventColumns = new Set(
+        (this.db.prepare('PRAGMA table_info(knowledge_events)').all() as Array<{ name: string }>).map((row) => row.name),
+      );
+      if (!eventColumns.has('prev_hash')) this.db.exec('ALTER TABLE knowledge_events ADD COLUMN prev_hash TEXT');
+      // P0-5c：sequence 改 AUTOINCREMENT，防止 INTEGER PRIMARY KEY 在删除尾行后复用序号。
+      // 旧库需要重建表（SQLite 不能改 PK 语义）；AUTOINCREMENT 的 sqlite_sequence 由显式序号插入自动推到最大值。
+      const eventTableSql = String(
+        (this.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='knowledge_events'").get() as { sql?: string } | undefined)?.sql ?? '',
+      );
+      if (!/AUTOINCREMENT/i.test(eventTableSql)) {
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_events_old;
+          ALTER TABLE knowledge_events RENAME TO knowledge_events_old;
+          CREATE TABLE knowledge_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT) STRICT;
+          INSERT INTO knowledge_events(sequence,id,revision,operation,details,created_at,prev_hash)
+            SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events_old;
+          DROP TABLE knowledge_events_old;`);
+      }
+      // P0-5a：prev_hash 唯一索引——并发读-写链头即便绕过事务也会被写失败拦住（SQLite 唯一索引允许多个 NULL，
+      // 因此旧链外历史行不受影响）。已有分叉的历史库无法建索引：记入元数据，由 verifyAuditChain 报出。
+      // 已确认重复的历史库不每次启动都全表重试（运维清理重复行后可删除 audit_prev_hash_unique 元数据键重启）。
+      let prevHashUnique = 'ok';
+      const prevHashIndex = this.db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='knowledge_events_prev_hash'")
+        .get();
+      const prevHashState = this.db
+        .prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'")
+        .get() as { value: string } | undefined;
+      if (prevHashIndex === undefined && prevHashState?.value !== 'duplicates') {
+        try {
+          this.db.exec('CREATE UNIQUE INDEX knowledge_events_prev_hash ON knowledge_events(prev_hash)');
+        } catch {
+          prevHashUnique = 'duplicates';
+        }
+      } else if (prevHashIndex === undefined) {
+        prevHashUnique = 'duplicates';
+      }
+      this.db
+        .prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_prev_hash_unique',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(prevHashUnique);
+      // P0-5b：迁移水位线只在首次升级时固化（此后不再重算，否则伪造的 NULL 会被吸收进边界）：
+      //  - 已存在链式事件（prev_hash NOT NULL）：水位线 = 首条链式事件之前 NULL 行的最大 sequence；
+      //  - 表中还没有链式事件：整张表都是旧链外历史，水位线 = 当前最大 sequence。
+      //  水位线之后任何 NULL 锚点都是伪造，必须断链。
+      if (this.db.prepare("SELECT 1 FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'").get() === undefined) {
+        const firstChained = this.db
+          .prepare('SELECT MIN(sequence) AS n FROM knowledge_events WHERE prev_hash IS NOT NULL')
+          .get() as { n: number | null };
+        const watermark = Number(
+          firstChained.n === null
+            ? (this.db.prepare('SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events').get() as { n: number }).n
+            : (
+                this.db
+                  .prepare('SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events WHERE prev_hash IS NULL AND sequence<?')
+                  .get(Number(firstChained.n)) as { n: number }
+              ).n,
+        );
+        this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark',?)").run(String(watermark));
+      }
+      // P0-5c：序号高水位（只增）。event() 事务内推进；verifyAuditChain 用它检测尾部截断/序号复用。
+      if (this.db.prepare("SELECT 1 FROM knowledge_audit_meta WHERE key='audit_max_sequence'").get() === undefined) {
+        const highWater = Number((this.db.prepare('SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events').get() as { n: number }).n);
+        this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)").run(String(highWater));
+      }
       // v6（学习平台数据面）：租户列统一 NOT NULL DEFAULT ''（''=未声明，避免 NULL 主键歧义）。
       // 个人偏好：唯一 (tenant, owner, plugin-or-global, key)；删除=墓碑（state DELETED 且值清空），
       // 备份恢复不复活（T03）。值 schema 由 preferences.ts 封闭注册表校验，库里只存已通过校验的标量。
@@ -593,6 +839,7 @@ export class KnowledgeStore {
         approver TEXT NOT NULL,
         prev_release_id TEXT,
         state TEXT NOT NULL DEFAULT 'CURRENT',
+        stage TEXT NOT NULL DEFAULT 'STAGED',
         created_at TEXT NOT NULL,
         CHECK(state IN ('CURRENT','WITHDRAWN'))
       ) STRICT;
@@ -696,7 +943,33 @@ export class KnowledgeStore {
         PRIMARY KEY(run_id,rule_id,knowledge_id,revision)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS krru_target ON knowledge_run_rule_usage(knowledge_id,revision);
-      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);`);
+      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);
+      -- v14/REG-12：通用不可变资产引用（不再把模板字节作为 BLOB 存进公共库）。
+      -- 资产按 sha256 内容寻址落在库外 knowledge-assets/，库内只记归属、大小与相对路径；
+      -- 模板的版本/固定只是该通用资产的一种绑定（owner_plugin_id 不参与公共知识分支）。
+      CREATE TABLE IF NOT EXISTS knowledge_assets(
+        asset_id TEXT PRIMARY KEY,
+        sha256 TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        media_type TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_asset_versions(
+        owner_plugin_id TEXT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL,
+        asset_id TEXT NOT NULL,
+        source_project TEXT,
+        note TEXT,
+        registered_by TEXT,
+        registered_at TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(owner_plugin_id,org_id,region,version)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS knowledge_asset_versions_digest
+        ON knowledge_asset_versions(owner_plugin_id,org_id,region,asset_id);`);
       // v9：撤回台账补结构化原因码；旧行为 NULL，读取按 OTHER 解释。
       const withdrawalColumns = new Set(
         (this.db.prepare('PRAGMA table_info(knowledge_release_withdrawals)').all() as Array<{ name: string }>).map((row) => row.name),
@@ -736,6 +1009,9 @@ export class KnowledgeStore {
           if (!tagsExisted) insertTags(insertTag, row.id, Number(row.revision), body);
         }
       }
+      // REG-12：v11 `dvp_templates`（asset BLOB）→ 通用资产引用 + 库外资产文件。
+      // 旧表只读保留；迁移幂等（已存在版本不覆盖）。
+      this.migrateLegacyTemplates();
       this.db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`);
     } catch (error) {
       this.db.close();
@@ -758,11 +1034,14 @@ export class KnowledgeStore {
   transaction<T>(action: () => T): T {
     if (this.txDepth > 0) {
       this.db.exec('SAVEPOINT nested');
+      const anchorMark = this.pendingExternalAnchors.length;
       try {
         const r = action();
         this.db.exec('RELEASE nested');
         return r;
       } catch (error) {
+        // 保存点回滚：嵌套作用域内排队的库外锚点一并作废——它们指向的链头没有落库。
+        this.pendingExternalAnchors.length = anchorMark;
         this.db.exec('ROLLBACK TO nested');
         throw error;
       }
@@ -771,19 +1050,521 @@ export class KnowledgeStore {
     this.txDepth++;
     try {
       const r = action();
+      // REG-07：库外锚点**先于提交**落盘（写前见证）。顺序反过来（先提交再写锚点）时，锚点写失败会留下
+      // 「库内有锚点、库外无见证」的不可检测缺口；写前见证最坏只留下「库外有、库内无」的可检测不一致
+      // （EXTERNAL_ANCHOR_MISSING_IN_DB），由校验报出并须经批准重设基线。锚点写不出去 = 本事务整体回滚。
+      this.flushExternalAnchors();
       this.db.exec('COMMIT');
       return r;
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      this.pendingExternalAnchors = [];
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // 提交已失败时 SQLite 可能已自动回滚；原始错误照常上抛。
+      }
       throw error;
     } finally {
       this.txDepth--;
     }
   }
-  event(id: string, revision: number, operation: string, details: unknown): void {
+  // ---------- REG-07：独立受控锚点（库外只增写入面） ----------
+  private externalAnchorSink?: AuditAnchorSink;
+  private pendingExternalAnchors: ExternalAuditAnchorEntry[] = [];
+  private auditStoreIdValue?: string;
+  /** 装配时发现的锚点面问题（不可读 / 损坏 / 不属于本库 / 被截短或改写）。置位后本进程内全部审计写入
+   *  失败关闭，直到重新装配（换新锚点文件或恢复正确的库）；读与校验照常，便于运维取证。 */
+  private anchorStartProblem?: string;
+  /** 重设基线自身的追加不受「截短/改写」守卫拦截（它正是对这两种状态的经批准处置）。 */
+  private anchorRebaselinePending = false;
+  /** 装配库外锚点写入面（运维提供的受控位置）。未装配 = 只有库内锚点（独立审计指出的缺口仍在）。
+   *  有排队中的锚点时不得更换写入面。装配即固化库标识并核对锚点文件：库外第一条记录之前库里就有
+   *  storeId，任何一份之后的库副本都带同一标识（否则恢复出的旧副本会被误判为「别的库」）。 */
+  setExternalAuditAnchorSink(sink: AuditAnchorSink | undefined): void {
+    if (this.pendingExternalAnchors.length > 0) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_PENDING');
+    this.externalAnchorSink = sink;
+    this.anchorStartProblem = undefined;
+    this.anchorRebaselinePending = false;
+    if (!sink) return;
+    this.auditStoreId();
+    try {
+      const state = this.anchorFileState(sink.list(), this.auditStoreId());
+      this.anchorStartProblem = state.foreign
+        ? 'KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH'
+        : state.truncated
+          ? 'KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED'
+          : state.rewritten
+            ? 'KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN'
+            : undefined;
+    } catch (error) {
+      this.anchorStartProblem = anchorFaultCode(error);
+    }
+  }
+  /** 锚点面状态（装配期核对结果；只读）。部署装配据此决定是否拒绝启动。 */
+  auditWitnessState(): { configured: boolean; problem?: string } {
+    return this.externalAnchorSink === undefined
+      ? { configured: false }
+      : { configured: true, ...(this.anchorStartProblem ? { problem: this.anchorStartProblem } : {}) };
+  }
+  private assertAuditWritable(): void {
+    if (this.anchorStartProblem) throw new Error(this.anchorStartProblem);
+  }
+  /** 库标识的只读窥视（校验路径不借机创建标识）。 */
+  private peekAuditStoreId(): string | null {
+    return this.auditStoreIdValue
+      ?? (this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'").get() as { value: string } | undefined)?.value
+      ?? null;
+  }
+  /** 库外见证的尾巴：库里记住「在锚点文件写到了第几条、最后一条是什么」。锚点文件被整个清空或换成
+   *  空文件时，文件自身的哈希链读回是「零条记录」——没有这份库内记忆，外部见证会被静默关掉而校验照样通过。
+   *  元数据缺失 = 从未写出过；元数据损坏 → n=NaN（按不可信处理）。 */
+  private readExternalTail(): { n: number; last: string | null } {
+    const row = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_external_tail'").get() as { value: string } | undefined;
+    if (!row) return { n: 0, last: null };
+    try {
+      const parsed = JSON.parse(row.value) as { n?: unknown; last?: unknown };
+      if (parsed && Number.isSafeInteger(parsed.n) && (parsed.n as number) >= 0) {
+        return { n: parsed.n as number, last: typeof parsed.last === 'string' ? parsed.last : null };
+      }
+    } catch {
+      // 元数据损坏：按不可信处理
+    }
+    return { n: Number.NaN, last: null };
+  }
+  private writeExternalTail(n: number, last: string): void {
     this.db
-      .prepare('INSERT INTO knowledge_events(id,revision,operation,details,created_at) VALUES(?,?,?,?,?)')
-      .run(id, revision, operation, canonical(details), new Date().toISOString());
+      .prepare(
+        `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_external_tail',?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+      )
+      .run(JSON.stringify({ n, last }));
+  }
+  /** 锚点文件 vs 库内记忆（只读）。调用方保证 sink.list() 已校验文件自身哈希链（损坏即抛）。
+   *  foreign：文件里有别的库的记录（文件被挪用，或本库被换成了另一个库）；
+   *  truncated：文件比库里记的短（被清空/截短/换了新路径的空文件）；
+   *  rewritten：文件不短于库里记的，但第 n 条不是库里记的那条（清空后重长/中段改写），或库内记忆不可读。 */
+  private anchorFileState(
+    entries: ExternalAuditAnchorEntry[],
+    storeId: string | null,
+  ): { foreign: boolean; truncated: boolean; rewritten: boolean; maxAnchorId: number } {
+    const tail = this.readExternalTail();
+    const intactMeta = Number.isSafeInteger(tail.n) && tail.n >= 0;
+    const truncated = intactMeta && entries.length < tail.n;
+    const rewritten = !intactMeta
+      || (tail.n > 0 && !truncated && (tail.last === null || entryFingerprint(entries[tail.n - 1]) !== tail.last));
+    return {
+      foreign: entries.some((entry) => entry.storeId !== storeId),
+      truncated,
+      rewritten,
+      maxAnchorId: entries.reduce((max, entry) => (entry.kind === 'anchor' && entry.anchor ? Math.max(max, entry.anchor.anchorId) : max), 0),
+    };
+  }
+  /** 每个库一个不可变标识（首开时生成并固化）：库外锚点记录都带上它，使一份锚点文件无法被
+   *  挪去给另一个库背书——库被换成别的库 → storeId 对不上 → 校验失败。 */
+  auditStoreId(): string {
+    if (this.auditStoreIdValue) return this.auditStoreIdValue;
+    const row = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'").get() as { value: string } | undefined;
+    if (row?.value) {
+      this.auditStoreIdValue = row.value;
+      return row.value;
+    }
+    const id = randomUUID();
+    this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?)").run(id);
+    this.auditStoreIdValue = id;
+    return id;
+  }
+  private emitExternalAnchor(entry: ExternalAuditAnchorEntry): void {
+    if (!this.externalAnchorSink) return;
+    this.pendingExternalAnchors.push(entry);
+    if (this.txDepth === 0) this.flushExternalAnchors();
+  }
+  private flushExternalAnchors(): void {
+    if (this.pendingExternalAnchors.length === 0) return;
+    const sink = this.externalAnchorSink!;
+    const pending = this.pendingExternalAnchors;
+    const rebaselining = this.anchorRebaselinePending;
+    this.anchorRebaselinePending = false;
+    this.pendingExternalAnchors = [];
+    try {
+      // 每次锚点写出前读回整份锚点文件并逐项核对（sink.list 内校验文件自身哈希链；本段处于库写事务内，
+      // 与其他写者串行，读回—追加—记忆为一个不可分割的步骤）：
+      //  - 归属：文件里有别的库的记录 = 文件被挪用，或本库被换成了另一个库。只增文件一旦被污染无法清除，绝不追加。
+      //  - 截短/改写：文件比库里记的短，或第 n 条不是库里记的那条（清空后重长/中段改写）——写入失败关闭，
+      //    直到经批准重设基线（重设基线自身的追加不受此拦截）。
+      //  - 回放：库内新锚点 id 不大于文件里已有的最大 id = 本库落后于库外见证（被回滚/换成旧副本，或上一次
+      //    写出中途失败后事务已回滚）。AUTOINCREMENT 的 id 在同一库内严格递增，出现回放即失败关闭。
+      const entries = sink.list();
+      const state = this.anchorFileState(entries, this.auditStoreId());
+      if (state.foreign) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH');
+      if (!rebaselining) {
+        if (state.truncated) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED');
+        if (state.rewritten) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN');
+      }
+      for (const entry of pending) {
+        if (entry.kind === 'anchor' && entry.anchor && entry.anchor.anchorId <= state.maxAnchorId) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_REPLAY');
+        sink.append(entry);
+        if (entry.kind === 'anchor' && entry.anchor) state.maxAnchorId = Math.max(state.maxAnchorId, entry.anchor.anchorId);
+      }
+      // 库内记忆与锚点行同一事务提交：记住写到了第几条、最后一条是什么。
+      this.writeExternalTail(entries.length + pending.length, entryFingerprint(pending[pending.length - 1]));
+    } catch (error) {
+      // 锚点写不出去 = 审计链失去独立见证：本事务失败关闭，绝不静默降级为「只写库内」。
+      // 已写出的前几条留在锚点文件里成为「库外有、库内无」的可检测记录（须经批准重设基线）。
+      throw new Error(anchorFaultCode(error));
+    }
+  }
+  /** 在已有事务内落一个锚点（库内一行 + 库外一条）。 */
+  private insertAuditAnchor(reason: string): AuditAnchorRecord {
+    this.assertAuditWritable();
+    const head = this.readAuditChainHead();
+    const recordedAt = new Date().toISOString();
+    const inserted = this.db
+      .prepare('INSERT INTO knowledge_audit_anchors(head_sequence,head_hash,total,recorded_at,reason) VALUES(?,?,?,?,?)')
+      .run(head.headSequence, head.headHash, head.total, recordedAt, reason);
+    const record: AuditAnchorRecord = {
+      storeId: this.auditStoreId(),
+      anchorId: Number(inserted.lastInsertRowid),
+      ...head,
+      recordedAt,
+      reason,
+    };
+    const { storeId: _storeId, ...anchor } = record;
+    this.emitExternalAnchor({ kind: 'anchor', storeId: record.storeId, at: recordedAt, reason, anchor });
+    return record;
+  }
+  /** H02-01/P0-5a：写时审计链。**读链头与追加在同一事务内**（外层调用已有事务时走 SAVEPOINT），
+   *  因此并发写者不会读到同一链头；prev_hash 唯一索引让任何事务外分叉写入直接失败。
+   *  首条链式事件 = GENESIS；旧链外历史（迁移前写入、prev_hash NULL 且 ≤ 水位线）在导出时明示，不重签、不伪造。 */
+  event(id: string, revision: number, operation: string, details: unknown): void {
+    // REG-07：锚点面不可信（装配时发现不可读/损坏/不属于本库）或库外锚点写不出时，本事件写入失败关闭
+    // （锚点先于提交落盘，见 transaction）。
+    this.assertAuditWritable();
+    const encoded = canonical(details);
+    this.transaction(() => {
+      const prev = this.db
+        .prepare('SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1')
+        .get() as { id: string; revision: number; operation: string; details: string; created_at: string; prev_hash: string | null } | undefined;
+      // 链头 = 上一条事件的计算 hash（由其字段 + 其 prev_hash 重算）；空库/旧链外历史 → GENESIS。
+      const prevHash = prev
+        ? auditEventHash(prev.prev_hash ?? AUDIT_GENESIS, prev.id, prev.revision, prev.operation, prev.details, prev.created_at)
+        : AUDIT_GENESIS;
+      // 单调时钟：两条相邻事件若字段完全一致且落在同一毫秒，后一条的计算 hash 会等于前一条（自环），
+      // 再下一条的 prev_hash 就会与它相同而撞唯一索引。把 created_at 严格递增到 prev+1ms，
+      // 既保持 hash 口径不变（校验仍按库里字段重算），也不把正常重复写入变成写失败。
+      let now = new Date().toISOString();
+      if (prev && now <= prev.created_at) {
+        const bumped = Date.parse(prev.created_at);
+        if (Number.isFinite(bumped)) now = new Date(bumped + 1).toISOString();
+      }
+      const inserted = this.db
+        .prepare('INSERT INTO knowledge_events(id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?)')
+        .run(id, revision, operation, encoded, now, prevHash);
+      // P0-5c：序号高水位只增。锚点/校验以它判定尾部是否被删或序号是否被复用。
+      const sequence = Number(inserted.lastInsertRowid);
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)
+           ON CONFLICT(key) DO UPDATE SET value=excluded.value
+           WHERE CAST(knowledge_audit_meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)`,
+        )
+        .run(String(sequence));
+      // REG-07 周期锚点：不依赖任何外部调用方，链每前进 AUDIT_ANCHOR_INTERVAL 步落一个锚点。
+      if (sequence % AUDIT_ANCHOR_INTERVAL === 0) this.insertAuditAnchor('interval');
+    });
+  }
+  /** H02-01/P0-5b：迁移水位线——只有 sequence ≤ 水位线的行允许 prev_hash IS NULL（旧链外历史）。
+   *  水位线在库首次以 v13 打开时固化：有链式事件则取首条链式事件之前的 NULL 行上界，否则取当前最大 sequence；
+   *  固化后不再重算（否则伪造的 NULL 会被吸收进边界），水位线之后的 NULL 锚点一律判伪造。 */
+  private auditLegacyWatermark(): number {
+    const row = this.db
+      .prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'")
+      .get() as { value: string } | undefined;
+    return row ? Number(row.value) : 0;
+  }
+  /** P0-5c：已提交过的最大 sequence（只增）。当前最大 sequence 低于它 = 尾部被删或序号被复用。 */
+  private auditHighWater(): number {
+    const row = this.db
+      .prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")
+      .get() as { value: string } | undefined;
+    return row ? Number(row.value) : 0;
+  }
+  /** 从当前库读出链头（只读）。链头 hash 与导出/锚点同口径：sha256(prev_hash ?? GENESIS | 行字段)。 */
+  private readAuditChainHead(): { headSequence: number; headHash: string | null; total: number } {
+    const row = this.db
+      .prepare('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1')
+      .get() as { sequence: number; id: string; revision: number; operation: string; details: string; created_at: string; prev_hash: string | null } | undefined;
+    const total = Number((this.db.prepare('SELECT COUNT(*) AS n FROM knowledge_events').get() as { n: number }).n);
+    const headHash = row
+      ? auditEventHash(row.prev_hash ?? AUDIT_GENESIS, row.id, row.revision, row.operation, row.details, row.created_at)
+      : null;
+    return { headSequence: row?.sequence ?? 0, headHash, total };
+  }
+  /** P0-5c：持久锚点（只增）。每次链头被读取或显式记录时追加一行；
+   *  锚点一旦记录不会被删除或改写，verifyAuditChain 以最严格锚点判定尾部截断/锚点行改写。 */
+  recordAuditAnchor(reason: string): { anchorId: number; headSequence: number; headHash: string | null; total: number; recordedAt: string } {
+    if (typeof reason !== 'string' || !reason.trim()) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID');
+    return this.transaction(() => this.insertAuditAnchor(reason.trim()));
+  }
+  /** H02-01：审计链头（最大 sequence 事件的计算 hash；空库返回 null）。P0-5c：读取即追加持久锚点。 */
+  auditChainHead(): { headSequence: number; headHash: string | null; total: number } {
+    return this.transaction(() => this.insertAuditAnchor('chain_head'));
+  }
+  /** REG-07：库外锚点比对（只读）。返回库外锚点里库内缺失/不一致的锚点 id，供校验与重设基线共用。 */
+  private externalAnchorDiff(): {
+    entries: number;
+    live: number;
+    missing: number[];
+    mismatched: number[];
+    superseded: number[];
+    foreignStore: boolean;
+    fileTruncated: boolean;
+    fileRewritten: boolean;
+    maxSequence: number;
+    maxTotal: number;
+    maxAnchorIdInFile: number;
+  } {
+    const empty = { entries: 0, live: 0, missing: [] as number[], mismatched: [] as number[], superseded: [], foreignStore: false, fileTruncated: false, fileRewritten: false, maxSequence: 0, maxTotal: 0, maxAnchorIdInFile: 0 };
+    if (!this.externalAnchorSink) return empty;
+    const entries = this.externalAnchorSink.list();
+    const storeId = this.peekAuditStoreId();
+    const state = this.anchorFileState(entries, storeId);
+    const superseded = new Set<number>();
+    for (const entry of entries) {
+      if (entry.kind === 'rebaseline') for (const anchorId of entry.superseded ?? []) superseded.add(anchorId);
+    }
+    const byId = this.db.prepare('SELECT head_sequence,head_hash,total FROM knowledge_audit_anchors WHERE anchor_id=?');
+    const result = { ...empty, entries: entries.length, superseded: [...superseded], foreignStore: state.foreign, fileTruncated: state.truncated, fileRewritten: state.rewritten, maxAnchorIdInFile: state.maxAnchorId };
+    for (const entry of entries) {
+      // 别的库的锚点记录出现在这里 = 锚点文件被挪用，或库被换成了另一个库。
+      if (entry.storeId !== storeId) continue;
+      if (entry.kind !== 'anchor' || !entry.anchor) continue;
+      const { anchorId, headSequence, headHash, total } = entry.anchor;
+      if (superseded.has(anchorId)) continue;
+      result.maxSequence = Math.max(result.maxSequence, headSequence);
+      result.maxTotal = Math.max(result.maxTotal, total);
+      const row = byId.get(anchorId) as { head_sequence: number; head_hash: string | null; total: number } | undefined;
+      // live = 库内外一致、仍被追认的锚点数；库外有库内无的进 missing，不算 live。
+      if (!row) result.missing.push(anchorId);
+      else if (Number(row.head_sequence) !== headSequence || row.head_hash !== headHash || Number(row.total) !== total) result.mismatched.push(anchorId);
+      else result.live += 1;
+    }
+    return result;
+  }
+  private externalAnchorProblems(diff: ReturnType<KnowledgeStore['externalAnchorDiff']>, headSequence: number, total: number): string[] {
+    const problems: string[] = [];
+    if (diff.foreignStore) problems.push('EXTERNAL_ANCHOR_STORE_MISMATCH');
+    // 文件被清空/截短/改写：仅凭文件自身读回是「零条或另一套记录」，必须靠库内记忆才能发现。
+    if (diff.fileTruncated) problems.push('EXTERNAL_ANCHOR_FILE_TRUNCATED');
+    if (diff.fileRewritten) problems.push('EXTERNAL_ANCHOR_FILE_REWRITTEN');
+    if (diff.missing.length) problems.push('EXTERNAL_ANCHOR_MISSING_IN_DB');
+    if (diff.mismatched.length) problems.push('EXTERNAL_ANCHOR_MISMATCH');
+    // 库内链头低于库外已见证的链头 = 库被回滚/替换成旧副本（整库替换时库内锚点自身是一致的）。
+    if (headSequence < diff.maxSequence || total < diff.maxTotal) problems.push('TRUNCATED_BELOW_EXTERNAL_ANCHOR');
+    return problems;
+  }
+  /** REG-07：经批准的恢复/回退之后重设基线。把「库外已见证、库内确认不存在」的锚点登记为不再追认
+   *  （只增一条 rebaseline 记录，带批准凭据引用与当时库内链头）——截断事实保留在锚点文件里，
+   *  后续校验不再把它们当问题。锚点文件曾被清空/截短/改写时同样在此经批准接受其现状（当时的文件条数记入
+   *  rebaseline 记录）。没有非空的批准凭据引用不得重设基线；锚点文件不属于本库时不得借重设基线追认。 */
+  auditAnchorRebaseline(reason: string, ticket: string): { superseded: number[]; head: { headSequence: number; headHash: string | null; total: number }; fileEntries: number } {
+    if (!this.externalAnchorSink) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_NOT_CONFIGURED');
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID');
+    if (typeof ticket !== 'string' || !ticket.trim() || ticket.length > 160) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_TICKET_REQUIRED');
+    return this.transaction(() => {
+      const diff = this.externalAnchorDiff();
+      // 锚点文件不属于本库：不能借重设基线把「别的库的见证」追认掉。换新锚点文件或恢复正确的库。
+      if (diff.foreignStore) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH');
+      const head = this.readAuditChainHead();
+      const superseded = [...new Set([...diff.missing, ...diff.mismatched])];
+      const at = new Date().toISOString();
+      this.anchorRebaselinePending = true;
+      this.emitExternalAnchor({
+        kind: 'rebaseline',
+        storeId: this.auditStoreId(),
+        at,
+        reason: reason.trim(),
+        ticket: ticket.trim(),
+        superseded,
+        head,
+        fileEntries: diff.entries,
+      });
+      // 重设基线后库内锚点 id 必须越过锚点文件里已有的最大 id，否则下一个锚点会触发回放守卫。
+      const beyond = diff.maxAnchorIdInFile + 1;
+      const bumped = this.db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='knowledge_audit_anchors' AND seq<?").run(beyond, beyond);
+      if (Number(bumped.changes) === 0) {
+        const current = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='knowledge_audit_anchors'").get() as { seq: number } | undefined;
+        if (!current) this.db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES('knowledge_audit_anchors',?)").run(beyond);
+      }
+      // 装配期记下的「截短/改写」问题至此解除（本进程后续写入恢复）；其它写入失败关闭的原因不受影响。
+      if (this.anchorStartProblem === 'KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED' || this.anchorStartProblem === 'KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN') {
+        this.anchorStartProblem = undefined;
+      }
+      return { superseded, head, fileEntries: diff.entries };
+    });
+  }
+  /** H02-01/P0-5b/P0-5c：从锚点重算写时链（只验不造）。
+   *  - 每条 hash 按写者口径自洽重算：sha256(prev_hash ?? GENESIS | 行字段)；
+   *  - 只有 sequence ≤ 迁移水位线的 NULL 锚点行算 legacy，水位线之后 NULL → NULL_ANCHOR_AFTER_WATERMARK；
+   *  - 当前 headSequence/total 低于任一持久锚点 → TRUNCATED_BELOW_ANCHOR；
+   *  - 当前最大 sequence 低于已提交高水位 → TRUNCATED_BELOW_HIGH_WATER（尾部删除/序号复用）；
+   *  - 锚点行的重算 hash 与锚点记录不一致 → ANCHOR_HEAD_HASH_MISMATCH；
+   *  - REG-07：装配了库外锚点面时逐条比对 → EXTERNAL_ANCHOR_MISSING_IN_DB / EXTERNAL_ANCHOR_MISMATCH /
+   *    EXTERNAL_ANCHOR_STORE_MISMATCH / TRUNCATED_BELOW_EXTERNAL_ANCHOR；锚点文件被清空/截短/改写
+   *    （靠库内记忆 audit_external_tail 发现）→ EXTERNAL_ANCHOR_FILE_TRUNCATED / EXTERNAL_ANCHOR_FILE_REWRITTEN；
+   *    库外不可读或损坏 → EXTERNAL_ANCHOR_UNREADABLE / EXTERNAL_ANCHOR_FILE_BROKEN。 */
+  verifyAuditChain(): {
+    chainValid: boolean;
+    total: number;
+    breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }>;
+    problems: string[];
+    genesis: string;
+    legacyRows: number;
+    watermark: number;
+    headSequence: number;
+    anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null;
+    external: AuditChainExternalReport;
+  } {
+    const rows = this.db
+      .prepare('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC')
+      .all() as Array<{ sequence: number; id: string; revision: number; operation: string; details: string; created_at: string; prev_hash: string | null }>;
+    const watermark = this.auditLegacyWatermark();
+    const breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }> = [];
+    const problems: string[] = [];
+    const computedBySequence = new Map<number, string>();
+    let runningHash = AUDIT_GENESIS;
+    let legacyRows = 0;
+    for (const row of rows) {
+      // 写者口径：hash 由本条 prev_hash（NULL 视作 GENESIS）+ 本条字段决定；跨条承接用 runningHash 校验。
+      const computedHash = auditEventHash(row.prev_hash ?? AUDIT_GENESIS, row.id, row.revision, row.operation, row.details, row.created_at);
+      computedBySequence.set(Number(row.sequence), computedHash);
+      if (row.prev_hash === null) {
+        if (Number(row.sequence) <= watermark) {
+          // 迁移前旧链外历史：自锚定，不校验 prev_hash；后续条必须承接本条 hash。
+          legacyRows++;
+        } else {
+          // 水位线之后重设 NULL 锚点 = 伪造逃生门。
+          problems.push('NULL_ANCHOR_AFTER_WATERMARK');
+          breaks.push({ sequence: row.sequence, id: row.id, expectedPrevHash: runningHash, actualPrevHash: null });
+        }
+      } else if (row.prev_hash !== runningHash) {
+        breaks.push({ sequence: row.sequence, id: row.id, expectedPrevHash: runningHash, actualPrevHash: row.prev_hash });
+      }
+      runningHash = computedHash;
+    }
+    const headSequence = rows.length ? Number(rows[rows.length - 1].sequence) : 0;
+    const total = rows.length;
+    // P0-5c：以最严格的持久锚点（最大 headSequence、最大 total）比对。
+    const aggregate = this.db
+      .prepare('SELECT MAX(head_sequence) AS max_sequence, MAX(total) AS max_total, COUNT(*) AS n FROM knowledge_audit_anchors')
+      .get() as { max_sequence: number | null; max_total: number | null; n: number };
+    let anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null = null;
+    if (Number(aggregate.n) > 0) {
+      const strictest = this.db
+        .prepare(
+          `SELECT anchor_id,head_sequence,head_hash,total FROM knowledge_audit_anchors
+           WHERE head_sequence=(SELECT MAX(head_sequence) FROM knowledge_audit_anchors)
+           ORDER BY total DESC, anchor_id DESC LIMIT 1`,
+        )
+        .get() as { anchor_id: number; head_sequence: number; head_hash: string | null; total: number };
+      anchor = {
+        anchorId: Number(strictest.anchor_id),
+        headSequence: Number(strictest.head_sequence),
+        headHash: strictest.head_hash === null ? null : String(strictest.head_hash),
+        total: Number(strictest.total),
+      };
+      if (headSequence < Number(aggregate.max_sequence ?? 0) || total < Number(aggregate.max_total ?? 0))
+        problems.push('TRUNCATED_BELOW_ANCHOR');
+      // 锚点行若仍在，其内容必须仍产生锚点记录的 hash（抓尾部行被改写/同序号顶替）。
+      if (anchor.headSequence > 0 && anchor.headHash !== null) {
+        const current = computedBySequence.get(anchor.headSequence);
+        if (current === undefined) {
+          if (!problems.includes('TRUNCATED_BELOW_ANCHOR')) problems.push('TRUNCATED_BELOW_ANCHOR');
+        } else if (current !== anchor.headHash) {
+          problems.push('ANCHOR_HEAD_HASH_MISMATCH');
+        }
+      }
+    }
+    if (headSequence < this.auditHighWater()) problems.push('TRUNCATED_BELOW_HIGH_WATER');
+    // REG-07：库外锚点比对。库外不可读/损坏 = 锚点面不可信，一律判失败（绝不当成「没有锚点」）。
+    const external: AuditChainExternalReport = {
+      configured: this.externalAnchorSink !== undefined,
+      entries: 0, live: 0, missing: [], mismatched: [], superseded: [], problems: [],
+    };
+    if (this.externalAnchorSink) {
+      try {
+        const diff = this.externalAnchorDiff();
+        const externalProblems = this.externalAnchorProblems(diff, headSequence, total);
+        problems.push(...externalProblems);
+        external.entries = diff.entries;
+        external.live = diff.live;
+        external.missing = diff.missing;
+        external.mismatched = diff.mismatched;
+        external.superseded = diff.superseded;
+        external.problems = externalProblems;
+      } catch (error) {
+        const code = error instanceof Error && error.message === 'KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE'
+          ? 'EXTERNAL_ANCHOR_UNREADABLE'
+          : 'EXTERNAL_ANCHOR_FILE_BROKEN';
+        problems.push(code);
+        external.problems.push(code);
+      }
+    }
+    const uniqueState = this.db
+      .prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'")
+      .get() as { value: string } | undefined;
+    if (uniqueState?.value !== 'ok') problems.push('PREV_HASH_UNIQUE_INDEX_UNAVAILABLE');
+    return {
+      chainValid: breaks.length === 0 && problems.length === 0,
+      total,
+      breaks,
+      problems,
+      genesis: AUDIT_GENESIS,
+      legacyRows,
+      watermark,
+      headSequence,
+      anchor,
+      external,
+    };
+  }
+  /** H02-01/P0-5b：审计导出（只验不造）。逐条给出 prevHash/computedHash/ok；只有水位线以内的
+   *  NULL 锚点行才算 legacy（ok），水位线之后的 NULL 一律 ok=false。不改库、不补链。 */
+  auditExport(): Array<{
+    sequence: number;
+    id: string;
+    revision: number;
+    operation: string;
+    details: unknown;
+    createdAt: string;
+    prevHash: string | null;
+    computedHash: string;
+    ok: boolean;
+    legacy: boolean;
+  }> {
+    const rows = this.db
+      .prepare('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC')
+      .all() as Array<{ sequence: number; id: string; revision: number; operation: string; details: string; created_at: string; prev_hash: string | null }>;
+    const watermark = this.auditLegacyWatermark();
+    let runningHash = AUDIT_GENESIS;
+    const out: Array<{ sequence: number; id: string; revision: number; operation: string; details: unknown; createdAt: string; prevHash: string | null; computedHash: string; ok: boolean; legacy: boolean }> = [];
+    for (const row of rows) {
+      const computedHash = auditEventHash(row.prev_hash ?? AUDIT_GENESIS, row.id, row.revision, row.operation, row.details, row.created_at);
+      const legacy = row.prev_hash === null && Number(row.sequence) <= watermark;
+      const ok = row.prev_hash === null ? legacy : row.prev_hash === runningHash;
+      out.push({
+        sequence: row.sequence,
+        id: row.id,
+        revision: row.revision,
+        operation: row.operation,
+        details: JSON.parse(row.details),
+        createdAt: row.created_at,
+        prevHash: row.prev_hash,
+        computedHash,
+        ok,
+        legacy,
+      });
+      runningHash = computedHash;
+    }
+    return out;
   }
   private decode(row: Record<string, unknown>): KnowledgeRecord {
     const body = normalizeDraft(JSON.parse(String(row.body)));
@@ -830,6 +1611,34 @@ export class KnowledgeStore {
           `SELECT r.* FROM knowledge_revisions r WHERE (r.scope='shared' OR
       (r.plugin_id=? AND r.scope='plugin') OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
       ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC`,
+        )
+        .all(...args)
+        .map((row) => this.decode(row))
+    );
+  }
+  /**
+   * 审核面（H03-04）：租户可见范围内指定状态的记录（跨插件；只读）。
+   * 与 scoped() 的区别：不按插件收窄——审核面是租户级「独立有权评审」视图；
+   * NULL 旧行仅在未提供对应过滤值时可见（与 scoped() 同口径，不猜测迁移归属）。
+   */
+  listByStates(
+    states: readonly State[],
+    tenant?: { orgId?: string; region?: string },
+    limit = 500,
+  ): KnowledgeRecord[] {
+    const stateList = [...new Set(states)];
+    if (stateList.length === 0) return [];
+    const orgClause = tenant?.orgId !== undefined ? 'AND (r.org_id=? OR r.org_id IS NULL)' : '';
+    const regionClause = tenant?.region !== undefined ? 'AND (r.region=? OR r.region IS NULL)' : '';
+    const args: SQLInputValue[] = [...stateList];
+    if (tenant?.orgId !== undefined) args.push(tenant.orgId);
+    if (tenant?.region !== undefined) args.push(tenant.region);
+    args.push(limit);
+    return (
+      this.db
+        .prepare(
+          `SELECT r.* FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => '?').join(',')})
+      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC LIMIT ?`,
         )
         .all(...args)
         .map((row) => this.decode(row))
@@ -996,6 +1805,11 @@ export class KnowledgeStore {
   insert(value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord {
     const body = normalizeDraft(value),
       previous = this.get(body.knowledgeId);
+    // 租户隔离闸：主键 (id,revision) 不含租户维度——同 id 跨租户直写（共享 slug 被两个租户
+    // 各自盖章）必须失败关闭。此前落在 REVISION_STALE，语义混淆；现在给租户专属代码，
+    // 可诊断且不静默覆盖（共享种子 org 为 NULL，不受影响；UUID 候选不会撞 id）。
+    if (previous?.orgId !== undefined && body.orgId !== undefined && previous.orgId !== body.orgId)
+      throw new Error('KNOWLEDGE_TENANT_CONFLICT');
     if ((previous?.revision ?? 0) !== expectedRevision) throw new Error('KNOWLEDGE_REVISION_STALE');
     if (
       previous &&
@@ -1046,6 +1860,23 @@ export class KnowledgeStore {
     this.db
       .prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?")
       .run(new Date().toISOString(), id, exceptRevision);
+  }
+  /** 某修订的全部验证证据（in-process 与 cross-process 两条路径都落在这里或 receipts 表）。
+   *  QA P0-7 的重验清除需要「有合格验证证据」而不是「operator 点一下」。 */
+  validationsFor(knowledgeId: string, revision: number): Array<{ id: string; digest: string; passed: boolean; scope: string }> {
+    const rows = this.db
+      .prepare('SELECT id, body, candidate_digest FROM knowledge_validations WHERE knowledge_id=? AND revision=?')
+      .all(knowledgeId, revision) as Array<Record<string, unknown>>;
+    return rows.map((row) => {
+      let body: Record<string, unknown> = {};
+      try { body = JSON.parse(String(row.body)) as Record<string, unknown>; } catch { body = {}; }
+      return {
+        id: String(row.id),
+        digest: String(row.candidate_digest),
+        passed: body.passed === true,
+        scope: String(body.validationScope ?? 'TOOL_REGRESSION_ONLY'),
+      };
+    });
   }
   validation(id: string, record: KnowledgeRecord, body: unknown): void {
     this.db
@@ -1428,6 +2259,44 @@ export class KnowledgeStore {
         value.appliedAt,
       );
   }
+  validationTaskInsert(value: ValidationTaskRow): boolean {
+    const result = this.db.prepare(`INSERT OR IGNORE INTO knowledge_validation_tasks
+      (task_id,idempotency_key,plugin_id,org_id,region,project_id,knowledge_id,revision,candidate_digest,validator_id,state,attempt,execution_epoch,next_attempt_at,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`).run(value.taskId,value.idempotencyKey,value.pluginId,value.orgId,value.region,value.projectId ?? null,value.knowledgeId,value.revision,value.candidateDigest,value.validatorId,value.state,value.executionEpoch,value.nextAttemptAt,value.createdAt,value.updatedAt);
+    return Number(result.changes) === 1;
+  }
+  validationTask(taskId: string): ValidationTaskRow | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_validation_tasks WHERE task_id=?').get(taskId);
+    return row ? decodeValidationTask(row) : undefined;
+  }
+  validationTaskByKey(idempotencyKey: string): ValidationTaskRow | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_validation_tasks WHERE idempotency_key=?').get(idempotencyKey);
+    return row ? decodeValidationTask(row) : undefined;
+  }
+  validationTaskClaim(executorId: string, now: string, leaseExpiresAt: string): ValidationTaskRow | undefined {
+    const row = this.db.prepare(`UPDATE knowledge_validation_tasks
+      SET state='LEASED',attempt=attempt+1,execution_epoch=execution_epoch+1,executor_id=?,lease_expires_at=?,updated_at=?
+      WHERE task_id=(SELECT task_id FROM knowledge_validation_tasks
+        WHERE (state IN ('QUEUED','RETRY') AND next_attempt_at<=?) OR (state='LEASED' AND lease_expires_at<=?)
+        ORDER BY next_attempt_at,created_at,task_id LIMIT 1)
+      RETURNING *`).get(executorId, leaseExpiresAt, now, now, now);
+    return row ? decodeValidationTask(row) : undefined;
+  }
+  validationTaskUpdateLease(taskId: string, executorId: string, epoch: number, leaseExpiresAt: string, updatedAt: string): boolean {
+    const result = this.db.prepare(`UPDATE knowledge_validation_tasks SET lease_expires_at=?,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?`).run(leaseExpiresAt,updatedAt,taskId,executorId,epoch);
+    return Number(result.changes) === 1;
+  }
+  validationTaskComplete(taskId: string, executorId: string, epoch: number, requestId: string, outcome: string, detail: unknown, updatedAt: string): boolean {
+    const result = this.db.prepare(`UPDATE knowledge_validation_tasks SET state='COMPLETED',request_id=?,outcome=?,detail=?,lease_expires_at=NULL,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?`).run(requestId,outcome,canonical(detail),updatedAt,taskId,executorId,epoch);
+    return Number(result.changes) === 1;
+  }
+  validationTaskRetry(taskId: string, executorId: string, epoch: number, nextAttemptAt: string, reason: string, dead: boolean, updatedAt: string): boolean {
+    const result = this.db.prepare(`UPDATE knowledge_validation_tasks SET state=?,reason=?,next_attempt_at=?,lease_expires_at=NULL,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?`).run(dead ? 'DEAD' : 'RETRY',reason,nextAttemptAt,updatedAt,taskId,executorId,epoch);
+    return Number(result.changes) === 1;
+  }
+  validationTasks(limit = 100): ValidationTaskRow[] {
+    return (this.db.prepare('SELECT * FROM knowledge_validation_tasks ORDER BY created_at LIMIT ?').all(limit) as Array<Record<string, unknown>>).map(decodeValidationTask);
+  }
   /** V-01：请求签发记录（唯一写者是中心服务；body 为 canonical 的 ValidationRequestV2）。 */
   validationRequestInsert(value: ValidationRequestRow): void {
     this.db
@@ -1790,17 +2659,207 @@ export class KnowledgeStore {
         input.knowledgeId, input.revision, input.contentDigest, input.draftDigest, new Date().toISOString(),
       );
   }
+  // ---------- L3 个案项目枚举（缺陷 b：capture 报错提示可用 projectId；只回标识与计数，不回个案正文） ----------
+  learningCaseProjectStats(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    status?: LearningCaseStatus,
+    projectId?: string,
+  ): Array<{ projectId: string; total: number; pending: number }> {
+    // H02-04：授权后聚合——context.projectId 存在时只聚合该项目（原项目遮蔽），
+    // 跨域直接查/分页/计数/项目枚举为零；缺省按租户+插件聚合。
+    const projectClause = projectId !== undefined ? ' AND project_id=?' : '';
+    const projectArgs = projectId !== undefined ? [projectId] : [];
+    const rows = status
+      ? this.db
+          .prepare(
+            `SELECT project_id, COUNT(*) AS total,
+                    SUM(CASE WHEN status='PENDING' THEN 1 ELSE 0 END) AS pending
+             FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND status=? AND project_id IS NOT NULL${projectClause}
+             GROUP BY project_id ORDER BY project_id`,
+          )
+          .all(tenant.orgId ?? '', tenant.region ?? '', pluginId, status, ...projectArgs)
+      : this.db
+          .prepare(
+            `SELECT project_id, COUNT(*) AS total,
+                    SUM(CASE WHEN status='PENDING' THEN 1 ELSE 0 END) AS pending
+             FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND project_id IS NOT NULL${projectClause}
+             GROUP BY project_id ORDER BY project_id`,
+          )
+          .all(tenant.orgId ?? '', tenant.region ?? '', pluginId, ...projectArgs);
+    return (rows as Array<{ project_id: unknown; total: unknown; pending: unknown }>).map((row) => ({
+      projectId: String(row.project_id),
+      total: Number(row.total),
+      pending: Number(row.pending),
+    }));
+  }
+  // ---------- v14 通用模板资产：版本化绑定 + 库外内容寻址资产（REG-12/REG-03③） ----------
+  /** 旧 `dvp_templates`（asset BLOB）→ 通用资产引用 + 资产文件。幂等；旧表只读保留。 */
+  private migrateLegacyTemplates(): void {
+    const legacy = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='dvp_templates'").get();
+    if (!legacy) return;
+    const rows = this.db
+      .prepare('SELECT plugin_id,org_id,region,version,sha256,asset,source_project,note,registered_by,registered_at,pinned FROM dvp_templates')
+      .all() as Array<Record<string, unknown>>;
+    for (const row of rows) {
+      const sha256 = String(row.sha256);
+      const bytes = Buffer.from(row.asset as Uint8Array);
+      if (!/^[a-f0-9]{64}$/.test(sha256) || !bytes.length) continue; // 坏行隔离：不迁移、不猜测
+      const createdAt = String(row.registered_at);
+      this.writeAsset(sha256, bytes);
+      this.db
+        .prepare('INSERT OR IGNORE INTO knowledge_assets(asset_id,sha256,byte_size,media_type,relative_path,created_at) VALUES(?,?,?,?,?,?)')
+        .run(sha256, sha256, bytes.length, TEMPLATE_MEDIA_TYPE, `knowledge-assets/${sha256}.bin`, createdAt);
+      this.db
+        .prepare('INSERT OR IGNORE INTO knowledge_asset_versions(owner_plugin_id,org_id,region,version,asset_id,source_project,note,registered_by,registered_at,pinned) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(
+          String(row.plugin_id), String(row.org_id), String(row.region), Number(row.version), sha256,
+          row.source_project === null || row.source_project === undefined ? null : String(row.source_project),
+          row.note === null || row.note === undefined ? null : String(row.note),
+          row.registered_by === null || row.registered_by === undefined ? null : String(row.registered_by),
+          createdAt, Number(row.pinned),
+        );
+    }
+  }
+  private writeAsset(sha256: string, bytes: Buffer): void {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error('ASSET_ID_INVALID');
+    const target = join(this.assetsDir, `${sha256}.bin`);
+    if (existsSync(target)) return;
+    mkdirSync(this.assetsDir, { recursive: true });
+    const tmp = `${target}.tmp-${process.pid}-${randomUUID()}`;
+    writeFileSync(tmp, bytes);
+    renameSync(tmp, target);
+  }
+  private readAsset(sha256: string): Buffer | undefined {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) return undefined;
+    try {
+      return readFileSync(join(this.assetsDir, `${sha256}.bin`));
+    } catch {
+      return undefined;
+    }
+  }
+  templateInsert(record: Omit<TemplateRegistryRecord, 'version' | 'pinned' | 'orgId' | 'region'> & { orgId: string; region: string; asset: Buffer }): { version: number; duplicate: boolean } {
+    // 字节先落库外资产库（内容寻址、不可变）；数据库只写引用与版本绑定。
+    this.writeAsset(record.sha256, record.asset);
+    return this.transaction(() => {
+      const existing = this.db
+        .prepare('SELECT version FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? AND asset_id=?')
+        .get(record.pluginId, record.orgId, record.region, record.sha256) as { version: unknown } | undefined;
+      if (existing) return { version: Number(existing.version), duplicate: true };
+      const head = this.db
+        .prepare('SELECT MAX(version) AS head FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=?')
+        .get(record.pluginId, record.orgId, record.region) as { head: unknown };
+      const version = Number(head.head ?? 0) + 1;
+      this.db
+        .prepare('INSERT OR IGNORE INTO knowledge_assets(asset_id,sha256,byte_size,media_type,relative_path,created_at) VALUES(?,?,?,?,?,?)')
+        .run(
+          record.sha256, record.sha256, record.asset.length, TEMPLATE_MEDIA_TYPE,
+          `knowledge-assets/${record.sha256}.bin`, record.registeredAt,
+        );
+      this.db
+        .prepare(
+          'INSERT INTO knowledge_asset_versions(owner_plugin_id,org_id,region,version,asset_id,source_project,note,registered_by,registered_at,pinned) VALUES(?,?,?,?,?,?,?,?,?,0)',
+        )
+        .run(
+          record.pluginId, record.orgId, record.region, version, record.sha256,
+          record.sourceProject ?? null, record.note ?? null, record.registeredBy ?? null, record.registeredAt,
+        );
+      return { version, duplicate: false };
+    });
+  }
+  private assetVersionRow(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    where: string,
+    value: string | number,
+  ): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT v.*, a.sha256 AS asset_sha256 FROM knowledge_asset_versions v JOIN knowledge_assets a ON a.asset_id=v.asset_id
+         WHERE v.owner_plugin_id=? AND v.org_id=? AND v.region=? AND ${where}`,
+      )
+      .get(pluginId, tenant.orgId ?? '', tenant.region ?? '', value) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    // 资产文件缺失/损坏：失败关闭（消费者显式报错），不静默退回默认版。
+    const asset = this.readAsset(String(row.asset_id));
+    if (!asset) return undefined;
+    return decodeAssetVersion(row, asset);
+  }
+  templateByDigest(tenant: { orgId?: string; region?: string }, pluginId: string, sha256: string): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+    return this.assetVersionRow(tenant, pluginId, 'v.asset_id=?', sha256);
+  }
+  templateGetVersion(tenant: { orgId?: string; region?: string }, pluginId: string, version: number): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+    return this.assetVersionRow(tenant, pluginId, 'v.version=?', version);
+  }
+  /** 解析生效版本：有 pin 用 pin（pin 指向的版本被删/不存在时回退最新并如实返回 pinnedVersion），否则最新版。 */
+  templateResolveLatest(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+  ): { record: TemplateRegistryRecord & { asset: Buffer }; pinnedVersion: number | null } | undefined {
+    const pinned = this.db
+      .prepare('SELECT version FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? AND pinned=1')
+      .get(pluginId, tenant.orgId ?? '', tenant.region ?? '') as { version: unknown } | undefined;
+    const byPin = pinned ? this.templateGetVersion(tenant, pluginId, Number(pinned.version)) : undefined;
+    if (byPin) return { record: byPin, pinnedVersion: Number(pinned!.version) };
+    const head = this.db
+      .prepare('SELECT MAX(version) AS head FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=?')
+      .get(pluginId, tenant.orgId ?? '', tenant.region ?? '') as { head: unknown };
+    if (head.head === null || head.head === undefined) return undefined;
+    const record = this.templateGetVersion(tenant, pluginId, Number(head.head));
+    return record ? { record, pinnedVersion: null } : undefined;
+  }
+  templateList(tenant: { orgId?: string; region?: string }, pluginId: string): TemplateRegistrySummary[] {
+    const rows = this.db
+      .prepare(
+        'SELECT version,asset_id,source_project,note,registered_by,registered_at,pinned FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? ORDER BY version',
+      )
+      .all(pluginId, tenant.orgId ?? '', tenant.region ?? '') as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      pluginId,
+      version: Number(row.version),
+      sha256: String(row.asset_id),
+      ...(row.source_project !== null && row.source_project !== undefined ? { sourceProject: String(row.source_project) } : {}),
+      ...(row.note !== null && row.note !== undefined ? { note: String(row.note) } : {}),
+      registeredBy: row.registered_by === null || row.registered_by === undefined ? '' : String(row.registered_by),
+      registeredAt: String(row.registered_at),
+      pinned: Number(row.pinned) === 1,
+    }));
+  }
+  templateSetPin(tenant: { orgId?: string; region?: string }, pluginId: string, version: number | null): void {
+    this.transaction(() => {
+      this.db
+        .prepare('UPDATE knowledge_asset_versions SET pinned=0 WHERE owner_plugin_id=? AND org_id=? AND region=? AND pinned=1')
+        .run(pluginId, tenant.orgId ?? '', tenant.region ?? '');
+      if (version !== null) {
+        const exists = this.db
+          .prepare('SELECT 1 FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? AND version=?')
+          .get(pluginId, tenant.orgId ?? '', tenant.region ?? '', version);
+        if (!exists) throw new Error('TEMPLATE_VERSION_NOT_FOUND');
+        this.db
+          .prepare('UPDATE knowledge_asset_versions SET pinned=1 WHERE owner_plugin_id=? AND org_id=? AND region=? AND version=?')
+          .run(pluginId, tenant.orgId ?? '', tenant.region ?? '', version);
+      }
+      return true;
+    });
+  }
   // ---------- L3 发布清单：不可变清单 + expectedVersion 指针 + 撤回台账 ----------
   releaseInsert(record: KnowledgeReleaseRecord): void {
     this.db
       .prepare(
-        "INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,eval_report_ref,approver,prev_release_id,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'CURRENT',?)",
+        "INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,eval_report_ref,approver,prev_release_id,state,stage,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'CURRENT','STAGED',?)",
       )
       .run(
         record.releaseId, record.pluginId, record.orgId, record.region, record.audience,
         canonical(record.entries), record.manifestDigest, record.evalReportRef ?? null,
         record.approver, record.prevReleaseId ?? null, record.createdAt,
       );
+  }
+  /** QA P0-4：把阶段推进持久化，并与库内当前阶段比对（调用方的 from 只是「它以为的当前阶段」）。 */
+  releaseSetStage(releaseId: string, from: string, to: string): boolean {
+    const result = this.db
+      .prepare('UPDATE knowledge_releases SET stage=? WHERE release_id=? AND stage=?')
+      .run(to, releaseId, from);
+    return Number(result.changes) === 1;
   }
   releaseGet(releaseId: string): KnowledgeReleaseRecord | undefined {
     const row = this.db.prepare('SELECT * FROM knowledge_releases WHERE release_id=?').get(releaseId);

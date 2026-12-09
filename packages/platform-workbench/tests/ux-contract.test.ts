@@ -459,3 +459,22 @@ test('run history is collapsed by default; stop/retry live behind a more menu', 
   assert.ok(!/ec-wb-console-actions[\s\S]{0,400}ec-wb-stop/.test(source),
     'stop button must not sit directly in the console-actions header');
 });
+
+// 2026-12-07 回归：绑定发现没有执行域（needsDomain）时，界面此前复用了与执行域毫无关系的
+// runHistory.unavailableHint 文案，操作者看到的是"点击无反应、无报错、无请求"。W-P2d 的设计
+// 意图是让界面给出显式的执行域注册入口，而不是无声返回。
+test('a missing execution domain surfaces an explicit registration entry, never a silent return', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/client/WorkbenchPage.tsx', import.meta.url), 'utf8');
+  // The needsDomain branch clears the notice instead of borrowing an unrelated run-history string.
+  const branchStart = source.indexOf("if ('needsDomain' in bound)");
+  const branchEnd = source.indexOf('}', source.indexOf('return', branchStart));
+  const branch = source.slice(branchStart, branchEnd);
+  assert.doesNotMatch(branch, /runHistory\.unavailableHint/, 'the needsDomain branch must not reuse the run-history hint');
+  assert.match(branch, /setNeedsDomain\(true\)/, 'the needsDomain branch records the state the UI can act on');
+  // The operator gets an explicit local-domain registration action that retries the bind.
+  assert.match(source, /const registerLocalDomain = async/, 'an explicit registration handler exists');
+  assert.match(source, /api\.createDomain\(\{ kind: 'local' \}\)/, 'registration calls the control-plane domain API');
+  assert.match(source, /注册本地执行域/, 'the registration entry is visible to the operator');
+  assert.match(source, /缺少执行域/, 'the badge names the blocked reason instead of a generic 未创建');
+});

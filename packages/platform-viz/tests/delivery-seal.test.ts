@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile, mkdir, unlink, link, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -36,17 +37,25 @@ test('actual primary page is the returned, hashed file; manifest excludes only i
   await assert.rejects(verifyDelivery(sealed.directory), /DELIVERY_DIGEST_MISMATCH/);
 }));
 
-test('same page and execution, concurrent sessions and pending-to-match all preserve history', () => withRoot(async root => {
+test('same page and execution, concurrent sessions all preserve history', () => withRoot(async root => {
   const a = createArtifactExecution(createArtifactSession(root));
   const b = createArtifactExecution(createArtifactSession(root));
   const pair = { specId: 'd1', designRef: 'design', renderRef: 'render', knownDiffs: [] };
-  const first = await sealDelivery(root, page(), [{ ...pair, verdict: 'pending' }], undefined, { execution: a });
+  const first = await sealDelivery(root, page(), [{ ...pair, verdict: 'match' }], undefined, { execution: a });
   const firstManifest = await readFile(first.manifestPath, 'utf8');
   const rest = await Promise.all([a, a, b].map(execution => sealDelivery(root, page(), [{ ...pair, verdict: 'match' }], undefined, { execution })));
   assert.equal(new Set([first, ...rest].map(x => x.directory)).size, 4);
   assert.equal(await readFile(first.manifestPath, 'utf8'), firstManifest);
-  assert.notEqual(first.manifest.files.find(f => f.name === 'acceptance.json')!.sha256, rest[0]!.manifest.files.find(f => f.name === 'acceptance.json')!.sha256);
+  assert.equal(first.manifest.files.find(f => f.name === 'acceptance.json')!.sha256, rest[0]!.manifest.files.find(f => f.name === 'acceptance.json')!.sha256);
   for (const delivery of [first, ...rest]) assert.deepEqual(await verifyDelivery(delivery.directory), delivery.manifest);
+}));
+
+test('pending pairs are refused at seal time (DELIVERY_ACCEPTANCE_REQUIRED)', () => withRoot(async root => {
+  const pair = { specId: 'd1', designRef: 'design', renderRef: 'render', knownDiffs: [] };
+  const before = readdirSync(root).sort().join('\n');
+  await assert.rejects(sealDelivery(root, page(), [{ ...pair, verdict: 'pending' }]), (error) => error instanceof Error && error.message === 'DELIVERY_ACCEPTANCE_REQUIRED');
+  const after = readdirSync(root).sort().join('\n');
+  assert.equal(after, before);
 }));
 
 test('page IDs never enter filesystem paths; primary names and root mismatch are rejected', () => withRoot(async root => {

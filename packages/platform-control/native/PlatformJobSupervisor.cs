@@ -199,7 +199,59 @@ internal static class Program
     [DllImport("kernel32.dll")]
     private static extern int GetCurrentProcessId();
 
-    private static StreamWriter control;
+    // Control records are written with Win32 handles, NOT a managed FileStream: the .NET Framework
+    // legacy path handling rejects both `\\?\` prefixes (ArgumentException) and paths longer than
+    // MAX_PATH (PathTooLongException) unless the host app opts into the 4.6.2 switches. A run-home
+    // isolated job directory is ~290 chars, so the managed API silently failed before any receipt
+    // (field D-002). CreateFileW + `\\?\` is self-contained and does not depend on an exe.config.
+    private const uint GENERIC_WRITE = 0x40000000;
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint FILE_SHARE_DELETE = 0x00000004;
+    private const uint CREATE_ALWAYS = 2;
+    private const uint FILE_ATTRIBUTE_NORMAL = 0x80;
+    private const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateFileW(
+        string name,
+        uint access,
+        uint share,
+        IntPtr security,
+        uint disposition,
+        uint flags,
+        IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WriteFile(
+        IntPtr handle, byte[] buffer, uint bytes, out uint written, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern uint GetFileAttributesW(string name);
+
+    private static IntPtr controlHandle = new IntPtr(-1);
+    private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+
+    private static string LongPath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) { return path; }
+        if (path.StartsWith(@"\\?\")) { return path; }
+        if (!Path.IsPathRooted(path)) { path = Path.GetFullPath(path); }
+        if (path.StartsWith(@"\\")) { return @"\\?\UNC\" + path.Substring(2); }
+        return @"\\?\" + path;
+    }
+
+    private static bool FileExists(string path)
+    {
+        return GetFileAttributesW(LongPath(path)) != INVALID_FILE_ATTRIBUTES;
+    }
+
+    private static void Diagnostic(string line)
+    {
+        // stdout/stderr 的句柄属于目标进程；目标尚未创建时这两行只会进入父进程的诊断管道，
+        // 让「拒绝启动」带可读原因，而不是一个没有阶段的 UNKNOWN。
+        try { Console.Error.WriteLine(line); } catch { }
+    }
 
     private static int Main(string[] args)
     {
@@ -235,15 +287,18 @@ internal static class Program
         }
         if (controlPath == null || index >= args.Length) { return 64; }
 
-        try
+        controlHandle = CreateFileW(
+            LongPath(controlPath),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            IntPtr.Zero);
+        if (controlHandle == new IntPtr(-1))
         {
-            control = new StreamWriter(
-                new FileStream(controlPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete),
-                new UTF8Encoding(false));
-            control.AutoFlush = true;
-        }
-        catch (Exception error)
-        {
+            // 控制文件是启动收据的唯一通道；打不开就必须让父进程看到阶段与 Win32 错误码。
+            Diagnostic("JOB_SUPERVISOR_CONTROL_OPEN_FAILED:win32=" + Marshal.GetLastWin32Error() + ":" + controlPath);
             return 65;
         }
 
@@ -308,7 +363,9 @@ internal static class Program
                 out process);
             if (!created)
             {
-                WriteError("create", "CreateProcess failed: " + Marshal.GetLastWin32Error(), false);
+                int win32 = Marshal.GetLastWin32Error();
+                WriteError("create", "CreateProcess failed: " + win32, false);
+                Diagnostic("JOB_SUPERVISOR_CREATE_FAILED:win32=" + win32 + ":exe=" + executable);
                 return 71;
             }
             processCreated = true;
@@ -333,7 +390,7 @@ internal static class Program
             int lastAccountingTick = int.MinValue;
             while (true)
             {
-                if (!terminating && terminatePath != null && File.Exists(terminatePath))
+                if (!terminating && terminatePath != null && FileExists(terminatePath))
                 {
                     terminating = true;
                     TerminateJobObject(job, 1);
@@ -376,7 +433,7 @@ internal static class Program
             }
             // Closing the job handle with KILL_ON_JOB_CLOSE tears down anything still running.
             if (job != IntPtr.Zero) { CloseHandle(job); }
-            if (control != null) { control.Flush(); control.Dispose(); }
+            if (controlHandle != new IntPtr(-1)) { CloseHandle(controlHandle); controlHandle = new IntPtr(-1); }
         }
     }
 
@@ -481,10 +538,11 @@ internal static class Program
 
     private static void WriteRecord(string json)
     {
-        if (control == null) { return; }
-        control.Write(json);
-        control.Write("\n");
-        control.Flush();
+        if (controlHandle == new IntPtr(-1)) { return; }
+        byte[] bytes = Utf8.GetBytes(json + "\n");
+        uint written;
+        // A failed write is not evidence either; the parent's "no receipt" gate stays fail-closed.
+        WriteFile(controlHandle, bytes, (uint)bytes.Length, out written, IntPtr.Zero);
     }
 
     private static void WriteStarted(int pid, int supervisorPid)

@@ -17,7 +17,8 @@ const makeService = (path) => {
 };
 
 const context = (overrides = {}) => ({ pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu', ...overrides });
-const manager = (overrides = {}) => ({ actorId: 'release:manager', orgId: 'acme', region: 'eu', ...overrides });
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
+const manager = (overrides = {}) => ({ actorId: 'release:manager', kind: 'operator', orgId: 'acme', region: 'eu', ...overrides });
 
 /** 激活一条受限合成记录（claims/coverage 合同；覆盖的 claims 取当次候选项声明）。 */
 const activate = async (service, id, tenant = {}) => {
@@ -33,7 +34,7 @@ const activate = async (service, id, tenant = {}) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  return service.validate({ ...context(), ...tenant }, id, captured.revision, `suite-${id}`);
+  return service.validate({ ...context(), ...tenant }, id, captured.revision, `suite-${id}`, validator);
 };
 
 test('发布与指针：expectedVersion CAS、manifest 内容寻址不可变', async () => {

@@ -13,6 +13,9 @@
   },
   "description": "原生 WebUI 企业工作台集成包：在 DSH 原生会话上提供项目/应用/工作入口与工作上下文解析，不实现第二套聊天内核。",
   "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",

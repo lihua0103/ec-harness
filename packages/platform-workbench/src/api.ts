@@ -243,42 +243,6 @@ export interface ModelCatalog {
   entries: ModelEntry[];
 }
 
-/** 数据安全开关状态（GET/PUT /api/data-boundary）。dataSecurity=true：脱敏边界生效。
- *  F03/F10：保存值与执行端实际采用值是两件事，界面必须分开显示。 */
-export interface DataBoundaryState {
-  dataSecurity: boolean;
-  file: string;
-  /** 开关文件解析来源：显式参数 / EC/DM 环境变量 / 默认仓库路径。 */
-  source: 'argument' | 'env:EC_DATA_BOUNDARY_FILE' | 'env:DM_DATA_BOUNDARY_FILE' | 'default';
-  /** 开关文件是否存在；不存在时按开启处理。 */
-  exists: boolean;
-  /** 保存文件字节的 SHA-256（缺失时 null）；执行端确认以它比对。 */
-  digest: string | null;
-  /** 保存时间（文件 mtime，ISO）；缺失时 null。 */
-  savedAt: string | null;
-  /** 改后需重启 WebUI，插件工具的说明才完全随开关更新。这是提示，不是已生效证明。 */
-  restartRequired: boolean;
-  /** 执行端加载时上报的状态；未上报为 null。 */
-  consumer: DataBoundaryConsumer | null;
-  /** 保存值是否已被执行端实际采用；未确认时给出具体原因。 */
-  confirmation: { confirmed: boolean; reason: string | null };
-}
-
-/** 执行端（dm-dvp 插件）加载时写下的实际配置。 */
-export interface DataBoundaryConsumer {
-  schemaVersion: 1;
-  pluginId: string;
-  pluginVersion?: string;
-  mode: 'redacted' | 'full';
-  dataSecurity: boolean;
-  source: string;
-  file: string;
-  fileDigest: string | null;
-  fileSavedAt: string | null;
-  loadedAt: string;
-  modeOverride: 'full' | 'redacted' | null;
-}
-
 /** Saved default model preference of the authenticated employee. */
 export interface ModelPreference {
   selectionId: string | null;
@@ -310,6 +274,19 @@ export interface ModelRouteSaveResult {
   unmappable: string[];
   invalidModels: string[];
   catalogEntries: number;
+}
+
+/** 宿主默认模型同步结果（见 `model-route-host.ts` 的 HostDefaultSyncResult）。 */
+export interface HostDefaultSyncResult {
+  synced: boolean;
+  reason?: string;
+  /** 实际写入宿主的 provider 路由键（自愈时与目录条目不同）。 */
+  provider?: string;
+  model?: string;
+  /** provider 是否由目录条目被纠正为宿主真实路由键。 */
+  corrected?: boolean;
+  /** 纠正/说明文字（已注册 provider 等），供界面直接展示。 */
+  note?: string;
 }
 
 export interface WorkspaceItem {
@@ -391,6 +368,25 @@ export interface ReviewItem {
   revision: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** H03-04 审核面候选（只读）：candidateId、revision、生命周期与技术验证回执结局。前端只做只读
+ *  展示与发送操作者验收命令，不提供模型可自批的激活入口。 */
+export interface KnowledgeReviewCandidate {
+  candidateId: string;
+  revision: number;
+  lifecycle: 'CANDIDATE' | 'VALIDATED' | 'ACTIVE';
+  /** 服务端记录的创建时间；用于区分既有条目与本轮新增候选。 */
+  createdAt?: string;
+  /** 来源插件 / 项目；历史记录可能未携带。 */
+  pluginId?: string;
+  projectId?: string;
+  runId?: string;
+  validation?: {
+    outcome: 'PASSED' | 'FAILED' | 'UNKNOWN' | 'STALE';
+    requestId?: string;
+    receiptDigest?: string;
+  };
 }
 
 /** One creatable release in a project's approved catalog (W2/R2): a bounded summary the control
@@ -559,6 +555,7 @@ export interface FetchLike {
     ok: boolean;
     status: number;
     text(): Promise<string>;
+    headers?: { get(name: string): string | null };
   }>;
 }
 
@@ -587,7 +584,11 @@ export class WorkbenchApi {
     const payload = text ? JSON.parse(text) : null;
     if (!response.ok) {
       const error = payload as { code?: string; detail?: string } | null;
-      throw new PlatformApiError(error?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, error?.detail);
+      // 宿主把模型路由等失败原因放在 `x-sync-reason` 响应头里（正文只有 code），
+      // 缺了这个回退，真实原因会被吞成 "MODEL_ROUTE_FAILED"。
+      const headerReason = response.headers?.get('x-sync-reason') ?? null;
+      const detail = error?.detail ?? (headerReason ? decodeURIComponent(headerReason) : undefined);
+      throw new PlatformApiError(error?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, detail);
     }
     return payload;
   }
@@ -840,6 +841,45 @@ export class WorkbenchApi {
     ) as Promise<FindingsDiff>;
   }
 
+  /** 目标 §6：结构化临床角色判断文档（clinical-role-judgment/1，结构镜像 platform-knowledge 的
+   *  ClinicalRoleJudgmentDocument——控制面收口时已封闭校验；工作台不经包依赖，只取已校验文档）。
+   *  无声明/未收口时 document 为 null。 */
+  runClinicalJudgments(runId: string, signal?: AbortSignal): Promise<{
+    document: {
+      protocol: 'clinical-role-judgment/1';
+      roles: ReadonlyArray<{
+        id: string;
+        version: string;
+        verdict: 'endorse' | 'concern' | 'object';
+        claims: ReadonlyArray<{
+          claim: string;
+          evidence: ReadonlyArray<string>;
+          conflicts: ReadonlyArray<string>;
+          openQuestions: ReadonlyArray<string>;
+          suggestedActions: ReadonlyArray<string>;
+        }>;
+      }>;
+    } | null;
+  }> {
+    return this.call('GET', `/api/runs/${encodeURIComponent(runId)}/clinical-judgments`, undefined, signal) as Promise<{
+      document: {
+        protocol: 'clinical-role-judgment/1';
+        roles: ReadonlyArray<{
+          id: string;
+          version: string;
+          verdict: 'endorse' | 'concern' | 'object';
+          claims: ReadonlyArray<{
+            claim: string;
+            evidence: ReadonlyArray<string>;
+            conflicts: ReadonlyArray<string>;
+            openQuestions: ReadonlyArray<string>;
+            suggestedActions: ReadonlyArray<string>;
+          }>;
+        }>;
+      } | null;
+    }>;
+  }
+
   /** The transcript-shaped slice of one run record (result text + observed activities). */
   runDetail(runId: string, signal?: AbortSignal): Promise<RunDetail> {
     return this.call('GET', `/api/runs/${encodeURIComponent(runId)}`, undefined, signal).then((record) => {
@@ -943,16 +983,6 @@ export class WorkbenchApi {
     return this.call('GET', `/api/works/${encodeURIComponent(workId)}/submissions`, undefined, signal) as Promise<{ items: SubmissionItem[] }>;
   }
 
-  /** 数据安全开关（与模型无关，由用户自己决定开/关）。restartRequired：插件工具的说明在插件加载时选定，
-   *  改后需重启 WebUI 才完全生效。文件 `.runtime/data-boundary.json` 与 dm-dvp 插件、命令行脚本共用。 */
-  dataBoundary(signal?: AbortSignal): Promise<DataBoundaryState> {
-    return this.call('GET', '/api/data-boundary', undefined, signal) as Promise<DataBoundaryState>;
-  }
-
-  setDataBoundary(dataSecurity: boolean, signal?: AbortSignal): Promise<DataBoundaryState> {
-    return this.call('PUT', '/api/data-boundary', { dataSecurity }, signal) as Promise<DataBoundaryState>;
-  }
-
   /** Model catalog and the signed-in employee's saved default preference. */
   models(signal?: AbortSignal): Promise<{ catalog: ModelCatalog | null; preference: ModelPreference }> {
     return this.call('GET', '/api/models', undefined, signal) as Promise<{ catalog: ModelCatalog | null; preference: ModelPreference }>;
@@ -963,9 +993,24 @@ export class WorkbenchApi {
     return this.call('PUT', '/api/models/preference', { selectionId }, signal) as Promise<ModelPreference>;
   }
 
+  /** Mirror a catalog selection onto this host's `agent-default-model` (native menus + executor).
+   *  `provider`/`model` echo what was actually written; `corrected` means the catalog entry's
+   *  provider was replaced by the host's real route key, and `note` says so in plain words. */
+  setHostDefaultModel(
+    selectionId: string,
+    signal?: AbortSignal,
+  ): Promise<HostDefaultSyncResult> {
+    return this.call('PUT', '/api/model-routes/default', { selectionId }, signal) as Promise<HostDefaultSyncResult>;
+  }
+
   /** Save one complete model route (protocol/endpoint/credential ref/models) to this host. */
-  saveModelRoute(draft: ModelRouteDraft, apiKey?: string, signal?: AbortSignal): Promise<ModelRouteSaveResult> {
-    return this.call('POST', '/platform-workbench/api/model-routes', { draft, apiKey }, signal) as Promise<ModelRouteSaveResult>;
+  saveModelRoute(
+    draft: ModelRouteDraft,
+    apiKey?: string,
+    signal?: AbortSignal,
+    setDefault?: boolean,
+  ): Promise<ModelRouteSaveResult> {
+    return this.call('POST', '/api/model-routes', { draft, apiKey, ...(setDefault ? { setDefault } : {}) }, signal) as Promise<ModelRouteSaveResult>;
   }
 
   // ── L2 个人记忆（我的习惯）：owner 由服务端从登录身份派生，API 没有 owner 参数 ──
@@ -1109,6 +1154,24 @@ export class WorkbenchApi {
       ...(target.expectedManifestDigest ? { expectedManifestDigest: target.expectedManifestDigest } : {}),
       ...(target.note ? { note: target.note } : {}),
     }, signal) as Promise<ReviewItem>;
+  }
+
+  /** Knowledge review (H03-04): list candidates visible to the review face (read-only).
+   *  Returns { items: KnowledgeReviewCandidate[] }; the review face renders them without
+   *  any activation entry and never leaks candidate counts to business Run views. */
+  knowledgeReviewCandidates(signal?: AbortSignal): Promise<{ items: KnowledgeReviewCandidate[] }> {
+    return this.call('GET', '/api/knowledge/review/candidates', undefined, signal) as Promise<{
+      items: KnowledgeReviewCandidate[];
+    }>;
+  }
+
+  /** Knowledge review (H03-04): operator acceptance command for one candidate.
+   *  Frontend only sends the command; the actual activation decision goes through the backend
+   *  standard transaction (no client-side bypass, no model self-approval). */
+  acceptKnowledgeCandidate(candidateId: string, expectedRevision: number, signal?: AbortSignal): Promise<KnowledgeReviewCandidate> {
+    return this.call('POST', '/api/knowledge/review/candidates/accept', { candidateId, expectedRevision }, signal) as Promise<
+      KnowledgeReviewCandidate
+    >;
   }
 
   /** Answer one native question. A late, duplicate or post-terminal answer is rejected by the server. */

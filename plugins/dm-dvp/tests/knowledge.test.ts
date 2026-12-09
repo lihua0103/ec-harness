@@ -14,6 +14,7 @@ import {
 import { apply } from '../src/index.js';
 
 const ctx = { pluginId: DVP_PLUGIN_ID };
+const validator = { actorId: 'exec-1', kind: 'validator' as const };
 /** 部署侧安装目录的测试替身：目录内容（abstraction + 独立编写的 topics）在请求之前固定，不由待测请求生成。 */
 const installedCatalogueChecker = () => createApprovedAbstractionChecker(
   dvpSeeds.map((seed) => ({ abstraction: seed.abstraction, topics: seed.topics })),
@@ -100,13 +101,13 @@ test('wide template method stays CANDIDATE as tool regression; narrow fire-when 
   const template = service.get(ctx, 'dm-dvp.template.discipline');
   const unavailable = dvpMethodSuite.coverage?.find((entry) => entry.knowledgeId === template.knowledgeId);
   assert.equal(unavailable, undefined, 'template 不应声明内容覆盖');
-  const templateReceipt = await service.validate(ctx, 'dm-dvp.template.discipline', template.revision, 'dm-dvp.methods-suite');
+  const templateReceipt = await service.validate(ctx, 'dm-dvp.template.discipline', template.revision, 'dm-dvp.methods-suite', validator);
   assert.equal(templateReceipt.passed, true);
   assert.equal(templateReceipt.validationScope, 'TOOL_REGRESSION_ONLY');
   assert.equal(templateReceipt.state, 'CANDIDATE');
   // firewhen 的窄声明全部被套件覆盖 → 激活并可检索。
   const firewhen = service.get(ctx, 'dm-dvp.firewhen.dialect');
-  const receipt = await service.validate(ctx, 'dm-dvp.firewhen.dialect', firewhen.revision, 'dm-dvp.methods-suite');
+  const receipt = await service.validate(ctx, 'dm-dvp.firewhen.dialect', firewhen.revision, 'dm-dvp.methods-suite', validator);
   assert.equal(receipt.passed, true);
   assert.equal(receipt.validationScope, 'CONTENT_CLAIMS');
   assert.equal(receipt.state, 'ACTIVE');
@@ -124,7 +125,7 @@ test('change-mark and UAT narrow claims activate against the installed suite', w
   ] as const) {
     const record = service.get(ctx, id);
     assert.deepEqual(record.claims, [claim]);
-    const receipt = await service.validate(ctx, id, record.revision, 'dm-dvp.methods-suite');
+    const receipt = await service.validate(ctx, id, record.revision, 'dm-dvp.methods-suite', validator);
     assert.equal(receipt.passed, true);
     assert.equal(receipt.validationScope, 'CONTENT_CLAIMS');
     assert.equal(receipt.state, 'ACTIVE');

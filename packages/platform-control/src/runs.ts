@@ -37,7 +37,7 @@ export class RunRepository {
     actor: string,
     model: ModelConfigSnapshot | null = null,
     workId: string | null = null,
-    context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest'> = {},
+    context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'> = {},
   ): RunRecord {
     const inputBody = canonical(input);
     if (Buffer.byteLength(inputBody, 'utf8') > MAX_INPUT_BYTES) throw new PlatformError('RUN_INPUT_TOO_LARGE');

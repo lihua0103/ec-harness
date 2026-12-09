@@ -1,5 +1,8 @@
 # 公司 DSH 平台总体架构
 
+> **代际标注（2026-12-09，ENG-02）**：本文是第 2 代历史架构文档，已被现行架构取代，只作专项输入与溯源，不再是架构入口；与现行架构冲突时以下列单一入口为准。现行架构单一入口：[DSH 知识 AI 智能体平台 · 架构核心设计（2.1 开发定稿）](clinical-doc/01-系统架构设计.md)，配套[详细需求说明书](clinical-doc/02-详细需求说明书.md)与[详细开发计划](clinical-doc/03-详细开发计划.md)。
+<!-- doc-generation: role=superseded; generation=2; entry=clinical-doc/01-系统架构设计.md -->
+
 日期：2026-11-25 · 对应交付 3 · 状态：目标架构建议，未执行部署验收，不是新的运行合同或上线批准。
 
 依据：[上下文与待确认清单](DSH-PLATFORM-CONTEXT-AND-OPEN-QUESTIONS.md)、[现状扫描](DSH-PLATFORM-CURRENT-STATE-AND-CODE-SCAN.md)、[Harness 设计意图](DSH-PLATFORM-HARNESS-DESIGN-INTENT.md)。本文引用专项合同的目标约束，不将其历史测试记载提升为本轮执行结果。

@@ -133,7 +133,7 @@ export declare class KnowledgeScopeBoundary {
             valid: boolean;
             entries: readonly import("./schema.js").ClaimEvidence[];
         };
-        validationScope: "CONTENT_CLAIMS" | "TOOL_REGRESSION_ONLY";
+        validationScope: "TOOL_REGRESSION_ONLY" | "CONTENT_CLAIMS";
         claims: {
             declared: string[];
             covered: string[];

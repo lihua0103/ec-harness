@@ -9,6 +9,10 @@
     "./cordis": "./lib/cordis.js",
     "./catalogue": "./lib/catalogue.js",
     "./access": "./lib/access.js",
+    "./clinical-role-judgment": {
+      "types": "./lib/clinicalRoleJudgment.d.ts",
+      "import": "./lib/clinical-role-judgment.js"
+    },
     "./service": "./lib/service.js",
     "./store": "./lib/store.js",
     "./schema": "./lib/schema.js",
@@ -18,7 +22,8 @@
     "./preferences": "./lib/preferences.js",
     "./safety": "./lib/safety.js",
     "./retrieval": "./lib/retrieval.js",
-    "./binding": "./lib/binding.js"
+    "./binding": "./lib/binding.js",
+    "./run-binding-file": "./lib/run-binding-file.js"
   },
   "files": [
     "lib",

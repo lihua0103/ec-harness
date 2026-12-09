@@ -1,13 +1,21 @@
 // src/store.ts
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync, lstatSync } from "node:fs";
-import { dirname } from "node:path";
+import { createHash as createHash2, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 // src/schema.ts
 import { createHash } from "node:crypto";
 
 // src/safety.ts
-var CARD_SCENARIO_FAMILIES = ["visit-applicability", "date-window"];
+var CARD_SCENARIO_FAMILIES = [
+  "visit-applicability",
+  "date-window",
+  "visit-design",
+  "form-design",
+  "field-design",
+  "rule-design"
+];
 var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
 var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
@@ -237,7 +245,25 @@ function normalizeDraft(value) {
 
 // src/store.ts
 var APPLICATION_ID = 1162038091;
-var SCHEMA_VERSION = 10;
+var AUDIT_GENESIS = createHash2("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+function auditEventHash(prevHash, id, revision, operation, details, createdAt) {
+  return createHash2("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
+}
+var AUDIT_ANCHOR_INTERVAL = 128;
+var entryFingerprint = (entry) => JSON.stringify([entry.kind, entry.storeId, entry.at, entry.kind === "anchor" && entry.anchor ? entry.anchor.anchorId : null, entry.ticket ?? null, entry.reason]);
+var ANCHOR_FAULT_CODES = /* @__PURE__ */ new Set([
+  "KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE",
+  "KNOWLEDGE_AUDIT_ANCHOR_FILE_BROKEN",
+  "KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH",
+  "KNOWLEDGE_AUDIT_ANCHOR_REPLAY",
+  "KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED",
+  "KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN"
+]);
+var anchorFaultCode = (error) => {
+  const code = error instanceof Error ? error.message : "";
+  return ANCHOR_FAULT_CODES.has(code) ? code : "KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE";
+};
+var SCHEMA_VERSION = 15;
 function searchText(record) {
   const parts = [
     record.knowledgeId,
@@ -274,6 +300,32 @@ function prefixClause(prefixes) {
 }
 function insertTags(write, id, revision, body) {
   for (const facet of TAG_FACETS) for (const value of body[facet]) write(id, revision, facet, value);
+}
+function decodeValidationTask(row) {
+  return {
+    taskId: String(row.task_id),
+    idempotencyKey: String(row.idempotency_key),
+    pluginId: String(row.plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    ...row.project_id !== null ? { projectId: String(row.project_id) } : {},
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    candidateDigest: String(row.candidate_digest),
+    validatorId: String(row.validator_id),
+    state: String(row.state),
+    attempt: Number(row.attempt),
+    executionEpoch: Number(row.execution_epoch),
+    ...row.executor_id !== null ? { executorId: String(row.executor_id) } : {},
+    ...row.lease_expires_at !== null ? { leaseExpiresAt: String(row.lease_expires_at) } : {},
+    ...row.request_id !== null ? { requestId: String(row.request_id) } : {},
+    nextAttemptAt: String(row.next_attempt_at),
+    ...row.outcome !== null ? { outcome: String(row.outcome) } : {},
+    ...row.reason !== null ? { reason: String(row.reason) } : {},
+    ...row.detail !== null ? { detail: JSON.parse(String(row.detail)) } : {},
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at)
+  };
 }
 function decodeProjection(row) {
   return {
@@ -414,6 +466,22 @@ function decodeCase(row) {
     updatedAt: String(row.updated_at)
   };
 }
+var TEMPLATE_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+function decodeAssetVersion(row, asset) {
+  return {
+    pluginId: String(row.owner_plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    version: Number(row.version),
+    sha256: String(row.asset_id),
+    asset,
+    ...row.source_project === null || row.source_project === void 0 ? {} : { sourceProject: String(row.source_project) },
+    ...row.note === null || row.note === void 0 ? {} : { note: String(row.note) },
+    registeredBy: row.registered_by === null || row.registered_by === void 0 ? "" : String(row.registered_by),
+    registeredAt: String(row.registered_at),
+    pinned: Number(row.pinned) === 1
+  };
+}
 function decodeRelease(row) {
   return {
     releaseId: String(row.release_id),
@@ -427,6 +495,7 @@ function decodeRelease(row) {
     approver: String(row.approver),
     ...row.prev_release_id === null ? {} : { prevReleaseId: String(row.prev_release_id) },
     state: String(row.state),
+    stage: String(row.stage ?? "STAGED"),
     createdAt: String(row.created_at)
   };
 }
@@ -434,12 +503,15 @@ var KnowledgeStore = class {
   db;
   dbPath;
   closed = false;
+  /** REG-12：库外内容寻址资产库（模板字节等不可变资产），与库同目录、随备份一起覆盖。 */
+  assetsDir;
   /** FTS5 + trigram 是否可用（运行时探测；不可用时检索降级为作用域子串扫描并如实上报）。 */
   ftsEnabled;
   /** 文档语料 FTS 是否可用。 */
   chunksFtsEnabled;
   constructor(path) {
     this.dbPath = path;
+    this.assetsDir = join(dirname(path), "knowledge-assets");
     mkdirSync(dirname(path), { recursive: true });
     let existing = false;
     try {
@@ -474,7 +546,17 @@ var KnowledgeStore = class {
         scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
         PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS knowledge_events(sequence INTEGER PRIMARY KEY,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT) STRICT;
+      -- P0-5b/5c\uFF1A\u5BA1\u8BA1\u94FE\u5143\u6570\u636E\uFF08\u8FC1\u79FB\u6C34\u4F4D\u7EBF/\u5E8F\u53F7\u9AD8\u6C34\u4F4D\uFF09\u4E0E\u53EA\u589E\u6301\u4E45\u951A\u70B9\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_audit_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_audit_anchors(
+        anchor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        head_sequence INTEGER NOT NULL,
+        head_hash TEXT,
+        total INTEGER NOT NULL,
+        recorded_at TEXT NOT NULL,
+        reason TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_validations(id TEXT PRIMARY KEY,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,candidate_digest TEXT NOT NULL,body TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_seed_imports(plugin_id TEXT NOT NULL,package_version TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(plugin_id,package_version)) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_seed_states(plugin_id TEXT NOT NULL,knowledge_id TEXT NOT NULL,digest TEXT NOT NULL,package_version TEXT NOT NULL,PRIMARY KEY(plugin_id,knowledge_id)) STRICT;
@@ -549,6 +631,18 @@ var KnowledgeStore = class {
         recorded_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS kvo_target ON knowledge_validation_outcomes(knowledge_id,revision);
+      CREATE TABLE IF NOT EXISTS knowledge_validation_tasks(
+        task_id TEXT PRIMARY KEY,idempotency_key TEXT NOT NULL UNIQUE,plugin_id TEXT NOT NULL,org_id TEXT NOT NULL,
+        region TEXT NOT NULL,project_id TEXT,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,candidate_digest TEXT NOT NULL,
+        validator_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('QUEUED','LEASED','RETRY','COMPLETED','DEAD')),
+        attempt INTEGER NOT NULL,execution_epoch INTEGER NOT NULL,executor_id TEXT,lease_expires_at TEXT,request_id TEXT,
+        next_attempt_at TEXT NOT NULL,outcome TEXT,reason TEXT,detail TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_validation_task_requests(
+        request_id TEXT PRIMARY KEY, task_id TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS kvt_ready ON knowledge_validation_tasks(state,next_attempt_at);
+      CREATE INDEX IF NOT EXISTS kvt_target ON knowledge_validation_tasks(knowledge_id,revision);
       CREATE TABLE IF NOT EXISTS knowledge_citations(
         run_id TEXT NOT NULL,
         snapshot_digest TEXT NOT NULL,
@@ -591,6 +685,45 @@ var KnowledgeStore = class {
       );
       if (!projectionColumns.has("claimed_at")) this.db.exec("ALTER TABLE knowledge_projections ADD COLUMN claimed_at TEXT");
       if (!projectionColumns.has("claimant")) this.db.exec("ALTER TABLE knowledge_projections ADD COLUMN claimant TEXT");
+      const eventColumns = new Set(
+        this.db.prepare("PRAGMA table_info(knowledge_events)").all().map((row) => row.name)
+      );
+      if (!eventColumns.has("prev_hash")) this.db.exec("ALTER TABLE knowledge_events ADD COLUMN prev_hash TEXT");
+      const eventTableSql = String(
+        this.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='knowledge_events'").get()?.sql ?? ""
+      );
+      if (!/AUTOINCREMENT/i.test(eventTableSql)) {
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_events_old;
+          ALTER TABLE knowledge_events RENAME TO knowledge_events_old;
+          CREATE TABLE knowledge_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT) STRICT;
+          INSERT INTO knowledge_events(sequence,id,revision,operation,details,created_at,prev_hash)
+            SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events_old;
+          DROP TABLE knowledge_events_old;`);
+      }
+      let prevHashUnique = "ok";
+      const prevHashIndex = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='knowledge_events_prev_hash'").get();
+      const prevHashState = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'").get();
+      if (prevHashIndex === void 0 && prevHashState?.value !== "duplicates") {
+        try {
+          this.db.exec("CREATE UNIQUE INDEX knowledge_events_prev_hash ON knowledge_events(prev_hash)");
+        } catch {
+          prevHashUnique = "duplicates";
+        }
+      } else if (prevHashIndex === void 0) {
+        prevHashUnique = "duplicates";
+      }
+      this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_prev_hash_unique',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(prevHashUnique);
+      if (this.db.prepare("SELECT 1 FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'").get() === void 0) {
+        const firstChained = this.db.prepare("SELECT MIN(sequence) AS n FROM knowledge_events WHERE prev_hash IS NOT NULL").get();
+        const watermark = Number(
+          firstChained.n === null ? this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events").get().n : this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events WHERE prev_hash IS NULL AND sequence<?").get(Number(firstChained.n)).n
+        );
+        this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark',?)").run(String(watermark));
+      }
+      if (this.db.prepare("SELECT 1 FROM knowledge_audit_meta WHERE key='audit_max_sequence'").get() === void 0) {
+        const highWater = Number(this.db.prepare("SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events").get().n);
+        this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)").run(String(highWater));
+      }
       this.db.exec(`CREATE TABLE IF NOT EXISTS personal_settings(
         org_id TEXT NOT NULL DEFAULT '',
         region TEXT NOT NULL DEFAULT '',
@@ -666,6 +799,7 @@ var KnowledgeStore = class {
         approver TEXT NOT NULL,
         prev_release_id TEXT,
         state TEXT NOT NULL DEFAULT 'CURRENT',
+        stage TEXT NOT NULL DEFAULT 'STAGED',
         created_at TEXT NOT NULL,
         CHECK(state IN ('CURRENT','WITHDRAWN'))
       ) STRICT;
@@ -769,7 +903,33 @@ var KnowledgeStore = class {
         PRIMARY KEY(run_id,rule_id,knowledge_id,revision)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS krru_target ON knowledge_run_rule_usage(knowledge_id,revision);
-      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);`);
+      CREATE INDEX IF NOT EXISTS krru_run ON knowledge_run_rule_usage(run_id);
+      -- v14/REG-12\uFF1A\u901A\u7528\u4E0D\u53EF\u53D8\u8D44\u4EA7\u5F15\u7528\uFF08\u4E0D\u518D\u628A\u6A21\u677F\u5B57\u8282\u4F5C\u4E3A BLOB \u5B58\u8FDB\u516C\u5171\u5E93\uFF09\u3002
+      -- \u8D44\u4EA7\u6309 sha256 \u5185\u5BB9\u5BFB\u5740\u843D\u5728\u5E93\u5916 knowledge-assets/\uFF0C\u5E93\u5185\u53EA\u8BB0\u5F52\u5C5E\u3001\u5927\u5C0F\u4E0E\u76F8\u5BF9\u8DEF\u5F84\uFF1B
+      -- \u6A21\u677F\u7684\u7248\u672C/\u56FA\u5B9A\u53EA\u662F\u8BE5\u901A\u7528\u8D44\u4EA7\u7684\u4E00\u79CD\u7ED1\u5B9A\uFF08owner_plugin_id \u4E0D\u53C2\u4E0E\u516C\u5171\u77E5\u8BC6\u5206\u652F\uFF09\u3002
+      CREATE TABLE IF NOT EXISTS knowledge_assets(
+        asset_id TEXT PRIMARY KEY,
+        sha256 TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        media_type TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS knowledge_asset_versions(
+        owner_plugin_id TEXT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL,
+        asset_id TEXT NOT NULL,
+        source_project TEXT,
+        note TEXT,
+        registered_by TEXT,
+        registered_at TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(owner_plugin_id,org_id,region,version)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS knowledge_asset_versions_digest
+        ON knowledge_asset_versions(owner_plugin_id,org_id,region,asset_id);`);
       const withdrawalColumns = new Set(
         this.db.prepare("PRAGMA table_info(knowledge_release_withdrawals)").all().map((row) => row.name)
       );
@@ -802,6 +962,7 @@ var KnowledgeStore = class {
           if (!tagsExisted) insertTags(insertTag, row.id, Number(row.revision), body);
         }
       }
+      this.migrateLegacyTemplates();
       this.db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`);
     } catch (error) {
       this.db.close();
@@ -824,11 +985,13 @@ var KnowledgeStore = class {
   transaction(action) {
     if (this.txDepth > 0) {
       this.db.exec("SAVEPOINT nested");
+      const anchorMark = this.pendingExternalAnchors.length;
       try {
         const r = action();
         this.db.exec("RELEASE nested");
         return r;
       } catch (error) {
+        this.pendingExternalAnchors.length = anchorMark;
         this.db.exec("ROLLBACK TO nested");
         throw error;
       }
@@ -837,17 +1000,410 @@ var KnowledgeStore = class {
     this.txDepth++;
     try {
       const r = action();
+      this.flushExternalAnchors();
       this.db.exec("COMMIT");
       return r;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.pendingExternalAnchors = [];
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+      }
       throw error;
     } finally {
       this.txDepth--;
     }
   }
+  // ---------- REG-07：独立受控锚点（库外只增写入面） ----------
+  externalAnchorSink;
+  pendingExternalAnchors = [];
+  auditStoreIdValue;
+  /** 装配时发现的锚点面问题（不可读 / 损坏 / 不属于本库 / 被截短或改写）。置位后本进程内全部审计写入
+   *  失败关闭，直到重新装配（换新锚点文件或恢复正确的库）；读与校验照常，便于运维取证。 */
+  anchorStartProblem;
+  /** 重设基线自身的追加不受「截短/改写」守卫拦截（它正是对这两种状态的经批准处置）。 */
+  anchorRebaselinePending = false;
+  /** 装配库外锚点写入面（运维提供的受控位置）。未装配 = 只有库内锚点（独立审计指出的缺口仍在）。
+   *  有排队中的锚点时不得更换写入面。装配即固化库标识并核对锚点文件：库外第一条记录之前库里就有
+   *  storeId，任何一份之后的库副本都带同一标识（否则恢复出的旧副本会被误判为「别的库」）。 */
+  setExternalAuditAnchorSink(sink) {
+    if (this.pendingExternalAnchors.length > 0) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_PENDING");
+    this.externalAnchorSink = sink;
+    this.anchorStartProblem = void 0;
+    this.anchorRebaselinePending = false;
+    if (!sink) return;
+    this.auditStoreId();
+    try {
+      const state = this.anchorFileState(sink.list(), this.auditStoreId());
+      this.anchorStartProblem = state.foreign ? "KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH" : state.truncated ? "KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED" : state.rewritten ? "KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN" : void 0;
+    } catch (error) {
+      this.anchorStartProblem = anchorFaultCode(error);
+    }
+  }
+  /** 锚点面状态（装配期核对结果；只读）。部署装配据此决定是否拒绝启动。 */
+  auditWitnessState() {
+    return this.externalAnchorSink === void 0 ? { configured: false } : { configured: true, ...this.anchorStartProblem ? { problem: this.anchorStartProblem } : {} };
+  }
+  assertAuditWritable() {
+    if (this.anchorStartProblem) throw new Error(this.anchorStartProblem);
+  }
+  /** 库标识的只读窥视（校验路径不借机创建标识）。 */
+  peekAuditStoreId() {
+    return this.auditStoreIdValue ?? this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'").get()?.value ?? null;
+  }
+  /** 库外见证的尾巴：库里记住「在锚点文件写到了第几条、最后一条是什么」。锚点文件被整个清空或换成
+   *  空文件时，文件自身的哈希链读回是「零条记录」——没有这份库内记忆，外部见证会被静默关掉而校验照样通过。
+   *  元数据缺失 = 从未写出过；元数据损坏 → n=NaN（按不可信处理）。 */
+  readExternalTail() {
+    const row = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_external_tail'").get();
+    if (!row) return { n: 0, last: null };
+    try {
+      const parsed = JSON.parse(row.value);
+      if (parsed && Number.isSafeInteger(parsed.n) && parsed.n >= 0) {
+        return { n: parsed.n, last: typeof parsed.last === "string" ? parsed.last : null };
+      }
+    } catch {
+    }
+    return { n: Number.NaN, last: null };
+  }
+  writeExternalTail(n, last) {
+    this.db.prepare(
+      `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_external_tail',?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+    ).run(JSON.stringify({ n, last }));
+  }
+  /** 锚点文件 vs 库内记忆（只读）。调用方保证 sink.list() 已校验文件自身哈希链（损坏即抛）。
+   *  foreign：文件里有别的库的记录（文件被挪用，或本库被换成了另一个库）；
+   *  truncated：文件比库里记的短（被清空/截短/换了新路径的空文件）；
+   *  rewritten：文件不短于库里记的，但第 n 条不是库里记的那条（清空后重长/中段改写），或库内记忆不可读。 */
+  anchorFileState(entries, storeId) {
+    const tail = this.readExternalTail();
+    const intactMeta = Number.isSafeInteger(tail.n) && tail.n >= 0;
+    const truncated = intactMeta && entries.length < tail.n;
+    const rewritten = !intactMeta || tail.n > 0 && !truncated && (tail.last === null || entryFingerprint(entries[tail.n - 1]) !== tail.last);
+    return {
+      foreign: entries.some((entry) => entry.storeId !== storeId),
+      truncated,
+      rewritten,
+      maxAnchorId: entries.reduce((max, entry) => entry.kind === "anchor" && entry.anchor ? Math.max(max, entry.anchor.anchorId) : max, 0)
+    };
+  }
+  /** 每个库一个不可变标识（首开时生成并固化）：库外锚点记录都带上它，使一份锚点文件无法被
+   *  挪去给另一个库背书——库被换成别的库 → storeId 对不上 → 校验失败。 */
+  auditStoreId() {
+    if (this.auditStoreIdValue) return this.auditStoreIdValue;
+    const row = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'").get();
+    if (row?.value) {
+      this.auditStoreIdValue = row.value;
+      return row.value;
+    }
+    const id = randomUUID();
+    this.db.prepare("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?)").run(id);
+    this.auditStoreIdValue = id;
+    return id;
+  }
+  emitExternalAnchor(entry) {
+    if (!this.externalAnchorSink) return;
+    this.pendingExternalAnchors.push(entry);
+    if (this.txDepth === 0) this.flushExternalAnchors();
+  }
+  flushExternalAnchors() {
+    if (this.pendingExternalAnchors.length === 0) return;
+    const sink = this.externalAnchorSink;
+    const pending = this.pendingExternalAnchors;
+    const rebaselining = this.anchorRebaselinePending;
+    this.anchorRebaselinePending = false;
+    this.pendingExternalAnchors = [];
+    try {
+      const entries = sink.list();
+      const state = this.anchorFileState(entries, this.auditStoreId());
+      if (state.foreign) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH");
+      if (!rebaselining) {
+        if (state.truncated) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED");
+        if (state.rewritten) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN");
+      }
+      for (const entry of pending) {
+        if (entry.kind === "anchor" && entry.anchor && entry.anchor.anchorId <= state.maxAnchorId) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_REPLAY");
+        sink.append(entry);
+        if (entry.kind === "anchor" && entry.anchor) state.maxAnchorId = Math.max(state.maxAnchorId, entry.anchor.anchorId);
+      }
+      this.writeExternalTail(entries.length + pending.length, entryFingerprint(pending[pending.length - 1]));
+    } catch (error) {
+      throw new Error(anchorFaultCode(error));
+    }
+  }
+  /** 在已有事务内落一个锚点（库内一行 + 库外一条）。 */
+  insertAuditAnchor(reason) {
+    this.assertAuditWritable();
+    const head = this.readAuditChainHead();
+    const recordedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const inserted = this.db.prepare("INSERT INTO knowledge_audit_anchors(head_sequence,head_hash,total,recorded_at,reason) VALUES(?,?,?,?,?)").run(head.headSequence, head.headHash, head.total, recordedAt, reason);
+    const record = {
+      storeId: this.auditStoreId(),
+      anchorId: Number(inserted.lastInsertRowid),
+      ...head,
+      recordedAt,
+      reason
+    };
+    const { storeId: _storeId, ...anchor } = record;
+    this.emitExternalAnchor({ kind: "anchor", storeId: record.storeId, at: recordedAt, reason, anchor });
+    return record;
+  }
+  /** H02-01/P0-5a：写时审计链。**读链头与追加在同一事务内**（外层调用已有事务时走 SAVEPOINT），
+   *  因此并发写者不会读到同一链头；prev_hash 唯一索引让任何事务外分叉写入直接失败。
+   *  首条链式事件 = GENESIS；旧链外历史（迁移前写入、prev_hash NULL 且 ≤ 水位线）在导出时明示，不重签、不伪造。 */
   event(id, revision, operation, details) {
-    this.db.prepare("INSERT INTO knowledge_events(id,revision,operation,details,created_at) VALUES(?,?,?,?,?)").run(id, revision, operation, canonical(details), (/* @__PURE__ */ new Date()).toISOString());
+    this.assertAuditWritable();
+    const encoded = canonical(details);
+    this.transaction(() => {
+      const prev = this.db.prepare("SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1").get();
+      const prevHash = prev ? auditEventHash(prev.prev_hash ?? AUDIT_GENESIS, prev.id, prev.revision, prev.operation, prev.details, prev.created_at) : AUDIT_GENESIS;
+      let now = (/* @__PURE__ */ new Date()).toISOString();
+      if (prev && now <= prev.created_at) {
+        const bumped = Date.parse(prev.created_at);
+        if (Number.isFinite(bumped)) now = new Date(bumped + 1).toISOString();
+      }
+      const inserted = this.db.prepare("INSERT INTO knowledge_events(id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?)").run(id, revision, operation, encoded, now, prevHash);
+      const sequence = Number(inserted.lastInsertRowid);
+      this.db.prepare(
+        `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)
+           ON CONFLICT(key) DO UPDATE SET value=excluded.value
+           WHERE CAST(knowledge_audit_meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)`
+      ).run(String(sequence));
+      if (sequence % AUDIT_ANCHOR_INTERVAL === 0) this.insertAuditAnchor("interval");
+    });
+  }
+  /** H02-01/P0-5b：迁移水位线——只有 sequence ≤ 水位线的行允许 prev_hash IS NULL（旧链外历史）。
+   *  水位线在库首次以 v13 打开时固化：有链式事件则取首条链式事件之前的 NULL 行上界，否则取当前最大 sequence；
+   *  固化后不再重算（否则伪造的 NULL 会被吸收进边界），水位线之后的 NULL 锚点一律判伪造。 */
+  auditLegacyWatermark() {
+    const row = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'").get();
+    return row ? Number(row.value) : 0;
+  }
+  /** P0-5c：已提交过的最大 sequence（只增）。当前最大 sequence 低于它 = 尾部被删或序号被复用。 */
+  auditHighWater() {
+    const row = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'").get();
+    return row ? Number(row.value) : 0;
+  }
+  /** 从当前库读出链头（只读）。链头 hash 与导出/锚点同口径：sha256(prev_hash ?? GENESIS | 行字段)。 */
+  readAuditChainHead() {
+    const row = this.db.prepare("SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1").get();
+    const total = Number(this.db.prepare("SELECT COUNT(*) AS n FROM knowledge_events").get().n);
+    const headHash = row ? auditEventHash(row.prev_hash ?? AUDIT_GENESIS, row.id, row.revision, row.operation, row.details, row.created_at) : null;
+    return { headSequence: row?.sequence ?? 0, headHash, total };
+  }
+  /** P0-5c：持久锚点（只增）。每次链头被读取或显式记录时追加一行；
+   *  锚点一旦记录不会被删除或改写，verifyAuditChain 以最严格锚点判定尾部截断/锚点行改写。 */
+  recordAuditAnchor(reason) {
+    if (typeof reason !== "string" || !reason.trim()) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID");
+    return this.transaction(() => this.insertAuditAnchor(reason.trim()));
+  }
+  /** H02-01：审计链头（最大 sequence 事件的计算 hash；空库返回 null）。P0-5c：读取即追加持久锚点。 */
+  auditChainHead() {
+    return this.transaction(() => this.insertAuditAnchor("chain_head"));
+  }
+  /** REG-07：库外锚点比对（只读）。返回库外锚点里库内缺失/不一致的锚点 id，供校验与重设基线共用。 */
+  externalAnchorDiff() {
+    const empty = { entries: 0, live: 0, missing: [], mismatched: [], superseded: [], foreignStore: false, fileTruncated: false, fileRewritten: false, maxSequence: 0, maxTotal: 0, maxAnchorIdInFile: 0 };
+    if (!this.externalAnchorSink) return empty;
+    const entries = this.externalAnchorSink.list();
+    const storeId = this.peekAuditStoreId();
+    const state = this.anchorFileState(entries, storeId);
+    const superseded = /* @__PURE__ */ new Set();
+    for (const entry of entries) {
+      if (entry.kind === "rebaseline") for (const anchorId of entry.superseded ?? []) superseded.add(anchorId);
+    }
+    const byId = this.db.prepare("SELECT head_sequence,head_hash,total FROM knowledge_audit_anchors WHERE anchor_id=?");
+    const result = { ...empty, entries: entries.length, superseded: [...superseded], foreignStore: state.foreign, fileTruncated: state.truncated, fileRewritten: state.rewritten, maxAnchorIdInFile: state.maxAnchorId };
+    for (const entry of entries) {
+      if (entry.storeId !== storeId) continue;
+      if (entry.kind !== "anchor" || !entry.anchor) continue;
+      const { anchorId, headSequence, headHash, total } = entry.anchor;
+      if (superseded.has(anchorId)) continue;
+      result.maxSequence = Math.max(result.maxSequence, headSequence);
+      result.maxTotal = Math.max(result.maxTotal, total);
+      const row = byId.get(anchorId);
+      if (!row) result.missing.push(anchorId);
+      else if (Number(row.head_sequence) !== headSequence || row.head_hash !== headHash || Number(row.total) !== total) result.mismatched.push(anchorId);
+      else result.live += 1;
+    }
+    return result;
+  }
+  externalAnchorProblems(diff, headSequence, total) {
+    const problems = [];
+    if (diff.foreignStore) problems.push("EXTERNAL_ANCHOR_STORE_MISMATCH");
+    if (diff.fileTruncated) problems.push("EXTERNAL_ANCHOR_FILE_TRUNCATED");
+    if (diff.fileRewritten) problems.push("EXTERNAL_ANCHOR_FILE_REWRITTEN");
+    if (diff.missing.length) problems.push("EXTERNAL_ANCHOR_MISSING_IN_DB");
+    if (diff.mismatched.length) problems.push("EXTERNAL_ANCHOR_MISMATCH");
+    if (headSequence < diff.maxSequence || total < diff.maxTotal) problems.push("TRUNCATED_BELOW_EXTERNAL_ANCHOR");
+    return problems;
+  }
+  /** REG-07：经批准的恢复/回退之后重设基线。把「库外已见证、库内确认不存在」的锚点登记为不再追认
+   *  （只增一条 rebaseline 记录，带批准凭据引用与当时库内链头）——截断事实保留在锚点文件里，
+   *  后续校验不再把它们当问题。锚点文件曾被清空/截短/改写时同样在此经批准接受其现状（当时的文件条数记入
+   *  rebaseline 记录）。没有非空的批准凭据引用不得重设基线；锚点文件不属于本库时不得借重设基线追认。 */
+  auditAnchorRebaseline(reason, ticket) {
+    if (!this.externalAnchorSink) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_NOT_CONFIGURED");
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 500) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID");
+    if (typeof ticket !== "string" || !ticket.trim() || ticket.length > 160) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_TICKET_REQUIRED");
+    return this.transaction(() => {
+      const diff = this.externalAnchorDiff();
+      if (diff.foreignStore) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH");
+      const head = this.readAuditChainHead();
+      const superseded = [.../* @__PURE__ */ new Set([...diff.missing, ...diff.mismatched])];
+      const at = (/* @__PURE__ */ new Date()).toISOString();
+      this.anchorRebaselinePending = true;
+      this.emitExternalAnchor({
+        kind: "rebaseline",
+        storeId: this.auditStoreId(),
+        at,
+        reason: reason.trim(),
+        ticket: ticket.trim(),
+        superseded,
+        head,
+        fileEntries: diff.entries
+      });
+      const beyond = diff.maxAnchorIdInFile + 1;
+      const bumped = this.db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='knowledge_audit_anchors' AND seq<?").run(beyond, beyond);
+      if (Number(bumped.changes) === 0) {
+        const current = this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name='knowledge_audit_anchors'").get();
+        if (!current) this.db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES('knowledge_audit_anchors',?)").run(beyond);
+      }
+      if (this.anchorStartProblem === "KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED" || this.anchorStartProblem === "KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN") {
+        this.anchorStartProblem = void 0;
+      }
+      return { superseded, head, fileEntries: diff.entries };
+    });
+  }
+  /** H02-01/P0-5b/P0-5c：从锚点重算写时链（只验不造）。
+   *  - 每条 hash 按写者口径自洽重算：sha256(prev_hash ?? GENESIS | 行字段)；
+   *  - 只有 sequence ≤ 迁移水位线的 NULL 锚点行算 legacy，水位线之后 NULL → NULL_ANCHOR_AFTER_WATERMARK；
+   *  - 当前 headSequence/total 低于任一持久锚点 → TRUNCATED_BELOW_ANCHOR；
+   *  - 当前最大 sequence 低于已提交高水位 → TRUNCATED_BELOW_HIGH_WATER（尾部删除/序号复用）；
+   *  - 锚点行的重算 hash 与锚点记录不一致 → ANCHOR_HEAD_HASH_MISMATCH；
+   *  - REG-07：装配了库外锚点面时逐条比对 → EXTERNAL_ANCHOR_MISSING_IN_DB / EXTERNAL_ANCHOR_MISMATCH /
+   *    EXTERNAL_ANCHOR_STORE_MISMATCH / TRUNCATED_BELOW_EXTERNAL_ANCHOR；锚点文件被清空/截短/改写
+   *    （靠库内记忆 audit_external_tail 发现）→ EXTERNAL_ANCHOR_FILE_TRUNCATED / EXTERNAL_ANCHOR_FILE_REWRITTEN；
+   *    库外不可读或损坏 → EXTERNAL_ANCHOR_UNREADABLE / EXTERNAL_ANCHOR_FILE_BROKEN。 */
+  verifyAuditChain() {
+    const rows = this.db.prepare("SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC").all();
+    const watermark = this.auditLegacyWatermark();
+    const breaks = [];
+    const problems = [];
+    const computedBySequence = /* @__PURE__ */ new Map();
+    let runningHash = AUDIT_GENESIS;
+    let legacyRows = 0;
+    for (const row of rows) {
+      const computedHash = auditEventHash(row.prev_hash ?? AUDIT_GENESIS, row.id, row.revision, row.operation, row.details, row.created_at);
+      computedBySequence.set(Number(row.sequence), computedHash);
+      if (row.prev_hash === null) {
+        if (Number(row.sequence) <= watermark) {
+          legacyRows++;
+        } else {
+          problems.push("NULL_ANCHOR_AFTER_WATERMARK");
+          breaks.push({ sequence: row.sequence, id: row.id, expectedPrevHash: runningHash, actualPrevHash: null });
+        }
+      } else if (row.prev_hash !== runningHash) {
+        breaks.push({ sequence: row.sequence, id: row.id, expectedPrevHash: runningHash, actualPrevHash: row.prev_hash });
+      }
+      runningHash = computedHash;
+    }
+    const headSequence = rows.length ? Number(rows[rows.length - 1].sequence) : 0;
+    const total = rows.length;
+    const aggregate = this.db.prepare("SELECT MAX(head_sequence) AS max_sequence, MAX(total) AS max_total, COUNT(*) AS n FROM knowledge_audit_anchors").get();
+    let anchor = null;
+    if (Number(aggregate.n) > 0) {
+      const strictest = this.db.prepare(
+        `SELECT anchor_id,head_sequence,head_hash,total FROM knowledge_audit_anchors
+           WHERE head_sequence=(SELECT MAX(head_sequence) FROM knowledge_audit_anchors)
+           ORDER BY total DESC, anchor_id DESC LIMIT 1`
+      ).get();
+      anchor = {
+        anchorId: Number(strictest.anchor_id),
+        headSequence: Number(strictest.head_sequence),
+        headHash: strictest.head_hash === null ? null : String(strictest.head_hash),
+        total: Number(strictest.total)
+      };
+      if (headSequence < Number(aggregate.max_sequence ?? 0) || total < Number(aggregate.max_total ?? 0))
+        problems.push("TRUNCATED_BELOW_ANCHOR");
+      if (anchor.headSequence > 0 && anchor.headHash !== null) {
+        const current = computedBySequence.get(anchor.headSequence);
+        if (current === void 0) {
+          if (!problems.includes("TRUNCATED_BELOW_ANCHOR")) problems.push("TRUNCATED_BELOW_ANCHOR");
+        } else if (current !== anchor.headHash) {
+          problems.push("ANCHOR_HEAD_HASH_MISMATCH");
+        }
+      }
+    }
+    if (headSequence < this.auditHighWater()) problems.push("TRUNCATED_BELOW_HIGH_WATER");
+    const external = {
+      configured: this.externalAnchorSink !== void 0,
+      entries: 0,
+      live: 0,
+      missing: [],
+      mismatched: [],
+      superseded: [],
+      problems: []
+    };
+    if (this.externalAnchorSink) {
+      try {
+        const diff = this.externalAnchorDiff();
+        const externalProblems = this.externalAnchorProblems(diff, headSequence, total);
+        problems.push(...externalProblems);
+        external.entries = diff.entries;
+        external.live = diff.live;
+        external.missing = diff.missing;
+        external.mismatched = diff.mismatched;
+        external.superseded = diff.superseded;
+        external.problems = externalProblems;
+      } catch (error) {
+        const code = error instanceof Error && error.message === "KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE" ? "EXTERNAL_ANCHOR_UNREADABLE" : "EXTERNAL_ANCHOR_FILE_BROKEN";
+        problems.push(code);
+        external.problems.push(code);
+      }
+    }
+    const uniqueState = this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'").get();
+    if (uniqueState?.value !== "ok") problems.push("PREV_HASH_UNIQUE_INDEX_UNAVAILABLE");
+    return {
+      chainValid: breaks.length === 0 && problems.length === 0,
+      total,
+      breaks,
+      problems,
+      genesis: AUDIT_GENESIS,
+      legacyRows,
+      watermark,
+      headSequence,
+      anchor,
+      external
+    };
+  }
+  /** H02-01/P0-5b：审计导出（只验不造）。逐条给出 prevHash/computedHash/ok；只有水位线以内的
+   *  NULL 锚点行才算 legacy（ok），水位线之后的 NULL 一律 ok=false。不改库、不补链。 */
+  auditExport() {
+    const rows = this.db.prepare("SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC").all();
+    const watermark = this.auditLegacyWatermark();
+    let runningHash = AUDIT_GENESIS;
+    const out = [];
+    for (const row of rows) {
+      const computedHash = auditEventHash(row.prev_hash ?? AUDIT_GENESIS, row.id, row.revision, row.operation, row.details, row.created_at);
+      const legacy = row.prev_hash === null && Number(row.sequence) <= watermark;
+      const ok = row.prev_hash === null ? legacy : row.prev_hash === runningHash;
+      out.push({
+        sequence: row.sequence,
+        id: row.id,
+        revision: row.revision,
+        operation: row.operation,
+        details: JSON.parse(row.details),
+        createdAt: row.created_at,
+        prevHash: row.prev_hash,
+        computedHash,
+        ok,
+        legacy
+      });
+      runningHash = computedHash;
+    }
+    return out;
   }
   decode(row) {
     const body = normalizeDraft(JSON.parse(String(row.body)));
@@ -876,6 +1432,25 @@ var KnowledgeStore = class {
       `SELECT r.* FROM knowledge_revisions r WHERE (r.scope='shared' OR
       (r.plugin_id=? AND r.scope='plugin') OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
       ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC`
+    ).all(...args).map((row) => this.decode(row));
+  }
+  /**
+   * 审核面（H03-04）：租户可见范围内指定状态的记录（跨插件；只读）。
+   * 与 scoped() 的区别：不按插件收窄——审核面是租户级「独立有权评审」视图；
+   * NULL 旧行仅在未提供对应过滤值时可见（与 scoped() 同口径，不猜测迁移归属）。
+   */
+  listByStates(states, tenant, limit = 500) {
+    const stateList = [...new Set(states)];
+    if (stateList.length === 0) return [];
+    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
+    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+    const args = [...stateList];
+    if (tenant?.orgId !== void 0) args.push(tenant.orgId);
+    if (tenant?.region !== void 0) args.push(tenant.region);
+    args.push(limit);
+    return this.db.prepare(
+      `SELECT r.* FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => "?").join(",")})
+      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC LIMIT ?`
     ).all(...args).map((row) => this.decode(row));
   }
   /**
@@ -1003,6 +1578,8 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
   }
   insert(value, expectedRevision) {
     const body = normalizeDraft(value), previous = this.get(body.knowledgeId);
+    if (previous?.orgId !== void 0 && body.orgId !== void 0 && previous.orgId !== body.orgId)
+      throw new Error("KNOWLEDGE_TENANT_CONFLICT");
     if ((previous?.revision ?? 0) !== expectedRevision) throw new Error("KNOWLEDGE_REVISION_STALE");
     if (previous && (previous.scope !== body.scope || previous.pluginId !== body.pluginId || previous.projectId !== body.projectId || previous.orgId !== body.orgId || previous.region !== body.region))
       throw new Error("KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID");
@@ -1041,6 +1618,25 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       this.setState(id, Number(row.revision), "SUPERSEDED", { replacement: exceptRevision });
     }
     this.db.prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?").run((/* @__PURE__ */ new Date()).toISOString(), id, exceptRevision);
+  }
+  /** 某修订的全部验证证据（in-process 与 cross-process 两条路径都落在这里或 receipts 表）。
+   *  QA P0-7 的重验清除需要「有合格验证证据」而不是「operator 点一下」。 */
+  validationsFor(knowledgeId, revision) {
+    const rows = this.db.prepare("SELECT id, body, candidate_digest FROM knowledge_validations WHERE knowledge_id=? AND revision=?").all(knowledgeId, revision);
+    return rows.map((row) => {
+      let body = {};
+      try {
+        body = JSON.parse(String(row.body));
+      } catch {
+        body = {};
+      }
+      return {
+        id: String(row.id),
+        digest: String(row.candidate_digest),
+        passed: body.passed === true,
+        scope: String(body.validationScope ?? "TOOL_REGRESSION_ONLY")
+      };
+    });
   }
   validation(id, record, body) {
     this.db.prepare("INSERT INTO knowledge_validations(id,knowledge_id,revision,candidate_digest,body) VALUES(?,?,?,?,?)").run(id, record.knowledgeId, record.revision, record.contentDigest, canonical(body));
@@ -1362,6 +1958,44 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       value.appliedAt
     );
   }
+  validationTaskInsert(value) {
+    const result = this.db.prepare(`INSERT OR IGNORE INTO knowledge_validation_tasks
+      (task_id,idempotency_key,plugin_id,org_id,region,project_id,knowledge_id,revision,candidate_digest,validator_id,state,attempt,execution_epoch,next_attempt_at,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`).run(value.taskId, value.idempotencyKey, value.pluginId, value.orgId, value.region, value.projectId ?? null, value.knowledgeId, value.revision, value.candidateDigest, value.validatorId, value.state, value.executionEpoch, value.nextAttemptAt, value.createdAt, value.updatedAt);
+    return Number(result.changes) === 1;
+  }
+  validationTask(taskId) {
+    const row = this.db.prepare("SELECT * FROM knowledge_validation_tasks WHERE task_id=?").get(taskId);
+    return row ? decodeValidationTask(row) : void 0;
+  }
+  validationTaskByKey(idempotencyKey) {
+    const row = this.db.prepare("SELECT * FROM knowledge_validation_tasks WHERE idempotency_key=?").get(idempotencyKey);
+    return row ? decodeValidationTask(row) : void 0;
+  }
+  validationTaskClaim(executorId, now, leaseExpiresAt) {
+    const row = this.db.prepare(`UPDATE knowledge_validation_tasks
+      SET state='LEASED',attempt=attempt+1,execution_epoch=execution_epoch+1,executor_id=?,lease_expires_at=?,updated_at=?
+      WHERE task_id=(SELECT task_id FROM knowledge_validation_tasks
+        WHERE (state IN ('QUEUED','RETRY') AND next_attempt_at<=?) OR (state='LEASED' AND lease_expires_at<=?)
+        ORDER BY next_attempt_at,created_at,task_id LIMIT 1)
+      RETURNING *`).get(executorId, leaseExpiresAt, now, now, now);
+    return row ? decodeValidationTask(row) : void 0;
+  }
+  validationTaskUpdateLease(taskId, executorId, epoch, leaseExpiresAt, updatedAt) {
+    const result = this.db.prepare(`UPDATE knowledge_validation_tasks SET lease_expires_at=?,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?`).run(leaseExpiresAt, updatedAt, taskId, executorId, epoch);
+    return Number(result.changes) === 1;
+  }
+  validationTaskComplete(taskId, executorId, epoch, requestId, outcome, detail, updatedAt) {
+    const result = this.db.prepare(`UPDATE knowledge_validation_tasks SET state='COMPLETED',request_id=?,outcome=?,detail=?,lease_expires_at=NULL,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?`).run(requestId, outcome, canonical(detail), updatedAt, taskId, executorId, epoch);
+    return Number(result.changes) === 1;
+  }
+  validationTaskRetry(taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt) {
+    const result = this.db.prepare(`UPDATE knowledge_validation_tasks SET state=?,reason=?,next_attempt_at=?,lease_expires_at=NULL,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?`).run(dead ? "DEAD" : "RETRY", reason, nextAttemptAt, updatedAt, taskId, executorId, epoch);
+    return Number(result.changes) === 1;
+  }
+  validationTasks(limit = 100) {
+    return this.db.prepare("SELECT * FROM knowledge_validation_tasks ORDER BY created_at LIMIT ?").all(limit).map(decodeValidationTask);
+  }
   /** V-01：请求签发记录（唯一写者是中心服务；body 为 canonical 的 ValidationRequestV2）。 */
   validationRequestInsert(value) {
     this.db.prepare(
@@ -1669,10 +2303,158 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       (/* @__PURE__ */ new Date()).toISOString()
     );
   }
+  // ---------- L3 个案项目枚举（缺陷 b：capture 报错提示可用 projectId；只回标识与计数，不回个案正文） ----------
+  learningCaseProjectStats(tenant, pluginId, status, projectId) {
+    const projectClause = projectId !== void 0 ? " AND project_id=?" : "";
+    const projectArgs = projectId !== void 0 ? [projectId] : [];
+    const rows = status ? this.db.prepare(
+      `SELECT project_id, COUNT(*) AS total,
+                    SUM(CASE WHEN status='PENDING' THEN 1 ELSE 0 END) AS pending
+             FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND status=? AND project_id IS NOT NULL${projectClause}
+             GROUP BY project_id ORDER BY project_id`
+    ).all(tenant.orgId ?? "", tenant.region ?? "", pluginId, status, ...projectArgs) : this.db.prepare(
+      `SELECT project_id, COUNT(*) AS total,
+                    SUM(CASE WHEN status='PENDING' THEN 1 ELSE 0 END) AS pending
+             FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND project_id IS NOT NULL${projectClause}
+             GROUP BY project_id ORDER BY project_id`
+    ).all(tenant.orgId ?? "", tenant.region ?? "", pluginId, ...projectArgs);
+    return rows.map((row) => ({
+      projectId: String(row.project_id),
+      total: Number(row.total),
+      pending: Number(row.pending)
+    }));
+  }
+  // ---------- v14 通用模板资产：版本化绑定 + 库外内容寻址资产（REG-12/REG-03③） ----------
+  /** 旧 `dvp_templates`（asset BLOB）→ 通用资产引用 + 资产文件。幂等；旧表只读保留。 */
+  migrateLegacyTemplates() {
+    const legacy = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='dvp_templates'").get();
+    if (!legacy) return;
+    const rows = this.db.prepare("SELECT plugin_id,org_id,region,version,sha256,asset,source_project,note,registered_by,registered_at,pinned FROM dvp_templates").all();
+    for (const row of rows) {
+      const sha256 = String(row.sha256);
+      const bytes = Buffer.from(row.asset);
+      if (!/^[a-f0-9]{64}$/.test(sha256) || !bytes.length) continue;
+      const createdAt = String(row.registered_at);
+      this.writeAsset(sha256, bytes);
+      this.db.prepare("INSERT OR IGNORE INTO knowledge_assets(asset_id,sha256,byte_size,media_type,relative_path,created_at) VALUES(?,?,?,?,?,?)").run(sha256, sha256, bytes.length, TEMPLATE_MEDIA_TYPE, `knowledge-assets/${sha256}.bin`, createdAt);
+      this.db.prepare("INSERT OR IGNORE INTO knowledge_asset_versions(owner_plugin_id,org_id,region,version,asset_id,source_project,note,registered_by,registered_at,pinned) VALUES(?,?,?,?,?,?,?,?,?,?)").run(
+        String(row.plugin_id),
+        String(row.org_id),
+        String(row.region),
+        Number(row.version),
+        sha256,
+        row.source_project === null || row.source_project === void 0 ? null : String(row.source_project),
+        row.note === null || row.note === void 0 ? null : String(row.note),
+        row.registered_by === null || row.registered_by === void 0 ? null : String(row.registered_by),
+        createdAt,
+        Number(row.pinned)
+      );
+    }
+  }
+  writeAsset(sha256, bytes) {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error("ASSET_ID_INVALID");
+    const target = join(this.assetsDir, `${sha256}.bin`);
+    if (existsSync(target)) return;
+    mkdirSync(this.assetsDir, { recursive: true });
+    const tmp = `${target}.tmp-${process.pid}-${randomUUID()}`;
+    writeFileSync(tmp, bytes);
+    renameSync(tmp, target);
+  }
+  readAsset(sha256) {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) return void 0;
+    try {
+      return readFileSync(join(this.assetsDir, `${sha256}.bin`));
+    } catch {
+      return void 0;
+    }
+  }
+  templateInsert(record) {
+    this.writeAsset(record.sha256, record.asset);
+    return this.transaction(() => {
+      const existing = this.db.prepare("SELECT version FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? AND asset_id=?").get(record.pluginId, record.orgId, record.region, record.sha256);
+      if (existing) return { version: Number(existing.version), duplicate: true };
+      const head = this.db.prepare("SELECT MAX(version) AS head FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=?").get(record.pluginId, record.orgId, record.region);
+      const version = Number(head.head ?? 0) + 1;
+      this.db.prepare("INSERT OR IGNORE INTO knowledge_assets(asset_id,sha256,byte_size,media_type,relative_path,created_at) VALUES(?,?,?,?,?,?)").run(
+        record.sha256,
+        record.sha256,
+        record.asset.length,
+        TEMPLATE_MEDIA_TYPE,
+        `knowledge-assets/${record.sha256}.bin`,
+        record.registeredAt
+      );
+      this.db.prepare(
+        "INSERT INTO knowledge_asset_versions(owner_plugin_id,org_id,region,version,asset_id,source_project,note,registered_by,registered_at,pinned) VALUES(?,?,?,?,?,?,?,?,?,0)"
+      ).run(
+        record.pluginId,
+        record.orgId,
+        record.region,
+        version,
+        record.sha256,
+        record.sourceProject ?? null,
+        record.note ?? null,
+        record.registeredBy ?? null,
+        record.registeredAt
+      );
+      return { version, duplicate: false };
+    });
+  }
+  assetVersionRow(tenant, pluginId, where, value) {
+    const row = this.db.prepare(
+      `SELECT v.*, a.sha256 AS asset_sha256 FROM knowledge_asset_versions v JOIN knowledge_assets a ON a.asset_id=v.asset_id
+         WHERE v.owner_plugin_id=? AND v.org_id=? AND v.region=? AND ${where}`
+    ).get(pluginId, tenant.orgId ?? "", tenant.region ?? "", value);
+    if (!row) return void 0;
+    const asset = this.readAsset(String(row.asset_id));
+    if (!asset) return void 0;
+    return decodeAssetVersion(row, asset);
+  }
+  templateByDigest(tenant, pluginId, sha256) {
+    return this.assetVersionRow(tenant, pluginId, "v.asset_id=?", sha256);
+  }
+  templateGetVersion(tenant, pluginId, version) {
+    return this.assetVersionRow(tenant, pluginId, "v.version=?", version);
+  }
+  /** 解析生效版本：有 pin 用 pin（pin 指向的版本被删/不存在时回退最新并如实返回 pinnedVersion），否则最新版。 */
+  templateResolveLatest(tenant, pluginId) {
+    const pinned = this.db.prepare("SELECT version FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? AND pinned=1").get(pluginId, tenant.orgId ?? "", tenant.region ?? "");
+    const byPin = pinned ? this.templateGetVersion(tenant, pluginId, Number(pinned.version)) : void 0;
+    if (byPin) return { record: byPin, pinnedVersion: Number(pinned.version) };
+    const head = this.db.prepare("SELECT MAX(version) AS head FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=?").get(pluginId, tenant.orgId ?? "", tenant.region ?? "");
+    if (head.head === null || head.head === void 0) return void 0;
+    const record = this.templateGetVersion(tenant, pluginId, Number(head.head));
+    return record ? { record, pinnedVersion: null } : void 0;
+  }
+  templateList(tenant, pluginId) {
+    const rows = this.db.prepare(
+      "SELECT version,asset_id,source_project,note,registered_by,registered_at,pinned FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? ORDER BY version"
+    ).all(pluginId, tenant.orgId ?? "", tenant.region ?? "");
+    return rows.map((row) => ({
+      pluginId,
+      version: Number(row.version),
+      sha256: String(row.asset_id),
+      ...row.source_project !== null && row.source_project !== void 0 ? { sourceProject: String(row.source_project) } : {},
+      ...row.note !== null && row.note !== void 0 ? { note: String(row.note) } : {},
+      registeredBy: row.registered_by === null || row.registered_by === void 0 ? "" : String(row.registered_by),
+      registeredAt: String(row.registered_at),
+      pinned: Number(row.pinned) === 1
+    }));
+  }
+  templateSetPin(tenant, pluginId, version) {
+    this.transaction(() => {
+      this.db.prepare("UPDATE knowledge_asset_versions SET pinned=0 WHERE owner_plugin_id=? AND org_id=? AND region=? AND pinned=1").run(pluginId, tenant.orgId ?? "", tenant.region ?? "");
+      if (version !== null) {
+        const exists = this.db.prepare("SELECT 1 FROM knowledge_asset_versions WHERE owner_plugin_id=? AND org_id=? AND region=? AND version=?").get(pluginId, tenant.orgId ?? "", tenant.region ?? "", version);
+        if (!exists) throw new Error("TEMPLATE_VERSION_NOT_FOUND");
+        this.db.prepare("UPDATE knowledge_asset_versions SET pinned=1 WHERE owner_plugin_id=? AND org_id=? AND region=? AND version=?").run(pluginId, tenant.orgId ?? "", tenant.region ?? "", version);
+      }
+      return true;
+    });
+  }
   // ---------- L3 发布清单：不可变清单 + expectedVersion 指针 + 撤回台账 ----------
   releaseInsert(record) {
     this.db.prepare(
-      "INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,eval_report_ref,approver,prev_release_id,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'CURRENT',?)"
+      "INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,eval_report_ref,approver,prev_release_id,state,stage,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'CURRENT','STAGED',?)"
     ).run(
       record.releaseId,
       record.pluginId,
@@ -1686,6 +2468,11 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       record.prevReleaseId ?? null,
       record.createdAt
     );
+  }
+  /** QA P0-4：把阶段推进持久化，并与库内当前阶段比对（调用方的 from 只是「它以为的当前阶段」）。 */
+  releaseSetStage(releaseId, from, to) {
+    const result = this.db.prepare("UPDATE knowledge_releases SET stage=? WHERE release_id=? AND stage=?").run(to, releaseId, from);
+    return Number(result.changes) === 1;
   }
   releaseGet(releaseId) {
     const row = this.db.prepare("SELECT * FROM knowledge_releases WHERE release_id=?").get(releaseId);
@@ -1749,7 +2536,10 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
   }
 };
 export {
+  AUDIT_ANCHOR_INTERVAL,
+  AUDIT_GENESIS,
   KnowledgeStore,
+  auditEventHash,
   searchText
 };
 //# sourceMappingURL=store.js.map

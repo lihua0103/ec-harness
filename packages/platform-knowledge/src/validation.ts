@@ -31,10 +31,54 @@ import {
 export interface ValidationDeps {
   get(context: KnowledgeContext, id: string, revision?: number): KnowledgeRecord;
   suites: Map<string, ValidationSuite>;
+  /** 动态套件解析（候选自动验证）：仅由已安装插件代码注册的工厂提供，绝不来自候选输入。
+   *  返回的套件必须绑定该候选的 contentDigest；不覆盖时必须返回 undefined（交给人工审核）。 */
+  resolveSuite?: (pluginId: string, validatorId: string, record: KnowledgeRecord) => ValidationSuite | undefined;
 }
 
-function receiptRejectionCode(reason: string): string {
-  switch (reason) {
+/** 套件解析唯一入口：先查静态注册表，再回落到已安装代码工厂。 */
+export function suiteFor(
+  deps: ValidationDeps,
+  pluginId: string,
+  validatorId: string,
+  record: KnowledgeRecord,
+): ValidationSuite | undefined {
+  return deps.suites.get(`${pluginId}:${validatorId}`) ?? deps.resolveSuite?.(pluginId, validatorId, record);
+}
+
+/** H03-02：claim→结构化断言校验。声明 claimChecks 后必须满足：
+ *  1. 每条 claim 恰好一条 check（漏/重复/未知都不行）；claim 原文必须逐字属于候选 claims；
+ *  2. claimId 稳定且唯一；checkType 非空、执行器不 eval；
+ *  3. 每条 check 的 caseIds 均属于本套件且全部通过（空集不算证据）。
+ *  未声明 claimChecks 的套件沿用旧语义（返回 true，由 claims/evidence 决定）。 */
+export function claimChecksValid(
+  binding: { claims?: readonly string[]; claimChecks?: readonly { claimId: string; claim: string; checkType: string; caseIds: readonly string[] }[] } | undefined,
+  declaredClaims: readonly string[],
+  suiteCaseIds: ReadonlySet<string>,
+  passedCaseIds: ReadonlySet<string>,
+): { valid: boolean; reason?: string } {
+  const checks = binding?.claimChecks;
+  if (!checks || checks.length === 0) return { valid: true };
+  const claimIds = new Set<string>();
+  const covered = new Set<string>();
+  for (const check of checks) {
+    if (typeof check.claimId !== 'string' || !check.claimId.trim()) return { valid: false, reason: 'CLAIM_ID_INVALID' };
+    if (claimIds.has(check.claimId)) return { valid: false, reason: 'CLAIM_ID_DUPLICATE' };
+    claimIds.add(check.claimId);
+    if (typeof check.claim !== 'string' || !declaredClaims.includes(check.claim)) return { valid: false, reason: 'CLAIM_NOT_DECLARED' };
+    if (covered.has(check.claim)) return { valid: false, reason: 'CLAIM_WITH_MULTIPLE_CHECKS' };
+    covered.add(check.claim);
+    if (typeof check.checkType !== 'string' || !check.checkType.trim()) return { valid: false, reason: 'CLAIM_CHECK_TYPE_INVALID' };
+    if (!Array.isArray(check.caseIds) || check.caseIds.length === 0) return { valid: false, reason: 'CLAIM_CHECK_CASES_EMPTY' };
+    if (check.caseIds.some((caseId) => !suiteCaseIds.has(caseId))) return { valid: false, reason: 'CLAIM_CHECK_CASE_UNKNOWN' };
+    if (check.caseIds.some((caseId) => !passedCaseIds.has(caseId))) return { valid: false, reason: 'CLAIM_CHECK_CASE_NOT_PASSED' };
+  }
+  const uncovered = declaredClaims.filter((claim) => !covered.has(claim));
+  if (uncovered.length > 0) return { valid: false, reason: 'CLAIM_WITHOUT_CHECK' };
+  return { valid: true };
+}
+
+function receiptRejectionCode(reason: string): string {  switch (reason) {
     case 'PERMISSION_BINDING_MISMATCH':
       return 'KNOWLEDGE_RECEIPT_PERMISSION_ABSENT';
     case 'PERMISSION_EXPIRED':
@@ -47,9 +91,27 @@ function receiptRejectionCode(reason: string): string {
       return 'KNOWLEDGE_REQUEST_DIGEST_MISMATCH';
     case 'RESULTS_EMPTY':
       return 'KNOWLEDGE_RECEIPT_COVERAGE_EMPTY';
+    // 结构合同层新增的两类拒绝（两条回执路径共用，见 validation-protocol.ts）。
+    case 'FAKE_PASSED':
+      return 'KNOWLEDGE_RECEIPT_FAKE_PASSED';
+    case 'EXIT_EVIDENCE_INVALID':
+      return 'KNOWLEDGE_RECEIPT_EXIT_INVALID';
     default:
       return `KNOWLEDGE_RECEIPT_REJECTED:${reason}`;
   }
+}
+
+/** 内容激活的退出证据判定（V-01 与 V-02 两条回执路径同口径，QA P0-6 / 审计 §9.6）：
+ *  回执必须携带真实进程退出证据——exit 缺失、outcome 非 COMPLETED、或退出码非 0，都不得内容激活
+ *  （只记工具回归）。此前只有 V-02 路径有这道闸，V-01 路径照抄 digest(expected) 的伪造回执仍能激活。 */
+function exitProvesCompletion(receipt: { exit?: unknown }): boolean {
+  const exit = receipt.exit as { outcome?: unknown; code?: unknown } | undefined;
+  return Boolean(
+    exit
+    && typeof exit === 'object'
+    && exit.outcome === 'COMPLETED'
+    && (exit.code === undefined || exit.code === 0),
+  );
 }
 
 export async function validate(
@@ -61,16 +123,17 @@ export async function validate(
     validatorId: string,
     principal?: KnowledgePrincipal,
   ) {
-    if (principal !== undefined) {
-      identifier(principal.actorId);
-      if ((principal.kind ?? 'agent') !== 'validator') throw new Error('KNOWLEDGE_ACTIVATION_NOT_ALLOWED');
-    }
+    // H03-01：拆掉激活旁路——缺 principal 的 validate() 一律拒绝（旧匿名进程内自检不是验证）。
+    //  只有独立验证执行域（kind='validator'）可提交回执并触发 CAS 激活；operator/agent/service 不行。
+    if (principal === undefined) throw new Error('KNOWLEDGE_ACTIVATION_NOT_ALLOWED');
+    identifier(principal.actorId);
+    if ((principal.kind ?? 'agent') !== 'validator') throw new Error('KNOWLEDGE_ACTIVATION_NOT_ALLOWED');
     const record = deps.get(context, id, revision);
     if (record.state !== 'CANDIDATE' || record.kind === 'project_decision')
       throw new Error('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE');
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length)
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
-    const suite = deps.suites.get(`${context.pluginId}:${validatorId}`);
+    const suite = suiteFor(deps, context.pluginId, validatorId, record);
     if (!suite) throw new Error('KNOWLEDGE_VALIDATOR_NOT_REGISTERED');
     if (!suite.knowledgeIds.includes(id)) throw new Error('KNOWLEDGE_VALIDATOR_TARGET_MISMATCH');
     if (!['positive', 'negative', 'boundary'].every((g) => suite.cases.some((c) => c.group === g)))
@@ -103,8 +166,15 @@ export async function validate(
     const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) =>
       entry.suiteId === suite.id && entry.suiteVersion === suite.version &&
       entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+    // H03-02：结构化断言必须全覆盖且每条 check 的用例都实际通过。
+    const claimCheck = claimChecksValid(
+      binding,
+      declaredClaims,
+      new Set(suite.cases.map((testCase) => testCase.id)),
+      passedCaseIds,
+    );
     const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 &&
-      uncoveredClaims.length === 0 && evidenceValid;
+      uncoveredClaims.length === 0 && evidenceValid && claimCheck.valid;
     const validationScope = contentActivation ? ('CONTENT_CLAIMS' as const) : ('TOOL_REGRESSION_ONLY' as const);
     const receipt = {
       id: randomUUID(),
@@ -134,7 +204,9 @@ export async function validate(
         return;
       }
       // Contribution disposal or validator replacement while awaiting tests cannot activate old code.
-      if (deps.suites.get(`${context.pluginId}:${validatorId}`) !== suite) {
+      // 动态工厂每次解析都会返回新对象，因此按摘要比对而不是对象同一性。
+      const installed = suiteFor(deps, context.pluginId, validatorId, latest);
+      if (!installed || validatorDigest(installed) !== validatorDigest(suite)) {
         store.event(id, revision, 'VALIDATOR_CHANGED_NOT_ACTIVATED', { receiptId: receipt.id });
         return;
       }
@@ -183,7 +255,7 @@ export function createValidationRequestFor(
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
     }
-    const suite = deps.suites.get(`${context.pluginId}:${validatorId}`);
+    const suite = suiteFor(deps, context.pluginId, validatorId, record);
     if (!suite) throw new Error('KNOWLEDGE_VALIDATOR_NOT_REGISTERED');
     if (!suite.knowledgeIds.includes(id)) throw new Error('KNOWLEDGE_VALIDATOR_TARGET_MISMATCH');
     if (!['positive', 'negative', 'boundary'].every((group) => suite.cases.some((c) => c.group === group))) {
@@ -225,7 +297,7 @@ export function validateWithReceipt(
     validateContext(context);
     identifier(id);
     const record = deps.get(context, id, revision);
-    const suite = deps.suites.get(`${context.pluginId}:${request.validatorId}`);
+    const suite = suiteFor(deps, context.pluginId, request.validatorId, record);
     if (!suite) throw new Error('KNOWLEDGE_VALIDATOR_NOT_REGISTERED');
     if (request.pluginId !== context.pluginId || request.knowledgeId !== id || request.revision !== revision) {
       throw new Error('KNOWLEDGE_REQUEST_TARGET_MISMATCH');
@@ -237,7 +309,8 @@ export function validateWithReceipt(
     }
     if (request.caseSetDigest !== caseSetDigest(suite)) throw new Error('KNOWLEDGE_CASE_SET_CHANGED');
     const verified = verifyValidationReceipt(request, receipt, [...allowedExecutors]);
-    if (!verified.ok) throw new Error(`KNOWLEDGE_RECEIPT_REJECTED:${verified.reason}`);
+    // 结构合同已在协议层统一核验（含伪 passed 与退出证据形状）；这里只把拒绝原因落成稳定错误码。
+    if (!verified.ok) throw new Error(receiptRejectionCode(verified.reason));
     const expectedCases = new Map(suite.cases.map((testCase) => [testCase.id, testCase]));
     if (receipt.results.length !== suite.cases.length) throw new Error('KNOWLEDGE_RECEIPT_CASE_COUNT_MISMATCH');
     const seen = new Set<string>();
@@ -260,8 +333,9 @@ export function validateWithReceipt(
     const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) =>
       entry.suiteId === suite.id && entry.suiteVersion === suite.version &&
       entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+    const exitProven = exitProvesCompletion(receipt);
     const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 &&
-      uncoveredClaims.length === 0 && evidenceValid;
+      uncoveredClaims.length === 0 && evidenceValid && exitProven;
     const validationScope = contentActivation ? ('CONTENT_CLAIMS' as const) : ('TOOL_REGRESSION_ONLY' as const);
     const receiptId = receiptDigest(receipt);
     // 一次性回执（M2-03）：同一回执重复投递幂等返回原结局；同一请求的第二份不同回执拒绝。
@@ -288,6 +362,7 @@ export function validateWithReceipt(
         results,
         validationScope,
         passed: testsPassed,
+        ...(receipt.exit !== undefined ? { exit: receipt.exit } : {}),
       });
       const latest = deps.get(context, id);
       if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== 'CANDIDATE') {
@@ -314,7 +389,9 @@ export function validateWithReceipt(
               ? 'CONTENT_BINDING_MISMATCH'
               : uncoveredClaims.length > 0
                 ? 'UNCOVERED_CLAIMS'
-                : 'CLAIM_EVIDENCE_INVALID',
+                : !exitProven
+                  ? 'EXIT_PROOF_MISSING'
+                  : 'CLAIM_EVIDENCE_INVALID',
           declaredClaims,
           coveredClaims,
           uncoveredClaims,
@@ -368,7 +445,7 @@ function technicalValidationTarget(
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
     }
-    const suite = deps.suites.get(`${context.pluginId}:${validatorId}`);
+    const suite = suiteFor(deps, context.pluginId, validatorId, record);
     if (!suite) throw new Error('KNOWLEDGE_VALIDATOR_NOT_REGISTERED');
     if (!suite.knowledgeIds.includes(id)) throw new Error('KNOWLEDGE_VALIDATOR_TARGET_MISMATCH');
     if (!['positive', 'negative', 'boundary'].every((group) => suite.cases.some((testCase) => testCase.group === group))) {
@@ -579,7 +656,8 @@ export function applyValidationReceipt(
     const emptyResults = !verified.ok && verified.reason === 'RESULTS_EMPTY';
     if (!verified.ok && !emptyResults) throw new Error(receiptRejectionCode(verified.reason));
     // 回执必须描述当前已安装套件，不能拿旧套件/旧用例集当证据。
-    const suite = deps.suites.get(`${stored.pluginId}:${request.validatorId}`);
+    const target = deps.get(context, stored.knowledgeId, stored.revision);
+    const suite = suiteFor(deps, stored.pluginId, request.validatorId, target);
     if (!suite) throw new Error('KNOWLEDGE_VALIDATOR_NOT_REGISTERED');
     if (request.validatorVersion !== suite.version || request.validatorDigest !== validatorDigest(suite)) {
       throw new Error('KNOWLEDGE_VALIDATOR_CHANGED');
@@ -596,6 +674,9 @@ export function applyValidationReceipt(
         seen.add(result.id);
         if (result.group !== expected.group) throw new Error('KNOWLEDGE_RECEIPT_GROUP_MISMATCH');
         if (result.expectedDigest !== digest(expected.expected)) throw new Error('KNOWLEDGE_RECEIPT_EXPECTATION_MISMATCH');
+        // H03-01：模型伪 passed 封堵——中心按摘要重算，passed 必须与 actualDigest===expectedDigest 一致。
+        // 声称 passed 但实际输出与预期摘要不符的回执一律拒绝，候选状态不变。
+        if (result.passed && result.actualDigest !== result.expectedDigest) throw new Error('KNOWLEDGE_RECEIPT_FAKE_PASSED');
         results.push({ ...result });
       }
     }
@@ -715,13 +796,30 @@ export function applyValidationReceipt(
         finish('VALIDATION_FAILED', 'TOOL_REGRESSION_ONLY', 'RETRY', 'VALIDATION_FAILED');
         return;
       }
-      const contentActivation = contentBindingMatches === true && uncoveredClaims.length === 0 && evidenceValid;
+      // H03-02：结构化断言全覆盖且每条 check 的用例都通过，才允许内容激活。
+      const claimCheck = claimChecksValid(
+        binding,
+        declaredClaims,
+        new Set(suite.cases.map((testCase) => testCase.id)),
+        passedCaseIds,
+      );
+      // QA P0-6：回执必须携带真实进程退出证据。此前 `receipt.exit` 可选且从不校验，
+      // 于是「不执行套件、照抄 digest(expected)」的伪造回执也能激活为 CONTENT_CLAIMS。
+      // 现在：exit 缺失、outcome 非 COMPLETED、或 exitCode 非 0 → 不得内容激活（降级 TOOL_REGRESSION_ONLY）。
+      // 判定与 V-01 路径共用 exitProvesCompletion（审计 §9.6：两条路径同口径）。
+      const exitProven = exitProvesCompletion(receipt);
+      const contentActivation = contentBindingMatches === true && uncoveredClaims.length === 0 && evidenceValid
+        && claimCheck.valid && exitProven;
       if (!contentActivation) {
         writeEvidence('TOOL_REGRESSION_ONLY', true);
         store.event(stored.knowledgeId, stored.revision, 'VALIDATION_SCOPE_INSUFFICIENT', {
           receiptId,
           source: 'cross-process',
-          reason: contentBindingMatches !== true ? 'CONTENT_BINDING_MISMATCH' : uncoveredClaims.length > 0 ? 'UNCOVERED_CLAIMS' : 'CLAIM_EVIDENCE_INVALID',
+          reason: contentBindingMatches !== true ? 'CONTENT_BINDING_MISMATCH'
+            : uncoveredClaims.length > 0 ? 'UNCOVERED_CLAIMS'
+            : !claimCheck.valid ? `CLAIM_CHECK_INVALID:${claimCheck.reason}`
+            : !exitProven ? 'EXIT_PROOF_MISSING'
+            : 'CLAIM_EVIDENCE_INVALID',
           declaredClaims,
           coveredClaims,
           uncoveredClaims,

@@ -7,8 +7,17 @@ import {
   forwardedResponseHeaders,
   safeProxiedPath,
   upstreamUrl,
+  modelAuthorizationUrl,
   writeOriginAllowed,
 } from '../src/index.js';
+
+test('model route authorization pre-check targets the control root, not the proxy prefix', () => {
+  const configured = new URL('https://control.internal:8443');
+  const url = modelAuthorizationUrl(configured);
+  assert.equal(url.origin, 'https://control.internal:8443');
+  assert.equal(url.pathname, '/api/models/authorization');
+  assert.equal(url.pathname.startsWith(CONTROL_PREFIX), false);
+});
 
 test('the proxy maps the platform prefix onto the configured control origin only', () => {
   const configured = new URL('https://control.internal:8443');

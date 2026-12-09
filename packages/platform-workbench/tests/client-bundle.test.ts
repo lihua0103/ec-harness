@@ -41,3 +41,13 @@ test('the client bundle never embeds a second React or a top-level ESM import', 
   // bundle as a root standard-source contribution (the public slots seat).
   assert.match(text, /provideRoot\(\{ hooks: \{ conversationApplication: conversationApplication\.observable \} \}\)/);
 });
+
+// 2026-12-04 缺陷 1/2/3 的装配回归：改动必须真的进到浏览器包里，否则线上还是旧行为。
+test('the rebuilt bundle carries the day-3 fixes (application fact, chat-first election, row reuse)', () => {
+  const text = readFileSync(bundlePath, 'utf8');
+  assert.match(text, /shownApplication/, 'the published application fact comes from the Work on screen, with a re-read fallback');
+  assert.match(text, /sessionWork\.application \?\? resolvedApplication/, 'an unresolved Work application is resolved instead of published as null');
+  assert.match(text, /initialEmbeddedViewForSession/, 'an embedded session elects chat regardless of a persisted trajectory view');
+  assert.match(text, /reconcileHistoryRows/, 'history rows are reconciled (unchanged rows keep their identity)');
+  assert.match(text, /filterHistoryRows/, 'history filtering/sorting is a pure, memoized step');
+});

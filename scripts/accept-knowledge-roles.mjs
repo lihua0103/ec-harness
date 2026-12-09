@@ -65,6 +65,7 @@ const safeSeed = (knowledgeId, name = 'generic') => ({
   cardMeta: null,
   abstraction: structuredClone(SAFE_ABSTRACTIONS[name]),
 });
+const validatorPrincipal = { actorId: 'exec:accept-suite', kind: 'validator' };
 const serviceAt = (path) => new KnowledgeService(path, { safetyChecker: checker });
 // 只用于把“边界之前已存在”的合成旧行直接写入 KnowledgeStore（读侧兼容性证据）；
 // 当前服务写入入口不会再接受这个形状。
@@ -165,13 +166,13 @@ const runCases = (suite) => suite.cases.map((c) => ({
     const ctx = { pluginId: 'p', orgId: 'org-a', region: 'cn' };
     const rec1 = service.capture(ctx, safeSeed('pin.m'));
     const dispose1 = service.registerValidator('p', suiteFor('pin.m', rec1.contentDigest, rec1.claims ?? []));
-    try { await service.validate(ctx, 'pin.m', rec1.revision, 'accept-suite'); } finally { dispose1(); }
+    try { await service.validate(ctx, 'pin.m', rec1.revision, 'accept-suite', validatorPrincipal); } finally { dispose1(); }
     const snapA = service.snapshot(ctx, 'run-a');
     // 升级
     const rec2 = service.capture(ctx, safeSeed('pin.m', 'revised'), rec1.revision);
     const suite2 = suiteFor('pin.m', rec2.contentDigest, rec2.claims ?? []);
     const dispose2 = service.registerValidator('p', suite2);
-    try { await service.validate(ctx, 'pin.m', rec2.revision, 'accept-suite'); } finally { dispose2(); }
+    try { await service.validate(ctx, 'pin.m', rec2.revision, 'accept-suite', validatorPrincipal); } finally { dispose2(); }
     const pinned = service.searchPinned(ctx, snapA, { limit: 100 });
     const readOnly = readSnapshot(path, ctx);
     const digestOk = verifySnapshotDigest(readOnly);
@@ -197,7 +198,7 @@ const runCases = (suite) => suite.cases.map((c) => ({
     const rec = service.capture(ctx, safeSeed('rev.m'));
     const suite = suiteFor('rev.m', rec.contentDigest, rec.claims ?? []);
     service.registerValidator('p', suite);
-    await service.validate(ctx, 'rev.m', rec.revision, 'accept-suite');
+    await service.validate(ctx, 'rev.m', rec.revision, 'accept-suite', validatorPrincipal);
     const snap = service.snapshot(ctx, 'run-rev');
     service.setState(ctx, 'rev.m', rec.revision, 'REVOKED', '测试撤回');
     const pinned = service.searchPinned(ctx, snap, { limit: 100 });
@@ -220,7 +221,7 @@ const runCases = (suite) => suite.cases.map((c) => ({
     const rec = service.capture(ctx, safeSeed('ev.m'));
     const suite = suiteFor('ev.m', rec.contentDigest, rec.claims ?? []);
     service.registerValidator('p', suite);
-    await service.validate(ctx, 'ev.m', rec.revision, 'accept-suite');
+    await service.validate(ctx, 'ev.m', rec.revision, 'accept-suite', validatorPrincipal);
     const snap = service.snapshot(ctx, 'run-ev');
     const page = service.searchPinned(ctx, snap);
     const bound = page.evidence.status === 'BOUND';
@@ -304,7 +305,7 @@ const runCases = (suite) => suite.cases.map((c) => ({
     const suite = suiteFor('val.m', rec.contentDigest, rec.claims ?? []);
     service.registerValidator('p', suite);
     const request = service.createValidationRequestFor(ctx, 'val.m', rec.revision, 'accept-suite', 'worker-1');
-    const receipt = createValidationReceipt(request, 'executor-1', runCases(suite));
+    const receipt = createValidationReceipt(request, 'executor-1', runCases(suite), { exit: { outcome: 'COMPLETED', code: 0 } }); // 内容激活要求真实退出证据（与 V-02 同口径）
     const applied = service.validateWithReceipt(ctx, 'val.m', rec.revision, request, receipt, ['executor-1']);
     const activated = applied.state === 'ACTIVE';
     // 重复回执幂等

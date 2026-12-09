@@ -9,6 +9,7 @@ import { KnowledgeService } from '../src/service.ts';
 import { createApprovedAbstractionChecker } from '../src/index.ts';
 import { apply } from '../src/cordis.ts';
 const context = { pluginId: 'synthetic', orgId: 'synthetic-org', region: 'test' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 const marker = 'SYNTHETIC_SENSITIVE_MARKER_778899';
 const input = () => ({ schemaVersion: 1, idempotencyKey: randomUUID(), abstraction: { applicability: ['Synthetic strings'], method: 'Trim whitespace', validationStrategy: 'Compare trimmed synthetic strings', limitations: ['Not a semantic validator'], syntheticCases: [{input: ' a ', expected: 'a'}], version: '1.0.0' } });
 function fixture(t, checker, hygiene) {

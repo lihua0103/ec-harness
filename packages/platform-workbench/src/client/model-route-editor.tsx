@@ -31,6 +31,8 @@ interface RouteForm {
   api: string
   baseURL: string
   apiKey: string
+  /** 保存后同时把首个模型设为宿主默认模型（agent-default-model）。 */
+  setAsDefault: boolean
   models: ModelRow[]
 }
 
@@ -42,6 +44,7 @@ const emptyForm = (): RouteForm => ({
   api: 'openai-completions',
   baseURL: '',
   apiKey: '',
+  setAsDefault: true,
   models: [emptyModel()],
 })
 
@@ -51,6 +54,7 @@ const toForm = (draft: ModelRouteDraft): RouteForm => ({
   api: draft.api ?? 'openai-completions',
   baseURL: draft.baseURL ?? '',
   apiKey: '',
+  setAsDefault: true,
   models: draft.models.length > 0
     ? draft.models.map((m) => ({
       id: m.id,
@@ -97,9 +101,16 @@ export function ModelRouteEditor({ api, onSaved }: {
     if (!form.provider.trim()) { setMessage('provider 路由键不能为空。'); return }
     const draft = fromForm(form)
     if (draft.models.length === 0) { setMessage('至少填写一个模型（model id）。'); return }
+    // model id 会派生进控制面 selectionId（`provider.model`，不允许 `/` 等字符），
+    // 在提交前显式拒绝，避免写宿主路由后才在目录校验阶段失败、留下部分写入。
+    const illegal = draft.models.find((m) => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(m.id))
+    if (illegal) {
+      setMessage(`模型 id 含非法字符（只允许字母数字与 . _ : -，且不以 . _ : - 开头）：${illegal.id}`)
+      return
+    }
     setBusy(true)
     try {
-      const result = await api.saveModelRoute(draft, form.apiKey.trim() || undefined)
+      const result = await api.saveModelRoute(draft, form.apiKey.trim() || undefined, undefined, form.setAsDefault)
       await onSaved()
       const parts = [`路由 ${result.providers.join('、')} 已保存，派生 ${result.catalogEntries} 个目录条目。`]
       if (result.invalidModels.length > 0) parts.push(`无效模型：${result.invalidModels.join('；')}`)
@@ -173,6 +184,17 @@ export function ModelRouteEditor({ api, onSaved }: {
             新增模型
           </button>
         </div>
+      </div>
+      <div className="ec-wb-form-actions">
+        <label className="ec-wb-toggle">
+          <input
+            type="checkbox"
+            checked={form.setAsDefault}
+            disabled={busy}
+            onChange={(e) => patch({ setAsDefault: e.target.checked })}
+          />
+          <span>保存后把第一个模型设为宿主默认（原生会话与执行端生效）</span>
+        </label>
       </div>
       <div className="ec-wb-form-actions">
         <button type="button" className="ec-wb-button" disabled={busy} onClick={() => void save()}>保存路由</button>

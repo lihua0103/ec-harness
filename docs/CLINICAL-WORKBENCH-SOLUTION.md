@@ -1,5 +1,8 @@
 # 临床企业 AI 工作台：目标架构与实施方案
 
+> **代际标注（2026-12-09，ENG-02）**：本文是第 1 代历史架构文档，已被现行架构取代，只作专项输入与溯源，不再是架构入口；与现行架构冲突时以下列单一入口为准。现行架构单一入口：[DSH 知识 AI 智能体平台 · 架构核心设计（2.1 开发定稿）](clinical-doc/01-系统架构设计.md)，配套[详细需求说明书](clinical-doc/02-详细需求说明书.md)与[详细开发计划](clinical-doc/03-详细开发计划.md)。
+<!-- doc-generation: role=superseded; generation=1; entry=clinical-doc/01-系统架构设计.md -->
+
 2026-11-11 · v0.1 · **待评审，不是开发批准**。入口：[需求](CLINICAL-WORKBENCH-REQUIREMENTS.md) · [角色知识](CLINICAL-ROLE-KNOWLEDGE-BASELINE.md) · [评审门禁](CLINICAL-WORKBENCH-REVIEW.md)。
 
 ## 1. 当前系统究竟是什么

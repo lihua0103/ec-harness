@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 治理 | Cover | 15x2 | 研究信息页（治理页，无规则语义；内容可按原值读取） |
 | 治理 | DVP Approval Form | 33x6 | 审批签字页 |
-| 治理 | Version History | 13x4 | Version / Version Date / Modified By / Comments（V1.0 Final 起） |
+| 运行时记录 | Version History | 13x4 | Version / Version Date / Modified By / Comments（V1.0 Final 起）；母本不预置历史行，写出端按本次运行写入 |
 | **规则** | **Edit Checks** | 710 规则 × 9 列 | **跨字段逻辑核查（DVP 核心）** |
 | **规则** | **Edit Checks(Field Level)** | 1042 字段 × 11 列 | 字段级/前端核查与字段配置 |
 | 人工 | Manual Review | 85 行 × 8 列 | 人工审阅列表规格（DM 视角） |

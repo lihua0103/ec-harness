@@ -38,7 +38,7 @@ var validateIdentity = (identity) => {
   if (!/^[a-f0-9]{64}$/.test(identity.descriptorDigest)) {
     throw new PlanError("PLAN_IDENTITY_INVALID", "descriptorDigest");
   }
-  for (const ref of [identity.input, identity.roles, identity.view]) {
+  for (const ref of [identity.input, identity.roles, identity.clinicalRoles, identity.view]) {
     if (ref === void 0) continue;
     identifier(ref.version);
     if (!/^[a-f0-9]{64}$/.test(ref.digest)) {
@@ -120,6 +120,7 @@ function resolveExecutionPlan(release) {
       capabilities,
       input: identity.input ?? null,
       roles: identity.roles ?? null,
+      ...identity.clinicalRoles !== void 0 ? { clinicalRoles: structuredClone(identity.clinicalRoles) } : {},
       view: identity.view ?? null
     };
     return {
@@ -140,6 +141,7 @@ function resolveExecutionPlan(release) {
     capabilities,
     input: identity.input ?? null,
     roles: identity.roles ?? null,
+    ...identity.clinicalRoles !== void 0 ? { clinicalRoles: structuredClone(identity.clinicalRoles) } : {},
     view: identity.view ?? null
   };
   return {

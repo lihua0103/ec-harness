@@ -36,7 +36,7 @@
     "suiteId": "dm-listing.comparison-suite",
     "suiteVersion": "1.0.0",
     "knowledgeId": "dm-listing.batch-comparison.methods",
-    "candidateDigest": "a30ece71ac6db2723ec1063f186ce0afd4ef4645f1c58d6cb3903d956fdfe9f1",
+    "candidateDigest": "954e3ac6ae2f7942d7d6d618d4bb2a535f3586656578fe01912c23377f501f01",
     "coverageClaims": [
       "common candidate keys form the max subset of both sides columns",
       "the comparison sequence is grouped per key starting at 1",
@@ -71,13 +71,13 @@
     },
     "knowledgeValidators": {
       "path": "plugins/dm-listing/src/knowledge-validators.ts",
-      "sha256": "f6ef54748ace84480e0ebe044db22ce9b2d0ae952b35c14ad7a301f24a6df6f7",
-      "bytes": 10230
+      "sha256": "cc81567a0380e939f232f357f4d7faddb3cc85514c1f2b7bd450117b75f443f2",
+      "bytes": 10745
     },
     "knowledgeSeeds": {
       "path": "plugins/dm-listing/src/knowledge-seeds.ts",
-      "sha256": "61748e54722c7dd5236337bea662990d0e92f6e23bb509e0149970481fb3f0a3",
-      "bytes": 4509
+      "sha256": "e86c3b94a579ac62f94d6d9d286bb9e2f4a89bba0c41a5fa4f6635538fda03da",
+      "bytes": 10263
     }
   },
   "inputs": {
@@ -603,7 +603,7 @@
     "runner": "fixtures/s1-listing-rerun/run-suite.mts（经 plugins/dm-listing/node_modules/tsx 执行实装验证器）",
     "suiteId": "dm-listing.comparison-suite",
     "suiteVersion": "1.0.0",
-    "candidateDigest": "a30ece71ac6db2723ec1063f186ce0afd4ef4645f1c58d6cb3903d956fdfe9f1",
+    "candidateDigest": "954e3ac6ae2f7942d7d6d618d4bb2a535f3586656578fe01912c23377f501f01",
     "cases": [
       {
         "id": "keys-common-subset",

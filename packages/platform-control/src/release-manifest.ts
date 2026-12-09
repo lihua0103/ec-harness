@@ -10,8 +10,37 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
+import { createClinicalRoleSnapshot, parseKnowledgeManifest, type ClinicalRoleManifestInput } from '@ec-clinical/platform-knowledge';
 import { PlatformError, identifier } from './registry.js';
 import type { AppReleaseDraft } from './store.js';
+
+export function readClinicalRoleManifests(packageRoots: readonly string[]): ClinicalRoleManifestInput[] {
+  return packageRoots.flatMap((root) => {
+    const manifestPath = join(root, 'knowledge', 'manifest.json');
+    if (!existsSync(manifestPath)) return [];
+    const value = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (value?.clinicalRoles === undefined && value?.clinicalRoleRequirements === undefined) return [];
+    const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    return [{ manifest: parseKnowledgeManifest(value), pluginVersion: identifier(version) }];
+  });
+}
+
+/** 部署装配合同守卫：只要任一已安装包声明了临床角色或角色需求，每个应用发布草稿就必须携带
+ *  与门禁同一来源的角色快照。缺失即拒绝——角色快照在装配层丢失曾使角色编排整条链路
+ *  （plan.clinicalRoles → worker 选角注入）静默失效（2026-12-07 缺陷），此守卫确保该缺陷
+ *  以装配失败而非静默降级的形式暴露。 */
+export function assertClinicalRolesAssembled(
+  drafts: readonly AppReleaseDraft[],
+  roleManifests: readonly ClinicalRoleManifestInput[],
+): void {
+  if (!roleManifests.length) return;
+  const missing = drafts
+    .filter((draft) => draft.clinicalRoles === undefined)
+    .map((draft) => draft.descriptor.appId);
+  if (missing.length) {
+    throw new PlatformError('DEPLOYMENT_CLINICAL_ROLES_MISSING', missing.join(', '));
+  }
+}
 
 const sha256Buffer = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 const canonical = (value: unknown): string => {
@@ -39,6 +68,25 @@ const descriptorList = (value: unknown, field: string): string[] => {
     throw new PlatformError('APP_DESCRIPTOR_INVALID', field);
   }
   return [...new Set(value.map((item) => item.trim()))];
+};
+/** 声明式选角映射（目标 §1/§3）：输入工件类型 → 临床角色主题。封闭校验：≤32 个工件类型、
+ *  键与值都是标识符、每类型 ≤8 个主题。声明缺失合法（该应用不做文档类型选角）。 */
+const clinicalRoleTopicHints = (value: unknown): Record<string, string[]> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PlatformError('APP_DESCRIPTOR_INVALID', 'clinicalRoleTopicHints');
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > 32) throw new PlatformError('APP_DESCRIPTOR_INVALID', 'clinicalRoleTopicHints size');
+  const hints: Record<string, string[]> = {};
+  for (const [artifactType, topics] of entries) {
+    identifier(artifactType);
+    if (!Array.isArray(topics) || topics.length === 0 || topics.length > 8
+      || topics.some((topic) => typeof topic !== 'string' || !identifier(String(topic)))) {
+      throw new PlatformError('APP_DESCRIPTOR_INVALID', `clinicalRoleTopicHints.${artifactType}`);
+    }
+    hints[artifactType] = [...new Set(topics as string[])];
+  }
+  return hints;
 };
 
 /** Recursive, sorted, POSIX-path digest of every file under a directory — the executor-bytes
@@ -96,6 +144,8 @@ export interface BuildAppReleaseDraftInput {
   pluginId: string;
   artifactDigest: string;
   runtimeBundleDigest: string;
+  /** Validated knowledge declarations from the plugins included in this release. */
+  clinicalRoleManifests?: readonly ClinicalRoleManifestInput[];
 }
 
 /** Build the AppReleaseDraft for one business plugin from its declared manifests. Every field
@@ -137,11 +187,19 @@ export function buildAppReleaseDraft(
       ? { resultViews: app.resultViews as NonNullable<AppReleaseDraft['descriptor']['resultViews']> }
       : {}),
     ...(app.knowledgePluginId !== undefined ? { knowledgePluginId: identifier(app.knowledgePluginId) } : {}),
+    ...(app.clinicalRoleTopicHints !== undefined
+      ? { clinicalRoleTopicHints: clinicalRoleTopicHints(app.clinicalRoleTopicHints) }
+      : {}),
     ...(app.inputSchema !== undefined ? { inputSchema: app.inputSchema } : {}),
     ...(app.inputSchemaVersion !== undefined ? { inputSchemaVersion: identifier(app.inputSchemaVersion) } : {}),
   };
 
+  const knowledgePluginId = descriptor.knowledgePluginId ?? pluginId;
+  const roleSources = input.clinicalRoleManifests?.filter(({ manifest: source }) =>
+    source.pluginId === knowledgePluginId || source.clinicalRoles?.length);
+  const clinicalRoles = roleSources?.length ? createClinicalRoleSnapshot(roleSources) : undefined;
   const draft: AppReleaseDraft = {
+    ...(clinicalRoles && (clinicalRoles.roles.length || clinicalRoles.requirements.length) ? { clinicalRoles } : {}),
     descriptor,
     requiredCapabilities: [{ capabilityId, version: capabilityVersion }],
     providers: [

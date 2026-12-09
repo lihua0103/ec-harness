@@ -130,16 +130,19 @@ test('validateConfig only accepts { path: <absolute> }', () => {
   assert.throws(() => validateConfig({ path: '' }), /^Error: KNOWLEDGE_CATALOGUE_CONFIG_INVALID/);
 });
 
-test('apply provides clinicalKnowledgeSafetyChecker from configured path and throws on bad config', () => {
+test('apply provides clinicalKnowledgeSafetyChecker and topic vocabulary from configured path and throws on bad config', () => {
   const root = tempDir();
   try {
     const file = writeCatalogue(root, [singleEntry()]);
-    let provided;
-    const ctx = { provide: (n, v) => { provided = { name: n, value: v }; } };
+    const provided = new Map();
+    const ctx = { provide: (n, v) => { provided.set(n, v); } };
     apply(ctx, { path: file });
-    assert.equal(provided.name, 'clinicalKnowledgeSafetyChecker');
-    assert.equal(typeof provided.value, 'function');
-    assert.equal(provided.value(syntheticAbstraction, ['synth', 'demo']), 'ALLOW');
+    const checker = provided.get('clinicalKnowledgeSafetyChecker');
+    assert.equal(typeof checker, 'function');
+    assert.equal(checker(syntheticAbstraction, ['synth', 'demo']), 'ALLOW');
+    const vocabulary = provided.get('clinicalKnowledgeTopicVocabulary');
+    assert.ok(vocabulary instanceof Set);
+    assert.deepEqual([...vocabulary].sort(), ['demo', 'synth']);
     assert.throws(() => apply(ctx, { path: join(root, 'missing.json') }), /^Error: KNOWLEDGE_CATALOGUE_UNREADABLE/);
     assert.throws(() => apply(ctx, { noPath: true }), /^Error: KNOWLEDGE_CATALOGUE_CONFIG_INVALID/);
     assert.throws(() => apply(ctx, undefined), /^Error: KNOWLEDGE_CATALOGUE_CONFIG_INVALID/);

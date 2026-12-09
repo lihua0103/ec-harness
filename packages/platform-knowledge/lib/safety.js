@@ -1,5 +1,12 @@
 // src/safety.ts
-var CARD_SCENARIO_FAMILIES = ["visit-applicability", "date-window"];
+var CARD_SCENARIO_FAMILIES = [
+  "visit-applicability",
+  "date-window",
+  "visit-design",
+  "form-design",
+  "field-design",
+  "rule-design"
+];
 var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
 var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
@@ -182,8 +189,9 @@ function freeze(value) {
 }
 function parseSafeCapture(value) {
   try {
-    if (!exactWithOptional(value, ["schemaVersion", "idempotencyKey", "abstraction"], ["sourceCaseId"], ["cardMeta", "topics"]) || value.schemaVersion !== 1 || typeof value.idempotencyKey !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.idempotencyKey)) return void 0;
+    if (!exactWithOptional(value, ["schemaVersion", "idempotencyKey", "abstraction"], ["sourceCaseId", "title"], ["cardMeta", "topics"]) || value.schemaVersion !== 1 || typeof value.idempotencyKey !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.idempotencyKey)) return void 0;
     if (value.sourceCaseId !== void 0 && (typeof value.sourceCaseId !== "string" || !value.sourceCaseId.trim() || value.sourceCaseId.length > 160)) return void 0;
+    if (value.title !== void 0 && !text(value.title, 200)) return void 0;
     if (value.topics !== void 0 && parseSafeTopics(value.topics) === void 0) return void 0;
     const a = value.abstraction;
     if (!exact(a, ["applicability", "method", "validationStrategy", "limitations", "syntheticCases", "version"]) || !list(a.applicability) || !text(a.method, 4096) || !text(a.validationStrategy, 512) || !list(a.limitations) || typeof a.version !== "string" || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(a.version) || !Array.isArray(a.syntheticCases) || !a.syntheticCases.length || a.syntheticCases.length > 16 || !a.syntheticCases.every((c) => exact(c, ["input", "expected"]) && text(c.input, 1024) && text(c.expected, 1024))) return void 0;

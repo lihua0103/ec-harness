@@ -51,6 +51,12 @@ importers:
       '@deepseek-ai/dsh-user-questions':
         specifier: link:../../upstream/deepseek-harness-git/packages/interaction/user-questions
         version: link:../../upstream/deepseek-harness-git/packages/interaction/user-questions
+      '@ec-clinical/platform-knowledge':
+        specifier: link:../../packages/platform-knowledge
+        version: link:../../packages/platform-knowledge
+      '@ec-clinical/platform-workbook':
+        specifier: link:../../packages/platform-workbook
+        version: link:../../packages/platform-workbook
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

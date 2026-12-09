@@ -14,6 +14,7 @@ import { PlatformControlService, effectiveAdmissionLabels } from './service.js';
 import { PlatformError } from './registry.js';
 import { AuthorizationError, type Principal } from './policy.js';
 import { RunError } from '@ec-clinical/platform-runtime';
+import { TEMPLATE_MAX_BASE64_CHARS } from '@ec-clinical/platform-knowledge';
 import { publicCatalog } from './models.js';
 import type { DoctorReport } from './doctor.js';
 import type { AppRecord, ArtifactRecord, InputCommit, RunRecord, WorkRecord } from './store.js';
@@ -67,6 +68,8 @@ export interface WorkbenchApiOptions {
 }
 
 const MAX_BODY = 1024 * 1024;
+/** REG-03①：模板母本经 base64 上行，沿用知识服务同一上限（base64 字符上限 + JSON 包装余量）。 */
+const TEMPLATE_BODY_MAX = TEMPLATE_MAX_BASE64_CHARS + 2_000_000;
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -190,6 +193,8 @@ const knowledgeCodeOf = (error: unknown): string | null => {
   return match ? match[1] : null;
 };
 const knowledgeErrorStatus = (code: string): number => {
+  if (/TEMPLATE_FORBIDDEN|TEMPLATE_TENANT_MISMATCH/.test(code)) return 403;
+  if (code === 'TEMPLATE_ASSET_TOO_LARGE') return 413;
   if (/_NOT_FOUND$|_UNAVAILABLE$/.test(code) && code !== 'KNOWLEDGE_SERVICE_UNAVAILABLE') return 404;
   if (code === 'KNOWLEDGE_SERVICE_UNAVAILABLE' || code === 'PREFERENCE_SERVICE_UNAVAILABLE') return 503;
   if (/REVISION_STALE$|VERSION_STALE$|_ALREADY_|_CONFLICT$|_WITHDRAW_CONFLICT$/.test(code)) return 409;
@@ -204,13 +209,13 @@ const errorBody = (error: unknown): { ok: false; code: string; detail: string } 
   return { ok: false, code: 'PLATFORM_OPERATION_FAILED', detail: '操作未完成；控制面未返回可公开的错误正文。' };
 };
 
-const readBody = (req: IncomingMessage): Promise<unknown> =>
+const readBody = (req: IncomingMessage, maxBytes = MAX_BODY): Promise<unknown> =>
   new Promise((resolveBody, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > maxBytes) {
         reject(new PlatformError('REQUEST_TOO_LARGE'));
         return;
       }
@@ -393,6 +398,13 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         });
         return;
       }
+      // H01-03：宿主写模型路由/默认前的授权预检（model.register 门禁）。
+      //  无管理权主体 → 403；宿主据此在零写入前拒绝，保证「宿主零变更」。
+      if (segments.length === 3 && segments[2] === 'authorization' && method === 'GET') {
+        service.authorizeModelRouteWrite(principal);
+        json(res, 200, { authorized: true, actorId: principal.actorId });
+        return;
+      }
       // 平台设置页维护模型目录：写一份完整草稿，服务端按部署规则校验（摘要、必填、默认项可用）。
       // 目录条目由完整 provider 路由派生，路由本身的协议/端点/凭据在宿主 llm-pi-ai 侧落盘。
       if (segments.length === 3 && segments[2] === 'catalog' && method === 'PUT') {
@@ -404,6 +416,18 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         const body = objectBody(await readBody(req));
         if (typeof body.selectionId !== 'string') throw new PlatformError('MODEL_SELECTION_UNKNOWN');
         json(res, 200, service.setModelPreference(body.selectionId, principal));
+        return;
+      }
+      // H01-03：管理员按代际变更目录默认模型（model.default.set，operator 专属）。
+      //  员工/服务主体无此能力 → 403；代际 CAS 冲突 → 409。
+      if (segments.length === 3 && segments[2] === 'default' && method === 'PUT') {
+        const body = objectBody(await readBody(req));
+        if (typeof body.selectionId !== 'string') throw new PlatformError('MODEL_SELECTION_UNKNOWN');
+        json(res, 200, service.setModelDefault(
+          body.selectionId,
+          principal,
+          typeof body.expectedGeneration === 'number' ? body.expectedGeneration : undefined,
+        ));
         return;
       }
       // E2-4 model approvals: GET /api/models/:selectionId/approval, POST to grant,
@@ -586,6 +610,57 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           ...(typeof body.toReleaseId === 'string' ? { toReleaseId: body.toReleaseId } : {}),
           reason: String(body.reason ?? ''),
         }));
+        return;
+      }
+    }
+    // ── H01-02/REG-03①：DVP 母本模板注册表代理（控制面唯一入口；租户只来自连接主体） ──
+    if (segments[1] === 'templates' && segments.length === 3) {
+      if (segments[2] === 'register' && method === 'POST') {
+        const body = objectBody(await readBody(req, TEMPLATE_BODY_MAX));
+        json(res, 201, await service.knowledgeTemplateRegister(principal, {
+          pluginId: String(body.pluginId ?? ''),
+          assetBase64: String(body.assetBase64 ?? ''),
+          ...(typeof body.sha256 === 'string' ? { sha256: body.sha256 } : {}),
+          ...(typeof body.sourceProject === 'string' ? { sourceProject: body.sourceProject } : {}),
+          ...(typeof body.note === 'string' ? { note: body.note } : {}),
+        }));
+        return;
+      }
+      if (segments[2] === 'latest' && method === 'GET') {
+        const pluginId = url.searchParams.get('pluginId') ?? '';
+        if (!pluginId) throw new PlatformError('REQUEST_JSON_INVALID', 'pluginId');
+        const template = await service.knowledgeTemplateLatest(principal, pluginId);
+        json(res, 200, { template: template ?? null });
+        return;
+      }
+      if (segments[2] === 'list' && method === 'GET') {
+        const pluginId = url.searchParams.get('pluginId') ?? '';
+        if (!pluginId) throw new PlatformError('REQUEST_JSON_INVALID', 'pluginId');
+        json(res, 200, { items: await service.knowledgeTemplateList(principal, pluginId) });
+        return;
+      }
+      if (segments[2] === 'pin' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, await service.knowledgeTemplatePin(principal, {
+          pluginId: String(body.pluginId ?? ''),
+          version: body.version === null ? null : Number(body.version),
+        }));
+        return;
+      }
+    }
+    // ── H03-04 审核面：候选只读清单 + 操作者验收（仅 operator；业务 Run 视图不可达） ──
+    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'candidates') {
+      if (segments.length === 4 && method === 'GET') {
+        json(res, 200, { items: await service.knowledgeReviewCandidates(principal) });
+        return;
+      }
+      if (segments.length === 5 && segments[4] === 'accept' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, await service.acceptKnowledgeCandidate(
+          principal,
+          String(body.candidateId ?? ''),
+          typeof body.expectedRevision === 'number' ? body.expectedRevision : 0,
+        ));
         return;
       }
     }
@@ -865,6 +940,12 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           ...(body.modelOptions !== undefined ? { modelOptions: body.modelOptions } : {}),
           // KT-2：输入工件类型声明（服务端调用方按权威元数据给出）；形状由服务层封闭校验。
           ...(Array.isArray(body.inputArtifacts) ? { inputArtifacts: body.inputArtifacts as string[] } : {}),
+          ...(body.knowledgeMode === 'OFF' || body.knowledgeMode === 'ON'
+            ? { knowledgeMode: body.knowledgeMode as 'OFF' | 'ON' }
+            : {}),
+          // H01-04：trainingArmId 只作为已批准 arm 的引用透传；授权由服务层按
+          // experimentPolicy + 训练台账裁决，员工请求体不能自行授权 OFF。
+          ...(typeof body.trainingArmId === 'string' ? { trainingArmId: body.trainingArmId } : {}),
           ...admission,
         });
         json(res, 201, { ...publicRun(run), admission: admissionProjection(service, principal, body) });
@@ -1259,6 +1340,11 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, { items: service.findings(segments[2], principal) });
         return;
       }
+      // 目标 §6：结构化临床角色判断文档（无声明/未收口时 items 为 null，如实缺省）。
+      if (segments.length === 4 && segments[3] === 'clinical-judgments' && method === 'GET') {
+        json(res, 200, { document: service.clinicalRoleJudgments(segments[2], principal) ?? null });
+        return;
+      }
       if (segments.length === 4 && segments[3] === 'findings-diff' && method === 'GET') {
         const against = url.searchParams.get('against');
         if (!against) throw new PlatformError('RUN_FINDING_INVALID', 'against');
@@ -1331,6 +1417,10 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
     await runWithCorrelation({ requestId, correlationId: requestId }, async () => {
       try {
         const url = new URL(req.url ?? '/', 'http://localhost');
+        if (req.method === 'GET' && url.pathname === '/health') {
+          json(res, 200, { ok: true });
+          return;
+        }
         if (url.pathname.startsWith('/api/')) {
           let principal: Principal;
           try {
@@ -1384,7 +1474,7 @@ export async function startWorkbenchServer(options: WorkbenchApiOptions & { port
   const server = createWorkbenchServer(options);
   await new Promise<void>((resolveListen, reject) => {
     server.once('error', reject);
-    server.listen(options.port ?? 0, '127.0.0.1', () => resolveListen());
+    server.listen({ port: options.port ?? 0, host: '::', ipv6Only: false }, () => resolveListen());
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;

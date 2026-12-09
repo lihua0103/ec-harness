@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "1",
+  "workRef": "fixture:work-2",
+  "workBaselineRef": "fixture:baseline-1",
+  "expectedPlanRevision": 0,
+  "scenarioRef": "dvp.revise",
+  "triggerObservationRefs": [
+    "fixture:user-goal",
+    "fixture:input-manifest"
+  ],
+  "reasonSummary": "修订案修改访视名称，需核实 ALS 映射并复核涉及的规则。",
+  "steps": [
+    {
+      "stepId": "draft",
+      "roleRef": "clinical.dm-programmer",
+      "objective": "定位方案差异及受影响规则",
+      "dependsOn": [],
+      "requiredSlots": [
+        "protocol.old",
+        "protocol.new",
+        "dvp.prior"
+      ],
+      "outputContractRef": "draft.v1",
+      "doneWhen": [
+        "changeSet.referenced"
+      ]
+    },
+    {
+      "stepId": "dbd",
+      "roleRef": "clinical.dbd",
+      "objective": "核验受影响访视在 ALS 的映射",
+      "dependsOn": [
+        "draft"
+      ],
+      "requiredSlots": [
+        "als.approved"
+      ],
+      "outputContractRef": "contribution.v1",
+      "doneWhen": [
+        "findings.located"
+      ]
+    },
+    {
+      "stepId": "dm",
+      "roleRef": "clinical.dm",
+      "objective": "核对清理口径",
+      "dependsOn": [
+        "draft"
+      ],
+      "requiredSlots": [
+        "cleaning.rules"
+      ],
+      "outputContractRef": "contribution.v1",
+      "doneWhen": [
+        "findings.located"
+      ]
+    },
+    {
+      "stepId": "stats",
+      "roleRef": "clinical.stats",
+      "objective": "核查是否影响 SAP 派生",
+      "dependsOn": [
+        "draft"
+      ],
+      "requiredSlots": [
+        "sap.effective"
+      ],
+      "outputContractRef": "contribution.v1",
+      "doneWhen": [
+        "findings.located"
+      ]
+    },
+    {
+      "stepId": "medical",
+      "roleRef": "clinical.medical",
+      "objective": "列医学一致性问题",
+      "dependsOn": [
+        "draft"
+      ],
+      "requiredSlots": [
+        "protocol.new"
+      ],
+      "outputContractRef": "contribution.v1",
+      "doneWhen": [
+        "findings.located"
+      ]
+    },
+    {
+      "stepId": "merge",
+      "roleRef": "clinical.dm-programmer",
+      "objective": "合并意见并列出未决事项",
+      "dependsOn": [
+        "draft",
+        "dbd",
+        "dm",
+        "stats",
+        "medical"
+      ],
+      "requiredSlots": [],
+      "outputContractRef": "candidate.v1",
+      "doneWhen": [
+        "unresolved.reported"
+      ]
+    },
+    {
+      "stepId": "qc",
+      "roleRef": "clinical.qc",
+      "objective": "独立任务中校验候选与原文",
+      "dependsOn": [
+        "merge"
+      ],
+      "requiredSlots": [
+        "protocol.new",
+        "als.approved"
+      ],
+      "outputContractRef": "review.v1",
+      "doneWhen": [
+        "candidate.digest.matched",
+        "blocking.findings.listed"
+      ]
+    }
+  ],
+  "budgetRequest": {
+    "maxTokens": 18000,
+    "maxWallSeconds": 420
+  }
+}

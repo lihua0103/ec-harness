@@ -1,0 +1,149 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "workRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "workBaselineRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "expectedPlanRevision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "scenarioRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "triggerObservationRefs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "reasonSummary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "stepId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "roleRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "objective": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 0,
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "requiredSlots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 0,
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "outputContractRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "doneWhen": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "stepId",
+          "roleRef",
+          "objective",
+          "dependsOn",
+          "requiredSlots",
+          "outputContractRef",
+          "doneWhen"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "budgetRequest": {
+      "type": "object",
+      "properties": {
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxWallSeconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "maxTokens",
+        "maxWallSeconds"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "workRef",
+    "workBaselineRef",
+    "expectedPlanRevision",
+    "scenarioRef",
+    "triggerObservationRefs",
+    "reasonSummary",
+    "steps",
+    "budgetRequest"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Work 编排计划提议 v1（拟定）"
+}

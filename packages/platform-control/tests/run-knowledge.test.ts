@@ -25,6 +25,7 @@ const runBoundSeed: SafeSeed = {
     version: '1.0.0',
   },
 };
+const validatorPrincipal = { actorId: 'exec:control-suite', kind: 'validator' as const };
 const checker = createApprovedAbstractionChecker([{
   abstraction: runBoundSeed.abstraction,
   topics: runBoundSeed.topics,
@@ -93,7 +94,7 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
         ],
         execute: async (_r, c) => c.input,
       });
-      const receipt = await knowledge.validate({ pluginId: 'dm-listing' }, 'dm-listing.run-bound', captured.revision, 'run-bound-suite');
+      const receipt = await knowledge.validate({ pluginId: 'dm-listing' }, 'dm-listing.run-bound', captured.revision, 'run-bound-suite', validatorPrincipal);
       assert.equal(receipt.state, 'ACTIVE', '前置：窄声明候选已激活');
     } finally {
       knowledge.close();

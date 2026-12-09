@@ -73,7 +73,7 @@ test('known Listing domain errors keep the structured {ok:false, code, detail} e
   const manual = pluginTools().get('dm_listing_manual_methods');
   assert.ok(manual);
   const result = (await manual.execute(
-    { headersJson: '["a", 5]' },
+    { headersJson: '["a", 5]', runId: 'run-test' },
     { signal: new AbortController().signal },
   )) as { ok: boolean; code: string; detail: string };
   assert.equal(result.ok, false);
@@ -85,23 +85,51 @@ test('unknown errors propagate verbatim with their original identity instead of 
   const manual = pluginTools().get('dm_listing_manual_methods');
   assert.ok(manual);
   await assert.rejects(
-    manual.execute({ headersJson: '{oops' }, { signal: new AbortController().signal }),
+    manual.execute({ headersJson: '{oops', runId: 'run-test' }, { signal: new AbortController().signal }),
     (error: unknown) => error instanceof SyntaxError,
     'the original SyntaxError must reach the host pipeline unwrapped',
   );
 });
 
-// KT-0i/D-GAP7：检索面必须如实标注。省略 runId=活库（含未验证 CANDIDATE）；给出 runId=Run 固定快照
-// （只含 ACTIVE），绑定不可用时返回结构化失败，绝不静默回落活库。
-test('KT-0i: methods label the retrieval scope and never fall back to the live store', async () => {
+// H02-05/REG-06：受管消费必须 runId。省略/空白 runId=结构化拒绝（retrieval=NONE、KNOWLEDGE_RUN_ID_REQUIRED），
+// 不回落活库；给出 runId=Run 固定快照（只含 ACTIVE），绑定不可用时返回结构化失败，绝不静默回落活库。
+test('REG-06: methods require runId and never fall back to the live store', async () => {
   const live = pluginTools().get('dm_listing_scenario_methods');
   assert.ok(live);
-  const livePayload = (await live.execute({ topic: 'manual' }, { signal: new AbortController().signal })) as {
+  // 省略 runId：框架层（required）在 execute 之前拒绝，绝不触达活库。
+  await assert.rejects(
+    live.execute({ topic: 'manual' }, { signal: new AbortController().signal }),
+    (error: unknown) => (error as { name?: string }).name === 'ToolArgsError',
+  );
+  // 空白 runId：参数合同通过，执行期结构化拒绝（retrieval=NONE）。
+  const refused = (await live.execute({ topic: 'manual', runId: '   ' }, { signal: new AbortController().signal })) as {
     retrieval: string;
-    notice: string;
+    ok: boolean;
+    code: string;
+    detail: string;
   };
-  assert.equal(livePayload.retrieval, 'LIVE');
-  assert.match(livePayload.notice, /CANDIDATE/);
+  assert.equal(refused.retrieval, 'NONE');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
+  assert.match(refused.detail, /runId/);
+  // 参数合同：两个方法工具的 runId 都是必填（框架层在 execute 之前就会拒绝缺参调用）。
+  for (const name of ['dm_listing_manual_methods', 'dm_listing_scenario_methods']) {
+    const tool = pluginTools().get(name);
+    assert.ok(tool, `${name} is registered`);
+    const parameters = (tool as unknown as { parameters: { properties: Record<string, unknown>; required: string[] } }).parameters;
+    assert.ok(parameters.required.includes('runId'), `${name}.runId must be required`);
+  }
+  // 活库 search 桩一旦被调用即失败：无 runId 时绝不能触达活库。
+  const manual = pluginTools({ search: () => { throw new Error('LIVE_SEARCH_MUST_NOT_BE_CALLED'); } }).get('dm_listing_manual_methods');
+  assert.ok(manual);
+  const manualRefused = (await manual.execute({ headersJson: '[]', runId: '   ' }, { signal: new AbortController().signal })) as {
+    retrieval: string;
+    code: string;
+    columnHints: unknown;
+  };
+  assert.equal(manualRefused.retrieval, 'NONE');
+  assert.equal(manualRefused.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
+  assert.ok(Array.isArray(manualRefused.columnHints), '导航提示照常返回，不因缺 runId 丢失');
 
   const pinned = pluginTools({
     searchPinnedForRun: () => {

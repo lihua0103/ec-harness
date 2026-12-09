@@ -12,6 +12,7 @@
 铁律（2026-11-23 用户定调修订：**DVP 逻辑规则可读；真实临床项目信息仍禁读**）：
 
 > **2026-11-24 修订（用户定调：数据安全是用户自己开关的，与模型无关）**：下列第 1、3、5、6 条中的数据边界**只在数据安全开关开启时适用**。
+> **2026-12-05 声明更正（独立审计 §9.3 #2）**：该开关只约束训练/执行流程的人工与脚本行为，**产品代码不读取 `dataSecurity`**（`git grep dataSecurity -- packages plugins` 零命中；dm-dvp 仍把 Cover/Approval 标为 `readable: true`）。不得把它当作产品级脱敏能力或合规开关。
 > 开关是手动维护的 `.runtime/data-boundary.json`（`{ "dataSecurity": true | false }`），命令 `node .runtime/data-boundary.cjs on|off|status [--restart]` 或平台设置页「数据安全」卡片：
 > 开启（默认；文件缺失或损坏也按开启）——以上各条照旧生效；关闭——执行 agent 可直接读取真实项目内容，Cover / Approval / 人名 / 样例值原值返回。
 > 开关**不随模型目录变化**（之前"目录全是公司内部模型即全量"的自动判定已废弃）。当前状态：关闭。

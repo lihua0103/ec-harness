@@ -1,0 +1,11 @@
+{
+  "ticket": "H06-02",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：适配器契约、并行隔离与合成第二 Runtime；真实 Runtime 待 ADR",
+  "signer": "dev:admin",
+  "role": "ARCHITECT_OR_SECURITY",
+  "date": "2026-12-05",
+  "evidence_ref": "docs/H-DECISION-H06-20261205.md + packages/platform-control/src/runtime-adapter.ts",
+  "note": "开发阶段默认角色账号（synthetic）签署；真实第二 Runtime 的 ADR、许可证与并行证据须由具名重签。"
+}

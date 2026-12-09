@@ -6,7 +6,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { Workbook, type AlsSheetContent } from '@ec-clinical/platform-workbook';
 import {
-  parseChangeMark, parseBool, splitList, validateCrossFieldRule, validateFieldLevel, withLogicParse,
+  parseChangeMark, parseBool, splitList, validateCrossFieldRule, validateDynamic, validateFieldLevel, withLogicParse,
   type CrossFieldRule, type DvpDocument, type DynamicSpec,
   type FieldLevelSpec, type ManualReviewProgramming, type ManualReviewRule, type VersionRow,
 } from './rules.js';
@@ -42,6 +42,18 @@ export function classifySheet(name: string): { role: SheetRole; readable: boolea
   return { role: 'unknown', readable: false, note: 'UNRECOGNIZED_SHEET_PRESENCE_ONLY（仅记录存在）' };
 }
 
+/** 模板注册表缓存目录：写簿工具把平台注册母本落到这里供内部移植，它不是模型可读输入。
+ *  缓存里含已交付模板的真实规则行，读取会绕过"禁止读取已交付 DVP"的纪律（R3 审计缺陷）。 */
+const TEMPLATE_CACHE_DIR = '.dvp-template-cache';
+const TEMPLATE_CACHE_FILE = /^registry-v\d+-[a-f0-9]{12}\.xlsx$/i;
+
+/** 路径是否命中模板注册表缓存（目录段或缓存文件名，大小写不敏感）。 */
+export function isTemplateCachePath(path: string): boolean {
+  const parts = path.split(/[\\/]+/).filter(Boolean).map((part) => part.toLowerCase());
+  const name = parts[parts.length - 1] ?? '';
+  return parts.slice(0, -1).includes(TEMPLATE_CACHE_DIR) || TEMPLATE_CACHE_FILE.test(name);
+}
+
 /** 把调用方给的工作簿路径限定在操作者提供的目录内（真实路径比较，拒绝越界与非 .xlsx/.xlsm）。
  *  overview / parse 与通用读取（inputs.ts）共用同一条规则，不各写一份。 */
 export function locateInsideDirectory(directory: string, workbookPath: string): string {
@@ -52,6 +64,13 @@ export function locateInsideDirectory(directory: string, workbookPath: string): 
   try { real = realpathSync(candidate); } catch { throw new DvpError('WORKBOOK_NOT_FOUND'); }
   const prefix = base.endsWith(sep) ? base : base + sep;
   if (real !== base && !real.startsWith(prefix)) throw new DvpError('WORKBOOK_OUTSIDE_DIRECTORY');
+  if (isTemplateCachePath(real)) {
+    throw new DvpError(
+      'TEMPLATE_CACHE_READ_FORBIDDEN',
+      '模板注册表缓存（.dvp-template-cache/registry-*.xlsx）是写簿工具内部资产，含已交付模板的规则行，不是可读输入；'
+      + '请读取项目输入资料或本轮生成件，不要读取模板缓存。',
+    );
+  }
   const stat = statSync(real);
   if (!stat.isFile()) throw new DvpError('WORKBOOK_NOT_FILE');
   if (!/\.(xlsx|xlsm)$/i.test(real)) {
@@ -183,7 +202,9 @@ const MANUAL_REVIEW_SPECS: ColumnSpec[] = [
   { key: 'changeMark', pattern: /add\s*[/&-]\s*delete/i },
   { key: 'visits', pattern: /visits?\s*applied|visits?/i },
   { key: 'formName', pattern: /form\s*name/i },
-  { key: 'relatedFields', pattern: /related\s*fields?/i },
+  // 实物/交付件 MR 的 E 列头是 "Query Targeted Field"，programming 页是 "Related Fields"/"Field Name"。
+  // 只认 related 会漏掉实物列头，抽取侧 relatedFields 直接变成空串（R6 E 列 332/332 空的同类根因）。
+  { key: 'relatedFields', pattern: /related\s*fields?|query\s*targeted\s*field|field\s*name/i },
   { key: 'reportDescription', pattern: /report\s*description/i },
   { key: 'discrepancy', pattern: /discrepancy/i },
   { key: 'logic', pattern: /\blogic\b/i },
@@ -287,6 +308,9 @@ function buildManualReview(recs: RowRecord[], sheetName: string, isProgramming: 
     };
     if (!rule.id) rule.issues.push('MISSING_UNIQUE_ID');
     if (!rule.formName) rule.issues.push('MISSING_FORM_NAME');
+    // Query Targeted Field 是 MR 的行身份列：抽取侧也要按同一必填口径诊断，
+    // 不能只靠写簿层的整列空门禁（行级缺口会以 PARTIAL 漏过列级门禁）。
+    if (!rule.relatedFields) rule.issues.push('MISSING_TARGET_FIELD');
     if (!rule.reportDescription && !rule.discrepancyText) rule.issues.push('MISSING_REVIEW_DESCRIPTION');
     return rule;
   });
@@ -305,8 +329,8 @@ function buildDynamic(recs: RowRecord[]): DynamicSpec[] {
       condition: rec.get('condition'),
       issues: [],
     };
-    if (!spec.id) spec.issues.push('MISSING_UNIQUE_ID');
-    if (!spec.type) spec.issues.push('MISSING_TYPE');
+    // 与写簿/输入侧同一套行级必填口径：Discrepancy Text Message 是 Dynamic 的业务提示列。
+    spec.issues = validateDynamic(spec);
     return spec;
   });
 }

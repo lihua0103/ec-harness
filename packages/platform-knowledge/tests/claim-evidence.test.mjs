@@ -8,6 +8,7 @@ import { KnowledgeService, digest } from '../lib/index.js';
 import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
 const ctx = { pluginId: 'p' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 
 test('structured claim evidence binds claims to executed cases and rejects invalid references', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-claim-evidence-'));
@@ -33,7 +34,7 @@ test('structured claim evidence binds claims to executed cases and rejects inval
       ...base,
       coverage: [{ knowledgeId: 'claim.evidence', candidateDigest: rec.contentDigest, claims: ['claim-a'], evidence: [{ suiteId: 'evidence-suite', suiteVersion: '1.0.0', caseIds: ['pos', 'neg', 'bnd'] }] }],
     });
-    const receipt = await service.validate(ctx, 'claim.evidence', rec.revision, 'evidence-suite');
+    const receipt = await service.validate(ctx, 'claim.evidence', rec.revision, 'evidence-suite', validator);
     assert.equal(receipt.validationScope, 'CONTENT_CLAIMS');
     assert.equal(receipt.state, 'ACTIVE');
     assert.equal(receipt.claimEvidence.valid, true);
@@ -45,7 +46,7 @@ test('structured claim evidence binds claims to executed cases and rejects inval
       id: 'legacy-suite', knowledgeIds: ['legacy.evidence'],
       coverage: [{ knowledgeId: 'legacy.evidence', candidateDigest: legacy.contentDigest, claims: ['claim-legacy'] }],
     });
-    const legacyReceipt = await service.validate(ctx, 'legacy.evidence', legacy.revision, 'legacy-suite');
+    const legacyReceipt = await service.validate(ctx, 'legacy.evidence', legacy.revision, 'legacy-suite', validator);
     assert.equal(legacyReceipt.state, 'ACTIVE');
   } finally {
     service.close();

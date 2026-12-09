@@ -48,7 +48,7 @@ interface Tool {
 }
 
 /** 工具级桩：clinicalKnowledge.searchPinnedForRun 返回合成快照；platformControl 桩可选注入。 */
-function pluginTools(options: { platformControl?: Record<string, unknown> } = {}): Map<string, Tool> {
+function pluginTools(options: { platformControl?: Record<string, unknown>; snapshot?: readonly (SnapshotEntry & { cardMeta?: { scenarioFamily: string } })[] } = {}): Map<string, Tool> {
   const tools = new Map<string, Tool>();
   const child = {
     effect: () => {},
@@ -63,9 +63,10 @@ function pluginTools(options: { platformControl?: Record<string, unknown> } = {}
       void runId;
       const offset = pageOptions.offset ?? 0;
       const limit = pageOptions.limit ?? 100;
-      const items = SNAPSHOT.slice(offset, offset + limit).map((entry) => ({ ...entry, state: 'ACTIVE' }));
-      const next = offset + limit < SNAPSHOT.length ? offset + limit : null;
-      return { items, total: SNAPSHOT.length, offset, nextOffset: next, evidence: { snapshot: { digest: hex('snapshot'), total: SNAPSHOT.length } } };
+      const snapshot = options.snapshot ?? SNAPSHOT;
+      const items = snapshot.slice(offset, offset + limit).map((entry) => ({ ...entry, state: 'ACTIVE' }));
+      const next = offset + limit < snapshot.length ? offset + limit : null;
+      return { items, total: snapshot.length, offset, nextOffset: next, evidence: { snapshot: { digest: hex('snapshot'), total: snapshot.length } } };
     },
   };
   const ctx = {
@@ -86,6 +87,39 @@ function pluginTools(options: { platformControl?: Record<string, unknown> } = {}
 }
 
 const exec = { signal: new AbortController().signal };
+
+test('日期窗编制只采用当前 Run 内适用的已发布方法', async () => {
+  const card = { knowledgeId: 'dm-dvp.datewindow.anchor-unit-boundary', revision: 1, contentDigest: hex('window') };
+  const args = {
+    runId: 'run-synth-1', scenarioFamily: 'date-window',
+    availableArtifactsJson: '["PROTOCOL"]',
+    evidenceJson: JSON.stringify({ artifacts: [], forms: [], dateWindows: [
+      { windowId: 'W1', anchorVisit: 'V1', from: -2, to: 2, unit: 'day', includeEndpoints: true },
+    ] }),
+  };
+  const invoke = async (scenarioFamily?: string, extra = {}) => {
+    const snapshot = scenarioFamily ? [{ ...card, cardMeta: { scenarioFamily } }] : [];
+    const result = await pluginTools({ snapshot }).get('dm_dvp_materialize_card')!.execute({ ...args, ...extra }, exec);
+    return result as {
+      code?: string;
+      rules: { knowledgeRef?: SnapshotEntry; logic: string }[];
+      pending: { reason: string }[];
+    };
+  };
+  const direct = await invoke();
+  assert.equal(direct.rules.length, 1);
+  assert.equal(direct.rules[0].knowledgeRef, undefined);
+
+  const citation = { knowledgeRefJson: JSON.stringify(card) };
+  const receipt = await invoke('date-window', citation);
+  assert.deepEqual(receipt.rules.map(({ knowledgeRef }) => knowledgeRef), [card]);
+  assert.match(receipt.rules[0].logic, /-2\.\.2 day inclusive/);
+  assert.equal((await invoke('visit-applicability', citation)).code, 'KNOWLEDGE_REF_SCENARIO_MISMATCH');
+
+  const conflicted = await invoke('date-window', { ...citation, conflictsJson: '["synthetic-conflict"]' });
+  assert.deepEqual(conflicted.rules, []);
+  assert.equal(conflicted.pending[0].reason, 'knowledge_conflict_unresolved');
+});
 
 test('① 快照内引用通过：retrieved/used 真、validated 恒 false（工具成功不等于已验证）', () => {
   const matrix = buildReconciliationMatrix({

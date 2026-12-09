@@ -51,12 +51,15 @@ function visibleRow(row: Pick<RevisionRow, 'scope' | 'plugin_id' | 'project_id' 
 
 /** 发布感知路径：指针存在时快照 = 清单条目 ∪ 当前 project 域 ACTIVE 条目（剔除已撤回/非 ACTIVE/
  *  不可见/篡改/重复条目）。P0-10：发布指针不再吞没 project 域——清单只覆盖 plugin/shared 方法，
- *  project 专属条目始终随项目上下文注入，避免"发一条试点清单其余知识对全员消失"。 */
+ *  project 专属条目始终随项目上下文注入，避免"发一条试点清单其余知识对全员消失"。
+ *  H02-04 三态返回：undefined=无发布指针（合法回落活库 ACTIVE）；null=有指针但坏（清单条目全部
+ *  被撤回/摘要不匹配/不可见，且无 project 域条目可并入）→ 失败关闭，绝不回活库 ACTIVE；
+ *  数组=正常快照条目。 */
 function snapshotFromRelease(
   db: DatabaseSync,
   context: KnowledgeContext,
   tenantKey: { orgId: string; region: string },
-): KnowledgeRef[] | undefined {
+): KnowledgeRef[] | null | undefined {
   if (!tableExists(db, 'knowledge_release_pointers') || !tableExists(db, 'knowledge_releases')) return undefined;
   const pointer = db
     .prepare('SELECT release_id FROM knowledge_release_pointers WHERE plugin_id=? AND org_id=? AND region=?')
@@ -65,30 +68,45 @@ function snapshotFromRelease(
   const release = db
     .prepare('SELECT entries FROM knowledge_releases WHERE release_id=?')
     .get(String((pointer as Record<string, unknown>).release_id));
-  if (!release) return undefined;
+  // F-DANGLING-POINTER：指针行存在但指向的 release 行缺失 = 坏指针，必须失败关闭（null），
+  // 绝不能回落活库 ACTIVE（计划 §10 第 4 点：「故意损坏指针不能退回 LIVE」）。
+  if (!release) return null;
   let entries: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
   try {
     entries = JSON.parse(String((release as Record<string, unknown>).entries));
   } catch {
-    return undefined;
+    return null; // 清单正文损坏 = 坏指针，失败关闭
   }
-  if (!Array.isArray(entries)) return undefined;
+  if (!Array.isArray(entries)) return null; // 同上：清单形状非法不得回活库
+  // H02-04：合法空清单（发布时 entries 为空）→ 空快照（EMPTY），不是坏指针。
+  if (entries.length === 0) return [];
   const withdrawnTable = tableExists(db, 'knowledge_release_withdrawals');
   const withdrawn = db.prepare('SELECT 1 FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=?');
+  // H03-02：OPEN 重验请求 = 待重验且不可消费；受管快照必须排除，不能凭旧证据继续注入。
+  const revalidationTable = tableExists(db, 'knowledge_revalidation_requests');
+  const revalidationOpen = revalidationTable
+    ? db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'")
+    : undefined;
   const byRevision = db.prepare(
     'SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?',
   );
   const refs: KnowledgeRef[] = [];
   const seen = new Set<string>();
+  let allWithdrawn = true; // 空清单视为合法（entries.length===0 已提前返回 []）
   for (const entry of entries) {
-    if (typeof entry?.knowledgeId !== 'string' || !Number.isSafeInteger(entry?.revision)) continue;
+    if (typeof entry?.knowledgeId !== 'string' || !Number.isSafeInteger(entry?.revision)) {
+      allWithdrawn = false; // 形状非法 = 坏指针
+      continue;
+    }
     if (seen.has(entry.knowledgeId)) continue;
-    if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue;
+    seen.add(entry.knowledgeId);
+    if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue; // 合法撤回，不算指针损坏
+    allWithdrawn = false;
     const row = byRevision.get(entry.knowledgeId, entry.revision) as RevisionRow | undefined;
     if (!row) continue;
     if (row.state !== 'ACTIVE' || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
-    seen.add(entry.knowledgeId);
+    if (revalidationOpen?.get(entry.knowledgeId, entry.revision)) continue; // H03-02：待重验不可消费
     refs.push({ knowledgeId: row.id, revision: row.revision, contentDigest: row.digest });
   }
   // P0-10：并入当前 project 域 ACTIVE 条目（清单未覆盖的 project 专属方法不丢失）。
@@ -114,6 +132,9 @@ function snapshotFromRelease(
       refs.push({ knowledgeId: String(row.id), revision: Number(row.revision), contentDigest: String(row.digest) });
     }
   }
+  // H02-04：坏指针（有指针但清单条目存在不存在/摘要不匹配/不可见）→ null，失败关闭，
+  // 绝不回活库 ACTIVE。全部被合法撤回、或合法空清单 → 空快照（EMPTY），不算损坏。
+  if (refs.length === 0 && !allWithdrawn) return null;
   return refs;
 }
 
@@ -131,6 +152,7 @@ export function readSnapshot(path: string, context: KnowledgeContext): ReadOnlyS
     if (!tableExists(db, 'knowledge_revisions')) return undefined;
     const tenantKey = { orgId: context.orgId ?? '', region: context.region ?? '' };
     const releaseRefs = snapshotFromRelease(db, context, tenantKey);
+    if (releaseRefs === null) return undefined; // H02-04：有指针但坏 → 失败关闭，不回活库 ACTIVE。
     if (releaseRefs) {
       const cleanContext = Object.fromEntries(Object.entries(context).filter(([, v]) => v !== undefined));
       const body = { context: cleanContext, records: releaseRefs };
@@ -161,12 +183,18 @@ export function readSnapshot(path: string, context: KnowledgeContext): ReadOnlyS
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(' AND ')}` : '';
+    // H03-02：活库快照同样排除 OPEN 重验项（待重验 = 不可消费）。
+    const revalExclude = tableExists(db, 'knowledge_revalidation_requests')
+      ? `AND NOT EXISTS (SELECT 1 FROM knowledge_revalidation_requests rr
+           WHERE rr.knowledge_id=r.id AND rr.revision=r.revision AND rr.state='OPEN')`
+      : '';
     const rows = db
       .prepare(
         `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE' AND (
           r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
           OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
         ${tenantClause}
+        ${revalExclude}
         AND NOT EXISTS (
           SELECT 1 FROM knowledge_revisions newer WHERE newer.id = r.id AND newer.revision > r.revision
           AND newer.state='ACTIVE' AND (newer.scope='shared' OR (newer.plugin_id=? AND newer.scope='plugin')

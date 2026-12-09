@@ -9,6 +9,7 @@ import { PlatformControlService } from '../src/service.js';
 import { authorizeOpsReplay, backupControlStore, restoreBackup, verifyBackup, type OpsReplayAudit } from '../src/backup.js';
 import { PlatformError } from '../src/registry.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from '../src/policy.js';
+import { KnowledgeStore } from '@ec-clinical/platform-knowledge';
 import { draft } from './helpers.js';
 
 const operator: Principal = { actorId: 'session:backup', kind: 'operator' };
@@ -174,8 +175,10 @@ test('D27：从已验证备份恢复后 store 与产物的摘要、数据逐项�
     await writeFile(join(artifactsRoot, 'b.txt'), 'second artifact');
 
     // 合成 store：直接建表灌数据，避免依赖服务生命周期，专测 backup/restore 的字节与数据一致性。
+    // 备份入口（P0-1）要求带平台身份，因此写入控制面自己的 application_id/user_version。
     const seed = new DatabaseSync(storePath);
     try {
+      seed.exec('PRAGMA application_id=1162038092; PRAGMA user_version=1;');
       seed.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
       seed.exec("INSERT INTO items (name) VALUES ('alpha'), ('beta'), ('gamma')");
     } finally {
@@ -210,6 +213,76 @@ test('D27：从已验证备份恢复后 store 与产物的摘要、数据逐项�
       );
     } finally {
       restored.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('REG-12：知识库旁资产库（模板字节）纳入备份校验并可恢复；篡改资产阻止恢复', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-knowledge-assets-backup-'));
+  try {
+    const storePath = join(root, 'control.sqlite');
+    const seed = new DatabaseSync(storePath);
+    try {
+      seed.exec('PRAGMA application_id=1162038092; PRAGMA user_version=1;');
+      seed.exec('CREATE TABLE items (id INTEGER PRIMARY KEY)');
+    } finally {
+      seed.close();
+    }
+    const knowledgeDir = join(root, 'knowledge');
+    const knowledgePath = join(knowledgeDir, 'knowledge.sqlite');
+    const assetBytes = Buffer.from('synthetic template bytes');
+    const digest = sha256Hex(assetBytes);
+    const knowledge = new KnowledgeStore(knowledgePath);
+    try {
+      knowledge.templateInsert({
+        pluginId: 'dm-dvp', orgId: 'acme', region: 'eu', sha256: digest, asset: assetBytes,
+        registeredBy: 'user:operator', registeredAt: '2026-12-05T00:00:00.000Z',
+      });
+    } finally {
+      knowledge.close();
+    }
+
+    const backupDir = join(root, 'backup');
+    const backup = await backupControlStore({ storePath, knowledgeStorePath: knowledgePath, outDir: backupDir });
+    assert.deepEqual(
+      { files: backup.manifest.knowledgeAssets?.files, bytes: backup.manifest.knowledgeAssets?.bytes },
+      { files: 1, bytes: assetBytes.length },
+      '资产库必须写进同一份备份清单',
+    );
+    assert.equal((await verifyBackup(backupDir)).ok, true);
+
+    // 篡改备份内的资产字节 → 校验失败，恢复被阻止。
+    const tamperedDir = join(root, 'backup-tampered');
+    await backupControlStore({ storePath, knowledgeStorePath: knowledgePath, outDir: tamperedDir });
+    await writeFile(join(tamperedDir, 'knowledge-assets', `${digest}.bin`), 'tampered');
+    const tampered = await verifyBackup(tamperedDir);
+    assert.equal(tampered.ok, false);
+    assert.ok(tampered.problems.includes('KNOWLEDGE_ASSET_DIGEST_MISMATCH'));
+    await assert.rejects(
+      restoreBackup({
+        backupDir: tamperedDir,
+        targetStorePath: join(root, 'unused', 'control.sqlite'),
+        targetKnowledgePath: join(root, 'unused', 'knowledge.sqlite'),
+      }),
+      (error: unknown) => (error as { code?: string }).code === 'BACKUP_VERIFY_FAILED',
+    );
+
+    // 正常恢复：资产文件落在知识库旁，重新打开可解析同一模板字节。
+    const restoredKnowledge = join(root, 'restored', 'knowledge', 'knowledge.sqlite');
+    await restoreBackup({
+      backupDir,
+      targetStorePath: join(root, 'restored', 'control.sqlite'),
+      targetKnowledgePath: restoredKnowledge,
+    });
+    assert.deepEqual(await readFile(join(root, 'restored', 'knowledge', 'knowledge-assets', `${digest}.bin`)), assetBytes);
+    const reopened = new KnowledgeStore(restoredKnowledge);
+    try {
+      const latest = reopened.templateResolveLatest({ orgId: 'acme', region: 'eu' }, 'dm-dvp');
+      assert.deepEqual(latest?.record.asset, assetBytes, '恢复后模板字节必须可读回');
+    } finally {
+      reopened.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

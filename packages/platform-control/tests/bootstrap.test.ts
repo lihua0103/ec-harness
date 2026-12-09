@@ -16,6 +16,7 @@ import type { Config } from '../src/config.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 
+const validatorPrincipal = { actorId: 'exec:bootstrap-suite', kind: 'validator' as const };
 const operator = (orgId?: string, region?: string): Principal => ({
   actorId: 'session:bootstrap',
   kind: 'operator',
@@ -95,7 +96,7 @@ const setup = async (config: Config = {}, executor?: RunExecutor): Promise<Ctx> 
       ],
       execute: async (_r, c) => c.input,
     });
-    const receipt = await knowledge.validate(context, id, captured.revision, `suite-${orgId}`);
+    const receipt = await knowledge.validate(context, id, captured.revision, `suite-${orgId}`, validatorPrincipal);
     assert.equal(receipt.state, 'ACTIVE');
   };
   await activate('acme.method', 'acme', 'eu');
@@ -114,8 +115,47 @@ const teardown = async (ctx: Ctx) => {
   await rm(ctx.root, { recursive: true, force: true });
 };
 
-test('enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records', async () => {
-  const ctx = await setup({ knowledgeScope: { mode: 'enterprise' } });
+test('hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only file port', async () => {
+  const ctx = await setup({ knowledgeServiceUrl: 'http://127.0.0.1:4310' });
+  try {
+    const work = ctx.service.createWork(
+      { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 't' },
+      operator(),
+    );
+    // knowledgeServiceUrl + knowledgeStorePath → 混合装配：Run 绑定必须继续走文件口（同一权威库
+    // 只读快照），而不是被 service 策略失败关闭——这是常驻权威服务拓扑下 Run 侧的存续路径。
+    const run = ctx.service.createWorkRun(work.workId, {}, operator());
+    assert.ok(run.runId, 'hybrid assembly must keep file-port bindings working');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('service-only assembly keeps refusing run binding creation without a sync binder (D14)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-bootstrap-'));
+  const knowledgePath = join(root, 'platform', 'knowledge.sqlite');
+  const knowledge = new KnowledgeService(knowledgePath, {});
+  const service = new PlatformControlService(join(root, 'control.sqlite'), new IdleExecutor());
+  try {
+    configureControlService(service, { knowledgeServiceUrl: 'http://127.0.0.1:4310' });
+    service.registerApp(knowledgeDraft(), operator());
+    service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator());
+    const work = service.createWork(
+      { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 't' },
+      operator(),
+    );
+    assert.throws(
+      () => service.createWorkRun(work.workId, {}, operator()),
+      isPlatformError('RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE'),
+    );
+  } finally {
+    service.close();
+    knowledge.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records', async () => {  const ctx = await setup({ knowledgeScope: { mode: 'enterprise' } });
   try {
     const work = ctx.service.createWork(
       { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 't' },

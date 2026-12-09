@@ -63,8 +63,8 @@
     },
     {
       "path": "rerun-record.json",
-      "sha256": "5b9baf513ed94b2557874b8fe115af306438c8e286d0ac82aa9ab1d3ac4ae210",
-      "bytes": 25652,
+      "sha256": "9fb0bfe315a8f3c020964ebbd62bde5421e7f3228aa906261c150da695db1609",
+      "bytes": 25653,
       "nature": "rerun-record",
       "source": "synthetic (D13 fixtures; no real patient data)",
       "description": "换批对账与引擎复跑机器记录（逐批/逐行/12 项/9 用例/NOT_RUN）"

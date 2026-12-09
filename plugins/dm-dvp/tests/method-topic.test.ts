@@ -42,8 +42,8 @@ test('没给或归不进去：检索全部主题并如实标记', () => {
 
 test('工具参数不再用 enum/required 把校验挡在执行之前', () => {
   const host = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
-  const block = host.slice(host.indexOf("name: 'dm_dvp_methods'"), host.indexOf("name: 'dm_dvp_overview'"));
-  const topicParam = block.slice(block.indexOf('topic: {'), block.indexOf('projectId: {'));
+  const block = host.slice(host.indexOf("name: 'dm_dvp_methods'"), host.indexOf("name: 'dm_dvp_materialize_card'"));
+  const topicParam = block.slice(block.indexOf('topic: {'), block.indexOf('scenarioFamily: {'));
   assert.ok(topicParam.length > 0, '找到 topic 参数定义');
   assert.ok(!/enum:/.test(topicParam), 'topic 不再是硬枚举');
   assert.ok(!/required: true/.test(topicParam), 'topic 不再必填');

@@ -4,13 +4,14 @@
 // 全部合成母本与合成规则，不指向任何真实项目。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
 import { writeDvpWorkbook } from '../src/write.js';
 import type { WriteResult } from '../src/write.js';
 import { workbookSheetRowValues } from '../src/template-xlsx.js';
+import { DvpError } from '../src/parse.js';
 
 /** 最小合成母本：单页 Edit Checks，表头行 + 1 行带样式的骨架行。表头 inlineStr，逐列可配。 */
 function buildMother(headers: readonly string[]): Buffer {
@@ -62,7 +63,15 @@ function ecRow(id: string, visits: unknown): Record<string, unknown> {
 
 function writeWithMother(dir: string, name: string, headers: readonly string[], crossField: Record<string, unknown>[]): WriteResult {
   writeFileSync(join(dir, 'mother.xlsx'), buildMother(headers));
-  return writeDvpWorkbook(dir, name, JSON.stringify({ template: { templatePath: 'mother.xlsx' }, crossField }));
+  // 显式声明本测试的单页映射（母本仅 Edit Checks 页）：缺省四页映射会把其余缺失页记为
+  // MAPPING_FAILED，与保真终局化用例无关。
+  return writeDvpWorkbook(dir, name, JSON.stringify({
+    template: {
+      templatePath: 'mother.xlsx',
+      templateMapping: [{ templateSheet: 'Edit Checks', generatedSheet: 'Edit Checks' }],
+    },
+    crossField,
+  }));
 }
 
 test('验收主用例：母本义务列形近但语义不同 → 生成列未落位 → 保真对最终文件报 ALL_EMPTY，通知一致', () => {
@@ -167,6 +176,61 @@ test('落盘字节独立复核：未落位义务列的单元格确无内联文�
     assert.doesNotMatch(xml, /<c r="C2"[^>]*>[^<]*<is>/, 'C2 无内联文本');
     assert.doesNotMatch(xml, /<c r="C3"[^>]*>[^<]*<is>/, 'C3 无内联文本');
     assert.match(xml, /<c r="A2"[^>]*t="inlineStr">/, 'A2（映射列）确有生成值');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R6 回归：母本 Query Targeted Field 整列空 → REQUIRED_COLUMN_ALL_EMPTY，拒绝落盘且可重试', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-required-target-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildMother([
+      'Unique ID (provided by DBD)', 'Form Name', 'Query Targeted Field', 'Discrepancy Text Message', 'Logic',
+    ]));
+    const document = (targetField: string): string => JSON.stringify({
+      template: { templatePath: 'mother.xlsx', templateMapping: [{ templateSheet: 'Edit Checks', generatedSheet: 'Edit Checks' }] },
+      crossField: [{
+        id: 'EC-R01', formName: 'Adverse Event', targetField,
+        relatedFields: ['AE Start Date'], queryType: 'Date',
+        discrepancyText: 'End date precedes start date.', logic: 'fire when AE End Date < AE Start Date',
+      }],
+    });
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'out.xlsx', document('')),
+      (e: unknown) => e instanceof DvpError && e.code === 'REQUIRED_COLUMN_ALL_EMPTY',
+      'Query Targeted Field 整列空必须拒绝落盘',
+    );
+    assert.equal(existsSync(join(dir, 'out.xlsx')), false, '拒绝发生在落盘前，零产物');
+    // 同一目录补齐后重试成功：拒绝不消耗一次写簿配额。
+    const result = writeDvpWorkbook(dir, 'out.xlsx', document('AE End Date'));
+    assert.equal(result.template?.receipts[0]?.status, 'TRANSPLANTED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R6 回归：母本 Discrepancy Text Message 整列空 → REQUIRED_COLUMN_ALL_EMPTY，拒绝落盘', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-required-discrepancy-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildMother([
+      'Unique ID (provided by DBD)', 'Form Name', 'Query Targeted Field', 'Discrepancy Text Message', 'Logic',
+    ]));
+    const document = (discrepancyText: string): string => JSON.stringify({
+      template: { templatePath: 'mother.xlsx', templateMapping: [{ templateSheet: 'Edit Checks', generatedSheet: 'Edit Checks' }] },
+      crossField: [{
+        id: 'EC-R01', formName: 'Adverse Event', targetField: 'AE End Date',
+        relatedFields: ['AE Start Date'], queryType: 'Date',
+        discrepancyText, logic: 'fire when AE End Date < AE Start Date',
+      }],
+    });
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'out.xlsx', document('')),
+      (e: unknown) => e instanceof DvpError && e.code === 'REQUIRED_COLUMN_ALL_EMPTY',
+      'Discrepancy Text Message 整列空必须拒绝落盘',
+    );
+    assert.equal(existsSync(join(dir, 'out.xlsx')), false, '拒绝发生在落盘前，零产物');
+    const result = writeDvpWorkbook(dir, 'out.xlsx', document('End date precedes start date.'));
+    assert.equal(result.template?.receipts[0]?.status, 'TRANSPLANTED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

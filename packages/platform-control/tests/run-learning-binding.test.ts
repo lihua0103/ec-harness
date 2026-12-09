@@ -14,6 +14,7 @@ import type { Config } from '../src/config.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 
+const validatorPrincipal = { actorId: 'exec:control-suite', kind: 'validator' as const };
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
@@ -60,7 +61,7 @@ const activate = (knowledge: KnowledgeService, id: string) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  return knowledge.validate(context, id, captured.revision, `suite-${id}`);
+  return knowledge.validate(context, id, captured.revision, `suite-${id}`, validatorPrincipal);
 };
 
 const setup = async (config: Config = {}): Promise<Ctx> => {

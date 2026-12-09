@@ -1,0 +1,480 @@
+{
+  "ticket": "H05-02",
+  "title": "自动发布分档 · 演练（合成夹具）",
+  "evidenceType": "H（工程合成证据；不含真实受众审批、真实观测窗口或真实临床正文）",
+  "generatedAt": "2026-12-05T15:23:17.937Z",
+  "gitCommit": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+  "environment": {
+    "node": "v24.9.0",
+    "platform": "win32 10.0.26200",
+    "sqlite": "node:sqlite (DatabaseSync)",
+    "fixtureRoot": "h05-02-staging-Jyvucx",
+    "serviceSources": [
+      "packages/platform-knowledge/src/release.ts",
+      "packages/platform-knowledge/src/service.ts",
+      "packages/platform-knowledge/src/snapshot-readonly.ts"
+    ]
+  },
+  "implementationFacts": {
+    "stagePersistence": "NOT_PERSISTED",
+    "note": "advanceReleaseStage 返回阶段结论但不写库；knowledge_releases 无 stage 列。业务可见性由发布指针（readSnapshot）派生，因此 shadow/canary 的“无业务副作用”以指针与快照事实断言，而不是假设存在独立的 stage 状态机持久化。",
+    "policyFixtureApproval": "所有 ReleasePolicy.approvedBy 都是 fixture:h05-staging/NOT-AN-ORGANIZATION-SIGNATURE，是合成夹具标记，不构成组织批准或签署；本脚本不生成任何签署记录。"
+  },
+  "signoffs": {
+    "release_owner": null,
+    "audience_approver": null
+  },
+  "cases": [
+    {
+      "id": "SHADOW_NO_BUSINESS_SIDE_EFFECT",
+      "title": "shadow 无业务副作用：SHADOW 阶段受管快照不含新条目",
+      "status": "PASS",
+      "assertions": [
+        {
+          "name": "基线快照条目",
+          "expected": [
+            "h05.staging.base@1"
+          ],
+          "actual": [
+            "h05.staging.base@1"
+          ],
+          "ok": true
+        },
+        {
+          "name": "指针存在时活库新条目不被快照自动纳入",
+          "expected": "不包含 h05.staging.shadow-new",
+          "actual": "不包含",
+          "ok": true
+        },
+        {
+          "name": "阶段结论",
+          "expected": "SHADOW",
+          "actual": "SHADOW",
+          "ok": true
+        },
+        {
+          "name": "阶段推进不改指针",
+          "expected": "{\"releaseId\":\"49ed578d-124d-4ca2-9f23-2585aaa0008a\",\"version\":1,\"manifestDigest\":\"4fa0f25884f6fceaf6fe231ebff0426d6e8d6aa088905aab20cb9d99d6f036ce\"}",
+          "actual": "{\"releaseId\":\"49ed578d-124d-4ca2-9f23-2585aaa0008a\",\"version\":1,\"manifestDigest\":\"4fa0f25884f6fceaf6fe231ebff0426d6e8d6aa088905aab20cb9d99d6f036ce\"}",
+          "ok": true
+        },
+        {
+          "name": "阶段推进不改清单",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "SHADOW 阶段快照与基线一致",
+          "expected": [
+            "h05.staging.base@1"
+          ],
+          "actual": [
+            "h05.staging.base@1"
+          ],
+          "ok": true
+        },
+        {
+          "name": "SHADOW 阶段快照不含新条目",
+          "expected": "不包含 h05.staging.shadow-new",
+          "actual": "不包含",
+          "ok": true
+        },
+        {
+          "name": "无发布指针的插件上下文无条目",
+          "expected": [],
+          "actual": [],
+          "ok": true
+        },
+        {
+          "name": "探针：发布含新条目的清单后新条目立即对快照可见（记录实现事实，非验收门）",
+          "expected": "true（实现事实）",
+          "actual": true,
+          "ok": true
+        }
+      ],
+      "facts": {
+        "baseEntry": "h05.staging.base@1",
+        "shadowEntry": "h05.staging.shadow-new@1",
+        "basePointerVersion": 1,
+        "snapshotBeforeShadow": [
+          "h05.staging.base@1"
+        ],
+        "snapshotDuringShadow": [
+          "h05.staging.base@1"
+        ],
+        "stagePersisted": false,
+        "stagePersistenceNote": "release 表无 stage 列；SHADOW 仅为校验结论，业务可见性由指针派生",
+        "isolatedSnapshot": [],
+        "shadowPublishProbe": {
+          "releaseId": "d987abbe-f08e-4eb4-9cfd-8124cd4466a4",
+          "pointerVersion": 2,
+          "snapshotAfterPublish": [
+            "h05.staging.base@1",
+            "h05.staging.shadow-new@1"
+          ],
+          "newEntryVisibleImmediately": true
+        }
+      },
+      "error": null,
+      "conformance": "PARTIAL_AS_STATED"
+    },
+    {
+      "id": "CANARY_THRESHOLDS",
+      "title": "canary 阈值：样本/窗口不足拒绝；达标进入 CANARY",
+      "status": "PASS",
+      "assertions": [
+        {
+          "name": "样本不足被拒绝",
+          "expected": "RELEASE_CANARY_SAMPLES_INSUFFICIENT",
+          "actual": "RELEASE_CANARY_SAMPLES_INSUFFICIENT",
+          "ok": true
+        },
+        {
+          "name": "观测窗口不足被拒绝",
+          "expected": "RELEASE_OBSERVATION_WINDOW_SHORT",
+          "actual": "RELEASE_OBSERVATION_WINDOW_SHORT",
+          "ok": true
+        },
+        {
+          "name": "达标进入 CANARY",
+          "expected": "CANARY",
+          "actual": "CANARY",
+          "ok": true
+        },
+        {
+          "name": "恰好达到下限也通过",
+          "expected": "CANARY",
+          "actual": "CANARY",
+          "ok": true
+        },
+        {
+          "name": "未配置阈值时无额外门（顺序仍强制）",
+          "expected": "CANARY",
+          "actual": "CANARY",
+          "ok": true
+        },
+        {
+          "name": "跳级被拒绝",
+          "expected": "RELEASE_STAGE_ORDER_INVALID",
+          "actual": "RELEASE_STAGE_ORDER_INVALID",
+          "ok": true
+        }
+      ],
+      "facts": {
+        "releaseId": "79b86d7a-3ebe-4497-bf19-4e5bc953eabb",
+        "policy": {
+          "minCanarySamples": 10,
+          "minObservationMs": 1000
+        },
+        "samplesInsufficient": "RELEASE_CANARY_SAMPLES_INSUFFICIENT",
+        "windowShort": "RELEASE_OBSERVATION_WINDOW_SHORT",
+        "canaryAccepted": "CANARY"
+      },
+      "error": null,
+      "conformance": "AS_STATED"
+    },
+    {
+      "id": "REGRESSION_ALARM",
+      "title": "回归报警：regression=true → RELEASE_METRICS_REGRESSED，阶段不推进",
+      "status": "PASS",
+      "assertions": [
+        {
+          "name": "回归被拒绝",
+          "expected": "RELEASE_METRICS_REGRESSED",
+          "actual": "RELEASE_METRICS_REGRESSED",
+          "ok": true
+        },
+        {
+          "name": "回归拒绝不改指针",
+          "expected": "{\"releaseId\":\"43ab8954-6b4f-4fc1-a414-7fdffa6079f4\",\"version\":4,\"manifestDigest\":\"1096f5656e7178c1b5e67692990b12ef5fa2263986ca072072657e4a5aa94fc0\"}",
+          "actual": "{\"releaseId\":\"43ab8954-6b4f-4fc1-a414-7fdffa6079f4\",\"version\":4,\"manifestDigest\":\"1096f5656e7178c1b5e67692990b12ef5fa2263986ca072072657e4a5aa94fc0\"}",
+          "ok": true
+        },
+        {
+          "name": "无回归时进入 CANARY",
+          "expected": "CANARY",
+          "actual": "CANARY",
+          "ok": true
+        },
+        {
+          "name": "ACTIVE 晋级也受回归门约束",
+          "expected": "RELEASE_METRICS_REGRESSED",
+          "actual": "RELEASE_METRICS_REGRESSED",
+          "ok": true
+        }
+      ],
+      "facts": {
+        "releaseId": "43ab8954-6b4f-4fc1-a414-7fdffa6079f4",
+        "regressionError": "RELEASE_METRICS_REGRESSED",
+        "pointerUnchanged": true
+      },
+      "error": null,
+      "conformance": "AS_STATED"
+    },
+    {
+      "id": "A5_EXPLICIT_APPROVAL",
+      "title": "A5 需显式批准：allowDefaultPromote=false 时推进 ACTIVE 抛 RELEASE_POLICY_DENIED",
+      "status": "PASS",
+      "assertions": [
+        {
+          "name": "A5 未授权被拒绝",
+          "expected": "RELEASE_POLICY_DENIED",
+          "actual": "RELEASE_POLICY_DENIED",
+          "ok": true
+        },
+        {
+          "name": "releasePolicyUsable(default) 结论",
+          "expected": {
+            "ok": false,
+            "reason": "RELEASE_POLICY_DENIED"
+          },
+          "actual": {
+            "ok": false,
+            "reason": "RELEASE_POLICY_DENIED"
+          },
+          "ok": true
+        },
+        {
+          "name": "A4 受众位仍可用",
+          "expected": {
+            "ok": true
+          },
+          "actual": {
+            "ok": true
+          },
+          "ok": true
+        },
+        {
+          "name": "显式批准后允许 ACTIVE",
+          "expected": "ACTIVE",
+          "actual": "ACTIVE",
+          "ok": true
+        },
+        {
+          "name": "无策略推进 ACTIVE 被拒绝",
+          "expected": "RELEASE_POLICY_MISSING",
+          "actual": "RELEASE_POLICY_MISSING",
+          "ok": true
+        },
+        {
+          "name": "批准主体为空被拒绝",
+          "expected": "RELEASE_POLICY_UNAPPROVED",
+          "actual": "RELEASE_POLICY_UNAPPROVED",
+          "ok": true
+        }
+      ],
+      "facts": {
+        "releaseId": "97ecb282-938d-47c0-bdb4-f7f6021a13c3",
+        "deniedError": "RELEASE_POLICY_DENIED",
+        "missingError": "RELEASE_POLICY_MISSING",
+        "blankApproverError": "RELEASE_POLICY_UNAPPROVED",
+        "explicitApprovalStage": "ACTIVE"
+      },
+      "error": null,
+      "conformance": "AS_STATED"
+    },
+    {
+      "id": "SHRINK_AND_WITHDRAW",
+      "title": "缩减保护 + 撤回：超限缩减被拒绝；撤回后快照不再返回该条目",
+      "status": "PASS",
+      "assertions": [
+        {
+          "name": "三条清单发布成功",
+          "expected": 3,
+          "actual": 3,
+          "ok": true
+        },
+        {
+          "name": "快照包含三条",
+          "expected": 3,
+          "actual": 3,
+          "ok": true
+        },
+        {
+          "name": "超限缩减被拒绝",
+          "expected": "RELEASE_SHRINK_BLOCKED",
+          "actual": "RELEASE_SHRINK_BLOCKED",
+          "ok": true
+        },
+        {
+          "name": "缩减拒绝后指针不变",
+          "expected": "{\"releaseId\":\"05bbde84-b3eb-47a6-8295-79bbd2cc62e1\",\"version\":6,\"manifestDigest\":\"fa49683b3629aecaa7a3974de7a1d773c8e50ce1927b38d1695b61f57bc82470\"}",
+          "actual": "{\"releaseId\":\"05bbde84-b3eb-47a6-8295-79bbd2cc62e1\",\"version\":6,\"manifestDigest\":\"fa49683b3629aecaa7a3974de7a1d773c8e50ce1927b38d1695b61f57bc82470\"}",
+          "ok": true
+        },
+        {
+          "name": "releaseShrinkAllowed 直接结论",
+          "expected": {
+            "ok": false,
+            "reason": "RELEASE_SHRINK_BLOCKED",
+            "removed": 2
+          },
+          "actual": {
+            "ok": false,
+            "reason": "RELEASE_SHRINK_BLOCKED",
+            "removed": 2
+          },
+          "ok": true
+        },
+        {
+          "name": "比例超限缩减被拒绝",
+          "expected": "RELEASE_SHRINK_BLOCKED",
+          "actual": "RELEASE_SHRINK_BLOCKED",
+          "ok": true
+        },
+        {
+          "name": "上限内缩减成功",
+          "expected": 2,
+          "actual": 2,
+          "ok": true
+        },
+        {
+          "name": "撤回条目数",
+          "expected": 2,
+          "actual": 2,
+          "ok": true
+        },
+        {
+          "name": "撤回后快照不再返回 f",
+          "expected": "不包含 h05.staging.shrink-a",
+          "actual": "不包含",
+          "ok": true
+        },
+        {
+          "name": "撤回后快照不再返回 g",
+          "expected": "不包含 h05.staging.shrink-b",
+          "actual": "不包含",
+          "ok": true
+        },
+        {
+          "name": "撤回后快照条目数（合法空集）",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "回滚到已撤回清单被拒绝",
+          "expected": "RELEASE_ROLLBACK_TARGET_WITHDRAWN",
+          "actual": "RELEASE_ROLLBACK_TARGET_WITHDRAWN",
+          "ok": true
+        }
+      ],
+      "facts": {
+        "fullReleaseEntries": 3,
+        "shrinkBlockedError": "RELEASE_SHRINK_BLOCKED",
+        "ratioBlockedError": "RELEASE_SHRINK_BLOCKED",
+        "trimmedEntries": 2,
+        "withdrawnEntries": 2,
+        "snapshotAfterWithdraw": [],
+        "rollbackError": "RELEASE_ROLLBACK_TARGET_WITHDRAWN"
+      },
+      "error": null,
+      "conformance": "AS_STATED"
+    },
+    {
+      "id": "POLICY_EXPIRED",
+      "title": "策略过期：expiresAt 已过 → RELEASE_POLICY_EXPIRED，且指针不变",
+      "status": "PASS",
+      "assertions": [
+        {
+          "name": "有效策略发布成功",
+          "expected": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+          "actual": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+          "ok": true
+        },
+        {
+          "name": "过期策略发布被拒绝",
+          "expected": "RELEASE_POLICY_EXPIRED",
+          "actual": "RELEASE_POLICY_EXPIRED",
+          "ok": true
+        },
+        {
+          "name": "过期拒绝后指针不变",
+          "expected": "{\"releaseId\":\"2594a88d-26ab-4e54-8405-bbb366ad1e0d\",\"version\":8,\"manifestDigest\":\"0dff20cce394dfc539e08647d15efd0e3f1901141a7fbb372709ceba63c2c7ab\"}",
+          "actual": "{\"releaseId\":\"2594a88d-26ab-4e54-8405-bbb366ad1e0d\",\"version\":8,\"manifestDigest\":\"0dff20cce394dfc539e08647d15efd0e3f1901141a7fbb372709ceba63c2c7ab\"}",
+          "ok": true
+        },
+        {
+          "name": "过期策略阶段推进被拒绝",
+          "expected": "RELEASE_POLICY_EXPIRED",
+          "actual": "RELEASE_POLICY_EXPIRED",
+          "ok": true
+        },
+        {
+          "name": "releasePolicyUsable(expired) 结论",
+          "expected": {
+            "ok": false,
+            "reason": "RELEASE_POLICY_EXPIRED"
+          },
+          "actual": {
+            "ok": false,
+            "reason": "RELEASE_POLICY_EXPIRED"
+          },
+          "ok": true
+        },
+        {
+          "name": "非法到期时间被拒绝",
+          "expected": "RELEASE_POLICY_EXPIRED",
+          "actual": "RELEASE_POLICY_EXPIRED",
+          "ok": true
+        }
+      ],
+      "facts": {
+        "releaseId": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+        "pointerBefore": {
+          "version": 8,
+          "releaseId": "2594a88d-26ab-4e54-8405-bbb366ad1e0d"
+        },
+        "pointerAfter": {
+          "releaseId": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+          "version": 8,
+          "manifestDigest": "0dff20cce394dfc539e08647d15efd0e3f1901141a7fbb372709ceba63c2c7ab"
+        },
+        "expiredPublishError": "RELEASE_POLICY_EXPIRED",
+        "expiredStageError": "RELEASE_POLICY_EXPIRED",
+        "invalidExpiryError": "RELEASE_POLICY_EXPIRED"
+      },
+      "error": null,
+      "conformance": "AS_STATED"
+    }
+  ],
+  "conformanceGaps": [
+    {
+      "requirement": "shadow 无业务副作用：发布后处于 SHADOW 阶段时受管快照不含新条目",
+      "status": "NOT_IMPLEMENTED_AS_STATED",
+      "detail": "publishRelease 在同一事务内立即切换发布指针，readSnapshot 按指针派生业务可见性；advanceReleaseStage 是纯校验函数且 knowledge_releases 无 stage 列，SHADOW/CANARY 阶段不落库。因此无法构造“已发布但处于 SHADOW 且业务不可见”的状态。本子项可验证的等价保证是：未进入发布清单的已激活条目对受管快照不可见；且把阶段推进到 SHADOW 不会改动指针或清单。",
+      "probe": {
+        "releaseId": "d987abbe-f08e-4eb4-9cfd-8124cd4466a4",
+        "pointerVersion": 2,
+        "snapshotExposedNewEntry": true
+      }
+    }
+  ],
+  "summary": {
+    "total": 6,
+    "pass": 6,
+    "fail": 0,
+    "status": "PASS",
+    "failedItems": [],
+    "conformance": {
+      "asStated": 5,
+      "partial": 1,
+      "gapItems": [
+        {
+          "id": "SHADOW_NO_BUSINESS_SIDE_EFFECT",
+          "conformance": "PARTIAL_AS_STATED"
+        }
+      ],
+      "verdict": "断言全绿，但 SHADOW_NO_BUSINESS_SIDE_EFFECT 只达到等价保证（见 conformanceGaps）；不得据此宣称“shadow 阶段业务不可见”已按原文实现。"
+    }
+  },
+  "notCovered": [
+    "组织发布策略签署（release_owner）与受众审批（audience_approver）——signoffs 留空 null",
+    "真实受众范围：本演练 audience 为合成标记 pilot-h05/default，未接真实身份/项目授权",
+    "真实观测窗口时长与 canary 样本阈值：本演练为合成数字（10 样本 / 1000ms）",
+    "生产环境的自动晋级编排器（本构建只有阶段推进校验函数与指针 API，没有常驻自动晋级进程）",
+    "真实影子执行环境（隔离 shadow Run）与真实回归指标来源",
+    "真实临床正文、真实项目数据、生产库与凭据（硬约束：一律不读）"
+  ]
+}

@@ -4,6 +4,7 @@
  *  错误日志只记代码与路径，不记录查询词或正文。 */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { KnowledgeService } from './service.js';
+import { TEMPLATE_MAX_BASE64_CHARS } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { LearningCaseSourceEvent, LearningCaseStatus, KnowledgeReleaseRecord } from './learning.js';
 import type { ValidationReceiptV2 } from './validation-protocol.js';
@@ -28,13 +29,23 @@ export function headerIdentityAuthenticator(options: { token?: string } = {}): K
     if (!subject || subject.length > 160) throw new Error('KNOWLEDGE_AUTH_SUBJECT_REQUIRED');
     const orgId = headerValue(request, 'x-dsh-org');
     const region = headerValue(request, 'x-dsh-region');
+    // 主体种类来自同一转发头通道（x-dsh-kind，封闭词汇表；形状不符一律忽略）。
+    // 该通道里 subject 本就是客户端声明并由服务端采信的同一信任级别——kind 头不构成越权升级；
+    // 服务凭据通道（credentialAuthenticator）不读本头，种类仍只来自服务端映射（DSH-006）。
+    // 没有它，operator/service 门控路由（验证泵、审计锚点等）在 header 通道拓扑下永远不可达。
+    const kindHeader = headerValue(request, 'x-dsh-kind');
+    const kind = kindHeader !== undefined && KNOWLEDGE_PRINCIPAL_KINDS.has(kindHeader) ? kindHeader : undefined;
     return {
       actorId: subject,
+      ...(kind !== undefined ? { kind: kind as KnowledgePrincipal['kind'] } : {}),
       ...(orgId !== undefined ? { orgId } : {}),
       ...(region !== undefined ? { region } : {}),
     };
   };
 }
+
+/** header 通道可声明的主体种类（封闭词汇表；与主体 kind 的合法集合一致）。 */
+const KNOWLEDGE_PRINCIPAL_KINDS = new Set(['operator', 'service', 'agent', 'validator', 'employee']);
 
 /** 服务间凭据条目（DSH-006）：token → 固定主体的封闭映射。主体种类/身份完全来自此配置，
  *  连接转发头与请求体一律不参与——绝不信任客户端自报的 kind/actor/org。 */
@@ -76,6 +87,8 @@ const NOT_FOUND_CODES = new Set([
   // D05 B/R：不存在或跨租户掩蔽
   'KNOWLEDGE_BIND_NOT_FOUND',
   'KNOWLEDGE_BIND_RUN_NOT_FOUND',
+  // v11 模板注册表 / 缺陷 b 项目枚举
+  'TEMPLATE_VERSION_NOT_FOUND',
 ]);
 const CONFLICT_CODES = new Set([
   'PREFERENCE_REVISION_STALE',
@@ -100,20 +113,44 @@ const CONFLICT_CODES = new Set([
 ]);
 /** 403：跨 scope / 回执权限主体不符（D05：KNOWLEDGE_BIND_SCOPE_MISMATCH 等）。 */
 const FORBIDDEN_CODES = new Set([
+  // H04-01：发布/撤回/回滚/阶段推进是 operator 治理动作（无权限 = 403）。
+  'RELEASE_AUTHORITY_REQUIRED',
+  'RELEASE_POLICY_DENIED',
+  'RELEASE_POLICY_MISSING',
+  'RELEASE_POLICY_UNAPPROVED',
+  'RELEASE_POLICY_EXPIRED',
   'KNOWLEDGE_BIND_SCOPE_MISMATCH',
   'KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH',
   'KNOWLEDGE_RECEIPT_PERMISSION_ABSENT',
   'KNOWLEDGE_RECEIPT_EXECUTOR_MISMATCH',
   'KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED',
+  // H01-02：模板注册/固定无操作者角色 → 403。
+  'TEMPLATE_FORBIDDEN',
+  // REG-07：审计链治理面——主体种类不足以校验/落锚点/重设基线。
+  'KNOWLEDGE_AUDIT_FORBIDDEN',
 ]);
+/** 413：请求体/解码 payload 超限（H01-02 模板资产上限）。 */
+const TOO_LARGE_CODES = new Set(['TEMPLATE_ASSET_TOO_LARGE', 'KNOWLEDGE_HTTP_BODY_TOO_LARGE']);
 /** 410 Gone：绑定/回执权限过期。 */
 const GONE_CODES = new Set(['KNOWLEDGE_BIND_EXPIRED', 'KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED']);
-/** 503：中心不可达（调用方必须失败关闭，不得回落本地库）。 */
-const UNAVAILABLE_CODES = new Set(['KNOWLEDGE_BIND_SERVICE_UNAVAILABLE']);
+/** 503：中心不可达（调用方必须失败关闭，不得回落本地库）；REG-07：库外审计锚点写不出/不可读/损坏/
+ *  不属于本库/被清空或改写/本库落后于库外见证（服务此刻无法保证审计链的独立见证，调用方必须按失败处理，
+ *  不得当成成功）。 */
+const UNAVAILABLE_CODES = new Set([
+  'KNOWLEDGE_BIND_SERVICE_UNAVAILABLE',
+  'KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_BROKEN',
+  'KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH',
+  'KNOWLEDGE_AUDIT_ANCHOR_REPLAY',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED',
+  'KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN',
+]);
 export function knowledgeErrorStatus(code: string): number {
   if (NOT_FOUND_CODES.has(code)) return 404;
   if (CONFLICT_CODES.has(code)) return 409;
   if (FORBIDDEN_CODES.has(code)) return 403;
+  if (TOO_LARGE_CODES.has(code)) return 413;
   if (GONE_CODES.has(code)) return 410;
   if (UNAVAILABLE_CODES.has(code)) return 503;
   if (code === 'KNOWLEDGE_AUTH_REQUIRED' || code === 'KNOWLEDGE_AUTH_SUBJECT_REQUIRED') return 401;
@@ -211,6 +248,29 @@ const ROUTES: Record<string, RouteCall> = {
         ? (body.usages as Parameters<KnowledgeService['recordRunKnowledgeUsage']>[1]['usages'])
         : [],
     }),
+  // v11 DVP 母本模板注册表（缺陷 c）。register/pin=操作者/控制面动作（员工通道，走普通 authenticator）；
+  // latest/list=生成端只读取值。租户一律来自连接身份，请求体不参与。
+  '/templates/register': (service, principal, body) =>
+    service.templateRegister(principal, {
+      pluginId: String(body.pluginId ?? ''),
+      assetBase64: String(body.assetBase64 ?? ''),
+      ...(typeof body.sha256 === 'string' ? { sha256: body.sha256 } : {}),
+      ...(typeof body.sourceProject === 'string' ? { sourceProject: body.sourceProject } : {}),
+      ...(typeof body.note === 'string' ? { note: body.note } : {}),
+    }),
+  '/templates/latest': (service, principal, body) =>
+    service.templateLatest({ pluginId: String(body.pluginId ?? ''), orgId: principal.orgId, region: principal.region }),
+  '/templates/list': (service, principal, body) =>
+    service.templateList({ pluginId: String(body.pluginId ?? ''), orgId: principal.orgId, region: principal.region }),
+  '/templates/pin': (service, principal, body) =>
+    service.templatePin(principal, {
+      pluginId: String(body.pluginId ?? ''),
+      version: body.version === null ? null : Number(body.version),
+    }),
+  '/learning/cases/projects': (service, principal, body) =>
+    service.learningCaseProjects(contextFrom(principal, body), {
+      ...(typeof body.status === 'string' ? { status: body.status as LearningCaseStatus } : {}),
+    }),
   // KT-3：规则级采用账（对账四元组）。只传标识与摘要，服务端另做引用校验。
   '/usage/rules': (service, principal, body) =>
     service.recordRunRuleUsage(principal, {
@@ -260,6 +320,20 @@ const ROUTES: Record<string, RouteCall> = {
       reason: String(body.reason ?? ''),
     }),
   '/releases/pointer': (service, principal, body) => service.releasePointerInfo(principal, String(body.pluginId ?? '')),
+  // H03-04 审核面：候选清单与操作者验收（服务凭据通道；员工 token 不可达）。
+  '/review/candidates': (service, principal, body) =>
+    service.reviewCandidates(principal, contextFrom(principal, body), {
+      ...(typeof body.pluginId === 'string' ? { pluginId: body.pluginId } : {}),
+      ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
+      ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
+    }),
+  '/review/candidates/accept': (service, principal, body) =>
+    service.acceptReviewCandidate(
+      principal,
+      contextFrom(principal, body),
+      String(body.candidateId ?? ''),
+      Number(body.expectedRevision ?? 0),
+    ),
   '/snapshot/resolve': (service, principal, body) => {
     const raw = body as Record<string, unknown>;
     const context: KnowledgeContext = {
@@ -364,6 +438,42 @@ const ROUTES: Record<string, RouteCall> = {
       knowledgeId: String(body.knowledgeId ?? ''),
       ...(typeof body.revision === 'number' ? { revision: body.revision } : {}),
     }),
+  // 候选自动验证：台账查询与有界泵（仅 operator/service，员工面不可达）。
+  '/validation/tasks': (service, principal, body) =>
+    service.validationTasks(principal, {
+      ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
+    }),
+  '/validation/tasks/drain': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_VALIDATION_FORBIDDEN');
+    return service.drainValidationTasks({
+      ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
+      ...(typeof body.executorId === 'string' ? { executorId: body.executorId } : {}),
+      ...(typeof body.leaseTtlMs === 'number' ? { leaseTtlMs: body.leaseTtlMs } : {}),
+      ...(typeof body.maxAttempts === 'number' ? { maxAttempts: body.maxAttempts } : {}),
+    });
+  },
+  // REG-07：审计链校验/锚点/重设基线/导出——治理面，此前四个服务方法没有任何生产调用入口。
+  //  校验、落锚点、导出：operator 或 service；重设基线：仅 operator（人工治理动作，服务身份不得自我批准
+  //  把「库被回滚」的截断事实追认为无问题）。
+  '/audit/verify': (service, principal) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_AUDIT_FORBIDDEN');
+    return service.verifyAuditChain();
+  },
+  '/audit/anchor': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_AUDIT_FORBIDDEN');
+    return service.recordAuditAnchor(String(body.reason ?? ''));
+  },
+  '/audit/anchor/rebaseline': (service, principal, body) => {
+    if (principal.kind !== 'operator') throw new Error('KNOWLEDGE_AUDIT_FORBIDDEN');
+    return service.auditAnchorRebaseline(String(body.reason ?? ''), String(body.ticket ?? ''));
+  },
+  '/audit/export': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_AUDIT_FORBIDDEN');
+    return service.auditExport({
+      ...(typeof body.afterSequence === 'number' ? { afterSequence: body.afterSequence } : {}),
+      ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
+    });
+  },
 };
 
 export interface KnowledgeServiceServerOptions {
@@ -378,6 +488,9 @@ export interface KnowledgeServiceServerOptions {
   allowLocalSnapshot?: boolean;
   /** 请求体上限（字节）。默认 1MB。 */
   maxBodyBytes?: number;
+  /** /templates/register 专用的放宽上限（字节）：母本工作簿经 base64 上行，默认 32MB。
+   *  只放宽该路由，其余路由仍受 maxBodyBytes 约束。 */
+  templateMaxBodyBytes?: number;
 }
 
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
@@ -394,9 +507,20 @@ export const SERVICE_ROUTES: ReadonlySet<string> = new Set([
   '/releases/publish',
   '/releases/withdraw',
   '/releases/rollback',
+  // H03-04 审核面：验收是操作者命令，走服务凭据（控制面代操作者调用）。
+  '/review/candidates',
+  '/review/candidates/accept',
   '/receipt/issue',
   '/receipt/apply',
   '/receipt/outcome',
+  // REG-07：审计链治理面（校验/锚点/重设基线/导出）走服务凭据通道。
+  '/audit/verify',
+  '/audit/anchor',
+  '/audit/anchor/rebaseline',
+  '/audit/export',
+  // H01-02：模板注册/固定=操作者/控制面动作，走服务凭据通道（员工 token 不得访问）。
+  '/templates/register',
+  '/templates/pin',
 ]);
 
 export function createKnowledgeServiceServer(options: KnowledgeServiceServerOptions): Server {
@@ -453,9 +577,14 @@ async function handleRequest(
     const chunks: Buffer[] = [];
     let bytes = 0;
     let aborted = false;
+    // 模板注册单路由放宽（母本 base64 上行）：体上限必须大于 base64 字符上限 + JSON 包装，
+    // 否则 32MB 母本会在 HTTP 层先 413，永远到不了业务校验。
+    const bodyLimit = path === '/templates/register'
+      ? options.templateMaxBodyBytes ?? TEMPLATE_MAX_BASE64_CHARS + 2_000_000
+      : maxBodyBytes;
     for await (const chunk of request) {
       bytes += (chunk as Buffer).length;
-      if (bytes > maxBodyBytes) {
+      if (bytes > bodyLimit) {
         aborted = true;
         break;
       }

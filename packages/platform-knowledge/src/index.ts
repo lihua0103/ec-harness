@@ -4,13 +4,15 @@ export * from './schema.js';
 export * from './safety.js';
 export * from './hygiene.js';
 export * from './manifest.js';
+export * from './clinicalRoles.js';
+export * from './clinicalRoleJudgment.js';
 export * from './scope.js';
 export * from './identity-scope.js';
 export * from './evidence.js';
 export * from './preferences.js';
 export * from './learning.js';
 export * from './feedback.js';
-export { KnowledgeStore, searchText } from './store.js';
+export { KnowledgeStore, searchText, AUDIT_GENESIS, auditEventHash, AUDIT_ANCHOR_INTERVAL } from './store.js';
 export type {
   CitationRecord,
   ProjectionRecord,
@@ -20,7 +22,13 @@ export type {
   ReceiptPermissionRow,
   ValidationOutcomeRow,
   ValidationOutcomeKind,
+  // REG-07：审计链独立受控锚点（库外只增写入面）的合同类型。
+  AuditAnchorSink,
+  AuditAnchorRecord,
+  ExternalAuditAnchorEntry,
+  AuditChainExternalReport,
 } from './store.js';
+export { FileAuditAnchorSink } from './audit-anchor-file.js';
 export * from './corpus.js';
 export {
   computeSnapshotDigest,

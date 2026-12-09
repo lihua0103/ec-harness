@@ -253,47 +253,50 @@ export function apply(ctx: Context): void {
         '检索参与者档案页数据通道/页面装配/配对验收方法知识（种子与已沉淀候选）。种子为 CANDIDATE，未复现验证不称 ACTIVE；知识是方法参考不是授权，不替代当前项目文档。',
       parameters: {
         topic: { ...string, required: true, enum: [...PT_TOPICS] },
-        runId: { type: 'string' as const, description: '当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE 已发布知识）；省略时检索活库并标注 retrieval=LIVE（集合未冻结，含未验证 CANDIDATE）。' },
+        runId: { type: 'string' as const, required: true as const, description: '当前 Run 的 ID（必填）：按该 Run 绑定快照检索（只含 ACTIVE 已发布知识）。省略即拒绝，不提供活库回落。' },
       },
       output,
       async execute(args) {
         return run(() => {
           const context = { pluginId: PT_PLUGIN_ID };
           const topics = PT_TOPIC_MAP[args.topic as keyof typeof PT_TOPIC_MAP];
-          const runId = typeof args.runId === 'string' ? args.runId : undefined;
-          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照；省略时维持活库检索但如实标注 retrieval=LIVE。
-          if (runId) {
-            try {
+          // H02-05/REG-06：受管消费必须 runId。省略/空白一律结构化拒绝（retrieval=NONE），不回落活库——
+          // 活库集合未冻结（含未验证 CANDIDATE），正式任务用它等于绕开 Run 绑定。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            return {
+              source: 'platform-knowledge',
+              seedVersion: PT_SEED_VERSION,
+              seedImport: ptSeedState,
+              retrieval: 'NONE',
+              ok: false,
+              code: 'KNOWLEDGE_RUN_ID_REQUIRED',
+              detail: '受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。',
+            };
+          }
+          try {
+            return {
+              source: 'platform-knowledge',
+              retrieval: 'PINNED_SNAPSHOT',
+              seedVersion: PT_SEED_VERSION,
+              seedImport: ptSeedState,
+              ...knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
+              notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+            };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
               return {
                 source: 'platform-knowledge',
                 retrieval: 'PINNED_SNAPSHOT',
-                seedVersion: PT_SEED_VERSION,
-                seedImport: ptSeedState,
-                ...knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
-                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+                ok: false,
+                code: message,
+                detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
               };
-            } catch (error) {
-              const message = error instanceof Error ? error.message : '';
-              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
-                return {
-                  source: 'platform-knowledge',
-                  retrieval: 'PINNED_SNAPSHOT',
-                  ok: false,
-                  code: message,
-                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
-                };
-              }
-              throw error;
             }
+            throw error;
           }
-          return {
-            source: 'platform-knowledge',
-            retrieval: 'LIVE',
-            seedVersion: PT_SEED_VERSION,
-            seedImport: ptSeedState,
-            ...knowledge.search(context, { states: ['ACTIVE', 'CANDIDATE'], topics, limit: 100 }),
-            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
-          };
+          throw new Error('UNREACHABLE');
         });
       },
     }),
@@ -509,7 +512,7 @@ export function apply(ctx: Context): void {
       name: 'pt_viz_render',
       description: '渲染自包含参与者档案页（设计稿 chrome + 内嵌浏览器 bundle），写出 HTML 并返回结构与空白摘要。',
       parameters: {
-        echartsUrl: { type: 'string', description: 'ECharts 脚本地址，默认固定版本 CDN。' },
+        echartsUrl: { type: 'string', description: '显式 ECharts 脚本地址；省略时内联随包分发的本地固定版本（默认无 CDN 出站）。' },
       },
       output,
       async execute(args, exec) {
@@ -626,7 +629,7 @@ export function apply(ctx: Context): void {
   ctx.tools.register(
     defineTool({
       name: 'pt_viz_deliver',
-      description: '交付封存：配置快照、验收记录、渲染页 HTML 写入交付目录，并生成逐文件摘要。验收不通过也保留，result 记为 fail。',
+      description: '交付封存：仅允许验收结果为 pass 时，配置快照、验收记录和渲染页 HTML 才能写入交付目录；验收缺失、失败或存在 pending/diff 时拒绝交付。',
       parameters: {
         pairsJson: { type: 'string', description: '可选 JSON 数组：设计稿配对结果。' },
       },

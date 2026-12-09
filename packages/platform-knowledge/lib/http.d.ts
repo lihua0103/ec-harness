@@ -35,6 +35,9 @@ export interface KnowledgeServiceServerOptions {
     allowLocalSnapshot?: boolean;
     /** 请求体上限（字节）。默认 1MB。 */
     maxBodyBytes?: number;
+    /** /templates/register 专用的放宽上限（字节）：母本工作簿经 base64 上行，默认 32MB。
+     *  只放宽该路由，其余路由仍受 maxBodyBytes 约束。 */
+    templateMaxBodyBytes?: number;
 }
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
  *  导出给 HTTP 客户端（HttpKnowledgeAccess）做凭据路由：这些路径使用服务凭据而非员工 token。 */

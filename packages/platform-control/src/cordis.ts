@@ -2,12 +2,16 @@
  *  cannot dispatch a worker or self-report completion. */
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
+import { join } from 'node:path';
 import { PlatformControlService, type ControlStatus } from './service.js';
 import { PlatformError } from './registry.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
+import { devPrincipal } from './dev-accounts.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
 import { configureControlService, startControlRuntime, attachInProcessKnowledgeBinder } from './bootstrap.js';
+import { resolveRunBindingFile } from './knowledge-binding.js';
+import { TrainingLedger } from './training.js';
 import { publicCatalog } from './models.js';
 import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
@@ -42,7 +46,8 @@ const parseJson = (value: string, max: number, code: string): unknown => {
 const operator = (exec?: ToolExecution): Principal => {
   const id = exec?.agent?.session?.header?.id;
   if (id === undefined || id === null) throw new PlatformError('LIVE_AGENT_REQUIRED');
-  return { actorId: `session:${String(id)}`, kind: 'operator' };
+  // 开发阶段默认 admin 角色账号；PLATFORM_DEV_ACCOUNT 可切到 publisher/reviewer/qa/qc/pilot 验证职责分离。
+  return { ...devPrincipal(process.env.PLATFORM_DEV_ACCOUNT), actorId: `session:${String(id)}` };
 };
 /** Tool projections never re-expose raw run input; workers read it through the control service. */
 const publicRun = <T extends { input?: unknown }>(record: T): Omit<T, 'input'> => {
@@ -52,6 +57,19 @@ const publicRun = <T extends { input?: unknown }>(record: T): Omit<T, 'input'> =
 
 export function apply(ctx: Context, config: Config = {}): void {
   const validated = validateConfig(config);
+  // H01-04：训练 OFF 臂先验授权装配。trainingLedgerPath 配置时装配 arm 只读查询；
+  // 缺省不装配查询，服务层仅按 experimentPolicy 允许清单校验（未配置则 required 语义拒绝任何 OFF）。
+  let trainingArmLookup: ((armId: string) => { knowledgeMode: 'OFF' | 'ON'; state: string } | undefined) | undefined;
+  if (validated.trainingLedgerPath) {
+    const ledgerPath = resolveStorePath(validated);
+    const sep = Math.max(ledgerPath.lastIndexOf('/'), ledgerPath.lastIndexOf('\\'));
+    const ledgerDir = sep > 0 ? ledgerPath.slice(0, sep) : '.';
+    const trainingLedger = new TrainingLedger(join(ledgerDir, validated.trainingLedgerPath));
+    trainingArmLookup = (armId: string) => {
+      const arm = trainingLedger.armGet(armId);
+      return arm ? { knowledgeMode: arm.knowledgeMode, state: arm.state } : undefined;
+    };
+  }
   const service = new PlatformControlService(
     resolveStorePath(validated),
     null,
@@ -63,6 +81,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       requireModelApproval: validated.requireModelApproval,
       ...(validated.quotas !== undefined ? { quotas: validated.quotas } : {}),
       ...(validated.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: validated.maxConcurrentRuns } : {}),
+      // H01-04：训练 OFF 臂先验授权表（部署级）；缺省时服务层按 required 语义拒绝任何显式 OFF。
+      ...(validated.experimentPolicy !== undefined ? { experimentPolicy: validated.experimentPolicy } : {}),
+      ...(trainingArmLookup !== undefined ? { trainingArmLookup } : {}),
+      ...(validated.worker?.osDomainPolicy !== undefined
+        ? { osDomainPolicy: validated.worker.osDomainPolicy }
+        : {}),
     },
   );
   // WP4: shared assembly — executor, knowledge scope and read-only snapshot source are wired by
@@ -81,11 +105,38 @@ export function apply(ctx: Context, config: Config = {}): void {
   });
   // §5 run.bindLearning：服务端按 runRef 还原绑定快照——不信任客户端自带的 scope 或快照。
   if (clinicalKnowledge) {
+    // (i) 对话路径与执行端统一经同一权威解析器还原绑定，消除双库 miss：
+    //   1) 本进程控制存储命中（web 宿主/权威控制面：getRun 成功）→ 直接还原 Run 绑定；
+    //   2) 本地未命中（worker-home 控制存储刻意分离，getRun 抛 RUN_NOT_FOUND）→ 经控制面
+    //      文件回退还原（dispatch 经 per-run patch 注入 runBindingFile，本 Run 绑定只含标识
+    //      与摘要），而不是失败关闭；
+    //   3) 文件缺失/损坏/形状不符 → undefined → KNOWLEDGE_RUN_BINDING_UNAVAILABLE（失败关闭，
+    //      绝不静默造快照）。占位 runId 在任何库都查不到 → 同样拒绝。
+    // 绑定解析以控制面存储为准；worker 本地 miss 回退控制面文件，而非直接失败。
+    const runBindingFilePath = validated.runBindingFile;
+    // H01-01：文件回退按 runId 缓存并逐字校验——A 文件 + B 请求 → undefined，
+    //  绝不跨 Run 串用；缓存不得绕过身份/scope/epoch/runId 校验。
+    const fileBindingCache = new Map<string, { at: number; value: RunBindingResolution | undefined }>();
+    /** 文件回退缓存只做短时加速：绑定文件被重写/撤权后最多 30s 内必须重新读盘。 */
+    const FILE_BINDING_TTL_MS = 30_000;
+    const FILE_BINDING_CACHE_MAX = 512;
+    const resolveFromFile = (runId: string): RunBindingResolution | undefined => {
+      if (!runBindingFilePath) return undefined;
+      const cached = fileBindingCache.get(runId);
+      if (cached && Date.now() - cached.at < FILE_BINDING_TTL_MS) return cached.value;
+      const resolved = resolveRunBindingFile(runBindingFilePath, undefined, runId);
+      if (fileBindingCache.size >= FILE_BINDING_CACHE_MAX) {
+        const oldest = fileBindingCache.keys().next().value;
+        if (oldest !== undefined) fileBindingCache.delete(oldest);
+      }
+      fileBindingCache.set(runId, { at: Date.now(), value: resolved });
+      return resolved;
+    };
     clinicalKnowledge.setRunSnapshotResolver((runId: string): RunBindingResolution | undefined => {
       try {
         const record = service.getRun(runId, { actorId: 'service:knowledge-binding', kind: 'service' });
         const knowledge = record.knowledge;
-        if (!knowledge) return undefined;
+        if (!knowledge) return resolveFromFile(runId);
         const context: KnowledgeContext = {
           pluginId: knowledge.pluginId,
           ...(knowledge.projectId !== undefined ? { projectId: knowledge.projectId } : {}),
@@ -104,7 +155,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           ...(record.inputManifest ? { inputManifest: record.inputManifest } : {}),
         };
       } catch {
-        return undefined;
+        // 本地控制存储未命中（worker-home）→ 回退控制面投递的绑定文件，而不是失败关闭。
+        return resolveFromFile(runId);
       }
     });
   }

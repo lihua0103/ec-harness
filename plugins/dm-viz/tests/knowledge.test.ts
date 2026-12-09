@@ -134,10 +134,13 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       apply(makeContext(bare as unknown as Record<string, unknown>) as never);
       const methods = tools.find((tool) => tool.name === 'dm_viz_methods');
       assert.ok(methods, '插件装配必须完成并注册方法工具');
-      const payload = (await methods!.execute({ topic: 'selection' }, {})) as unknown as Record<string, any>;
+      const payload = (await methods!.execute({ topic: 'selection', runId: '   ' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
-      // KT-0i/D-GAP7：省略 runId = 活库检索，必须如实标注 retrieval=LIVE（不得冒称已冻结的快照）。
-      assert.equal(payload.retrieval, 'LIVE');
+      // H02-05/REG-06：受管消费必须 runId——省略即结构化拒绝（retrieval=NONE），不回落活库。
+      assert.equal(payload.retrieval, 'NONE');
+      assert.equal(payload.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
+      const parameters = (methods as unknown as { parameters: { properties: Record<string, unknown>; required: string[] } }).parameters;
+      assert.ok(parameters.required.includes('runId'), 'dm_viz_methods.runId must be required');
       // 给出 runId 才会接入 Run 固定快照；未知 Run 失败关闭（结构化 KNOWLEDGE_* 码），且不回落活库。
       const pinnedFail = (await methods!.execute({ topic: 'selection', runId: 'run-missing' }, {})) as unknown as Record<string, any>;
       assert.equal(pinnedFail.ok, false);
@@ -157,7 +160,7 @@ test('without a deployment checker plugin assembly still mounts and reports seed
         search,
       }) as never);
       const methods = tools.find((tool) => tool.name === 'dm_viz_methods');
-      const payload = (await methods!.execute({ topic: 'selection' }, {})) as unknown as Record<string, any>;
+      const payload = (await methods!.execute({ topic: 'selection', runId: '   ' }, {})) as unknown as Record<string, any>;
       assert.equal(payload.seedImport.result.imported, vizSeeds.length);
     } finally { installed.close(); rmSync(installedRoot, { recursive: true, force: true }); }
   } finally { for (const cleanup of cleanups) cleanup(); }

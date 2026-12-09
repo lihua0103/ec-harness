@@ -33,6 +33,8 @@ export interface CrossFieldRule {
    *  交付前由项目团队核对；UAT 三列留空纪律不涉及这两列——它们是规则行内的测试示例，不是行内 UAT 留档）。 */
   testcaseFired?: string;
   testcaseNotFired?: string;
+  /** 锚点对账（缺陷 f）：本规则对应的应写清单锚点 id（应写清单见 docs/DVP-RULE-COUNTING-SPEC.md）。 */
+  anchorRef?: string;
   logicParse?: LogicParseResult;
   issues: string[];
 }
@@ -45,6 +47,8 @@ export interface FieldLevelSpec {
   controlType: string; dataFormat: string;
   isLog: boolean | null; isRequired: boolean | null;
   queryFutureDate: boolean | null; queryNonConformance: boolean | null;
+  /** 锚点对账（缺陷 f）：对应的应写清单锚点 id。 */
+  anchorRef?: string;
   /** 源模板布尔列原值透传：传入字符串时写簿层原样输出；缺省仍按 boolText 归一。 */
   isLogRaw?: string;
   isRequiredRaw?: string;
@@ -73,6 +77,8 @@ export interface ManualReviewRule {
   visits: string; formName: string;
   relatedFields: string; reportDescription: string; discrepancyText: string;
   logic: string;
+  /** 锚点对账（缺陷 f）：对应的应写清单锚点 id。 */
+  anchorRef?: string;
   programming: ManualReviewProgramming | null;
   /** 附加单元格（对齐实物 MR 多出的列，如 Pass/Fail、核查结论等；由生成方按实物列形提供，候选内容）。 */
   extra?: string[];
@@ -87,6 +93,8 @@ export interface DynamicSpec {
   changeMarkRaw?: string;
   formName: string; fieldName: string; type: string;
   visits?: string; discrepancyText?: string; condition?: string;
+  /** 锚点对账（缺陷 f）：对应的应写清单锚点 id。 */
+  anchorRef?: string;
   /** 源模板中超出规则 IR 的尾随列，按原序写出；缺省不产生尾列。 */
   extra?: string[];
   sourceCells?: string[];
@@ -158,13 +166,17 @@ export function validateFieldLevel(spec: FieldLevelSpec): string[] {
   return issues;
 }
 
-/** Dynamic 行校验：与 Query Type 对称——必填项 + Type 8 枚举，越枚举记诊断不硬拒（不识别即上报）。 */
+/** Dynamic 行校验：与 Query Type 对称——必填项 + Type 8 枚举，越枚举记诊断不硬拒（不识别即上报）。
+ *  Discrepancy Text Message 是 Dynamic 页的业务提示列：整列空会让该页失去可执行语义（R6：236/236 空），
+ *  行级必填诊断 + 写簿层母本交付件整列空硬门禁双保险。 */
 export function validateDynamic(spec: DynamicSpec): string[] {
   const issues: string[] = [];
   if (!spec.id) issues.push('MISSING_UNIQUE_ID');
   else if (spec.id.length > ID_CAP) issues.push('ID_TOO_LONG');
+  if (!spec.formName) issues.push('MISSING_FORM_NAME');
   if (!spec.type) issues.push('MISSING_TYPE');
   else if (!DYNAMIC_TYPES.includes(spec.type as DynamicType)) issues.push(`DYNAMIC_TYPE_UNRECOGNIZED:${spec.type}`);
+  if (!spec.discrepancyText) issues.push('MISSING_DISCREPANCY_TEXT');
   return issues;
 }
 
@@ -207,6 +219,7 @@ export function coerceRuleInput(value: unknown): CrossFieldRule {
     logic: asString(rec.logic),
     testcaseFired: rec.testcaseFired === undefined ? undefined : asString(rec.testcaseFired),
     testcaseNotFired: rec.testcaseNotFired === undefined ? undefined : asString(rec.testcaseNotFired),
+    anchorRef: rec.anchorRef === undefined ? undefined : asString(rec.anchorRef) || undefined,
     issues: [],
   };
   return {...rule, issues: validateCrossFieldRule(rule)};

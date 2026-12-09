@@ -12,6 +12,7 @@ import { KnowledgeService, buildAcceptanceSuite } from '../lib/index.js';
 import { safeChecker, SAFE_ABSTRACTIONS, SAFE_TOPICS } from './fixtures/safe-catalogue.mjs';
 
 const ctx = { pluginId: 'p', projectId: 'proj-1' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 
 const cardMeta = () => ({
   scenarioFamily: 'visit-applicability',
@@ -80,7 +81,7 @@ test('目录核准的 (abstraction, topics) 对落库：候选带 topics 与 car
   // 激活（已安装套件通道）：证据验收通过 → ACTIVE；元数据保留，进入 ACTIVE 检索。
   const suite = buildAcceptanceSuite({ record: candidate, spec: spec(), evidence: evidence() });
   service.registerValidator('p', suite);
-  const out = await service.validate(ctx, delivered.knowledgeId, delivered.revision, suite.id);
+  const out = await service.validate(ctx, delivered.knowledgeId, delivered.revision, suite.id, validator);
   assert.equal(out.state, 'ACTIVE');
   const active = service.get(ctx, delivered.knowledgeId);
   assert.deepEqual([...active.topics], [...SAFE_TOPICS.faceted], '激活后 topics 保留（主题寻址输入）');
@@ -117,6 +118,42 @@ test('cardMeta 不合规精确拒绝（KNOWLEDGE_CARD_META_INVALID），不折�
     () => service.captureSafeAbstract(ctx, capturePayload(caseId, { cardMeta: { ...cardMeta(), bogusKey: 1 } })),
     /KNOWLEDGE_CARD_META_INVALID/,
   );
+  assert.equal(service.search(ctx, { states: ['CANDIDATE'] }).total, 0);
+});
+
+test('新候选抽象（不在精确摘要目录）+ 受控词表 topics：按词表放行并沉淀', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-capture-topic-vocab-'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {
+    safetyChecker: safeChecker,
+    topicVocabulary: new Set(SAFE_TOPICS.faceted),
+  });
+  t.after(() => { service.close(); rmSync(root, { recursive: true, force: true }); });
+  const caseId = openCase(service);
+  const novel = { ...SAFE_ABSTRACTIONS.faceted, method: 'Apply a novel synthetic transformation never catalogued' };
+  const delivered = service.captureSafeAbstract(ctx, capturePayload(caseId, {
+    abstraction: novel,
+    topics: [SAFE_TOPICS.faceted[0]],
+  }));
+  assert.equal(delivered.status, 'DELIVERED');
+  const candidate = service.get(ctx, delivered.knowledgeId);
+  assert.equal(candidate.state, 'CANDIDATE');
+  assert.deepEqual([...candidate.topics], [SAFE_TOPICS.faceted[0]]);
+});
+
+test('新候选抽象 + 词表外 topic 仍拒绝（受控词表不是自由文本）', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pk-capture-topic-vocab-'));
+  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), {
+    safetyChecker: safeChecker,
+    topicVocabulary: new Set(SAFE_TOPICS.faceted),
+  });
+  t.after(() => { service.close(); rmSync(root, { recursive: true, force: true }); });
+  const caseId = openCase(service);
+  const rejected = service.captureSafeAbstract(ctx, capturePayload(caseId, {
+    abstraction: { ...SAFE_ABSTRACTIONS.faceted, method: 'Apply another novel synthetic transformation' },
+    topics: ['rogue-topic'],
+  }));
+  assert.equal(rejected.status, 'NO_OUTPUT');
+  assert.equal(rejected.code, 'KNOWLEDGE_SAFETY_REJECTED');
   assert.equal(service.search(ctx, { states: ['CANDIDATE'] }).total, 0);
 });
 

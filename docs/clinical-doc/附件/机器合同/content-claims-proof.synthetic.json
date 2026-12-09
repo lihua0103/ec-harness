@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1",
+  "orgId": "org-fixture",
+  "region": "region-fixture",
+  "requestId": "check-7",
+  "knowledgeId": "demo.missing-field",
+  "revision": 2,
+  "validatorId": "demo.validator",
+  "validatorVersion": "1.0",
+  "executorId": "fixture-worker",
+  "executionEpoch": 7,
+  "executionReceiptRef": "fixture:run-7",
+  "processStatus": "COMPLETED",
+  "exitCode": 0,
+  "contentDigest": "2e210807f2f281071dff6145b46e52394e32b3e3073f4b1c9b30c5a0344df00e",
+  "claimsDigest": "721f6ba2a97b4e30992672d05c15242a17539810f6fff0d941c1f6e12f72a361",
+  "applicabilityDigest": "19c9c2b254c539e338b3c53b7aeb001936c59bdcf4deb55ee1cac7f4494718f3",
+  "sourceManifestDigest": "a182e8ab306d5f88ef3ad66deace1c5d53371e1fbb564025d233044ac274ee74",
+  "validatorArtifactDigest": "351e13c17850d17d7a811907c16d6f7ee19fcb5e49a69ad1b96ecbd35667cc09",
+  "caseSetDigest": "69036abd1a45b5e07ed258c4c6b79736e83bbae12996da37ea392484115daa22",
+  "executionPlanDigest": "8664dd97319d4ad2d79dbec2518cffced5a93a6c60e0e7308e6f3d62812fb61f",
+  "runtimeBundleDigest": "66f9ba6576ec32704ed1c765f2a2e497343ad8bdefc7739ee47c61c5fec560d0",
+  "coverage": [
+    {
+      "claimId": "missing-field",
+      "claimDigest": "fe30a09ea3db4db90b38ed0ed1b1608ab6221dea13685d2fefc352ce9ca470fa",
+      "bodyLocators": [
+        "method:p1",
+        "exception:p2"
+      ],
+      "positive": [
+        {
+          "caseId": "fixture-positive",
+          "approvedExpectedDigest": "1122d9e2def60abe068728e3eda3a316a35d778a9095c3c9c0837eab325e4549",
+          "observationDigest": "c60e541783e59a34a04e26542c75aa0b4ea64d850e71ad75e1897c03fd7dd6d5",
+          "outcome": "PASS"
+        }
+      ],
+      "negative": [
+        {
+          "caseId": "fixture-negative",
+          "approvedExpectedDigest": "aa8472c634be445c2398ed142201a7044dba0bae8ec27f205340d8e3cfe26320",
+          "observationDigest": "03de7c24234da1482c45b60d31cc3a98b0706153aca126e82f3f4e35d97c242c",
+          "outcome": "PASS"
+        }
+      ],
+      "boundary": [
+        {
+          "caseId": "fixture-boundary",
+          "approvedExpectedDigest": "15358d0a971523c269577a7ef52eada5db9b9e76e441cd096e02f78b27a4528d",
+          "observationDigest": "a1dbdf61388120749255997cbf962f8f727323bf260b66de8d05da11e0c94343",
+          "outcome": "PASS"
+        }
+      ]
+    }
+  ]
+}

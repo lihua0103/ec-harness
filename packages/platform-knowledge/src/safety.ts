@@ -13,7 +13,9 @@ export interface SafeAbstraction {
 /** KT-1 场景判定卡元数据（closed-key）。卡主体仍是 SafeAbstraction 六字段；cardMeta 只做检索与
  *  分流元数据，不携带权限、信任或激活语义（激活仍只走 claims/coverage 与操作者验收两道门）。
  *  场景族是封闭枚举，新族随软件变更注册——不接受请求/模型自造族名。 */
-export const CARD_SCENARIO_FAMILIES = ['visit-applicability', 'date-window'] as const;
+export const CARD_SCENARIO_FAMILIES = [
+  'visit-applicability', 'date-window', 'visit-design', 'form-design', 'field-design', 'rule-design',
+] as const;
 export type CardScenarioFamily = (typeof CARD_SCENARIO_FAMILIES)[number];
 export const CARD_PAGES = ['EC', 'FEC', 'MR', 'Dynamic', 'FORMAT'] as const;
 export type CardPage = (typeof CARD_PAGES)[number];
@@ -197,6 +199,9 @@ export interface SafeCaptureInput {
   topics?: string[];
   /** ADR-0005 D3：学习候选的来源个案（PENDING_ANALYSIS）；缺失由服务层显式拒绝。 */
   sourceCaseId?: string;
+  /** 内容化标题（可选）：缺省仍用 `Safe abstraction <version>`；提供时必须是 1–200 字符的
+   *  去项目化文本。插件工具层可据此把 title 变成必填，平台只做形状校验、不改种子摘要绑定。 */
+  title?: string;
 }
 /** The checker sees both the abstraction and its catalogue topics: installed code decides,
  *  request input never supplies topics. */
@@ -283,9 +288,11 @@ function freeze<T>(value: T): T {
 }
 export function parseSafeCapture(value: unknown): SafeCaptureInput | undefined {
   try {
-    if (!exactWithOptional(value, ['schemaVersion', 'idempotencyKey', 'abstraction'], ['sourceCaseId'], ['cardMeta', 'topics']) || value.schemaVersion !== 1 ||
+    if (!exactWithOptional(value, ['schemaVersion', 'idempotencyKey', 'abstraction'], ['sourceCaseId', 'title'], ['cardMeta', 'topics']) || value.schemaVersion !== 1 ||
         typeof value.idempotencyKey !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value.idempotencyKey)) return undefined;
     if (value.sourceCaseId !== undefined && (typeof value.sourceCaseId !== 'string' || !value.sourceCaseId.trim() || value.sourceCaseId.length > 160)) return undefined;
+    // 内容化标题：出现时必须是非空、≤200 字符的字符串（去项目化由卫生检查裁决）。
+    if (value.title !== undefined && !text(value.title, 200)) return undefined;
     // P0-P4：受控 topics 形状校验（数量上限/词形/去重）；生效与否由服务层目录核准裁决。
     if (value.topics !== undefined && parseSafeTopics(value.topics) === undefined) return undefined;
     const a = value.abstraction;

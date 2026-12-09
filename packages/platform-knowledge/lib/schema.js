@@ -2,7 +2,14 @@
 import { createHash } from "node:crypto";
 
 // src/safety.ts
-var CARD_SCENARIO_FAMILIES = ["visit-applicability", "date-window"];
+var CARD_SCENARIO_FAMILIES = [
+  "visit-applicability",
+  "date-window",
+  "visit-design",
+  "form-design",
+  "field-design",
+  "rule-design"
+];
 var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
 var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];

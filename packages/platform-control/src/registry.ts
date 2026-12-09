@@ -1,5 +1,6 @@
 /** Approved application releases. Registration is data-only: no application code is imported or run. */
 import { createHash } from 'node:crypto';
+import { parseClinicalRoleSnapshot } from '@ec-clinical/platform-knowledge';
 import { resolveExecutionPlan, type ApplicationRelease, type ExecutionPlan } from '@ec-clinical/platform-runtime';
 import { PlatformStore, type AppRecord, type AppReleaseDraft, type AppState, type StoredAppBody } from './store.js';
 import { assertClosedSchema } from './input-schema.js';
@@ -182,6 +183,18 @@ function validateDraft(draft: AppReleaseDraft): void {  if (!draft || typeof dra
     identifier(descriptor.inputSchemaVersion);
   }
   validateProvenance(draft.provenance);
+  // 临床角色快照与 inputSchema 同等对待：登记边界就做闭式校验与摘要复算，畸形快照
+  // 在这里拒绝，而不是等到派发时在 workerPrompt 里以 TypeError 崩溃（2026-12-07 收口）。
+  if (draft.clinicalRoles !== undefined) {
+    try {
+      parseClinicalRoleSnapshot(draft.clinicalRoles);
+    } catch (error) {
+      throw new PlatformError(
+        'APP_RELEASE_CLINICAL_ROLES_INVALID',
+        error instanceof Error ? error.message.slice(0, 200) : 'UNKNOWN',
+      );
+    }
+  }
   if (!Array.isArray(draft.requiredCapabilities) || draft.requiredCapabilities.length === 0) {
     throw new PlatformError('APP_RELEASE_CAPABILITIES_REQUIRED');
   }
@@ -260,6 +273,7 @@ export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' | '
       ...(descriptor.materialRoles?.length
         ? { roles: { version: '1', digest: digest(descriptor.materialRoles) } }
         : {}),
+      ...(draft.clinicalRoles !== undefined ? { clinicalRoles: draft.clinicalRoles } : {}),
       ...(descriptor.resultViews?.length
         ? { view: { version: '1', digest: digest(descriptor.resultViews) } }
         : {}),
@@ -297,7 +311,8 @@ export class ApplicationRegistry {
         const sameApprovalContent =
           canonical(existing.draft.descriptor) === canonical(draft.descriptor) &&
           canonical(existing.draft.requiredCapabilities) === canonical(draft.requiredCapabilities) &&
-          canonical(existing.draft.providers) === canonical(draft.providers);
+          canonical(existing.draft.providers) === canonical(draft.providers) &&
+          canonical(existing.draft.clinicalRoles ?? null) === canonical(draft.clinicalRoles ?? null);
         if (sameApprovalContent) {
           const migrated: AppRecord = {
             ...existing,

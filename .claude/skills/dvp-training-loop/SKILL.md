@@ -12,7 +12,7 @@ user-invocable: true
 
 ## 三条不可绕过的铁律（摘要，以正文为准）
 
-1. 【仅数据安全开关开启时】执行会话永不读取真实项目目录的临床文档正文（方案/ALS/DVP 规则内容、样例值、人名不入上下文）；只允许文件名、sheet 名、行列数、字节级表头/标签行、统计量。开关与模型无关：`node .runtime/data-boundary.cjs status` 查看（`.runtime/data-boundary.json` 的 `dataSecurity`）。开关关闭（2026-11-24 起的当前状态）时本条不适用，执行会话可直接读取。
+1. 【仅数据安全开关开启时】执行会话永不读取真实项目目录的临床文档正文（方案/ALS/DVP 规则内容、样例值、人名不入上下文）；只允许文件名、sheet 名、行列数、字节级表头/标签行、统计量。开关与模型无关：`node .runtime/data-boundary.cjs status` 查看（`.runtime/data-boundary.json` 的 `dataSecurity`）。**声明更正（2026-12-05 审计）**：该开关只约束本训练/执行流程的人工与脚本行为，**产品代码不读取它**——`git grep dataSecurity -- packages plugins` 零命中，dm-dvp 的 Cover/Approval 读取仍是 `readable: true`。不得再把「开关开启」描述为产品级脱敏能力。开关关闭（2026-11-24 起的当前状态）时本条不适用，执行会话可直接读取。
 2. 一切文档内容读取由工作台桥接模型执行，中间产物磁盘→磁盘；goal 回复必须单行 `done: <n>` / `blocked: <码>`，并禁止 ask_user_question。
 3. 验收只认落盘文件与 runs 存储的机械对账（行数/多重集/字节），模型自报不可信；未全绿不得报合规。
 

@@ -53,7 +53,8 @@ const startCenter = async (dir, { fixture, alter } = {}) => {
 /** L01 之后写入只接受受限合成抽象：追加记录走 SafeSeed（目录审定抽象 + 审定 topics），
  *  且只带租户上下文（capture 不接受 projectId）。 */
 const appendCheckedSeed = async (service, knowledgeId, name) => {
-  const context = { pluginId: 'demo', orgId: TENANT.orgId, region: TENANT.region };
+	const context = { pluginId: 'demo', orgId: TENANT.orgId, region: TENANT.region };
+	const validator = { actorId: 'exec-1', kind: 'validator', orgId: TENANT.orgId, region: TENANT.region };
   const seed = safeSeed(knowledgeId, name);
   const captured = service.capture(context, seed);
   service.registerValidator('demo', {
@@ -66,7 +67,7 @@ const appendCheckedSeed = async (service, knowledgeId, name) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  await service.validate(context, knowledgeId, captured.revision, `suite-${knowledgeId}`);
+  await service.validate(context, knowledgeId, captured.revision, `suite-${knowledgeId}`, validator);
   return captured;
 };
 

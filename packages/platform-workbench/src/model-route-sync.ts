@@ -59,6 +59,21 @@ export interface SyncPlan {
   invalidModels: string[];
 }
 
+/** 控制面选择项 id 的合法形状（镜像 platform-control `SELECTION_ID`，不含 `/`）。
+ *  model id 派生进 selectionId 前必须逐字符匹配，含 `/` 等非法字符要显式拒绝。 */
+export const SELECTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+
+/** 单个模型 id 派生 selectionId 的合法性：非空、首字符合法、且整体匹配控制面选择项文法。
+ *  含 `/`、空格、以分隔符开头等都判为非法——这类 id 拼进 `provider.model` 会违反控制面正则。 */
+export function isValidSelectionId(selectionId: string): boolean {
+  return SELECTION_ID_PATTERN.test(selectionId);
+}
+
+/** 模型 id 是否可安全派生进 selectionId（`provider.model` 的 model 段）。 */
+export function isValidModelId(id: string): boolean {
+  return typeof id === 'string' && id.length > 0 && isValidSelectionId(id);
+}
+
 /** 把一份平台路由草稿映射成宿主可写的路由列表。 */
 export function planRouteSync(draft: ModelRouteDraft | null | undefined): SyncPlan {
   const unmappable: string[] = [];
@@ -77,7 +92,14 @@ export function planRouteSync(draft: ModelRouteDraft | null | undefined): SyncPl
       invalidModels.push(`${provider}：缺少模型 id`);
       continue;
     }
-    const next: SyncedModel = { id: m.id.trim() };
+    const id = m.id.trim();
+    // 含 `/` 等非法字符的 id 不能拼进 selectionId（控制面 `SELECTION_ID` 不含 `/`），
+    // 在派生前显式拒绝，避免写宿主路由后才在目录校验阶段失败、留下部分写入。
+    if (!isValidModelId(id)) {
+      invalidModels.push(`${provider}：模型 id 含非法字符（只允许字母数字与 . _ : -，且不以 . _ : - 开头）：${id}`);
+      continue;
+    }
+    const next: SyncedModel = { id };
     if (m.name?.trim()) next.name = m.name.trim();
     if (typeof m.contextWindow === 'number' && Number.isSafeInteger(m.contextWindow) && m.contextWindow > 0) {
       next.contextWindow = m.contextWindow;
@@ -112,10 +134,12 @@ export interface CatalogEntryDraft {
   displayName: string;
   enabled: boolean;
   adapter: string;
-  capabilities?: { contextWindow?: number; modalities?: string[] };
+  capabilities?: { contextWindow?: number; maxOutputTokens?: number; modalities?: string[] };
 }
 
-/** 把路由清单派生成控制面扁平目录。同一 provider 下同一 model id 只保留第一条。 */
+/** 把路由清单派生成控制面扁平目录。同一 provider 下同一 model id 只保留第一条。
+ *  能力派生：`maxTokens` → `capabilities.maxOutputTokens`（控制面「最大输出」口径），
+ *  `contextWindow` → `capabilities.contextWindow`，模态缺省 `['text']`。 */
 export function deriveCatalog(routes: SyncedProviderRoute[]): CatalogEntryDraft[] {
   const entries: CatalogEntryDraft[] = [];
   const seen = new Set<string>();
@@ -124,14 +148,21 @@ export function deriveCatalog(routes: SyncedProviderRoute[]): CatalogEntryDraft[
       const key = `${route.provider}:${model.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const capabilities: Array<[string, number | string[]]> = [];
+      if (model.contextWindow) capabilities.push(['contextWindow', model.contextWindow]);
+      if (model.maxTokens) capabilities.push(['maxOutputTokens', model.maxTokens]);
+      capabilities.push(['modalities', model.input ?? ['text']]);
       entries.push({
-        selectionId: `${route.provider}.${model.id}`,
+        // selectionId 统一为 `model.<id>`：与 .runtime/sync-model-routes.cjs 和
+        // scripts/workbench-deployment.cjs 一致。用 `provider.model` 会让同一模型出现两个
+        // 目录条目（model.glm-5.3-flash 与 zai-coding-cn.glm-5.3-flash）。
+        selectionId: `model.${model.id}`,
         provider: route.provider,
         model: model.id,
         displayName: model.name ?? model.id,
         enabled: true,
         adapter: 'pi-ai',
-        ...(model.contextWindow ? { capabilities: { contextWindow: model.contextWindow, modalities: model.input ?? ['text'] } } : {}),
+        capabilities: Object.fromEntries(capabilities) as { contextWindow?: number; maxOutputTokens?: number; modalities?: string[] },
       });
     }
   }

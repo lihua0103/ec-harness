@@ -8,6 +8,7 @@
 import { resolve } from 'node:path';
 import { PlatformControlService } from './service.js';
 import { LocalOperatorPolicy, type Principal } from './policy.js';
+import { devPrincipal } from './dev-accounts.js';
 import { startWorkbenchServer, type Authenticator } from './http.js';
 import { resolveIdentityAuthenticator } from '@ec-clinical/platform-identity';
 import { runDoctor } from './doctor.js';
@@ -15,6 +16,7 @@ import type { AppReleaseDraft } from './store.js';
 import { readDeployment } from './deployment.js';
 import { defaultControlStorePath, resolveControlHome, resolveStorePath, type Config } from './config.js';
 import { configureControlService, startControlRuntime } from './bootstrap.js';
+import { TrainingLedger } from './training.js';
 
 const args = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
@@ -55,10 +57,7 @@ if (workspaceArg) {
 // E0d: one canonical fallback store name. An old `workbench.sqlite` from before the unification
 // stays on disk untouched (no data migration) — it is simply no longer the default entry point.
 const storePath = resolve(arg('store') ?? (deployment ? resolveStorePath(deployment.config) : defaultControlStorePath(home)));
-const principal: Principal = {
-  actorId: process.env.PLATFORM_DEV_PRINCIPAL ?? 'session:local-workbench',
-  kind: 'operator',
-};
+const principal: Principal = devPrincipal(process.env.PLATFORM_DEV_ACCOUNT ?? process.env.PLATFORM_DEV_PRINCIPAL);
 
 const RUNTIME_DIGEST = 'd'.repeat(64);
 const syntheticRelease: AppReleaseDraft = {
@@ -121,6 +120,17 @@ const syntheticCatalog = {
 };
 
 const deploymentConfig: Config = deployment?.config ?? {};
+// H01-04：训练 OFF 臂先验授权装配。trainingLedgerPath 配置时装配 arm 只读查询；
+// 缺省不装配查询，服务层仅按 experimentPolicy 允许清单校验（未配置则 required 语义拒绝任何 OFF）。
+let trainingArmLookup: ((armId: string) => { knowledgeMode: 'OFF' | 'ON'; state: string } | undefined) | undefined;
+if (deploymentConfig.trainingLedgerPath) {
+  const ledgerPath = resolve(home, deploymentConfig.trainingLedgerPath);
+  const trainingLedger = new TrainingLedger(ledgerPath);
+  trainingArmLookup = (armId: string) => {
+    const arm = trainingLedger.armGet(armId);
+    return arm ? { knowledgeMode: arm.knowledgeMode, state: arm.state } : undefined;
+  };
+}
 
 // D09/F04: identity is resolved and validated BEFORE the store opens, applications register,
 // startup reconciliation runs or the scheduler starts. A rejected identity configuration must not
@@ -176,6 +186,14 @@ const service = new PlatformControlService(storePath, null, new LocalOperatorPol
   ...(deploymentConfig.maxConcurrentRuns !== undefined
     ? { maxConcurrentRuns: deploymentConfig.maxConcurrentRuns }
     : {}),
+  // H01-04：训练 OFF 臂先验授权表（部署级）；缺省时服务层按 required 语义拒绝任何显式 OFF。
+  ...(deploymentConfig.experimentPolicy !== undefined
+    ? { experimentPolicy: deploymentConfig.experimentPolicy }
+    : {}),
+  ...(trainingArmLookup !== undefined ? { trainingArmLookup } : {}),
+  ...(deploymentConfig.worker?.osDomainPolicy !== undefined
+    ? { osDomainPolicy: deploymentConfig.worker.osDomainPolicy }
+    : {}),
 });
 // WP4: shared assembly with the DSH bundle entry — executor registration, knowledge tenant scope
 // and the read-only Run knowledge snapshot source are wired identically for both entries.
@@ -184,7 +202,7 @@ configureControlService(service, deploymentConfig);
 service.setReadBoundary(deployment?.readBoundary ?? null);
 if (deployment) {
   for (const application of deployment.applications) service.registerApp(application, principal);
-  service.registerModelCatalog(deployment.catalog, principal);
+  service.seedModelCatalogFromDeployment(deployment.catalog, principal);
 }
 // WP4: reconcile-before-schedule, identical to the bundle entry; scheduler-disabled or
 // worker-less configurations start zero dispatch loops.

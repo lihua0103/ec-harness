@@ -22,7 +22,7 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
     ctx.provide('clinicalKnowledgeSafetyChecker',createApprovedAbstractionChecker(
       listingSeeds.map(seed=>({abstraction:seed.abstraction,topics:seed.topics})),
     ));
-    await ctx.plugin(PlatformKnowledge);
+    await ctx.plugin(PlatformKnowledge,{reviewTools:true});
     const fiber=ctx.plugin(Plugin);await fiber;
     assert(ctx.tools.get('dm_listing_open_demo'));
     assert(ctx.tools.get('dm_listing_validate_synthetic'));
@@ -33,11 +33,11 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
     assert(ctx.tools.get('dm_listing_manual_methods'));
     assert.equal((await ctx.skills.get('dm-listing-scenario-methods'))?.name,'dm-listing-scenario-methods');
     assert(ctx.tools.get('dm_listing_scenario_methods'));
-    // 3 Listing skills + platform-knowledge 的 knowledge-review（ADR-0005 L-C，随 skills ctx 注册）。
+    // Listing 注册四个技能，平台另注册本测试显式启用的 knowledge-review。
     assert.equal((await ctx.skills.list()).length,5);
     await fiber.dispose();
     assert.equal(ctx.tools.get('dm_listing_open_demo'),undefined);
-    // Listing 三个 skill 随 dm-listing 卸载撤销；platform-knowledge 的 knowledge-review 仍在（PlatformKnowledge 未卸载）。
+    // Listing 技能随插件卸载撤销，平台的 knowledge-review 继续可用。
     assert.equal((await ctx.skills.list()).length,1);
     assert(ctx.tools.get('platform_knowledge_search'),'platform tools survive Listing disposal');
     assert(ctx.clinicalKnowledge);

@@ -6,9 +6,9 @@
  *  空值列保留样式单元格（保边框/填充，不塌列）。
  *
  *  列对齐按表头语义归一（去空白/标点后相等或互为前缀），不按位置照搬；调用方经 templateMapping.map
- *  显式给「生成列下标 → 模板列下标」可覆盖自动对齐。治理页（Cover/Approval/Version History）不在
- *  默认映射内：母本治理内容逐字节保留，生成簿对应页不落位并如实回报（UNMAPPED_GENERATED_SHEET 由
- *  写簿层根据 receipts 汇报）。
+ *  显式给「生成列下标 → 模板列下标」可覆盖自动对齐。治理页（Cover/Approval Form）不在默认映射内：
+ *  母本治理内容逐字节保留，生成簿对应页不落位并如实回报（UNMAPPED_GENERATED_SHEET 由写簿层根据
+ *  receipts 汇报）。Version History 不是治理页——母本不预置历史行，该页在默认映射内，由本次运行写入。
  *
  *  数据边界：本模块只做盘上字节手术与样式元数据读取；回执只含行/列计数与页名，绝不回显单元格内容。
  *  固定 zip mtime：同输入产出字节一致（sha256 可复现）。 */
@@ -26,6 +26,9 @@ export interface TemplateSheetMapping {
   headerRows?: number;
   /** 落位列数上限。缺省取母本表头列数与映射到的最大列的较大值。 */
   maxCols?: number;
+  /** 可选页：母本缺该页时只回报 TEMPLATE_SHEET_MISSING，不算映射失败、不阻断写盘
+   *  （如 Version History 并非每份母本都有）。数据页默认必需。 */
+  optional?: boolean;
 }
 
 export type TransplantStatus =
@@ -64,8 +67,9 @@ export interface TransplantResult {
 }
 
 /** 治理页：母本逐字节保留、生成侧不落位属设计意图（架构 D-GAP3）。移植侧映射外母本页的分类也用它，
- *  两处共用同一集合，避免"治理页"口径分裂。 */
-export const GOVERNANCE_SHEETS = new Set(['Cover', 'DVP Approval Form', 'Version History']);
+ *  两处共用同一集合，避免"治理页"口径分裂。Version History 不在此列：它是运行时记录页，
+ *  母本里的历史行必须被本次运行行替换，不能作为"治理内容"保留下来。 */
+export const GOVERNANCE_SHEETS = new Set(['Cover', 'DVP Approval Form']);
 
 export class TransplantError extends Error {
   constructor(readonly code: string) { super(code); }
@@ -322,6 +326,14 @@ export function transplantToTemplate(
       let genHeaderIdx = 0;
       if (spec.headerRows !== undefined) {
         tplHeaderIdx = Math.min(spec.headerRows - 1, rows.length - 1);
+        // 显式声明表头行后，生成侧表头同样定位到首个语义匹配行（Manual Review 生成侧首行亦为说明行）。
+        for (let gi = 0; gi < Math.min(generated.rows.length, 20); gi++) {
+          const norms = generated.rows[gi].map((t) => norm(t ?? '')).filter((t) => t !== '');
+          if (norms.length < 2) continue;
+          const tplTexts = [...rows[tplHeaderIdx].cells.values()].map((c) => norm(c.text)).filter((t) => t !== '');
+          const score = norms.reduce((acc, n) => acc + (tplTexts.some((t) => headerMatch(n, t)) ? 1 : 0), 0);
+          if (score >= Math.max(2, Math.floor(norms.length / 2))) { genHeaderIdx = gi; break; }
+        }
       }
       if (tplHeaderIdx < 0) {
         let best = 1; // 至少命中 2 列才认表头（best 为分数-1 语义见下）
@@ -405,7 +417,9 @@ export function transplantToTemplate(
       const dataRows = generated.rows
         .slice(genHeaderIdx + 1)
         .filter((cells) => cells.some((v) => String(v ?? '').trim() !== ''));
-      const body = dataRows.map((cells, i) => {
+      // 空数据行时回退母本骨架行，保持必需页结构完整（零残留前提是母本表头下仅骨架行）。
+      const bodyRows = dataRows.length ? dataRows : (skeleton ? [Array.from(skeleton.cells.keys()).map(() => '')] : []);
+      const body = bodyRows.map((cells, i) => {
         const r = tplHeader.num + 1 + i;
         const parts: string[] = [];
         for (let c = 0; c < maxCols; c++) {
@@ -424,14 +438,14 @@ export function transplantToTemplate(
       // 表头及其之上的说明行逐字节保留；dimension 引用同步到新行数（母本没有 dimension 则不动）。
       const headerEnd = tplHeader.end;
       let outXml = xml.slice(0, openEnd) + inner.slice(0, headerEnd) + body + xml.slice(closeTag);
-      const lastRow = dataRows.length ? tplHeader.num + dataRows.length : tplHeader.num;
+      const lastRow = bodyRows.length ? tplHeader.num + bodyRows.length : tplHeader.num;
       outXml = outXml.replace(
         /<dimension ref="[^"]*"\s*\/>/,
         `<dimension ref="A1:${colLetter(Math.max(0, maxCols - 1))}${Math.max(1, lastRow)}"/>`,
       );
       out[path] = strToU8(outXml);
       receipt.status = 'TRANSPLANTED';
-      receipt.dataRows = dataRows.length;
+      receipt.dataRows = bodyRows.length;
       receipt.columns = maxCols;
       receipt.mappedColumns = genToTpl.size;
       receipt.headerRow = tplHeader.num;
@@ -442,6 +456,8 @@ export function transplantToTemplate(
       // 单页失败不整簿失败：如实回报，移植继续其余页。
       receipt.status = 'HEADER_ROW_UNRESOLVED';
       receipt.unmappedGeneratedColumns = [error instanceof Error ? error.message : String(error)];
+      // 解析中途异常：母本页可能含旧数据行，按剔除失败处理（上层写簿门据此拒绝落盘）。
+      receipt.dataRowsClearFailed = true;
     }
     receipts.push(receipt);
   }
@@ -463,10 +479,11 @@ export function transplantToTemplate(
     }
     const rows = extractRows(xml.slice(xml.indexOf('>', start) + 1, closeTag), shared);
     const keep = spec?.headerRows !== undefined ? spec.headerRows : 0;
+    const lastKeptNum = keep > 0 ? (rows[keep - 1]?.num ?? 0) : 0;
     const cleared = clearSheetData(xml, rows, keep);
     if (cleared !== null) {
       out[path] = strToU8(cleared);
-      receipt.dataRowsCleared = Math.max(0, rows.length - Math.min(keep, rows.length));
+      receipt.dataRowsCleared = Math.max(0, rows.filter((r) => r.num > lastKeptNum).length);
     } else {
       receipt.dataRowsClearFailed = true;
     }
@@ -487,10 +504,36 @@ export function transplantToTemplate(
   return { buffer, receipts, templateSideDataSheets };
 }
 
-/** SHC 标准母本（7 页：Approval Form/Cover/Version History/Field Edit Checks/Edit Checks/Manual Review/Dynamic）缺省页映射。 */
+/** SHC 标准母本（7 页：Approval Form/Cover/Version History/Field Edit Checks/Edit Checks/Manual Review/Dynamic）缺省页映射。
+ *  Version History 按运行时数据行替换母本历史（治理页 Cover/Approval Form 仍逐字节保留）。 */
 export const TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS: readonly TemplateSheetMapping[] = [
+  { templateSheet: 'Version History', generatedSheet: 'Version History', optional: true },
   { templateSheet: 'Edit Checks', generatedSheet: 'Edit Checks' },
-  { templateSheet: 'Field Edit Checks', generatedSheet: 'Edit Checks(Field Level)' },
-  { templateSheet: 'Manual Review', generatedSheet: 'Manual Review' },
+  // 字段级页 H/I/J 三列是写簿义务列：母本 J 列头在实物中可能为乱码/异体（如 "Query Nok;156a4g0e21h"），
+  // 语义自动对齐会丢列。此映射是 ALS 10 列布局（无 IsLog）的显式落位：H=Is Required、I=Query Future Date、
+  // J=Query Non-Conformance。默认 11 列布局用 defaultTemplateMappings()——生成侧第 7 列 IsLog 母本无对应列，
+  // 必须跳过，否则 IsRequired/QFD/QNC 整体左移一格（R6 FEC 回执教训）。
+  {
+    templateSheet: 'Field Edit Checks',
+    generatedSheet: 'Edit Checks(Field Level)',
+    map: { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9 },
+  },
+  // Manual Review 母本 E 列名为 "Query Targeted Field"，生成侧为 relatedFields（Field Name）；
+  // 语义对不齐会整列为空。前 7 列按位显式落位；Logic（生成第 8 列）母本无对应列，保持不落位，
+  // 不得误写进 DM Comments。
+  {
+    templateSheet: 'Manual Review',
+    generatedSheet: 'Manual Review',
+    map: { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6 },
+  },
   { templateSheet: 'Dynamic', generatedSheet: 'Dynamic' },
 ];
+
+/** 按生成侧字段级布局解析缺省映射：'default' 11 列含 IsLog（第 7 列），母本无对应列须跳过；
+ *  'als' 10 列无 IsLog，沿用 const 里的 0..9 显式落位。调用方显式传 templateMapping 时不走本函数。 */
+export function defaultTemplateMappings(fieldLevelLayout?: 'default' | 'als'): readonly TemplateSheetMapping[] {
+  if (fieldLevelLayout === 'als') return TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS;
+  return TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS.map((m) => m.templateSheet === 'Field Edit Checks'
+    ? { ...m, map: { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '8': 7, '9': 8, '10': 9 } }
+    : m);
+}

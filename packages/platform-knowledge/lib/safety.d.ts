@@ -15,7 +15,7 @@ export interface SafeAbstraction {
 /** KT-1 场景判定卡元数据（closed-key）。卡主体仍是 SafeAbstraction 六字段；cardMeta 只做检索与
  *  分流元数据，不携带权限、信任或激活语义（激活仍只走 claims/coverage 与操作者验收两道门）。
  *  场景族是封闭枚举，新族随软件变更注册——不接受请求/模型自造族名。 */
-export declare const CARD_SCENARIO_FAMILIES: readonly ["visit-applicability", "date-window"];
+export declare const CARD_SCENARIO_FAMILIES: readonly ["visit-applicability", "date-window", "visit-design", "form-design", "field-design", "rule-design"];
 export type CardScenarioFamily = (typeof CARD_SCENARIO_FAMILIES)[number];
 export declare const CARD_PAGES: readonly ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 export type CardPage = (typeof CARD_PAGES)[number];
@@ -82,6 +82,9 @@ export interface SafeCaptureInput {
     topics?: string[];
     /** ADR-0005 D3：学习候选的来源个案（PENDING_ANALYSIS）；缺失由服务层显式拒绝。 */
     sourceCaseId?: string;
+    /** 内容化标题（可选）：缺省仍用 `Safe abstraction <version>`；提供时必须是 1–200 字符的
+     *  去项目化文本。插件工具层可据此把 title 变成必填，平台只做形状校验、不改种子摘要绑定。 */
+    title?: string;
 }
 /** The checker sees both the abstraction and its catalogue topics: installed code decides,
  *  request input never supplies topics. */

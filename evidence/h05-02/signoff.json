@@ -1,0 +1,11 @@
+{
+  "ticket": "H05-02",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：§9 TH-03 分档、canary/缩减/撤回与策略过期演练；A5 默认关闭",
+  "signer": "dev:publisher",
+  "role": "AUDIENCE_APPROVER",
+  "date": "2026-12-05",
+  "evidence_ref": "evidence/h05-02/staging-drill.json + docs/H-DECISION-TH-20261205.md",
+  "note": "开发阶段默认角色账号（synthetic）签署；真实受众审批与观测窗口须由组织具名重签。"
+}

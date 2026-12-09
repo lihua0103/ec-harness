@@ -1,0 +1,223 @@
+{
+  "schema": "dsh.h07-02-revoke-dr-drill/1",
+  "ticket": "H07-02",
+  "title": "限定试点与撤权灾备（工程演练）",
+  "evidenceLevel": "ENGINEERING_VERIFIED (synthetic)",
+  "generatedAt": "2026-12-05T15:23:26.216Z",
+  "baseline": {
+    "commit": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+    "note": "证据基于当前工作树与合成夹具；受控试点须按冻结制品 digest 另行签署"
+  },
+  "dataBoundary": "仅合成夹具；未读真实临床正文、.runtime 项目内容、生产知识 SQLite、凭据；未启动真实宿主。",
+  "subitems": [
+    {
+      "id": "R-01",
+      "title": "发布指针生效：readSnapshot 能看到该 ACTIVE 条目（摘要可复算）",
+      "status": "PASS",
+      "detail": "pointerVersion=1 total=1 digest=c3703336b375",
+      "at": "2026-12-05T15:23:25.475Z"
+    },
+    {
+      "id": "R-02",
+      "title": "withdrawRelease 后 readSnapshot 立即不再返回该条目（无缓存）",
+      "status": "PASS",
+      "detail": "entries=1 afterTotal=0 afterDigest=10ff77056308",
+      "at": "2026-12-05T15:23:25.481Z"
+    },
+    {
+      "id": "R-03",
+      "title": "撤权后未回落活库：活库 ACTIVE 仍在，但受管快照不再注入",
+      "status": "PASS",
+      "detail": "liveActive=true managedSnapshotTotal=0",
+      "at": "2026-12-05T15:23:25.482Z"
+    },
+    {
+      "id": "R-04",
+      "title": "新服务实例读取同一库同样不再返回（撤销事实落库，非进程内缓存）",
+      "status": "PASS",
+      "detail": "freshTotal=0",
+      "at": "2026-12-05T15:23:25.491Z"
+    },
+    {
+      "id": "R-05",
+      "title": "撤回台账逐条失效并留痕（可追溯复算）",
+      "status": "PASS",
+      "detail": "ledger={\"releaseId\":\"8ba2d586-782e-41f9-a4c5-c35719ac7e0f\",\"reason\":\"H07-02 synthetic drill revocation\",\"code\":\"OTHER\"}",
+      "at": "2026-12-05T15:23:25.498Z"
+    },
+    {
+      "id": "R-06",
+      "title": "重新发布不复活撤回正文（撤回台账持续生效）",
+      "status": "PASS",
+      "detail": "total=0",
+      "at": "2026-12-05T15:23:25.503Z"
+    },
+    {
+      "id": "R-07",
+      "title": "REVOKED 前：发布指针快照包含该条目",
+      "status": "PASS",
+      "detail": "pointerVersion=1 total=1",
+      "at": "2026-12-05T15:23:25.559Z"
+    },
+    {
+      "id": "R-08",
+      "title": "setState(REVOKED) 后 readSnapshot 立即不再返回（无缓存，失败关闭或空快照）",
+      "status": "PASS",
+      "detail": "after=undefined(失败关闭)",
+      "at": "2026-12-05T15:23:25.564Z"
+    },
+    {
+      "id": "R-09",
+      "title": "REVOKED 事实保留在活库（可审计），但受管快照不注入",
+      "status": "PASS",
+      "detail": "liveRevoked=true",
+      "at": "2026-12-05T15:23:25.565Z"
+    },
+    {
+      "id": "BP-00",
+      "title": "坏指针对照：无指针时活库 ACTIVE 正常可读",
+      "status": "PASS",
+      "detail": "liveTotal=1",
+      "at": "2026-12-05T15:23:25.621Z"
+    },
+    {
+      "id": "BP-01",
+      "title": "坏指针（清单条目不存在）→ readSnapshot undefined，不回活库 ACTIVE",
+      "status": "PASS",
+      "detail": "result=undefined",
+      "at": "2026-12-05T15:23:25.630Z"
+    },
+    {
+      "id": "BP-02",
+      "title": "坏指针（内容摘要不匹配）→ readSnapshot undefined，不读活库 ACTIVE",
+      "status": "PASS",
+      "detail": "result=undefined",
+      "at": "2026-12-05T15:23:25.636Z"
+    },
+    {
+      "id": "DR-01",
+      "title": "备份→校验→篡改拒绝→恢复→对账演练退出码为 0",
+      "status": "PASS",
+      "detail": "exit=0",
+      "at": "2026-12-05T15:23:26.030Z"
+    },
+    {
+      "id": "DR-02",
+      "title": "演练时间线完整（≥10 个 PASS 步骤、0 个 FAIL、summary.ok=true）",
+      "status": "PASS",
+      "detail": "steps=13 pass=11 fail=0 summaryOk=true",
+      "at": "2026-12-05T15:23:26.032Z"
+    },
+    {
+      "id": "AC-01",
+      "title": "备份前审计链连续（只验不造）",
+      "status": "PASS",
+      "detail": "total=7 head=4d7edccd6168 legacyRows=0 snapshotTotal=1",
+      "at": "2026-12-05T15:23:26.115Z"
+    },
+    {
+      "id": "DR-03",
+      "title": "知识库一致备份与恢复字节级一致（sha256）",
+      "status": "PASS",
+      "detail": "backup=fe3e21f4e014 restored=fe3e21f4e014 bytes=430080",
+      "at": "2026-12-05T15:23:26.143Z"
+    },
+    {
+      "id": "AC-02",
+      "title": "恢复后审计链连续且链头一致（事件数/链头 hash/无断点）",
+      "status": "PASS",
+      "detail": "valid=true total=7/7 breaks=0 headMatch=true",
+      "at": "2026-12-05T15:23:26.171Z"
+    },
+    {
+      "id": "AC-03",
+      "title": "恢复后知识快照与备份前逐字节一致（摘要相等、条数相等、条目身份相同）",
+      "status": "PASS",
+      "detail": "snapshot=0669e51bc297/0669e51bc297 total=1/1 recordsMatch=true",
+      "at": "2026-12-05T15:23:26.173Z"
+    },
+    {
+      "id": "AC-04",
+      "title": "恢复后检索与治理事实一致（REVOKED 可见性可与源库对账）",
+      "status": "PASS",
+      "detail": "revoked=1",
+      "at": "2026-12-05T15:23:26.174Z"
+    },
+    {
+      "id": "AC-05",
+      "title": "恢复后篡改审计事件可被 verifyAuditChain 检出（链校验不是空转）",
+      "status": "PASS",
+      "detail": "valid=false breaks=1",
+      "at": "2026-12-05T15:23:26.199Z"
+    }
+  ],
+  "probes": [
+    {
+      "id": "BP-03",
+      "title": "悬空指针（指针行存在、release 行缺失）失败关闭（附加探针）",
+      "status": "PASS",
+      "detail": "undefined（失败关闭）",
+      "at": "2026-12-05T15:23:25.642Z"
+    }
+  ],
+  "findings": [],
+  "drill": {
+    "exitCode": 0,
+    "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
+    "timelinePath": "D:\\project\\company\\ec-clinical-dsh\\evidence\\h07-02\\drill-timeline.ndjson",
+    "sourceTimelinePath": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence\\timeline.ndjson",
+    "summary": {
+      "ok": true,
+      "steps": 11,
+      "passed": 11,
+      "failed": [],
+      "auditEvents": 2,
+      "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
+      "storeDigest": "501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415",
+      "artifactFiles": 2
+    },
+    "steps": 13,
+    "pass": 11,
+    "fail": 0,
+    "tail": [
+      "}",
+      "[D27] 证据: C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
+      "(node:25028) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
+      "(Use `node --trace-warnings ...` to show where the warning was created)"
+    ]
+  },
+  "signoffs": {
+    "pilot_owner": null,
+    "qa_authority": null,
+    "ops": null
+  },
+  "blockers": [
+    {
+      "area": "RPO / RTO 实测",
+      "why": "本演练只证明合成库可备份、校验、恢复与对账；真实目标的备份周期、恢复时长（RTO）、可接受丢失量（RPO）必须在目标环境实测并由 Ops 记录",
+      "needs_signoff_from": "ops"
+    },
+    {
+      "area": "真实受众撤权",
+      "why": "撤权即时生效以合成租户 org-a/cn 验证；真实试点受众的门禁、租约、在途 Run 与外部副作用核对须在目标域执行",
+      "needs_signoff_from": "pilot_owner / ops"
+    },
+    {
+      "area": "试点退出指标与反馈",
+      "why": "培训记录、反馈渠道、退出/取消/未知结局指标、试点窗口与到期停止须由项目方/QA 签署",
+      "needs_signoff_from": "pilot_owner / qa_authority"
+    },
+    {
+      "area": "真实宿主与版本范围一致性",
+      "why": "PILOT_APPROVED 必须与 BUSINESS_QC_VERIFIED 同适用范围、同版本、同期间；本演练为合成制品与工作树证据，不是受控冻结版本",
+      "needs_signoff_from": "qa_authority"
+    },
+    {
+      "area": "灾备恢复后的审计留痕归档",
+      "why": "恢复后审计链连续已由合成库证明；真实环境的审计导出、保留期限与受控归档位置须 Ops/QA 登记",
+      "needs_signoff_from": "ops / qa_authority"
+    }
+  ],
+  "engineering_all_pass": true,
+  "exit_code": 0
+}

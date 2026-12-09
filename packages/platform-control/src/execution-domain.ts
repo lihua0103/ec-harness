@@ -146,6 +146,18 @@ export class WindowsJobSupervisor {
       },
     );
     const supervisorPid = child.pid ?? 0;
+    // The helper never writes to stdout/stderr on its own contract path; a diagnostic line appears
+    // only when it must refuse before the target exists (e.g. control file cannot be opened, or
+    // CreateProcess failed). Capturing the tail makes a failed launch diagnosable instead of an
+    // anonymous "no start receipt" UNKNOWN. Worker logs inherit the same handle, so keep it small.
+    let supervisorStderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      supervisorStderr = `${supervisorStderr}${chunk.toString('utf8')}`.slice(-2000);
+    });
+    const supervisorTail = (): string => {
+      const text = supervisorStderr.replace(/\s+/g, ' ').trim();
+      return text ? ` stderr=${text.slice(-500)}` : '';
+    };
     const supervisorExit = new Promise<number | null>((done) => {
       child.once('close', (code) => done(code));
     });
@@ -174,7 +186,7 @@ export class WindowsJobSupervisor {
       }
       const failure = records.find((record) => record.type === 'error');
       if (failure) {
-        const detail = `${failure.phase ?? 'unknown'}:${failure.error ?? 'unknown'}`.slice(0, 500);
+        const detail = `${failure.phase ?? 'unknown'}:${failure.error ?? 'unknown'}${supervisorTail()}`.slice(0, 1000);
         // The helper only reports a non-uncertain error after it proved the target never ran
         // (creation/assignment/resume failed and the suspended process was terminated).
         if (failure.uncertain !== true) {
@@ -188,14 +200,17 @@ export class WindowsJobSupervisor {
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new WorkerLaunchUncertainError(
           'WORKER_DOMAIN_START_UNCONFIRMED',
-          `supervisor exited before reporting the target (code=${child.exitCode ?? 'null'})`,
+          `supervisor exited before reporting the target (code=${child.exitCode ?? 'null'})${supervisorTail()}`.slice(0, 1000),
         );
       }
       await delay(25);
     }
     if (!targetPid) {
       await killSupervisor(child, supervisorPid);
-      throw new WorkerLaunchUncertainError('WORKER_DOMAIN_START_UNCONFIRMED', `no start receipt within ${timeout}ms`);
+      throw new WorkerLaunchUncertainError(
+        'WORKER_DOMAIN_START_UNCONFIRMED',
+        `no start receipt within ${timeout}ms${supervisorTail()}`.slice(0, 1000),
+      );
     }
 
     let memoized: DomainProof | undefined;

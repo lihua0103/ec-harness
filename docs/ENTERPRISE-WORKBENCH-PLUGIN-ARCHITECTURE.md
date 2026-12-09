@@ -1,5 +1,8 @@
 # 企业 DSH 多插件工作台：架构设计方案
 
+> **代际标注（2026-12-09，ENG-02）**：本文是第 1 代历史架构文档，已被现行架构取代，只作专项输入与溯源，不再是架构入口；与现行架构冲突时以下列单一入口为准。现行架构单一入口：[DSH 知识 AI 智能体平台 · 架构核心设计（2.1 开发定稿）](clinical-doc/01-系统架构设计.md)，配套[详细需求说明书](clinical-doc/02-详细需求说明书.md)与[详细开发计划](clinical-doc/03-详细开发计划.md)。
+<!-- doc-generation: role=superseded; generation=1; entry=clinical-doc/01-系统架构设计.md -->
+
 状态：**实施方案 v1.0**。以已评审的 v0.3（`821850ec`）为架构基线，按 §5 施工、按 §6 验收。本文交付的是开发、迁移和切换方案，不是功能已上线的证明。除锁定上游契约冲突、可复现失败或明确的产品边界变更外，不重开选型。本文细化[多插件总架构](ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE.md)在工作台上的落地，沿用[应用发布合同](PLATFORM-APPLICATION-RELEASE-CONTRACT.md)、[运行合同](PLATFORM-RUN-LIFECYCLE-CONTRACT.md)与[开发规范](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)。[社区调研](DSH-COMMUNITY-WORKBENCH-RESEARCH-2026-11-19.md)仅作为参考；本方案优先于该调研里的实施建议，不取代现行合同。
 
 ## 1. 选型：一个原生工作台，应用按发布注册，能力由业务插件提供

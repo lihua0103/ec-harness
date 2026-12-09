@@ -86,7 +86,7 @@ const bareSucceeded = (): RunOutcome => ({
   consumedThrough: 1,
 });
 
-const setup = async (options: { artifacts?: boolean } = {}) => {
+const setup = async (options: { artifacts?: boolean; appId?: string } = {}) => {
   const root = await mkdtemp(join(tmpdir(), 'platform-dreview-'));
   const filesDir = join(root, 'worker-out');
   await mkdir(filesDir, { recursive: true });
@@ -97,10 +97,11 @@ const setup = async (options: { artifacts?: boolean } = {}) => {
     undefined,
     { requireArtifacts: withArtifacts },
   );
-  service.registerApp(draft(), operator);
-  service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
+  const appId = options.appId ?? 'listing';
+  service.registerApp(draft(appId), operator);
+  service.setDefaultRelease(appId, '1.0.0', { expectedRevision: null }, operator);
   const work = service.createWork(
-    { projectId: 'SYN-001', appId: 'listing', appVersion: '1.0.0', title: '成果复核工作' },
+    { projectId: 'SYN-001', appId, appVersion: '1.0.0', title: '成果复核工作' },
     operator,
   );
   const run = service.createWorkRun(work.workId, { goal: '产出交付物' }, operator);
@@ -340,6 +341,26 @@ test('W4/R5: legacy run-only records keep their existing facts and never match a
     const fresh = service.requestReview(run.runId, operator);
     assert.ok(fresh.deliverable);
     assert.notEqual(fresh.reviewId, legacy.reviewId);
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('DVP sealing requires human approval of the exact deliverable manifest', async () => {
+  const { root, service, work, run } = await setup({ appId: 'ec.dvp' });
+  try {
+    const reviewer: Principal = { actorId: 'session:synthetic-reviewer', kind: 'operator' };
+    const seal = () => service.sealDeliveryPackage(work.workId, { runId: run.runId }, operator);
+    const required = isPlatformError('DELIVERY_PACKAGE_APPROVAL_REQUIRED');
+    assert.throws(seal, required);
+    const first = service.requestReview(run.runId, operator);
+    assert.throws(seal, required);
+    service.recordReviewDecision(first.reviewId, 'REJECTED', 'Synthetic correction', first.revision, digestOf(first), reviewer);
+    assert.throws(seal, required);
+    const second = service.requestReview(run.runId, operator);
+    service.recordReviewDecision(second.reviewId, 'APPROVED', undefined, second.revision, digestOf(second), reviewer);
+    assert.equal(seal().manifest.review?.reviewId, second.reviewId);
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });

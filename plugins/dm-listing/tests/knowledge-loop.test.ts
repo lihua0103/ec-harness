@@ -15,6 +15,7 @@ import {
 import {apply} from '../src/index.ts';
 
 const ctx={pluginId:LISTING_PLUGIN_ID};
+const validator={actorId:'exec-1',kind:'validator' as const};
 const manifest=JSON.parse(readFileSync(new URL('../knowledge/manifest.json',import.meta.url),'utf8')) as {
   seeds:Array<{knowledgeId:string;topics:string[]}>;
 };
@@ -71,7 +72,7 @@ test('topic facets and topic keywords both resolve from catalogue-authored topic
 
 test('intake seed claims are covered by the installed suite and activate',async()=>{
   const record=service.get(ctx,'dm-listing.intake.methods');
-  const receipt=await service.validate(ctx,'dm-listing.intake.methods',record.revision,'dm-listing.intake-suite');
+  const receipt=await service.validate(ctx,'dm-listing.intake.methods',record.revision,'dm-listing.intake-suite',validator);
   assert.equal(receipt.passed,true);
   assert.equal(receipt.validationScope,'CONTENT_CLAIMS');
   assert.equal(receipt.state,'ACTIVE');
@@ -82,7 +83,7 @@ test('intake seed claims are covered by the installed suite and activate',async(
 
 test('comparison seed claims are covered by the installed suite and activate',async()=>{
   const record=service.get(ctx,'dm-listing.batch-comparison.methods');
-  const receipt=await service.validate(ctx,'dm-listing.batch-comparison.methods',record.revision,'dm-listing.comparison-suite');
+  const receipt=await service.validate(ctx,'dm-listing.batch-comparison.methods',record.revision,'dm-listing.comparison-suite',validator);
   assert.equal(receipt.passed,true);
   assert.equal(receipt.validationScope,'CONTENT_CLAIMS');
   assert.equal(receipt.state,'ACTIVE');

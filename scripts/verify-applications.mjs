@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PlatformControlService, buildAppReleaseDraft, directoryDigest, pluginIdFrom, verificationBundleDigest } from '../packages/platform-control/lib/index.js';
+import { PlatformControlService, buildAppReleaseDraft, directoryDigest, pluginIdFrom, readClinicalRoleManifests, verificationBundleDigest } from '../packages/platform-control/lib/index.js';
 
 const root = process.cwd();
 
@@ -17,9 +17,14 @@ function pluginDirectories() {
     .sort();
 }
 
+const directories = pluginDirectories();
+const clinicalRoleManifests = readClinicalRoleManifests([
+  join(root, 'packages', 'platform-knowledge'),
+  ...directories,
+]);
 const drafts = [];
 const problems = [];
-for (const directory of pluginDirectories()) {
+for (const directory of directories) {
   const applicationPath = join(directory, 'application.json');
   const manifestPath = join(directory, 'package.json');
   if (!existsSync(applicationPath) || !existsSync(manifestPath)) continue;
@@ -44,6 +49,7 @@ for (const directory of pluginDirectories()) {
       manifest,
       pluginId,
       artifactDigest,
+      clinicalRoleManifests,
       runtimeBundleDigest: verificationBundleDigest({
         appId: application.appId,
         version: manifest.version,

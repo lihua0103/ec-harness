@@ -210,14 +210,14 @@
     },
     {
       "knowledgeId": "dm-dvp.template.material-contract",
-      "digest": "35ae36ec22b3a77775262f2ae19ea329249a7ecc7177cee63f549fababe50ee0",
+      "digest": "1db975c9afdde7727c1789ad72d6992fd9eec9e2ea96591382a35a86f964fa26",
       "topics": [
         "template",
         "writer"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-11-29",
-      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+      "reviewedAt": "2026-12-06",
+      "reviewRef": "2026-12-06 口径修正：Version History 为运行时记录页，母本不预置历史行（复核摘要随正文同步）"
     },
     {
       "knowledgeId": "dm-dvp.visits.evidence",

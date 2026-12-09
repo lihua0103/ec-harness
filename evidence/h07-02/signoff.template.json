@@ -1,0 +1,13 @@
+{
+  "_instructions": "这是签署模板，不构成签署。只有具名人类签署人填写并把文件名改为 signoff.json 后，accept-enterprise-harness.mjs 才会放行；decision 必须为 ACCEPTED，signer 不得为 agent:/bot:/model: 等自动化主体。H07-02 不得早于 H07-01。",
+  "ticket": "H07-02",
+  "decision": "PENDING",
+  "scope": "",
+  "signer": "",
+  "role": "PILOT_OWNER",
+  "evidenceLevel": "E|T|QB|PA",
+  "targetLevel": "PA",
+  "date": "",
+  "evidence_ref": "",
+  "conditions": []
+}

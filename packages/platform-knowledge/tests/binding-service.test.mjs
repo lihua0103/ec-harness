@@ -15,7 +15,8 @@ const makeService = () => {
 };
 
 const ctx = (over = {}) => ({ pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu', ...over });
-const manager = (over = {}) => ({ actorId: 'release:manager', orgId: 'acme', region: 'eu', ...over });
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
+const manager = (over = {}) => ({ actorId: 'release:manager', kind: 'operator', orgId: 'acme', region: 'eu', ...over });
 import { receiptChecker, receiptSeed } from './fixtures/safe-receipt-catalogue.mjs';
 const baseDraft = receiptSeed;
 const activate = async (service, id) => {
@@ -31,7 +32,7 @@ const activate = async (service, id) => {
     ],
     execute: async (_record, testCase) => testCase.input,
   });
-  return service.validate(ctx(), id, captured.revision, `suite-${id}`);
+  return service.validate(ctx(), id, captured.revision, `suite-${id}`, validator);
 };
 const bindBase = (over = {}) => ({
   pluginId: 'demo', projectId: 'P-1', appId: 'app-demo', appVersion: '1.0.0',

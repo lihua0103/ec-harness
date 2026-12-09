@@ -94,11 +94,22 @@ export async function readProjectWorksheet(directory:string,workbookPath:string,
       hiddenRows:content.hiddenRows,hiddenColumns:content.hiddenColumns,warnings:content.warnings};
   }finally{wb.close();}
 }
+/** Spill/tool outputs are often referenced by a bare id; accept a unique `<id>-*` match. */
+async function resolveArtifactPath(directory:string,path:string):Promise<string> {
+  if(/[\\/]/.test(path))return path;
+  try{await realpath(resolve(directory,path));return path;}catch(error){
+    if((error as NodeJS.ErrnoException)?.code!=='ENOENT')throw error;
+  }
+  const root=await realpath(resolve(directory));
+  const matches=(await readdir(root)).filter((name)=>name.startsWith(`${path}-`));
+  return matches.length===1?matches[0]:path;
+}
 /** Read a non-workbook project artifact with size bound, digest and text/二进制分级返回. */
 export async function readProjectArtifact(directory:string,path:string,limit=8*1024*1024) {
-  const {root,absolute}=await locate(directory,path);
+  const target=await resolveArtifactPath(directory,path);
+  const {root,absolute}=await locate(directory,target);
   const bytes=await readRegularFile(absolute,Math.min(limit,MAX_READ),root);
-  const isText=/\.(csv|txt|json|md|r|sas|xml|yaml|yml)$/i.test(path);
-  return {path,bytes:bytes.length,sha256:sha256(bytes),text:isText?bytes.toString('utf8'):undefined,
+  const isText=/\.(csv|txt|json|md|r|sas|xml|yaml|yml)$/i.test(target);
+  return {path:target,bytes:bytes.length,sha256:sha256(bytes),text:isText?bytes.toString('utf8'):undefined,
     base64:isText?undefined:bytes.toString('base64')};
 }

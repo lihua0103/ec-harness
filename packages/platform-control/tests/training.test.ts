@@ -142,15 +142,91 @@ test('双臂：OFF 臂结构化禁用标注；重复臂/超两臂拒绝；基线
   assert.throws(() => ledger.armPlan(r5.roundId, 'OFF'), /TRAINING_ARM_DUPLICATE/);
   assert.throws(() => ledger.armPlan(r5.roundId, 'ON'), /TRAINING_ARM_DUPLICATE/);
 
-  ledger.armBind(on.armId, { runId: 'run-on-1', inputManifestDigest: sha('d'), taskBookHash: sha('e') });
+  ledger.armBind(on.armId, {
+    runId: 'run-on-1', inputManifestDigest: sha('d'), taskBookHash: sha('e'), snapshotDigest: sha('x'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
   ledger.armTransition(on.armId, 'DISPATCHED');
   assert.throws(
-    () => ledger.armBind(off.armId, { runId: 'run-off-1', inputManifestDigest: sha('f'), taskBookHash: sha('e') }),
+    () => ledger.armBind(off.armId, {
+      runId: 'run-off-1', inputManifestDigest: sha('f'), taskBookHash: sha('e'),
+      modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+    }),
     /TRAINING_ARM_BASELINE_MISMATCH:inputManifestDigest/,
     '双臂输入清单不同 = 基线不等价，拒绝',
   );
-  const bound = ledger.armBind(off.armId, { runId: 'run-off-1', inputManifestDigest: sha('d'), taskBookHash: sha('e') });
+  const bound = ledger.armBind(off.armId, {
+    runId: 'run-off-1', inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
   assert.equal(bound.state, 'BOUND', '同输入同任务书 → 等价通过');
+});
+
+test('双臂 OFF 臂禁止携带非空知识快照摘要', (t) => {
+  const { ledger, project } = registered(t);
+  ledger.baselineFreeze(project.projectId, baseline());
+  ledger.projectTransition(project.projectId, 'ACTIVE');
+  const r5 = ledger.roundCreate(project.projectId, 'R5');
+  const off = ledger.armPlan(r5.roundId, 'OFF');
+  assert.throws(
+    () => ledger.armBind(off.armId, {
+      runId: 'run-off-1', snapshotDigest: sha('a'),
+      inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+      modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+    }),
+    /TRAINING_ARM_OFF_SNAPSHOT_FORBIDDEN/,
+    'OFF 臂不得绑定任何已发布知识快照摘要',
+  );
+  const bound = ledger.armBind(off.armId, {
+    runId: 'run-off-1', snapshotDigest: '',
+    inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
+  assert.equal(bound.state, 'BOUND', 'OFF 臂绑定空快照 → 通过');
+  assert.equal(bound.snapshotDigest, '', 'OFF 臂 snapshotDigest 为空串（禁用）');
+});
+
+test('双臂冻结项等价校验：模型路由与评分器版本双臂必须相同', (t) => {
+  const { ledger, project } = registered(t);
+  ledger.baselineFreeze(project.projectId, baseline());
+  ledger.projectTransition(project.projectId, 'ACTIVE');
+  const r5 = ledger.roundCreate(project.projectId, 'R5');
+  const off = ledger.armPlan(r5.roundId, 'OFF', {
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
+  const on = ledger.armPlan(r5.roundId, 'ON', {
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
+  assert.equal(off.modelSelectionId, 'ms-1');
+  assert.equal(off.modelRuntimeBundleDigest, sha('b'));
+  assert.equal(off.scorerVersion, 'eval-v1');
+
+  ledger.armBind(on.armId, {
+    runId: 'run-on-1', inputManifestDigest: sha('d'), taskBookHash: sha('e'), snapshotDigest: sha('z'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
+  ledger.armTransition(on.armId, 'DISPATCHED');
+  assert.throws(
+    () => ledger.armBind(off.armId, {
+      runId: 'run-off-1', inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+      modelSelectionId: 'ms-2', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+    }),
+    /TRAINING_ARM_BASELINE_MISMATCH:modelSelectionId/,
+    '模型路由不同 = 基线不等价，拒绝',
+  );
+  assert.throws(
+    () => ledger.armBind(off.armId, {
+      runId: 'run-off-1', inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+      modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v2',
+    }),
+    /TRAINING_ARM_BASELINE_MISMATCH:scorerVersion/,
+    '评分器版本不同 = 基线不等价，拒绝',
+  );
+  const bound = ledger.armBind(off.armId, {
+    runId: 'run-off-1', inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
+  assert.equal(bound.state, 'BOUND', '同模型同评分器 → 等价通过');
 });
 
 test('双臂差值：两臂 SCORED 后按指标出 OFF/ON/delta（知识启用效果证据）', (t) => {
@@ -160,8 +236,14 @@ test('双臂差值：两臂 SCORED 后按指标出 OFF/ON/delta（知识启用�
   const r5 = ledger.roundCreate(project.projectId, 'R5');
   const off = ledger.armPlan(r5.roundId, 'OFF');
   const on = ledger.armPlan(r5.roundId, 'ON');
-  ledger.armBind(off.armId, { runId: 'run-off' });
-  ledger.armBind(on.armId, { runId: 'run-on' });
+  ledger.armBind(off.armId, {
+    runId: 'run-off', inputManifestDigest: sha('d'), taskBookHash: sha('e'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
+  ledger.armBind(on.armId, {
+    runId: 'run-on', inputManifestDigest: sha('d'), taskBookHash: sha('e'), snapshotDigest: sha('y'),
+    modelSelectionId: 'ms-1', modelRuntimeBundleDigest: sha('b'), scorerVersion: 'eval-v1',
+  });
   assert.equal(ledger.armDelta(r5.roundId, 'ecPrecision'), undefined, '未 SCORED 时无差值');
   for (const [arm, precision] of [[off, 0.55], [on, 0.78]] as const) {
     ledger.armTransition(arm.armId, 'DISPATCHED');

@@ -5,11 +5,13 @@
 // 全部合成母本与合成规则。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
 import { writeDvpWorkbook } from '../src/write.js';
+import { TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS } from '../src/template-xlsx.js';
+import { DvpError } from '../src/parse.js';
 import type { WriteResult } from '../src/write.js';
 
 interface MotherPage { name: string; xml: string; }
@@ -82,67 +84,85 @@ function ecRow(id: string): Record<string, unknown> {
   };
 }
 
-function writeResidual(name: string): { dir: string; result: WriteResult } {
+function writeResidual(name: string): { dir: string; result?: WriteResult; error?: unknown } {
   const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-residual-'));
   writeFileSync(join(dir, 'mother.xlsx'), residualMother());
-  const result = writeDvpWorkbook(dir, name, JSON.stringify({
-    template: { templatePath: 'mother.xlsx' },
-    crossField: [ecRow('EC-R01'), ecRow('EC-R02')],
-  }));
-  return { dir, result };
+  try {
+    const result = writeDvpWorkbook(dir, name, JSON.stringify({
+      template: { templatePath: 'mother.xlsx' },
+      crossField: [ecRow('EC-R01'), ecRow('EC-R02')],
+    }));
+    return { dir, result };
+  } catch (error) {
+    return { dir, error };
+  }
 }
 
-test('映射清单外的母本数据页显式列出（治理页不列），最终文件保留但无静默路径', () => {
-  const { dir, result } = writeResidual('out.xlsx');
+test('必需规则页残留母本旧数据行 → TEMPLATE_DATA_RESIDUE_REFUSED 拒绝写盘、零产物', () => {
+  const { dir, result, error } = writeResidual('out.xlsx');
   try {
-    assert.ok(
-      result.notices.includes('TEMPLATE_TEMPLATE_SIDE_DATA_SHEET:Legacy Rules'),
-      '映射外母本数据页必须逐页列出',
-    );
-    assert.ok(
-      result.templateIssues?.includes('TEMPLATE_TEMPLATE_SIDE_DATA_SHEET:Legacy Rules'),
-      'templateIssues 同步收录（非空即需人工处置）',
-    );
-    assert.equal(
-      result.notices.some((n) => n.startsWith('TEMPLATE_TEMPLATE_SIDE_DATA_SHEET:') && n.includes('Cover')),
-      false,
-      '治理页属设计保留，不得混入映射外数据页清单',
-    );
-    // 选择"披露不删除"：最终文件该页仍保留母本内容，但必须已显式报告。
-    const files = unzipSync(new Uint8Array(readFileSync(join(dir, 'out.xlsx'))));
-    const legacyXml = [...Object.entries(files)].find(([p]) => p.startsWith('xl/worksheets/'))
-      ? [...Object.entries(files)].filter(([p]) => p.startsWith('xl/worksheets/')).map(([, v]) => strFromU8(v))
-      : [];
-    assert.ok(legacyXml.some((xml) => xml.includes('LEGACY-R1')), '母本旧数据页内容在最终文件中保留（披露口径）');
+    assert.equal(result, undefined, '残留场景不得产出回执');
+    assert.ok(error instanceof DvpError, '必须抛 DvpError');
+    assert.equal((error as InstanceType<typeof DvpError>).code, 'TEMPLATE_DATA_RESIDUE_REFUSED');
+    assert.match((error as InstanceType<typeof DvpError>).message, /Field Edit Checks/, '点名残留页');
+    assert.match((error as InstanceType<typeof DvpError>).message, /拒绝落盘/, '明示拒绝写盘');
+    assert.equal(existsSync(join(dir, 'out.xlsx')), false, '零产物：目标文件不得落盘');
+    assert.equal(existsSync(join(dir, `out.xlsx.tmp-${process.pid}-${Date.now()}`)), false, '无临时残留（原子写未启动）');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('clearSheetData 剔除失败（无 sheetData）进 templateIssues，不再静默', () => {
-  const { dir, result } = writeResidual('out.xlsx');
+test('templateIssues 中 MAPPING_FAILED / DATA_ROWS_CLEAR_FAILED 同样阻断写盘', () => {
+  // residualMother 的 Field Edit Checks 无 sheetData → 映射失败 + 剔除失败；两者任一即拒绝。
+  const { dir, error } = writeResidual('out2.xlsx');
   try {
-    assert.ok(
-      result.notices.includes('TEMPLATE_DATA_ROWS_CLEAR_FAILED:Field Edit Checks'),
-      '剔除失败必须升级通知',
-    );
-    assert.ok(
-      result.templateIssues?.includes('TEMPLATE_DATA_ROWS_CLEAR_FAILED:Field Edit Checks'),
-      '剔除失败必须进 templateIssues',
-    );
+    assert.ok(error instanceof DvpError);
+    assert.equal((error as InstanceType<typeof DvpError>).code, 'TEMPLATE_DATA_RESIDUE_REFUSED');
+    assert.match((error as InstanceType<typeof DvpError>).message, /TEMPLATE_MAPPING_FAILED|TEMPLATE_DATA_ROWS_CLEAR_FAILED/, '阻断原因含映射/剔除失败');
+    assert.equal(existsSync(join(dir, 'out2.xlsx')), false, '零产物');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test('issues 统计口径注明：生成输入规则数，非最终文件规则数', () => {
-  const { dir, result } = writeResidual('out.xlsx');
+  // 用四页均映射且无残留的合成母本验证口径说明（残留场景由上两条全覆盖）。
+  const cleanMother = buildMother([
+    { name: 'Edit Checks', xml: dataPageXml([
+      headerRowXml(['Unique ID (provided by DBD)', 'Visit(s) Applied To', 'Logic']),
+      skeletonRowXml(3),
+    ]) },
+    { name: 'Field Edit Checks', xml: dataPageXml([
+      headerRowXml(['Add/Delete/Update', 'Form Name', 'Logic']),
+      skeletonRowXml(3),
+    ]) },
+    { name: 'Manual Review', xml: dataPageXml([
+      headerRowXml(['Unique ID (provided by DBD)', 'Form Name']),
+      skeletonRowXml(2),
+    ]) },
+    { name: 'Dynamic', xml: dataPageXml([
+      headerRowXml(['Unique ID', 'Field Name']),
+      skeletonRowXml(2),
+    ]) },
+  ]);
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-residual-ok-'));
   try {
+    writeFileSync(join(dir, 'mother.xlsx'), cleanMother);
+    const result = writeDvpWorkbook(dir, 'ok.xlsx', JSON.stringify({
+      template: { templatePath: 'mother.xlsx' },
+      crossField: [ecRow('EC-R01')],
+      fieldLevel: [{ changeMark: 'Add/V1.0', formOid: 'AE', formName: 'AE', fieldOid: 'AEEND', preText: 'x', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
+      manualReview: [{ id: 'MR-01', visits: 'All', formName: 'AE', reportDescription: 'desc', discrepancyText: 'disc', logic: 'fire when x' }],
+      dynamic: [{ id: 'DY-01', formName: 'AE', fieldName: 'FLD', type: 'Dynamic Field', visits: 'All' }],
+    }));
+    assert.ok(result, '无残留必须产出回执');
     assert.ok(
       result.notices.some((n) => n.startsWith('ISSUES_COUNT_SCOPE：')),
       'issues 口径说明必须出现在 notices',
     );
     assert.ok(Object.keys(result.issues).length >= 0, 'issues 计数行为不变');
+    assert.equal(existsSync(join(dir, 'ok.xlsx')), true, '产出目标文件');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

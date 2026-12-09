@@ -263,8 +263,10 @@ for (const scenario of ['allowed', 'empty', 'reserved-direct', 'inherited-direct
         assert.equal(state, 'SUCCEEDED', service.getRun(run.runId, operator).snapshot.reason ?? 'child did not settle');
         const observation = JSON.parse(await readFile(join(workspace, run.runId, 'observation.json'), 'utf8'));
         assert.deepEqual(observation, {
-          homeMatches: true, isolated: true, allowedPresent: scenario !== 'empty',
-          sentinelPresent: scenario === 'inherited-direct', homeKeyCount: 1,
+          homeMatches: true, isolated: true,
+          // H01-05：默认最小白名单（未显式声明 envAllowlist，'inherited-direct'）→ 红标
+          //  sentinel 不可见；显式允许清单（'allowed'/'reserved-direct'）才透传白名单变量。
+          allowedPresent: scenario === 'allowed' || scenario === 'reserved-direct', sentinelPresent: false, homeKeyCount: 1,
           parentMarkerCopied: false, profileVisible: true,
         });
         assert.equal(service.attempts(run.runId, operator)[0].processMode, 'child-process');

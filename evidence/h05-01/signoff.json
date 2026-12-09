@@ -1,0 +1,11 @@
+{
+  "ticket": "H05-01",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：§9 TH-01/TH-02 拟议阈值与限域 A2/A3 演练",
+  "signer": "dev:publisher",
+  "role": "RELEASE_OWNER",
+  "date": "2026-12-05",
+  "evidence_ref": "evidence/h05-01/rollout-drill.json + docs/H-DECISION-TH-20261205.md",
+  "note": "开发阶段默认角色账号（synthetic）签署；真实目标域、预算与隔离证据须由组织具名重签。"
+}

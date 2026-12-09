@@ -1,8 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { parseSafeCapture, parseSafeSeed, checkSafeAbstraction, KNOWLEDGE_CARD_META_INVALID, type SafeSeed, type SafetyChecker, type SafeAbstraction, type SafeCaptureInput, type SafeCaptureResult, type CardMeta } from './safety.js';
+import { randomUUID, createHash } from 'node:crypto';
+
+/** 模板母本解码上限（32MB）与 base64 上行字符上限。
+ *  HTTP 路由体上限必须覆盖 base64 膨胀（约 4/3）与 JSON 包装；两处常量同源，避免 413 早于业务校验。 */
+export const TEMPLATE_MAX_ASSET_BYTES = 32_000_000;
+export const TEMPLATE_MAX_BASE64_CHARS = 43_000_000;
+import { parseSafeCapture, parseSafeSeed, checkSafeAbstraction, KNOWLEDGE_CARD_META_INVALID, type SafeSeed, type SafetyChecker, type SafeAbstraction, type SafeCaptureInput, type SafeCaptureResult, type CardMeta, type CardScenarioFamily } from './safety.js';
 import { abstractionText, createSensitiveContentHygieneChecker, type HygieneChecker } from './hygiene.js';
 import { KnowledgeStore } from './store.js';
 import type {
+  AuditAnchorSink,
   CitationRecord,
   ProjectionOutcome,
   ProjectionRecord,
@@ -11,6 +17,7 @@ import type {
   RunUsageRow,
   RunUsageSummary,
   RunRuleUsageRow,
+  TemplateRegistrySummary,
 } from './store.js';
 import { documentEntry } from './corpus.js';
 import { readSnapshot, verifySnapshotDigest, type KnowledgeSnapshot } from './snapshot-readonly.js';
@@ -80,14 +87,18 @@ import {
   type ValidationSuite,
 } from './schema.js';
 import * as releaseModule from './release.js';
+import * as reviewModule from './review.js';
 import * as personalModule from './personal.js';
 import * as learningCasesModule from './learning-cases.js';
 import * as feedbackLedgerModule from './feedback-ledger.js';
 import * as validationModule from './validation.js';
+import * as validationTaskModule from './validation-task.js';
 export interface SearchOptions {
   query?: string;
   topics?: string[];
   states?: State[];
+  /** A retrieval facet within the bound records. It does not participate in identity or visibility. */
+  scenarioFamilies?: readonly CardScenarioFamily[];
   offset?: number;
   limit?: number;
 }
@@ -104,24 +115,45 @@ export class KnowledgeService {
   private readonly store: KnowledgeStore;
   private readonly contributions = new Map<string, PluginContribution>();
   private readonly suites = new Map<string, ValidationSuite>();
+  /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
+   *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
+  private readonly validatorFactories = new Map<string, (record: KnowledgeRecord) => ValidationSuite | undefined>();
   /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
   private readonly agentRegistry = new KnowledgeAgentRegistry();
   private readonly safetyChecker?: SafetyChecker;
+  /** 受控 topic 词表（部署批准目录的主题并集）。候选抽象是新的，不可能命中精确摘要白名单；
+   *  topics 走词表校验，抽象正文仍由 hygieneChecker 把关。 */
+  private readonly topicVocabulary?: ReadonlySet<string>;
   /** ADR-0005 D4：学习候选走独立卫生检查（默认平台实现；显式传 null 表示部署未装配 → 候选写入失败关闭）。
-   *  种子导入（importSeeds）与 capture 仍走精确目录 safetyChecker，不受本检查器影响。 */
+   *  种子导入（importSeeds）仍走精确目录 safetyChecker，不受本检查器影响。 */
   private readonly hygieneChecker: HygieneChecker | null;
   /** L01-C：纠正阈值自动召回是**显式 opt-in** 的部署策略；未配置时纠正只记账，绝不自动撤回。 */
   private readonly autoRecallThreshold?: number;
+  /** H04-01：组织发布策略与强制模式（未强制时保留旧兼容调用）。 */
+  private releasePolicy?: releaseModule.ReleasePolicy;
+  private readonly enforceReleasePolicy: boolean;
   constructor(
     path: string,
     options: {
       safetyChecker?: SafetyChecker;
+      topicVocabulary?: ReadonlySet<string>;
       hygieneChecker?: HygieneChecker | null;
       feedbackPolicy?: { autoRecall?: { correctionsThreshold: number } };
+      /** H04-01：组织发布策略（A4/A5/缩减阈值）。 */
+      releasePolicy?: releaseModule.ReleasePolicy;
+      /** H04-01：强制要求已签发布策略——开启后无策略/过期/未授权一律拒绝；未开启保留旧兼容路径。 */
+      enforceReleasePolicy?: boolean;
+      /** H02-01/REG-07：审计链独立受控锚点的库外写入面（运维提供的受控位置）。
+       *  未装配 = 只有库内锚点：库被整体替换时无从发现。 */
+      auditAnchorSink?: AuditAnchorSink;
     } = {},
   ) {
     this.store = new KnowledgeStore(path);
+    if (options.auditAnchorSink) this.store.setExternalAuditAnchorSink(options.auditAnchorSink);
     this.safetyChecker = options.safetyChecker;
+    this.topicVocabulary = options.topicVocabulary;
+    this.releasePolicy = options.releasePolicy;
+    this.enforceReleasePolicy = options.enforceReleasePolicy === true;
     this.hygieneChecker = options.hygieneChecker === undefined ? createSensitiveContentHygieneChecker() : options.hygieneChecker;
     const autoRecall = options.feedbackPolicy?.autoRecall;
     if (autoRecall !== undefined) {
@@ -191,13 +223,18 @@ export class KnowledgeService {
       return { status: 'NO_OUTPUT', code: 'HYGIENE_REJECTED', ...(Object.keys(hygiene.hits).length ? { hits: hygiene.hits } : {}) };
     }
     if (hygiene.decision !== 'ALLOW') return { status: 'UNAVAILABLE', code: 'KNOWLEDGE_SAFETY_UNAVAILABLE' };
-    // P0-P4/AF-2 受控 topics：请求可声明 topics，但只有已安装目录检查器核准的 (abstraction, topics)
-    // 对才落库（与种子同一 checkSafeAbstraction 白名单）；未装检查器或对未审定 → 显式拒绝候选写入，
-    // 绝不静默降级为空 topics（那会让调用方误以为元数据已记录）。不带 topics 时行为与既有合同逐字节一致。
+    // P0-P4/AF-2 受控 topics：候选抽象按定义是新的，不可能命中精确摘要白名单；因此候选阶段
+    // topics 只校验是否属于部署批准目录的受控词表，抽象正文仍由 hygieneChecker 把关。
+    // 未装配词表（旧部署/单测）时保留精确目录检查，行为向后兼容。绝不静默降级为空 topics。
     let topics: readonly string[] = [];
     if (parsed.topics?.length) {
-      const decision = checkSafeAbstraction(a, this.safetyChecker, parsed.topics);
-      if (decision !== 'ALLOW') return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFETY_REJECTED' };
+      if (this.topicVocabulary && this.topicVocabulary.size > 0) {
+        if (parsed.topics.some((topic) => !this.topicVocabulary!.has(topic)))
+          return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFETY_REJECTED' };
+      } else {
+        const decision = checkSafeAbstraction(a, this.safetyChecker, parsed.topics);
+        if (decision !== 'ALLOW') return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFETY_REJECTED' };
+      }
       topics = parsed.topics;
     }
     try {
@@ -210,7 +247,7 @@ export class KnowledgeService {
         // 竞态兜底：事务内复查个案仍为 PENDING（并发提案同一个个案时只允许一个胜出）。
         const current = this.store.learningCaseGet(source.caseId);
         if (!current || current.status !== 'PENDING') throw new Error('LEARNING_CASE_ALREADY_PROPOSED');
-        const body = this.safeDraft(context, knowledgeId, a, topics, parsed.cardMeta);
+        const body = this.safeDraft(context, knowledgeId, a, topics, parsed.cardMeta, parsed.title);
         this.assertCardConflictTargets(body);
         const record = this.store.insert(body, 0);
         this.store.saveSnapshot(key, { fingerprint, knowledgeId: record.knowledgeId, revision: record.revision });
@@ -220,6 +257,12 @@ export class KnowledgeService {
           proposedAt: new Date().toISOString(),
           proposedBy: actor,
         });
+        // 自动验证入队：与候选落库同事务（要么候选与任务都在，要么都不在），失败即整体回滚可重试。
+        // 只对已安装验证器覆盖的插件入队；project_decision / 证据不全者在执行阶段直接 DEAD，不自动激活。
+        const autoValidator = this.autoValidatorIds(context.pluginId)[0];
+        if (autoValidator) {
+          validationTaskModule.enqueueValidationTask(this.store, { context, record, validatorId: autoValidator });
+        }
         return { status: 'DELIVERED', knowledgeId: record.knowledgeId, revision: record.revision, duplicate: false };
       });
     } catch (error) {
@@ -234,6 +277,7 @@ export class KnowledgeService {
     a: SafeAbstraction,
     topics: readonly string[] = [],
     cardMeta?: CardMeta | null,
+    title?: string,
   ): KnowledgeDraft {
     // 候选按 ADR-0005 D3 去项目化：plugin scope 草稿不得携带 projectId（schema 也拒绝该组合）。
     const { pluginId, orgId, region } = context;
@@ -241,7 +285,7 @@ export class KnowledgeService {
       knowledgeId, scope: 'plugin', pluginId,
       ...(orgId !== undefined ? { orgId } : {}),
       ...(region !== undefined ? { region } : {}), kind: 'technical_method',
-      title: `Safe abstraction ${a.version}`, problemSignal: a.applicability.join('\n'),
+      title: title ?? `Safe abstraction ${a.version}`, problemSignal: a.applicability.join('\n'),
       cause: 'Checked reusable abstraction; not a source incident record.', method: a.method,
       scenarios: [], edc: [], topics: [...topics], preconditions: a.applicability,
       notApplicable: a.limitations, counterexamples: a.syntheticCases.map(c => JSON.stringify(c)),
@@ -346,11 +390,37 @@ export class KnowledgeService {
       });
       if (new Set(evidence.map((item) => item.suiteId)).size !== evidence.length)
         throw new Error('KNOWLEDGE_CLAIM_EVIDENCE_DUPLICATE');
+      // H03-02：claim→结构化断言映射在注册时校验（安装元数据，绝不来自候选正文/模型输入）。
+      const claimChecks = (entry.claimChecks ?? []).map((check) => {
+        if (typeof check.claimId !== 'string' || !check.claimId.trim() || check.claimId.length > 160)
+          throw new Error('KNOWLEDGE_CLAIM_CHECK_INVALID');
+        if (typeof check.claim !== 'string' || !check.claim.trim() || check.claim.length > 512)
+          throw new Error('KNOWLEDGE_CLAIM_CHECK_INVALID');
+        if (!claims.includes(check.claim)) throw new Error('KNOWLEDGE_CLAIM_CHECK_NOT_A_CLAIM');
+        if (typeof check.checkType !== 'string' || !check.checkType.trim() || check.checkType.length > 64)
+          throw new Error('KNOWLEDGE_CLAIM_CHECK_INVALID');
+        if (check.checkArgs !== undefined) canonical(check.checkArgs);
+        if (!Array.isArray(check.caseIds) || !check.caseIds.length ||
+          check.caseIds.some((caseId) => typeof caseId !== 'string' || !suiteCaseIds.has(caseId)))
+          throw new Error('KNOWLEDGE_CLAIM_CHECK_CASE_INVALID');
+        return Object.freeze({
+          claimId: check.claimId,
+          claim: check.claim,
+          checkType: check.checkType,
+          ...(check.checkArgs !== undefined ? { checkArgs: Object.freeze({ ...check.checkArgs }) } : {}),
+          caseIds: Object.freeze([...new Set(check.caseIds)]),
+        });
+      });
+      if (new Set(claimChecks.map((check) => check.claimId)).size !== claimChecks.length)
+        throw new Error('KNOWLEDGE_CLAIM_CHECK_DUPLICATE');
+      if (new Set(claimChecks.map((check) => check.claim)).size !== claimChecks.length)
+        throw new Error('KNOWLEDGE_CLAIM_CHECK_DUPLICATE');
       return Object.freeze({
         knowledgeId: entry.knowledgeId,
         candidateDigest: entry.candidateDigest,
         claims: Object.freeze(claims),
         evidence: Object.freeze(evidence),
+        claimChecks: Object.freeze(claimChecks),
       });
     });
     if (new Set(coverage.map((entry) => entry.knowledgeId)).size !== coverage.length)
@@ -360,6 +430,58 @@ export class KnowledgeService {
     return () => {
       if (this.suites.get(key) === registered) this.suites.delete(key);
     };
+  }
+  /** 动态验证套件工厂：候选提交后才存在，所以套件必须按候选运行时构造。
+   *  只有已安装插件代码能注册；工厂输出在解析时按最小不变量复核（id 对应、目标包含、三组用例齐全），
+   *  更严格的摘要/覆盖校验仍由 V-01/V-02 执行。 */
+  registerValidatorFactory(
+    pluginId: string,
+    validatorId: string,
+    factory: (record: KnowledgeRecord) => ValidationSuite | undefined,
+  ): () => void {
+    identifier(pluginId);
+    identifier(validatorId);
+    const key = `${pluginId}:${validatorId}`;
+    if (this.validatorFactories.has(key)) throw new Error('KNOWLEDGE_VALIDATOR_ALREADY_REGISTERED');
+    this.validatorFactories.set(key, factory);
+    return () => {
+      if (this.validatorFactories.get(key) === factory) this.validatorFactories.delete(key);
+    };
+  }
+  /** 插件可自动验证的验证器 id（已安装工厂优先）。空数组表示该插件没有自动验证覆盖。 */
+  validatorIds(pluginId: string): string[] {
+    identifier(pluginId);
+    const ids = new Set<string>();
+    for (const key of this.validatorFactories.keys()) {
+      if (key.startsWith(`${pluginId}:`)) ids.add(key.slice(pluginId.length + 1));
+    }
+    for (const key of this.suites.keys()) {
+      if (key.startsWith(`${pluginId}:`)) ids.add(key.slice(pluginId.length + 1));
+    }
+    return [...ids].sort();
+  }
+  /** 仅为**动态候选**入队选择验证器：只认已安装工厂。静态套件绑定的是已知知识 id，
+   *  对新捕获的候选天然不覆盖——把它们排进任务只会产生必然失败的 DEAD 噪音。 */
+  private autoValidatorIds(pluginId: string): string[] {
+    const ids: string[] = [];
+    for (const key of this.validatorFactories.keys()) {
+      if (key.startsWith(`${pluginId}:`)) ids.push(key.slice(pluginId.length + 1));
+    }
+    return ids.sort();
+  }
+  private resolveSuite(pluginId: string, validatorId: string, record: KnowledgeRecord): ValidationSuite | undefined {
+    const factory = this.validatorFactories.get(`${pluginId}:${validatorId}`);
+    if (!factory) return undefined;
+    let suite: ValidationSuite | undefined;
+    try {
+      suite = factory(record);
+    } catch {
+      return undefined;
+    }
+    if (!suite || suite.id !== validatorId) return undefined;
+    if (!suite.knowledgeIds.includes(record.knowledgeId)) return undefined;
+    if (!['positive', 'negative', 'boundary'].every((group) => suite!.cases.some((testCase) => testCase.group === group))) return undefined;
+    return suite;
   }
   private visible(context: KnowledgeContext, record: KnowledgeRecord): boolean {
     // 租户/区域来自可信上下文：非空记录必须匹配；NULL 旧行保留本地兼容可见性（未猜测归属）。
@@ -756,6 +878,7 @@ export class KnowledgeService {
       if (scenarios && record.scenarios.length && !record.scenarios.some((s) => scenarios.has(s))) continue;
       if (context.edc && record.edc.length && !record.edc.includes(context.edc)) continue;
       if (options.topics?.length && !options.topics.some((t) => record.topics.includes(t))) continue;
+      if (options.scenarioFamilies?.length && (!record.cardMeta || !options.scenarioFamilies.includes(record.cardMeta.scenarioFamily))) continue;
       if (terms.length) {
         const text = canonical(record).normalize('NFKC').toLocaleLowerCase();
         if (!terms.every((term) => text.includes(term))) continue;
@@ -765,7 +888,9 @@ export class KnowledgeService {
     // KT-2：过滤链第 3/4 级——快照内按场景排序，并把缺证槽位与冲突声明显式披露。
     const ranked = rankPinnedRecords(matching, {
       ...(retrieval.inputManifest ? { manifest: parseRunInputManifest(retrieval.inputManifest) } : {}),
-      ...(scenarios ? { scenarios } : {}),
+      ...((options.scenarioFamilies?.length || scenarios)
+        ? { scenarios: new Set([...(options.scenarioFamilies ?? []), ...(scenarios ?? [])]) }
+        : {}),
       ...(options.topics?.length ? { topics: options.topics } : {}),
       excluded,
     });
@@ -863,17 +988,21 @@ export class KnowledgeService {
     }
     return out;
   }
-  /** 在服务端还原的 Run 绑定快照内检索（legacy 内嵌快照路径）。调用方上下文只能收窄。 */
-  searchPinnedForRun(context: KnowledgeContext, runId: string, options: SearchOptions & { topics?: string[] } = {}) {
+  /** 在服务端还原的 Run 绑定内检索。调用方上下文只能收窄。 */
+  searchPinnedForRun(context: KnowledgeContext, runId: string, options: SearchOptions = {}) {
     validateContext(context);
     identifier(runId);
     const resolved = this.runBindingResolver?.(runId);
-    if (!resolved || !('snapshot' in resolved)) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+    if (!resolved) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+    if (!('snapshot' in resolved)) return this.readResolvedPinned(context, { runId, pluginId: context.pluginId }, resolved, options);
     const bound = resolved.context;
+    // Run 绑定由服务端按 runId 还原，租户/区域以绑定为准：调用方省略 orgId/region 时仍使用绑定快照
+    // （集合不扩大，仍受绑定固定集合约束）；显式给出则必须逐字一致，跨租户/跨区域一律拒绝。
+    // projectId 保持严格一致（只能收窄到绑定所属项目）。
     if (
       bound.pluginId !== context.pluginId ||
-      (bound.orgId ?? undefined) !== (context.orgId ?? undefined) ||
-      (bound.region ?? undefined) !== (context.region ?? undefined) ||
+      (context.orgId !== undefined && bound.orgId !== context.orgId) ||
+      (context.region !== undefined && bound.region !== context.region) ||
       (bound.projectId ?? undefined) !== (context.projectId ?? undefined)
     )
       throw new Error('KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH');
@@ -901,7 +1030,12 @@ export class KnowledgeService {
     }
     const resolved = this.runBindingResolver?.(input.runId);
     if (!resolved) throw new Error('KNOWLEDGE_BIND_RUN_NOT_ASSOCIATED');
-    const merged: SearchOptions & { topics?: string[] } = {
+    return this.readResolvedPinned(context, input, resolved, options);
+  }
+  private readResolvedPinned(context: KnowledgeContext, input: ReadPinnedInput, resolved: RunBindingResolution, options: SearchOptions) {
+    const merged: SearchOptions = {
+      ...(options.states !== undefined ? { states: options.states } : {}),
+      ...(options.scenarioFamilies !== undefined ? { scenarioFamilies: options.scenarioFamilies } : {}),
       ...(options.query !== undefined ? { query: options.query } : input.query !== undefined ? { query: input.query } : {}),
       ...(options.topics !== undefined ? { topics: options.topics } : input.topics !== undefined ? { topics: input.topics } : {}),
       ...(options.offset !== undefined ? { offset: options.offset } : input.offset !== undefined ? { offset: input.offset } : {}),
@@ -1265,9 +1399,135 @@ export class KnowledgeService {
   ): { knowledgeId: string; revision: number; contentDigest: string; duplicate: boolean; caseId: string } {
     return learningCasesModule.proposeFromCase(this.store, (context, draft) => this.capture(context, draft), context, principal, input);
   }
+  /** 个案项目枚举（缺陷 b）：capture 报 LEARNING_CASE_NOT_FOUND 时给调用方可用的 projectId 值域。
+   *  与个案清单不同——本方法**不做 projectId 掩蔽**（传错 projectId 的调用方恰恰需要看到正确值域）；
+   *  只回项目标识与个案计数（标识级披露），不回个案正文/假设键。 */
+  learningCaseProjects(
+    context: KnowledgeContext,
+    options: { status?: LearningCaseStatus } = {},
+  ): Array<{ projectId: string; total: number; pending: number }> {
+    validateContext(context);
+    // H02-04：以原项目遮蔽与授权后聚合——指定项目时只返回该项目，避免跨域枚举泄露
+    // 他项目案例；不指定项目则按租户+插件聚合（原项目遮蔽）。
+    return this.store.learningCaseProjectStats(
+      { orgId: context.orgId, region: context.region },
+      context.pluginId,
+      options.status,
+      context.projectId,
+    );
+  }
+  // ================= v11 DVP 母本模板注册表（缺陷 c：跨轮资产，版本化托管） =================
+  /** 部署级模板租户：模板是插件资产（计划 §6），仅在调用方未显式给租户时兜底；
+   *  显式租户的隔离语义不变（跨租户读取仍互不可见）。 */
+  private templateTenant?: { orgId: string; region: string };
+  setTemplateTenant(scope?: { orgId?: string; region?: string }): void {
+    this.templateTenant = scope ? { orgId: scope.orgId ?? '', region: scope.region ?? '' } : undefined;
+  }
+  /** H01-02/REG-03②：租户一致性闸——部署声明模板租户后，注册/固定必须落在同一租户键。
+   *  否则控制面按主体租户写（如 acme/eu）、生成端按部署租户读（''/''），注册成功却永远 EMPTY。 */
+  private assertTemplateTenant(principal: KnowledgePrincipal): void {
+    const configured = this.templateTenant;
+    if (!configured) return;
+    const orgId = principal.orgId ?? '';
+    const region = principal.region ?? '';
+    if (orgId !== configured.orgId || region !== configured.region) {
+      throw new Error(
+        `TEMPLATE_TENANT_MISMATCH: 主体租户 ${orgId}/${region} 与部署模板租户 ${configured.orgId}/${configured.region} 不一致`,
+      );
+    }
+  }
+  /** 注册（晋升）新模板版本：同指纹去重返回既有版本；版本按租户+插件单调递增，逐版本不可变。
+   *  操作者/控制面动作（生成端模型无注册入口）：principal 记入 registered_by 留账。 */
+  templateRegister(
+    principal: KnowledgePrincipal,
+    input: { pluginId: string; assetBase64: string; sha256?: string; sourceProject?: string; note?: string },
+  ): { version: number; sha256: string; duplicate: boolean; pinnedVersion: number | null } {
+    // H01-02：模板注册=操作者/控制面动作，员工/agent/validator 一律拒绝（403）。
+    if (principal.kind !== 'operator') throw new Error('TEMPLATE_FORBIDDEN: 模板注册仅限操作者主体');
+    identifier(principal.actorId);
+    this.assertTemplateTenant(principal);
+    if (!input || typeof input.pluginId !== 'string' || !input.pluginId.trim()) throw new Error('TEMPLATE_PLUGIN_ID_REQUIRED');
+    if (typeof input.assetBase64 !== 'string' || !input.assetBase64) throw new Error('TEMPLATE_ASSET_REQUIRED');
+    // H01-02：统一解码 payload 上限 32MB；base64 字符串上限按 42MB（decoded≈32MB），超过即拒绝，零写。
+    if (input.assetBase64.length > TEMPLATE_MAX_BASE64_CHARS) throw new Error('TEMPLATE_ASSET_TOO_LARGE');
+    // base64 字符集先行校验（Node 解码对非法字符静默忽略，会掩盖坏输入）。
+    if (!/^[A-Za-z0-9+/=\r\n]+$/.test(input.assetBase64)) throw new Error('TEMPLATE_ASSET_INVALID_BASE64');
+    let asset: Buffer;
+    try {
+      asset = Buffer.from(input.assetBase64, 'base64');
+    } catch {
+      throw new Error('TEMPLATE_ASSET_INVALID_BASE64');
+    }
+    if (!asset.length) throw new Error('TEMPLATE_ASSET_REQUIRED');
+    if (asset.length > TEMPLATE_MAX_ASSET_BYTES) throw new Error('TEMPLATE_ASSET_TOO_LARGE');
+    const sha256 = createHash('sha256').update(asset).digest('hex');
+    if (input.sha256 !== undefined && input.sha256 !== sha256) throw new Error('TEMPLATE_DIGEST_MISMATCH');
+    for (const field of ['sourceProject', 'note'] as const) {
+      const value = input[field];
+      if (value !== undefined && (typeof value !== 'string' || value.length > 200)) throw new Error('TEMPLATE_META_INVALID');
+    }
+    const tenant = { orgId: principal.orgId, region: principal.region };
+    const result = this.store.templateInsert({
+      pluginId: input.pluginId,
+      orgId: tenant.orgId ?? '',
+      region: tenant.region ?? '',
+      sha256,
+      asset,
+      ...(input.sourceProject !== undefined ? { sourceProject: input.sourceProject } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      registeredBy: principal.actorId,
+      registeredAt: new Date().toISOString(),
+    });
+    const resolved = this.store.templateResolveLatest(tenant, input.pluginId);
+    return {
+      version: result.version,
+      sha256,
+      duplicate: result.duplicate,
+      pinnedVersion: resolved?.pinnedVersion ?? null,
+    };
+  }
+  /** 解析生效模板：pin 优先，否则最新版；空注册表返回 undefined（插件端显式报错，不静默降级）。 */
+  templateLatest(
+    context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>,
+  ): { version: number; sha256: string; assetBase64: string; sourceProject?: string; registeredAt: string; pinnedVersion: number | null } | undefined {
+    const resolved = this.store.templateResolveLatest(
+      { orgId: context.orgId ?? this.templateTenant?.orgId ?? '', region: context.region ?? this.templateTenant?.region ?? '' },
+      context.pluginId,
+    );
+    if (!resolved) return undefined;
+    const { record, pinnedVersion } = resolved;
+    return {
+      version: record.version,
+      sha256: record.sha256,
+      assetBase64: record.asset.toString('base64'),
+      ...(record.sourceProject !== undefined ? { sourceProject: record.sourceProject } : {}),
+      registeredAt: record.registeredAt,
+      pinnedVersion,
+    };
+  }
+  templateList(
+    context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>,
+  ): TemplateRegistrySummary[] {
+    return this.store.templateList(
+      { orgId: context.orgId ?? this.templateTenant?.orgId ?? '', region: context.region ?? this.templateTenant?.region ?? '' },
+      context.pluginId,
+    );
+  }
+  /** pin/unpin：把生效版本固定到指定版本（回退/防坏晋升），null 解除固定恢复跟随最新。操作者动作。 */
+  templatePin(principal: KnowledgePrincipal, input: { pluginId: string; version: number | null }): { pinnedVersion: number | null } {
+    // H01-02：模板固定=操作者/控制面动作，员工/agent/validator 一律拒绝（403）。
+    if (principal.kind !== 'operator') throw new Error('TEMPLATE_FORBIDDEN: 模板固定仅限操作者主体');
+    identifier(principal.actorId);
+    this.assertTemplateTenant(principal);
+    if (!input || typeof input.pluginId !== 'string' || !input.pluginId.trim()) throw new Error('TEMPLATE_PLUGIN_ID_REQUIRED');
+    if (input.version !== null && (!Number.isInteger(input.version) || input.version < 1)) throw new Error('TEMPLATE_VERSION_INVALID');
+    this.store.templateSetPin({ orgId: principal.orgId, region: principal.region }, input.pluginId, input.version);
+    return { pinnedVersion: input.version };
+  }
   // ================= L3 发布清单（§4 KnowledgeRelease / §5 release.* 行为合同） =================
   /** 发布：entries 必须是本插件、本租户、当前 ACTIVE 的修订；清单不可变（内容寻址），
-   *  当前指针按 expectedVersion 原子切换。发布角色（授权在控制面）决定目标受众，不凭模型评分放行。 */
+   *  当前指针按 expectedVersion 原子切换。发布角色（授权在控制面）决定目标受众，不凭模型评分放行。
+   *  H04-01：组织发布策略；缺省时未签署 → 自动晋级与缩减一律失败关闭。 */
   publishRelease(
     principal: KnowledgePrincipal,
     input: {
@@ -1277,8 +1537,42 @@ export class KnowledgeService {
       evalReportRef?: string;
       expectedVersion: number;
     },
+    policy?: releaseModule.ReleasePolicy,
   ): { release: KnowledgeReleaseRecord; pointer: KnowledgeReleasePointer } {
-    return releaseModule.publishRelease(this.store, principal, input);
+    // REG-02：部署已声明策略时，调用方不得自带策略——否则进程内任何调用方都能用自拟策略顶替
+    // 「已签组织策略」。逐调用策略只在未声明策略的开发态可用（单测借此覆盖策略分支）。
+    if (policy !== undefined && this.releasePolicy !== undefined) {
+      throw new Error('RELEASE_POLICY_OVERRIDE_NOT_ALLOWED');
+    }
+    const effective = policy ?? this.releasePolicy;
+    // H04-01：强制模式下无策略直接拒绝；未强制时保持既有调用兼容（策略缺省 = 不做自动门）。
+    if (this.enforceReleasePolicy && !effective) throw new Error('RELEASE_POLICY_MISSING');
+    return releaseModule.publishRelease(this.store, principal, input, effective, this.enforceReleasePolicy);
+  }
+  /** H04-01：发布阶段推进（STAGED→SHADOW→CANARY→ACTIVE）；未签策略/指标退化/样本不足一律失败关闭。
+   *  REG-02：阶段推进是治理动作——必须带 operator 主体（此前无主体参数，任何进程内调用方都可推进）；
+   *  策略缺省取部署声明的组织策略，强制模式下无策略拒绝，逐调用策略的口子同 publishRelease 封死。 */
+  advanceReleaseStage(
+    principal: KnowledgePrincipal,
+    releaseId: string,
+    from: releaseModule.ReleaseStage,
+    input: releaseModule.ReleaseStageInput,
+    policy?: releaseModule.ReleasePolicy,
+  ): { stage: releaseModule.ReleaseStage } {
+    releaseModule.assertReleaseAuthority(principal, 'advance');
+    // 与 publishRelease 同一口径：只有「已声明组织策略」时禁止逐调用自带策略。
+    if (policy !== undefined && this.releasePolicy !== undefined) {
+      throw new Error('RELEASE_POLICY_OVERRIDE_NOT_ALLOWED');
+    }
+    const effective = policy ?? this.releasePolicy;
+    if (this.enforceReleasePolicy && !effective) throw new Error('RELEASE_POLICY_MISSING');
+    const release = this.store.releaseGet(releaseId);
+    if (!release) throw new Error('RELEASE_NOT_FOUND');
+    const result = releaseModule.advanceReleaseStage(release, from, input, effective);
+    // QA P0-4：CAS 落库（stage 必须真的前进，且以库内当前值为前置条件）。
+    const advanced = this.store.releaseSetStage(releaseId, from, result.stage);
+    if (!advanced) throw new Error('RELEASE_STAGE_STALE');
+    return result;
   }
   /** 撤回：先阻止新取用（台账逐条失效），返回影响范围供控制面列出待复核 Run；不改写历史事实。 */
   withdrawRelease(principal: KnowledgePrincipal, releaseId: string, reason: string, code: RevocationCode = 'OTHER'): {
@@ -1309,6 +1603,23 @@ export class KnowledgeService {
   getRelease(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined {
     return releaseModule.getRelease(this.store, principal, releaseId);
   }
+  /** H03-04 审核面：候选只读清单（CANDIDATE/ACTIVE，租户可见范围内）。 */
+  reviewCandidates(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    options: { pluginId?: string; projectId?: string; limit?: number } = {},
+  ): reviewModule.ReviewCandidateView[] {
+    return reviewModule.reviewCandidates(this.store, context, options);
+  }
+  /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活；模型无 Principal 可传，不能自批）。 */
+  acceptReviewCandidate(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    candidateId: string,
+    expectedRevision: number,
+  ): reviewModule.ReviewCandidateView {
+    return reviewModule.acceptReviewCandidate(this.store, context, principal, candidateId, expectedRevision);
+  }
   /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
    *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
    *  tool-regression check: its receipt is recorded, but the knowledge stays CANDIDATE.
@@ -1319,7 +1630,29 @@ export class KnowledgeService {
    *  部署装配的可信进程内代码（唯一写者进程/验收入口脚本）；模型与员工面没有 Principal 可传，
    *  工具面 platform_knowledge_validate 固定以 agent 主体调用（见 cordis.ts），因此不可能自激活。 */
   private validationDeps(): validationModule.ValidationDeps {
-    return { get: (context, id, revision) => this.get(context, id, revision), suites: this.suites };
+    return {
+      get: (context, id, revision) => this.get(context, id, revision),
+      suites: this.suites,
+      resolveSuite: (pluginId, validatorId, record) => this.resolveSuite(pluginId, validatorId, record),
+    };
+  }
+  /** 有界执行待验证候选：V-01 → 已安装套件 → V-02 → V-03。激活由 V-02 事务完成，不触发发布。 */
+  async drainValidationTasks(
+    options: validationTaskModule.DrainValidationTasksOptions = {},
+  ): Promise<validationTaskModule.DrainValidationTasksResult> {
+    return validationTaskModule.drainValidationTasks(this.store, this.validationDeps(), options);
+  }
+  /** 验证任务台账（operator/service 可见；按租户过滤，不返回候选正文）。 */
+  validationTasks(
+    principal: KnowledgePrincipal,
+    options: { limit?: number } = {},
+  ) {
+    const kind = principal.kind ?? 'agent';
+    if (kind !== 'operator' && kind !== 'service') throw new Error('KNOWLEDGE_VALIDATION_FORBIDDEN');
+    const limit = Number.isSafeInteger(options.limit) && options.limit! > 0 ? Math.min(options.limit!, 500) : 50;
+    return this.store.validationTasks(limit).filter((task) =>
+      (principal.orgId === undefined || principal.orgId === task.orgId) &&
+      (principal.region === undefined || principal.region === task.region));
   }
   async validate(
     context: KnowledgeContext,
@@ -1936,5 +2269,52 @@ export class KnowledgeService {
     validateContext(context);
     identifier(runId);
     return this.store.snapshot(this.snapshotKey(context, runId));
+  }
+  /** H02-01：审计写时链——链头（最大 sequence 的 prev_hash；空库 null）。 */
+  auditChainHead(): { headSequence: number; headHash: string | null; total: number } {
+    return this.store.auditChainHead();
+  }
+  /** REG-07：锚点面状态（装配期核对结果）。`problem` 非空 = 本进程内审计写入失败关闭。 */
+  auditWitnessState(): ReturnType<KnowledgeStore['auditWitnessState']> {
+    return this.store.auditWitnessState();
+  }
+  /** H02-01：审计链校验（只验不造）。从锚点重算，插删改重排/截断 → chainValid=false + breaks；
+   *  REG-07：装配了库外锚点面时同时比对库外锚点（`external`），整库替换/回滚到旧副本可检测。 */
+  verifyAuditChain(): ReturnType<KnowledgeStore['verifyAuditChain']> {
+    return this.store.verifyAuditChain();
+  }
+  /** H02-01/REG-07：显式落一个审计锚点（库内一行 + 库外一条）。运维/操作者动作。 */
+  recordAuditAnchor(reason: string): ReturnType<KnowledgeStore['recordAuditAnchor']> {
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID');
+    return this.store.recordAuditAnchor(reason);
+  }
+  /** REG-07：经批准的恢复/回退之后重设锚点基线。必须带批准凭据引用；截断事实保留在锚点文件里。 */
+  auditAnchorRebaseline(reason: string, ticket: string): ReturnType<KnowledgeStore['auditAnchorRebaseline']> {
+    return this.store.auditAnchorRebaseline(reason, ticket);
+  }
+  /** H02-01：审计导出（只验不造）。逐条 prevHash/computedHash/ok；旧链外历史 legacy 明示。
+   *  REG-07：HTTP 入口按 sequence 分页（afterSequence/limit 只做切片，不改校验口径）。 */
+  auditExport(options: { afterSequence?: number; limit?: number } = {}): Array<{
+    sequence: number;
+    id: string;
+    revision: number;
+    operation: string;
+    details: unknown;
+    createdAt: string;
+    prevHash: string | null;
+    computedHash: string;
+    ok: boolean;
+    legacy: boolean;
+  }> {
+    const afterSequence = options.afterSequence;
+    const limit = options.limit;
+    if (afterSequence !== undefined && (!Number.isSafeInteger(afterSequence) || afterSequence < 0))
+      throw new Error('KNOWLEDGE_AUDIT_EXPORT_RANGE_INVALID');
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100_000))
+      throw new Error('KNOWLEDGE_AUDIT_EXPORT_RANGE_INVALID');
+    const rows = this.store.auditExport();
+    const start = afterSequence === undefined ? 0 : rows.findIndex((row) => row.sequence > afterSequence);
+    const sliced = start < 0 ? [] : rows.slice(start);
+    return limit === undefined ? sliced : sliced.slice(0, limit);
   }
 }

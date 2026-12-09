@@ -1,7 +1,11 @@
-import { type SafeSeed, type SafetyChecker, type SafeCaptureInput, type SafeCaptureResult } from './safety.js';
+/** 模板母本解码上限（32MB）与 base64 上行字符上限。
+ *  HTTP 路由体上限必须覆盖 base64 膨胀（约 4/3）与 JSON 包装；两处常量同源，避免 413 早于业务校验。 */
+export declare const TEMPLATE_MAX_ASSET_BYTES = 32000000;
+export declare const TEMPLATE_MAX_BASE64_CHARS = 43000000;
+import { type SafeSeed, type SafetyChecker, type SafeCaptureInput, type SafeCaptureResult, type CardScenarioFamily } from './safety.js';
 import { type HygieneChecker } from './hygiene.js';
 import { KnowledgeStore } from './store.js';
-import type { CitationRecord, ProjectionOutcome, ProjectionRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageSummary } from './store.js';
+import type { AuditAnchorSink, CitationRecord, ProjectionOutcome, ProjectionRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageSummary, TemplateRegistrySummary } from './store.js';
 import { type KnowledgeSnapshot } from './snapshot-readonly.js';
 import { type RunInputManifest } from './retrieval.js';
 import { type BindInput, type KnowledgeBind, type ReadPinnedInput, type RevalidateResult, type RunBindingResolution } from './binding.js';
@@ -13,10 +17,15 @@ import type { KnowledgePrincipal } from './identity-scope.js';
 import { type FeedbackInput, type FeedbackRecord, type LearningFlagCode, type RevocationCode } from './feedback.js';
 import { type ValidationReceipt, type ValidationReceiptV2, type ValidationRequest, type ValidationRequestV2 } from './validation-protocol.js';
 import { type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord, type PluginContribution, type State, type ValidationSuite } from './schema.js';
+import * as releaseModule from './release.js';
+import * as reviewModule from './review.js';
+import * as validationTaskModule from './validation-task.js';
 export interface SearchOptions {
     query?: string;
     topics?: string[];
     states?: State[];
+    /** A retrieval facet within the bound records. It does not participate in identity or visibility. */
+    scenarioFamilies?: readonly CardScenarioFamily[];
     offset?: number;
     limit?: number;
 }
@@ -25,22 +34,39 @@ export declare class KnowledgeService {
     private readonly store;
     private readonly contributions;
     private readonly suites;
+    /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
+     *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
+    private readonly validatorFactories;
     /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
     private readonly agentRegistry;
     private readonly safetyChecker?;
+    /** 受控 topic 词表（部署批准目录的主题并集）。候选抽象是新的，不可能命中精确摘要白名单；
+     *  topics 走词表校验，抽象正文仍由 hygieneChecker 把关。 */
+    private readonly topicVocabulary?;
     /** ADR-0005 D4：学习候选走独立卫生检查（默认平台实现；显式传 null 表示部署未装配 → 候选写入失败关闭）。
-     *  种子导入（importSeeds）与 capture 仍走精确目录 safetyChecker，不受本检查器影响。 */
+     *  种子导入（importSeeds）仍走精确目录 safetyChecker，不受本检查器影响。 */
     private readonly hygieneChecker;
     /** L01-C：纠正阈值自动召回是**显式 opt-in** 的部署策略；未配置时纠正只记账，绝不自动撤回。 */
     private readonly autoRecallThreshold?;
+    /** H04-01：组织发布策略与强制模式（未强制时保留旧兼容调用）。 */
+    private releasePolicy?;
+    private readonly enforceReleasePolicy;
     constructor(path: string, options?: {
         safetyChecker?: SafetyChecker;
+        topicVocabulary?: ReadonlySet<string>;
         hygieneChecker?: HygieneChecker | null;
         feedbackPolicy?: {
             autoRecall?: {
                 correctionsThreshold: number;
             };
         };
+        /** H04-01：组织发布策略（A4/A5/缩减阈值）。 */
+        releasePolicy?: releaseModule.ReleasePolicy;
+        /** H04-01：强制要求已签发布策略——开启后无策略/过期/未授权一律拒绝；未开启保留旧兼容路径。 */
+        enforceReleasePolicy?: boolean;
+        /** H02-01/REG-07：审计链独立受控锚点的库外写入面（运维提供的受控位置）。
+         *  未装配 = 只有库内锚点：库被整体替换时无从发现。 */
+        auditAnchorSink?: AuditAnchorSink;
     });
     /** Only restricted, independently checked abstractions may enter experience storage.
      * The checker is trusted installed code, never a request/model-supplied approval.
@@ -62,6 +88,16 @@ export declare class KnowledgeService {
     registerContribution(value: PluginContribution): () => void;
     /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON. */
     registerValidator(pluginId: string, suite: ValidationSuite): () => void;
+    /** 动态验证套件工厂：候选提交后才存在，所以套件必须按候选运行时构造。
+     *  只有已安装插件代码能注册；工厂输出在解析时按最小不变量复核（id 对应、目标包含、三组用例齐全），
+     *  更严格的摘要/覆盖校验仍由 V-01/V-02 执行。 */
+    registerValidatorFactory(pluginId: string, validatorId: string, factory: (record: KnowledgeRecord) => ValidationSuite | undefined): () => void;
+    /** 插件可自动验证的验证器 id（已安装工厂优先）。空数组表示该插件没有自动验证覆盖。 */
+    validatorIds(pluginId: string): string[];
+    /** 仅为**动态候选**入队选择验证器：只认已安装工厂。静态套件绑定的是已知知识 id，
+     *  对新捕获的候选天然不覆盖——把它们排进任务只会产生必然失败的 DEAD 噪音。 */
+    private autoValidatorIds;
+    private resolveSuite;
     private visible;
     get(context: KnowledgeContext, id: string, revision?: number): KnowledgeRecord;
     private rejectLegacyExperienceWrite;
@@ -192,10 +228,8 @@ export declare class KnowledgeService {
     private resolveBinding;
     /** 发布感知快照中被剔除的条目（逐条给理由）：与 snapshot-readonly 的过滤规则保持一致。 */
     private computeBindExcluded;
-    /** 在服务端还原的 Run 绑定快照内检索（legacy 内嵌快照路径）。调用方上下文只能收窄。 */
-    searchPinnedForRun(context: KnowledgeContext, runId: string, options?: SearchOptions & {
-        topics?: string[];
-    }): {
+    /** 在服务端还原的 Run 绑定内检索。调用方上下文只能收窄。 */
+    searchPinnedForRun(context: KnowledgeContext, runId: string, options?: SearchOptions): {
         reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         items: KnowledgeRecord[];
         total: number;
@@ -242,6 +276,7 @@ export declare class KnowledgeService {
             total: number;
         };
     };
+    private readResolvedPinned;
     /** B-01 bindKnowledge：受信身份+项目+场景+发布 → 不可变绑定引用（内容寻址、含版本与时效）。 */
     bindKnowledge(principal: KnowledgePrincipal, input: BindInput): KnowledgeBind & {
         duplicate: boolean;
@@ -339,8 +374,60 @@ export declare class KnowledgeService {
         duplicate: boolean;
         caseId: string;
     };
+    /** 个案项目枚举（缺陷 b）：capture 报 LEARNING_CASE_NOT_FOUND 时给调用方可用的 projectId 值域。
+     *  与个案清单不同——本方法**不做 projectId 掩蔽**（传错 projectId 的调用方恰恰需要看到正确值域）；
+     *  只回项目标识与个案计数（标识级披露），不回个案正文/假设键。 */
+    learningCaseProjects(context: KnowledgeContext, options?: {
+        status?: LearningCaseStatus;
+    }): Array<{
+        projectId: string;
+        total: number;
+        pending: number;
+    }>;
+    /** 部署级模板租户：模板是插件资产（计划 §6），仅在调用方未显式给租户时兜底；
+     *  显式租户的隔离语义不变（跨租户读取仍互不可见）。 */
+    private templateTenant?;
+    setTemplateTenant(scope?: {
+        orgId?: string;
+        region?: string;
+    }): void;
+    /** H01-02/REG-03②：租户一致性闸——部署声明模板租户后，注册/固定必须落在同一租户键。
+     *  否则控制面按主体租户写（如 acme/eu）、生成端按部署租户读（''/''），注册成功却永远 EMPTY。 */
+    private assertTemplateTenant;
+    /** 注册（晋升）新模板版本：同指纹去重返回既有版本；版本按租户+插件单调递增，逐版本不可变。
+     *  操作者/控制面动作（生成端模型无注册入口）：principal 记入 registered_by 留账。 */
+    templateRegister(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        assetBase64: string;
+        sha256?: string;
+        sourceProject?: string;
+        note?: string;
+    }): {
+        version: number;
+        sha256: string;
+        duplicate: boolean;
+        pinnedVersion: number | null;
+    };
+    /** 解析生效模板：pin 优先，否则最新版；空注册表返回 undefined（插件端显式报错，不静默降级）。 */
+    templateLatest(context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>): {
+        version: number;
+        sha256: string;
+        assetBase64: string;
+        sourceProject?: string;
+        registeredAt: string;
+        pinnedVersion: number | null;
+    } | undefined;
+    templateList(context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region'>): TemplateRegistrySummary[];
+    /** pin/unpin：把生效版本固定到指定版本（回退/防坏晋升），null 解除固定恢复跟随最新。操作者动作。 */
+    templatePin(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        version: number | null;
+    }): {
+        pinnedVersion: number | null;
+    };
     /** 发布：entries 必须是本插件、本租户、当前 ACTIVE 的修订；清单不可变（内容寻址），
-     *  当前指针按 expectedVersion 原子切换。发布角色（授权在控制面）决定目标受众，不凭模型评分放行。 */
+     *  当前指针按 expectedVersion 原子切换。发布角色（授权在控制面）决定目标受众，不凭模型评分放行。
+     *  H04-01：组织发布策略；缺省时未签署 → 自动晋级与缩减一律失败关闭。 */
     publishRelease(principal: KnowledgePrincipal, input: {
         pluginId: string;
         audience: string;
@@ -350,9 +437,15 @@ export declare class KnowledgeService {
         }>;
         evalReportRef?: string;
         expectedVersion: number;
-    }): {
+    }, policy?: releaseModule.ReleasePolicy): {
         release: KnowledgeReleaseRecord;
         pointer: KnowledgeReleasePointer;
+    };
+    /** H04-01：发布阶段推进（STAGED→SHADOW→CANARY→ACTIVE）；未签策略/指标退化/样本不足一律失败关闭。
+     *  REG-02：阶段推进是治理动作——必须带 operator 主体（此前无主体参数，任何进程内调用方都可推进）；
+     *  策略缺省取部署声明的组织策略，强制模式下无策略拒绝，逐调用策略的口子同 publishRelease 封死。 */
+    advanceReleaseStage(principal: KnowledgePrincipal, releaseId: string, from: releaseModule.ReleaseStage, input: releaseModule.ReleaseStageInput, policy?: releaseModule.ReleasePolicy): {
+        stage: releaseModule.ReleaseStage;
     };
     /** 撤回：先阻止新取用（台账逐条失效），返回影响范围供控制面列出待复核 Run；不改写历史事实。 */
     withdrawRelease(principal: KnowledgePrincipal, releaseId: string, reason: string, code?: RevocationCode): {
@@ -379,6 +472,14 @@ export declare class KnowledgeService {
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): KnowledgeReleasePointer | undefined;
     /** 读取单个发布（租户掩蔽：跨租户与不存在对无权限方不可区分）。 */
     getRelease(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined;
+    /** H03-04 审核面：候选只读清单（CANDIDATE/ACTIVE，租户可见范围内）。 */
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        pluginId?: string;
+        projectId?: string;
+        limit?: number;
+    }): reviewModule.ReviewCandidateView[];
+    /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活；模型无 Principal 可传，不能自批）。 */
+    acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, candidateId: string, expectedRevision: number): reviewModule.ReviewCandidateView;
     /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
      *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
      *  tool-regression check: its receipt is recorded, but the knowledge stays CANDIDATE.
@@ -389,6 +490,12 @@ export declare class KnowledgeService {
      *  部署装配的可信进程内代码（唯一写者进程/验收入口脚本）；模型与员工面没有 Principal 可传，
      *  工具面 platform_knowledge_validate 固定以 agent 主体调用（见 cordis.ts），因此不可能自激活。 */
     private validationDeps;
+    /** 有界执行待验证候选：V-01 → 已安装套件 → V-02 → V-03。激活由 V-02 事务完成，不触发发布。 */
+    drainValidationTasks(options?: validationTaskModule.DrainValidationTasksOptions): Promise<validationTaskModule.DrainValidationTasksResult>;
+    /** 验证任务台账（operator/service 可见；按租户过滤，不返回候选正文）。 */
+    validationTasks(principal: KnowledgePrincipal, options?: {
+        limit?: number;
+    }): import("./store.js").ValidationTaskRow[];
     validate(context: KnowledgeContext, id: string, revision: number, validatorId: string, principal?: KnowledgePrincipal): Promise<{
         state: State;
         id: `${string}-${string}-${string}-${string}-${string}`;
@@ -408,7 +515,7 @@ export declare class KnowledgeService {
             valid: boolean;
             entries: readonly import("./schema.js").ClaimEvidence[];
         };
-        validationScope: "CONTENT_CLAIMS" | "TOOL_REGRESSION_ONLY";
+        validationScope: "TOOL_REGRESSION_ONLY" | "CONTENT_CLAIMS";
         claims: {
             declared: string[];
             covered: string[];
@@ -745,4 +852,36 @@ export declare class KnowledgeService {
     /** KA16：一致备份（由部署/运维调用；知识服务仍是唯一写者，备份只读源库）。 */
     backup(targetPath: string): void;
     readSnapshot(context: KnowledgeContext, runId: string): unknown;
+    /** H02-01：审计写时链——链头（最大 sequence 的 prev_hash；空库 null）。 */
+    auditChainHead(): {
+        headSequence: number;
+        headHash: string | null;
+        total: number;
+    };
+    /** REG-07：锚点面状态（装配期核对结果）。`problem` 非空 = 本进程内审计写入失败关闭。 */
+    auditWitnessState(): ReturnType<KnowledgeStore['auditWitnessState']>;
+    /** H02-01：审计链校验（只验不造）。从锚点重算，插删改重排/截断 → chainValid=false + breaks；
+     *  REG-07：装配了库外锚点面时同时比对库外锚点（`external`），整库替换/回滚到旧副本可检测。 */
+    verifyAuditChain(): ReturnType<KnowledgeStore['verifyAuditChain']>;
+    /** H02-01/REG-07：显式落一个审计锚点（库内一行 + 库外一条）。运维/操作者动作。 */
+    recordAuditAnchor(reason: string): ReturnType<KnowledgeStore['recordAuditAnchor']>;
+    /** REG-07：经批准的恢复/回退之后重设锚点基线。必须带批准凭据引用；截断事实保留在锚点文件里。 */
+    auditAnchorRebaseline(reason: string, ticket: string): ReturnType<KnowledgeStore['auditAnchorRebaseline']>;
+    /** H02-01：审计导出（只验不造）。逐条 prevHash/computedHash/ok；旧链外历史 legacy 明示。
+     *  REG-07：HTTP 入口按 sequence 分页（afterSequence/limit 只做切片，不改校验口径）。 */
+    auditExport(options?: {
+        afterSequence?: number;
+        limit?: number;
+    }): Array<{
+        sequence: number;
+        id: string;
+        revision: number;
+        operation: string;
+        details: unknown;
+        createdAt: string;
+        prevHash: string | null;
+        computedHash: string;
+        ok: boolean;
+        legacy: boolean;
+    }>;
 }

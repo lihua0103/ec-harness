@@ -25,7 +25,22 @@ export interface ValidationResult {
   actualDigest: string;
   expectedDigest: string;
 }
-export interface ValidationReceipt {
+/** 执行事实：运行起止与退出摘要（只记事实，不含正文/日志内容）。
+ *  退出证据对内容激活是必需的（服务层判定），但结构核验只校验其形状：旧回执可以不带，
+ *  带了就必须是合法枚举——不接受自由文本冒充「正常完成」。 */
+export interface ReceiptExit {
+  outcome: 'COMPLETED' | 'CRASHED' | 'TIMEOUT' | 'UNKNOWN';
+  code?: number | null;
+  signal?: string;
+}
+export interface ReceiptRunFacts {
+  startedAt?: string;
+  finishedAt?: string;
+  exit?: ReceiptExit;
+}
+/** 基础回执（V-01 形状）。执行事实为可选：V-01 协议早期回执不带；中心对「内容激活」一律要求
+ *  真实退出证据，缺失只记工具回归（见 validation.ts 两条路径的同口径判定）。 */
+export interface ValidationReceipt extends ReceiptRunFacts {
   requestId: string;
   requestDigest: string;
   executorId: string;
@@ -52,15 +67,8 @@ export interface ValidationRequestV2 extends ValidationRequest {
   receiptPermission: ReceiptPermission;
 }
 
-/** 执行事实：运行起止与退出摘要（只记事实，不含正文/日志内容）。 */
-export interface ReceiptRunFacts {
-  startedAt?: string;
-  finishedAt?: string;
-  exit?: { outcome: 'COMPLETED' | 'CRASHED' | 'TIMEOUT' | 'UNKNOWN'; code?: number | null; signal?: string };
-}
-
 /** V-02 回执：在既有字段上补 epoch/权限/nonce 与执行事实；身份真实性由部署通道承担。 */
-export interface ValidationReceiptV2 extends ValidationReceipt, ReceiptRunFacts {
+export interface ValidationReceiptV2 extends ValidationReceipt {
   executionEpoch: number;
   permissionId: string;
   nonce: string;
@@ -104,13 +112,50 @@ export function validatorDigest(suite: ValidationSuite): string {
   return sha({ id: suite.id, version: suite.version, knowledgeIds: suite.knowledgeIds, cases: suite.cases });
 }
 
+/** V-01 回执构造。第四个参数可以是记录时间（旧调用方式）或执行事实对象；需要内容激活的回执
+ *  必须带 `exit`，否则中心只按工具回归记账（QA P0-6 / 审计 §9.6：两条回执路径同口径）。 */
 export function createValidationReceipt(
   request: ValidationRequest,
   executorId: string,
   results: ValidationResult[],
-  recordedAt = new Date().toISOString(),
+  recordedAtOrFacts: string | ReceiptRunFacts = {},
 ): ValidationReceipt {
-  return { requestId: request.requestId, requestDigest: requestDigest(request), executorId, results, recordedAt };
+  const recordedAt = typeof recordedAtOrFacts === 'string' ? recordedAtOrFacts : new Date().toISOString();
+  const { startedAt, finishedAt, exit } = typeof recordedAtOrFacts === 'string' ? {} : recordedAtOrFacts;
+  return {
+    requestId: request.requestId,
+    requestDigest: requestDigest(request),
+    executorId,
+    results,
+    recordedAt,
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(finishedAt !== undefined ? { finishedAt } : {}),
+    ...(exit !== undefined ? { exit } : {}),
+  };
+}
+
+/** 逐项结果的结构合同 + 一致性：声称 passed 但实际摘要与预期不符 = 伪 passed（照抄 expected 即可
+ *  激活的伪造手法），在结构核验层就拒绝，不留给调用方各自记得去比。 */
+const RESULT_GROUPS = ['positive', 'negative', 'boundary'];
+function resultsContractInvalid(results: unknown): { ok: false; reason: string } | undefined {
+  if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: 'RESULTS_EMPTY' };
+  for (const r of results as unknown[]) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return { ok: false, reason: 'RESULTS_INVALID' };
+    const item = r as Record<string, unknown>;
+    if (typeof item.id !== 'string' || typeof item.passed !== 'boolean' ||
+      typeof item.actualDigest !== 'string' || typeof item.expectedDigest !== 'string' ||
+      !RESULT_GROUPS.includes(item.group as string)) return { ok: false, reason: 'RESULTS_INVALID' };
+    if (item.passed === true && item.actualDigest !== item.expectedDigest) return { ok: false, reason: 'FAKE_PASSED' };
+  }
+  return undefined;
+}
+
+/** 退出证据形状：缺失合法（是否可用于内容激活由服务层裁决）；存在则 outcome 必须是封闭枚举。 */
+function exitEvidenceInvalid(receipt: unknown): boolean {
+  const exit = (receipt as { exit?: unknown }).exit;
+  if (exit === undefined) return false;
+  if (!exit || typeof exit !== 'object' || Array.isArray(exit)) return true;
+  return !['COMPLETED', 'CRASHED', 'TIMEOUT', 'UNKNOWN'].includes((exit as { outcome?: unknown }).outcome as string);
 }
 
 /** 中心核验：摘要一致、执行器已批准、epoch 一致、用例非空且逐项有结果。
@@ -123,11 +168,9 @@ export function verifyValidationReceipt(
   if (!allowedExecutors.includes(receipt.executorId)) return { ok: false, reason: 'EXECUTOR_NOT_APPROVED' };
   if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
     return { ok: false, reason: 'REQUEST_BINDING_MISMATCH' };
-  if (!Array.isArray(receipt.results) || receipt.results.length === 0) return { ok: false, reason: 'RESULTS_EMPTY' };
-  if (receipt.results.some((r) => !r || typeof r.id !== 'string' || typeof r.passed !== 'boolean' ||
-    typeof r.actualDigest !== 'string' || typeof r.expectedDigest !== 'string' ||
-    !['positive', 'negative', 'boundary'].includes(r.group)))
-    return { ok: false, reason: 'RESULTS_INVALID' };
+  const invalid = resultsContractInvalid(receipt.results);
+  if (invalid) return invalid;
+  if (exitEvidenceInvalid(receipt)) return { ok: false, reason: 'EXIT_EVIDENCE_INVALID' };
   return { ok: true };
 }
 
@@ -194,11 +237,10 @@ export function verifyValidationReceiptV2(
     return { ok: false, reason: 'EXECUTOR_MISMATCH' };
   if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
     return { ok: false, reason: 'REQUEST_BINDING_MISMATCH' };
-  if (!Array.isArray(receipt.results) || receipt.results.length === 0) return { ok: false, reason: 'RESULTS_EMPTY' };
-  if (receipt.results.some((r) => !r || typeof r.id !== 'string' || typeof r.passed !== 'boolean' ||
-    typeof r.actualDigest !== 'string' || typeof r.expectedDigest !== 'string' ||
-    !['positive', 'negative', 'boundary'].includes(r.group)))
-    return { ok: false, reason: 'RESULTS_INVALID' };
+  // 与 V-01 核验同一份结果合同：结构、非空、伪 passed、退出证据形状——两条路径不再各写一套。
+  const invalid = resultsContractInvalid(receipt.results);
+  if (invalid) return invalid;
+  if (exitEvidenceInvalid(receipt)) return { ok: false, reason: 'EXIT_EVIDENCE_INVALID' };
   return { ok: true };
 }
 

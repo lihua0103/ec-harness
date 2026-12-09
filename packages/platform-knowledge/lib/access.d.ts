@@ -148,6 +148,53 @@ export interface KnowledgeAccess {
         release: KnowledgeReleaseRecord;
     }>;
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+    /** H03-04 审核面：候选只读清单（控制面审核路由专用；业务 Run 视图不可达）。 */
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        pluginId?: string;
+        projectId?: string;
+        limit?: number;
+    }): Promise<import('./review.js').ReviewCandidateView[]>;
+    /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活）。 */
+    acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+        candidateId: string;
+        expectedRevision: number;
+    }): Promise<import('./review.js').ReviewCandidateView>;
+    /** H01-02/REG-03①：DVP 母本模板注册表（控制面代理；租户来自可信主体，请求体不参与）。 */
+    templateRegister(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        assetBase64: string;
+        sha256?: string;
+        sourceProject?: string;
+        note?: string;
+    }): Promise<{
+        version: number;
+        sha256: string;
+        duplicate: boolean;
+        pinnedVersion: number | null;
+    }>;
+    templateLatest(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        orgId?: string;
+        region?: string;
+    }): Promise<{
+        version: number;
+        sha256: string;
+        assetBase64: string;
+        sourceProject?: string;
+        registeredAt: string;
+        pinnedVersion: number | null;
+    } | undefined>;
+    templateList(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        orgId?: string;
+        region?: string;
+    }): Promise<import('./store.js').TemplateRegistrySummary[]>;
+    templatePin(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        version: number | null;
+    }): Promise<{
+        pinnedVersion: number | null;
+    }>;
     bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
         duplicate: boolean;
     }>;
@@ -191,6 +238,19 @@ export interface KnowledgeAccess {
         knowledgeId: string;
         revision?: number;
     }): Promise<ValidationOutcomeReport>;
+    /** 候选自动验证泵（operator/service）：签发 → 独立套件 → 回执 → 激活条件写。 */
+    drainValidationTasks(principal: KnowledgePrincipal, options?: {
+        limit?: number;
+        executorId?: string;
+        leaseTtlMs?: number;
+        maxAttempts?: number;
+    }): Promise<{
+        claimed: number;
+        activated: number;
+        notActivated: number;
+        retried: number;
+        dead: number;
+    }>;
     close?(): void | Promise<void>;
 }
 /** 进程内适配：DSH bundle 与知识服务同进程时使用（单一写者即本进程）。 */
@@ -279,6 +339,15 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         release: KnowledgeReleaseRecord;
     }>;
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        pluginId?: string;
+        projectId?: string;
+        limit?: number;
+    }): Promise<import("./review.js").ReviewCandidateView[]>;
+    acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+        candidateId: string;
+        expectedRevision: number;
+    }): Promise<import("./review.js").ReviewCandidateView>;
     bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
         duplicate: boolean;
     }>;
@@ -361,6 +430,12 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
             executionEpoch?: number;
         };
     }>;
+    drainValidationTasks(_principal: KnowledgePrincipal, options?: {
+        limit?: number;
+        executorId?: string;
+        leaseTtlMs?: number;
+        maxAttempts?: number;
+    }): Promise<import("./validation-task.ts").DrainValidationTasksResult>;
     /** L01-C：同进程部署同样要落运行使用账——此前本实现缺该方法，控制面 `pushKnowledgeUsage`
      *  直接跳过，等于同进程部署永不记账（评估报告恒为 0）。服务身份由本适配器固定，
      *  不接受调用方自报 principal。 */
@@ -371,6 +446,41 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
     recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{
         recorded: number;
         rules: number;
+    }>;
+    templateRegister(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        assetBase64: string;
+        sha256?: string;
+        sourceProject?: string;
+        note?: string;
+    }): Promise<{
+        version: number;
+        sha256: string;
+        duplicate: boolean;
+        pinnedVersion: number | null;
+    }>;
+    templateLatest(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        orgId?: string;
+        region?: string;
+    }): Promise<{
+        version: number;
+        sha256: string;
+        assetBase64: string;
+        sourceProject?: string;
+        registeredAt: string;
+        pinnedVersion: number | null;
+    } | undefined>;
+    templateList(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        orgId?: string;
+        region?: string;
+    }): Promise<import("./store.js").TemplateRegistrySummary[]>;
+    templatePin(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        version: number | null;
+    }): Promise<{
+        pinnedVersion: number | null;
     }>;
 }
 /** HTTP 客户端凭据选项（DSH-006/007）：员工通道与服务间路由分凭据。
@@ -481,6 +591,50 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         release: KnowledgeReleaseRecord;
     }>;
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
+        pluginId?: string;
+        projectId?: string;
+        limit?: number;
+    }): Promise<import("./review.js").ReviewCandidateView[]>;
+    acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+        candidateId: string;
+        expectedRevision: number;
+    }): Promise<import("./review.js").ReviewCandidateView>;
+    templateRegister(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        assetBase64: string;
+        sha256?: string;
+        sourceProject?: string;
+        note?: string;
+    }): Promise<{
+        version: number;
+        sha256: string;
+        duplicate: boolean;
+        pinnedVersion: number | null;
+    }>;
+    templateLatest(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        orgId?: string;
+        region?: string;
+    }): Promise<{
+        version: number;
+        sha256: string;
+        assetBase64: string;
+        sourceProject?: string;
+        registeredAt: string;
+        pinnedVersion: number | null;
+    } | undefined>;
+    templateList(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        orgId?: string;
+        region?: string;
+    }): Promise<import("./store.js").TemplateRegistrySummary[]>;
+    templatePin(principal: KnowledgePrincipal, input: {
+        pluginId: string;
+        version: number | null;
+    }): Promise<{
+        pinnedVersion: number | null;
+    }>;
     bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
         duplicate: boolean;
     }>;
@@ -516,5 +670,17 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         knowledgeId: string;
         revision?: number;
     }): Promise<ValidationOutcomeReport>;
+    drainValidationTasks(principal: KnowledgePrincipal, options?: {
+        limit?: number;
+        executorId?: string;
+        leaseTtlMs?: number;
+        maxAttempts?: number;
+    }): Promise<{
+        claimed: number;
+        activated: number;
+        notActivated: number;
+        retried: number;
+        dead: number;
+    }>;
 }
 export {};

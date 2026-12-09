@@ -8,6 +8,7 @@ import { KnowledgeService, readSnapshot } from '../lib/index.js';
 import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
 const ctx = { pluginId: 'p', projectId: 'proj-a', orgId: 'org-a' };
+const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 // 写入上下文只含可信租户字段（L01 写入为 plugin 域）；读取按项目上下文验证绑定语义。
 const writeCtx = { pluginId: 'p', orgId: 'org-a' };
 const suiteFor = (knowledgeId, candidateDigest, claims) => ({
@@ -27,7 +28,7 @@ const activate = async (service, id, name, expectedRevision = 0) => {
   const record = service.capture(writeCtx, safeSeed(id, name), expectedRevision);
   const dispose = service.registerValidator('p', suiteFor(id, record.contentDigest, [...record.claims]));
   try {
-    const receipt = await service.validate(ctx, id, record.revision, 'pin-suite');
+    const receipt = await service.validate(ctx, id, record.revision, 'pin-suite', validator);
     assert.equal(receipt.state, 'ACTIVE');
   } finally {
     dispose();

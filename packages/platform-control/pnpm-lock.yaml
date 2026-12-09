@@ -20,6 +20,15 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: link:../../upstream/deepseek-harness-git/packages/core/tools
         version: link:../../upstream/deepseek-harness-git/packages/core/tools
+      '@ec-clinical/platform-identity':
+        specifier: link:../platform-identity
+        version: link:../platform-identity
+      '@ec-clinical/platform-knowledge':
+        specifier: link:../platform-knowledge
+        version: link:../platform-knowledge
+      '@ec-clinical/platform-runtime':
+        specifier: link:../platform-runtime
+        version: link:../platform-runtime
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

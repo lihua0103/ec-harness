@@ -14,7 +14,7 @@
 | `option` | 槽位 + 数据集 → ECharts option（数据驱动 builder） |
 | `style` | 样式键应用 |
 | `plan` | 选型与缺口诊断 |
-| `render` | 渲染模型与自包含 HTML 壳（24 列 × 36px 网格） |
+| `render` | 渲染模型与自包含 HTML 壳（24 列 × 36px 网格）；默认内联随包 ECharts 5.5.1（本地、无 CDN） |
 | `accept` | 配置级结构验收（逐项，`pending` 不算通过） |
 | `design` | 无头 Chrome CDP 设计稿运行态提取、选项语义比对、逐图配对 |
 | `design-compile` | 提取结果 → baked 规格 + 布局 |

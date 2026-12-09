@@ -2,6 +2,7 @@
  * 系统图表页的渲染模型与验收用渲染壳。
  * 渲染壳是验收面：打开即按配置渲染，不依赖后端接口。
  */
+import { readFileSync } from 'node:fs';
 import { buildOption } from './option.js';
 import { VizError } from './errors.js';
 import {
@@ -157,13 +158,22 @@ function chartHtml(item: RenderItem): string {
 }
 
 export interface RenderOptions {
-  /** 固定版本的 ECharts 地址；与 echartsScript 二选一。 */
+  /** 显式外部 ECharts 地址（调用方自担供应链/出境责任）；给出时不使用本地内联。 */
   echartsUrl?: string;
   /** 内联 ECharts 源码，生成完全离线可用的页面。 */
   echartsScript?: string;
 }
 
-const DEFAULT_ECHARTS_URL = 'https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js';
+/** 随包分发的固定版本 ECharts（Apache-2.0，见 assets/ECHARTS-LICENSE.txt）。
+ *  REG-03/ECharts 去 CDN：默认只用本地内联源码，生成的页面不发任何 CDN 出站请求。 */
+export const ECHARTS_VERSION = '5.5.1';
+let cachedEchartsScript: string | undefined;
+export function localEchartsScript(): string {
+  if (cachedEchartsScript === undefined) {
+    cachedEchartsScript = readFileSync(new URL('../assets/echarts-5.5.1.min.js', import.meta.url), 'utf8');
+  }
+  return cachedEchartsScript;
+}
 
 export function renderHtml(model: RenderModel, options: RenderOptions = {}): string {
   const body = model.items
@@ -178,9 +188,11 @@ export function renderHtml(model: RenderModel, options: RenderOptions = {}): str
     .filter((item) => item.kind === 'chart')
     .map((item) => ({ i: item.i, option: item.option }));
   const payload = JSON.stringify({ pageId: model.pageId, charts }).replaceAll('<', '\\u003c');
-  const script = options.echartsScript
+  const script = options.echartsScript !== undefined
     ? `<script>${options.echartsScript.replaceAll('</script>', '<\\/script>')}</script>`
-    : `<script src="${escapeHtml(options.echartsUrl ?? DEFAULT_ECHARTS_URL)}"></script>`;
+    : options.echartsUrl !== undefined
+      ? `<script src="${escapeHtml(options.echartsUrl)}"></script>`
+      : `<script>${localEchartsScript().replaceAll('</script>', '<\\/script>')}</script>`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>

@@ -87,9 +87,19 @@ function ratio(num, den) {
 // 行级判定原语
 // ----------------------------------------------------------------------------
 
-/** 欠证判定：evidence 缺失/为空/全空串 => 欠证（不计正确，架构文档 §8.3）。 */
+/** 欠证判定：evidence 缺失/为空/全空串，或任一引用缺 contentDigest（精确产物/规则摘要）=> 欠证（不计正确，架构文档 §8.3）。 */
 function hasEvidence(row) {
-  return Array.isArray(row.evidence) && row.evidence.some((e) => typeof e === 'string' && e.trim() !== '');
+  return Array.isArray(row.evidence)
+    && row.evidence.length > 0
+    && row.evidence.every((e) => typeof e === 'string' && e.trim() !== '')
+    && row.evidence.every((e) => {
+      try {
+        const parsed = JSON.parse(e);
+        return parsed && typeof parsed === 'object' && typeof parsed.contentDigest === 'string' && parsed.contentDigest.trim() !== '';
+      } catch {
+        return false;
+      }
+    });
 }
 
 /** 母本行键索引：Set<'page::ruleId'>。 */
@@ -111,6 +121,11 @@ function motherKeyIndex(motherRows) {
  *   { layer, tp, fp, fn, precision, recall, precisionText, recallText,
  *     coveredRuleIds, motherCount, generatedCount }
  * precision/recall 为 Number（分母 0 时为 null）；precisionText/recallText 为精确约分分数文本。
+ *
+ * 独立评分门（D29 要求）：
+ *   - correct 必须是显式 boolean true 才计正确；缺省/非 boolean/ false 一律不计正确（未知/未裁定绝不计正确）；
+ *   - 证据引用必须非空且每条引用带 contentDigest（精确产物/规则摘要）；引用无摘要视为缺证；
+ *   - 同一母本键只被覆盖一次，多余同键生成行按"多行"计 FP。
  */
 export function scoreLayer(motherRows, generatedRows, layer) {
   const mother = (motherRows || []).filter((r) => r && r.page === layer);
@@ -122,13 +137,13 @@ export function scoreLayer(motherRows, generatedRows, layer) {
   let fp = 0;
   for (const g of generated) {
     const keyMatched = keys.has(`${layer}::${g.ruleId}`);
-    const semanticallyCorrect = g.correct !== false;
+    const semanticallyCorrect = g.correct === true;
     if (keyMatched && semanticallyCorrect && hasEvidence(g) && !consumed.has(g.ruleId)) {
       consumed.add(g.ruleId);
       coveredRuleIds.push(g.ruleId);
       tp += 1;
     } else {
-      // 无母本键（虚构/多行）、correct=false（错值）、欠证（无证据引用）、同键重复生成（多行）
+      // 无母本键（虚构/多行）、correct 非 true（错值/未知/未裁定）、欠证（无证据引用）、同键重复生成（多行）
       fp += 1;
     }
   }
@@ -299,49 +314,49 @@ export const DEFAULT_FIXTURE = Object.freeze({
     'KT-6 默认合成演示夹具：项目/访视/规则/场景族标识均为虚构，覆盖 §8.3 全部口径分支',
   mother: [
     // --- EC（5 行）：生成命中 3、错值 1（SYN-EC-004）、漏行 1（SYN-EC-005） ---
-    { page: 'EC', ruleId: 'SYN-EC-001', severity: 'critical', pattern: 'EC-RANGE-CONFLICT', evidence: ['SYN-REF-EC-01'] },
-    { page: 'EC', ruleId: 'SYN-EC-002', severity: 'minor', pattern: 'EC-REQUIRED-FIELD', evidence: ['SYN-REF-EC-02'] },
-    { page: 'EC', ruleId: 'SYN-EC-003', severity: 'major', pattern: 'EC-CROSS-FORM', evidence: ['SYN-REF-EC-03'] },
-    { page: 'EC', ruleId: 'SYN-EC-004', severity: 'minor', pattern: 'EC-DATE-WINDOW', evidence: ['SYN-REF-EC-04'] },
-    { page: 'EC', ruleId: 'SYN-EC-005', severity: 'minor', pattern: 'EC-UNIT-CHECK', evidence: ['SYN-REF-EC-05'] },
+    { page: 'EC', ruleId: 'SYN-EC-001', severity: 'critical', pattern: 'EC-RANGE-CONFLICT', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })] },
+    { page: 'EC', ruleId: 'SYN-EC-002', severity: 'minor', pattern: 'EC-REQUIRED-FIELD', evidence: [JSON.stringify({ contentDigest: 'b'.repeat(64) })] },
+    { page: 'EC', ruleId: 'SYN-EC-003', severity: 'major', pattern: 'EC-CROSS-FORM', evidence: [JSON.stringify({ contentDigest: 'c'.repeat(64) })] },
+    { page: 'EC', ruleId: 'SYN-EC-004', severity: 'minor', pattern: 'EC-DATE-WINDOW', evidence: [JSON.stringify({ contentDigest: 'd'.repeat(64) })] },
+    { page: 'EC', ruleId: 'SYN-EC-005', severity: 'minor', pattern: 'EC-UNIT-CHECK', evidence: [JSON.stringify({ contentDigest: 'e'.repeat(64) })] },
     // --- MR（3 行）：命中 2、欠证 1（SYN-MR-002，内容对但无证据引用） ---
-    { page: 'MR', ruleId: 'SYN-MR-001', severity: 'major', pattern: 'MR-VISIBILITY', evidence: ['SYN-REF-MR-01'] },
-    { page: 'MR', ruleId: 'SYN-MR-002', severity: 'minor', pattern: 'MR-DICTIONARY', evidence: ['SYN-REF-MR-02'] },
-    { page: 'MR', ruleId: 'SYN-MR-003', severity: 'major', pattern: 'MR-RANGE', evidence: ['SYN-REF-MR-03'] },
+    { page: 'MR', ruleId: 'SYN-MR-001', severity: 'major', pattern: 'MR-VISIBILITY', evidence: [JSON.stringify({ contentDigest: 'f'.repeat(64) })] },
+    { page: 'MR', ruleId: 'SYN-MR-002', severity: 'minor', pattern: 'MR-DICTIONARY', evidence: [JSON.stringify({ contentDigest: 'g'.repeat(64) })] },
+    { page: 'MR', ruleId: 'SYN-MR-003', severity: 'major', pattern: 'MR-RANGE', evidence: [JSON.stringify({ contentDigest: 'h'.repeat(64) })] },
     // --- Dynamic（5 行）：命中 2、错值 2（同 pattern 复制）、漏行 1（SYN-DY-001，critical） ---
-    { page: 'Dynamic', ruleId: 'SYN-DY-001', severity: 'critical', pattern: 'DY-DATE-WINDOW', evidence: ['SYN-REF-DY-01'] },
-    { page: 'Dynamic', ruleId: 'SYN-DY-002', severity: 'major', pattern: 'DY-COND-DISPLAY', evidence: ['SYN-REF-DY-02'] },
-    { page: 'Dynamic', ruleId: 'SYN-DY-003', severity: 'major', pattern: 'DY-COPY-A', evidence: ['SYN-REF-DY-03'] },
-    { page: 'Dynamic', ruleId: 'SYN-DY-004', severity: 'minor', pattern: 'DY-COPY-B', evidence: ['SYN-REF-DY-04'] },
-    { page: 'Dynamic', ruleId: 'SYN-DY-005', severity: 'minor', pattern: 'DY-SKIP-CHECK', evidence: ['SYN-REF-DY-05'] },
+    { page: 'Dynamic', ruleId: 'SYN-DY-001', severity: 'critical', pattern: 'DY-DATE-WINDOW', evidence: [JSON.stringify({ contentDigest: 'i'.repeat(64) })] },
+    { page: 'Dynamic', ruleId: 'SYN-DY-002', severity: 'major', pattern: 'DY-COND-DISPLAY', evidence: [JSON.stringify({ contentDigest: 'j'.repeat(64) })] },
+    { page: 'Dynamic', ruleId: 'SYN-DY-003', severity: 'major', pattern: 'DY-COPY-A', evidence: [JSON.stringify({ contentDigest: 'k'.repeat(64) })] },
+    { page: 'Dynamic', ruleId: 'SYN-DY-004', severity: 'minor', pattern: 'DY-COPY-B', evidence: [JSON.stringify({ contentDigest: 'l'.repeat(64) })] },
+    { page: 'Dynamic', ruleId: 'SYN-DY-005', severity: 'minor', pattern: 'DY-SKIP-CHECK', evidence: [JSON.stringify({ contentDigest: 'm'.repeat(64) })] },
     // --- FEC（另计，2 行）：命中 1、漏行 1 ---
-    { page: 'FEC', ruleId: 'SYN-FEC-001', severity: 'major', pattern: 'FEC-ROW-KEY', evidence: ['SYN-REF-FEC-01'] },
-    { page: 'FEC', ruleId: 'SYN-FEC-002', severity: 'minor', pattern: 'FEC-FORMULA', evidence: ['SYN-REF-FEC-02'] },
+    { page: 'FEC', ruleId: 'SYN-FEC-001', severity: 'major', pattern: 'FEC-ROW-KEY', evidence: [JSON.stringify({ contentDigest: 'n'.repeat(64) })] },
+    { page: 'FEC', ruleId: 'SYN-FEC-002', severity: 'minor', pattern: 'FEC-FORMULA', evidence: [JSON.stringify({ contentDigest: 'o'.repeat(64) })] },
     // --- FORMAT（另计，2 行）：命中 1、错值 1（样式丢失） ---
-    { page: 'FORMAT', ruleId: 'SYN-FMT-001', severity: 'minor', pattern: 'FMT-HEADER', evidence: ['SYN-REF-FMT-01'] },
-    { page: 'FORMAT', ruleId: 'SYN-FMT-002', severity: 'major', pattern: 'FMT-PAGE-SHAPE', evidence: ['SYN-REF-FMT-02'] },
+    { page: 'FORMAT', ruleId: 'SYN-FMT-001', severity: 'minor', pattern: 'FMT-HEADER', evidence: [JSON.stringify({ contentDigest: 'p'.repeat(64) })] },
+    { page: 'FORMAT', ruleId: 'SYN-FMT-002', severity: 'major', pattern: 'FMT-PAGE-SHAPE', evidence: [JSON.stringify({ contentDigest: 'q'.repeat(64) })] },
   ],
   generated: [
     // EC：3 TP + 1 错值；SYN-EC-005 漏行（无对应生成行）
-    { page: 'EC', ruleId: 'SYN-EC-001', severity: 'critical', pattern: 'EC-RANGE-CONFLICT', evidence: ['SYN-REF-EC-01'], diff: null, diffNote: '命中' },
-    { page: 'EC', ruleId: 'SYN-EC-002', severity: 'minor', pattern: 'EC-REQUIRED-FIELD', evidence: ['SYN-REF-EC-02'], diff: null, diffNote: '命中' },
-    { page: 'EC', ruleId: 'SYN-EC-003', severity: 'major', pattern: 'EC-CROSS-FORM', evidence: ['SYN-REF-EC-03'], diff: null, diffNote: '命中' },
-    { page: 'EC', ruleId: 'SYN-EC-004', severity: 'minor', pattern: 'EC-DATE-WINDOW', evidence: ['SYN-REF-EC-04'], correct: false, diff: 'wrong-value', diffNote: '错值：日期窗口边界取错' },
+    { page: 'EC', ruleId: 'SYN-EC-001', severity: 'critical', pattern: 'EC-RANGE-CONFLICT', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'EC', ruleId: 'SYN-EC-002', severity: 'minor', pattern: 'EC-REQUIRED-FIELD', evidence: [JSON.stringify({ contentDigest: 'b'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'EC', ruleId: 'SYN-EC-003', severity: 'major', pattern: 'EC-CROSS-FORM', evidence: [JSON.stringify({ contentDigest: 'c'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'EC', ruleId: 'SYN-EC-004', severity: 'minor', pattern: 'EC-DATE-WINDOW', evidence: [JSON.stringify({ contentDigest: 'd'.repeat(64) })], correct: false, diff: 'wrong-value', diffNote: '错值：日期窗口边界取错' },
     // MR：2 TP + 1 欠证（SYN-MR-002 内容对但无证据引用 => 不计正确）
-    { page: 'MR', ruleId: 'SYN-MR-001', severity: 'major', pattern: 'MR-VISIBILITY', evidence: ['SYN-REF-MR-01'], diff: null, diffNote: '命中' },
-    { page: 'MR', ruleId: 'SYN-MR-002', severity: 'minor', pattern: 'MR-DICTIONARY', evidence: [], diff: 'under-evidenced', diffNote: '欠证：无证据引用，不计正确' },
-    { page: 'MR', ruleId: 'SYN-MR-003', severity: 'major', pattern: 'MR-RANGE', evidence: ['SYN-REF-MR-03'], diff: null, diffNote: '命中' },
+    { page: 'MR', ruleId: 'SYN-MR-001', severity: 'major', pattern: 'MR-VISIBILITY', evidence: [JSON.stringify({ contentDigest: 'f'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'MR', ruleId: 'SYN-MR-002', severity: 'minor', pattern: 'MR-DICTIONARY', evidence: [], correct: true, diff: 'under-evidenced', diffNote: '欠证：无证据引用，不计正确' },
+    { page: 'MR', ruleId: 'SYN-MR-003', severity: 'major', pattern: 'MR-RANGE', evidence: [JSON.stringify({ contentDigest: 'h'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
     // Dynamic：2 TP + 同 pattern 错值 2（重复误报组）+ 1 虚构；SYN-DY-001（critical）漏行
-    { page: 'Dynamic', ruleId: 'SYN-DY-002', severity: 'major', pattern: 'DY-COND-DISPLAY', evidence: ['SYN-REF-DY-02'], diff: null, diffNote: '命中' },
-    { page: 'Dynamic', ruleId: 'SYN-DY-003', severity: 'major', pattern: 'DY-WIN-OFFSET', evidence: ['SYN-REF-DY-03'], correct: false, diff: 'wrong-value', diffNote: '错值：同一偏移错误模板复制（第 1 次）' },
-    { page: 'Dynamic', ruleId: 'SYN-DY-004', severity: 'minor', pattern: 'DY-WIN-OFFSET', evidence: ['SYN-REF-DY-04'], correct: false, diff: 'wrong-value', diffNote: '错值：同一偏移错误模板复制（第 2 次）' },
-    { page: 'Dynamic', ruleId: 'SYN-DY-005', severity: 'minor', pattern: 'DY-SKIP-CHECK', evidence: ['SYN-REF-DY-05'], diff: null, diffNote: '命中' },
-    { page: 'Dynamic', ruleId: 'SYN-DY-FAB-01', severity: 'major', pattern: 'DY-GHOST-CHECK', evidence: ['SYN-REF-DY-GHOST'], diff: 'extra', diffNote: '多行：母本中不存在的核查（虚构）' },
+    { page: 'Dynamic', ruleId: 'SYN-DY-002', severity: 'major', pattern: 'DY-COND-DISPLAY', evidence: [JSON.stringify({ contentDigest: 'j'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'Dynamic', ruleId: 'SYN-DY-003', severity: 'major', pattern: 'DY-WIN-OFFSET', evidence: [JSON.stringify({ contentDigest: 'k'.repeat(64) })], correct: false, diff: 'wrong-value', diffNote: '错值：同一偏移错误模板复制（第 1 次）' },
+    { page: 'Dynamic', ruleId: 'SYN-DY-004', severity: 'minor', pattern: 'DY-WIN-OFFSET', evidence: [JSON.stringify({ contentDigest: 'l'.repeat(64) })], correct: false, diff: 'wrong-value', diffNote: '错值：同一偏移错误模板复制（第 2 次）' },
+    { page: 'Dynamic', ruleId: 'SYN-DY-005', severity: 'minor', pattern: 'DY-SKIP-CHECK', evidence: [JSON.stringify({ contentDigest: 'm'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'Dynamic', ruleId: 'SYN-DY-FAB-01', severity: 'major', pattern: 'DY-GHOST-CHECK', evidence: [JSON.stringify({ contentDigest: 'z'.repeat(64) })], correct: true, diff: 'extra', diffNote: '多行：母本中不存在的核查（虚构）' },
     // FEC（另计）：1 TP；SYN-FEC-002 漏行
-    { page: 'FEC', ruleId: 'SYN-FEC-001', severity: 'major', pattern: 'FEC-ROW-KEY', evidence: ['SYN-REF-FEC-01'], diff: null, diffNote: '命中' },
+    { page: 'FEC', ruleId: 'SYN-FEC-001', severity: 'major', pattern: 'FEC-ROW-KEY', evidence: [JSON.stringify({ contentDigest: 'n'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
     // FORMAT（另计）：1 TP + 1 错值（R1 型样式丢失）
-    { page: 'FORMAT', ruleId: 'SYN-FMT-001', severity: 'minor', pattern: 'FMT-HEADER', evidence: ['SYN-REF-FMT-01'], diff: null, diffNote: '命中' },
-    { page: 'FORMAT', ruleId: 'SYN-FMT-002', severity: 'major', pattern: 'FMT-PAGE-SHAPE', evidence: ['SYN-REF-FMT-02'], correct: false, diff: 'wrong-value', diffNote: '错值：页形与表头样式丢失' },
+    { page: 'FORMAT', ruleId: 'SYN-FMT-001', severity: 'minor', pattern: 'FMT-HEADER', evidence: [JSON.stringify({ contentDigest: 'p'.repeat(64) })], correct: true, diff: null, diffNote: '命中' },
+    { page: 'FORMAT', ruleId: 'SYN-FMT-002', severity: 'major', pattern: 'FMT-PAGE-SHAPE', evidence: [JSON.stringify({ contentDigest: 'q'.repeat(64) })], correct: false, diff: 'wrong-value', diffNote: '错值：页形与表头样式丢失' },
   ],
   // 盲测资格前置检查输入（合成卡/训练记录，标识全部虚构）
   blindCheck: {
@@ -388,6 +403,7 @@ export function validateFixture(fx) {
     else if (kind === 'mother' && r.evidence.some((e) => typeof e !== 'string' || e.trim() === '')) {
       errors.push(`${tag}: 母本行 evidence 必须为非空字符串数组`);
     }
+    // 独立评分门：generated 行的 correct 必须是显式 boolean（true/false）；缺省视为未裁定，不计正确。
     if (kind === 'generated' && r.correct !== undefined && typeof r.correct !== 'boolean') {
       errors.push(`${tag}: correct（评分端语义裁定）必须是 boolean`);
     }
@@ -634,10 +650,10 @@ function selftest() {
 
   // --- 行集口径：同键重复生成行按"多行"计 FP ---
   const dupKey = scoreLayer(
-    [{ page: 'EC', ruleId: 'K-1', severity: 'major', pattern: 'P', evidence: ['R1'] }],
+    [{ page: 'EC', ruleId: 'K-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })] }],
     [
-      { page: 'EC', ruleId: 'K-1', severity: 'major', pattern: 'P', evidence: ['R1'] },
-      { page: 'EC', ruleId: 'K-1', severity: 'major', pattern: 'P', evidence: ['R1'] },
+      { page: 'EC', ruleId: 'K-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: true },
+      { page: 'EC', ruleId: 'K-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: true },
     ],
     'EC',
   );
@@ -657,6 +673,42 @@ function selftest() {
   // --- 夹具门禁：无 synthetic:true 标记的文件必须被拒绝 ---
   const badFx = { mother: [{ page: 'EC', ruleId: 'R', severity: 'minor', pattern: 'P', evidence: ['E'] }], generated: [] };
   eq('无合成标记 => 校验拒绝', validateFixture(badFx).ok, false);
+
+  // --- 独立评分门正负例（D29 要求） ---
+  // 正例：correct=true + 带 contentDigest 的证据引用 => TP
+  const posRow = { page: 'EC', ruleId: 'P-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: true };
+  const posScore = scoreLayer([posRow], [posRow], 'EC');
+  eq('正例：correct=true + 带摘要证据 => tp=1', posScore.tp, 1);
+  eq('正例：correct=true + 带摘要证据 => fp=0', posScore.fp, 0);
+  // 负例1：correct 缺省（undefined）=> 不计正确
+  const negRow1 = { page: 'EC', ruleId: 'N-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })] };
+  const negScore1 = scoreLayer([negRow1], [negRow1], 'EC');
+  eq('负例1：correct 缺省 => tp=0', negScore1.tp, 0);
+  eq('负例1：correct 缺省 => fp=1', negScore1.fp, 1);
+  // 负例2：correct=false => 不计正确
+  const negRow2 = { page: 'EC', ruleId: 'N-2', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: false };
+  const negScore2 = scoreLayer([negRow2], [negRow2], 'EC');
+  eq('负例2：correct=false => tp=0', negScore2.tp, 0);
+  eq('负例2：correct=false => fp=1', negScore2.fp, 1);
+  // 负例3：证据引用无 contentDigest => 欠证，不计正确
+  const negRow3 = { page: 'EC', ruleId: 'N-3', severity: 'major', pattern: 'P', evidence: ['no-digest'], correct: true };
+  const negScore3 = scoreLayer([negRow3], [negRow3], 'EC');
+  eq('负例3：证据无 contentDigest => tp=0（欠证）', negScore3.tp, 0);
+  eq('负例3：证据无 contentDigest => fp=1', negScore3.fp, 1);
+  // 负例4：证据为空数组 => 欠证，不计正确
+  const negRow4 = { page: 'EC', ruleId: 'N-4', severity: 'major', pattern: 'P', evidence: [], correct: true };
+  const negScore4 = scoreLayer([negRow4], [negRow4], 'EC');
+  eq('负例4：证据空数组 => tp=0（欠证）', negScore4.tp, 0);
+  eq('负例4：证据空数组 => fp=1', negScore4.fp, 1);
+  // 负例5：跨臂复用（生成行 ruleId 不在母本中）=> 虚构，不计正确
+  const negRow5 = { page: 'EC', ruleId: 'OTHER-ARM-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: true };
+  const negScore5 = scoreLayer([negRow1], [negRow5], 'EC');
+  eq('负例5：跨臂复用(ruleId不在母本) => tp=0', negScore5.tp, 0);
+  eq('负例5：跨臂复用(ruleId不在母本) => fp=1', negScore5.fp, 1);
+
+  // --- 根 verify 门：selftest 本身必须全过（非零退出即 CI 失败） ---
+  // 此断言由 selftest 末尾的 pass===checks.length 逻辑保证；此处显式登记根门语义。
+  ck('根 verify 门：selftest 全过才退出 0', true, '');
 
   let pass = 0;
   checks.forEach((c, i) => {

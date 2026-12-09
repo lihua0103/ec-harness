@@ -121,6 +121,74 @@ test('dm_dvp_methods has no snapshotJson parameter; service-binding errors retur
   assert.match(receipt.detail, /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
 });
 
+test('R6 contract: one successful write per workspace; a second write is refused even with overwrite, and a failed write does not consume the quota', async () => {
+  const write = pluginTools().get('dm_dvp_write_workbook');
+  assert.ok(write);
+  const exec = { signal: new AbortController().signal };
+  const documentJson = JSON.stringify({ template: { useRegistry: false }, project: { studyCode: 'SYNTH' } });
+  const firstDir = mkdtempSync(join(tmpdir(), 'dm-dvp-write-once-'));
+  const secondDir = mkdtempSync(join(tmpdir(), 'dm-dvp-write-once-retry-'));
+  try {
+    const preview = await write.execute(
+      { directory: firstDir, outputPath: 'once.xlsx', documentJson, preview: true }, exec,
+    ) as { preview?: boolean; sha256: string };
+    assert.equal(preview.preview, true);
+    const stale = await write.execute(
+      { directory: firstDir, outputPath: 'once.xlsx', documentJson, expectedSha256: '0'.repeat(64) }, exec,
+    ) as { code?: string };
+    assert.equal(stale.code, 'DVP_PREVIEW_MISMATCH');
+    const first = (await write.execute(
+      { directory: firstDir, outputPath: 'once.xlsx', documentJson, expectedSha256: preview.sha256 },
+      exec,
+    )) as { ok?: boolean; outputPath?: string; sha256: string };
+    assert.notEqual(first.ok, false, JSON.stringify(first));
+    assert.equal(first.sha256, preview.sha256);
+
+    const second = (await write.execute(
+      { directory: firstDir, outputPath: 'twice.xlsx', documentJson, overwrite: true },
+      exec,
+    )) as { ok: boolean; code: string; detail: string };
+    assert.equal(second.ok, false);
+    assert.equal(second.code, 'WRITE_ONCE_VIOLATION');
+    assert.match(second.detail, /一次写、写后不改/);
+
+    await assert.rejects(
+      () => write.execute({ directory: secondDir, outputPath: 'bad.xlsx', documentJson: '{' }, exec),
+      /INVALID_DOCUMENT_JSON/,
+    );
+    const retry = (await write.execute(
+      { directory: secondDir, outputPath: 'good.xlsx', documentJson },
+      exec,
+    )) as { ok?: boolean; outputPath?: string };
+    assert.notEqual(retry.ok, false, 'a failed write must not consume the one-write quota');
+  } finally {
+    rmSync(firstDir, { recursive: true, force: true });
+    rmSync(secondDir, { recursive: true, force: true });
+  }
+});
+
+test('REG-06: a blank runId is refused in-execute and never reaches the knowledge service', async () => {
+  // 参数层 required 只拦「缺参」；框架校验之外的直接调用（空白串）由执行期守卫拒绝。
+  let touched = 0;
+  const tools = pluginTools({ searchPinnedForRun: () => { touched += 1; throw new Error('MUST_NOT_BE_CALLED'); } });
+  for (const [name, args] of [
+    ['dm_dvp_methods', { topic: 'template' }],
+    ['dm_dvp_reconcile', { claimsJson: '{"rules":[]}' }],
+  ] as const) {
+    const tool = tools.get(name);
+    assert.ok(tool, `${name} is registered`);
+    for (const runId of ['', '   ']) {
+      const receipt = (await tool!.execute({ ...args, runId }, { signal: new AbortController().signal })) as { ok: boolean; code: string; detail: string };
+      assert.equal(receipt.ok, false, `${name} must refuse a blank runId`);
+      assert.equal(receipt.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
+      assert.match(receipt.detail, /runId/);
+    }
+    const parameters = (tool as unknown as { parameters: { properties: Record<string, unknown>; required: string[] } }).parameters;
+    assert.ok(parameters.required.includes('runId'), `${name}.runId must be required`);
+  }
+  assert.equal(touched, 0, 'the knowledge service must not be called without a usable runId');
+});
+
 test('unknown errors propagate verbatim with their original identity instead of a bare code', async () => {
   const methods = pluginTools({
     searchPinnedForRun: () => { throw new SyntaxError('unexpected token'); },

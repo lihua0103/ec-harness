@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../src/service.ts';
 import { createValidationReceipt } from '../src/validation-protocol.ts';
+// 内容激活要求回执携带真实退出证据（V-01 与 V-02 同口径）；期望激活的回执一律带上。
+const EXIT_PROOF = { exit: { outcome: 'COMPLETED', code: 0 } };
 import { digest } from '../src/schema.ts';
 import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 
@@ -38,7 +40,7 @@ const activate = (service, id) => {
   };
   service.registerValidator(context.pluginId, suite);
   const request = service.createValidationRequestFor(context, id, record.revision, suite.id, 'worker-1');
-  const receipt = createValidationReceipt(request, validator.actorId, resultsFor(cases));
+  const receipt = createValidationReceipt(request, validator.actorId, resultsFor(cases), EXIT_PROOF);
   const applied = service.validateWithReceipt(context, id, record.revision, request, receipt, [validator.actorId]);
   assert.equal(applied.state, 'ACTIVE');
   return { record, applied };
@@ -146,7 +148,7 @@ test('learning can be disabled at runtime without blocking the task path', async
     execute: (_r, c) => c.input,
   });
   const request = service.createValidationRequestFor(context, candidate.knowledgeId, candidate.revision, 'suite-later', 'worker-1');
-  const receipt = createValidationReceipt(request, validator.actorId, resultsFor(cases));
+  const receipt = createValidationReceipt(request, validator.actorId, resultsFor(cases), EXIT_PROOF);
   const applied = service.validateWithReceipt(context, candidate.knowledgeId, candidate.revision, request, receipt, [validator.actorId]);
   assert.equal(applied.state, 'ACTIVE', '停用学习不阻断独立验证与激活');
 

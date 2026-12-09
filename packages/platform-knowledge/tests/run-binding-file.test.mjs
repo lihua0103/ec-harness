@@ -1,0 +1,216 @@
+/** (i) 执行端 Run 绑定随单投递——本包接收端。
+ *
+ *  dispatch 把本 Run 的绑定（只含标识与摘要）写进 job 目录，并经 per-run cordis patch 把路径
+ *  注入 `ec-platform-knowledge.runBindingFile`。本测试锁三件事：
+ *   1) Config 接受 `runBindingFile` 并拒绝非法形状；
+ *   2) apply() 把它注册为 Run 快照解析器（worker-home 本地 miss 时命中文件）；
+ *   3) 文件缺失/损坏/形状不符/`runId` 不符 → 失败关闭（服务层报
+ *      KNOWLEDGE_RUN_BINDING_UNAVAILABLE），绝不静默造快照、绝不跨 Run 串用。
+ *
+ *  全部合成夹具（临时 sqlite、合成 pluginId/记录），不读真实知识库或临床资料。
+ *  `digest` 用本包 schema 的 canonical 复算，保证快照摘要形状与真实绑定逐字节一致。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apply } from '../src/cordis.ts';
+import { digest } from '../src/schema.ts';
+import { resolveRunBindingFile } from '../src/run-binding-file.ts';
+
+const context = { pluginId: 'dm-dvp', projectId: 'SYN-001', orgId: 'acme', region: 'eu' };
+const records = [
+  { knowledgeId: 'synthetic.one', revision: 1, contentDigest: 'a'.repeat(64) },
+  { knowledgeId: 'synthetic.two', revision: 3, contentDigest: 'b'.repeat(64) },
+];
+
+/** 与 dispatch 投递工件同形：snapshotDigest 由 records 复算（服务端 boundSnapshot 会重算校验）。 */
+const bindingFile = (runId, over = {}) => ({
+  runId,
+  context,
+  snapshotDigest: digest({ context, records }),
+  records,
+  ...over,
+});
+
+/** 最小 Cordis ctx 替身：只需 get/provide/tools/effect。捕获 provided 的 KnowledgeService。 */
+function stubContext() {
+  const provided = new Map();
+  return {
+    provided,
+    get: (name) => provided.get(name),
+    provide: (name, value) => provided.set(name, value),
+    effect: (fn) => fn(),
+    tools: { register: () => {} },
+  };
+}
+
+function withTempRoot(t) {
+  const root = mkdtempSync(join(tmpdir(), 'pk-run-binding-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = root;
+  const cleanups = [];
+  // 单个 after：先按注册逆序关闭（sqlite 句柄），再删目录——Windows 上句柄未关会 EPERM。
+  t.after(() => {
+    for (const fn of cleanups.reverse()) {
+      try { fn(); } catch { /* 关闭失败不掩盖断言结果 */ }
+    }
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const register = (fn) => { cleanups.push(fn); return fn; };
+  return { root, register };
+}
+
+/** 用 apply() 装配真实 KnowledgeService，返回 { service, close }（close 已登记进 after）。 */
+function install(scope, config, storeName = 'knowledge.sqlite') {
+  const ctx = stubContext();
+  const disposers = [];
+  const realCtx = {
+    get: (name) => ctx.get(name),
+    provide: (name, value) => ctx.provide(name, value),
+    effect: (fn) => { disposers.push(fn()); },
+    tools: { register: () => {} },
+  };
+  apply(realCtx, { storePath: join(scope.root, storeName), ...config });
+  const service = ctx.provided.get('clinicalKnowledge');
+  assert.ok(service, 'apply 必须提供 KnowledgeService');
+  const close = scope.register(() => {
+    for (const fn of disposers) fn();
+    service.close();
+  });
+  return { service, close };
+}
+
+test('runBindingFile：apply 注册解析器，worker-home 本地 miss 时文件命中（内嵌快照）', (t) => {
+  const scope = withTempRoot(t);
+  const bindingPath = join(scope.root, 'knowledge-binding.json');
+  writeFileSync(bindingPath, JSON.stringify(bindingFile('run-worker-1')));
+  const { service } = install(scope, { runBindingFile: bindingPath });
+  // 本进程控制存储为空（worker-home）；解析器不查 Run，直接读投递文件。
+  assert.equal(typeof service.searchPinnedForRun, 'function');
+  const result = service.searchPinnedForRun(context, 'run-worker-1', {});
+  // 绑定解析成功了：固定集合来自投递文件（2 条），而不是 KNOWLEDGE_RUN_BINDING_UNAVAILABLE。
+  assert.equal(result.evidence.snapshot.total, records.length, '固定集合应来自投递文件，而不是失败关闭');
+  // 本进程本地知识库为空：逐条如实列入 excluded=UNAVAILABLE，不编造命中、不吞掉固定集合。
+  // （worker-home 若有该批 ACTIVE 修订则正常返回；这里用空库只为证明解析链路，不冒充内容可用。）
+  assert.equal(result.evidence.status, 'DEGRADED');
+  assert.deepEqual(
+    result.evidence.excluded.map((entry) => entry.reason),
+    records.map(() => 'UNAVAILABLE'),
+  );
+  assert.equal(result.total, 0, '空本地库不得返回任何记录正文');
+});
+
+test('runBindingFile：文件缺失 → KNOWLEDGE_RUN_BINDING_UNAVAILABLE（失败关闭）', (t) => {
+  const scope = withTempRoot(t);
+  const { service } = install(scope, { runBindingFile: join(scope.root, 'absent.json') });
+  assert.throws(
+    () => service.searchPinnedForRun(context, 'run-worker-1', {}),
+    /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/,
+    '缺失文件不得静默造空快照',
+  );
+});
+
+test('runBindingFile：坏 JSON / 形状不符 / runId 不符 → 失败关闭', (t) => {
+  const scope = withTempRoot(t);
+  // 坏 JSON
+  const broken = join(scope.root, 'broken.json');
+  writeFileSync(broken, '{nope');
+  {
+    const { service } = install(scope, { runBindingFile: broken }, 'broken.sqlite');
+    assert.throws(() => service.searchPinnedForRun(context, 'run-worker-1', {}), /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
+  }
+  // 形状不符：records 条目缺 contentDigest
+  const ugly = join(scope.root, 'ugly.json');
+  writeFileSync(ugly, JSON.stringify({
+    runId: 'run-worker-1', context, snapshotDigest: 'x'.repeat(64), records: [{ knowledgeId: 'k' }],
+  }));
+  {
+    const { service } = install(scope, { runBindingFile: ugly }, 'ugly.sqlite');
+    assert.throws(() => service.searchPinnedForRun(context, 'run-worker-1', {}), /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
+  }
+  // runId 不符：一个 job 目录只有一个 Run 的绑定，请求其他 Run 必须失败关闭（不串用）。
+  const otherRun = join(scope.root, 'other-run.json');
+  writeFileSync(otherRun, JSON.stringify(bindingFile('run-worker-OTHER')));
+  {
+    const { service } = install(scope, { runBindingFile: otherRun }, 'other.sqlite');
+    assert.throws(() => service.searchPinnedForRun(context, 'run-worker-1', {}), /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
+  }
+});
+
+test('runBindingFile：文件上下文与调用方不一致 → KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH（不跨 scope）', (t) => {
+  const scope = withTempRoot(t);
+  const bindingPath = join(scope.root, 'binding.json');
+  writeFileSync(bindingPath, JSON.stringify(bindingFile('run-worker-1')));
+  const { service } = install(scope, { runBindingFile: bindingPath });
+  // 文件属 acme/eu/P-SYN；调用方声称另一项目 → 绑定上下文校验先拒绝。
+  assert.throws(
+    () => service.searchPinnedForRun({ ...context, projectId: 'SYN-999' }, 'run-worker-1', {}),
+    /KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH/,
+  );
+});
+
+test('runBindingFile：调用方省略租户时以绑定租户为准；显式跨租户仍拒绝', (t) => {
+  const scope = withTempRoot(t);
+  const bindingPath = join(scope.root, 'binding.json');
+  writeFileSync(bindingPath, JSON.stringify(bindingFile('run-worker-1')));
+  const { service } = install(scope, { runBindingFile: bindingPath });
+  // 工具体只给 pluginId/projectId；租户由服务端按 runId 还原的绑定提供（集合不扩大）。
+  const page = service.searchPinnedForRun({ pluginId: context.pluginId, projectId: context.projectId }, 'run-worker-1', {});
+  assert.equal(page.evidence.snapshot.total, records.length);
+  // 显式声称另一租户 → 仍失败关闭（不跨租户）。
+  assert.throws(
+    () => service.searchPinnedForRun({ ...context, orgId: 'other' }, 'run-worker-1', {}),
+    /KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH/,
+  );
+});
+
+test('runBindingFile：Config 形状校验——非字符串/空白拒绝，未配置不装配解析器', (t) => {
+  const scope = withTempRoot(t);
+  for (const bad of ['', '   ', 42, null]) {
+    assert.throws(
+      () => apply(stubContext(), { storePath: join(scope.root, 'k.sqlite'), runBindingFile: bad }),
+      /KNOWLEDGE_CONFIG_INVALID:runBindingFile/,
+      JSON.stringify(bad),
+    );
+  }
+  // 未配置：解析器不装配，调用显式不可用（既不 panic 也不静默造快照）。
+  const { service } = install(scope, {}, 'no-binding.sqlite');
+  assert.throws(() => service.searchPinnedForRun(context, 'run-worker-1', {}), /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
+});
+
+test('resolveRunBindingFile：纯读取器语义（缺失/坏/形状/runId 不符 → undefined；合法 → 内嵌快照）', (t) => {  const scope = withTempRoot(t);
+  const good = join(scope.root, 'good.json');
+  writeFileSync(good, JSON.stringify(bindingFile('run-9')));
+  const resolved = resolveRunBindingFile(good);
+  assert.ok(resolved && 'snapshot' in resolved);
+  assert.equal(resolved.context.pluginId, 'dm-dvp');
+  assert.equal(resolved.snapshot.records.length, records.length);
+  assert.equal(resolved.snapshot.snapshotDigest, digest({ context, records }));
+  // runId 一致性：命中请求 runId 才返回。
+  assert.ok(resolveRunBindingFile(good, 'run-9'));
+  assert.equal(resolveRunBindingFile(good, 'run-10'), undefined, 'runId 不符必须失败关闭');
+  assert.equal(resolveRunBindingFile(join(scope.root, 'absent.json')), undefined);
+  const bad = join(scope.root, 'bad.json');
+  writeFileSync(bad, 'not json');
+  assert.equal(resolveRunBindingFile(bad), undefined);
+});
+
+// H01-01/REG-05：与控制面读取器共享同一组向量（fixtures/run-binding-vectors.json），
+// 锁定「有效期/撤回后失败关闭」在控制面与执行端语义一致。
+test('REG-05：双解析器共享向量（expiresAt 过期/形状错误 → 拒绝；无有效期兼容）', (t) => {
+  const scope = withTempRoot(t);
+  const vectors = JSON.parse(
+    readFileSync(new URL('../../../fixtures/run-binding-vectors.json', import.meta.url), 'utf8'),
+  );
+  for (const vector of vectors) {
+    const file = join(scope.root, `${vector.id}.json`);
+    writeFileSync(file, JSON.stringify(vector.file));
+    const resolved = resolveRunBindingFile(file, 'run-A');
+    if (vector.expect === 'resolved') assert.ok(resolved, `${vector.id} 必须解析`);
+    else assert.equal(resolved, undefined, `${vector.id} 必须失败关闭`);
+  }
+});

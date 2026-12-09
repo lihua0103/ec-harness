@@ -18,10 +18,33 @@ export interface PlanContractRef {
     version: string;
     digest: string;
 }
+export interface ClinicalRolePlanSnapshot extends PlanContractRef {
+    version: '1';
+    roles: readonly {
+        id: string;
+        version: string;
+        topics: readonly string[];
+        capabilities: readonly string[];
+        priority: number;
+        guidance: string;
+        provider: {
+            pluginId: string;
+            pluginVersion: string;
+            agentVersion: string;
+            manifestDigest: string;
+        };
+    }[];
+    requirements: readonly {
+        pluginId: string;
+        id: string;
+        version: string;
+    }[];
+}
 export interface ReleaseIdentity {
     descriptorDigest: string;
     input?: PlanContractRef;
     roles?: PlanContractRef;
+    clinicalRoles?: ClinicalRolePlanSnapshot;
     view?: PlanContractRef;
     /** v3 marker: the runtime bundle is recorded as environment metadata, not approval identity.
      *  Only the exact value `true` selects contract v3; any other identity-bearing release is v2. */
@@ -50,6 +73,7 @@ export interface ExecutionPlan {
     descriptorDigest?: string;
     input?: PlanContractRef | null;
     roles?: PlanContractRef | null;
+    clinicalRoles?: ClinicalRolePlanSnapshot;
     view?: PlanContractRef | null;
 }
 export declare class PlanError extends Error {

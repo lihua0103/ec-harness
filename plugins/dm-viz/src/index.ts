@@ -154,6 +154,7 @@ export function apply(ctx: Context): void {
     }
     return store;
   };
+
   const output = {
     schema: {
       type: 'object' as const,
@@ -261,49 +262,51 @@ export function apply(ctx: Context): void {
         '检索图表选型/样式/验收/管线方法知识（种子与已沉淀候选）。种子为 CANDIDATE，未复现验证不称 ACTIVE；知识是方法参考不是授权，不替代当前项目文档。',
       parameters: {
         topic: { ...string, required: true, enum: [...VIZ_TOPICS] },
-        runId: { type: 'string' as const, description: '当前 Run 的 ID：给出时按该 Run 绑定快照检索（只含 ACTIVE 已发布知识）；省略时检索活库并标注 retrieval=LIVE（集合未冻结，含未验证 CANDIDATE）。' },
+        runId: { type: 'string' as const, required: true as const, description: '当前 Run 的 ID（必填）：按该 Run 绑定快照检索（只含 ACTIVE 已发布知识）。省略即拒绝，不提供活库回落。' },
       },
       output,
       async execute(args) {
         return run(() => {
           const context = { pluginId: VIZ_PLUGIN_ID };
           const topics = VIZ_TOPIC_MAP[args.topic as keyof typeof VIZ_TOPIC_MAP];
-          const runId = typeof args.runId === 'string' ? args.runId : undefined;
-          // KT-0i/D-GAP7：给出 runId 时接入 Run 固定快照（知识集合冻结、只含 ACTIVE）；
-          // 省略时维持活库检索（种子为 CANDIDATE，现状合同），但如实标注 retrieval=LIVE，不冒称已冻结。
-          if (runId) {
-            try {
+          // H02-05/REG-06：受管消费必须 runId。省略/空白一律结构化拒绝（retrieval=NONE），不回落活库——
+          // 活库集合未冻结（含未验证 CANDIDATE），正式任务用它等于绕开 Run 绑定。
+          const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+          if (!runId) {
+            return {
+              source: 'platform-knowledge',
+              seedVersion: VIZ_SEED_VERSION,
+              seedImport: vizSeedState,
+              retrieval: 'NONE',
+              ok: false,
+              code: 'KNOWLEDGE_RUN_ID_REQUIRED',
+              detail: '受管消费必须携带当前 Run 的 runId；本工具不提供活库回落。',
+            };
+          }
+          try {
+            return {
+              source: 'platform-knowledge',
+              retrieval: 'PINNED_SNAPSHOT',
+              seedVersion: VIZ_SEED_VERSION,
+              seedImport: vizSeedState,
+              ...knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
+              notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+            };
+          } catch (error) {
+            // Run 绑定失败是平台合同错误（KNOWLEDGE_*，不含项目内容）：保留合同码，不回落活库。
+            const message = error instanceof Error ? error.message : '';
+            if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
               return {
                 source: 'platform-knowledge',
                 retrieval: 'PINNED_SNAPSHOT',
-                seedVersion: VIZ_SEED_VERSION,
-                seedImport: vizSeedState,
-                ...knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
-                notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
+                ok: false,
+                code: message,
+                detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
               };
-            } catch (error) {
-              // Run 绑定失败是平台合同错误（KNOWLEDGE_*，不含项目内容）：保留合同码，不回落活库。
-              const message = error instanceof Error ? error.message : '';
-              if (/^KNOWLEDGE_[A-Z_]+$/.test(message)) {
-                return {
-                  source: 'platform-knowledge',
-                  retrieval: 'PINNED_SNAPSHOT',
-                  ok: false,
-                  code: message,
-                  detail: 'Run 绑定不可用：请使用该 Run 的真实 runId；不回落活库。',
-                };
-              }
-              throw error;
             }
+            throw error;
           }
-          return {
-            source: 'platform-knowledge',
-            retrieval: 'LIVE',
-            seedVersion: VIZ_SEED_VERSION,
-            seedImport: vizSeedState,
-            ...knowledge.search(context, { states: ['ACTIVE', 'CANDIDATE'], topics, limit: 100 }),
-            notice: '活库检索（非 Run 绑定）：知识集合未冻结，含未验证 CANDIDATE，仅供参考。',
-          };
+          throw new Error('UNREACHABLE');
         });
       },
     }),
@@ -646,7 +649,7 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_viz_deliver',
       description:
-        '交付封存：把配置快照、系统图表页与验收记录写入一个交付目录，并生成逐文件摘要。验收不通过也保留，result 记为 fail。',
+        '交付封存：仅允许验收结果为 pass 时，把配置快照、系统图表页与验收记录写入交付目录；验收缺失、失败或存在 pending/diff 时拒绝交付。',
       parameters: {
         pageId: required,
         pairsJson: { type: 'string', description: '可选 JSON 数组：设计稿配对结果。' },
@@ -729,7 +732,15 @@ export function apply(ctx: Context): void {
             }
             try {
               const name = 'VIZ ' + spec.id;
-              const dataset = await client.ensureDataset(name.toUpperCase(), buildXlsx([['CATEGORY', 'VALUE'], ['x', 1]], name.toUpperCase()), ['CATEGORY', 'VALUE']);
+              const sourceDataset = bundle.datasets.find((entry) => entry.id === spec.datasetId);
+              if (!sourceDataset) throw new VizError('DATASET_NOT_FOUND', spec.datasetId ?? '');
+              const headers = sourceDataset.columns.map((column) => column.label || column.key);
+              const rows = sourceDataset.rows.map((row) => sourceDataset.columns.map((_column, index) => row[index] ?? null));
+              const dataset = await client.ensureDataset(
+                sourceDataset.name.toUpperCase(),
+                buildXlsx([headers, ...rows], sourceDataset.name.toUpperCase()),
+                headers,
+              );
               const series = Array.isArray(spec.option?.series) ? (spec.option!.series as Array<Record<string, unknown>>) : [];
               const type = await client.saveType(name, String(series[0]?.type ?? spec.type), spec.option ?? {});
               const configId = await client.saveConfig(name, type.typeCode, dataset);

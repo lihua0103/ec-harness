@@ -80,6 +80,12 @@ export class RunScheduler {
       if (drained.claimed > 0) {
         logger.debug('scheduler.knowledge_drain', drained);
       }
+      // 候选自动验证泵：领取验证任务 → V-01 → 独立套件 → V-02 → 条件激活（不触发发布）。
+      const validated = await this.service.drainKnowledgeValidation(this.principal, { limit: 5 });
+      if (validated.claimed > 0) {
+        metrics.counter('platform_scheduler_tick_knowledge_validation', undefined, validated.claimed);
+        logger.debug('scheduler.knowledge_validation', validated);
+      }
     } catch (error) {
       metrics.counter('platform_scheduler_tick_failed');
       logger.error('scheduler.tick_failed', {

@@ -4,6 +4,7 @@
  *  定义缺失、字段未知或证据不足一律拒绝，不做静默补全。 */
 import { readFileSync } from 'node:fs';
 import { digest, identifier } from './schema.js';
+import { createClinicalRoleSnapshot, selectClinicalRoles, type ClinicalRoleManifestInput, type ClinicalRoleSelection, type ClinicalRoleSnapshot } from './clinicalRoles.js';
 
 export const KNOWLEDGE_MANIFEST_SCHEMA_VERSION = 2 as const;
 export type FeedbackEventKind =
@@ -37,6 +38,18 @@ export interface GoldenCase {
   /** 允许的负例：查询应返回空集合（未命中诚实性）。 */
   expectEmpty?: boolean;
 }
+export interface ClinicalRoleDeclaration {
+  id: string;
+  version: string;
+  topics: string[];
+  capabilities: string[];
+  priority: number;
+  guidance: string;
+}
+export interface ManifestClinicalRoleRequirement {
+  id: string;
+  version: string;
+}
 export interface KnowledgeAgentDeclaration {
   /** 智能体身份（与插件身份分离）与定义版本；Run 按发布版本解析，不默认换用新版。 */
   id: string;
@@ -67,11 +80,15 @@ export interface KnowledgeManifest {
   goldenSet: { id: string; version: string; cases: GoldenCase[] };
   corpus?: { source: string; docPrefixes: string[] };
   scope: KnowledgeScopeDeclarationV2;
+  clinicalRoles?: ClinicalRoleDeclaration[];
+  clinicalRoleRequirements?: ManifestClinicalRoleRequirement[];
+  pluginVersion?: string;
 }
 
 const TOP_LEVEL = new Set([
   'schemaVersion', 'pluginId', 'owner', 'source', 'taxonomy', 'seeds', 'validators',
   'capabilities', 'noMethodKnowledge', 'agent', 'feedback', 'goldenSet', 'corpus', 'scope',
+  'clinicalRoles', 'clinicalRoleRequirements', 'pluginVersion',
 ]);
 function fail(code: string): never {
   throw new Error(code);
@@ -259,6 +276,39 @@ export function parseKnowledgeManifest(value: unknown): KnowledgeManifest {
   }
   if (!scope.orgId && !scope.region && scope.projects === undefined) fail('KNOWLEDGE_MANIFEST_SCOPE_INVALID');
 
+  const clinicalRoles = raw.clinicalRoles === undefined ? undefined : (() => {
+    if (!Array.isArray(raw.clinicalRoles) || raw.clinicalRoles.length > 128)
+      fail('KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID');
+    const roles = raw.clinicalRoles.map((entry) => {
+      const role = object(entry, 'KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID');
+      unknownKeys(role, new Set(['id', 'version', 'topics', 'capabilities', 'priority', 'guidance']), 'KNOWLEDGE_MANIFEST_UNKNOWN_FIELD');
+      if (!Number.isSafeInteger(role.priority)) fail('KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID');
+      return {
+        id: identifierValue(role.id),
+        version: identifierValue(role.version),
+        topics: identifierList(role.topics, 'KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID'),
+        capabilities: identifierList(role.capabilities, 'KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID'),
+        priority: role.priority as number,
+        guidance: nonEmpty(role.guidance, 4096),
+      };
+    });
+    if (new Set(roles.map((role) => `${role.id}@${role.version}`)).size !== roles.length)
+      fail('KNOWLEDGE_MANIFEST_CLINICAL_ROLE_DUPLICATE');
+    return roles;
+  })();
+  const clinicalRoleRequirements = raw.clinicalRoleRequirements === undefined ? undefined : (() => {
+    if (!Array.isArray(raw.clinicalRoleRequirements) || raw.clinicalRoleRequirements.length > 128)
+      fail('KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID');
+    const requirements = raw.clinicalRoleRequirements.map((entry) => {
+      const requirement = object(entry, 'KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID');
+      unknownKeys(requirement, new Set(['id', 'version']), 'KNOWLEDGE_MANIFEST_UNKNOWN_FIELD');
+      return { id: identifierValue(requirement.id), version: identifierValue(requirement.version) };
+    });
+    if (new Set(requirements.map((item) => `${item.id}@${item.version}`)).size !== requirements.length)
+      fail('KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID');
+    return requirements;
+  })();
+
   return deepFreeze({
     schemaVersion: KNOWLEDGE_MANIFEST_SCHEMA_VERSION,
     pluginId,
@@ -278,6 +328,9 @@ export function parseKnowledgeManifest(value: unknown): KnowledgeManifest {
     },
     ...(corpus ? { corpus } : {}),
     scope,
+    ...(clinicalRoles !== undefined ? { clinicalRoles } : {}),
+    ...(clinicalRoleRequirements !== undefined ? { clinicalRoleRequirements } : {}),
+    ...(raw.pluginVersion !== undefined ? { pluginVersion: identifierValue(raw.pluginVersion) } : {}),
   });
 }
 
@@ -367,6 +420,18 @@ export class KnowledgeAgentRegistry {
     }
     if (!byVersion.size) this.versions.delete(pluginId);
     return removed;
+  }
+
+  clinicalRoleSnapshot(): ClinicalRoleSnapshot {
+    const manifests: ClinicalRoleManifestInput[] = [];
+    for (const byVersion of this.versions.values()) {
+      for (const entry of byVersion.values()) manifests.push({ manifest: entry.manifest, pluginVersion: entry.manifest.pluginVersion ?? entry.manifest.agent.version });
+    }
+    return createClinicalRoleSnapshot(manifests);
+  }
+
+  selectClinicalRoles(input: Parameters<typeof selectClinicalRoles>[1]): ClinicalRoleSelection {
+    return selectClinicalRoles(this.clinicalRoleSnapshot(), input);
   }
 
   /** 不传版本时只解析“当前激活版本”；没有激活版本就不猜最新。 */

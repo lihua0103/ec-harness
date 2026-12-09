@@ -1,7 +1,7 @@
 /** Persistent control-plane state: approved application releases, runs, inputs, events and audit.
  *  SQLite is the local single-owner store; a deployment may replace it with its central service. */
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, lstatSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
@@ -56,6 +56,10 @@ export interface AppReleaseDraft {
       columns?: Array<{ field: string; label: string }>;
       metrics?: Array<{ field: string; label: string; unit?: string; stat: 'count' | 'sum' | 'avg' }>;
     }>;
+    /** 声明式选角映射（目标 §3）：输入工件类型 → 该类型任务应叠加的临床角色主题。
+     *  由应用声明（权威元数据），Harness 据此把文档类型映射为 clinicalRoleSelection.topics；
+     *  绝不从输入正文推断（D20）。 */
+    clinicalRoleTopicHints?: Record<string, string[]>;
   };
   requiredCapabilities: Array<{ capabilityId: string; version: string }>;
   providers: Array<{
@@ -70,6 +74,7 @@ export interface AppReleaseDraft {
     dependencies: Array<{ capabilityId: string; version: string }>;
   }>;
   runtimeBundleDigest: string;
+  clinicalRoles?: NonNullable<ExecutionPlan['clinicalRoles']>;
   /** Build provenance: who built the bytes and from which source. Digest-only; no secrets. */
   provenance?: {
     sourceRevision?: string;
@@ -176,6 +181,9 @@ export interface RunRecord {
   /** KT-2 / 架构 §13 D-GAP1：Run 创建时冻结的**输入工件类型清单**（只含标签与摘要，不含正文/路径）。
    *  知识检索的槽位可满足性只按它评估；未声明时如实缺省，检索降级为 scenario/topics 排序。 */
   inputManifest?: RunInputManifest;
+  /** 临床角色选角条件（目标 §1）：创建时由 Harness 从声明来源（调用方主题 + 应用 clinicalRoleTopicHints
+   *  × inputArtifacts）冻结，绝不由输入正文推断（D20）。workerPrompt 按它与计划快照组合角色。 */
+  clinicalRoleSelection?: { topics?: string[]; capabilities?: string[]; roles?: Array<{ id: string; version: string }> };
   /** D20：创建方声明的幂等键（同一 app 内唯一）。重复提交按现有 Run 拒绝，不产生第二次执行。 */
   idempotencyKey?: string;
   appId: string;
@@ -332,6 +340,11 @@ export interface KnowledgeOutboxMessage {
   nextAttemptAt: string;
   claimedBy?: string;
   claimExpiresAt?: string;
+  /** H02-03：领取令牌，由 knowledgeOutboxClaim 原子分配，完结（DONE/重试/死信）时必须匹配，
+   *  防止租约过期后的 A 晚到覆盖 B 已完成的条目。 */
+  claimToken?: string;
+  /** H02-03：领取纪元，每次领取递增；完结时必须与当前纪元匹配。 */
+  claimEpoch?: number;
   payload: unknown;
   lastError?: string;
   createdAt: string;
@@ -500,6 +513,73 @@ export interface EvaluationRunRecord {
   createdBy: string;
   createdAt: string;
 }
+
+// ── H03-03 项目账本与 A2 学习闭环 ──────────────────────────────────────────
+/** 项目经验账本状态：OPEN→SEALED→REVIEWED（§3 状态转移表「账本」行）。 */
+export type ProjectLedgerState = 'OPEN' | 'SEALED' | 'REVIEWED';
+/** 账本条目（草案 §4.3 ProjectExperienceLedger.entries）：只存标识/摘要/指纹，不含正文。 */
+export interface ProjectLedgerEntry {
+  entryId: string;
+  kind:
+    | 'METHOD_APPLIED'
+    | 'DESIGN_PATTERN'
+    | 'FIELD_MAPPING'
+    | 'VISIT_MAPPING'
+    | 'PARAMETER_CORRECTION'
+    | 'FAILURE_CORRECTION'
+    | 'UNRESOLVED'
+    | 'PROJECT_EXCEPTION';
+  situationFingerprint: string;
+  methodFingerprint?: string;
+  evidenceRefs: Array<{ source: string; digest: string; locator?: string }>;
+  outcome: 'APPLIED' | 'CORRECTED' | 'REJECTED' | 'PENDING_REVIEW';
+  reusableDecision?: 'PROJECT_ONLY' | 'CANDIDATE_FOR_TRANSFER' | 'NO_REUSE';
+}
+/** 项目经验账本记录（草案 §4.3）：Control 在项目域单写；幂等键 (runId, inputRevision)。 */
+export interface ProjectLedgerRecord {
+  ledgerId: string;
+  projectId: string;
+  runId: string;
+  inputRevision: string;
+  status: ProjectLedgerState;
+  version: number;
+  entries: ProjectLedgerEntry[];
+  createdBy: string;
+  reviewedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+/** 学习个案状态（§3 状态转移表「Episode」行 + 草案 §4.5）。 */
+export type LearningEpisodeState =
+  | 'PENDING_ANALYSIS'
+  | 'LEASED'
+  | 'PROPOSED'
+  | 'NO_REUSABLE_CONCLUSION'
+  | 'DEAD_LETTER';
+/** 学习个案预算（TH-01）：原子扣减，触顶不再领新工作。 */
+export interface LearningEpisodeBudget {
+  max: number;
+  used: number;
+}
+/** 学习个案记录（草案 §4.5 LearningEpisode）：K inbox 去重、分配 token/租约，预算 CAS。
+ *  幂等键 (sourceEventId, contributor, projectionVersion)。 */
+export interface LearningEpisodeRecord {
+  episodeId: string;
+  sourceEventId: string;
+  contributor: string;
+  projectionVersion: string;
+  runId: string;
+  pluginId: string;
+  projectId?: string;
+  state: LearningEpisodeState;
+  budget: LearningEpisodeBudget;
+  leaseHolder?: string;
+  claimEpoch: number;
+  expiresAt?: string;
+  decisionDigest?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 /** A registered execution domain: where native Sessions actually run. Public metadata only,
  *  never credentials or arbitrary proxy addresses. */
 export type ExecutionDomainKind = 'local' | 'hosted';
@@ -664,11 +744,22 @@ const decodeKnowledgeOutbox = (row: Record<string, unknown>): KnowledgeOutboxMes
   nextAttemptAt: String(row.next_attempt_at),
   ...(row.claimed_by ? { claimedBy: String(row.claimed_by) } : {}),
   ...(row.claim_expires_at ? { claimExpiresAt: String(row.claim_expires_at) } : {}),
+  ...(row.claim_token ? { claimToken: String(row.claim_token) } : {}),
+  ...(row.claim_epoch !== undefined && row.claim_epoch !== null ? { claimEpoch: Number(row.claim_epoch) } : {}),
   payload: JSON.parse(String(row.payload)),
   ...(row.last_error ? { lastError: String(row.last_error) } : {}),
   createdAt: String(row.created_at),
   updatedAt: String(row.updated_at),
 });
+
+// ── H03-03 项目账本编码 ───────────────────────────────────────────────────
+const encodeProjectLedger = (record: ProjectLedgerRecord): string =>
+  canonical({
+    ledgerId: record.ledgerId,
+    entries: record.entries,
+    createdBy: record.createdBy,
+    ...(record.reviewedBy !== undefined ? { reviewedBy: record.reviewedBy } : {}),
+  });
 
 export class PlatformStore {
   private readonly db: DatabaseSync;
@@ -937,6 +1028,8 @@ export class PlatformStore {
           next_attempt_at TEXT NOT NULL,
           claimed_by TEXT,
           claim_expires_at TEXT,
+          claim_token TEXT,
+          claim_epoch INTEGER NOT NULL DEFAULT 0,
           payload TEXT NOT NULL,
           last_error TEXT,
           created_at TEXT NOT NULL,
@@ -1028,6 +1121,46 @@ export class PlatformStore {
           body TEXT NOT NULL,
           created_at TEXT NOT NULL
         ) STRICT;
+        -- H03-03 项目经验账本：Control 在项目域单写，幂等键 (run_id, input_revision)。
+        CREATE TABLE IF NOT EXISTS project_experience_ledgers(
+          ledger_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          input_revision TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('OPEN','SEALED','REVIEWED')),
+          version INTEGER NOT NULL DEFAULT 1,
+          body TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          reviewed_by TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE(run_id, input_revision)
+        ) STRICT;
+        -- H03-03 学习个案：K inbox 去重、分配 token/租约，预算 CAS；
+        -- 幂等键 (source_event_id, contributor, projection_version)。
+        CREATE TABLE IF NOT EXISTS learning_episodes(
+          episode_id TEXT PRIMARY KEY,
+          source_event_id TEXT NOT NULL,
+          contributor TEXT NOT NULL,
+          projection_version TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          plugin_id TEXT NOT NULL,
+          project_id TEXT,
+          state TEXT NOT NULL CHECK(state IN ('PENDING_ANALYSIS','LEASED','PROPOSED','NO_REUSABLE_CONCLUSION','DEAD_LETTER')),
+          budget TEXT NOT NULL,
+          lease_holder TEXT,
+          claim_epoch INTEGER NOT NULL DEFAULT 0,
+          expires_at TEXT,
+          decision_digest TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE(source_event_id, contributor, projection_version)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS ledgers_by_project ON project_experience_ledgers(project_id, status);
+        CREATE INDEX IF NOT EXISTS ledgers_by_run ON project_experience_ledgers(run_id);
+        CREATE INDEX IF NOT EXISTS episodes_by_project ON learning_episodes(project_id, state);
+        CREATE INDEX IF NOT EXISTS episodes_by_state ON learning_episodes(state, expires_at);
+        CREATE INDEX IF NOT EXISTS episodes_by_event ON learning_episodes(source_event_id);
         PRAGMA application_id=${CONTROL_APPLICATION_ID};
         PRAGMA user_version=1;
         COMMIT;
@@ -1087,6 +1220,15 @@ export class PlatformStore {
       if (!reviewCols.some((column) => column.name === 'manifest_digest')) {
         this.db.exec('ALTER TABLE delivery_reviews ADD COLUMN manifest_digest TEXT');
       }
+      // H02-03：知识捕获 outbox 增加 claim_token/claim_epoch（fencing）——A 租约过期 B 领取并提交后，
+      // A 晚到 ACK/NACK/重试/死信不覆盖 B（CAS：WHERE claim_token=? AND claim_epoch=?）。
+      const outboxCols = this.db.prepare('PRAGMA table_info(knowledge_capture_outbox)').all() as Array<{ name: string }>;
+      if (!outboxCols.some((column) => column.name === 'claim_token')) {
+        this.db.exec('ALTER TABLE knowledge_capture_outbox ADD COLUMN claim_token TEXT');
+      }
+      if (!outboxCols.some((column) => column.name === 'claim_epoch')) {
+        this.db.exec('ALTER TABLE knowledge_capture_outbox ADD COLUMN claim_epoch INTEGER NOT NULL DEFAULT 0');
+      }
       this.db.exec('CREATE INDEX IF NOT EXISTS runs_by_work ON runs(work_id, state)');
       this.db.exec('CREATE INDEX IF NOT EXISTS outbox_due ON outbox_messages(state, next_attempt_at)');
       this.db.exec('CREATE INDEX IF NOT EXISTS outbox_run ON outbox_messages(run_id)');
@@ -1115,6 +1257,14 @@ export class PlatformStore {
         fields TEXT,
         created_at TEXT NOT NULL,
         PRIMARY KEY(run_id, finding_key)
+      ) STRICT`);
+      // 目标 §6：结构化临床角色输出契约（clinical-role-judgments/1）。同一 Run 只收一份
+      // 判断文档（结果收口一次性写入），shape 由 parseClinicalRoleJudgments 封闭校验。
+      this.db.exec(`CREATE TABLE IF NOT EXISTS run_clinical_judgments(
+        run_id TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(run_id)
       ) STRICT`);
       // E2-4 model governance: one approval record per catalog selection, mirroring the
       // release-approval pattern (ACTIVE/REVOKED with revision, body kept as canonical JSON).
@@ -1943,6 +2093,22 @@ export class PlatformStore {
       }
     });
   }
+  /** 目标 §6：收口一次性写入结构化角色判断文档（封闭校验后的 canonical JSON）。
+   *  同一 Run 重复收口以最后一份为准（与 findings 的 replace 语义一致）。 */
+  clinicalJudgmentsReplace(runId: string, body: unknown): void {
+    this.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT INTO run_clinical_judgments(run_id,body,created_at) VALUES(?,?,?) ' +
+          'ON CONFLICT(run_id) DO UPDATE SET body=excluded.body, created_at=excluded.created_at',
+        )
+        .run(runId, canonical(body), new Date().toISOString());
+    });
+  }
+  clinicalJudgmentsGet(runId: string): unknown {
+    const row = this.db.prepare('SELECT body FROM run_clinical_judgments WHERE run_id=?').get(runId) as { body: string } | undefined;
+    return row ? JSON.parse(row.body) : undefined;
+  }
   findings(runId: string): RunFinding[] {
     const rows = this.db
       .prepare('SELECT * FROM run_findings WHERE run_id=? ORDER BY kind ASC, finding_key ASC')
@@ -2413,7 +2579,7 @@ export class PlatformStore {
   knowledgeOutboxReclaimStale(nowIso: string): void {
     this.db
       .prepare(
-        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
+        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, claim_token=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
       )
       .run(nowIso, nowIso);
   }
@@ -2427,11 +2593,13 @@ export class PlatformStore {
         .all(nowIso, limit) as Array<Record<string, unknown>>;
       const expires = new Date(Date.parse(nowIso) + claimTtlMs).toISOString();
       const claimed: KnowledgeOutboxMessage[] = [];
+      // H02-03：每次领取原子分配新 claim_token + 递增 claim_epoch（fencing）。
       const claim = this.db.prepare(
-        "UPDATE knowledge_capture_outbox SET state='CLAIMED', claimed_by='knowledge-pump', claim_expires_at=?, attempts=attempts+1, updated_at=? WHERE message_id=? AND state='PENDING'",
+        "UPDATE knowledge_capture_outbox SET state='CLAIMED', claimed_by='knowledge-pump', claim_expires_at=?, claim_token=?, claim_epoch=claim_epoch+1, attempts=attempts+1, updated_at=? WHERE message_id=? AND state='PENDING'",
       );
       for (const row of due) {
-        const result = claim.run(expires, nowIso, String(row.message_id));
+        const claimToken = randomUUID();
+        const result = claim.run(expires, claimToken, nowIso, String(row.message_id));
         if (Number(result.changes) === 1) {
           const claimedRow = this.db.prepare('SELECT * FROM knowledge_capture_outbox WHERE message_id=?').get(String(row.message_id));
           if (claimedRow) claimed.push(decodeKnowledgeOutbox(claimedRow as Record<string, unknown>));
@@ -2440,26 +2608,31 @@ export class PlatformStore {
       return claimed;
     });
   }
-  knowledgeOutboxComplete(messageId: string): void {
-    this.db
+  /** H02-03：完结/重试/死信必须携带领取时分配的 claim_token；不匹配（A 租约过期后 B 已领取/完结）
+   *  则拒绝（changes=0），绝不覆盖 B 的终态。返回是否实际生效。 */
+  knowledgeOutboxComplete(messageId: string, claimToken: string | undefined): boolean {
+    const result = this.db
       .prepare(
-        "UPDATE knowledge_capture_outbox SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=?",
+        "UPDATE knowledge_capture_outbox SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, claim_token=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claim_token=?",
       )
-      .run(new Date().toISOString(), messageId);
+      .run(new Date().toISOString(), messageId, claimToken ?? null);
+    return Number(result.changes) === 1;
   }
-  knowledgeOutboxRetry(messageId: string, error: string, nextAttemptAt: string): void {
-    this.db
+  knowledgeOutboxRetry(messageId: string, claimToken: string | undefined, error: string, nextAttemptAt: string): boolean {
+    const result = this.db
       .prepare(
-        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, last_error=?, next_attempt_at=?, updated_at=? WHERE message_id=?",
+        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, claim_token=NULL, last_error=?, next_attempt_at=?, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claim_token=?",
       )
-      .run(error.slice(0, 2000), nextAttemptAt, new Date().toISOString(), messageId);
+      .run(error.slice(0, 2000), nextAttemptAt, new Date().toISOString(), messageId, claimToken ?? null);
+    return Number(result.changes) === 1;
   }
-  knowledgeOutboxDeadLetter(messageId: string, error: string): void {
-    this.db
+  knowledgeOutboxDeadLetter(messageId: string, claimToken: string | undefined, error: string): boolean {
+    const result = this.db
       .prepare(
-        "UPDATE knowledge_capture_outbox SET state='DEAD', claimed_by=NULL, claim_expires_at=NULL, last_error=?, updated_at=? WHERE message_id=?",
+        "UPDATE knowledge_capture_outbox SET state='DEAD', claimed_by=NULL, claim_expires_at=NULL, claim_token=NULL, last_error=?, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claim_token=?",
       )
-      .run(error.slice(0, 2000), new Date().toISOString(), messageId);
+      .run(error.slice(0, 2000), new Date().toISOString(), messageId, claimToken ?? null);
+    return Number(result.changes) === 1;
   }
   /** 人工重放（§5 故障语义）：死信回到队列并重置预算；证据不删（last_error 保留）。 */
   knowledgeOutboxReplayDead(nowIso: string): number {
@@ -2807,5 +2980,314 @@ export class PlatformStore {
     this.db
       .prepare('INSERT INTO evaluation_runs(evaluation_run_id,evaluation_set_id,run_id,app_id,body,created_at) VALUES(?,?,?,?,?,?)')
       .run(record.evaluationRunId, record.evaluationSetId, record.runId, record.appId, canonical(record), record.createdAt);
+  }
+
+  // ── H03-03 项目经验账本（ProjectExperienceLedger）──────────────────────────
+  /** 幂等立账：同一 (runId, inputRevision) 重复调用返回既有记录，不产生第二行。
+   *  返回 { record, created }，created=true 表示本次新建。 */
+  projectLedgerOpenIdempotent(input: {
+    ledgerId: string;
+    projectId: string;
+    runId: string;
+    inputRevision: string;
+    entries: ProjectLedgerEntry[];
+    createdBy: string;
+    at: string;
+  }): { record: ProjectLedgerRecord; created: boolean } {
+    return this.transaction(() => {
+      const existing = this.projectLedgerByRunRevision(input.runId, input.inputRevision);
+      if (existing) return { record: existing, created: false };
+      const record: ProjectLedgerRecord = {
+        ledgerId: input.ledgerId,
+        projectId: input.projectId,
+        runId: input.runId,
+        inputRevision: input.inputRevision,
+        status: 'OPEN',
+        version: 1,
+        entries: input.entries,
+        createdBy: input.createdBy,
+        createdAt: input.at,
+        updatedAt: input.at,
+      };
+      this.db
+        .prepare(
+          `INSERT INTO project_experience_ledgers(ledger_id,project_id,run_id,input_revision,status,version,body,created_by,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          record.ledgerId, record.projectId, record.runId, record.inputRevision,
+          record.status, record.version, encodeProjectLedger(record), record.createdBy,
+          record.createdAt, record.updatedAt,
+        );
+      return { record, created: true };
+    });
+  }
+  projectLedgerGet(ledgerId: string): ProjectLedgerRecord | undefined {
+    const row = this.db.prepare('SELECT * FROM project_experience_ledgers WHERE ledger_id=?').get(ledgerId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) return undefined;
+    const body = JSON.parse(String(row.body)) as Pick<ProjectLedgerRecord, 'ledgerId' | 'entries' | 'createdBy' | 'reviewedBy'>;
+    return {
+      ledgerId: String(row.ledger_id),
+      projectId: String(row.project_id),
+      runId: String(row.run_id),
+      inputRevision: String(row.input_revision),
+      status: String(row.status) as ProjectLedgerState,
+      version: Number(row.version),
+      entries: body.entries ?? [],
+      createdBy: String(row.created_by),
+      ...(row.reviewed_by ? { reviewedBy: String(row.reviewed_by) } : {}),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+  projectLedgerByRunRevision(runId: string, inputRevision: string): ProjectLedgerRecord | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM project_experience_ledgers WHERE run_id=? AND input_revision=?')
+      .get(runId, inputRevision) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    const body = JSON.parse(String(row.body)) as Pick<ProjectLedgerRecord, 'ledgerId' | 'entries' | 'createdBy' | 'reviewedBy'>;
+    return {
+      ledgerId: String(row.ledger_id),
+      projectId: String(row.project_id),
+      runId: String(row.run_id),
+      inputRevision: String(row.input_revision),
+      status: String(row.status) as ProjectLedgerState,
+      version: Number(row.version),
+      entries: body.entries ?? [],
+      createdBy: String(row.created_by),
+      ...(row.reviewed_by ? { reviewedBy: String(row.reviewed_by) } : {}),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+  projectLedgersByProject(projectId: string): ProjectLedgerRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM project_experience_ledgers WHERE project_id=? ORDER BY created_at')
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((row) => {
+      const body = JSON.parse(String(row.body)) as Pick<ProjectLedgerRecord, 'ledgerId' | 'entries' | 'createdBy' | 'reviewedBy'>;
+      return {
+        ledgerId: String(row.ledger_id),
+        projectId: String(row.project_id),
+        runId: String(row.run_id),
+        inputRevision: String(row.input_revision),
+        status: String(row.status) as ProjectLedgerState,
+        version: Number(row.version),
+        entries: body.entries ?? [],
+        createdBy: String(row.created_by),
+        ...(row.reviewed_by ? { reviewedBy: String(row.reviewed_by) } : {}),
+        createdAt: String(row.created_at),
+        updatedAt: String(row.updated_at),
+      };
+    });
+  }
+  /** CAS 推进账本状态（OPEN→SEALED→REVIEWED）。expectedVersion 不匹配返回 null。
+   *  调用方须在同一事务内完成。 */
+  projectLedgerAdvance(
+    ledgerId: string,
+    expectedVersion: number,
+    next: { status: ProjectLedgerState; entries?: ProjectLedgerEntry[]; reviewedBy?: string; at: string },
+  ): ProjectLedgerRecord | null {
+    return this.transaction(() => {
+      const current = this.projectLedgerGet(ledgerId);
+      if (!current || current.version !== expectedVersion) return null;
+      const updated: ProjectLedgerRecord = {
+        ...current,
+        status: next.status,
+        version: current.version + 1,
+        ...(next.entries !== undefined ? { entries: next.entries } : {}),
+        ...(next.reviewedBy !== undefined ? { reviewedBy: next.reviewedBy } : {}),
+        updatedAt: next.at,
+      };
+      const result = this.db
+        .prepare(
+          `UPDATE project_experience_ledgers SET status=?, version=?, body=?, reviewed_by=?, updated_at=?
+           WHERE ledger_id=? AND version=?`,
+        )
+        .run(
+          updated.status, updated.version, encodeProjectLedger(updated),
+          updated.reviewedBy ?? null, updated.updatedAt, ledgerId, expectedVersion,
+        );
+      if (Number(result.changes) !== 1) return null;
+      return updated;
+    });
+  }
+
+  // ── H03-03 学习个案（LearningEpisode）────────────────────────────────────
+  /** 幂等开案：同一 (sourceEventId, contributor, projectionVersion) 重复投递返回既有记录。
+   *  返回 { record, created }，created=true 表示本次新建。 */
+  learningEpisodeOpenIdempotent(input: {
+    episodeId: string;
+    sourceEventId: string;
+    contributor: string;
+    projectionVersion: string;
+    runId: string;
+    pluginId: string;
+    projectId?: string;
+    budget: LearningEpisodeBudget;
+    at: string;
+  }): { record: LearningEpisodeRecord; created: boolean } {
+    return this.transaction(() => {
+      const existing = this.learningEpisodeByEvent(input.sourceEventId, input.contributor, input.projectionVersion);
+      if (existing) return { record: existing, created: false };
+      const record: LearningEpisodeRecord = {
+        episodeId: input.episodeId,
+        sourceEventId: input.sourceEventId,
+        contributor: input.contributor,
+        projectionVersion: input.projectionVersion,
+        runId: input.runId,
+        pluginId: input.pluginId,
+        ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+        state: 'PENDING_ANALYSIS',
+        budget: input.budget,
+        claimEpoch: 0,
+        createdAt: input.at,
+        updatedAt: input.at,
+      };
+      this.db
+        .prepare(
+          `INSERT INTO learning_episodes(episode_id,source_event_id,contributor,projection_version,run_id,plugin_id,project_id,state,budget,claim_epoch,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          record.episodeId, record.sourceEventId, record.contributor, record.projectionVersion,
+          record.runId, record.pluginId, record.projectId ?? null, record.state,
+          canonical(record.budget), record.claimEpoch, record.createdAt, record.updatedAt,
+        );
+      return { record, created: true };
+    });
+  }
+  learningEpisodeGet(episodeId: string): LearningEpisodeRecord | undefined {
+    const row = this.db.prepare('SELECT * FROM learning_episodes WHERE episode_id=?').get(episodeId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.decodeLearningEpisodeRow(row) : undefined;
+  }
+  learningEpisodeByEvent(sourceEventId: string, contributor: string, projectionVersion: string): LearningEpisodeRecord | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM learning_episodes WHERE source_event_id=? AND contributor=? AND projection_version=?')
+      .get(sourceEventId, contributor, projectionVersion) as Record<string, unknown> | undefined;
+    return row ? this.decodeLearningEpisodeRow(row) : undefined;
+  }
+  learningEpisodesByProject(projectId: string): LearningEpisodeRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM learning_episodes WHERE project_id=? ORDER BY created_at')
+      .all(projectId) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.decodeLearningEpisodeRow(row));
+  }
+  learningEpisodesByState(state: LearningEpisodeState): LearningEpisodeRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM learning_episodes WHERE state=? ORDER BY created_at')
+      .all(state) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.decodeLearningEpisodeRow(row));
+  }
+  /** 回收过期租约：LEASED 且 expiresAt<=now 的个案回到 PENDING_ANALYSIS，claimEpoch 不变
+   *  （fencing：旧持有者持旧 epoch 的结算仍被拒）。返回回收条数。 */
+  learningEpisodeReclaimExpired(nowIso: string): number {
+    const result = this.db
+      .prepare(
+        `UPDATE learning_episodes SET state='PENDING_ANALYSIS', lease_holder=NULL, expires_at=NULL, updated_at=?
+         WHERE state='LEASED' AND expires_at IS NOT NULL AND expires_at<=?`,
+      )
+      .run(nowIso, nowIso);
+    return Number(result.changes);
+  }
+  /** CAS 领取：仅 PENDING_ANALYSIS 可被领取；分配新 claimEpoch + 租约 + 预算检查。
+   *  返回 { record, claimed }，claimed=false 表示状态已变或预算耗尽（调用方据 code 区分）。 */
+  learningEpisodeClaim(
+    episodeId: string,
+    holder: string,
+    expiresAt: string,
+    at: string,
+    budgetCost: number,
+  ): { record: LearningEpisodeRecord | null; claimed: boolean; reason?: 'LEASE_NOT_AVAILABLE' | 'BUDGET_EXHAUSTED' } {
+    return this.transaction(() => {
+      const current = this.learningEpisodeGet(episodeId);
+      if (!current || current.state !== 'PENDING_ANALYSIS') {
+        return { record: current ?? null, claimed: false, reason: 'LEASE_NOT_AVAILABLE' as const };
+      }
+      if (current.budget.used + budgetCost > current.budget.max) {
+        return { record: current, claimed: false, reason: 'BUDGET_EXHAUSTED' as const };
+      }
+      const next: LearningEpisodeRecord = {
+        ...current,
+        state: 'LEASED',
+        leaseHolder: holder,
+        claimEpoch: current.claimEpoch + 1,
+        expiresAt,
+        budget: { ...current.budget, used: current.budget.used + budgetCost },
+        updatedAt: at,
+      };
+      const result = this.db
+        .prepare(
+          `UPDATE learning_episodes SET state=?, lease_holder=?, claim_epoch=?, expires_at=?, budget=?, updated_at=?
+           WHERE episode_id=? AND state='PENDING_ANALYSIS'`,
+        )
+        .run(
+          next.state, next.leaseHolder ?? null, next.claimEpoch, next.expiresAt ?? null,
+          canonical(next.budget), next.updatedAt, episodeId,
+        );
+      if (Number(result.changes) !== 1) {
+        return { record: this.learningEpisodeGet(episodeId) ?? null, claimed: false, reason: 'LEASE_NOT_AVAILABLE' as const };
+      }
+      return { record: next, claimed: true };
+    });
+  }
+  /** CAS 推进（带 fencing token）：仅当 claimEpoch 匹配且状态为 LEASED 才生效。
+   *  STALE_LEASE：epoch 不匹配（租约过期被回收后旧持有者晚到）。
+   *  返回 { record, advanced }，advanced=false 表示 stale。 */
+  learningEpisodeAdvance(
+    episodeId: string,
+    claimEpoch: number,
+    next: { state: LearningEpisodeState; decisionDigest?: string; at: string },
+  ): { record: LearningEpisodeRecord | null; advanced: boolean } {
+    return this.transaction(() => {
+      const current = this.learningEpisodeGet(episodeId);
+      if (!current || current.state !== 'LEASED' || current.claimEpoch !== claimEpoch) {
+        return { record: current ?? null, advanced: false };
+      }
+      const updated: LearningEpisodeRecord = {
+        ...current,
+        state: next.state,
+        ...(next.decisionDigest !== undefined ? { decisionDigest: next.decisionDigest } : {}),
+        ...(next.state !== 'LEASED' ? { leaseHolder: undefined, expiresAt: undefined } : {}),
+        updatedAt: next.at,
+      };
+      const result = this.db
+        .prepare(
+          `UPDATE learning_episodes SET state=?, decision_digest=?, lease_holder=?, expires_at=?, updated_at=?
+           WHERE episode_id=? AND claim_epoch=? AND state='LEASED'`,
+        )
+        .run(
+          updated.state, updated.decisionDigest ?? null,
+          updated.leaseHolder ?? null, updated.expiresAt ?? null,
+          updated.updatedAt, episodeId, claimEpoch,
+        );
+      if (Number(result.changes) !== 1) {
+        return { record: this.learningEpisodeGet(episodeId) ?? null, advanced: false };
+      }
+      return { record: updated, advanced: true };
+    });
+  }
+  private decodeLearningEpisodeRow(row: Record<string, unknown>): LearningEpisodeRecord {
+    return {
+      episodeId: String(row.episode_id),
+      sourceEventId: String(row.source_event_id),
+      contributor: String(row.contributor),
+      projectionVersion: String(row.projection_version),
+      runId: String(row.run_id),
+      pluginId: String(row.plugin_id),
+      ...(row.project_id ? { projectId: String(row.project_id) } : {}),
+      state: String(row.state) as LearningEpisodeState,
+      budget: row.budget ? JSON.parse(String(row.budget)) : { max: 0, used: 0 },
+      ...(row.lease_holder ? { leaseHolder: String(row.lease_holder) } : {}),
+      claimEpoch: Number(row.claim_epoch),
+      ...(row.expires_at ? { expiresAt: String(row.expires_at) } : {}),
+      ...(row.decision_digest ? { decisionDigest: String(row.decision_digest) } : {}),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
   }
 }

@@ -1,0 +1,453 @@
+{
+  "schema": "dsh.h04-03.rc-reverify/2",
+  "generatedAt": "2026-12-05T15:23:16.839Z",
+  "environment": {
+    "node": "v24.9.0",
+    "platform": "win32",
+    "arch": "x64",
+    "head": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+    "treeEntries": 258
+  },
+  "lock": {
+    "rootLock": {
+      "present": false
+    },
+    "locks": [
+      {
+        "package": "packages/platform-control",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 11,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 11063,
+        "sha256": "a70bb497f7fe039bbe595f6c2bb53b3c35ab6487894c796c1c4e9940707e0be4"
+      },
+      {
+        "package": "packages/platform-identity",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 4,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 9905,
+        "sha256": "6da9abca83f5d195d3d97dba915d2c9324c42dd494e585291150789fbf0e8ed0"
+      },
+      {
+        "package": "packages/platform-knowledge",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 6,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 10270,
+        "sha256": "77159d7c443bc1202f3b200c1d870a0c238cbec489eef46d26b36b3e04744b3a"
+      },
+      {
+        "package": "packages/platform-workbench",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 18,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 13779,
+        "sha256": "f1006ee38a9a7fb6beb2a138b0aeeeb8295f9eb81cad3a9475c2216ecaa5190a"
+      },
+      {
+        "package": "packages/platform-runtime",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 4,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 9905,
+        "sha256": "6da9abca83f5d195d3d97dba915d2c9324c42dd494e585291150789fbf0e8ed0"
+      },
+      {
+        "package": "packages/platform-viz",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 4,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 9968,
+        "sha256": "afbfd9ff0ad00c2b79a5c7000cb6df8528f810fe835eedb13f88724e000f38b1"
+      },
+      {
+        "package": "packages/platform-workbook",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 6,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 12451,
+        "sha256": "1e6827a804c9454b0bf639a5fc78efa9d502d360280fe46e75dd43f1506d2b14"
+      },
+      {
+        "package": "plugins/dm-dvp",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 20,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 15985,
+        "sha256": "bfe616eda4edfad793b2c919645d7fbce56ea36773f73139992cee328cd303e7"
+      },
+      {
+        "package": "plugins/dm-listing",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 23,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 16749,
+        "sha256": "e00ae33db8256f72954f3240f19d33195ecd11c7e2a9d4fd97e99d47522e5510"
+      },
+      {
+        "package": "plugins/dm-participants",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 12,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 13221,
+        "sha256": "a2838470725c54af2a97136c2dd50be8efaaa9233d79c36fff544ea4fcff5640"
+      },
+      {
+        "package": "plugins/dm-viz",
+        "present": true,
+        "lockfileVersion": "9.0",
+        "declaredDependencies": 11,
+        "missingFromLock": [],
+        "matchesPackageJson": true,
+        "bytes": 13069,
+        "sha256": "eade95a885907732b25218362cbf9918801eb8a30f0cd5eaacda297fcb8e5989"
+      }
+    ],
+    "allPresent": true,
+    "allMatch": true
+  },
+  "closures": [
+    {
+      "package": "packages/platform-control",
+      "version": "0.1.0",
+      "dependencyCount": 11,
+      "closureDigest": "ec29fef22ace9aa38f0496696e90c67a8ef7fb4f25c02d02f3df432f83247f4c"
+    },
+    {
+      "package": "packages/platform-identity",
+      "version": "0.1.0",
+      "dependencyCount": 4,
+      "closureDigest": "08789a768806273ab1ff6a93578db7976eb2ec8cc63d907d2bb36200971247ab"
+    },
+    {
+      "package": "packages/platform-knowledge",
+      "version": "0.1.0",
+      "dependencyCount": 6,
+      "closureDigest": "c2920399a115b273b3cb7988f150c449c7084ae7b68773f23d3edc888b1f5394"
+    },
+    {
+      "package": "packages/platform-workbench",
+      "version": "0.1.0",
+      "dependencyCount": 18,
+      "closureDigest": "1b15c8d6d1ed58dabac9cac1045e221614c906ced367feb0636ac9cfa82dddde"
+    },
+    {
+      "package": "packages/platform-runtime",
+      "version": "0.1.0",
+      "dependencyCount": 4,
+      "closureDigest": "08789a768806273ab1ff6a93578db7976eb2ec8cc63d907d2bb36200971247ab"
+    },
+    {
+      "package": "packages/platform-viz",
+      "version": "0.1.0",
+      "dependencyCount": 4,
+      "closureDigest": "d8a4e05b0b94c1874ea82a22458270d0d1af6144ee74481c3748e1b87927c977"
+    },
+    {
+      "package": "packages/platform-workbook",
+      "version": "0.1.0",
+      "dependencyCount": 6,
+      "closureDigest": "35e360beed2e08fbb0973f1e14abdc84b5ea19aa72afe821e1a0d7c6fbdbdac0"
+    },
+    {
+      "package": "plugins/dm-dvp",
+      "version": "0.3.21",
+      "dependencyCount": 20,
+      "closureDigest": "bb2d93cffc6e8980c9c0748fac88ac256c2d6ba69dce1841b7ce2034667f9b7f"
+    },
+    {
+      "package": "plugins/dm-listing",
+      "version": "0.2.11",
+      "dependencyCount": 23,
+      "closureDigest": "cd629055175fbc4dfc4988e56005817a5180c4fa31d2eb61b10437bbf3b3f653"
+    },
+    {
+      "package": "plugins/dm-participants",
+      "version": "0.1.8",
+      "dependencyCount": 12,
+      "closureDigest": "e4814ce390df28544223bb615bfd033295c1d593c0dd3b7c950357e173b5f345"
+    },
+    {
+      "package": "plugins/dm-viz",
+      "version": "0.1.8",
+      "dependencyCount": 11,
+      "closureDigest": "ecbfb176b1ec56b14d1a3b44e917587eaf689475c16ab4cdc4f4fe462d547f14"
+    }
+  ],
+  "items": [
+    {
+      "id": "R0",
+      "name": "冻结制品与摘要复算",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "note": "冻结清单摘要一致（2026-12-05T15:22:31.990Z）；11 个包/插件锁文件齐备且与 package.json 一致",
+      "detail": {
+        "freeze": {
+          "status": "ENGINEERING_PASS",
+          "command": "node scripts/freeze-rc-manifest.cjs --verify-digests",
+          "exitCode": 0,
+          "countsReexecuted": false,
+          "stored": "2026-12-05T15:22:31.990Z",
+          "storedHead": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+          "recorded": {
+            "verifyAll": {
+              "passed": 26,
+              "total": 26,
+              "exit": 0
+            },
+            "freezeCountsGreen": true
+          },
+          "mismatchItems": null
+        },
+        "locks": [
+          {
+            "package": "packages/platform-control",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "a70bb497f7fe039bbe595f6c2bb53b3c35ab6487894c796c1c4e9940707e0be4"
+          },
+          {
+            "package": "packages/platform-identity",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "6da9abca83f5d195d3d97dba915d2c9324c42dd494e585291150789fbf0e8ed0"
+          },
+          {
+            "package": "packages/platform-knowledge",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "77159d7c443bc1202f3b200c1d870a0c238cbec489eef46d26b36b3e04744b3a"
+          },
+          {
+            "package": "packages/platform-workbench",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "f1006ee38a9a7fb6beb2a138b0aeeeb8295f9eb81cad3a9475c2216ecaa5190a"
+          },
+          {
+            "package": "packages/platform-runtime",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "6da9abca83f5d195d3d97dba915d2c9324c42dd494e585291150789fbf0e8ed0"
+          },
+          {
+            "package": "packages/platform-viz",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "afbfd9ff0ad00c2b79a5c7000cb6df8528f810fe835eedb13f88724e000f38b1"
+          },
+          {
+            "package": "packages/platform-workbook",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "1e6827a804c9454b0bf639a5fc78efa9d502d360280fe46e75dd43f1506d2b14"
+          },
+          {
+            "package": "plugins/dm-dvp",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "bfe616eda4edfad793b2c919645d7fbce56ea36773f73139992cee328cd303e7"
+          },
+          {
+            "package": "plugins/dm-listing",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "e00ae33db8256f72954f3240f19d33195ecd11c7e2a9d4fd97e99d47522e5510"
+          },
+          {
+            "package": "plugins/dm-participants",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "a2838470725c54af2a97136c2dd50be8efaaa9233d79c36fff544ea4fcff5640"
+          },
+          {
+            "package": "plugins/dm-viz",
+            "present": true,
+            "matchesPackageJson": true,
+            "sha256": "eade95a885907732b25218362cbf9918801eb8a30f0cd5eaacda297fcb8e5989"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R1",
+      "name": "可信身份入口（无匿名写）",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "detail": {
+        "status": "ENGINEERING_PASS",
+        "pass": 6,
+        "fail": 0,
+        "exitCode": 0,
+        "problems": [],
+        "command": "node scripts/run-tests.mjs tests/activation-bypass.test.mjs (cwd=packages/platform-knowledge)"
+      }
+    },
+    {
+      "id": "R2",
+      "name": "执行恢复（取消/对账）",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "detail": {
+        "status": "ENGINEERING_PASS",
+        "pass": 7,
+        "fail": 0,
+        "exitCode": 0,
+        "problems": [],
+        "command": "node node_modules/tsx/dist/cli.mjs --test tests/worker-close-proof.test.ts (cwd=packages/platform-control)"
+      }
+    },
+    {
+      "id": "R3",
+      "name": "经验蒸馏（账本/Episode）",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "detail": {
+        "status": "ENGINEERING_PASS",
+        "pass": 15,
+        "fail": 0,
+        "exitCode": 0,
+        "problems": [],
+        "command": "node node_modules/tsx/dist/cli.mjs --test tests/project-ledger.test.ts (cwd=packages/platform-control)"
+      }
+    },
+    {
+      "id": "R4",
+      "name": "固定消费（runId 绑定）",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "detail": {
+        "status": "ENGINEERING_PASS",
+        "pass": 4,
+        "fail": 0,
+        "exitCode": 0,
+        "problems": [],
+        "command": "node node_modules/tsx/dist/cli.mjs --test tests/run-binding-cross-run.test.ts (cwd=packages/platform-control)"
+      }
+    },
+    {
+      "id": "R5",
+      "name": "验证发布（回执/指针 CAS）",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "detail": {
+        "status": "ENGINEERING_PASS",
+        "pass": 6,
+        "fail": 0,
+        "exitCode": 0,
+        "problems": [],
+        "command": "node scripts/run-tests.mjs tests/release-policy.test.mjs (cwd=packages/platform-knowledge)"
+      }
+    },
+    {
+      "id": "R6",
+      "name": "每插件真实宿主业务验收",
+      "kind": "environment",
+      "status": "NEEDS_ENVIRONMENT",
+      "note": "需真实宿主/真实项目数据/压测环境，本机不可证"
+    },
+    {
+      "id": "A10",
+      "name": "DVP 盲对照（真实工具链 + 本地 R）",
+      "kind": "environment",
+      "status": "NEEDS_ENVIRONMENT",
+      "note": "需真实宿主/真实项目数据/压测环境，本机不可证"
+    },
+    {
+      "id": "A11",
+      "name": "沉淀 vs 留出对照（模型/评测器冻结）",
+      "kind": "environment",
+      "status": "NEEDS_ENVIRONMENT",
+      "note": "需真实宿主/真实项目数据/压测环境，本机不可证"
+    },
+    {
+      "id": "A12",
+      "name": "真实宿主业务/平台双样本",
+      "kind": "environment",
+      "status": "NEEDS_ENVIRONMENT",
+      "note": "需真实宿主/真实项目数据/压测环境，本机不可证"
+    },
+    {
+      "id": "A13",
+      "name": "纳管分母全覆盖",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "detail": {
+        "status": "ENGINEERING_PASS",
+        "pass": -1,
+        "fail": -1,
+        "exitCode": 0,
+        "problems": [],
+        "command": "node scripts/verify-knowledge-coverage.mjs"
+      }
+    },
+    {
+      "id": "A14",
+      "name": "区域隔离压测（p95/并发/RPO/RTO）",
+      "kind": "environment",
+      "status": "NEEDS_ENVIRONMENT",
+      "note": "需真实宿主/真实项目数据/压测环境，本机不可证"
+    },
+    {
+      "id": "A15",
+      "name": "全仓门禁聚合",
+      "kind": "engineering",
+      "status": "ENGINEERING_PASS",
+      "note": "由冻结清单绑定：verify-all 26/26、四包/夹具/回滚套件全绿，且摘要与当前源码一致（计数未重新执行）",
+      "detail": {
+        "freezeDigests": "ENGINEERING_PASS",
+        "recorded": {
+          "passed": 26,
+          "total": 26,
+          "exit": 0
+        },
+        "countsReexecuted": false
+      }
+    },
+    {
+      "id": "A16",
+      "name": "隔离环境迁移演练与运维签字",
+      "kind": "environment",
+      "status": "NEEDS_ENVIRONMENT",
+      "note": "需真实宿主/真实项目数据/压测环境，本机不可证"
+    }
+  ],
+  "engineeringAllPass": true,
+  "signoffs": {
+    "qa_lead": null,
+    "ops": null
+  },
+  "requiredSignatures": [
+    "qa_lead: 确认 R0–R6 适用项与 A10–A16 已复验（含真实宿主双样本与灾备 RPO/RTO 实测）",
+    "ops: 确认灾备恢复与备份保留策略"
+  ],
+  "remainingGaps": [
+    "R6 每插件真实宿主业务验收: NEEDS_ENVIRONMENT",
+    "A10 DVP 盲对照（真实工具链 + 本地 R）: NEEDS_ENVIRONMENT",
+    "A11 沉淀 vs 留出对照（模型/评测器冻结）: NEEDS_ENVIRONMENT",
+    "A12 真实宿主业务/平台双样本: NEEDS_ENVIRONMENT",
+    "A14 区域隔离压测（p95/并发/RPO/RTO）: NEEDS_ENVIRONMENT",
+    "A16 隔离环境迁移演练与运维签字: NEEDS_ENVIRONMENT"
+  ]
+}

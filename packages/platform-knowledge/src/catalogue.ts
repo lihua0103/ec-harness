@@ -165,9 +165,21 @@ export function createCatalogueChecker(entries: readonly ApprovedCatalogueEntry[
   };
 }
 
+/** 受控 topic 词表：批准目录里出现过的主题并集。
+ *  用途：新候选抽象不可能预先存在于精确摘要白名单里；若仍按 (摘要, topics) 精确匹配，
+ *  则“topics 必填”会让所有新学习候选永久无法沉淀。候选的抽象内容仍由隐私卫生检查把关，
+ *  topics 只做受控词表校验——既保留受控元数据，又不把新经验锁死。 */
+export function catalogueTopicVocabulary(entries: readonly ApprovedCatalogueEntry[]): ReadonlySet<string> {
+  const vocabulary = new Set<string>();
+  for (const entry of entries) for (const topic of entry.topics) vocabulary.add(topic);
+  return vocabulary;
+}
+
 /** 部署装配入口：config.path 指向部署侧批准目录；缺失或非法直接抛错（bundle 装配失败，
  *  知识服务随后取不到 checker，种子导入按既有逻辑失败关闭）。 */
 export function apply(ctx: Context, config: unknown): void {
   const { path } = validateConfig(config);
-  ctx.provide('clinicalKnowledgeSafetyChecker', createCatalogueChecker(loadApprovedCatalogue(path)));
+  const entries = loadApprovedCatalogue(path);
+  ctx.provide('clinicalKnowledgeSafetyChecker', createCatalogueChecker(entries));
+  ctx.provide('clinicalKnowledgeTopicVocabulary', catalogueTopicVocabulary(entries));
 }

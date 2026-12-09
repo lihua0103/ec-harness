@@ -10,6 +10,13 @@ import { digest, identifier } from './schema.js';
 
 const TRUSTED_EVAL_REFERENCE = /^(?:sha256[:/-])?[a-f0-9]{64}$/i;
 
+/** 可信摘要句柄：接受 64-hex 或 sha256: 前缀形式，归一为纯小写 hex；形状不符返回 undefined。
+ *  策略文件封印（releasePolicyDigest）与发布评测引用共用同一摘要口径。 */
+export function trustedDigestRef(value: string): string | undefined {
+  const match = TRUSTED_EVAL_REFERENCE.exec(value.trim());
+  return match ? match[0].toLowerCase().replace(/^sha256[:/-]/i, '') : undefined;
+}
+
 /** 主体归属：校验 actor/org/region 标识并归一为租户键（与 KnowledgeService.principalTenant 同逻辑）。 */
 export function principalTenant(principal: KnowledgePrincipal): { orgId?: string; region?: string } {
   identifier(principal.actorId);
@@ -19,6 +26,125 @@ export function principalTenant(principal: KnowledgePrincipal): { orgId?: string
     ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
     ...(principal.region !== undefined ? { region: principal.region } : {}),
   };
+}
+
+/** H04-01：自动发布策略（组织签署的版本化策略）。缺省 = 未签署 → 自动晋级一律失败关闭。
+ *  A4（shadow/canary 到限定受众）与 A5（默认受众晋级）分开授权；缩减阈值与最小保留覆盖在此冻结。 */
+export interface ReleasePolicy {
+  policyVersion: string;
+  /** A4：允许 shadow/canary 与限定受众 ACTIVE。 */
+  allowAudienceRelease: boolean;
+  /** A5：允许对默认受众自动晋级。 */
+  allowDefaultPromote: boolean;
+  /** 相对当前清单允许缩减的最大条目数/比例（超限拒绝）。 */
+  maxShrinkEntries?: number;
+  maxShrinkRatio?: number;
+  /** 晋级前要求的最低观测窗口（毫秒）与 canary 最低样本数。 */
+  minObservationMs?: number;
+  minCanarySamples?: number;
+  /** 组织策略签署主体（与执行发布的 agent 分离）。 */
+  approvedBy: string;
+  /** 到期时间（ISO）；过期策略不再授权。 */
+  expiresAt?: string;
+}
+export type ReleaseStage = 'STAGED' | 'SHADOW' | 'CANARY' | 'ACTIVE';
+export interface ReleaseStageInput {
+  stage: ReleaseStage;
+  /** shadow/canary 观测事实：样本数与观测时长（由发布方提供，服务端只按策略核对）。 */
+  samples?: number;
+  observedMs?: number;
+  /** 指标退化标记：任一为 true 即拒绝晋级。 */
+  regression?: boolean;
+}
+/** 策略是否可用：存在、未过期、A4/A5 授权位符合本次动作。 */
+export function releasePolicyUsable(
+  policy: ReleasePolicy | undefined,
+  need: 'audience' | 'default',
+  nowMs: number = Date.now(),
+): { ok: boolean; reason?: string } {
+  if (!policy) return { ok: false, reason: 'RELEASE_POLICY_MISSING' };
+  if (typeof policy.policyVersion !== 'string' || !policy.policyVersion.trim()) return { ok: false, reason: 'RELEASE_POLICY_INVALID' };
+  if (typeof policy.approvedBy !== 'string' || !policy.approvedBy.trim()) return { ok: false, reason: 'RELEASE_POLICY_UNAPPROVED' };
+  if (policy.expiresAt !== undefined) {
+    const expires = Date.parse(policy.expiresAt);
+    if (!Number.isFinite(expires) || nowMs >= expires) return { ok: false, reason: 'RELEASE_POLICY_EXPIRED' };
+  }
+  if (need === 'audience' && policy.allowAudienceRelease !== true) return { ok: false, reason: 'RELEASE_POLICY_DENIED' };
+  if (need === 'default' && policy.allowDefaultPromote !== true) return { ok: false, reason: 'RELEASE_POLICY_DENIED' };
+  return { ok: true };
+}
+
+/** 组织签署策略的封闭形状校验：cordis 装配（KNOWLEDGE_CONFIG_INVALID:releasePolicy.*）与
+ *  authority-cli 受管供给（KNOWLEDGE_AUTHORITY_CONFIG_INVALID:releasePolicy.*）共用同一判定，
+ *  只由 fail 回调决定部署面错误码。部署写错就启动失败，绝不静默不生效。 */
+export function validateReleasePolicyShape(value: unknown, fail: (field: string) => never): ReleasePolicy {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fail('shape');
+  const p = value as Record<string, unknown>;
+  if (typeof p.policyVersion !== 'string' || !p.policyVersion.trim()) return fail('policyVersion');
+  if (typeof p.approvedBy !== 'string' || !p.approvedBy.trim()) return fail('approvedBy');
+  for (const flag of ['allowAudienceRelease', 'allowDefaultPromote'] as const) {
+    if (typeof p[flag] !== 'boolean') return fail(flag);
+  }
+  for (const num of ['maxShrinkEntries', 'maxShrinkRatio', 'minObservationMs', 'minCanarySamples'] as const) {
+    if (p[num] !== undefined && (typeof p[num] !== 'number' || !Number.isFinite(p[num]))) return fail(num);
+  }
+  if (p.expiresAt !== undefined && (typeof p.expiresAt !== 'string' || Number.isNaN(Date.parse(p.expiresAt)))) return fail('expiresAt');
+  return p as unknown as ReleasePolicy;
+}
+/** 缩减检查：新清单相对当前指针清单的减少必须在上限内（条目数与比例双闸）。 */
+export function releaseShrinkAllowed(
+  policy: ReleasePolicy | undefined,
+  currentCount: number,
+  nextCount: number,
+): { ok: boolean; reason?: string; removed?: number } {
+  if (currentCount === 0) return { ok: true, removed: 0 };
+  const removed = Math.max(currentCount - nextCount, 0);
+  if (removed === 0) return { ok: true, removed: 0 };
+  const maxEntries = policy?.maxShrinkEntries;
+  if (maxEntries !== undefined && removed > maxEntries) return { ok: false, reason: 'RELEASE_SHRINK_BLOCKED', removed };
+  const maxRatio = policy?.maxShrinkRatio;
+  if (maxRatio !== undefined && removed / currentCount > maxRatio) return { ok: false, reason: 'RELEASE_SHRINK_BLOCKED', removed };
+  // 未签策略时任何缩减都拒绝（失败关闭）。
+  if (maxEntries === undefined && maxRatio === undefined) return { ok: false, reason: 'RELEASE_SHRINK_BLOCKED', removed };
+  return { ok: true, removed };
+}
+
+/** H04-01：发布阶段推进（STAGED→SHADOW→CANARY→ACTIVE）。shadow 只读不写业务；
+ *  canary 需满足最低样本/观测窗口且无回归标记；任一门不满足即失败关闭，阶段不推进。
+ *  同一指针只用 CAS（expectedVersion）竞争，唯一赢家；不在此函数里改指针，由 publish/promote 完成。 */
+export function advanceReleaseStage(
+  release: KnowledgeReleaseRecord,
+  from: ReleaseStage,
+  input: ReleaseStageInput,
+  policy?: ReleasePolicy,
+): { release: KnowledgeReleaseRecord; stage: ReleaseStage } {
+  const order: ReleaseStage[] = ['STAGED', 'SHADOW', 'CANARY', 'ACTIVE'];
+  // QA P0-4：以库内持久阶段为准，不信任调用方自报的 from（否则可直接 from=CANARY 跳到 ACTIVE）。
+  const persisted = (release.stage ?? 'STAGED') as ReleaseStage;
+  if (persisted !== from) throw new Error(`RELEASE_STAGE_STALE:persisted=${persisted},declared=${from}`);
+  const fromIndex = order.indexOf(from);
+  const toIndex = order.indexOf(input.stage);
+  if (fromIndex < 0) throw new Error('RELEASE_STAGE_INVALID');
+  if (toIndex !== fromIndex + 1) throw new Error('RELEASE_STAGE_ORDER_INVALID');
+  const usable = releasePolicyUsable(policy, input.stage === 'ACTIVE' ? 'default' : 'audience');
+  if (!usable.ok) throw new Error(usable.reason!);
+  if (input.regression === true) throw new Error('RELEASE_METRICS_REGRESSED');
+  if (input.stage === 'CANARY') {
+    const minSamples = policy?.minCanarySamples;
+    if (minSamples !== undefined && (input.samples ?? 0) < minSamples) throw new Error('RELEASE_CANARY_SAMPLES_INSUFFICIENT');
+    const minWindow = policy?.minObservationMs;
+    if (minWindow !== undefined && (input.observedMs ?? 0) < minWindow) throw new Error('RELEASE_OBSERVATION_WINDOW_SHORT');
+  }
+  return { release, stage: input.stage };
+}
+
+/** 发布/撤回/回滚/阶段推进是治理动作：只允许 operator 主体。计划 §3 明确要求「发布策略主体」
+ *  「发布/安全撤回角色」；此前实现只校验 actorId 形状，agent/employee/validator 均可发布与撤回，
+ *  而撤回会写全局失效台账（影响所有受众）。此处统一收口。 */
+export function assertReleaseAuthority(principal: KnowledgePrincipal, action: string): void {
+  if (!principal || typeof principal !== 'object') throw new Error('RELEASE_POLICY_DENIED');
+  identifier(principal.actorId);
+  if (principal.kind !== 'operator') throw new Error(`RELEASE_AUTHORITY_REQUIRED:${action}`);
 }
 
 export function publishRelease(
@@ -31,7 +157,12 @@ export function publishRelease(
     evalReportRef?: string;
     expectedVersion: number;
   },
+  /** H04-01：组织发布策略；缺省时按未签署处理（自动晋级失败关闭，缩减一律拒绝）。 */
+  policy?: ReleasePolicy,
+  /** H04-01：强制策略模式；false 时保留旧兼容路径（不启用策略门）。 */
+  enforcePolicy = false,
 ): { release: KnowledgeReleaseRecord; pointer: KnowledgeReleasePointer } {
+  assertReleaseAuthority(principal, 'publish');
   const tenant = principalTenant(principal);
   identifier(input.pluginId);
   if (typeof input.audience !== 'string' || !input.audience.trim() || input.audience.length > 160)
@@ -74,6 +205,18 @@ export function publishRelease(
   }
   const currentPointer = store.releasePointer(input.pluginId, tenant);
   const prevReleaseId = currentPointer?.releaseId;
+  // H04-01：强制模式下组织策略必须可用（A4 受众发布 / A5 默认晋级分开授权）；无策略即拒绝。
+  if (enforcePolicy) {
+    const need: 'audience' | 'default' = input.audience === 'default' ? 'default' : 'audience';
+    const policyCheck = releasePolicyUsable(policy, need);
+    if (!policyCheck.ok) throw new Error(policyCheck.reason!);
+    // 缩减保护——相对当前指针清单的减少必须在策略上限内。
+    if (currentPointer) {
+      const current = store.releaseGet(currentPointer.releaseId);
+      const shrink = releaseShrinkAllowed(policy, current?.entries.length ?? 0, entries.length);
+      if (!shrink.ok) throw new Error(shrink.reason!);
+    }
+  }
   const manifestBody = {
     schemaVersion: 1,
     pluginId: input.pluginId,
@@ -96,6 +239,8 @@ export function publishRelease(
     approver: principal.actorId,
     ...(prevReleaseId !== undefined ? { prevReleaseId } : {}),
     state: 'CURRENT',
+    // QA P0-4：阶段持久化从发布即开始（内存对象与库一致，否则调用方拿到的 release.stage 为 undefined）。
+    stage: 'STAGED',
     createdAt: new Date().toISOString(),
   };
   return store.transaction(() => {
@@ -118,7 +263,7 @@ export function withdrawRelease(
   affectedReleases: string[];
   code: RevocationCode;
 } {
-  identifier(principal.actorId);
+  assertReleaseAuthority(principal, 'withdraw');
   if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error('RELEASE_REASON_INVALID');
   // P2 fix: withdraw reason is operator audit text, not free-form knowledge content.
   // Reject obvious sensitive markers (long digit runs, likely IDs) to keep the audit log clean.
@@ -146,6 +291,7 @@ export function rollbackRelease(
 ): { pointer: KnowledgeReleasePointer; release: KnowledgeReleaseRecord } {
   principalTenant(principal);
   identifier(input.pluginId);
+  assertReleaseAuthority(principal, 'rollback');
   if (typeof input.reason !== 'string' || !input.reason.trim()) throw new Error('RELEASE_REASON_INVALID');
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) throw new Error('RELEASE_VERSION_INVALID');
   const tenant = { orgId: principal.orgId, region: principal.region };

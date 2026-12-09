@@ -1,6 +1,13 @@
 {
   "schemaVersion": 2,
   "pluginId": "dm-listing",
+  "clinicalRoleRequirements": [
+    {"id": "clinical.dbd", "version": "1.0.0"},
+    {"id": "clinical.dm", "version": "1.0.0"},
+    {"id": "clinical.medical", "version": "1.0.0"},
+    {"id": "clinical.stats", "version": "1.0.0"}
+  ],
+
   "owner": "dm-listing 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {

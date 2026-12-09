@@ -1,3 +1,4 @@
+import { selectClinicalRoles, type ClinicalRoleSelection, type ClinicalRoleSnapshot } from './clinicalRoles.js';
 export declare const KNOWLEDGE_MANIFEST_SCHEMA_VERSION: 2;
 export type FeedbackEventKind = 'run.failed' | 'run.succeeded' | 'qc.completed' | 'program.revised' | 'business.clarified';
 export interface KnowledgeSeedDeclaration {
@@ -16,6 +17,18 @@ export interface GoldenCase {
     expect: string[];
     /** 允许的负例：查询应返回空集合（未命中诚实性）。 */
     expectEmpty?: boolean;
+}
+export interface ClinicalRoleDeclaration {
+    id: string;
+    version: string;
+    topics: string[];
+    capabilities: string[];
+    priority: number;
+    guidance: string;
+}
+export interface ManifestClinicalRoleRequirement {
+    id: string;
+    version: string;
 }
 export interface KnowledgeAgentDeclaration {
     /** 智能体身份（与插件身份分离）与定义版本；Run 按发布版本解析，不默认换用新版。 */
@@ -72,6 +85,9 @@ export interface KnowledgeManifest {
         docPrefixes: string[];
     };
     scope: KnowledgeScopeDeclarationV2;
+    clinicalRoles?: ClinicalRoleDeclaration[];
+    clinicalRoleRequirements?: ManifestClinicalRoleRequirement[];
+    pluginVersion?: string;
 }
 /** 严格解析：未知字段、空定义、断链的验证器/黄金集都拒绝，不把“缺声明”当作无方法。 */
 export declare function parseKnowledgeManifest(value: unknown): KnowledgeManifest;
@@ -122,6 +138,8 @@ export declare class KnowledgeAgentRegistry {
     /** 显式激活某版本（蓝绿切换）；Run 创建时必须按发布版本显式解析，不能依赖“最新”。 */
     activate(pluginId: string, version: string): void;
     unregister(pluginId: string, version?: string): number;
+    clinicalRoleSnapshot(): ClinicalRoleSnapshot;
+    selectClinicalRoles(input: Parameters<typeof selectClinicalRoles>[1]): ClinicalRoleSelection;
     /** 不传版本时只解析“当前激活版本”；没有激活版本就不猜最新。 */
     resolve(pluginId: string, version?: string): KnowledgeManifest | undefined;
     activeVersion(pluginId: string): string | undefined;

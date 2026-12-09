@@ -14,5 +14,9 @@
   ],
   "capabilityId": "ec.viz.deliver",
   "capabilityVersion": "1.0.0",
-  "knowledgePluginId": "ec-clinical-dm-viz"
+  "knowledgePluginId": "ec-clinical-dm-viz",
+  "clinicalRoleTopicHints": {
+    "viz_trend_data": ["analysis", "review"],
+    "summary_report": ["project-management", "delivery"]
+  }
 }

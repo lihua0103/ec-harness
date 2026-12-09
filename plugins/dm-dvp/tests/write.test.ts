@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { writeDvpWorkbook, readWrittenWorkbook, composeEditChecksHeaders, composeFieldLevelHeaders, changeMarkText } from '../src/write.js';
 import { parseDvpWorkbook, overviewDvpWorkbook, DvpError } from '../src/parse.js';
-import { InputError } from '../src/input.js';
+import { InputError, coerceFieldLevel, coerceManualReview, parseWorkbookInputJson } from '../src/input.js';
 
 const DOCUMENT = JSON.stringify({
   project: { studyCode: 'SYN-001', dvpVersion: 'V2.0' },
@@ -45,6 +45,36 @@ const DOCUMENT = JSON.stringify({
 function withTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'dm-dvp-write-'));
 }
+
+test('输入列头别名：字段级布尔列与 Manual Review Field Name 按模板列头键传入不被静默丢弃', () => {
+  const field = coerceFieldLevel({
+    'FormOID': 'AE', 'Form Name': 'Adverse Event', 'FieldOID': 'AEEND', 'PreText': 'End Date',
+    'ControlType': 'DateTime', 'DataFormat': 'dd MMM yyyy',
+    'IsLog': 'FALSE',
+    'Is Required (True/False)': 'TRUE',
+    'Query Future Date (True / False)': 'FALSE',
+    'Query Non-Conformance (True / False)': 'TRUE',
+  });
+  assert.equal(field.isRequired, true, 'H 列（Is Required）不得丢失');
+  assert.equal(field.queryFutureDate, false, 'I 列（Query Future Date）不得丢失');
+  assert.equal(field.queryNonConformance, true, 'J 列（Query Non-Conformance）不得丢失');
+
+  const review = coerceManualReview({
+    'Unique ID': 'MR-01', 'Add/Delete/Update (applicable for database amendment)': 'Add/V2.0',
+    'Visits Applied To': 'All', 'Form Name': 'Adverse Event', 'Field Name': 'AE Term',
+    'Report Description': 'Reviewer inspects duplicates.', 'Discrepancy Text Message': 'Potential duplicate.',
+    'Logic': 'fire when AE Term is not missing',
+  });
+  assert.equal(review.relatedFields, 'AE Term', 'MR E 列（Field Name）不得丢失');
+  assert.equal(review.visits, 'All');
+
+  // 列头别名是已消费键，不得再被误报为 UNKNOWN_KEYS_IGNORED。
+  const parsed = parseWorkbookInputJson(JSON.stringify({
+    fieldLevel: [{ 'FormOID': 'AE', 'FieldOID': 'AEEND', 'Is Required (True/False)': 'TRUE' }],
+    manualReview: [{ 'Unique ID': 'MR-01', 'Field Name': 'AE Term', 'Report Description': 'r' }],
+  }));
+  assert.deepEqual(parsed.unknownKeys, []);
+});
 
 test('write→parse 往返：8 sheet、角色分类、各字段保真', async () => {
   const dir = withTempDir();
@@ -178,9 +208,9 @@ test('Dynamic Type 枚举：越枚举计入 issues.dynamic 不静默，合法枚
     // 越枚举（Require/Show）：写出仍成功（不硬拒），但 issues.dynamic 如实计数。
     const bad = JSON.stringify({
       dynamic: [
-        { id: 'DY-B01', formName: 'VS', fieldName: 'VSPOS', type: 'Require' },
-        { id: 'DY-B02', formName: 'VS', fieldName: 'VSPOS2', type: 'Show' },
-        { id: 'DY-B03', formName: 'VS', fieldName: 'VSPOS3', type: 'Derivation' },
+        { id: 'DY-B01', formName: 'VS', fieldName: 'VSPOS', type: 'Require', discrepancyText: 'Check position.' },
+        { id: 'DY-B02', formName: 'VS', fieldName: 'VSPOS2', type: 'Show', discrepancyText: 'Check position.' },
+        { id: 'DY-B03', formName: 'VS', fieldName: 'VSPOS3', type: 'Derivation', discrepancyText: 'Check position.' },
       ],
     });
     const result = writeDvpWorkbook(dir, 'bad.xlsx', bad);
@@ -353,7 +383,7 @@ test('源模板原文通道：relatedFields 尾换行与 Dynamic extra 列逐字
         { id: 'EC-RAW-1', changeMark: { action: 'Update', version: 'v2.0' }, changeMarkRaw: 'Update-v2.0 ', formName: 'AE', targetField: 'AETERM', relatedFields: ['AEEND'], relatedFieldsRaw: 'AEEND\n', queryType: 'Custom', discrepancyText: 'Check.', logic: 'AETERM <> Null', sourceCells: ['EC-RAW-1', 'Update-v2.0 ', 'ALL', 'AE', 'AETERM', 'AEEND\n', 'Custom', 'Check.', 'AETERM <> Null'] },
         { id: 'EC-IR-1', formName: 'AE', targetField: 'AETERM', relatedFields: ['AEEND', 'AESEV'], queryType: 'Custom', discrepancyText: 'Check.', logic: 'AETERM <> Null' },
       ],
-      dynamic: [{ id: 'DYN-RAW-1', changeMark: { action: 'Update', version: 'v3.0' }, changeMarkRaw: 'update-v3.0', formName: 'AE', fieldName: 'AETERM', type: 'Dynamic Field', extra: ['Template note\\r\\n'] }],
+      dynamic: [{ id: 'DYN-RAW-1', changeMark: { action: 'Update', version: 'v3.0' }, changeMarkRaw: 'update-v3.0', formName: 'AE', fieldName: 'AETERM', type: 'Dynamic Field', discrepancyText: 'Check term.', extra: ['Template note\\r\\n'] }],
     });
     const result = writeDvpWorkbook(dir, 'raw-fields.xlsx', payload);
     assert.ok(result.notices.every((n) => !n.startsWith('UNKNOWN_KEYS_IGNORED')), result.notices.join(' | '));

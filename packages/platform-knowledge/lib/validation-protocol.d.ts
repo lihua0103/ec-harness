@@ -24,7 +24,22 @@ export interface ValidationResult {
     actualDigest: string;
     expectedDigest: string;
 }
-export interface ValidationReceipt {
+/** 执行事实：运行起止与退出摘要（只记事实，不含正文/日志内容）。
+ *  退出证据对内容激活是必需的（服务层判定），但结构核验只校验其形状：旧回执可以不带，
+ *  带了就必须是合法枚举——不接受自由文本冒充「正常完成」。 */
+export interface ReceiptExit {
+    outcome: 'COMPLETED' | 'CRASHED' | 'TIMEOUT' | 'UNKNOWN';
+    code?: number | null;
+    signal?: string;
+}
+export interface ReceiptRunFacts {
+    startedAt?: string;
+    finishedAt?: string;
+    exit?: ReceiptExit;
+}
+/** 基础回执（V-01 形状）。执行事实为可选：V-01 协议早期回执不带；中心对「内容激活」一律要求
+ *  真实退出证据，缺失只记工具回归（见 validation.ts 两条路径的同口径判定）。 */
+export interface ValidationReceipt extends ReceiptRunFacts {
     requestId: string;
     requestDigest: string;
     executorId: string;
@@ -48,18 +63,8 @@ export interface ValidationRequestV2 extends ValidationRequest {
     runtimeBundleDigest: string;
     receiptPermission: ReceiptPermission;
 }
-/** 执行事实：运行起止与退出摘要（只记事实，不含正文/日志内容）。 */
-export interface ReceiptRunFacts {
-    startedAt?: string;
-    finishedAt?: string;
-    exit?: {
-        outcome: 'COMPLETED' | 'CRASHED' | 'TIMEOUT' | 'UNKNOWN';
-        code?: number | null;
-        signal?: string;
-    };
-}
 /** V-02 回执：在既有字段上补 epoch/权限/nonce 与执行事实；身份真实性由部署通道承担。 */
-export interface ValidationReceiptV2 extends ValidationReceipt, ReceiptRunFacts {
+export interface ValidationReceiptV2 extends ValidationReceipt {
     executionEpoch: number;
     permissionId: string;
     nonce: string;
@@ -68,7 +73,9 @@ export declare function createValidationRequest(args: Omit<ValidationRequest, 'i
 export declare function requestDigest(request: ValidationRequest): string;
 export declare function caseSetDigest(suite: ValidationSuite): string;
 export declare function validatorDigest(suite: ValidationSuite): string;
-export declare function createValidationReceipt(request: ValidationRequest, executorId: string, results: ValidationResult[], recordedAt?: string): ValidationReceipt;
+/** V-01 回执构造。第四个参数可以是记录时间（旧调用方式）或执行事实对象；需要内容激活的回执
+ *  必须带 `exit`，否则中心只按工具回归记账（QA P0-6 / 审计 §9.6：两条回执路径同口径）。 */
+export declare function createValidationReceipt(request: ValidationRequest, executorId: string, results: ValidationResult[], recordedAtOrFacts?: string | ReceiptRunFacts): ValidationReceipt;
 /** 中心核验：摘要一致、执行器已批准、epoch 一致、用例非空且逐项有结果。
  *  这里只验证数据合同；身份真实性由部署通道的签名/凭据承担，不能由本函数推断。 */
 export declare function verifyValidationReceipt(request: ValidationRequest, receipt: ValidationReceipt, allowedExecutors: readonly string[]): {

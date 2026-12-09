@@ -29,10 +29,24 @@ export interface CapabilityProvider {
 }
 /** A named contract fact (schema/role/view) fixed by version and content digest. */
 export interface PlanContractRef { version: string; digest: string; }
+export interface ClinicalRolePlanSnapshot extends PlanContractRef {
+  version: '1';
+  roles: readonly {
+    id: string;
+    version: string;
+    topics: readonly string[];
+    capabilities: readonly string[];
+    priority: number;
+    guidance: string;
+    provider: { pluginId: string; pluginVersion: string; agentVersion: string; manifestDigest: string };
+  }[];
+  requirements: readonly { pluginId: string; id: string; version: string }[];
+}
 export interface ReleaseIdentity {
   descriptorDigest: string;
   input?: PlanContractRef;
   roles?: PlanContractRef;
+  clinicalRoles?: ClinicalRolePlanSnapshot;
   view?: PlanContractRef;
   /** v3 marker: the runtime bundle is recorded as environment metadata, not approval identity.
    *  Only the exact value `true` selects contract v3; any other identity-bearing release is v2. */
@@ -58,6 +72,7 @@ export interface ExecutionPlan {
   descriptorDigest?: string;
   input?: PlanContractRef | null;
   roles?: PlanContractRef | null;
+  clinicalRoles?: ClinicalRolePlanSnapshot;
   view?: PlanContractRef | null;
 }
 export class PlanError extends Error {
@@ -97,7 +112,7 @@ const validateIdentity = (identity: ReleaseIdentity): void => {
   if (!/^[a-f0-9]{64}$/.test(identity.descriptorDigest)) {
     throw new PlanError('PLAN_IDENTITY_INVALID', 'descriptorDigest');
   }
-  for (const ref of [identity.input, identity.roles, identity.view]) {
+  for (const ref of [identity.input, identity.roles, identity.clinicalRoles, identity.view]) {
     if (ref === undefined) continue;
     identifier(ref.version);
     if (!/^[a-f0-9]{64}$/.test(ref.digest)) {
@@ -179,6 +194,7 @@ export function resolveExecutionPlan(release: ApplicationRelease): ExecutionPlan
       requirements, capabilities,
       input: identity.input ?? null,
       roles: identity.roles ?? null,
+      ...(identity.clinicalRoles !== undefined ? { clinicalRoles: structuredClone(identity.clinicalRoles) } : {}),
       view: identity.view ?? null,
     };
     return { ...body, runtimeBundleDigest: release.runtimeBundleDigest,
@@ -195,6 +211,7 @@ export function resolveExecutionPlan(release: ApplicationRelease): ExecutionPlan
     runtimeBundleDigest: release.runtimeBundleDigest, requirements, capabilities,
     input: identity.input ?? null,
     roles: identity.roles ?? null,
+    ...(identity.clinicalRoles !== undefined ? { clinicalRoles: structuredClone(identity.clinicalRoles) } : {}),
     view: identity.view ?? null,
   };
   return { ...body, requirements: requirements.map((requirement) => ({ ...requirement })),

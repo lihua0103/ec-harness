@@ -84,11 +84,28 @@ export interface ClaimEvidence {
     suiteVersion: string;
     caseIds: readonly string[];
 }
+/** H03-02：claim 的可执行断言映射——每条 claim 一个稳定 claimId，绑定已注册 check 类型/参数。
+ *  由已安装目录（插件代码/批准目录）提供，绝不来自候选正文或模型输入；正文改了而 checks 没改
+ *  就不能晋级（candidateDigest 绑定），漏/重复/未知断言一律拒绝。 */
+export interface ClaimCheck {
+    /** 稳定 claim 标识（同一 claim 文本跨修订保持不变）。 */
+    claimId: string;
+    /** claim 原文（必须与候选 claims 之一逐字一致）。 */
+    claim: string;
+    /** 已注册断言类型（如 'json-pointer-eq' / 'case-eq'）。执行器按类型解析，不接受任意代码。 */
+    checkType: string;
+    /** 断言参数（只能是标量/字面量；执行器不 eval）。 */
+    checkArgs?: Readonly<Record<string, unknown>>;
+    /** 证明此断言的用例 id（须属于本套件且全部通过）。 */
+    caseIds: readonly string[];
+}
 export interface ClaimCoverage {
     knowledgeId: string;
     candidateDigest: string;
     claims: readonly string[];
     evidence?: readonly ClaimEvidence[];
+    /** H03-02：claim→结构化断言映射。缺省时沿用旧 claims/evidence 语义；声明后必须全覆盖。 */
+    claimChecks?: readonly ClaimCheck[];
 }
 export interface ValidationSuite {
     id: string;

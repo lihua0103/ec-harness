@@ -108,13 +108,21 @@ function createCatalogueChecker(entries) {
     }
   };
 }
+function catalogueTopicVocabulary(entries) {
+  const vocabulary = /* @__PURE__ */ new Set();
+  for (const entry of entries) for (const topic of entry.topics) vocabulary.add(topic);
+  return vocabulary;
+}
 function apply(ctx, config) {
   const { path } = validateConfig(config);
-  ctx.provide("clinicalKnowledgeSafetyChecker", createCatalogueChecker(loadApprovedCatalogue(path)));
+  const entries = loadApprovedCatalogue(path);
+  ctx.provide("clinicalKnowledgeSafetyChecker", createCatalogueChecker(entries));
+  ctx.provide("clinicalKnowledgeTopicVocabulary", catalogueTopicVocabulary(entries));
 }
 export {
   abstractionDigest,
   apply,
+  catalogueTopicVocabulary,
   createCatalogueChecker,
   inject,
   loadApprovedCatalogue,

@@ -114,6 +114,7 @@ test('私人草稿经服务隔离；快照解析按连接租户过滤；租户�
     // 预置 acme 组织的一条 ACTIVE 知识（快照只绑 ACTIVE；claims/coverage 最小套件）
     // 固定手写 SafeSeed（claimK1）：claims 来自目录的 validationStrategy。
     const context = { pluginId: 'demo', projectId: 'P-1', orgId: 'acme', region: 'eu' };
+    const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
     const captured = ctx.service.capture(
       { pluginId: 'demo', orgId: 'acme', region: 'eu' },
       safeSeed('demo.k1', 'claimK1'),
@@ -129,7 +130,7 @@ test('私人草稿经服务隔离；快照解析按连接租户过滤；租户�
       ],
       execute: async (_record, testCase) => testCase.input,
     });
-    await ctx.service.validate(context, 'demo.k1', captured.revision, 'suite-k1');
+    await ctx.service.validate(context, 'demo.k1', captured.revision, 'suite-k1', validator);
 
     // 草稿写入入口关闭：明确拒绝（400）且不新增草稿。
     const created = await ctx.call('/drafts/create', {
@@ -243,13 +244,14 @@ test('学习个案与发布面经服务：身份派生租户、错误掩蔽', as
     });
     assert.equal(foreignDispose.status, 404);
     assert.equal(foreignDispose.payload.error, 'LEARNING_CASE_NOT_FOUND');
-    // 不存在的发布掩蔽为 404（代码级）
+    // 发布/撤回是 operator 治理动作：header 通道不携带 kind，任何经该通道的撤回请求
+    // 必须在触碰台账之前被拒（不存在的 release 与无权限同样失败关闭）。
     const missing = await ctx.call('/releases/withdraw', {
       subject: 'release:manager', orgId: 'acme', region: 'eu',
       body: { releaseId: 'release:missing', reason: 'x' },
     });
-    assert.equal(missing.status, 404);
-    assert.equal(missing.payload.error, 'RELEASE_NOT_FOUND');
+    assert.equal(missing.status, 403, '非 operator 主体不得撤回');
+    assert.match(String(missing.payload.error), /RELEASE_AUTHORITY_REQUIRED/);
   } finally {
     teardown(ctx);
   }

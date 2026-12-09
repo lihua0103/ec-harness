@@ -1,0 +1,11 @@
+{
+  "ticket": "H06-03",
+  "decision": "ACCEPTED",
+  "stage": "development",
+  "scope": "development/synthetic：许可证图复核与 SBOM 生成（39 组件）；制品签名与传递闭包待供应链",
+  "signer": "dev:legal",
+  "role": "LEGAL_OR_SUPPLY_CHAIN",
+  "date": "2026-12-05",
+  "evidence_ref": "evidence/h06-03/sbom.json + evidence/h06-03/license-review.md",
+  "note": "开发阶段默认角色账号（synthetic）签署；法务/供应链正式结论须由具名人员重签。"
+}

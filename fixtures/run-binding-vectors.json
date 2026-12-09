@@ -1,0 +1,61 @@
+[
+  {
+    "id": "valid-legacy-no-expiry",
+    "note": "legacy 绑定文件无 expiresAt：兼容解析（不回填、不猜测有效期）。",
+    "file": {
+      "runId": "run-A",
+      "context": { "pluginId": "dm-dvp", "projectId": "SYN-P", "orgId": "SYN-O", "region": "CN" },
+      "snapshotDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "records": [{ "knowledgeId": "k1", "revision": 1, "contentDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }]
+    },
+    "expect": "resolved"
+  },
+  {
+    "id": "valid-future-expiry",
+    "note": "有效期未到：正常解析。",
+    "file": {
+      "runId": "run-A",
+      "context": { "pluginId": "dm-dvp", "projectId": "SYN-P", "orgId": "SYN-O", "region": "CN" },
+      "snapshotDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "records": [{ "knowledgeId": "k1", "revision": 1, "contentDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }],
+      "expiresAt": "2099-01-01T00:00:00.000Z"
+    },
+    "expect": "resolved"
+  },
+  {
+    "id": "expired",
+    "note": "授权到期/撤回：过期绑定必须失败关闭，不得继续消费旧快照。",
+    "file": {
+      "runId": "run-A",
+      "context": { "pluginId": "dm-dvp", "projectId": "SYN-P", "orgId": "SYN-O", "region": "CN" },
+      "snapshotDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "records": [{ "knowledgeId": "k1", "revision": 1, "contentDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }],
+      "expiresAt": "2000-01-01T00:00:00.000Z"
+    },
+    "expect": "rejected"
+  },
+  {
+    "id": "expiry-non-string",
+    "note": "expiresAt 形状错误：失败关闭（不当作缺省）。",
+    "file": {
+      "runId": "run-A",
+      "context": { "pluginId": "dm-dvp", "projectId": "SYN-P", "orgId": "SYN-O", "region": "CN" },
+      "snapshotDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "records": [{ "knowledgeId": "k1", "revision": 1, "contentDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }],
+      "expiresAt": 1720000000
+    },
+    "expect": "rejected"
+  },
+  {
+    "id": "expiry-unparseable",
+    "note": "expiresAt 非日期字符串：失败关闭。",
+    "file": {
+      "runId": "run-A",
+      "context": { "pluginId": "dm-dvp", "projectId": "SYN-P", "orgId": "SYN-O", "region": "CN" },
+      "snapshotDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "records": [{ "knowledgeId": "k1", "revision": 1, "contentDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }],
+      "expiresAt": "not-a-date"
+    },
+    "expect": "rejected"
+  }
+]

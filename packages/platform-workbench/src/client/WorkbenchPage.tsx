@@ -30,7 +30,7 @@ import { RunEvents } from './run-events.js'
  *  page, and the plugin's boot guard keeps the shell unlit until the platform panel is active so
  *  the previous native view never paints over the restore.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, memo, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   conversationPhase,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -50,7 +50,6 @@ import {
   type AuditEntryItem,
   type CatalogReleaseDetail,
   type CatalogSummary,
-  type DataBoundaryState,
   type DeliveryPackageItem,
   type EvaluationRunItem,
   type FindingItem,
@@ -108,10 +107,19 @@ import { workPointers } from './pointers.js'
 import { clearPersistedView, coordinateFor, hashToView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView, type WorkbenchView } from './view-state.js'
 import { NavigationGate } from './navigation.js'
 import type { WorkbenchRouteCommand, WorkbenchRouteStore } from './route-store.js'
-import { EmbeddedConversationViews, EmbeddedViewsProvider, useEmbeddedViewElection } from './embedded-views.js'
+import { CHAT_VIEW_ID, EmbeddedConversationViews, EmbeddedViewsProvider, useEmbeddedViewElection } from './embedded-views.js'
 import { ModelRouteEditor } from './model-route-editor.js'
 import type { ConversationApplication } from './conversation-application.js'
+import { applicationFromWork } from './conversation-application.js'
+import {
+  filterHistoryRows,
+  reconcileHistoryRows,
+  type SessionHistoryRow,
+  type SessionHistorySnapshotLike,
+} from './session-history.js'
 import { KnowledgeBasisCard } from './run-insights.js'
+import { KnowledgeReviewPanel } from './knowledge-review.js'
+import type { KnowledgeReviewRow } from './knowledge-states.js'
 import { RUN_EVENT_LABELS, WorkBrief } from './work-brief.js'
 import { WorkIndex, type WorkIndexChip } from './work-index.js'
 import { DeskPanel, DeskToolsMenu } from './work-desk-frame.js'
@@ -203,7 +211,7 @@ export function EmbeddedSessionHost({
   const session = useSession(s => s)
   const conversation = useConversation(s => s)
   const viewIds = useConversationViewIds(ids => ids)
-  const election = useEmbeddedViewElection(sessionId, viewIds)
+  const election = useEmbeddedViewElection(sessionId, viewIds, CHAT_VIEW_ID)
   const shellPhase = session === undefined || conversation === undefined
     ? 'blank'
     : conversationPhase(session, conversation)
@@ -243,21 +251,47 @@ export function EmbeddedSessionHost({
   )
 }
 
-/** One native session row of the 历史会话 page, projected from the host catalog summary. */
-interface SessionHistoryRow {
-  sessionId: string
-  title: string
-  cwd?: string
-  running: boolean
-  updatedAt: number
-}
+/** One native session row of the 历史会话 page — rendered through `SessionHistoryRowItem` so a
+ *  scroll tick or a live session activity that leaves this row unchanged re-renders nothing here. */
+const SessionHistoryRowItem = memo(function SessionHistoryRowItem({ row, now, onOpenSession }: {
+  row: SessionHistoryRow
+  now: number
+  onOpenSession(sessionId: string, title: string): void
+}) {
+  return (
+    <div className="ec-wb-work-row" role="row">
+      <span className="ec-wb-work-name" role="cell">
+        <span className="ec-wb-work-icon" aria-hidden="true">{monogram(row.title)}</span>
+        <button type="button" className="ec-wb-work-open"
+          onClick={() => onOpenSession(row.sessionId, row.title)}>
+          <strong>{row.title}</strong>
+          {row.cwd ? <small>{row.cwd}</small> : <small className="ec-wb-sr">（无工作目录）</small>}
+        </button>
+      </span>
+      <span role="cell">
+        <span className="ec-wb-state" data-tone={row.running ? 'ok' : 'muted'}>{row.running ? '运行中' : '空闲'}</span>
+      </span>
+      <span className="ec-wb-updated" role="cell">{relativeTime(row.updatedAt, now)}</span>
+      <span className="ec-wb-work-tail" role="cell">
+        <button type="button" className="ec-wb-button ec-wb-primary"
+          aria-label={`打开会话 ${row.title}`}
+          onClick={() => onOpenSession(row.sessionId, row.title)}>{t('action.openSession')}</button>
+      </span>
+    </div>
+  )
+})
 
 /** 历史会话 page: the native session catalog (the host list the upstream sidebar reads), so any
  *  conversation is reachable and resumable from the workbench — bound to a Work or not
  *  (2026-11-17 product decision). Subagent-origin and blank (reusable new-session) rows are not
  *  conversations and stay out; an empty list says why it is empty instead of faking success.
  *  The catalogue is filtered, sorted and paged in the browser because the host owns the list;
- *  the page never pretends a search covered rows it did not load. */
+ *  the page never pretends a search covered rows it did not load.
+ *
+ *  滚动稳定性（2026-12-04）：宿主会话目录在每次会话活动时都会重投影整份快照（全新对象），此前
+ *  每次重投影都重建全部行、重排并重渲染整表——列表滚动期间被实时活动反复打断，表现为滚动卡顿。
+ *  现在行经 `reconcileHistoryRows` 复用未变对象的引用、`filterHistoryRows` 做纯筛选排序，行组件由
+ *  `memo` 承担；只有真正变化的行会重渲染。 */
 const SESSION_PAGE = 20
 
 function SessionsHistoryPage({ sessionList, refreshSessionList, onOpenSession }: {
@@ -278,27 +312,20 @@ function SessionsHistoryPage({ sessionList, refreshSessionList, onOpenSession }:
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => { setOffset(0) }, [query, status, sort])
 
-  const rows: SessionHistoryRow[] = useMemo(() => snapshot.ids
-    .map((sessionId) => snapshot.byId[sessionId])
-    .filter((summary) => summary && summary.origin !== 'subagent' && !summary.blank)
-    .map((summary) => ({
-      sessionId: summary.id,
-      title: summary.displayTitle,
-      ...(summary.cwd !== undefined ? { cwd: summary.cwd } : {}),
-      running: summary.running,
-      updatedAt: summary.updatedAt,
-    })), [snapshot])
+  // 行对象按 sessionId 跨快照复用：未变的行在重投影前后是同一个引用，`memo` 行因此不重渲染。
+  const previousRows = useRef(new Map<string, SessionHistoryRow>())
+  const rows = useMemo(() => {
+    const next = reconcileHistoryRows(previousRows.current, snapshot as unknown as SessionHistorySnapshotLike)
+    previousRows.current = new Map(next.map((row) => [row.sessionId, row]))
+    return next
+  }, [snapshot])
   const now = useMemo(() => Date.now(), [snapshot])
 
-  const needle = query.trim().toLocaleLowerCase()
-  const filtered = rows
-    .filter((row) => status === 'all' || (status === 'running' ? row.running : !row.running))
-    .filter((row) => needle.length === 0
-      || row.title.toLocaleLowerCase().includes(needle)
-      || (row.cwd ?? '').toLocaleLowerCase().includes(needle))
-    .sort((left, right) => sort === 'title'
-      ? left.title.localeCompare(right.title)
-      : right.updatedAt - left.updatedAt)
+  // 纯筛选 + 排序；输入行不被修改（关键字/状态/排序变化时才重算整表）。
+  const filtered = useMemo(
+    () => filterHistoryRows(rows, { query, status, sort }),
+    [rows, query, status, sort],
+  )
   const range = pageWindow(filtered.length, offset, SESSION_PAGE)
   const visible = filtered.slice(range.offset, range.offset + SESSION_PAGE)
 
@@ -359,25 +386,7 @@ function SessionsHistoryPage({ sessionList, refreshSessionList, onOpenSession }:
                   <span role="columnheader"><span className="ec-wb-sr">操作</span></span>
                 </div>
                 {visible.map((row) => (
-                  <div className="ec-wb-work-row" role="row" key={row.sessionId}>
-                    <span className="ec-wb-work-name" role="cell">
-                      <span className="ec-wb-work-icon" aria-hidden="true">{monogram(row.title)}</span>
-                      <button type="button" className="ec-wb-work-open"
-                        onClick={() => onOpenSession(row.sessionId, row.title)}>
-                        <strong>{row.title}</strong>
-                        {row.cwd ? <small>{row.cwd}</small> : <small className="ec-wb-sr">（无工作目录）</small>}
-                      </button>
-                    </span>
-                    <span role="cell">
-                      <span className="ec-wb-state" data-tone={row.running ? 'ok' : 'muted'}>{row.running ? '运行中' : '空闲'}</span>
-                    </span>
-                    <span className="ec-wb-updated" role="cell">{relativeTime(row.updatedAt, now)}</span>
-                    <span className="ec-wb-work-tail" role="cell">
-                      <button type="button" className="ec-wb-button ec-wb-primary"
-                        aria-label={`打开会话 ${row.title}`}
-                        onClick={() => onOpenSession(row.sessionId, row.title)}>{t('action.openSession')}</button>
-                    </span>
-                  </div>
+                  <SessionHistoryRowItem key={row.sessionId} row={row} now={now} onOpenSession={onOpenSession} />
                 ))}
               </div>
             )}
@@ -772,8 +781,18 @@ function ModelDefaultPanel({ api, catalog, preference, onReload }: {
     setMessage('')
     try {
       await api.setModelPreference(value)
+      // 平台偏好只管新运行；原生会话与执行端的默认来自宿主 agent-default-model，
+      // 必须同步写入，否则「设为默认」在别处不生效。宿主同步失败时如实显示原因
+      // （例如目录 provider 不在宿主已注册路由中，并列出已注册键），绝不笼统报「已保存」。
+      const hostDefault = await api.setHostDefaultModel(value)
       await onReload()
-      setMessage('默认模型已保存；它只影响后续新运行，不改写已冻结的记录。')
+      if (!hostDefault.synced) {
+        setMessage(`默认模型已保存；宿主默认未同步，会话页仍可能显示别的模型：${hostDefault.reason ?? '宿主未提供默认模型配置。'}`)
+      } else if (hostDefault.corrected) {
+        setMessage(`默认模型已保存，并已同步到宿主：${hostDefault.provider ?? ''} / ${hostDefault.model ?? ''}。${hostDefault.note ?? ''}`)
+      } else {
+        setMessage('默认模型已保存，并已同步到宿主（原生会话与执行端）。')
+      }
     } catch (reason) {
       setMessage(`默认模型未保存：${errorText(reason)}`)
     } finally {
@@ -1726,7 +1745,7 @@ function RunActions({ api, run, onChanged }: {
     <div className="ec-wb-run-actions">
       <button type="button" className="ec-wb-button ec-wb-stop" disabled={!!busy || terminal || unknown}
         onClick={() => void act('cancel')}>{busy === 'cancel' ? t('action.requesting') : t('action.stop')}</button>
-      <button type="button" className="ec-wb-button" disabled={!!busy || !terminal}
+      <button type="button" className="ec-wb-button" disabled={!!busy || (state !== 'FAILED' && state !== 'CANCELLED')}
         onClick={() => void act('retry')}>{busy === 'retry' ? t('action.submitting') : '重试运行'}</button>
       <button type="button" className="ec-wb-button" disabled={!!busy || !unknown}
         onClick={() => void act('reconcile')}>{busy === 'reconcile' ? t('action.confirming') : '确认已停止并释放空间'}</button>
@@ -2322,6 +2341,9 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   const [bindBusy, setBindBusy] = useState(false)
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null)
   const [bindingError, setBindingError] = useState('')
+  /** W-P2d：绑定发现没有可用执行域时置位；界面给出显式注册入口，而不是无声返回。 */
+  const [needsDomain, setNeedsDomain] = useState(false)
+  const [domainBusy, setDomainBusy] = useState(false)
   // 获准目录的发布声明（W5/R2）：按需读取，不进任何缓存；读不到就报错，不显示旧声明。
   const [decl, setDecl] = useState<{ listingTypes: string[]; resultViews: ResultViewDecl[] } | null>(null)
   const [declError, setDeclError] = useState('')
@@ -2397,6 +2419,15 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
 
   useEffect(() => { void loadContext() }, [loadContext])
   useEffect(() => { void loadRuns(0) }, [loadRuns])
+  // 模型目录对齐（模型列表与平台配置一致）：bootstrap 只在整页装载时读取一次，长开的工作详情
+  // 会持有旧目录（设置页重登记模型路由后，发起运行的下拉仍显示旧 displayName）。进入工作详情时
+  // 刷新一次 bootstrap，让发起运行/执行模型的下拉始终读当前平台目录；只刷一次，不随渲染循环。
+  const reloadedModelsRef = useRef(false)
+  useEffect(() => {
+    if (reloadedModelsRef.current) return
+    reloadedModelsRef.current = true
+    void onReload()
+  }, [onReload])
 
   // 发布声明按需读取（W5/R2）：bootstrap 应用摘要不再携带 descriptor；详情页自己读
   // /api/catalog/:appId，撤权或下架后读取失败时如实报错，绝不显示缓存的旧声明。
@@ -2477,12 +2508,14 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
     setBindBusy(true)
     setNotice('')
     setBindingError('')
+    setNeedsDomain(false)
     try {
       const bound = await onBindSession(context)
       if ('needsDomain' in bound) {
-        // W-P2d: no implicit local domain creation. Surface an explicit confirmation prompt.
+        // W-P2d: no implicit local domain creation. Surface an explicit registration entry.
         setBindingError('')
-        setNotice(t('runHistory.unavailableHint'))
+        setNeedsDomain(true)
+        setNotice('')
         return
       }
       await loadContext()
@@ -2493,6 +2526,25 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
       setNotice(`绑定未完成：${errorText(reason)}`)
     } finally {
       setBindBusy(false)
+    }
+  }
+
+  /** W-P2d：操作者显式注册本地执行域；注册成功后立即重试创建并绑定专属对话。 */
+  const registerLocalDomain = async () => {
+    if (domainBusy || bindBusy) return
+    setDomainBusy(true)
+    setNotice('')
+    setBindingError('')
+    try {
+      await api.createDomain({ kind: 'local' })
+      setNeedsDomain(false)
+      setNotice('本地执行域已注册，正在继续创建专属对话…')
+      await bindSession(false)
+    } catch (reason) {
+      setBindingError(errorText(reason))
+      setNotice(`执行域注册未完成：${errorText(reason)}`)
+    } finally {
+      setDomainBusy(false)
     }
   }
 
@@ -2510,17 +2562,18 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
 
   /** The four facts an employee must be able to see before their first question: project/app,
    *  working directory, conversation, and whether it is ready to type into. */
-  const bindingStage: 'loading' | 'archived' | 'workspace' | 'binding' | 'ready' | 'unbound' =
+  const bindingStage: 'loading' | 'archived' | 'workspace' | 'domain' | 'binding' | 'ready' | 'unbound' =
     !context ? 'loading'
       : context.work.state === 'ARCHIVED' ? 'archived'
         : !context.workspace ? 'workspace'
           : bindBusy ? 'binding'
             : boundSessionId ? 'ready'
-              : 'unbound'
+              : needsDomain ? 'domain'
+                : 'unbound'
   const bindingSteps: Array<{ label: string; state: 'done' | 'active' | 'blocked' | 'pending' }> = [
     { label: '项目与应用', state: context ? 'done' : 'pending' },
     { label: '工作目录', state: context?.workspace ? 'done' : 'blocked' },
-    { label: '专属对话', state: boundSessionId ? 'done' : bindBusy ? 'active' : bindingError ? 'blocked' : 'pending' },
+    { label: '专属对话', state: boundSessionId ? 'done' : bindBusy ? 'active' : (bindingError || needsDomain) ? 'blocked' : 'pending' },
     { label: '可以开始', state: boundSessionId ? 'done' : 'pending' },
   ]
 
@@ -2582,8 +2635,8 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                 <section className="ec-wb-card" aria-labelledby="ec-wb-bind">
                   <div className="ec-wb-card-head">
                     <h2 id="ec-wb-bind">对话工作区</h2>
-                    <span className="ec-wb-badge" data-tone={boundSessionId ? 'ok' : bindBusy ? 'warn' : 'warn'}>
-                      {boundSessionId ? '已就绪' : bindBusy ? '正在创建…' : bindingStage === 'workspace' ? '缺少工作目录' : '未创建'}
+                    <span className="ec-wb-badge" data-tone={boundSessionId ? 'ok' : 'warn'}>
+                      {boundSessionId ? '已就绪' : bindBusy ? '正在创建…' : bindingStage === 'workspace' ? '缺少工作目录' : bindingStage === 'domain' ? '缺少执行域' : '未创建'}
                     </span>
                   </div>
                   <ol className="ec-wb-bind-steps" aria-label="对话准备状态">
@@ -2603,7 +2656,9 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                           ? `对话创建失败：${bindingError}。可以稍后重试，已填写的内容不会丢失。`
                           : bindingStage === 'workspace'
                             ? '这项工作还没有工作目录，平台不会替你猜测路径。请先在「项目空间」为项目登记执行目录，再创建对话。'
-                            : '打开本工作时会自动创建并绑定一个专属对话；也可以现在手动创建。'}
+                            : bindingStage === 'domain'
+                              ? '平台还没有可用的执行域。本地部署下执行域代表操作者的本机；请先注册本地执行域，再创建对话。'
+                              : '打开本工作时会自动创建并绑定一个专属对话；也可以现在手动创建。'}
                   </p>
                   {listingTypes.length > 0
                     ? <p className="ec-wb-muted">需要按场景产出（{listingTypes.join(' / ')}）时，用下方「发起运行」选择场景执行；日常问答直接聊即可。</p>
@@ -2621,6 +2676,14 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                       disabled={bindBusy || !context.workspace} onClick={() => void bindSession()}>
                       {bindBusy ? t('action.creatingConversation') : boundSessionId ? '重新绑定（当前对话转为历史）' : bindingError ? '重试创建对话' : '创建对话'}
                     </button>
+                    {needsDomain
+                      ? (
+                        <button type="button" className="ec-wb-button ec-wb-primary"
+                          disabled={domainBusy || bindBusy} onClick={() => void registerLocalDomain()}>
+                          {domainBusy ? '正在注册执行域…' : '注册本地执行域'}
+                        </button>
+                      )
+                      : null}
                     {!context.workspace
                       ? <span className="ec-wb-muted">请先在「项目空间」为该工作登记目录。</span>
                       : null}
@@ -2693,6 +2756,8 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                 />
               )
               : null}
+
+            {selectedRun ? <ClinicalJudgmentsCard api={api} run={selectedRun} /> : null}
 
             <EvaluationCard api={api} run={selectedRun ?? null} />
 
@@ -3064,6 +3129,78 @@ const DIFF_STATE_TONES: Record<'added' | 'resolved' | 'changed' | 'unchanged', s
   added: 'warn', resolved: 'ok', changed: 'warn', unchanged: 'muted',
 }
 const SEVERITY_LABELS: Record<string, string> = { info: '提示', warning: '警示', error: '错误' }
+
+/** 目标 §6：结构化临床角色判断（clinical-role-judgment/1）呈现。判断文档由角色在收口入库，
+ *  平台按契约原文呈现——verdict 着色、五个字段逐项列出；无声明/未收口时整卡不渲染。 */
+function ClinicalJudgmentsCard({ api, run }: { api: WorkbenchApi; run: RunSummary }) {
+  const [judgments, setJudgments] = useState<{ protocol: string; roles: Array<{
+    id: string; version: string; verdict: string; claims: Array<{
+      claim: string; evidence: string[]; conflicts: string[]; openQuestions: string[]; suggestedActions: string[]
+    }>
+  }> } | null>(null)
+  const [error, setError] = useState('')
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    setJudgments(null); setError(''); setLoaded(false)
+    void (async () => {
+      try {
+        const page = await api.runClinicalJudgments(run.runId)
+        if (live) { setJudgments((page.document as typeof judgments) ?? null); setLoaded(true) }
+      } catch (reason) {
+        if (live) { setError(errorText(reason)); setLoaded(true) }
+      }
+    })()
+    return () => { live = false }
+  }, [api, run.runId])
+
+  if (!loaded) return null
+  if (error) {
+    return (
+      <section className="ec-wb-card" aria-labelledby="ec-wb-clinical-judgments">
+        <div className="ec-wb-card-head"><h2 id="ec-wb-clinical-judgments">临床角色判断</h2></div>
+        <p className="ec-wb-error-text" role="alert">无法读取临床角色判断：{error}</p>
+      </section>
+    )
+  }
+  if (!judgments || judgments.roles.length === 0) return null
+  const VERDICT_LABELS: Record<string, string> = { endorse: '认可', concern: '有顾虑', object: '反对' }
+  const VERDICT_TONES: Record<string, string> = { endorse: 'ok', concern: 'warn', object: 'bad' }
+  return (
+    <section className="ec-wb-card" aria-labelledby="ec-wb-clinical-judgments">
+      <div className="ec-wb-card-head"><h2 id="ec-wb-clinical-judgments">临床角色判断</h2><span className="ec-wb-badge">{judgments.roles.length}</span></div>
+      <p className="ec-wb-muted">专家角色按统一契约输出：判断、证据引用、冲突、待确认事项、建议动作。证据只引用工件/知识标识符。</p>
+      {judgments.roles.map((role) => (
+        <div key={`${role.id}@${role.version}`} className="ec-wb-view-block">
+          <strong className="ec-wb-diff-kind">
+            {role.id}@{role.version}
+            <span className="ec-wb-badge" data-tone={VERDICT_TONES[role.verdict] ?? ''}>{VERDICT_LABELS[role.verdict] ?? role.verdict}</span>
+          </strong>
+          {role.claims.length === 0
+            ? <p className="ec-wb-empty">该角色未给出具体判断。</p>
+            : role.claims.map((claim, index) => (
+              <div className="ec-wb-row" key={index}>
+                <div className="ec-wb-row-main">
+                  <strong>{claim.claim}</strong>
+                  {claim.evidence.length > 0
+                    ? (
+                      <small className="ec-wb-muted">
+                        证据：{claim.evidence.join('；')}
+                      </small>
+                    )
+                    : null}
+                  {claim.conflicts.length > 0 ? <small className="ec-wb-muted">冲突：{claim.conflicts.join('；')}</small> : null}
+                  {claim.openQuestions.length > 0 ? <small className="ec-wb-muted">待确认：{claim.openQuestions.join('；')}</small> : null}
+                  {claim.suggestedActions.length > 0 ? <small className="ec-wb-muted">建议动作：{claim.suggestedActions.join('；')}</small> : null}
+                </div>
+              </div>
+            ))}
+        </div>
+      ))}
+    </section>
+  )
+}
 
 /** Renders the app's declared result views from its contributed findings. The platform reads the
  *  descriptor and the data — it never branches on which application produced the numbers, and a
@@ -3464,6 +3601,14 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   }, [api, workId, runsLimit])
 
   useEffect(() => { void load() }, [load, token])
+  // 模型目录对齐：desk 视图（工作台三列）挂载时刷新一次 shell bootstrap，让发起运行的下拉
+  // 读当前平台模型目录（设置页重登记路由后旧页仍持旧 displayName 的对齐缺口）。mount-only。
+  const reloadedModelsRef = useRef(false)
+  useEffect(() => {
+    if (reloadedModelsRef.current) return
+    reloadedModelsRef.current = true
+    void onReload()
+  }, [onReload])
   useEffect(() => {
     const timer = setInterval(() => {
       // SSE drives live updates when connected; polling is the fallback when it is unavailable.
@@ -3758,6 +3903,8 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                 />
               )
               : null}
+
+            {selectedRun ? <ClinicalJudgmentsCard api={api} run={selectedRun} /> : null}
           </section>
 
           <section className="ec-wb-rail-group" aria-labelledby="ec-wb-rail-pending">
@@ -4530,90 +4677,6 @@ function AuditPanel({ api }: { api: WorkbenchApi }) {
   )
 }
 
-/** 执行端确认状态的可读说明：只有摘要与模式都对上才叫「已确认」；其余如实说原因。 */
-function boundaryConsumerText(state: DataBoundaryState): string {
-  if (state.confirmation.confirmed) return '已确认'
-  switch (state.confirmation.reason) {
-    case 'CONSUMER_STATUS_MISSING':
-      return '执行端未上报（插件尚未加载，或状态文件不可读）'
-    case 'CONSUMER_FILE_MISMATCH':
-      return '执行端读取的是另一个配置文件'
-    case 'CONSUMER_RELOAD_REQUIRED':
-      return '开关文件已变更，执行端尚未重新加载'
-    case 'CONSUMER_MODE_MISMATCH':
-      return '执行端采用的模式与保存值不同（可能有环境变量覆盖）'
-    default:
-      return `未确认（${state.confirmation.reason ?? '未知原因'}）`
-  }
-}
-
-/** 数据安全开关（与模型无关，由用户自己决定开/关）。状态存在服务端文件 `.runtime/data-boundary.json`，
- *  业务插件与命令行 `.runtime/data-boundary.cjs` 读的是同一个文件；浏览器本地偏好放不了它。
- *  F10：分别显示「已保存设置」「是否待重新加载」「执行端是否确认」——保存成功不等于所有执行端
- *  已采用，restartRequired 只是提示，不是生效证明。 */
-function DataBoundaryCard({ api }: { api: WorkbenchApi }) {
-  const [state, setState] = useState<Awaited<ReturnType<WorkbenchApi['dataBoundary']>> | null>(null)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    api.dataBoundary().then(
-      (value) => { if (!cancelled) setState(value) },
-      (reason) => { if (!cancelled) setError(String((reason as Error)?.message ?? reason)) },
-    )
-    return () => { cancelled = true }
-  }, [api])
-  const flip = async (dataSecurity: boolean) => {
-    setBusy(true)
-    setError('')
-    try {
-      setState(await api.setDataBoundary(dataSecurity))
-    } catch (reason) {
-      setError(String((reason as Error)?.message ?? reason))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const confirmed = state?.confirmation.confirmed === true
-  const consumer = state?.consumer ?? null
-  return (
-    <section className="ec-wb-card" aria-labelledby="ec-wb-data-boundary">
-      <div className="ec-wb-card-head">
-        <h2 id="ec-wb-data-boundary">数据安全</h2>
-        <span className="ec-wb-badge" data-tone={state && !state.dataSecurity ? 'warn' : undefined}>
-          {state ? `已保存：${state.dataSecurity ? '开启' : '关闭'}` : '读取中'}
-        </span>
-      </div>
-      <p className="ec-wb-muted">与模型无关，由你决定。开启：插件不读取 Cover / Approval，受试者号与 DM/DBD 评审意见只计数；关闭：以上内容原值可读。</p>
-      <div className="ec-wb-row">
-        <span className="ec-wb-row-main">
-          <strong>已保存设置：{state ? (state.dataSecurity ? '开启（脱敏）' : '关闭（全量可读）') : '读取中'}</strong>
-          <small className="ec-wb-muted">
-            {error || (state?.exists
-              ? `保存于 ${state.savedAt ? new Date(state.savedAt).toLocaleString() : '未知时间'}；文件 ${state.file}（${state.source}）`
-              : '尚无开关文件，按默认（开启）运行')}
-          </small>
-        </span>
-        <button type="button" className="ec-wb-button" disabled={busy || !state || state.dataSecurity === true} onClick={() => void flip(true)}>开启</button>
-        <button type="button" className="ec-wb-button" disabled={busy || !state || state.dataSecurity === false} onClick={() => void flip(false)}>关闭</button>
-      </div>
-      <div className="ec-wb-row" data-ec-boundary-consumer={confirmed ? 'confirmed' : 'pending'}>
-        <span className="ec-wb-row-main">
-          <strong>执行端：{state ? boundaryConsumerText(state) : '读取中'}</strong>
-          <small className="ec-wb-muted">
-            {consumer
-              ? `${consumer.pluginId}${consumer.pluginVersion ? `@${consumer.pluginVersion}` : ''} 于 ${new Date(consumer.loadedAt).toLocaleString()} 加载为 ${consumer.mode === 'full' ? '全量' : '脱敏'}；配置来源 ${consumer.source}`
-              : '尚无执行端状态文件；插件下次加载时会写入。'}
-          </small>
-        </span>
-      </div>
-      <p className="ec-wb-muted">
-        改动立即写入开关文件；插件工具的说明与提示词在插件加载时选定，需重启 WebUI 后执行端才会重新加载。
-        {state?.restartRequired ? '（此处只证明已保存，不代表执行端已采用；以上「执行端」一行为实际确认结果。）' : ''}
-      </p>
-    </section>
-  )
-}
 
 function SettingsPage({ api, data, onReload }: {
   api: WorkbenchApi
@@ -4626,6 +4689,14 @@ function SettingsPage({ api, data, onReload }: {
   // means "never granted" — it does not mean "not required".
   const approvals = new Map((data.models?.approvals ?? []).map((item) => [item.selectionId, item]))
   const quota = data.quotas
+  const acceptReviewCandidate = async (row: KnowledgeReviewRow) => {
+    try {
+      await api.acceptKnowledgeCandidate(row.candidateId, row.revision)
+      await onReload()
+    } catch (reason) {
+      window.alert(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
   return (
     <div className="ec-wb-page">
       <header className="ec-wb-page-head">
@@ -4651,9 +4722,12 @@ function SettingsPage({ api, data, onReload }: {
           </section>
           <PreferencesCard />
           <MyHabitsCard api={api} />
+          {/* H03-04 审核面（W 泳道）：知识候选 / 回执 / 运行证据只读评审。候选存在性计数只在本
+              评审面出现；普通业务 Run 视图零候选命中、零计数泄露。操作者验收只发命令（后端标准
+              事务），不提供模型可自批的激活入口。 */}
+          <KnowledgeReviewPanel api={api} onAccept={(row) => void acceptReviewCandidate(row)} />
           <ModelDefaultPanel api={api} catalog={catalog} preference={data.models?.preference} onReload={onReload} />
           <ModelRouteEditor api={api} onSaved={onReload} />
-          <DataBoundaryCard api={api} />
           <section className="ec-wb-card" aria-labelledby="ec-wb-model-catalog">
             <div className="ec-wb-card-head"><h2 id="ec-wb-model-catalog">{t('settings.modelCatalog')}</h2><span className="ec-wb-badge">{catalog?.entries?.length ?? 0}</span></div>
             <p className="ec-wb-muted">{t('settings.modelCatalogHint')}</p>
@@ -4834,9 +4908,41 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   // 新会话的输入框与本次提交一同挂载，首轮渲染读到的还是上一个会话的值；在提交阶段（绘制前）发布，
   // 订阅者会在绘制前同步重渲染，所以不会看到按上一个应用渲染的入口。离开工作会话（历史会话、
   // 首页）即回到 null。
+  //
+  // 2026-12-04：工作会话期间应用未知时（`application` 为 null），旧实现只发布 null，会话内入口
+  // 全部显示——看起来就是"新建了某项应用的工作，输入框却挂着另一项应用的入口"。现在按这次会话
+  // 所属的 workId 回读其发布坐标（已装载的工作索引 → 控制面 `GET /api/works/:id/context`），把事实
+  // 补成真实应用；确实取不到时才保持 null。历史会话/首页没有工作，仍是 null（中性态）。
+  const [resolvedApplication, setResolvedApplication] = useState<ConversationApplication | null>(null)
+  // `load()` replaces the bootstrap object on every refresh; reading it through a ref keeps the
+  // resolve effect keyed to the session on screen instead of re-fetching on every refresh.
+  const dataRef = useRef(data)
+  dataRef.current = data
+  const shownApplication = sessionWork ? (sessionWork.application ?? resolvedApplication) : null
   useLayoutEffect(() => {
-    publishConversationApplication(sessionWork?.application ?? null)
-  }, [publishConversationApplication, sessionWork?.application])
+    publishConversationApplication(shownApplication)
+  }, [publishConversationApplication, shownApplication])
+  useLayoutEffect(() => {
+    const entry = sessionWork
+    if (!entry || entry.application) {
+      setResolvedApplication(null)
+      return undefined
+    }
+    let live = true
+    void (async () => {
+      try {
+        const known = (dataRef.current?.works?.items ?? []).find((work) => work.workId === entry.workId)
+        const app = known
+          ? { appId: known.appId, appVersion: known.appVersion }
+          : (await api.workContext(entry.workId)).app
+        if (!live) return
+        setResolvedApplication(applicationFromWork(app))
+      } catch {
+        if (live) setResolvedApplication(null)
+      }
+    })()
+    return () => { live = false }
+  }, [api, sessionWork])
 
   const load = useCallback(async () => {
     try {
@@ -5022,7 +5128,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       setFocusRunId(options?.focusRunId)
       commitWorkSession({
         workId, title: context.work.title, sessionId, reference,
-        application: { appId: context.app.appId, appVersion: context.app.appVersion, displayName: context.app.displayName },
+        application: applicationFromWork(context.app),
       })
     } catch (reason) {
       const access = accessStateFrom(reason)
@@ -5055,6 +5161,10 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   }, [api, retainKnownSession, watchWorkSession, releaseSession, commitWorkSession])
 
   // Open the embedded session view from the Work detail page (bound Session + domain already checked).
+  // 2026-12-04 回归：此前这项工作自己的应用取自 `detailWork` + `data.apps`——`detailWork` 是打开
+  // 当时的对象，`load()` 刷新后的目录也不会更新它；历史会话 → 详情 → 进入对话、或从陈旧详情页
+  // 进入时，发布给输入框的「当前会话所属应用」就跟不上真实工作，导致入口按别的应用显隐。现在
+  // 改为回读控制面这一刻的工作上下文（`GET /api/works/:id/context` 是权威来源），不再拼装。
   const openBoundSession = useCallback(async (workId: string, sessionId: string, domainId: string, since?: string) => {
     const intent = gateRef.current.begin()
     setNotice('')
@@ -5065,18 +5175,29 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         return
       }
       watchWorkSession({ workId, domainId, sessionId, ...(since ? { since } : {}) })
-      // The detail page carries the release coordinates; the display name comes from the published catalogue.
-      const displayName = detailWork
-        ? (data?.apps ?? []).find((app) => app.appId === detailWork.appId && app.appVersion === detailWork.appVersion)?.displayName ?? detailWork.appId
-        : ''
-      commitWorkSession({
-        workId, title: detailWork?.title ?? '工作', sessionId, reference,
-        application: detailWork ? { appId: detailWork.appId, appVersion: detailWork.appVersion, displayName } : null,
-      })
+      // The Work's own context is the authority for its title and release coordinates; a failed
+      // read leaves the application unresolved (null) instead of publishing another Work's app.
+      let title = detailWork?.title ?? '工作'
+      let application: ConversationApplication | null = detailWork
+        ? applicationFromWork({ appId: detailWork.appId, appVersion: detailWork.appVersion })
+        : null
+      try {
+        const context = await api.workContext(workId)
+        if (!intent.current()) {
+          releaseSession(reference)
+          return
+        }
+        title = context.work.title
+        application = applicationFromWork(context.app)
+        setDetailWork(null)
+      } catch (reason) {
+        console.error(`[platform-workbench] work context for session ${sessionId} failed: ${errorText(reason)}`)
+      }
+      commitWorkSession({ workId, title, sessionId, reference, application })
     } catch (reason) {
       if (intent.current()) setNotice(`无法打开会话：${errorText(reason)}`)
     }
-  }, [retainKnownSession, watchWorkSession, detailWork, data, releaseSession, commitWorkSession])
+  }, [api, retainKnownSession, watchWorkSession, detailWork, releaseSession, commitWorkSession])
 
   /**
    * Create and bind a native Session for an unbound Work. The session is created in the Work's own
