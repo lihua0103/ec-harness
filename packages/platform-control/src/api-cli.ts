@@ -17,6 +17,8 @@ import { readDeployment } from './deployment.js';
 import { defaultControlStorePath, resolveControlHome, resolveStorePath, type Config } from './config.js';
 import { configureControlService, startControlRuntime } from './bootstrap.js';
 import { TrainingLedger } from './training.js';
+import { createTrainingWiring } from './wiring/training-wiring.js';
+import { openCandidateProvenanceStore } from './delivery/candidate-provenance-store.js';
 
 const args = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
@@ -122,12 +124,15 @@ const syntheticCatalog = {
 const deploymentConfig: Config = deployment?.config ?? {};
 // H01-04：训练 OFF 臂先验授权装配。trainingLedgerPath 配置时装配 arm 只读查询；
 // 缺省不装配查询，服务层仅按 experimentPolicy 允许清单校验（未配置则 required 语义拒绝任何 OFF）。
+// 台账实例只建一次：既供 arm 只读查询，也交给训练接线（同一实例，不另建第二个）。
+let trainingLedger: TrainingLedger | undefined;
 let trainingArmLookup: ((armId: string) => { knowledgeMode: 'OFF' | 'ON'; state: string } | undefined) | undefined;
 if (deploymentConfig.trainingLedgerPath) {
   const ledgerPath = resolve(home, deploymentConfig.trainingLedgerPath);
-  const trainingLedger = new TrainingLedger(ledgerPath);
+  trainingLedger = new TrainingLedger(ledgerPath);
+  const ledger = trainingLedger;
   trainingArmLookup = (armId: string) => {
-    const arm = trainingLedger.armGet(armId);
+    const arm = ledger.armGet(armId);
     return arm ? { knowledgeMode: arm.knowledgeMode, state: arm.state } : undefined;
   };
 }
@@ -177,7 +182,8 @@ if (entry === 'hosted' && identityMode !== 'enterprise') {
   process.exit(1);
 }
 
-const service = new PlatformControlService(storePath, null, new LocalOperatorPolicy(), {
+const policy = new LocalOperatorPolicy();
+const service = new PlatformControlService(storePath, null, policy, {
   requireArtifacts: deploymentConfig.requireArtifacts ?? true,
   requireReleaseApproval: deploymentConfig.requireReleaseApproval ?? false,
   requireModelHealth: deploymentConfig.requireModelHealth ?? false,
@@ -197,6 +203,8 @@ const service = new PlatformControlService(storePath, null, new LocalOperatorPol
 });
 // WP4: shared assembly with the DSH bundle entry — executor registration, knowledge tenant scope
 // and the read-only Run knowledge snapshot source are wired identically for both entries.
+// QCP-03：候选修订来源在同一连接上挂接，Run 收口时按 runId 取已登记修订做绑定校验。
+service.setCandidateProvenanceStore(openCandidateProvenanceStore(service.database));
 configureControlService(service, deploymentConfig);
 // KT-0h：部署声明的受控文件清单接入；未声明时保持 null，每个 Run 如实记录 BOUNDARY_NOT_ENFORCED。
 service.setReadBoundary(deployment?.readBoundary ?? null);
@@ -226,6 +234,15 @@ const running = await startWorkbenchServer({
   service,
   appDir,
   authenticate,
+  // TRN-02：台账装配时挂训练族（与上方 arm 查询同一实例）；未装配则不传，训练路径回 503。
+  ...(trainingLedger === undefined
+    ? {}
+    : {
+      training: createTrainingWiring({
+        ledger: trainingLedger,
+        authorize: (principal, action, resource) => policy.authorize(principal, action, resource),
+      }),
+    }),
   workspace: {
     name: process.env.PLATFORM_WORKSPACE_NAME ?? '本地工作区',
     note: identityMode === 'enterprise'

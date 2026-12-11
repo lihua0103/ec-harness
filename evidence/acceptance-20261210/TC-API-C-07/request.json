@@ -1,0 +1,50 @@
+[
+  {
+    "step": "T1 创建运行 POST /api/works/:id/runs",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/runs",
+    "bodyDigest": "{\"input\":{\"text\":\"acceptance probe\"}}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 查询运行 GET /api/runs/:id",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 活动流 GET /api/runs/:id/activities/stream",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/activities/stream",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 事件流 GET /api/runs/:id/events/stream",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/events/stream",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 取消运行 POST /api/runs/:id/cancel（过期版本号）",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/runs/acceptance-run/cancel",
+    "bodyDigest": "{\"expectedRevision\":-1}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T5 对不可对账运行 POST /api/runs/:id/reconcile",
+    "template": "T5",
+    "method": "POST",
+    "path": "/api/runs/acceptance-run/reconcile",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

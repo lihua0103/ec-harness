@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Identity assertion validation and project data-access resolution for enterprise deployments; no DSH or UI dependency.",
-  "exports": { ".": "./lib/index.js" },
+  "exports": { ".": "./lib/index.js", "./enterprise": "./lib/enterprise/index.js" },
   "files": ["lib"],
   "devDependencies": {
     "@types/node": "22.20.1",
@@ -12,7 +12,7 @@
     "tsx": "4.23.13",
     "typescript": "6.0.3"
   },
-  "engines": { "node": ">=24.9.0" },
+  "engines": { "node": "^24.22.3 || >=26.13.1" },
   "scripts": {
     "build": "node build.mjs",
     "test": "tsx --test tests/*.test.ts",

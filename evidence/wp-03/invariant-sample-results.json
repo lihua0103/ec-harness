@@ -1,0 +1,143 @@
+{
+  "generatedAt": "2026-12-09T07:09:18.339Z",
+  "results": [
+    {
+      "sampleId": "PLT-03-S1",
+      "invariantId": "PLT-03",
+      "kind": "test",
+      "package": "packages/platform-control",
+      "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"R2: two projects\" tests/default-release.test.ts",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-03-S2",
+      "invariantId": "PLT-03",
+      "kind": "test",
+      "package": "packages/platform-control",
+      "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"cross-project material\" tests/frozen-input.test.ts",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-04-S1",
+      "invariantId": "PLT-04",
+      "kind": "test",
+      "package": "packages/platform-knowledge",
+      "command": "node scripts/run-tests.mjs tests/golden.test.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-04-S2",
+      "invariantId": "PLT-04",
+      "kind": "test",
+      "package": "packages/platform-knowledge",
+      "command": "node scripts/run-tests.mjs tests/retrieval-contract.test.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-05-S1",
+      "invariantId": "PLT-05",
+      "kind": "test",
+      "package": "packages/platform-control",
+      "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"tampered install\" tests/artifact-verify.test.ts",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-05-S2",
+      "invariantId": "PLT-05",
+      "kind": "test",
+      "package": "packages/platform-control",
+      "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"revoked version can never\" tests/default-release.test.ts",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-06-N1",
+      "invariantId": "PLT-06",
+      "kind": "not-run",
+      "batch": "B1c",
+      "owner": "控制面",
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "PLT-07-G1",
+      "invariantId": "PLT-07",
+      "kind": "gate",
+      "package": ".",
+      "command": "node scripts/check-upstream-readonly.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-08-S1",
+      "invariantId": "PLT-08",
+      "kind": "test",
+      "package": ".",
+      "command": "node --test scripts/plan-ledger.test.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-08-S2",
+      "invariantId": "PLT-08",
+      "kind": "test",
+      "package": ".",
+      "command": "node --test scripts/plan-receipt.test.mjs",
+      "exitCode": 0,
+      "signal": null,
+      "timedOut": false,
+      "matchedExpected": true,
+      "status": "PASS"
+    },
+    {
+      "sampleId": "PLT-09-N1",
+      "invariantId": "PLT-09",
+      "kind": "not-run",
+      "batch": "B1a",
+      "owner": "控制面",
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "PLT-10-N1",
+      "invariantId": "PLT-10",
+      "kind": "not-run",
+      "batch": "B1c",
+      "owner": "控制面",
+      "status": "NOT_RUN"
+    }
+  ],
+  "summary": {
+    "executable": 9,
+    "passed": 9,
+    "failed": 0,
+    "notRun": 3
+  }
+}

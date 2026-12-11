@@ -1,0 +1,18 @@
+[
+  {
+    "step": "T1 GET /api/issues?workId=d455ea9e-dfe9-4c4c-93df-82687b5a015b",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/issues?workId=d455ea9e-dfe9-4c4c-93df-82687b5a015b",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/coverage-matrix",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/coverage-matrix",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

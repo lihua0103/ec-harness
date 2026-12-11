@@ -1,0 +1,2 @@
+{"action":"DEAD_LETTER_REPLAY","actorId":"session:d27-drill","kind":"operator","allowed":true,"reason":"AUTHORIZED","at":"2026-12-10T23:45:38.418Z"}
+{"action":"DEAD_LETTER_REPLAY","actorId":"service:d27-drill","kind":"service","allowed":false,"reason":"PLATFORM_AUTHORIZATION_DENIED","at":"2026-12-10T23:45:38.419Z"}

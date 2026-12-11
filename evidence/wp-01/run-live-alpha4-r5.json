@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-09T11:37:10.508Z",
+  "summary": {
+    "total": 6,
+    "pass": 5,
+    "fail": 1,
+    "notRun": 0,
+    "exitCode": 1
+  },
+  "environment": {
+    "keep": false,
+    "rootDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-0LeZ2o",
+    "deploymentDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-0LeZ2o\\deployment",
+    "controlStore": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-0LeZ2o\\control-3197.sqlite",
+    "defaultRelease": {
+      "appId": "ec.dvp",
+      "version": "0.3.31"
+    },
+    "note": "报告不含凭据；临时凭据只存在于临时目录文件中，接口响应中的密钥字段已打码"
+  },
+  "results": [
+    {
+      "id": "S1",
+      "title": "S1 发起并观察运行状态推进",
+      "status": "PASS",
+      "expected": "POST /runs 被接受，且状态进入 RUNNING 或在时限内到达终态",
+      "observed": "状态序列 QUEUED -> STARTING -> RUNNING",
+      "notes": "末态 RUNNING"
+    },
+    {
+      "id": "S2",
+      "title": "S2 同一工作不能并发第二个运行",
+      "status": "PASS",
+      "expected": "存在非终态运行时再次发起被控制面拒绝（非 2xx）",
+      "observed": "HTTP 409（被拒绝）",
+      "notes": "拒绝响应键名：{ ok: boolean, code: string, detail: string }"
+    },
+    {
+      "id": "S3",
+      "title": "S3 中途取消运行",
+      "status": "PASS",
+      "expected": "取消被接受，终态为 CANCELLED 或 UNKNOWN，且事件流含取消记录",
+      "observed": "终态 UNKNOWN，事件流含取消记录",
+      "notes": "状态序列 UNKNOWN"
+    },
+    {
+      "id": "S4",
+      "title": "S4 控制面重启后记录仍在",
+      "status": "PASS",
+      "expected": "重启后工作仍列出、运行记录仍在且状态与重启前一致",
+      "observed": "工作仍在列表中，运行状态保持 UNKNOWN",
+      "notes": "重启前状态 UNKNOWN"
+    },
+    {
+      "id": "S5",
+      "title": "S5 产物/发现/事件接口可用",
+      "status": "PASS",
+      "expected": "artifacts、findings、events 三个接口均返回 HTTP 200",
+      "observed": "artifacts=200 findings=200 events=200",
+      "notes": "事件条数=4"
+    },
+    {
+      "id": "S6",
+      "title": "S6 终态后同一工作可再发起",
+      "status": "FAIL",
+      "expected": "当前无非终态运行时再次发起返回 2xx",
+      "observed": "HTTP 409（被拒绝）",
+      "notes": "键名：{ ok: boolean, code: string, detail: string }"
+    }
+  ]
+}

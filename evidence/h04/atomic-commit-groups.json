@@ -1,90 +1,55 @@
 {
   "schema": "dsh.atomic-commit-groups/2",
-  "head": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+  "head": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
   "source": {
     "kind": "working-tree"
   },
-  "generatedAt": "2026-12-05T15:23:07.307Z",
-  "totalChanged": 257,
+  "generatedAt": "2026-12-10T15:33:48.075Z",
+  "totalChanged": 541,
   "groups": [
     {
       "id": "G1-identity-runtime",
       "title": "身份/运行：主体、绑定、退出屏障、Worker 隔离",
       "files": [
         {
-          "path": "packages/platform-control/native/PlatformJobSupervisor.cs",
-          "status": "M",
-          "sha256": "a78a094a9711548a7c73407e30c559011ae2d80b5ed3c0c8ed5d9c24189144f1"
-        },
-        {
           "path": "packages/platform-control/src/api-cli.ts",
           "status": "M",
-          "sha256": "5bb2054d66bc2247e18e74432eaf6b84b2ff2081cd876f6cace8d184b6ca60eb"
-        },
-        {
-          "path": "packages/platform-control/src/child-worker.ts",
-          "status": "M",
-          "sha256": "5b0c45dcd0651740bf9e4219d87f2b48a4c2389cc41ba7484f8ca8222323bb6c"
+          "sha256": "ac76b0fc1105b5734fc186edbbd1259582e7e163d48405612473566c8f5b82a4"
         },
         {
           "path": "packages/platform-control/src/config.ts",
           "status": "M",
-          "sha256": "058f9966e909ab66a9d0bd49b5006d00883c711076c6981425c43e26ebb64584"
+          "sha256": "56982c8ad0968c70431ee63b6d209550534d3efe1a9bff7cdbf108dd042f0329"
         },
         {
           "path": "packages/platform-control/src/cordis.ts",
           "status": "M",
-          "sha256": "ea45e22398ecc4b7ac6feb17a3c18ae774871c80b3f24325c7587e21144be6c0"
+          "sha256": "7d4aef7f8ed0328873839c36ecabd94099e35304ecb330ab7fd56b7c039100ac"
         },
         {
           "path": "packages/platform-control/src/http.ts",
           "status": "M",
-          "sha256": "741f5333de8be6664e79f5208c2ae4a12917b696faff118630ec66b24bb79a18"
-        },
-        {
-          "path": "packages/platform-control/src/models.ts",
-          "status": "M",
-          "sha256": "9cba1b437347b8dd12dfbe465e5354f74438a1ee79a5550283e84a840f4ee09c"
+          "sha256": "35dbe2de39d3f9e271d8db5b78105071e9bb7af2d325640e377c0165f8c627a6"
         },
         {
           "path": "packages/platform-control/src/policy.ts",
           "status": "M",
-          "sha256": "8b8189421c3f2d57c89ac7b258332d8abc59158f1b48829b17f99d698c71a164"
-        },
-        {
-          "path": "packages/platform-control/src/worker.ts",
-          "status": "M",
-          "sha256": "a765c464e7e0336e6a06bdbf8986440c9c706d5ae3ad3492fce591aba67273b3"
+          "sha256": "7203d3adb90ed9f5addd9a66a76c298b418d212cc23c257962e530879733b6b8"
         },
         {
           "path": "packages/platform-knowledge/package.json",
           "status": "M",
-          "sha256": "90f4a7357ec5b31bbcf9aeebdbcc3ecdc025bcae48c60b9fb6ec9b8becdd0599"
+          "sha256": "176e9b391da1cbca31bb75060058f9d97b70246a9ff0b6e06882b743b9588f17"
         },
         {
           "path": "packages/platform-knowledge/src/cordis.ts",
           "status": "M",
-          "sha256": "99b3ef9afc382d620726f973c763ff87378adec929cd21fb88ab28ff84238459"
+          "sha256": "381e434becf89c60ef0d942bfb34241d3a38145e1ddf7ce49463b9145c7319e2"
         },
         {
           "path": "packages/platform-workbench/package.json",
           "status": "M",
-          "sha256": "adc8d7a83b76dcfe49c8fdf69680cefbe2d454c2c8f793dce3814656df98706f"
-        },
-        {
-          "path": "packages/platform-control/src/dev-accounts.ts",
-          "status": "??",
-          "sha256": "6d8ed89bb25105b337df680f13278d8ab63c43bfa35268ae16560d04084999c3"
-        },
-        {
-          "path": "packages/platform-control/src/knowledge-binding.ts",
-          "status": "??",
-          "sha256": "3b459c1a31328eba916311c01045d9b87154f959687a7fc52a07450cd1949427"
-        },
-        {
-          "path": "packages/platform-knowledge/src/run-binding-file.ts",
-          "status": "??",
-          "sha256": "9566b7d36122a62b1abb4ab3f0b487fcc378dc8e32d4e5abc3ef64f1a0736e74"
+          "sha256": "db0ac60d99f5ae30ceb9ba30151db761a37290c25a2beffde04e2377e0fcb87d"
         }
       ],
       "tests": [
@@ -93,27 +58,17 @@
         "packages/platform-control/tests/worker-close-proof.test.ts"
       ],
       "unowned": [],
-      "fileCount": 15,
-      "groupDigest": "94c4cbc78581d0b3cea377179b42e4ccb42af178c5651ec180dcec20bd29a176"
+      "fileCount": 8,
+      "groupDigest": "793a291dd7f55141ae885ee9e1c885244f537fa66a1a26c67d321912e7a3b8a2"
     },
     {
       "id": "G2-knowledge-migration",
       "title": "知识迁移：schema、审计链、模板资产、outbox",
       "files": [
         {
-          "path": "packages/platform-knowledge/src/snapshot-readonly.ts",
-          "status": "M",
-          "sha256": "3685853ea6ab11ec8d40e63a178de7adf1eacffacc1e74dac0ebb0c45e83f675"
-        },
-        {
           "path": "packages/platform-knowledge/src/store.ts",
           "status": "M",
-          "sha256": "9d5822aa9ab20d793536fee67cce6c8beaf294fc035040813af5e03e95dcd139"
-        },
-        {
-          "path": "packages/platform-knowledge/src/audit-anchor-file.ts",
-          "status": "??",
-          "sha256": "2dc5940255f0f496314ebf83d44e712f912beca982ed891baf4c8c6bbf00ed76"
+          "sha256": "fb1213971b1b2775bf9a45867fc3e3b465d71a97e2c0cce5393ddb7ad93d4f3a"
         }
       ],
       "tests": [
@@ -124,8 +79,8 @@
         "packages/platform-control/tests/outbox-claim-fence.test.ts"
       ],
       "unowned": [],
-      "fileCount": 3,
-      "groupDigest": "71f8ea7c1086e001a1dbbc729466d6b3ed71ff5d68e2d34f719277255185b623"
+      "fileCount": 1,
+      "groupDigest": "4dd3f856a218e556672772bd999b4b17940f2ae56aa7ab182b361ce097ddd1c8"
     },
     {
       "id": "G3-validation",
@@ -134,42 +89,22 @@
         {
           "path": "packages/platform-knowledge/src/access.ts",
           "status": "M",
-          "sha256": "fb701f9dff187d0e3bdf5dd6e0b5cb4e3d07beeef245271aa26f9b589d533f52"
+          "sha256": "c60b1fa2ecb1f941aacc87b1169f9309c50a8ac1f3333da1c6340838930f5b07"
         },
         {
-          "path": "packages/platform-knowledge/src/feedback-ledger.ts",
+          "path": "packages/platform-knowledge/src/review.ts",
           "status": "M",
-          "sha256": "b34ab883bcf3b6f59fc3cf49f44fbc2401888f93cbb24f59f7d328c648a7d0af"
-        },
-        {
-          "path": "packages/platform-knowledge/src/learning.ts",
-          "status": "M",
-          "sha256": "34a3a0ee983c24ef472dedc28721a2dc4fe7608abee762cc980ceeca4ada5467"
+          "sha256": "5cdc05e97e7227340ef6c03ea7ead1555bd23c3e1183950b587e1e4f91384bfd"
         },
         {
           "path": "packages/platform-knowledge/src/schema.ts",
           "status": "M",
-          "sha256": "9220ea78019b52f4b2e5e7211627b83b8f597e070b1b53355af43bec70339c78"
-        },
-        {
-          "path": "packages/platform-knowledge/src/validation-protocol.ts",
-          "status": "M",
-          "sha256": "6e293158b25cbfc8478b411e7e276e97bd85f9dd3bccd8fc2087c468f8fa78cd"
+          "sha256": "9725cea46ea9776afbb843780d57d58b19282c2b39e95e016e1aa7edcca12479"
         },
         {
           "path": "packages/platform-knowledge/src/validation.ts",
           "status": "M",
-          "sha256": "88348971a6e79d99dd4d415716392e37ade0b1b45c80e1d4543f841cbcd51d23"
-        },
-        {
-          "path": "scripts/knowledge-accept.mjs",
-          "status": "M",
-          "sha256": "4ffcabe235800cf60df91b8d35e74405ffc821c055fe818ae91306682e00b94e"
-        },
-        {
-          "path": "packages/platform-knowledge/src/review.ts",
-          "status": "??",
-          "sha256": "77eba2e2ed5e399aff3e218fbde7205f51671d3a9b8d61f7742b0df2ae5cfd55"
+          "sha256": "e0dce07819d37bf45370218eb329bd1002047e1e69073dd00eb417730adea0d0"
         }
       ],
       "tests": [
@@ -180,8 +115,8 @@
         "packages/platform-control/tests/knowledge-review-http.test.ts"
       ],
       "unowned": [],
-      "fileCount": 8,
-      "groupDigest": "4cdb6109e3004961722ad1059783053332e68d6a7711baf9e6af31fa49a80e35"
+      "fileCount": 4,
+      "groupDigest": "94ab4aa13c2298c4ca7ddb1e20b58f92b0645111ca5e2c0c7a4ffbfc233017c9"
     },
     {
       "id": "G4-release",
@@ -190,227 +125,271 @@
         {
           "path": "packages/platform-control/src/backup-cli.ts",
           "status": "M",
-          "sha256": "58e5906374cb20cbdbacdbc1ec69cea4be6ec911b13136148121bb919031ebd6"
+          "sha256": "d89ad0c74da9b4f8cfb67c5761f077791f7b2cbd15383a352b3b527fa27207ab"
         },
         {
           "path": "packages/platform-control/src/backup.ts",
           "status": "M",
-          "sha256": "994c85251541f5d53f17088379093aac09a94cacf8c83e7fd5ec5907d12772de"
+          "sha256": "ebfbd9cee047d70ebd985a03ac78fd7ff7f6a8d6b081201ebee25ecefa6bd7cb"
         },
         {
-          "path": "packages/platform-control/src/execution-domain.ts",
+          "path": "packages/platform-control/src/doctor.ts",
           "status": "M",
-          "sha256": "4da40f3d3a06cc2dd2b02ecd8d0acac7b65cb839eaf9cc482a003c47b152a426"
-        },
-        {
-          "path": "packages/platform-control/src/index.ts",
-          "status": "M",
-          "sha256": "11c34489589adc320646fa79497f986bebe29529275a46ebca9886da45b96c46"
+          "sha256": "b75dcdb8fd3ab6bc3d5c232d9fe4871e45a44190cf350c8dbae5c1cd1d3bcc0f"
         },
         {
           "path": "packages/platform-control/src/service.ts",
           "status": "M",
-          "sha256": "25cb9417bf40de5b515fb1c07fe50261a41fc83e49dd633efbde2d3121fdb03a"
+          "sha256": "fc6ca9c1f0dd13483c5194b7cf768f0a43dab191c84470e05fe26bbdcb54ae93"
         },
         {
           "path": "packages/platform-control/src/store.ts",
           "status": "M",
-          "sha256": "21c1ff94960749628dfec19be1714e2d3ef50e00c68718672f814256eb809878"
+          "sha256": "ad9cc54d3173e5123fc4198af1cb6402e73adc06bc6612e224e73c7c11894fe4"
         },
         {
-          "path": "packages/platform-control/src/training.ts",
+          "path": "packages/platform-control/src/works.ts",
           "status": "M",
-          "sha256": "8f8a1b8ff165f74a531da1a86f09fa427686e97c257bcf5de56094949e0939e2"
+          "sha256": "a10031207fc08805430a17a82361dbaa2c416566719cf8ab514c3dfbfba3bd18"
         },
         {
           "path": "packages/platform-knowledge/src/http.ts",
           "status": "M",
-          "sha256": "4e0664f3e0030f6ded5ae7974131564ce482de0e79abce6a72f856e463e1541d"
+          "sha256": "c6296ffe315694f8d0ee685f6402866d108c9e4a404e962ba0b35d82e73c725d"
         },
         {
           "path": "packages/platform-knowledge/src/index.ts",
           "status": "M",
-          "sha256": "842990bd199bd4ad5720c64a6bcbeaa230b0a2f3eba5bb9174a47aa5cdcc4b22"
-        },
-        {
-          "path": "packages/platform-knowledge/src/release.ts",
-          "status": "M",
-          "sha256": "105e605818d48f32b18ddb9017acca630357d2e140f00ace51fea0df0218d5b2"
+          "sha256": "ee1dad22227ec8a88d05f99d946a58a4b982ddd4fb374576daf9342cfcc18b55"
         },
         {
           "path": "packages/platform-knowledge/src/service.ts",
           "status": "M",
-          "sha256": "5405b062a2211adea2b762be2d13df48009b5ba9cf0b34f711d42dc9a1f70924"
+          "sha256": "abf413a72c37615b9ccf24f97e23b1196ff23e350c25acbdd0afa4d989db6a16"
         },
         {
-          "path": "packages/platform-control/src/runtime-adapter-secondary.ts",
+          "path": "packages/platform-control/src/migrate-cli.ts",
           "status": "??",
-          "sha256": "584240edf2eb1989ba91f031eb01ff7818d9f02fc2b50aab593e2c3a83d26622"
+          "sha256": "340c9bea6b289ce728cbdbcf5a8c1f2c8ee84a221f6fc8fe2595ae839397cc66"
         },
         {
-          "path": "packages/platform-control/src/runtime-adapter.ts",
+          "path": "packages/platform-control/src/schema-ladder.ts",
           "status": "??",
-          "sha256": "22e2f69c2393e8f8e55de4475effd7a7b3645a93fe5935e41c99e3d060a7338e"
+          "sha256": "24f542ecdb29f595d0d397f72b8770ec99d8705afabf1cf589c8302a29828d78"
+        },
+        {
+          "path": "packages/platform-control/src/schema-legacy-columns.ts",
+          "status": "??",
+          "sha256": "b8bee4bd544d0ef5ea46213e8e835c4794f5d7308502cfb0fc4fce7a448e1bc5"
+        },
+        {
+          "path": "packages/platform-control/src/schema-snapshot.ts",
+          "status": "??",
+          "sha256": "7c2a829ff8fb2111e95966a812e8f5af91cdc3946ee98f477d2cdfa5dee3533e"
+        },
+        {
+          "path": "packages/platform-control/src/schema-tables.ts",
+          "status": "??",
+          "sha256": "f1263074fcb34baea765a849028edd6ad4b13309e357f09ba89a7ff17714ccf8"
+        },
+        {
+          "path": "packages/platform-control/src/writer-lease-schema.ts",
+          "status": "??",
+          "sha256": "d99f33e2449a005442ff8002f8262ce99206ee71642ee8a99db705c330b25728"
+        },
+        {
+          "path": "packages/platform-control/src/writer-lease.ts",
+          "status": "??",
+          "sha256": "a67822d477cf116493dbba7d5c315e6cc523ffa1189a6a7af86afa0d584ac1c5"
         }
       ],
       "tests": [
         "packages/platform-knowledge/tests/release-policy.test.mjs",
         "packages/platform-knowledge/tests/releases.test.mjs",
         "packages/platform-control/tests/project-ledger.test.ts",
-        "packages/platform-control/tests/training.test.ts"
+        "packages/platform-control/tests/training.test.ts",
+        "packages/platform-control/tests/schema-ladder.test.ts",
+        "packages/platform-control/tests/writer-lease.test.ts",
+        "packages/platform-control/tests/migrate-cli.test.ts",
+        "packages/platform-control/tests/writer-lease-worker.ts"
       ],
       "unowned": [],
-      "fileCount": 13,
-      "groupDigest": "967dd99d69f8072e087519353f9aa83e7cff249695cca1c80a71e67d5d4c289d"
+      "fileCount": 16,
+      "groupDigest": "966914b72042c0d56d8272e0c79e96d0b32125c52f5314e98b93bf1b2c706a60"
     },
     {
       "id": "G5-plugins-workbench",
       "title": "插件/工作台：受管消费、审核面、员工入口",
       "files": [
         {
-          "path": "packages/platform-viz/README.md",
-          "status": "M",
-          "sha256": "19c54c2152840ac70eada5ac1bbf0d1baf28a1239c67220d03ebc66a4001c85e"
-        },
-        {
           "path": "packages/platform-viz/package.json",
           "status": "M",
-          "sha256": "3dc6d4be5516c564e1d40c0bb4acf7c25d380f26514179b046469b7ec52ba601"
-        },
-        {
-          "path": "packages/platform-viz/src/render.ts",
-          "status": "M",
-          "sha256": "e90ed4b385822801a92d5a11b005a6dcd2698eb54b00b670e935c5fa21e35047"
-        },
-        {
-          "path": "packages/platform-viz/tests/render.test.ts",
-          "status": "M",
-          "sha256": "8f8b6dcfcbc3df0f98de0f4c3e53d5e383ba01f630957b5bff3caad7fb6348e4"
+          "sha256": "a868565e531bdba6d322d412023615ecc0e798fe7e2b328415ce0651c85de924"
         },
         {
           "path": "packages/platform-workbench/src/api.ts",
           "status": "M",
-          "sha256": "63fc831978fa34eff53ed179e94795f4d7e3ee09ba9efdb35c4fe83dec72682a"
+          "sha256": "8ca509ff970fa595d13740902fa6392a5844c0fb99c1d3657233e5f0f044c122"
         },
         {
           "path": "packages/platform-workbench/src/client/WorkbenchPage.tsx",
           "status": "M",
-          "sha256": "d0b95240172c8b023808db47059b03f9898b8c5caa1d3df8624b59782589d92f"
+          "sha256": "906df28ba355fb6e2bf9048a77dacb7ebc3165002823491a3ad1175a2fc1e1ea"
         },
         {
-          "path": "packages/platform-workbench/src/client/conversation-application.ts",
+          "path": "packages/platform-workbench/src/client/i18n.ts",
           "status": "M",
-          "sha256": "883c45abed375b268e9fbdea6b0c8a2b02adb4033bd5f3f082d47bbeff226c61"
+          "sha256": "9a79c9c79c53af45442b4edbab3fb28991cc3798f715e4636154b7db270df17a"
         },
         {
-          "path": "packages/platform-workbench/src/client/embedded-views.tsx",
+          "path": "packages/platform-workbench/src/client/index.ts",
           "status": "M",
-          "sha256": "38e9110926cd2a078c78fbaebe954dfcab2448ce781e0a3e659512143ad28885"
+          "sha256": "e68b09fccd1a614712ba3c8259e549e42dab63ddd968a6435eb1cfc90177bcc5"
         },
         {
-          "path": "packages/platform-workbench/src/client/knowledge-states.ts",
+          "path": "packages/platform-workbench/src/client/knowledge-review.tsx",
           "status": "M",
-          "sha256": "e46fdd7ab2c1f37bdd16cb5891dfeb2a43707f18524b324cee30ff25f9522e71"
+          "sha256": "7e5c9d654a413d005b7e59d72602037975a4f692ca1cbb1d888bf52941f26110"
         },
         {
-          "path": "packages/platform-workbench/src/client/model-route-editor.tsx",
+          "path": "packages/platform-workbench/src/client/sidebar-nav.tsx",
           "status": "M",
-          "sha256": "e5d19fbf53502745716bb36c25f68123c4e7909b49827da3c7ac7b0a85089fad"
+          "sha256": "1812786bafc340a646133586ae2d250b0827050c1520987391e5c8cf5dcdcaa8"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/use-work-index.ts",
+          "status": "M",
+          "sha256": "39eaee37c7d2edb8a589e33cd54adfeebd2a840de1fe029b81e9a2e654b67e2d"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/view-state.ts",
+          "status": "M",
+          "sha256": "8f0b3c55043e5927f3c2019892fbf8949b6e1471ca9d4a46ad222d7a555f5f07"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/work-index.tsx",
+          "status": "M",
+          "sha256": "0a3de0bf5b728f5ae3703bd162a29719bd01e3d4e79c87dc2861fef7ff24e3e7"
         },
         {
           "path": "packages/platform-workbench/src/index.ts",
           "status": "M",
-          "sha256": "1d925502f6d15e5dfc438685e21b0cdf9d28a422c7696697297122ba45c05b74"
-        },
-        {
-          "path": "packages/platform-workbench/src/model-route-host.ts",
-          "status": "M",
-          "sha256": "427e9d7720a9c914fee4ce6cc76be89f9f733add5f268e5831fdce569b0e242a"
-        },
-        {
-          "path": "packages/platform-workbench/src/model-route-sync.ts",
-          "status": "M",
-          "sha256": "0927c55682143755ea6aec3f2531ac1df95cdaca53f866f756ccdac377f79a0c"
-        },
-        {
-          "path": "plugins/dm-dvp/src/index.ts",
-          "status": "M",
-          "sha256": "3bcaf600f9fbc1392fdac3bb82a9efc14b8ee60d79bffd2663ff2f709b8ad99e"
-        },
-        {
-          "path": "plugins/dm-dvp/src/input.ts",
-          "status": "M",
-          "sha256": "e9fa4fd00c000de5839a3c0e261904f2faa0f691e3184a0f5f0fbbadfcecab62"
-        },
-        {
-          "path": "plugins/dm-dvp/src/inputs.ts",
-          "status": "M",
-          "sha256": "c4b8b2a08a4a8b5a77e63d457eef300f92b3cb8d0e250b4f53cd01aca4e0072b"
-        },
-        {
-          "path": "plugins/dm-dvp/src/rules.ts",
-          "status": "M",
-          "sha256": "c66f89b0d542af2c53cee9f969e529b4324f7991f8046d5d273db88409422ea5"
-        },
-        {
-          "path": "plugins/dm-dvp/src/template-xlsx.ts",
-          "status": "M",
-          "sha256": "296429830eb7e88ee3494c960b48217c860582ed48baebc8877a542acc45e3ef"
-        },
-        {
-          "path": "plugins/dm-dvp/src/write.ts",
-          "status": "M",
-          "sha256": "c9898e33548cc515c74a7d59ecb4657bd26495eca7223f0b6adb0d0f6f0d54b6"
-        },
-        {
-          "path": "plugins/dm-listing/src/index.ts",
-          "status": "M",
-          "sha256": "7f535a8b89916e537d478c252360ad7c6ba1838832270bc54e5bb6824ece51f2"
-        },
-        {
-          "path": "plugins/dm-participants/src/index.ts",
-          "status": "M",
-          "sha256": "c256aabfc71049ab3d6df259649b43bca0f42e82b3305b3170f91c20ca4e8a98"
-        },
-        {
-          "path": "plugins/dm-participants/src/participant-page.ts",
-          "status": "M",
-          "sha256": "6b457183096886929b52cf4924cb6a1bc7f45b18c1a6d0233b0a9159c371a9de"
+          "sha256": "7466627748b98d7925f6507750d7d2bb63b9905542cd273be2243e641f433f83"
         },
         {
           "path": "plugins/dm-viz/package.json",
           "status": "M",
-          "sha256": "fc49da375571bb9fe0617d86f4f81641c07b68ed062095140fc6b6ea6d45b756"
+          "sha256": "40fd0b103647b84d7a17de346579ddfdb85fe44b4ae8e8ac357a94c6ec69af38"
         },
         {
           "path": "plugins/dm-viz/src/index.ts",
           "status": "M",
-          "sha256": "39aa4cdc1ab745289b987b99ede2181c1f81e8514fa431736aaf125b3d4978d4"
+          "sha256": "ee65c78db8d5318d820cfeefbc9be037fc1b28b73e09b83b2abc4dcbfaec8d1c"
         },
         {
-          "path": "packages/platform-viz/assets/",
+          "path": "packages/platform-workbench/src/client/audit-page.tsx",
           "status": "??",
-          "sha256": "b03377a7956bf6c54aa8fb1c8715838043543f50da261f65fe8b60ceda63112a"
+          "sha256": "2a01a07c720491d59e5b7b1e9a0ce22866f27c919af996b19e86361eefca2159"
         },
         {
-          "path": "packages/platform-workbench/src/client/knowledge-review.tsx",
+          "path": "packages/platform-workbench/src/client/coverage-matrix-page.tsx",
           "status": "??",
-          "sha256": "3d03a4a6d6a9507aa666244cb60668db40267154a3aa8183915aeb533cda95aa"
+          "sha256": "3bad04385c4971518e2285da10c3c9fe297c3b71e928feb79717eddf442a1b75"
         },
         {
-          "path": "packages/platform-workbench/src/client/session-history.ts",
+          "path": "packages/platform-workbench/src/client/decision-inbox-panel.tsx",
           "status": "??",
-          "sha256": "5358cfe5fae150a7c0326e3f92e4160a20c0d545fa33f4c6a1134053a500179b"
+          "sha256": "90a2e32c63bb98dae054cd234d28f3495176171f8e4e8138e090b7211b0406cb"
         },
         {
-          "path": "plugins/dm-dvp/src/coverage.ts",
+          "path": "packages/platform-workbench/src/client/deliverable-axis-page.tsx",
           "status": "??",
-          "sha256": "50fb98d167e0331bdbb73e903159b82416465b51e042d75ce02c15fe03e22e4e"
+          "sha256": "60231d897da236b4a351d17162e69156935d7841992abd1918000e63abd7ff05"
         },
         {
-          "path": "plugins/dm-viz/pnpm-lock.yaml",
+          "path": "packages/platform-workbench/src/client/execution-environment-panel.tsx",
           "status": "??",
-          "sha256": "eade95a885907732b25218362cbf9918801eb8a30f0cd5eaacda297fcb8e5989"
+          "sha256": "ad0e9a3075fbcc87f3e9d2fb77b697148adbe2c268f8eccab27d10cf5ea53107"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/formation-panel.tsx",
+          "status": "??",
+          "sha256": "b927031622781f1147d68e7a9b49019535fe45db6fe7a1f5554dcab17843c338"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/global-stop-panel.tsx",
+          "status": "??",
+          "sha256": "8b2dec6098c1db8a7967b5bd3375efb070b4e47ddd17e3686b98ef5162ba1f47"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/issues-panel.tsx",
+          "status": "??",
+          "sha256": "8a75ecff7bde4e344eb04f9b8ba5139999c50e800ef636ca6827dbabb0be594f"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/knowledge-citations-card.tsx",
+          "status": "??",
+          "sha256": "6ba6e71b3fd52f192c995e125e9def44051dfb43bb611dccdee406f593cad0c4"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/knowledge-lens-result.tsx",
+          "status": "??",
+          "sha256": "6daee0e04ea2990558bc34dee564256b4120810610894392e84a33dd8f5e84ae"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/model-route-card.tsx",
+          "status": "??",
+          "sha256": "95962af6d8b30dca7cee9008142f1f8128f10a4bbb749b9a571d7836e57ac2c7"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/plan-activity-panel.tsx",
+          "status": "??",
+          "sha256": "fb1143b5dd033288b7d44ad593696f447ff0efbb3da0591379fd2a03d2f32fda"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/plan-reassign-panel.tsx",
+          "status": "??",
+          "sha256": "c23c843c9f5a45f97a62a843f86bff6039b715ba92d893b8f10ed8f37d41d31f"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/project-profile-panel.tsx",
+          "status": "??",
+          "sha256": "01ead46bc148b395bd5e86198f07493ae28827fd3363d90b0c5f3892612b3a5d"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/spot-check-page.tsx",
+          "status": "??",
+          "sha256": "eb55487f9875d5897c0880aec8500530013ca4d6c1962185d86bf106bc772d5c"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/training-panel.tsx",
+          "status": "??",
+          "sha256": "d35880a268460cedb048d169334dcb5f1cbdfe9bcdee912ebf72390636bdaa57"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/training-rounds-panel.tsx",
+          "status": "??",
+          "sha256": "58f400f1fead6eb299ca267594ca44a272ad7edfd2fe185e509f2c62bbb5b3cc"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/training-write.tsx",
+          "status": "??",
+          "sha256": "24723f8222ee64c93848fbe573c4088eecade928fbce452b2ecb41a9fd6facc3"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/usage-panel.tsx",
+          "status": "??",
+          "sha256": "65e1730e7077eb065d3e5424b728c2c2741f0c3de10962e8ca86bc508f4c4750"
+        },
+        {
+          "path": "packages/platform-workbench/src/client/work-collab-panel.tsx",
+          "status": "??",
+          "sha256": "7f76be015ff2c6332fe9c7aa21ceb55746787f8bc1f801cca166a709bbf82036"
+        },
+        {
+          "path": "packages/platform-workbench/src/view-models/",
+          "status": "??",
+          "sha256": "941887eb9ec8cfab40b214f9f24853ddfb9368817c929653ad9f625c775aa799"
         }
       ],
       "tests": [
@@ -419,663 +398,1543 @@
         "packages/platform-workbench/tests/knowledge-review.test.ts"
       ],
       "unowned": [],
-      "fileCount": 29,
-      "groupDigest": "456394b1417add33dd0d580cf20faade6ca1d57b754226221a31eb4c1a89db96"
+      "fileCount": 34,
+      "groupDigest": "4f594eabdcd49fde65a72bf3a2ea878e6f7c7c48e0f188578ea784a07ea89e49"
     },
     {
       "id": "G6-tests-config",
       "title": "测试与配置：夹具、套件、构建脚本",
       "files": [
         {
-          "path": ".claude/rules/new-session-model.md",
-          "status": "M",
-          "sha256": "f2cc2d743357f9395df2e93826d3ab39bcc56393826a50b47cb81e3207f3bdf8"
-        },
-        {
           "path": ".claude/skills/dvp-training-loop/SKILL.md",
           "status": "M",
-          "sha256": "0c595459bfa7efe61d4d8937e81c909befed259e5fcf948628e09e7b21a11b83"
+          "sha256": "f410190376007337977a28c77f2a38b30b3b02f47c3c3a1944c02837451694a4"
         },
         {
-          "path": "fixtures/s1-listing-rerun/MANIFEST.json",
+          "path": ".gitignore",
           "status": "M",
-          "sha256": "d349930f6f3eae289317057f75a94f9c5333eb5af504b9a3974095f171446fe6"
+          "sha256": "25167862ac8f31b0584f6974628121ca1c8058fc606cc2ecc20239b6a097ed35"
         },
         {
-          "path": "fixtures/s1-listing-rerun/rerun-record.json",
+          "path": "apps/enterprise-workbench/package.json",
           "status": "M",
-          "sha256": "9fb0bfe315a8f3c020964ebbd62bde5421e7f3228aa906261c150da695db1609"
+          "sha256": "1ea9c185e7d8edf02148f0fad672762f21c3ead5f0069071d7210ee0ea21fc3e"
         },
         {
-          "path": "packages/platform-control/pnpm-lock.yaml",
+          "path": "fixtures/s1-pilot/MANIFEST.json",
           "status": "M",
-          "sha256": "a70bb497f7fe039bbe595f6c2bb53b3c35ab6487894c796c1c4e9940707e0be4"
+          "sha256": "2d4860d92b38de81b6e40839009279d7d65c6791ce2400aa54ec44bff1f7a229"
         },
         {
-          "path": "packages/platform-control/tests/audit-worker-lifecycle.test.ts",
+          "path": "packages/platform-control/package.json",
           "status": "M",
-          "sha256": "9f18cf0f1eef73f2163cf0a84cdd0521ba9f925dffb1fc928a92df78ba1f3887"
+          "sha256": "277672d04c1a31ee44989d440170ddba6b5fa852de16cdf0a0f6e0020b6d43e4"
         },
         {
-          "path": "packages/platform-control/tests/backup.test.ts",
+          "path": "packages/platform-control/tests/backup-knowledge.test.ts",
           "status": "M",
-          "sha256": "637561b309453aa4a5c145dd2877386e05920c13dc4427aad9a826fac11e80e6"
+          "sha256": "3382ffa0f90340c79043345e6b4fc9c9081c6778e98b8ebde7978b16579b670a"
         },
         {
           "path": "packages/platform-control/tests/bootstrap.test.ts",
           "status": "M",
-          "sha256": "c41ef212ba6bdcfea8d59e06918afb758e4e7a08999c76c9160bef2ac3363368"
+          "sha256": "bef4320d316ecbb30fa4b1c941498f9ef30a60e8324167959ffcdd2cb170213f"
         },
         {
-          "path": "packages/platform-control/tests/execution-domain.test.ts",
+          "path": "packages/platform-control/tests/clinical-role-output.test.ts",
           "status": "M",
-          "sha256": "3a8e323a896e13f5d4e67d8e4fb3c85876726b97873555cad6939f73dda773f7"
+          "sha256": "e841cf9561e9c24564ee2e00ce4a7f57fe501c549288cc9fb07b6d3e68d443d5"
         },
         {
-          "path": "packages/platform-control/tests/hardening-close.test.ts",
+          "path": "packages/platform-control/tests/cordis.test.ts",
           "status": "M",
-          "sha256": "b550ebb4e00ca310b5719936889f625961b348d89eda0e354b8596367030c440"
+          "sha256": "b2b85ffc1e46ff56df86ccfd851c0cd42f0e095eda0fde0c290a057f5a5396b1"
         },
         {
-          "path": "packages/platform-control/tests/learning-outbox.test.ts",
+          "path": "packages/platform-control/tests/d26-entry-wiring.test.ts",
           "status": "M",
-          "sha256": "1e64b67c101c2f65857fd5a465fe2b47ac0831004aa3149c84a2b77eba58219e"
+          "sha256": "b17c08292e20aa8eddb425d01595edc9effc130f39102d28dcc6be53068de9f7"
         },
         {
-          "path": "packages/platform-control/tests/run-knowledge.test.ts",
+          "path": "packages/platform-control/tests/helpers.ts",
           "status": "M",
-          "sha256": "8f009b8c674c484acc2a61a2d653846ca10644d3dfb8f0ac118e5571c8a9df0e"
+          "sha256": "4a2f123d94522bc80fa2cd197356f86a35fbc2f3c3473b8c7ea25b2acd9e3b52"
         },
         {
-          "path": "packages/platform-control/tests/run-learning-binding.test.ts",
+          "path": "packages/platform-control/tests/platform-config.test.ts",
           "status": "M",
-          "sha256": "b4f4e2486df422c32385f88a438b5f6d79d519e0de8f8067e86457bb6cf16fe8"
+          "sha256": "a869614dab4c1cab17953848cae228fb57e8deb3eb86c6fd813ba5558369c87f"
         },
         {
-          "path": "packages/platform-control/tests/storage-facts.test.ts",
+          "path": "packages/platform-control/tests/run-binding-acceptance.test.ts",
           "status": "M",
-          "sha256": "8f0f2fbc92270a965e058e5a84cb450d0a6306271c3ea16e2a7acc5a6d61829d"
+          "sha256": "fa53933b58b64824d7962ac378f168f1f35efdad50d96ab12e8933cdbded93dc"
         },
         {
-          "path": "packages/platform-control/tests/training.test.ts",
+          "path": "packages/platform-control/tests/run-knowledge-binding.test.ts",
           "status": "M",
-          "sha256": "6173222f5205f365065dfb41bc769f9f4a37ef1565a09ee72f500cacc5c9dcee"
+          "sha256": "170e9f2cf6807d760e7c5895416a7a54ca8be84750c1a8cd00d5475c7122c6fd"
         },
         {
-          "path": "packages/platform-control/tests/worker-isolation.test.ts",
+          "path": "packages/platform-control/tests/w6-extension-drill.test.ts",
           "status": "M",
-          "sha256": "630ed8d956ed47aaf7f6cb9fe9836d81351248598848b6e6c245355bc76b3809"
+          "sha256": "784530412ce7e7107abaae5eb2c1650b2a595916560405a55191fa626979714b"
         },
         {
-          "path": "packages/platform-identity/pnpm-lock.yaml",
+          "path": "packages/platform-identity/package.json",
           "status": "M",
-          "sha256": "6da9abca83f5d195d3d97dba915d2c9324c42dd494e585291150789fbf0e8ed0"
+          "sha256": "c5a70257b2b78f5da50dbbdc11331f8d677b7ce093e6d467ca0f0542e979a217"
         },
         {
           "path": "packages/platform-knowledge/build.mjs",
           "status": "M",
-          "sha256": "c8e64332c29e5ba51dff88f978e6c4ef3e1931ff6becc6e9252482e4733e6f33"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/acceptance.test.mjs",
-          "status": "M",
-          "sha256": "80f22674965526f026d616a8461f376a6b7a04f204ce92a2f2296a47c84849eb"
+          "sha256": "8bc9ec4dac2a3cd9b196918b7c24b6c73aa5d9b1684ebc2e129e296c47025d5f"
         },
         {
           "path": "packages/platform-knowledge/tests/backup.test.mjs",
           "status": "M",
-          "sha256": "9f4e9e432fd21094216ce9d42b308870ecd97f68e94579d5a84a2f00343794be"
+          "sha256": "1c45abe0b52ddd56ce0c2ce5ba29c6629c68f1e71923779a8063261db3b5c4b1"
         },
         {
-          "path": "packages/platform-knowledge/tests/binding-consume-migrate.test.mjs",
+          "path": "packages/platform-knowledge/tests/evidence.test.mjs",
           "status": "M",
-          "sha256": "bc445c369fcda4946aea71224d9be04cd0cd79216473378c62a9d6ffa1f7bdd5"
+          "sha256": "85137f591076a6c6e5c40dccfcd19ef8664d4bac86408df1e632d659cb1a708a"
         },
         {
-          "path": "packages/platform-knowledge/tests/binding-consume-pinned.test.mjs",
+          "path": "packages/platform-knowledge/tests/manifest.test.mjs",
           "status": "M",
-          "sha256": "a7dd52999f797a624ceee853b5e5faa82e39b7f23e39cb6caa83deb5f0444e67"
+          "sha256": "240645ac491091e2141e927d5636d480ac3e667e47bab5950ba37380dc75e52a"
         },
         {
-          "path": "packages/platform-knowledge/tests/binding-http.test.mjs",
+          "path": "packages/platform-knowledge/tests/retrieval-contract.test.mjs",
           "status": "M",
-          "sha256": "648fb344d9cc035bbe596135a9a0d632da53a534c5672b7c759d988c21f96442"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/binding-service.test.mjs",
-          "status": "M",
-          "sha256": "eb77a9c7ff9e0759ecb19aedea0193bb3656cd93d960ea609afad8001c9c5aef"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/capture-topics-cardmeta.test.mjs",
-          "status": "M",
-          "sha256": "72ce897b6dae3a3c6216b68b7327b57a196c32803e30a018d5fb082f7082006c"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/claim-evidence.test.mjs",
-          "status": "M",
-          "sha256": "85e4ddc32187968d5922d744f34629cd20b78b15825d3b41d84807ce2a2d613f"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/experience-feedback.test.mjs",
-          "status": "M",
-          "sha256": "0ea4e149470b06c6b9bb9e6a31fd18883d0ba35a4f92a46fc39c4ed86d7996b3"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/governance-close.test.mjs",
-          "status": "M",
-          "sha256": "422b817aa9f1275f08400c006342ed38d35717a93a5fbfebba8b83de1af4c2e2"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/http.test.mjs",
-          "status": "M",
-          "sha256": "21755adcb4951b2a20f82f70e73730e56681db8248dc44277a9ca05c5b968130"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/isolation.test.mjs",
-          "status": "M",
-          "sha256": "9e60be3882592864d5bd9c9baed9428bb4ceaa75c3d6cdb38470b5d087631057"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/learning-cases.test.mjs",
-          "status": "M",
-          "sha256": "99f86d1ea19539019663d82fd0e07005a3dfcb4bbc12c8f02fc08bcde19251b1"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/learning-protocol.test.mjs",
-          "status": "M",
-          "sha256": "731b8a59d5ed0270f1cec2f51e21020d8005285bf8c82504a06b29e4153dec72"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/pinned-snapshot.test.mjs",
-          "status": "M",
-          "sha256": "a8e7d260c9271b76d28b873e956ec88d4e37e016339e216ade792a566923a729"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/publish-consume-activation.test.mjs",
-          "status": "M",
-          "sha256": "d514632b82565d230bb9507bc5d10c71ed7f7a603c3f3abaf5ab93c9360bc549"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/releases.test.mjs",
-          "status": "M",
-          "sha256": "b0e7b5b9672f836306cef5a0596ea6ba530b3c2be38b7ba58b144d5502b06656"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/remediation-metadata.test.mjs",
-          "status": "M",
-          "sha256": "4ce74cd4a0c0e7b67e5c3527dd16567fc2f96a8c81f3c5208c434f1bf8d3c816"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/remediation-safety.test.mjs",
-          "status": "M",
-          "sha256": "3dd0cc8a1263f1a454b971e85d93e5596fc4beecdc881040e226fb84d3440477"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/snapshot-readonly.test.mjs",
-          "status": "M",
-          "sha256": "e2caac7f728be13f789f396cd90241877d37ec4bdd8ff458a8fc693b1ef4462b"
+          "sha256": "a328922ec342bf4c6b1e691c346513cc94c29dc9f5a8c1a15ff876d49c8954af"
         },
         {
           "path": "packages/platform-knowledge/tests/store.test.mjs",
           "status": "M",
-          "sha256": "068687b20964a768a73d4925f5a83d98838c2e33a16e189c44cd41a4d0bb5e56"
+          "sha256": "c7fa896c979c99adf8106a3d1bf39a8a170f9bbc75383aa5030dcae2653c440f"
         },
         {
-          "path": "packages/platform-knowledge/tests/validation-receipt-cas.test.mjs",
+          "path": "packages/platform-runtime/package.json",
           "status": "M",
-          "sha256": "424a1e3448189d3c0aac718874cf51d1baf2573e66b509400884e98675556932"
+          "sha256": "36ae2a91974ca2aa1777209c86a6154fdd7b10894fc51d9df6499c0b8e4dc81c"
         },
         {
-          "path": "packages/platform-knowledge/tests/validation-receipt-identity.test.mjs",
+          "path": "packages/platform-workbench/pnpm-lock.yaml",
           "status": "M",
-          "sha256": "df48943167d1494b2c21ee850485ae0feec8c510cf1f41cf92d5f2cf81f9099d"
-        },
-        {
-          "path": "packages/platform-knowledge/tests/validation-receipt.test.mjs",
-          "status": "M",
-          "sha256": "660de0a526173af5011aebbe86e574fa7c71f8a518b43b8b445000071b6b7b41"
-        },
-        {
-          "path": "packages/platform-runtime/pnpm-lock.yaml",
-          "status": "M",
-          "sha256": "6da9abca83f5d195d3d97dba915d2c9324c42dd494e585291150789fbf0e8ed0"
-        },
-        {
-          "path": "packages/platform-viz/pnpm-lock.yaml",
-          "status": "M",
-          "sha256": "afbfd9ff0ad00c2b79a5c7000cb6df8528f810fe835eedb13f88724e000f38b1"
-        },
-        {
-          "path": "packages/platform-workbench/tests/api.test.ts",
-          "status": "M",
-          "sha256": "390eb4c394a503c0b8a6a516bd231916ee455bb312490962be661099dbfbdf3b"
+          "sha256": "9a6bdad77e54cf38d59decf34c6a33f33a45d02447a447181c19d31bf5140e8f"
         },
         {
           "path": "packages/platform-workbench/tests/client-bundle.test.ts",
           "status": "M",
-          "sha256": "1f935b6c3adee59ea5fdaf8621c79124aab9b57db5c061bbe9e733f2a6e30dfb"
-        },
-        {
-          "path": "packages/platform-workbench/tests/conversation-application.test.ts",
-          "status": "M",
-          "sha256": "d1fe307a813a04c219982e954c096c541e2a8e56bf0406e5345a3a6e20595fa5"
-        },
-        {
-          "path": "packages/platform-workbench/tests/embedded-views.test.ts",
-          "status": "M",
-          "sha256": "e6bc746a953f0bf22f53c89f0404534c60cd77274d21d4fa4364e7d1cda78250"
+          "sha256": "beee176b5b8ff22e8aaf03ec3581a130f97ef043849df7d7350dd357704650f2"
         },
         {
           "path": "packages/platform-workbench/tests/host-proxy.test.ts",
           "status": "M",
-          "sha256": "55be37be23916d1f3fbf9f3d5f272d3c21e05f00be007992a7bb03e02abce4fc"
+          "sha256": "9f274b4fba02e8f401387b933db23b2715e9fa2f6cd41b05a4fb92e34dcecda2"
         },
         {
-          "path": "packages/platform-workbench/tests/model-route-host.test.ts",
+          "path": "packages/platform-workbook/package.json",
           "status": "M",
-          "sha256": "6e8ec3e496a89aae49291fd71720db1d6fbb4b8ab10cac2b4cc6d887e699ac0c"
+          "sha256": "8f19a7fb1c85fd88af4987de5f05d4ec0088426a9cc9f4caead8fcc2b474548c"
         },
         {
-          "path": "packages/platform-workbench/tests/model-route-sync.test.ts",
+          "path": "plugins/dm-dvp/application.json",
           "status": "M",
-          "sha256": "b91c807692ee988c23a6187c6d54a34496f43a7bcb400e6223ec56f0d89cdfa3"
-        },
-        {
-          "path": "plugins/dm-dvp/knowledge/manifest.json",
-          "status": "M",
-          "sha256": "0fa571771c8069fafcfd581fd231367b454242044b2bc6436d5125b647b70eba"
+          "sha256": "1f6140614ff3c18b9584fde3adc9c0d794f8d51d535a5ab46af8aa1b3d03bd63"
         },
         {
           "path": "plugins/dm-dvp/package.json",
           "status": "M",
-          "sha256": "cde82fd24bc6dbb2126771553c57adbc57493a2f6fe5fcc900104dcc9b417554"
+          "sha256": "ad80da70da8a97f61988cd0839187018540568415e50b698353cbbba57eb5bbd"
         },
         {
           "path": "plugins/dm-dvp/pnpm-lock.yaml",
           "status": "M",
-          "sha256": "bfe616eda4edfad793b2c919645d7fbce56ea36773f73139992cee328cd303e7"
+          "sha256": "f115b0e18c722937e64b2f2a84ef43e885d911426c4be7146ead32e24622ce32"
         },
         {
-          "path": "plugins/dm-dvp/tests/column-fidelity-final.test.ts",
+          "path": "plugins/dm-dvp/tests/independence.test.ts",
           "status": "M",
-          "sha256": "9742b4ef5271bfe48f5b9d4d6a003a35b7852b95d899f14b13fd239a2a76ab1b"
+          "sha256": "99c909b4616e8ed82fa8a8fbb5aa653b2d857183f65d6b4f2fd19fa67c06fc01"
         },
         {
-          "path": "plugins/dm-dvp/tests/inputs.test.ts",
+          "path": "plugins/dm-listing/application.json",
           "status": "M",
-          "sha256": "a9e3cacf70592bca028cf3199edbc2f429b8b799d4a92ec79aa2d77a9e31c834"
-        },
-        {
-          "path": "plugins/dm-dvp/tests/knowledge-capture-shape.test.ts",
-          "status": "M",
-          "sha256": "fdee6af1a532d1be4fbcbc2f73b68c26d12b6f5350d914acf862ffc74530996d"
-        },
-        {
-          "path": "plugins/dm-dvp/tests/knowledge-tools.test.ts",
-          "status": "M",
-          "sha256": "5844b4ec8adb645585aadd37ac3f92b7a8158c5d8e29030db0011e202f8d9723"
-        },
-        {
-          "path": "plugins/dm-dvp/tests/knowledge.test.ts",
-          "status": "M",
-          "sha256": "6820da9db43a4402b13c39b409557730ed3b04934209dc649b684b2f157fef25"
-        },
-        {
-          "path": "plugins/dm-dvp/tests/template-side-residual.test.ts",
-          "status": "M",
-          "sha256": "9aa0d7c97b8907d006adb00102f6996f721cee3525413470ea69efdf26ab714a"
-        },
-        {
-          "path": "plugins/dm-dvp/tests/template-transplant.test.ts",
-          "status": "M",
-          "sha256": "028efa1ef652c4ec605b010775528cfe3f03fc367d29698608a6ae177ceae07d"
-        },
-        {
-          "path": "plugins/dm-dvp/tests/tool-contract.test.ts",
-          "status": "M",
-          "sha256": "fbd0f514b9b374491220780cb1470df97e397731375b8bc8420bfb55d7b7fef8"
+          "sha256": "acb459496b82c66c52c347a290c1eb0636764389e77d1e072c5da76d4e2a509e"
         },
         {
           "path": "plugins/dm-listing/package.json",
           "status": "M",
-          "sha256": "16975daa2fc8d216662b6cb4b7d92836ee0729d092021b12c5623a2c87185bc6"
+          "sha256": "45ca937910e68f75fd37e44907de62609b5ac09d73487a284eaf7ea983b41422"
         },
         {
           "path": "plugins/dm-listing/pnpm-lock.yaml",
           "status": "M",
-          "sha256": "e00ae33db8256f72954f3240f19d33195ecd11c7e2a9d4fd97e99d47522e5510"
+          "sha256": "4a2d304172f5b22533f352b988a67332a2c49e6f6fe81d7b49394558063da9a3"
         },
         {
-          "path": "plugins/dm-listing/tests/knowledge-loop.test.ts",
+          "path": "plugins/dm-listing/tests/integration.test.ts",
           "status": "M",
-          "sha256": "747d9701b77fce1e48084a5feb4beec9c05a012e9fe06ba1086f0b3dc7c84467"
+          "sha256": "2e91d2b1ea79df29a93a372fb18012211035b3780bf06ed8ec91a84599f910d1"
         },
         {
-          "path": "plugins/dm-listing/tests/platform-knowledge.test.ts",
+          "path": "plugins/dm-participants/application.json",
           "status": "M",
-          "sha256": "2b8dacae7166840642e9a07d39d365f219a85ce4ed7948ff9de5cbf63128399c"
-        },
-        {
-          "path": "plugins/dm-listing/tests/tool-contract.test.ts",
-          "status": "M",
-          "sha256": "c487164e103019d1e3fbec2c075cef1cc9f6040b2295313c23561a7079b51dcc"
+          "sha256": "5b14d66f8ff7b8926fa42a9e6d58d6ec2d7112a31ce922a619bbfb404349c36f"
         },
         {
           "path": "plugins/dm-participants/package.json",
           "status": "M",
-          "sha256": "d3f565ccdc45fd7164eac34405b0b931807036969240e7143c3105173c580206"
+          "sha256": "15da73af57ba1bdec613997e21fda8e69257ec701f164c6f8bdd3a501bfaa379"
         },
         {
-          "path": "plugins/dm-participants/pnpm-lock.yaml",
+          "path": "plugins/dm-participants/tests/artifact-isolation.test.ts",
           "status": "M",
-          "sha256": "a2838470725c54af2a97136c2dd50be8efaaa9233d79c36fff544ea4fcff5640"
+          "sha256": "459f93541d2839543a0dc0e2e2ccea027b16791d290df18ad707b1cd85caad4e"
         },
         {
           "path": "plugins/dm-participants/tests/host-errors.test.ts",
           "status": "M",
-          "sha256": "60e4586d0611bb679381d2775e7eedc4a5115e1b40b15decb92bb383ab8c58ea"
-        },
-        {
-          "path": "plugins/dm-participants/tests/knowledge.test.ts",
-          "status": "M",
-          "sha256": "ea2762738b7ccec9011a6a0cd7374f1057127d347e195ce61f9f8cc8b4686c29"
+          "sha256": "3c9d527f3c30d641bd2a9b82cb404d5dc44ca376a983b4a2526b6c824359c1bf"
         },
         {
           "path": "plugins/dm-participants/tests/pipeline-errors.test.ts",
           "status": "M",
-          "sha256": "5849b0042a53e2dad1afbcfc4f957b8db25763a6dafd12cf66d65cf363db88ab"
+          "sha256": "918c287aada4d9c332fdddee6bb4e6750e2f5becf69f4a1e86ebed3415e5dc48"
+        },
+        {
+          "path": "plugins/dm-viz/application.json",
+          "status": "M",
+          "sha256": "9733aea38a30da6e171082b7dab8032a03fbf6fe20d11766ba4bec5706e72661"
+        },
+        {
+          "path": "plugins/dm-viz/tests/artifact-isolation.test.ts",
+          "status": "M",
+          "sha256": "c48a908b9c776fa788d05d6322085ad55a37a40d6ee6c9f6c4c5f828ae1707f3"
         },
         {
           "path": "plugins/dm-viz/tests/host-errors.test.ts",
           "status": "M",
-          "sha256": "b38b3df87a100b256593d4dab568b79c6768c9640b7a96a00c8379aeea767c01"
-        },
-        {
-          "path": "plugins/dm-viz/tests/knowledge.test.ts",
-          "status": "M",
-          "sha256": "e275358b84039ef7ddb80f8b7a500df5e46cdff03b07080ee50be1667fa4cef4"
+          "sha256": "9a482e0bd336a55393d1555068ffba9a4633b0b0c215c12abd978e2cab04a7fa"
         },
         {
           "path": "plugins/dm-viz/tests/pipeline-errors.test.ts",
           "status": "M",
-          "sha256": "1e45d2634855b93dd47e906442ef129dcdf4a9038554e13aad65ac2310130a3b"
+          "sha256": "8cf7b22adf31081f7488dfd80a0e1353d255197709b32c13fed7b6cf2b292662"
         },
         {
-          "path": "scripts/accept-knowledge-roles.mjs",
+          "path": "scripts/accept-enterprise-harness.mjs",
           "status": "M",
-          "sha256": "8a18086d48e9169049c5c823736d2311b006a2dabe3aab0e0be5627505440784"
+          "sha256": "763a7e359af47a5ff235a5b3bd8e2c1cc78d52d905a747175a63d4ab690a44df"
         },
         {
           "path": "scripts/drill-backup-restore.cjs",
           "status": "M",
-          "sha256": "ab65ed56b1fb1f468fe1747dbf8d891cbd6b6ecde93efe28594371ea49c15836"
+          "sha256": "528ecaf69c1f5930d7fe793d3566e6cb93a18db7bcb01be7bd9e995011bc60e1"
         },
         {
-          "path": "scripts/dvp-eval-90.mjs",
+          "path": "scripts/sdk-acceptance/overlays/overlay-ask.yml",
           "status": "M",
-          "sha256": "1101c00005424f3a0c9a96bcfe8c991128e307f488d71136f5dc8fae3b77fd1d"
+          "sha256": "335359f4d83d0cd9c01b9ca8cdc64695326c813bf50a2756f885850dcec105ef"
         },
         {
-          "path": "scripts/dvp-training-cleanup.mjs",
+          "path": "scripts/sdk-acceptance/overlays/overlay-basic.yml",
           "status": "M",
-          "sha256": "7db4d8d24f8a45988493d7a939a8377ca2b02feed3ce3de43a1222a5edbea08e"
+          "sha256": "76bbc90f1cf113676a82d2ea568bd04c547e940e4d91c3087207b473af967e94"
         },
         {
-          "path": "scripts/freeze-rc-manifest.cjs",
+          "path": "scripts/sdk-acceptance/overlays/overlay-tools.yml",
           "status": "M",
-          "sha256": "5f803fa859dafcf27759450b25d9f37beaf4b20836a2a9ea64e54c8db3c60de6"
+          "sha256": "e030927647b88ffd650ae8ca133d6c3ed1172cccb2b2f7fe72eed47488e318fa"
+        },
+        {
+          "path": "scripts/sdk-acceptance/run-all.mjs",
+          "status": "M",
+          "sha256": "0912e2256c6bcf4c8eeab9931de3bf7ed03ab199054094c9336269f9c68d88a8"
+        },
+        {
+          "path": "scripts/sdk-minimal-e2e.mjs",
+          "status": "M",
+          "sha256": "1138814929eaa819e9c6febf473d01ffe16121e2b94d683853274d6f1b7d2be0"
+        },
+        {
+          "path": "scripts/sdk-minimal-e2e.overlay.yml",
+          "status": "M",
+          "sha256": "6f8e7fea4955477f494331290092e9fc53983fcfdfd67ec109661f4ee6a25116"
         },
         {
           "path": "scripts/verify-all.cjs",
           "status": "M",
-          "sha256": "de6d9cd0b9477c80466885a6c9f6e70c0b74ba73c618cd40b8e80d8bda25002e"
+          "sha256": "5d6ad0680c050921d2f173f3c33192b221d74909c60bd20b1de681cca413ce2d"
         },
         {
           "path": "scripts/verify-all.test.cjs",
           "status": "M",
-          "sha256": "77276a1fac66fbed229dcf669deb114601299ff44242c2fae467cfdf025f1ab5"
+          "sha256": "0b976f1957ccfa5957e2e1c9e63947da604c8e7a306750526e7179f38658cbf7"
         },
         {
-          "path": ".claude/skills/dvp-train-cycle/",
-          "status": "??",
-          "sha256": "2a3cb38db4b6f618c555a48506a3cb863b577c954eff7b96142383f5d132a4cc"
+          "path": "scripts/workbench-deployment.cjs",
+          "status": "M",
+          "sha256": "a0e77764d2a6199b417b5b241bbdb90975e84f7b26ccc63d01c33856945b3d4c"
         },
         {
-          "path": "fixtures/run-binding-vectors.json",
+          "path": "packages/platform-control/tests/app-accountability.test.ts",
           "status": "??",
-          "sha256": "e90f8da5a5afbf0a185e967d96f30a17e3be98c4dd687765c6f8e9ad234d3566"
+          "sha256": "46132dc8c94ac0aece63a613c0319db69f7bc232b598fec50a5db7d998d0609b"
         },
         {
-          "path": "packages/platform-control/tests/backup-knowledge.test.ts",
+          "path": "packages/platform-control/tests/attempts-persistence.test.ts",
           "status": "??",
-          "sha256": "d117516c9ff1e593de954616ab2bb50b974a9067acf604225489a3a17c84556f"
+          "sha256": "b9b952e3b15ecda294c03abc6604bbdbecf4857224e3ccc26844d3b7a9571b02"
         },
         {
-          "path": "packages/platform-control/tests/knowledge-review-http.test.ts",
+          "path": "packages/platform-control/tests/audit-integrity.test.ts",
           "status": "??",
-          "sha256": "9710013aed82893d033071c8acc8fbc1a109afa12a8becb83934da7a43231134"
+          "sha256": "e05f4f7e97d08c0c4375a5eefe152b55c9af13482758691d04d8230c7f0147cf"
         },
         {
-          "path": "packages/platform-control/tests/model-default-generation.test.ts",
+          "path": "packages/platform-control/tests/audit-recorder.test.ts",
           "status": "??",
-          "sha256": "a7ef496d3c78bc66c4be1f2ec45ea53669b4d0cc11bcaac95587e386bd842acf"
+          "sha256": "c35d1ba500783e4260bfc758f713f72044428f98f2f5d9a87da0aadf5596a7cb"
         },
         {
-          "path": "packages/platform-control/tests/off-arm-authorization.test.ts",
+          "path": "packages/platform-control/tests/audit-routes.test.ts",
           "status": "??",
-          "sha256": "afb6d9ccf1b5873fae96ca5df37c5ad786bf18687e101f0a456312d578d3309d"
+          "sha256": "0efe6eb9636a5fe2a0d99439f9cd2ae8ca7ddd6832d41fa291a5907f5d85bfe6"
         },
         {
-          "path": "packages/platform-control/tests/outbox-claim-fence.test.ts",
+          "path": "packages/platform-control/tests/audit-wiring.test.ts",
           "status": "??",
-          "sha256": "789d125812e9136ddbfe69640d08516e37f4baa07cf44e8c7826127d6287cce7"
+          "sha256": "012e68a21fbc596807666cbc23177f46709a00f2bf19f6308783ebb0e19ba552"
         },
         {
-          "path": "packages/platform-control/tests/project-ledger.test.ts",
+          "path": "packages/platform-control/tests/auto-disposition-recorder.test.ts",
           "status": "??",
-          "sha256": "c91ce8cf57f3a6b56f70a6a0f6cb563fd6f738d1419f8621e542a2258765fedc"
+          "sha256": "ca42271ff05b0e64ca436a5fdf2e69c85b86b296e77a7abee85ed361248ce706"
         },
         {
-          "path": "packages/platform-control/tests/role-accounts.test.ts",
+          "path": "packages/platform-control/tests/auto-disposition-wiring.test.ts",
           "status": "??",
-          "sha256": "32ebbc5f1b034032fab741c2b28239dd4683f265ba9a41ced7b9ad884bd76655"
+          "sha256": "ecffc99346304c3ca4a1cb3d144b03f0d016b00a342e9375ce8616aa615fecfe"
         },
         {
-          "path": "packages/platform-control/tests/run-binding-acceptance.test.ts",
+          "path": "packages/platform-control/tests/autonomy-audit-count.test.ts",
           "status": "??",
-          "sha256": "3388bb7e10017b5bbe35d4d88702b00d2476c9770b7f694a332b741031c30159"
+          "sha256": "85c2097edf9e1874e4191ac5714503d40700851786800b7c82200591f82844b1"
         },
         {
-          "path": "packages/platform-control/tests/run-binding-cross-run.test.ts",
+          "path": "packages/platform-control/tests/autonomy-audit-qa.test.ts",
           "status": "??",
-          "sha256": "eb5e91e0960705856c98f005d585f16d95e3af821f59911b4c92f694f554fc12"
+          "sha256": "e2ce3598129a7763c36f380d6be27a44a84ac1a2a06422aa5acc276af9f045c6"
         },
         {
-          "path": "packages/platform-control/tests/run-binding-delivery.test.ts",
+          "path": "packages/platform-control/tests/autonomy-audit-store.test.ts",
           "status": "??",
-          "sha256": "61385521909bb83a4b22cb2bc6a005c1998304de6c05d153445bb9e3aada6fc2"
+          "sha256": "50d887f13993b1c5987c1dd2366eb991c39bc60e5c74ec436d597c0c2e65abb2"
         },
         {
-          "path": "packages/platform-control/tests/runtime-adapter-contract.test.ts",
+          "path": "packages/platform-control/tests/autonomy-control-ports.test.ts",
           "status": "??",
-          "sha256": "400fb9d9a1d6d8c05d762c802e5196217549d4e6ff76b85fdec3f6b3a4da397e"
+          "sha256": "642846b2cd19cfcaeef39dacc4c2badb317bd9e3a1749955a17a64374968c99c"
         },
         {
-          "path": "packages/platform-control/tests/runtime-adapter-parallel.test.ts",
+          "path": "packages/platform-control/tests/autonomy-evidence-ports.test.ts",
           "status": "??",
-          "sha256": "9ad732f5dec2dbbade3a4b4334a8f94132a52f7898c812ea733e62ff1459baa8"
+          "sha256": "f5733fcc2cdc39f848e3bbf253e8d2ee518418e77638f186c474fd968b6014ec"
         },
         {
-          "path": "packages/platform-control/tests/template-proxy-http.test.ts",
+          "path": "packages/platform-control/tests/autonomy-override-gate.test.ts",
           "status": "??",
-          "sha256": "4155116e7179d128e7d7f80773dc0ae37e70d80080f04ca00d9271ef1aac38f4"
+          "sha256": "86acd35e75d80e9d83805a09c60febbadd6575ec5ca1f6395156b337893515e7"
         },
         {
-          "path": "packages/platform-control/tests/worker-close-proof.test.ts",
+          "path": "packages/platform-control/tests/autonomy-port-fixes.test.ts",
           "status": "??",
-          "sha256": "d40e5310a6bca8f0f7edc9f3f7e9de26322e227a34851e7aeb16845b6f888619"
+          "sha256": "3106fe123d62a69cbe7af571e736779b1d667138aaa1261ba8f9898cb0a1402f"
         },
         {
-          "path": "packages/platform-knowledge/tests/activation-bypass.test.mjs",
+          "path": "packages/platform-control/tests/bind-intent.test.ts",
           "status": "??",
-          "sha256": "c25ab6081a601d8f42087410b23d0543bed5d92eabc7102904ee4d3bb6c354fb"
+          "sha256": "f55600bf96ba94b6239d14c03da990081d0d8d51b6132f0e4c18d000b4682297"
         },
         {
-          "path": "packages/platform-knowledge/tests/audit-anchor-external.test.mjs",
+          "path": "packages/platform-control/tests/bind-knowledge-handler.test.ts",
           "status": "??",
-          "sha256": "c6f17ee6e61f56f02836acbdc37e141c6a795e6bc4468480960e54fe6723b1e6"
+          "sha256": "e0361d423b79af0a830bb22ec472a476a911f9896496802f1c3a84d9ee7afb3c"
         },
         {
-          "path": "packages/platform-knowledge/tests/audit-chain-hardening.test.mjs",
+          "path": "packages/platform-control/tests/bind-knowledge-wiring.test.ts",
           "status": "??",
-          "sha256": "2ab81356384976adf620b2cdb3262ff6ec9fb60c83a0c849b7c7e345dd01ef4c"
+          "sha256": "7a7d871fcf57f682bd7cc275313057331050d097b93e082ad916f41a94dd71fb"
         },
         {
-          "path": "packages/platform-knowledge/tests/audit-chain.test.mjs",
+          "path": "packages/platform-control/tests/budget-degrade-pump.test.ts",
           "status": "??",
-          "sha256": "c5e6f75014f4194a50dc0ba6690409dd60192908172e6c9e95797ccfbfa33a1a"
+          "sha256": "268ee871e4d414e429d2320e0b20deb6007e7a9ab72a8f6ec811a428f22d2dc8"
         },
         {
-          "path": "packages/platform-knowledge/tests/audit-race-worker.mjs",
+          "path": "packages/platform-control/tests/budget-degrade-wiring.test.ts",
           "status": "??",
-          "sha256": "07df9dc7085e53ac9bcd77782d4fbd705ce4651abc2e8eebe51197404c2c4495"
+          "sha256": "58d00d01f048c66a10d824c33ee3a236a00f3d8213480966f11155d67f34ece7"
         },
         {
-          "path": "packages/platform-knowledge/tests/cordis-release-policy-wiring.test.mjs",
+          "path": "packages/platform-control/tests/candidate-provenance-wiring.test.ts",
           "status": "??",
-          "sha256": "fcc4c4ef3f1a5c486c3c7f0b2eddc1c1fe1594165ec4ce5c80f7afebb8bce6e1"
+          "sha256": "167637bd640c9e07102a9a2ca1bafd63ca0d85715913896ff4fbc779ad7994f5"
         },
         {
-          "path": "packages/platform-knowledge/tests/executable-claims.test.mjs",
+          "path": "packages/platform-control/tests/candidate-provenance.test.ts",
           "status": "??",
-          "sha256": "a22f7263d442529e8f8020b4fe4add8b45c8ce1048f0f698e4879b96c0c729dd"
+          "sha256": "9fbd9b8a8375e8ba9fea158001806767e83b6b83b9bb8cbface47bea29c20312"
         },
         {
-          "path": "packages/platform-knowledge/tests/release-policy.test.mjs",
+          "path": "packages/platform-control/tests/candidate-revision-check.test.ts",
           "status": "??",
-          "sha256": "4ab6ed34f5f598c5c9d27cdae2f8ef3ca45facb49cb02eedb737d18672cd4967"
+          "sha256": "d43a545d986a9dbe97d970f860383cb31638d0366500d3bb3bd02d36e1eafa02"
         },
         {
-          "path": "packages/platform-knowledge/tests/review-candidates.test.mjs",
+          "path": "packages/platform-control/tests/candidate-revisions-injection.test.ts",
           "status": "??",
-          "sha256": "2e0bd999f67a78b6312646cc9c7d70a772a2156a6b60d06b4bbe9f865d7b2f29"
+          "sha256": "e486da92797a079ef04022104af4dedf2b13462adb05f7aa227e2d56133ac13c"
         },
         {
-          "path": "packages/platform-knowledge/tests/run-binding-file.test.mjs",
+          "path": "packages/platform-control/tests/change-report-wiring.test.ts",
           "status": "??",
-          "sha256": "6f1e51869cfa55605625c66e30920474b4a4f18ed6885f40a0567d667f462478"
+          "sha256": "eb4cf28a14b9cc21f6f9f509fb13124338d82ed6adc735d19d61fa8a68efdfbb"
         },
         {
-          "path": "packages/platform-knowledge/tests/scope-and-pointer.test.mjs",
+          "path": "packages/platform-control/tests/change-report.test.ts",
           "status": "??",
-          "sha256": "4b050023d152dc346b5a46a64c3701c9fe8bf5247d24606d7cc1eb8336d8021d"
+          "sha256": "265a0496220de1bf3e7dd7f6516cb39b51c6eb210877163714e252bf66e41eaa"
         },
         {
-          "path": "packages/platform-knowledge/tests/template-registry.test.mjs",
+          "path": "packages/platform-control/tests/command-outbox-store.test.ts",
           "status": "??",
-          "sha256": "38f3e4355df6b350bf034b5cbfa9bbc46a23e0d5a1145d6172812f2ff9571802"
+          "sha256": "1dc66770e7cbfd5300c1c036f9eea2f4c3732760fa5c6de64e5d78ed0a43a17e"
         },
         {
-          "path": "packages/platform-workbench/tests/knowledge-review.test.ts",
+          "path": "packages/platform-control/tests/completeness-denominator.test.ts",
           "status": "??",
-          "sha256": "4a12ee58d0a821b713e5a99665ca62fff402bfbf294e326052460fc58a56bca2"
+          "sha256": "18eaf9cc90fdb01488e7740de49d09106f818b29e8e10880a5a7eb604de026af"
         },
         {
-          "path": "packages/platform-workbench/tests/model-default-message.test.ts",
+          "path": "packages/platform-control/tests/config-autonomy-keys.test.ts",
           "status": "??",
-          "sha256": "ae314b632c1fbd48c1f5826668755bdd520e23bc23459fa1bb65f0dffbf332a3"
+          "sha256": "ee22a36fe7bc2ab2be04ae6201e21c2832ea312af2ea29d1f94d3ca322b08059"
         },
         {
-          "path": "packages/platform-workbench/tests/session-history.test.ts",
+          "path": "packages/platform-control/tests/connector-contract.test.ts",
           "status": "??",
-          "sha256": "c945b9c4dc795ae1cbcf0f37b609089bdb25b7f56193dc099b587b495ed7de63"
+          "sha256": "a403adc3105f335f234c7342cfd26b06cb566333d7a157857115159308555ae2"
         },
         {
-          "path": "plugins/dm-dvp/tests/coverage.test.ts",
+          "path": "packages/platform-control/tests/coverage-matrix-input.test.ts",
           "status": "??",
-          "sha256": "e18e02d7e072e3b85203e203c5a61b7c75e7719a6f6410c3e672e9669a2469e9"
+          "sha256": "b5972a78bc86341ec20957e9850010ca64961c4f4844012c50170bebdba99342"
         },
         {
-          "path": "plugins/dm-dvp/tests/template-h02-02.test.ts",
+          "path": "packages/platform-control/tests/decision-gate-autonomy-override.test.ts",
           "status": "??",
-          "sha256": "f636a1b6ce175a485dd5fad54f6ec03ec6a9f3bc4ed4109408067b3478c754a7"
+          "sha256": "c87ed37b95f80ad785fcc951320b2f8852c21b4af31f8aac789176195dd01cd7"
         },
         {
-          "path": "plugins/dm-dvp/tests/template-registry-migration.test.ts",
+          "path": "packages/platform-control/tests/decision-gate.test.ts",
           "status": "??",
-          "sha256": "fc7bba543e9172a5c4ec695e076892c3d6189ff7aa49a816f3e023a9e2fea0f3"
+          "sha256": "07188cea14eee0259ee6aa44a491277c37c1b24c9c506fca25dba8bfb697f079"
         },
         {
-          "path": "scripts/accept-enterprise-harness.mjs",
+          "path": "packages/platform-control/tests/decision-outcome.test.ts",
           "status": "??",
-          "sha256": "cbf8eca0d5bd6d60d5cf092edab91e5b6ac2976ebeaddb3bcf0c1105579124bd"
+          "sha256": "99ecad7262268b975a6514a722f6829f3b2833fcac0f9f66d403c486e636ad4d"
         },
         {
-          "path": "scripts/autonomy-rollout-drill.mjs",
+          "path": "packages/platform-control/tests/decision-package-fixes.test.ts",
           "status": "??",
-          "sha256": "33511d2e3219a7af35cc9bafc8b5cbe1c092a388bf9e58f2452c56f785a5fd7e"
+          "sha256": "d0ac6b7846e0ee4df8a1c985d7849dc1215a9f4e9f85e56bdf5597f855376e04"
         },
         {
-          "path": "scripts/backup-cadence.mjs",
+          "path": "packages/platform-control/tests/decision-package-flow.test.ts",
           "status": "??",
-          "sha256": "75f1f5e162908b2de46abf7cef6c94dd3cda11955e2fec3bc669103e27cd7a33"
+          "sha256": "535683043e2f64253eb501ea4a32081c96eb6cfc0b15095249bc799df9fb942a"
         },
         {
-          "path": "scripts/clinical-qc-readiness.mjs",
+          "path": "packages/platform-control/tests/decision-package-service.test.ts",
           "status": "??",
-          "sha256": "1fb7caa425231b03b925a25057d7a06715438e7962b1c77e5796b24a6a99da62"
+          "sha256": "905feaab52f1355e4c998484a3a28cdedb336cc06e34a833ca87191f8f24b82b"
         },
         {
-          "path": "scripts/dvp-arm-comparison.mjs",
+          "path": "packages/platform-control/tests/decision-package-store.test.ts",
           "status": "??",
-          "sha256": "2a108854ce105ee4e54d1c1eb6a90099918d585f131af931599724e4e937d013"
+          "sha256": "619c44954d0d91e3619b05cdd155dcf87f0f78663ad39f530a0a1581c14fa7d4"
         },
         {
-          "path": "scripts/dvp-round-comparison.mjs",
+          "path": "packages/platform-control/tests/decision-routing-sources.test.ts",
           "status": "??",
-          "sha256": "ae23858cba4a7528d3cf5880583cd67f33b0084e8edc34e6e063a6e7332cc395"
+          "sha256": "ccb2002991b5798f5173dfc45c876eefb39848608a378494ed754f5ed60a76d3"
         },
         {
-          "path": "scripts/freeze-input-report.mjs",
+          "path": "packages/platform-control/tests/decision-store.test.ts",
           "status": "??",
-          "sha256": "9099352a6ec241b483a85d5a82d6a0f63210613a3db299e10a48dcc91a9af4d5"
+          "sha256": "d6319c6875c70045ea6adca900302883637824bed4a45ab39c548ff2c6f09796"
         },
         {
-          "path": "scripts/knowledge-audit-verify.mjs",
+          "path": "packages/platform-control/tests/decision-wait-wiring.test.ts",
           "status": "??",
-          "sha256": "81b2e3d01110b21e5c3c2e4794eab1996c565e13ebfc1df4a07eda678880f967"
+          "sha256": "cec9e5c9c5e1920ea73c2c503ef3b11ba1265c9aeb3492bb9e5d2981cf42da02"
         },
         {
-          "path": "scripts/rc-reverify.mjs",
+          "path": "packages/platform-control/tests/defect-pattern.test.ts",
           "status": "??",
-          "sha256": "9c0b10d5789f29a4bbba88569dc7192c65d1b8f1b742bb36f070949ef591d55a"
+          "sha256": "56cdd13bd2612863be3161cead76e00c6c04824c5d0dacc0aa4728150473bbb1"
         },
         {
-          "path": "scripts/release-staging-drill.mjs",
+          "path": "packages/platform-control/tests/delivery-facts-wiring.test.ts",
           "status": "??",
-          "sha256": "3b451d67c6a49173897290b461ad943a9a4cd4d98f2bb8f88ee8cfe1c0efb32d"
+          "sha256": "fc1a977ca9460535600443b89f78d1658fec016904c778a3da9df4c3da680ee3"
         },
         {
-          "path": "scripts/revoke-and-dr-drill.mjs",
+          "path": "packages/platform-control/tests/delivery-facts.test.ts",
           "status": "??",
-          "sha256": "30a1feef15654b00dc2301c940c4cb0ba438213347f92a818cdf784a3aaf544d"
+          "sha256": "3b98ffc08c1d539674fe30c0d49de8ae1732f6ee71326a4c533e898d7fa16fee"
         },
         {
-          "path": "scripts/sbom-inventory.mjs",
+          "path": "packages/platform-control/tests/escalation-degrade.test.ts",
           "status": "??",
-          "sha256": "116305409da59f2c8c51863de5ec844a0a8ce2745eb6feb1c0e8e855ace03b7a"
+          "sha256": "a4e18c1b58490fa408cb2ca074d1612d41eafc4d0391ef03a6b73a5d8e4d1b81"
         },
         {
-          "path": "scripts/ui-live-verify.mjs",
+          "path": "packages/platform-control/tests/escalation-injection.test.ts",
           "status": "??",
-          "sha256": "3e0eccf9d00fed8ba4e842bde2eaaeca7241fb2dd76c2e5c21d2b974bd016be4"
+          "sha256": "afd02f37a180e9c2f49131d1b30c4082e98c987976b18440692a572c0c8a97e3"
+        },
+        {
+          "path": "packages/platform-control/tests/escalation-ladder.test.ts",
+          "status": "??",
+          "sha256": "e2fe970508f07641567f6ed74b85d5f7f45268c5c4ff40842f86434ea9e639df"
+        },
+        {
+          "path": "packages/platform-control/tests/escalation-wiring.test.ts",
+          "status": "??",
+          "sha256": "3e2d4c6e736fcc0c2bf2435ea7c91c57701a043eb8109899c70ed28212fb8160"
+        },
+        {
+          "path": "packages/platform-control/tests/evaluation-set.test.ts",
+          "status": "??",
+          "sha256": "4e0e1a2696ad6fd106e9f6c40fbd1565ec099fc974a45968bd85d5d0ec5d4a8c"
+        },
+        {
+          "path": "packages/platform-control/tests/exit-evidence-store.test.ts",
+          "status": "??",
+          "sha256": "96651f1591d9043b01798a76c7b7987b25f2c32a73498de221bdb2e0654ba5d7"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-attempt-store.test.ts",
+          "status": "??",
+          "sha256": "fa932a6059e40f4e9e3e37aca43bd445bd87c3729840541bcee0e209cb1d8913"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-executor.test.ts",
+          "status": "??",
+          "sha256": "ee2c1eccad5361e4b303585f153814ee14584b9d608a2fe17b87ec47f3afd4d4"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-mapping.test.ts",
+          "status": "??",
+          "sha256": "25fe0b1632b7e304c8c67ca89d95c62b85020c01b6429de79de5a1391e59ddc0"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-step-column-upgrade.test.ts",
+          "status": "??",
+          "sha256": "77874654a1b695c583231f86b43ed208246e2d38f6ba9cf905c127035071d58d"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-step-run.test.ts",
+          "status": "??",
+          "sha256": "7bc21879d20ec944f33b51d05edde563d9137046b1651680b52f225dba00e34d"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-store.test.ts",
+          "status": "??",
+          "sha256": "91bc5fc7368024b9eab3eaa1dc62af6f591d13bcb69d8b445d1ff07d407ffe7f"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-view-escalation.test.ts",
+          "status": "??",
+          "sha256": "7d99d34aa215c235d42048601bb220430d8117b85264c4c4bdbd2ec22fb059eb"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-view.test.ts",
+          "status": "??",
+          "sha256": "a160f3cb4cf8701efaf4eadb4287c7591a07969b0e6f65df87a2769a9fa27df6"
+        },
+        {
+          "path": "packages/platform-control/tests/formation-wiring.test.ts",
+          "status": "??",
+          "sha256": "119d54cf3fc0bdd9ccf754b224ca6c7cf915e058a0c60ce5b8227930fb47a0f4"
+        },
+        {
+          "path": "packages/platform-control/tests/global-stop-guard.test.ts",
+          "status": "??",
+          "sha256": "2850be8dcd0e5b32fb60ece1a125a137bcce25dd47bf417fb13b60f0eab822bf"
+        },
+        {
+          "path": "packages/platform-control/tests/global-stop-service.test.ts",
+          "status": "??",
+          "sha256": "e2fe487b1a0b179976d59735832c983eb09c089893c94829e66bbd863384da84"
+        },
+        {
+          "path": "packages/platform-control/tests/global-stop-store.test.ts",
+          "status": "??",
+          "sha256": "b6612c889e0c0dd3c09ca371569e01bff4838de6f28ceec75547e92b1ac024ae"
+        },
+        {
+          "path": "packages/platform-control/tests/guarded-restore.test.ts",
+          "status": "??",
+          "sha256": "8890bc28326a1215fa3a4edbdbea13166ccf8da835078ae2896ee12c56dce1bb"
+        },
+        {
+          "path": "packages/platform-control/tests/handoff-injection-guard.test.ts",
+          "status": "??",
+          "sha256": "c9f48cd41da58ff55786e9b2ccaa42c58a33a941eccd523f6fe7dc8f951d1cbc"
+        },
+        {
+          "path": "packages/platform-control/tests/handoff-routes.test.ts",
+          "status": "??",
+          "sha256": "2e9386a3311bb1093d8e49f55e6a1720465f7ab515d54058c7bab45737ef26ee"
+        },
+        {
+          "path": "packages/platform-control/tests/handoff-service.test.ts",
+          "status": "??",
+          "sha256": "c914d6a68c6c6bf5e62e683084856f113fec0aea97001bdeec453383dacacb04"
+        },
+        {
+          "path": "packages/platform-control/tests/handoff-wiring.test.ts",
+          "status": "??",
+          "sha256": "8dcb71f1affbbadc6d18c4b8da5ee3c82016ed2c7189b137c4368533381e5e4f"
+        },
+        {
+          "path": "packages/platform-control/tests/http-decision-endpoints.test.ts",
+          "status": "??",
+          "sha256": "cc45f834c65f26d98742337bda5a576d7b74070f30a1301277fdd8ebf9e87028"
+        },
+        {
+          "path": "packages/platform-control/tests/http-error-status.test.ts",
+          "status": "??",
+          "sha256": "68c347d6cb5922c02ace44db0133d8018794a0bbe2dcbbdf24f29b7d8c5d4db3"
+        },
+        {
+          "path": "packages/platform-control/tests/http-issue-answer-endpoints.test.ts",
+          "status": "??",
+          "sha256": "c96ddd0f2fe3b347ceaaf03e461b3e0e81f5dce4d773c169d46d95cb35a3ab17"
+        },
+        {
+          "path": "packages/platform-control/tests/http-plan-endpoints.test.ts",
+          "status": "??",
+          "sha256": "91d23afffb6d1de638d578c037fe30dd44ae90f340cda46126207b175475bb47"
+        },
+        {
+          "path": "packages/platform-control/tests/http-route-mount-coverage.test.ts",
+          "status": "??",
+          "sha256": "a74b8d08c313615eadbed572f9041dc764e67e957d84f26fcb9ac4b2db5b51e8"
+        },
+        {
+          "path": "packages/platform-control/tests/http-run-data-wiring.test.ts",
+          "status": "??",
+          "sha256": "f3b52a3294ed20ff2d3a2d0c38d3f1001ea476be8e68e1e87ba885954a7e10d3"
+        },
+        {
+          "path": "packages/platform-control/tests/http-training-endpoints.test.ts",
+          "status": "??",
+          "sha256": "3b869462b7b7cdf49cbd509291673b1606d0231217bf7c7bda5dd4541352368d"
+        },
+        {
+          "path": "packages/platform-control/tests/http-typed-errors-and-lens.test.ts",
+          "status": "??",
+          "sha256": "3f4313699dd73ae1d468059e05c1af1f0a668c72308ba4d717dd80c019b6306f"
+        },
+        {
+          "path": "packages/platform-control/tests/http-usage-endpoints.test.ts",
+          "status": "??",
+          "sha256": "62d51ef2eac7630617fa9fdb72dc0db1b1fdce112dcb227bfbea5b3ba96558fc"
+        },
+        {
+          "path": "packages/platform-control/tests/http-wiring-mount.test.ts",
+          "status": "??",
+          "sha256": "a7c097cf3476f890fe1e9082b9f562b3a6089cb68a45eba68676965c6330f17c"
+        },
+        {
+          "path": "packages/platform-control/tests/http-work-collab-endpoints.test.ts",
+          "status": "??",
+          "sha256": "e2b0f2ddd99d94b26c4a9cab16441bbd1f9ad92f42cdf53ea79954ed859a7540"
+        },
+        {
+          "path": "packages/platform-control/tests/http-work-facets.test.ts",
+          "status": "??",
+          "sha256": "757a2f35930343cf8b46985c0d07d58a95bd07279a37cdad912d9b44d111060d"
+        },
+        {
+          "path": "packages/platform-control/tests/injection-scan-wiring.test.ts",
+          "status": "??",
+          "sha256": "37c7f81b319e7572999c70ffe8319d14a11c38ce8c87ebb480bbbf35ac14062e"
+        },
+        {
+          "path": "packages/platform-control/tests/issue-answer-concurrency.test.ts",
+          "status": "??",
+          "sha256": "0f3930865502c59a826d21928d32fc85a870262df3d5434bf7e062ee451ce959"
+        },
+        {
+          "path": "packages/platform-control/tests/issue-answer.test.ts",
+          "status": "??",
+          "sha256": "7b61a1736d912554de4d00f1f6b00baee52153e7f305bb3fa04df644cffd996b"
+        },
+        {
+          "path": "packages/platform-control/tests/issue-classification.test.ts",
+          "status": "??",
+          "sha256": "673a6b2ba315d414fcf947a6f47f99c3f4253dfdb5ef95374f313c3fe980badb"
+        },
+        {
+          "path": "packages/platform-control/tests/issue-ledger-service.test.ts",
+          "status": "??",
+          "sha256": "679e4ffe4a53c992dce839593693ff874002ce71330328fd713ca5610339dedf"
+        },
+        {
+          "path": "packages/platform-control/tests/issues.test.ts",
+          "status": "??",
+          "sha256": "bd609a276ac3297ed148ee111d3fe309135458661c2122c18b7ad28c5cef7dc7"
+        },
+        {
+          "path": "packages/platform-control/tests/knowledge-citation-input.test.ts",
+          "status": "??",
+          "sha256": "280a76670af02ea2b9ded0413806212c89e1b52ce4233cce1c22b96f48e53aac"
+        },
+        {
+          "path": "packages/platform-control/tests/ledger-wiring.test.ts",
+          "status": "??",
+          "sha256": "1a0c61c3c2884952c181dd3d3bb52d242df167476fb39bc615efed8fd4976859"
+        },
+        {
+          "path": "packages/platform-control/tests/migrate-cli.test.ts",
+          "status": "??",
+          "sha256": "bbdb364644efe342a07b90d4d4c376f7013465df55d3dde08ea76919eadf54b3"
+        },
+        {
+          "path": "packages/platform-control/tests/model-route-facts.test.ts",
+          "status": "??",
+          "sha256": "296830acaa4499d48bd5d69395878980823749b266de9ab827d07ef1083fac7e"
+        },
+        {
+          "path": "packages/platform-control/tests/no-progress-run-wiring.test.ts",
+          "status": "??",
+          "sha256": "e15d55f0ec595f8177b9934e1a12c04bc71c5fd74388ab161441e622a4fd5b76"
+        },
+        {
+          "path": "packages/platform-control/tests/no-progress-wiring.test.ts",
+          "status": "??",
+          "sha256": "297d2f0b332c655baf53ad3a41da7128f708a5f8ac188fb407144ec9501da56b"
+        },
+        {
+          "path": "packages/platform-control/tests/operation-audit-query.test.ts",
+          "status": "??",
+          "sha256": "0a1b78d1a0f4f110d00475c40e1fe1a344128c2735865ad4c167c9c3a09194c6"
+        },
+        {
+          "path": "packages/platform-control/tests/orchestration-plan-store.test.ts",
+          "status": "??",
+          "sha256": "cf8e4927d922b6b9d638887f21deb1a01156f113aedbfa4fd4da2161cd94e8ee"
+        },
+        {
+          "path": "packages/platform-control/tests/pages-live-integration.test.ts",
+          "status": "??",
+          "sha256": "7f282bb20c04885b8400d4ac58fbfc7fa271c662988809fc1dc6a0214551e510"
+        },
+        {
+          "path": "packages/platform-control/tests/pending-todos-issues.test.ts",
+          "status": "??",
+          "sha256": "159254ccdfb6cff506dc1f00ea45c4c809ec6457782f7cacb1abfe11c1bf84de"
+        },
+        {
+          "path": "packages/platform-control/tests/plan-activity-input.test.ts",
+          "status": "??",
+          "sha256": "fc537e56fa4a89b8784e7a34b24f2aac60149f92da335f13af07ca734f45a5ad"
+        },
+        {
+          "path": "packages/platform-control/tests/plan-data-service.test.ts",
+          "status": "??",
+          "sha256": "c1cf04ea9f89c4888eace883af8efc418fae975eed065e84936c273e8bbd4665"
+        },
+        {
+          "path": "packages/platform-control/tests/plan-from-scenario.test.ts",
+          "status": "??",
+          "sha256": "41444cdd7a34067848632794d68944d8f75bdfccc49f6d0ae0b29ebfe22a9db4"
+        },
+        {
+          "path": "packages/platform-control/tests/plan-reassign.test.ts",
+          "status": "??",
+          "sha256": "b051cd01131f0df17422824eae561b591b654e8820ca92430bf8ef5fc0cb7aaf"
+        },
+        {
+          "path": "packages/platform-control/tests/plan-snapshot.test.ts",
+          "status": "??",
+          "sha256": "169308c2fb735cea0e36c96039d84b89a41db721e1d4c82fa49b7ed8c736f533"
+        },
+        {
+          "path": "packages/platform-control/tests/policy-route-actions.test.ts",
+          "status": "??",
+          "sha256": "150ee92f5fe85e34b500a013505db7f72d175746fed358d1b1e02d0472228165"
+        },
+        {
+          "path": "packages/platform-control/tests/policy.test.ts",
+          "status": "??",
+          "sha256": "ffac723b2b9fbc3b5a4860dba6675d6b8057c7f5e3893782f897f7c9699d16c0"
+        },
+        {
+          "path": "packages/platform-control/tests/project-profile-input.test.ts",
+          "status": "??",
+          "sha256": "94cd227a08f607b374f5a7fa71987d5f543481ee5614ef779374b782a0790312"
+        },
+        {
+          "path": "packages/platform-control/tests/promotion-wiring.test.ts",
+          "status": "??",
+          "sha256": "bbef3cd1f9c38ef7498c53edf5736426b84748c90afc4b0ee2179d72de0e39d2"
+        },
+        {
+          "path": "packages/platform-control/tests/readiness-completeness.test.ts",
+          "status": "??",
+          "sha256": "1d14d3e7c57cd8ba0efa025d7ac12bc8f62af855e5376ab7a8b52083fcbc41fc"
+        },
+        {
+          "path": "packages/platform-control/tests/readiness-wiring.test.ts",
+          "status": "??",
+          "sha256": "ea25d7fe3140d7db0eef592bed5487f18adcc4332f79b45dad5157c992465e55"
+        },
+        {
+          "path": "packages/platform-control/tests/readiness.test.ts",
+          "status": "??",
+          "sha256": "71986672211485ab042886f695a50b41530f33aa91a0ee7c5d42d78022d2c2d5"
+        },
+        {
+          "path": "packages/platform-control/tests/recall-service.test.ts",
+          "status": "??",
+          "sha256": "5dcd1b666262466d2f0485af69dbb94f5bd67fd7774c8aa2a6dba802493c4e29"
+        },
+        {
+          "path": "packages/platform-control/tests/recall-wiring.test.ts",
+          "status": "??",
+          "sha256": "7dc386314954b0dd8ad3ca4ca234175273a4d5454c8ae579d6f15396c75493cc"
+        },
+        {
+          "path": "packages/platform-control/tests/recovery-epoch-authority.test.ts",
+          "status": "??",
+          "sha256": "79221773d348c6a5b20968709479e203a0d2ed2d129c1aa1fcb05c39faaefdb1"
+        },
+        {
+          "path": "packages/platform-control/tests/recovery-fence-repair.test.ts",
+          "status": "??",
+          "sha256": "21b0ecfe26f510ad2ed81512d2c8305db23f10890fce0178684ace6c9dfab50f"
+        },
+        {
+          "path": "packages/platform-control/tests/recovery-fence.test.ts",
+          "status": "??",
+          "sha256": "f25c809e5fbafa47804a27b2482a728f6c87f1226eb75e34f5cafbc7e72ceb5e"
+        },
+        {
+          "path": "packages/platform-control/tests/reference-existence-check.test.ts",
+          "status": "??",
+          "sha256": "8f71280d48ac24ee04940978fa1cda2d58d9fe8cc789e39dab12e37b8257e685"
+        },
+        {
+          "path": "packages/platform-control/tests/reference-existence-wiring.test.ts",
+          "status": "??",
+          "sha256": "55f8b2378953eb4890a062b16e1a7645a1c9d78526a47f4cfb4f9bc9818698ac"
+        },
+        {
+          "path": "packages/platform-control/tests/relay-directory.test.ts",
+          "status": "??",
+          "sha256": "623b5d1211c2a5f2a51b7e3003b44e78005ffbf195497cb4140878e7efdb87c1"
+        },
+        {
+          "path": "packages/platform-control/tests/relay-open.test.ts",
+          "status": "??",
+          "sha256": "eadcd21ea4c1a0fa38b4f79f8bca4e18df67f10d1cdbc1a38229486572b7ed9e"
+        },
+        {
+          "path": "packages/platform-control/tests/release-admission.test.ts",
+          "status": "??",
+          "sha256": "b18951263a820dd85758668a589c8d37832470b6343b6d29cce144d77840ee83"
+        },
+        {
+          "path": "packages/platform-control/tests/release-receipt-store.test.ts",
+          "status": "??",
+          "sha256": "55657073f1943da137e977c20ae9a0081931ec34ac0fbfc062bba4c4043921d7"
+        },
+        {
+          "path": "packages/platform-control/tests/release-wiring.test.ts",
+          "status": "??",
+          "sha256": "444d549848238692c304ec9ad5724354bcb26ecde6c02148a9f6d3929f03084d"
+        },
+        {
+          "path": "packages/platform-control/tests/restore-guard.test.ts",
+          "status": "??",
+          "sha256": "3d85cb83a35827ad5f1aee6b4112b255a7660fba9af5cec289c6c674804c56ec"
+        },
+        {
+          "path": "packages/platform-control/tests/role-evaluation-routes.test.ts",
+          "status": "??",
+          "sha256": "d4cb6491021e200252d535ae061964195e76c750931dbcf224b0d2e8aeb15a3f"
+        },
+        {
+          "path": "packages/platform-control/tests/role-evaluation-service.test.ts",
+          "status": "??",
+          "sha256": "e9d0751cb1a433dfd862996b480e0a6e8088b9e4817e6ff30ae1c74c3875436c"
+        },
+        {
+          "path": "packages/platform-control/tests/role-evaluation-store.test.ts",
+          "status": "??",
+          "sha256": "b37e4e14566d1d6a7242953c3733df7478dbb52874cafb95c5303116dc8aa9eb"
+        },
+        {
+          "path": "packages/platform-control/tests/role-evaluation-wiring.test.ts",
+          "status": "??",
+          "sha256": "def495be5dc4cf40997186dbf942e18c4ffd0f10275638649247f772287c2c6e"
+        },
+        {
+          "path": "packages/platform-control/tests/routing-source.test.ts",
+          "status": "??",
+          "sha256": "518bf150392fe74db576062323293d85283bea89539415bc0822989d55d95fe9"
+        },
+        {
+          "path": "packages/platform-control/tests/run-05-persistence-resume-retry.test.ts",
+          "status": "??",
+          "sha256": "2352ada57dff8ff5cd86f651366fc6bf648ed4a22826724622edae6e752ca5df"
+        },
+        {
+          "path": "packages/platform-control/tests/run-command-ports.test.ts",
+          "status": "??",
+          "sha256": "523a34ed636218b4fb7677cc856608b172b340632150ac2175146c6b9dd34141"
+        },
+        {
+          "path": "packages/platform-control/tests/run-command-processor.test.ts",
+          "status": "??",
+          "sha256": "1dd24dde19408856ef9075d27663180484bb67346b367ad27a875fb09dffe99f"
+        },
+        {
+          "path": "packages/platform-control/tests/run-command-wiring.test.ts",
+          "status": "??",
+          "sha256": "4c8d838da55b3c3ec4791e0b18673caad0e9dd5bee0ffb67d49d07fb27dd5638"
+        },
+        {
+          "path": "packages/platform-control/tests/run-data-service.test.ts",
+          "status": "??",
+          "sha256": "0db021c9d61ee472105181b47ae7466125d827c6e2d5dcb528e13e18d8d76ee8"
+        },
+        {
+          "path": "packages/platform-control/tests/run-findings-escalation-level.test.ts",
+          "status": "??",
+          "sha256": "ffc69da1aef45ec1f282656ae3380e8590edb9fc6b8c23050b638ef21f364898"
+        },
+        {
+          "path": "packages/platform-control/tests/run-findings-structured.test.ts",
+          "status": "??",
+          "sha256": "31608408b1389279dd020db31a0489d055fe893083640525d64912e64f14c7df"
+        },
+        {
+          "path": "packages/platform-control/tests/run-knowledge-apply-store.test.ts",
+          "status": "??",
+          "sha256": "5b069652ae78aabf2a786fd29d3b2f3ddb2021d318584b274db96365181ab352"
+        },
+        {
+          "path": "packages/platform-control/tests/scenarios.test.ts",
+          "status": "??",
+          "sha256": "9395a2b8a57508383e53c78a101cbadf448c0cc20ea549a80ec5b19e761f15f2"
+        },
+        {
+          "path": "packages/platform-control/tests/scheduler-spot-check-tick.test.ts",
+          "status": "??",
+          "sha256": "3a85bb090bf37ee3342b8e0af363b925825cdb93e77854b84e822a07eb253527"
+        },
+        {
+          "path": "packages/platform-control/tests/schema-ladder.test.ts",
+          "status": "??",
+          "sha256": "4ea9edb6c9dda681e731b64e8aed8c6df114e7db1575b91e9f19c65e6eee143d"
+        },
+        {
+          "path": "packages/platform-control/tests/schema-level5.test.ts",
+          "status": "??",
+          "sha256": "dd07dc7d49dde3b1371133601527d9474865c64e22a6b2128e2fa3b0787d96f9"
+        },
+        {
+          "path": "packages/platform-control/tests/schema-level6.test.ts",
+          "status": "??",
+          "sha256": "5822fb4d6bb1449525331562e532a5eaca80e05b8e0515bc257d559854b939fb"
+        },
+        {
+          "path": "packages/platform-control/tests/seventh-batch-adapters.test.ts",
+          "status": "??",
+          "sha256": "18f24352884127ff47a120af637b2df4b7cda0a217dc2f23760587a3dfc87922"
+        },
+        {
+          "path": "packages/platform-control/tests/shared-knowledge-scope.test.ts",
+          "status": "??",
+          "sha256": "47df31287bb3e5813f55fdcf87356a59988b04fd92145e0eec9f676f138862e5"
+        },
+        {
+          "path": "packages/platform-control/tests/signature-invalidation.test.ts",
+          "status": "??",
+          "sha256": "a25b183ef59a630b38178375b80537b4f03ee8b0b811ea854542e1923e4641f8"
+        },
+        {
+          "path": "packages/platform-control/tests/spot-check-misjudgment.test.ts",
+          "status": "??",
+          "sha256": "3f045205e6ac7fe117f9f83117281957cda54cc3eeaae7865014670c77789c3f"
+        },
+        {
+          "path": "packages/platform-control/tests/spot-check-release-holds.test.ts",
+          "status": "??",
+          "sha256": "97f489536a051ca7dda22e1a06fdbbc01f855af8a7549cfbd68b2a80b347c081"
+        },
+        {
+          "path": "packages/platform-control/tests/spot-check-routes.test.ts",
+          "status": "??",
+          "sha256": "f1612fa0639d5325b42a1c0380fb50575aee0ffafcd48ab27411482e867ce583"
+        },
+        {
+          "path": "packages/platform-control/tests/spot-check-sampling.test.ts",
+          "status": "??",
+          "sha256": "274f443b88ff08812f2affa0cc9581f2f92e5c88423f03794091615f2076625c"
+        },
+        {
+          "path": "packages/platform-control/tests/spot-check-wiring.test.ts",
+          "status": "??",
+          "sha256": "c387d419817bb2b55f4dc1ef8af0b1f3c7e9c9b177a45f01a849ea4aad0f1080"
+        },
+        {
+          "path": "packages/platform-control/tests/startup-fence-wiring.test.ts",
+          "status": "??",
+          "sha256": "f25bf5e269679ec52dd54a1635f5c7bf54c0b00c18ca414e5b643cc882618dcb"
+        },
+        {
+          "path": "packages/platform-control/tests/startup-fence.test.ts",
+          "status": "??",
+          "sha256": "f5e26876baebdd8c04d572dbe396e416bdc423c27e5c61f552d53b25d0d1cb2e"
+        },
+        {
+          "path": "packages/platform-control/tests/storage-expansion.test.ts",
+          "status": "??",
+          "sha256": "0d5c8651f85dbbe89a32ac1508769989930aa1e82b282e98b5b521f84e0886a3"
+        },
+        {
+          "path": "packages/platform-control/tests/store-exposure-approval-cas.test.ts",
+          "status": "??",
+          "sha256": "5d9572257c3ce614fedf0bcb3f777fca0750f53ae3b3981fd36b4ff990a4e68e"
+        },
+        {
+          "path": "packages/platform-control/tests/store-handoff-revision.test.ts",
+          "status": "??",
+          "sha256": "5edcea20e86bf5d2e7c81f319930219b8ddd3b5c2432ae38feaf9ad58e5b4dae"
+        },
+        {
+          "path": "packages/platform-control/tests/store-package-version-findings-prune.test.ts",
+          "status": "??",
+          "sha256": "730f1e1c886e78f04ce55a9cb5c515708a3373a015f2edf6caa045fd561ed111"
+        },
+        {
+          "path": "packages/platform-control/tests/store-v5-delegates.test.ts",
+          "status": "??",
+          "sha256": "544d2d87845ce1dd0bf3270977db1bf65647aeb734268fe0321b1a843298a3b1"
+        },
+        {
+          "path": "packages/platform-control/tests/subject-data-guard-wiring.test.ts",
+          "status": "??",
+          "sha256": "dee43ab6ea1b2a54bea05cc3fffaf84e497b8d2a6d8faf61cf057064fc110c8b"
+        },
+        {
+          "path": "packages/platform-control/tests/training-http-service.test.ts",
+          "status": "??",
+          "sha256": "3b09259606ddfcb48aca2e8325d84d58366c4a7419036065a4de31efabf4329c"
+        },
+        {
+          "path": "packages/platform-control/tests/training-routes.test.ts",
+          "status": "??",
+          "sha256": "875082e4fc5cde52a38ccd9e6ffc30074aec6daea5a62ce6bc94bce11c3d508c"
+        },
+        {
+          "path": "packages/platform-control/tests/training-wiring.test.ts",
+          "status": "??",
+          "sha256": "48695d18db9bf3ab5847f938b6ae75c461377e800338a95b84e2fdf54218eb4b"
+        },
+        {
+          "path": "packages/platform-control/tests/unknown-reconcile.test.ts",
+          "status": "??",
+          "sha256": "2f33f9d284eefd848a5d3855a0982d804a4b1581bf20a2033fad4848e065f589"
+        },
+        {
+          "path": "packages/platform-control/tests/usage-diagnosis.test.ts",
+          "status": "??",
+          "sha256": "d195aa2d7cdf7bddf4c0503a7be8b348bf078f5db241e144706e1903c819f57f"
+        },
+        {
+          "path": "packages/platform-control/tests/usage-reconciliation.test.ts",
+          "status": "??",
+          "sha256": "f60e96db8b5566d363103e7d922654bc40749e86ee2d5d836afe3e04bd3eddcd"
+        },
+        {
+          "path": "packages/platform-control/tests/usage-report-schema.test.ts",
+          "status": "??",
+          "sha256": "22d844af8c33a9c4efa81d8f07163845c58a93a7ff4ba0e9efd600919e044214"
+        },
+        {
+          "path": "packages/platform-control/tests/usage-report-service.test.ts",
+          "status": "??",
+          "sha256": "d2f74141514004d87d175757182055ab18874bda8b9f981ad5e88c028fbfeb09"
+        },
+        {
+          "path": "packages/platform-control/tests/versioned-delivery-adapter.test.ts",
+          "status": "??",
+          "sha256": "f23cfa84438805d6f8bc17560e714a395830eab6f2f29b6b77f16325cc439f69"
+        },
+        {
+          "path": "packages/platform-control/tests/work-collab-routes.test.ts",
+          "status": "??",
+          "sha256": "586aba958261d8f15bf5aae95be1ae8cc70cd55602853f3829d3da446d5c01f5"
+        },
+        {
+          "path": "packages/platform-control/tests/work-comment-store.test.ts",
+          "status": "??",
+          "sha256": "3d3f5ab860353af50ae3bf74d6f7958f8998cdeec828e2ab589cbb53a4e1a5f6"
+        },
+        {
+          "path": "packages/platform-control/tests/write-ledger.test.ts",
+          "status": "??",
+          "sha256": "5b4c5851c0ec2a7bdef78a6fdeb77c1477af83f501b98bf54db3889eb05a1c8c"
+        },
+        {
+          "path": "packages/platform-control/tests/writer-lease-worker.ts",
+          "status": "??",
+          "sha256": "4415addc8e8a241551d3011c5a019ef709466ad0325a1aae166626e25c8609d2"
+        },
+        {
+          "path": "packages/platform-control/tests/writer-lease.test.ts",
+          "status": "??",
+          "sha256": "39df757711d60aa3ebb78d48d6541dd0217735a6d2a16ffd5cb94cde63f16513"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/access-read-members.test.mjs",
+          "status": "??",
+          "sha256": "706b889d2055bfec932d2a7dc1bd9f2d25406e61019ab616ff550ca6cf91fe0c"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/activation-evidence.test.mjs",
+          "status": "??",
+          "sha256": "9d98bcd2f8bbbe2c37dd302c6a0c0b5db692a938ac1a5cb5ea3f8c66402c0830"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/activation.test.mjs",
+          "status": "??",
+          "sha256": "555dc8448eb9a5b5eb4b144c4b6c391b958c857b135e9ed481c894fd568cdc5b"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/authority-disclosure.test.mjs",
+          "status": "??",
+          "sha256": "a563cef8783c610311407a7fdd9c9557ef9084b816b097ec64e01fb19f149c03"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/authority-meta.test.mjs",
+          "status": "??",
+          "sha256": "0834bbfd0280b23246824e27f01c96694aa154f2e01842365d161549dedb571a"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/business-decision-http.test.mjs",
+          "status": "??",
+          "sha256": "b444e773e97ac9ed68aaef138ba172889b774e43c97abbb5c275cd8b20372f7a"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/business-decision.test.mjs",
+          "status": "??",
+          "sha256": "97bfa892fc6cf9c33cf94f487d99dab582d13f18f1de5a5dc088ee5db08fa73b"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/claim-digest.test.mjs",
+          "status": "??",
+          "sha256": "80d29f04e3258d0649082cd4d02c367c09a0e92ad529763f4d3c7185add7b2a3"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/consumption-license.test.mjs",
+          "status": "??",
+          "sha256": "82515d2c0185633bc49925b3d70c7fa95eaf11433ef76ea508e3673c78596474"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/consumption-read-guard.test.mjs",
+          "status": "??",
+          "sha256": "6bf63668da0ea56df6fe76b1868c7451f95a331fd7e56484c2efd7c36067ab13"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/consumption-store.test.mjs",
+          "status": "??",
+          "sha256": "812b6507e4b6503f630d5d48845daa5fde4b06ac98a5da757c22a5f9097dc7bb"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/cross-region-barrier.test.mjs",
+          "status": "??",
+          "sha256": "aae256afb89da26bd88d3bb3c91cbaf3b41fc2b1cd825408de506a8504c5890b"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/edc-applicability.test.mjs",
+          "status": "??",
+          "sha256": "03ea07cc0aa142fc2af6543ab40ca57ce80e7466952b3f7bd18c88455610446d"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/form-promotion.test.mjs",
+          "status": "??",
+          "sha256": "fa560b2752aa95f696bdd0ba6da12e2e48c6a3e58952c74cbf7c55257d789618"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/governance-schema.test.mjs",
+          "status": "??",
+          "sha256": "e6fe8efca57256cccd114f66b904ee50beecb3768c2e37c6ac5056b734d31e89"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/learning-triage.test.mjs",
+          "status": "??",
+          "sha256": "48feb133f0843d9ab87205951a98ead33cbc965d13652682024cf87459262e58"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/lens-read-http.test.mjs",
+          "status": "??",
+          "sha256": "4e316df7cb5b5940f5246edc9f3a5eb7a06d0f8e5e0b25b31c511daa5b77f740"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/lens-read-service.test.mjs",
+          "status": "??",
+          "sha256": "6c2340e729b6f820949bd3599043c39fd4651f2910622a0670f90fe442c35987"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/lens-read.test.mjs",
+          "status": "??",
+          "sha256": "89a8bc28d162e3deb1e522f2422b93c1d6c919bcc0b2bf801fc5bebfcd26127d"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/lens-viewer-directory.test.mjs",
+          "status": "??",
+          "sha256": "a677bbe8ffe9a18ae4d69565fa5aa896b275b7c502dd77d103f738cfc6148aac"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/pinned-candidate-exclusion.test.mjs",
+          "status": "??",
+          "sha256": "4a8d11aeb97ffb6d95fa82025110dc3ea231a140a59947b93aca7526d23b659a"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/profile-confirm.test.mjs",
+          "status": "??",
+          "sha256": "eb8d3750a5823b10419c6611cdc032d4e5248ecf979169985ef8e6e15e2b80c5"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/profile-retrieval.test.mjs",
+          "status": "??",
+          "sha256": "a0fe9f662c99e2872eef6f59a770ae0b75c233970f8bfe6bf16dfc35e0b5ed11"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/project-profile.test.mjs",
+          "status": "??",
+          "sha256": "357282ef1fb9ee4199ffe35116d5e8782c5a40b14d3f11ed2f115d20b4be0823"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/read-facts-http.test.mjs",
+          "status": "??",
+          "sha256": "006c426fe736b8141392edf3d2463b57d242d3c655f8c0e6b4176270b54de9f3"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/read-facts.test.mjs",
+          "status": "??",
+          "sha256": "aa710838b9eb16fff417e3b2133fb74e8752951602da2b8d3df4a7f78c85b46c"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/read-pinned-consumption.test.mjs",
+          "status": "??",
+          "sha256": "c1b4471ed44c873bd7cfa0c0a332c4725919bfcb7ca9fa28c8f513031f23a721"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/role-cards-phase2.test.mjs",
+          "status": "??",
+          "sha256": "a8dc06e007989c31b429b18224ba59fbfefbc54409c0d4817b8be84a54c69410"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/role-cards-v2.test.mjs",
+          "status": "??",
+          "sha256": "980b9b896a4551781660fc84044b2edd4e01851db353f80920867ae92fa9e70d"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/scope-promotion-http.test.mjs",
+          "status": "??",
+          "sha256": "d6233a46f09edddb39f3af17eadab606319ac6742f349cc22f54863e4e83ef06"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/scope-promotion.test.mjs",
+          "status": "??",
+          "sha256": "fda1a78f1805ae48a5b845fa2910d2a90c6c80d5d9818ee608cc6f92d145f527"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/usage-facts.test.mjs",
+          "status": "??",
+          "sha256": "10563710bc495f6f5014f39615e0ca66cfa91a7f50d92902abca784bfc280297"
+        },
+        {
+          "path": "packages/platform-knowledge/tests/validation-lens.test.mjs",
+          "status": "??",
+          "sha256": "4237efe67b231072a38d872b14f9a6682b59a4f6f1a4282095d134dae2104b14"
+        },
+        {
+          "path": "packages/platform-workbench/tests/audit-page.test.ts",
+          "status": "??",
+          "sha256": "27cfc1a0c7e7fd25e56d6c880263dc841f181887cad850b203ec75d491eb6a9f"
+        },
+        {
+          "path": "packages/platform-workbench/tests/decision-inbox.test.ts",
+          "status": "??",
+          "sha256": "5569a93d2513365d95d4a0a7d78a785057e33732484bf436050531d22eff23c9"
+        },
+        {
+          "path": "packages/platform-workbench/tests/deliverable-axis-page.test.ts",
+          "status": "??",
+          "sha256": "5612c7b30a9e3ab263ebbe35bd2bf60b681bf8ce0394bd39d13ea5a3c3925a46"
+        },
+        {
+          "path": "packages/platform-workbench/tests/issues-panel.test.ts",
+          "status": "??",
+          "sha256": "ca6ceeaaf3f781305c339c465f36ea5055ac0a864917c7e56df2421dd826b9f1"
+        },
+        {
+          "path": "packages/platform-workbench/tests/knowledge-citation-list.test.ts",
+          "status": "??",
+          "sha256": "541e2e8146aa1215b21eedfc38982a9776fedefccd29cca287682c08a0c4acf0"
+        },
+        {
+          "path": "packages/platform-workbench/tests/knowledge-lens-read.test.ts",
+          "status": "??",
+          "sha256": "a43c6a8d3803277285e66c163a9b96f32bbcef39a638613b71d8ab24fbe439cf"
+        },
+        {
+          "path": "packages/platform-workbench/tests/spot-check-page.test.ts",
+          "status": "??",
+          "sha256": "a6355a0b3c063067446f12e2dea892ac92f776afa90edd095f16d83eb2a38d18"
+        },
+        {
+          "path": "packages/platform-workbench/tests/training-panel.test.ts",
+          "status": "??",
+          "sha256": "d817abcce55aadde5d0e6af7a6daa4018734305743da4b23faf0646f5ab0166d"
+        },
+        {
+          "path": "packages/platform-workbench/tests/usage-view.test.ts",
+          "status": "??",
+          "sha256": "9001b7a721869c42aded3310408e9b94a48d7b18616b4e98f2387dbc032a999a"
+        },
+        {
+          "path": "packages/platform-workbench/tests/view-models-plan.test.ts",
+          "status": "??",
+          "sha256": "dd0b8e7c69d33ce5a2e09c62b2002c4a65fb12e05737f27947d85a3063c13827"
+        },
+        {
+          "path": "packages/platform-workbench/tests/view-models.test.ts",
+          "status": "??",
+          "sha256": "6a0812123543013ffbee73f218faf68bc115c7728252ef24bd16c9f5c45f0c25"
+        },
+        {
+          "path": "packages/platform-workbench/tests/work-collab.test.ts",
+          "status": "??",
+          "sha256": "b64f6f924f537bbcfade2d278da492577a1172408e5f9e37ab7298c678b97b15"
+        },
+        {
+          "path": "packages/platform-workbench/tests/work-facets.test.ts",
+          "status": "??",
+          "sha256": "bf8e5bfaecca55b28a0f6f2394e0261f091b8eb7b4b337b0c742e274e992714d"
+        },
+        {
+          "path": "packages/platform-workbench/tests/work-query-batch.test.ts",
+          "status": "??",
+          "sha256": "0b6b673a5aebc24eb49be5220bd1b48da591da95f3bd71df4a177ca0a994a24a"
+        },
+        {
+          "path": "scripts/check-upstream-readonly.mjs",
+          "status": "??",
+          "sha256": "9bd363d7985063bbf5091413c12ea09bef9ebeac966be279726270e9c49e9e35"
+        },
+        {
+          "path": "scripts/check-upstream-readonly.test.mjs",
+          "status": "??",
+          "sha256": "71ee77b212a97f498dfdcd6cb13b946b774bf2f54fb51e3a0552829d19a36407"
+        },
+        {
+          "path": "scripts/direct-scripts-registry.mjs",
+          "status": "??",
+          "sha256": "b52248c68c5e1e18492fe12e32ef85e404347d1bd7775e2f03cb1335da296d11"
+        },
+        {
+          "path": "scripts/direct-scripts-registry.test.mjs",
+          "status": "??",
+          "sha256": "72d228b4bef1571075baf487cf8da74e0a0447e3140ff030d1fda1c7e980c6eb"
+        },
+        {
+          "path": "scripts/drill-backup-restore.test.cjs",
+          "status": "??",
+          "sha256": "1896dea763be748955dddec0b536ef5e1545bb416455b0ebb8fb7db0b6765bce"
+        },
+        {
+          "path": "scripts/fixture-isolation-check.mjs",
+          "status": "??",
+          "sha256": "719a702109a9708d0b808105b1a877344bddfb40fd8fb206d7db2fbe813d9898"
+        },
+        {
+          "path": "scripts/fixture-isolation-check.test.mjs",
+          "status": "??",
+          "sha256": "6a280c82ed4f1568b94d7414d4aa356e3a0819d738c3258bb3822f5a4c2775d0"
+        },
+        {
+          "path": "scripts/knowledge-retrieval-benchmark.mjs",
+          "status": "??",
+          "sha256": "cfd160a7c065e8f32254fae9f267f0c8d099a57499f0f8506370b2266b6afd03"
+        },
+        {
+          "path": "scripts/lib/direct-scripts/",
+          "status": "??",
+          "sha256": "6dfad7e4fd623c87ef4a92fae7f33dbc3466894052c90d95cae2b5519b89cba5"
+        },
+        {
+          "path": "scripts/lib/fixture-isolation/",
+          "status": "??",
+          "sha256": "ec8a16018bbab2326f1b8e1b07b7b912ba6b2bd38bee83b4328f0e594f1438f3"
+        },
+        {
+          "path": "scripts/lib/reason-codes/",
+          "status": "??",
+          "sha256": "6d76f21d62e0eed5dffb3c95f693ca81fda546dfb5d743b29007659c18997ed5"
+        },
+        {
+          "path": "scripts/lib/rebuild/",
+          "status": "??",
+          "sha256": "647c0011843aa2c5e91fbe0b9821e896a78d41300c8a6e047b06e5020b165725"
+        },
+        {
+          "path": "scripts/lib/retrieval-benchmark-core.mjs",
+          "status": "??",
+          "sha256": "f754627e35d0786d088141436679fb4bc4e6205411c281a4fd8b24ea2a0c2e19"
+        },
+        {
+          "path": "scripts/lib/role-card-registration.mjs",
+          "status": "??",
+          "sha256": "4506624d9f04e1c75a7e9994336e10d5ea34a1581426a6f35d2ee31d751596ca"
+        },
+        {
+          "path": "scripts/lib/run-live/",
+          "status": "??",
+          "sha256": "fead3b3141d7a96bda6a1beb3dfe23cf585c2a61a541a189e7bc5bb8d91fa48b"
+        },
+        {
+          "path": "scripts/lib/signoff-rules.mjs",
+          "status": "??",
+          "sha256": "a063926265b695d3fdf748425d38312c0746a25a24075d0402e6ebdf287abc48"
+        },
+        {
+          "path": "scripts/lib/signoff-rules.test.mjs",
+          "status": "??",
+          "sha256": "74da3b3380323de8a4f80716c42731693fbf47bb4aba38fba4ccaaf9f2533501"
+        },
+        {
+          "path": "scripts/lib/store-authority-rules.mjs",
+          "status": "??",
+          "sha256": "0d36c8600fda8fe161c232166d55a348cdd8dd0d0715c847d69f1da6905e2c03"
+        },
+        {
+          "path": "scripts/lib/upstream-readonly.mjs",
+          "status": "??",
+          "sha256": "759ddd1da50b5da98a7d2fd7f80019382d78884e01e24fcc763c768485d40ad4"
+        },
+        {
+          "path": "scripts/lib/wp03-registries.mjs",
+          "status": "??",
+          "sha256": "82fcbf7f1958a8dfdfb1e6359c9ea5b9e038149b14279857e826ba0cc39b02ea"
+        },
+        {
+          "path": "scripts/reason-code-register.mjs",
+          "status": "??",
+          "sha256": "8105d62758c293acb638825facd77c4ce89994b228e3d5f7a48d7af932613233"
+        },
+        {
+          "path": "scripts/reason-code-register.test.mjs",
+          "status": "??",
+          "sha256": "b78de263d00d0565bae3fe0bed533ee932809a2fefe84f6fade7a45d371c75d3"
+        },
+        {
+          "path": "scripts/rebuild-all.mjs",
+          "status": "??",
+          "sha256": "901dc6dfa19bea58cf4cc056211ca0336a744c2208cb6534019a6ae44b3ed990"
+        },
+        {
+          "path": "scripts/rebuild-all.test.mjs",
+          "status": "??",
+          "sha256": "68d5933a5775284999f736433fa9ec03f9275730352d24c767319f0d78b1d135"
+        },
+        {
+          "path": "scripts/retrieval-benchmark-core.test.mjs",
+          "status": "??",
+          "sha256": "7becbd5cebb19e6a1fc3086dfdc0063a09305259fd2cd09b5ad476c341ba7219"
+        },
+        {
+          "path": "scripts/role-card-registration-check.mjs",
+          "status": "??",
+          "sha256": "1a41debbc38a4de404ba014bf78c0239989914e3955aa05c5ccae7a1eca0f56e"
+        },
+        {
+          "path": "scripts/role-card-registration.test.mjs",
+          "status": "??",
+          "sha256": "0fd9f66ef3e934b084ffd945822662a1cb43eb81b44e22040c3fe2d80f09b1cf"
+        },
+        {
+          "path": "scripts/run-live-scenarios.mjs",
+          "status": "??",
+          "sha256": "a5e4deb223a4baf2baaad5cca4d9039146616647628fe66888c4887cccb08338"
+        },
+        {
+          "path": "scripts/run-live-scenarios.test.mjs",
+          "status": "??",
+          "sha256": "4bf977729cafb80c2bb355ed37714addee3692c9f8d83e687ce48e95cbdb3de5"
+        },
+        {
+          "path": "scripts/sdk-acceptance/overlays/overlay-crash.yml",
+          "status": "??",
+          "sha256": "76bbc90f1cf113676a82d2ea568bd04c547e940e4d91c3087207b473af967e94"
+        },
+        {
+          "path": "scripts/storage-contract/",
+          "status": "??",
+          "sha256": "57f255a2728f9e88f54facd5d807ef3f4ef7b07732b1f5f9ae1335009b218c70"
+        },
+        {
+          "path": "scripts/store-authority-check.mjs",
+          "status": "??",
+          "sha256": "c54eb407887b49c407954498e26dd0c9a67f8cb533009429cc91e2df849c73d0"
+        },
+        {
+          "path": "scripts/store-authority-check.test.mjs",
+          "status": "??",
+          "sha256": "1627dc3f97e3cad0aecaf5b5bae0d395fa0cebf62fa3e63d9746906ccfb7ffd2"
+        },
+        {
+          "path": "scripts/wp03-registries-check.mjs",
+          "status": "??",
+          "sha256": "38aea31c4a424cb488ae19409c7bbe3127379a66062ccdee93a5e12fe6f75940"
+        },
+        {
+          "path": "scripts/wp03-registries-check.test.mjs",
+          "status": "??",
+          "sha256": "9492f46791041f053e86ef8bf63939895a2de39be937366201c4f2dd3e33d016"
         }
       ],
       "tests": [],
       "unowned": [],
-      "fileCount": 129,
-      "groupDigest": "e48bda8e07952323553257c7253f8588355241ba6f1141fcc73010612c20c9b1"
+      "fileCount": 305,
+      "groupDigest": "11aa22e45b33941557680fce25605524a155c6b84cadb91be53f535171335eb9"
     },
     {
       "id": "G7-build-outputs",
@@ -1084,319 +1943,885 @@
         {
           "path": "packages/platform-knowledge/lib/access.d.ts",
           "status": "M",
-          "sha256": "4ee48291a072e041290c6ceaac9137394095e600a8218d96215d13f648e52b03"
+          "sha256": "eec481873981bca442f0b17c7663f628390e6a34e4aa447d48b9219f54f025f1"
         },
         {
           "path": "packages/platform-knowledge/lib/access.js",
           "status": "M",
-          "sha256": "af7f6fd2281ef2d6a2452e54b532465e4b17d84a3da131f05811a9d1a569345c"
+          "sha256": "d100fd51a60a5ddc2e3a5d7f2be3618355780ef798ef320539f19cec20add816"
         },
         {
           "path": "packages/platform-knowledge/lib/access.js.map",
           "status": "M",
-          "sha256": "24a550bada860a4a75eeedd0f00c929814482e1144117aa0f61afd2306503d4f"
+          "sha256": "5dcdea9e36decb50ea46b70e6cc49e4c791c2a77417f7bbc38ea807f85592111"
+        },
+        {
+          "path": "packages/platform-knowledge/lib/binding.d.ts",
+          "status": "M",
+          "sha256": "49f6df84d638dd6e18a7d32d571f5f3aeb892414033cca655d1a9cc4e23334b3"
         },
         {
           "path": "packages/platform-knowledge/lib/cordis.d.ts",
           "status": "M",
-          "sha256": "4a7e3bf2b4eb84239f8a28f658b9a19c580fcaad2cf63c7f92ebe5f52b4fdb39"
+          "sha256": "5bcb918b8c9b23d9c21452c057ee58b7f4bd8fb8a10113aaaa62407dc16549c7"
         },
         {
           "path": "packages/platform-knowledge/lib/cordis.js",
           "status": "M",
-          "sha256": "9f9b39b9d3b109999313e6fcbbd47a1ed3b3f0697268c92b976432f657c56c39"
+          "sha256": "7d845dec8a03c20da2b6e7cc8a390703d20dd14a87db2f837215861a41ebc03a"
         },
         {
           "path": "packages/platform-knowledge/lib/cordis.js.map",
           "status": "M",
-          "sha256": "f6d9ba70346608c54ccdaf9276944898258c68f463f569c082395da546702433"
-        },
-        {
-          "path": "packages/platform-knowledge/lib/http.d.ts",
-          "status": "M",
-          "sha256": "1d0c9b70e7148fa9dcf1331712562350daa8db3385bfe3f5e55bb7ef5616e698"
+          "sha256": "d635adb6ad66985219bff2912eaf76265972a5500b95b7af739f355074d8d1c6"
         },
         {
           "path": "packages/platform-knowledge/lib/identity-scope.js.map",
           "status": "M",
-          "sha256": "4791583b62fd6c2c82c32ae6c7b5565dde4005986c38bc898300562d2505f29e"
+          "sha256": "eff247f6da65b937b32ff8571c066799822d035c8a76226836cc5a55359ec12a"
         },
         {
           "path": "packages/platform-knowledge/lib/index.d.ts",
           "status": "M",
-          "sha256": "6b41e85283d1065f549a2edcde4037c84863c4049cf62ab29a6be4c67a38dab1"
+          "sha256": "f80bd1b1cf5decd54e778dc159a6d7b6309ee01f5e0fa454499d61d6a4017044"
         },
         {
           "path": "packages/platform-knowledge/lib/index.js",
           "status": "M",
-          "sha256": "4541ec604b5554cc5800acfaa14ca1c423aed81ccf194455e86172dacacbdff4"
+          "sha256": "6d3aff6fd09254f4d7ad2b7d61cb0127a7457fcbc0b05d74306c40993d4cb9af"
         },
         {
           "path": "packages/platform-knowledge/lib/index.js.map",
           "status": "M",
-          "sha256": "d69ad12dc4bf08e55ab87b3f35f9e7587529dc5102b6b9306addffc6a6dac0a5"
-        },
-        {
-          "path": "packages/platform-knowledge/lib/learning.d.ts",
-          "status": "M",
-          "sha256": "4d8ea775be0671d43f53b91aac52cc1d9611c8e5b7a6791f7133e940902c1ea4"
+          "sha256": "fa540b3e4dab018117174d8cad9e7ac6e2a9493c4b3f592501d8a46e674d6f3d"
         },
         {
           "path": "packages/platform-knowledge/lib/learning.js.map",
           "status": "M",
-          "sha256": "c717168c576be6bafb3d99bbb57825f8d1a430dbd0c2bca9f15dc3bc3a5d58fa"
+          "sha256": "0d583978b849a76da38974a7c4b99be4eba40cd9243c414303bd687958020e40"
         },
         {
           "path": "packages/platform-knowledge/lib/preferences.js.map",
           "status": "M",
-          "sha256": "757c3a2345e908cdb554e0318dd98f55782246fcebab4664a7bbbc113f4322bd"
+          "sha256": "8a8c6e9fe8ac3eb72e09fbcf32a8deec0af9cffef805a61a1f8aea67ec07e68b"
         },
         {
           "path": "packages/platform-knowledge/lib/schema.d.ts",
           "status": "M",
-          "sha256": "057aaa201bbf7c5b00453b9da54445c7f04d6c5485a0b56ea6814874026aaa39"
+          "sha256": "d50c8623119741ff18f6aca0d0b4b0d1fa67ebc2c29c73418397d5cbad453959"
+        },
+        {
+          "path": "packages/platform-knowledge/lib/schema.js",
+          "status": "M",
+          "sha256": "7e3a4cd7020b7f16e2f6e61f4594ae7ac17e9c67e21ccb4760db07f0b67a70ae"
         },
         {
           "path": "packages/platform-knowledge/lib/schema.js.map",
           "status": "M",
-          "sha256": "2161c530960134f56bd79f6f81c2a1ceefe79dd5913e9cc3a284e063b5bd7721"
+          "sha256": "4e7de73c70b1b6d34d51b23a5090099fe0e5a8f5f58c4ec368bc418eba1824b4"
         },
         {
           "path": "packages/platform-knowledge/lib/scope.d.ts",
           "status": "M",
-          "sha256": "6372c7b4e62387391b2ca366e35ffa532d7123d122894e986a786dde0f2abfbe"
+          "sha256": "5a0a6b8d35eda5e9a4d1f1943ab7ea26314abbe2041a14fe14ff370f9164ad19"
         },
         {
           "path": "packages/platform-knowledge/lib/service.d.ts",
           "status": "M",
-          "sha256": "53369ecd221ab032d313040655a1423d09bd52d2148baeb43c7f98db60de5630"
+          "sha256": "0cc972195320f46413d4b89e3b33062237c953661bad42f4c744aa61184fca95"
         },
         {
           "path": "packages/platform-knowledge/lib/service.js",
           "status": "M",
-          "sha256": "0e64dd8c10b4f21050eb2af0e534e77b0f3e46a02dd31ef407b28199e7f6d366"
+          "sha256": "2413d2efeb8c3d80404a79ef470ba953fc24270eed9ccb3eae3a546c8c1c1214"
         },
         {
           "path": "packages/platform-knowledge/lib/service.js.map",
           "status": "M",
-          "sha256": "306a1fb756e53866d4329b0e7906b9a250318ae655a2d4d4852d376323237d32"
-        },
-        {
-          "path": "packages/platform-knowledge/lib/snapshot-readonly.js",
-          "status": "M",
-          "sha256": "dfbf2922f1d39286fae6ea3276f90960695294b75a81cd5c1791259618b47363"
+          "sha256": "596a69469676ba88ba781f1f4973fcbf7d1408edd3886ec6bb70c3642b9faf58"
         },
         {
           "path": "packages/platform-knowledge/lib/snapshot-readonly.js.map",
           "status": "M",
-          "sha256": "e70063abd57d1e308488b52523739bfcd5056e58d7f868678f1911eed26a1dd1"
+          "sha256": "409abc4c36cb555b6cc9f855230b6b15222e22534ef99ea2c4a24a821b6014ed"
         },
         {
           "path": "packages/platform-knowledge/lib/store.d.ts",
           "status": "M",
-          "sha256": "f4de5af08c3727e7cdef4795af0e951a91b08a071943ef09bfdef809f2416cdd"
+          "sha256": "f3489e0acfcb94287e807f563e72c4a8a447d75f420ec00f47b2a23ef46cb582"
         },
         {
           "path": "packages/platform-knowledge/lib/store.js",
           "status": "M",
-          "sha256": "4a7a9bbcf03e978163e66c1b10837f41915a173b771a42f00b0924c75b4ddb69"
+          "sha256": "253ec967075a1005f3f1f7de8f6e40d496d65522614dc10e8dcea2272131f9fc"
         },
         {
           "path": "packages/platform-knowledge/lib/store.js.map",
           "status": "M",
-          "sha256": "c88449aa9a980e6b9ac6df793bb2727126ca11b3ac997a34b3c47a7f2605db64"
-        },
-        {
-          "path": "packages/platform-knowledge/lib/validation-protocol.d.ts",
-          "status": "M",
-          "sha256": "1b88e589a121f9b0a658255b8123f30cf6a042ef1823dad7f5c7bdcbfb5a3e77"
-        },
-        {
-          "path": "packages/platform-viz/lib/index.js.map",
-          "status": "M",
-          "sha256": "1b4667334b4fa8c98217e85b347509494faf97d6ff7faefc49c1852d3c86e32f"
-        },
-        {
-          "path": "packages/platform-viz/lib/render.d.ts",
-          "status": "M",
-          "sha256": "4db7abae9eb48c8861714095f3060e19c603f52a939a664b9edec09cd32ef5be"
+          "sha256": "fd74c297583a44d9ffdccf062fb40f6173c45d05c09d5262fae8c69843a12d06"
         }
       ],
       "tests": [],
       "unowned": [],
-      "fileCount": 28,
-      "groupDigest": "96570a50d6c60033db369a03d63054f57fee35a7a3997065d6117f4661d5652e"
+      "fileCount": 24,
+      "groupDigest": "6748b2b1dbcbe15e4d20ba917c6c9e342dbdc095713c5a1d63a7ba3256719175"
     },
     {
       "id": "G8-docs-evidence",
       "title": "文档与证据：计划、ADR、缺陷报告、验收证据（不参与运行时）",
       "files": [
         {
+          "path": "docs/DSH-PLUGIN-DEVELOPMENT-STANDARD.md",
+          "status": "M",
+          "sha256": "bd31a1f6f5ff020b3529bd7dd1bc0fec32f31f13db138cb950a8a9926fd5a39a"
+        },
+        {
           "path": "docs/DVP-TRAINING-LOOP-STANDARD.md",
           "status": "M",
-          "sha256": "093dc28712a2eaff71e968a8c8de17aadab1eeb273c14f1a17950e7c979d0905"
+          "sha256": "9582a71f049dd32212ce3132317451a6460b9b5744c8b6a121703c5776c76c68"
+        },
+        {
+          "path": "docs/H00-02-FREEZE-REPORT-20261204.md",
+          "status": "M",
+          "sha256": "db7f2be8b3ff0d85a5d50fffec676aef32217f4663853b63588929ac70e112f3"
         },
         {
           "path": "docs/UPSTREAM-BASELINE.md",
           "status": "M",
-          "sha256": "380846325197497ad428849d2e04d9f535cfe3df79a0452f18ccec325f0d0577"
+          "sha256": "90571306b169be31e79c01dea8fa0e3c1b3c3c7b9870dd998ef249fbd8185b12"
         },
         {
-          "path": "docs/WEFTRIX-DSH-PLATFORM-COMPARISON-2026-11-30.md",
+          "path": "docs/clinical-doc/02-详细需求说明书.md",
           "status": "M",
-          "sha256": "358a11c7ba6d8ead758a3827f0d88d9a09f633e70331d09757f43631711600f2"
+          "sha256": "24a5b1d387808d6c46e7d45a149519cc74366299696a462d9f152b8279484293"
         },
         {
-          "path": "evidence/s6/rc-freeze-manifest.json",
+          "path": "evidence/h04-03/rc-reverify.json",
           "status": "M",
-          "sha256": "6cbccffd323ba2eb75feb6214459f4a9c7cd09ad7d8afbc0f4ab5fdc31f45c64"
+          "sha256": "5365504f363ce4a7078f44d125271265b818e8c4b55d2556dafc4bd67b377771"
         },
         {
-          "path": "packages/platform-control/README.md",
+          "path": "evidence/h04/atomic-commit-groups.range.json",
           "status": "M",
-          "sha256": "a242b80761cd55b996c05a04ca3e07673af0fada9a7902216281cd9fb2fe5048"
+          "sha256": "39f00f12cd199e65b0e9a82959e90ae23f94587d1d19406df30358f6cbbb448e"
         },
         {
-          "path": "packages/platform-knowledge/README.md",
+          "path": "evidence/h05-01/rollout-drill.json",
           "status": "M",
-          "sha256": "7ac9a6170e583f9b2f2c1baa766786f882b61906a33cbd5c2afe7e41bfc783e5"
+          "sha256": "17bf30bfdc2e5599a96bedd0546ace6e8ea9349efd61d35f3c9524ca959f424a"
         },
         {
-          "path": "docs/AI-AUTONOMOUS-KNOWLEDGE-HARNESS-ARCHITECTURE-DRAFT-20261204.md",
-          "status": "??",
-          "sha256": "acc228895456dd4d4e24044b8952b6995b0a5870f476f6aae7e17fd85c6c2edc"
+          "path": "evidence/h05-02/staging-drill.json",
+          "status": "M",
+          "sha256": "478efa2dcceedb7f0b8c853098cc36f1567176c721547e5fe87c3a6cb6547d4b"
         },
         {
-          "path": "docs/ARCH-G0-DECISION-REGISTER-20261204.md",
-          "status": "??",
-          "sha256": "2ce92469eec711c9f0897e840768619e9c10d06bea969cbd0df0180284815bdf"
+          "path": "evidence/h07-01/qc-matrix.md",
+          "status": "M",
+          "sha256": "6977acfa70e1c619397e564a3a01ac301572cb176411c914f1a3226b76b48cfc"
         },
         {
-          "path": "docs/DEV-D29-KNOWLEDGE-TRAINING-ACCEPTANCE-20261203.md",
-          "status": "??",
-          "sha256": "fde792833b4c4f50864795fecdb34e88c4493297b9edde00e2dfd9dbe8c7393c"
+          "path": "evidence/h07-01/qc-readiness.json",
+          "status": "M",
+          "sha256": "a1c324a26a5fb88c4b1e06df8deefb84ee1c951fb61a2f335d8e359994acdfb0"
         },
         {
-          "path": "docs/DVP-KNOWLEDGE-TRAINING-ACCEPTANCE-SCENARIOS-20261206.md",
-          "status": "??",
-          "sha256": "a1f0b9b0de8cd057a5796ed55f9f1a41ef1b5fccbb39ee956da3cd6574cc74a0"
+          "path": "evidence/h07-01/tool-runs.json",
+          "status": "M",
+          "sha256": "d6f958fdcac33df22293345b6d6dd830c75db1d0503a6db50bb4656a00b9014b"
         },
         {
-          "path": "docs/DVP-RULE-COUNTING-SPEC.md",
-          "status": "??",
-          "sha256": "920c5d6db0b6ba4f721f5c882ac5adbe3cfced65cf25f582a69bd7c196a7ba46"
+          "path": "evidence/h07-02/drill-summary.json",
+          "status": "M",
+          "sha256": "d152cded63db25f4a68cef02ceb2d218ac6c419e62d2175e0d2725aac7a6c46f"
         },
         {
-          "path": "docs/DVP-RUN-ISSUES-20261204.md",
-          "status": "??",
-          "sha256": "38b0c278dc6eb6d263731372866840e14a3f31ebe6214c73e672c50348d6fe36"
+          "path": "evidence/h07-02/drill-timeline.ndjson",
+          "status": "M",
+          "sha256": "a12c2ba7dc20f49b4a4601eccc552233c0058510a5e2763f012641ced1733db2"
         },
         {
-          "path": "docs/ENTERPRISE-HARNESS-FULL-DEV-PLAN-2026-12-04.md",
-          "status": "??",
-          "sha256": "138a3fc60b4920af32310fe5a46537b6564cc83c403ce02fef5d7d34a28fee72"
+          "path": "evidence/h07-02/revoke-drill.json",
+          "status": "M",
+          "sha256": "f84e9e107da2b93181515afe10f61d6e0c63a730d03e41d3eda24f8dc10e2f94"
         },
         {
-          "path": "docs/H-DECISION-H04-03-20261205.md",
+          "path": "docs/ACCEPTANCE-TEST-PLAN-20261210/",
           "status": "??",
-          "sha256": "222049207304f5379c82bf3091601bfa68337a78ee69d27d3eb3f1754446ac4e"
+          "sha256": "8c15d454eac7b3c1f131655f8b344b7b396dfa6ace454bc1bc1c6a3f7d4f8c80"
         },
         {
-          "path": "docs/H-DECISION-H06-20261205.md",
+          "path": "docs/DSH-Platform-Final-2.1.zip",
           "status": "??",
-          "sha256": "3071d47b2433a4d3af093b447cb1732fa93b5ab231a84f5c4a601af0b1ad52c9"
+          "sha256": "dd77bd8eb79e9717be1cb998e3d65dd0191814e792998c29cc81e34ab1ef78d5"
         },
         {
-          "path": "docs/H-DECISION-H07-20261205.md",
+          "path": "docs/REVIEW-PACKAGE-20261208.zip",
           "status": "??",
-          "sha256": "5027efbdfd2d1d8cffd1df46101ab2430460116e6daad3999c70fad1df1df128"
+          "sha256": "2cee79fc9a454e82a6859767a5d8677ecb14229a4c8146a7ab1da2b583b6b217"
         },
         {
-          "path": "docs/H-DECISION-TH-20261205.md",
+          "path": "docs/clinical-doc/DSH-2.2-FULL-89-files.zip",
           "status": "??",
-          "sha256": "8e0d351cec23c9d1ff103b79fa30205f77f4dff48f77e74261102d9e8fbb7b95"
+          "sha256": "722c57bdcee505cda59afa9ff196f5b7894cbbae999b228ce711919dffd2b58a"
         },
         {
-          "path": "docs/H-DELIVERY-REPORT-20261204.md",
+          "path": "evidence/wp-01/direct-scripts-controlled-list.json",
           "status": "??",
-          "sha256": "dba2844ea02262cff94daa1230c99212d017b5e5acd5a4d88c80864dfa7b435c"
+          "sha256": "b43f734241d5d02c8f01ff353836ec2079b94e29bde3b7a240b5108065aec99c"
         },
         {
-          "path": "docs/H-INDEPENDENT-AUDIT-20261205.md",
+          "path": "evidence/wp-01/logs/eng-01.log",
           "status": "??",
-          "sha256": "e883f9a23f166c28a7e6b2363ac81f1816d4ec0b28e855023b1dd085f7d5ab79"
+          "sha256": "466d0799f773db5ad1e61490bb65cc2d0e755f95b42713080ff76bbcb1820c75"
         },
         {
-          "path": "docs/H-SIGNOFF-REGISTER-20261205.md",
+          "path": "evidence/wp-01/logs/eng-08-upgrade-alpha4.log",
           "status": "??",
-          "sha256": "d710eda5e831f807ab99e0d1c0345ff3d146b57b72e81443abccb6d4d9565fbe"
+          "sha256": "1dfe5aea6d2ce49655eff2245a64c6eaee71c38ff0c3dde0953f33cc449e52b0"
         },
         {
-          "path": "docs/H00-02-FREEZE-REPORT-20261204.md",
+          "path": "evidence/wp-01/logs/verify-all-alpha4-eng08-20261209.log",
           "status": "??",
-          "sha256": "e7cee8c69ec50db3f8853ca397dfaf3afe282acdb376a44233aa9a33914a9779"
+          "sha256": "784c42530ee04cfaaaeb07f62525128ba13995da97d763014a095750882d857f"
         },
         {
-          "path": "docs/KNOWLEDGE-ARCHITECTURE-DEFECTS-20261204.md",
+          "path": "evidence/wp-01/logs/verify-all-rc5-eng01-20261209.log",
           "status": "??",
-          "sha256": "2476182906dff9ac945b284d1e3b85760543781639155087fde69ff3be68352e"
+          "sha256": "466d0799f773db5ad1e61490bb65cc2d0e755f95b42713080ff76bbcb1820c75"
         },
         {
-          "path": "docs/RELEASE-READINESS-ASSESSMENT-20261205.md",
+          "path": "evidence/wp-01/open-security-items.json",
           "status": "??",
-          "sha256": "4054c83dd09463ea18e8fdac10560ea25937a50e15d418276565b8c0741e152a"
+          "sha256": "0be8569de23f34634cc8c8621b2071583fd06dc5f1d7e5769045860b8aafcca0"
         },
         {
-          "path": "docs/RELEASE-READINESS-AUDIT-20261204.md",
+          "path": "evidence/wp-01/open-security-items.md",
           "status": "??",
-          "sha256": "04c9ff7fc600c1d7d0605d5fdd2a2ab937346176514313b43fd3f9d0ba37fd25"
+          "sha256": "ffff8c691e6400c75e56b154d7db5a76c5de9eee5ae4abfa560129745a92c86c"
         },
         {
-          "path": "evidence/h04-03/",
+          "path": "evidence/wp-01/receipts/",
           "status": "??",
-          "sha256": "7155c09f389d7e44b09e455a3a4555d14b48180f556942b927aa7f0d55149824"
+          "sha256": "0db38552aafe16d5b0de1e743467d229728261f0004e420947c9832365c33db7"
         },
         {
-          "path": "evidence/h04/",
+          "path": "evidence/wp-01/run-live-alpha4-r5.json",
           "status": "??",
-          "sha256": "721678dbd3becc41c6d14693f0ea4ccc42dc7f55e7650485c09df1ca3426abbe"
+          "sha256": "0f0403c7f9acf059bae83229b44a11fe65292dca524705408f9322da2ff0db0d"
         },
         {
-          "path": "evidence/h05-01/",
+          "path": "evidence/wp-01/upstream-pin.json",
           "status": "??",
-          "sha256": "3c9cfc13dd56169edfef6b1ba4f84fa753a2bee8375524e03ab0d0dab3670b50"
+          "sha256": "b8f24f3ed44b693288e6056684c122d8c6d9abb97f1661d2622625e77eb4f22e"
         },
         {
-          "path": "evidence/h05-02/",
+          "path": "evidence/wp-02/",
           "status": "??",
-          "sha256": "f53101cd5f9b6f753434f361d7dfa8bf242b1465f25b663b747c25bba9e16142"
+          "sha256": "e8be234e50daded10b02506499bee52ff77174131c59b765d694d6b290274035"
         },
         {
-          "path": "evidence/h06-02/",
+          "path": "evidence/wp-03/decision-switches.json",
           "status": "??",
-          "sha256": "7441f78875bfac9af54c16bff8c4b7e0bda0bfb4cf6306df5efd19ff5083f92e"
+          "sha256": "33687849ad931f21684c38008f4ad7343c450462020cce5407e4cf9df367b3d6"
         },
         {
-          "path": "evidence/h06-03/",
+          "path": "evidence/wp-03/invariant-sample-results.json",
           "status": "??",
-          "sha256": "50b38eb7c48c8bcb6a2eb53c7dbfb1f2b8e26294238ce97b0ae116b9ac29ea2f"
+          "sha256": "6eaf94ba4e8581e199b2be8cb6740faa62659a29cd6812ec36e829f3b34181c4"
         },
         {
-          "path": "evidence/h07-01/",
+          "path": "evidence/wp-03/invariant-samples.json",
           "status": "??",
-          "sha256": "6a89d111179361e491b6ade6e6c6f9761fa255fa8058c476c6f0d3434ee7caeb"
+          "sha256": "fc6cc573375bbba74a7bccb8155da16854a589b0e1e33000894baa1d8843f856"
         },
         {
-          "path": "evidence/h07-02/",
+          "path": "evidence/wp-03/reason-codes.json",
           "status": "??",
-          "sha256": "d251808790cbbd4f5a68bd67c979e60441d941bd6785e4d675249b1969bf4209"
+          "sha256": "2605163a0daae2c5647c43f1d110b6f23d7ff6dd4e8a9cc18bf769080b63a55b"
+        },
+        {
+          "path": "evidence/wp-03/reason-codes.md",
+          "status": "??",
+          "sha256": "cb7d66b0983ad4f596413a62578e1df60ae3bbbb0a64a07b97cd0b2f624aaf26"
+        },
+        {
+          "path": "evidence/wp-17/",
+          "status": "??",
+          "sha256": "b1505991a2984aa4a9dbe0cd3ac381b78d9f7ed6e7d1b092fc24f48c54e19a83"
+        },
+        {
+          "path": "evidence/wp-21/",
+          "status": "??",
+          "sha256": "26d1b79b92cc23594dd0ce67726f72f30baa10d0c01159e0d712af804c9de228"
         }
       ],
       "tests": [],
       "unowned": [],
-      "fileCount": 32,
-      "groupDigest": "b2c11116d757d4e8c2255e5b77d6e0d636fe6bb775a17e6e49b648b7b9bde258"
+      "fileCount": 37,
+      "groupDigest": "1057fbb5e8061c0993eb2c2f3d9b3ad4f9a6841829397573620df27f9f68fd60"
     }
   ],
-  "unassigned": []
+  "unassigned": [
+    {
+      "path": "packages/platform-control/src/bootstrap.ts",
+      "status": "M",
+      "sha256": "21c48ab31bf5ef07843b37bdbe32b6cb4430d94631deddda3b7941d12774365e"
+    },
+    {
+      "path": "packages/platform-control/src/registry.ts",
+      "status": "M",
+      "sha256": "f1f4019ee41114b4320d4b13b5c96fb5c93e679e97e230193694beae9f363edd"
+    },
+    {
+      "path": "packages/platform-control/src/release-manifest.ts",
+      "status": "M",
+      "sha256": "2b77ac001947e1968e9283406544c27b620d2ae29c33369b5f24746e4acae092"
+    },
+    {
+      "path": "packages/platform-control/src/runs.ts",
+      "status": "M",
+      "sha256": "0dfe219a503faa81b955ec09f2a340081fed03fddd16ec921b90e0a3d2bb9bea"
+    },
+    {
+      "path": "packages/platform-control/src/scheduler.ts",
+      "status": "M",
+      "sha256": "b5eb8e6dd29cad6b10d2a1e3047b6f8cfa8e355b81922e8c6b78298aeb73f566"
+    },
+    {
+      "path": "packages/platform-identity/build.mjs",
+      "status": "M",
+      "sha256": "01cf3db3691e448a3ca2fbfad0dac237285eaf07f10f9e649c9e0d84163c93bc"
+    },
+    {
+      "path": "packages/platform-knowledge/src/authority-cli.ts",
+      "status": "M",
+      "sha256": "277f402d32811ab4adde4f7f44291075a6fa78041f071610dca57938a89638a7"
+    },
+    {
+      "path": "packages/platform-knowledge/src/binding.ts",
+      "status": "M",
+      "sha256": "70096a0a4adefeeac5ed8fe095e6662fec66a7b11c8ab02d998e9f02bc83132a"
+    },
+    {
+      "path": "packages/platform-knowledge/src/clinicalRoles.ts",
+      "status": "M",
+      "sha256": "812eeb91860d4df823708c8b2ce15f91abb2634b03470a710c7ff35696ec127d"
+    },
+    {
+      "path": "packages/platform-runtime/lib/index.d.ts",
+      "status": "M",
+      "sha256": "7e237fab3afdbc21ec4a23c330d32fd35906422e15fdba0b3b7e10bafbc42c83"
+    },
+    {
+      "path": "packages/platform-runtime/lib/index.js",
+      "status": "M",
+      "sha256": "7e6481b63874956be2f2998ff9766cb873287a7461e828e2f452b62cad77569f"
+    },
+    {
+      "path": "packages/platform-runtime/lib/index.js.map",
+      "status": "M",
+      "sha256": "95256e1497f086721dfd0c6a91dc07a7382cdcd6f957546d0bab25e08a3ca63f"
+    },
+    {
+      "path": "packages/platform-runtime/src/index.ts",
+      "status": "M",
+      "sha256": "7e237fab3afdbc21ec4a23c330d32fd35906422e15fdba0b3b7e10bafbc42c83"
+    },
+    {
+      "path": "AGENTS.md",
+      "status": "??",
+      "sha256": "c3b91d4d79329f82979bc805debcba530f7484631bbdb6d4ea2048dc895c9be4"
+    },
+    {
+      "path": "packages/platform-control/NUL",
+      "status": "??",
+      "sha256": "ff1bfb3e7faf598ae53eb0281d5849795f82a0e529409fbb0844471199728819"
+    },
+    {
+      "path": "packages/platform-control/src/api-data/",
+      "status": "??",
+      "sha256": "b8d68cff2beed8cdd6792e08f6ea1f5c96015668d1d2acda34e40c48a1d535af"
+    },
+    {
+      "path": "packages/platform-control/src/autonomy-audit-store.ts",
+      "status": "??",
+      "sha256": "4480e1b1e69ff7e88b881c052fdfd5b8e7f93f9657956ad63003879a1b54c988"
+    },
+    {
+      "path": "packages/platform-control/src/autonomy-schema.ts",
+      "status": "??",
+      "sha256": "fdc307153d229a6a255e27e33f3e095bea1b84d4f9f52bc3c3218c75d772bc35"
+    },
+    {
+      "path": "packages/platform-control/src/autonomy/",
+      "status": "??",
+      "sha256": "c712b73521f9ac963063be7ff436f5d51129fd45fc6450b40a71511cdd7f90a9"
+    },
+    {
+      "path": "packages/platform-control/src/collaboration/",
+      "status": "??",
+      "sha256": "d154f2fa403c0b745d0eace3b37f1cca0de082e299c2cc779c427439ab1e4555"
+    },
+    {
+      "path": "packages/platform-control/src/command-outbox-store.ts",
+      "status": "??",
+      "sha256": "64693743e19f3c0463c27d4b320355bad4f887adf30dd20723da76d88c1672a6"
+    },
+    {
+      "path": "packages/platform-control/src/config-autonomy.ts",
+      "status": "??",
+      "sha256": "d5ddbe1ed797dc1ec9df7222db0bef0ec1c1199ee851fee44c6fa5df79ba7c11"
+    },
+    {
+      "path": "packages/platform-control/src/decision-gate.ts",
+      "status": "??",
+      "sha256": "5e46afde7d091321a5776280ffdb25780771a6c6063a906a572c11a67cebfc08"
+    },
+    {
+      "path": "packages/platform-control/src/decision-package-store.ts",
+      "status": "??",
+      "sha256": "4d5450b60aa76c50c05ebdd251cd106115a3a785077d42e79f73854165487675"
+    },
+    {
+      "path": "packages/platform-control/src/decision-schema.ts",
+      "status": "??",
+      "sha256": "8d5fa663c81255fc5089d70e07f4feb39017b1de13ef05948b3b3cfff9de4316"
+    },
+    {
+      "path": "packages/platform-control/src/decision-store.ts",
+      "status": "??",
+      "sha256": "66d79434a542653205c80ab89183ee3db3babf1fbb597877499d84b9397d5d6e"
+    },
+    {
+      "path": "packages/platform-control/src/delivery/",
+      "status": "??",
+      "sha256": "7b61c1b075d6ea11a684b54d907f5ef0890b38ddd5aa1d517deb9c5d2787180b"
+    },
+    {
+      "path": "packages/platform-control/src/exit-evidence-store.ts",
+      "status": "??",
+      "sha256": "bbcc901211ea47665bc9b373d7c60d3e740bc2c7913cf0ba54f1cf83e98f6183"
+    },
+    {
+      "path": "packages/platform-control/src/formation-attempt-store.ts",
+      "status": "??",
+      "sha256": "807cd2e3540f3f7b43ef5c623cdc5f5fbd92c2f5cb3811f51c3c5b9cbf650846"
+    },
+    {
+      "path": "packages/platform-control/src/formation-executor/",
+      "status": "??",
+      "sha256": "7b4abaab974c3d3957423c15f06608dce28003062a3c40618459767e6fb5df01"
+    },
+    {
+      "path": "packages/platform-control/src/formation-initiator-schema.ts",
+      "status": "??",
+      "sha256": "bc86cb26d20e13825b9569daf57ee0dd9c65e69fe16b942e9775ecaee160bdbb"
+    },
+    {
+      "path": "packages/platform-control/src/formation-schema.ts",
+      "status": "??",
+      "sha256": "7dfa29438ab8ef66dbad7c9885ef91ea8a0b786525229ea7e305f5466cd1f30d"
+    },
+    {
+      "path": "packages/platform-control/src/formation-store.ts",
+      "status": "??",
+      "sha256": "ca3979c80db32c7c284a37d8a45822a9ec12f94e3a54ad381a4d8b3b3ef14f5c"
+    },
+    {
+      "path": "packages/platform-control/src/global-stop-store.ts",
+      "status": "??",
+      "sha256": "9238cb87cb35db1c956258dc45c10b6188b5a0a896fbc4e272bea4d3d3dee91d"
+    },
+    {
+      "path": "packages/platform-control/src/http-error-status.ts",
+      "status": "??",
+      "sha256": "88c25bceb94465c655fb90996b70a232b208884d15b07fdbc6380c1701d560ed"
+    },
+    {
+      "path": "packages/platform-control/src/integration/",
+      "status": "??",
+      "sha256": "183a987b2ab1cf92cd79bb20383cdfa9d50ce6db97d7d967f39b694663634ed1"
+    },
+    {
+      "path": "packages/platform-control/src/orchestration-plan-digest.ts",
+      "status": "??",
+      "sha256": "1b776aab6c0d515c09013aefab97dfd19f64108b3a5f47f296d909b4d4c0b198"
+    },
+    {
+      "path": "packages/platform-control/src/orchestration-plan-store.ts",
+      "status": "??",
+      "sha256": "2da3ddc609e6ef76e45b5393de9ce9e0764b4dfb1c4d04d2c5eb6abcb0e771b4"
+    },
+    {
+      "path": "packages/platform-control/src/orchestration-schema.ts",
+      "status": "??",
+      "sha256": "cd768f7288911913217d59052a3cd6839687a23c99951de0790be1db010e9853"
+    },
+    {
+      "path": "packages/platform-control/src/recovery/",
+      "status": "??",
+      "sha256": "3fdf1f408a5cc143034c25782da6143ed875cf0ad38a037dcaf4fbd0de1f2cd5"
+    },
+    {
+      "path": "packages/platform-control/src/release-receipt-store.ts",
+      "status": "??",
+      "sha256": "909796e42f1fd12bf60ce987ae66e6536969dac995f35a6accd3bba79d609185"
+    },
+    {
+      "path": "packages/platform-control/src/review/",
+      "status": "??",
+      "sha256": "ae4b3c9872980f6dd2dc7a21af37647c9f509387b7acad6dc763eab73f30e0b2"
+    },
+    {
+      "path": "packages/platform-control/src/run-admission-schema.ts",
+      "status": "??",
+      "sha256": "d1bc965a4df347650dcc47aaba0a4686412e6828736624ff17745270ff58c5f5"
+    },
+    {
+      "path": "packages/platform-control/src/run-command/",
+      "status": "??",
+      "sha256": "e849bd6c1d34646284342bc8209427bf3d4a00e96aeee0a283d5ca88d3769be2"
+    },
+    {
+      "path": "packages/platform-control/src/run-knowledge-apply-store.ts",
+      "status": "??",
+      "sha256": "2dfae91b48eb0ff30a65e0e07bc5035fc860467d4a262cab28fc2d788f49f4c5"
+    },
+    {
+      "path": "packages/platform-control/src/scenarios/",
+      "status": "??",
+      "sha256": "8ac1c79285add2e4f2b336cd42bcb3cd9de100d5a0facdb67d0ddcb16d9830ca"
+    },
+    {
+      "path": "packages/platform-control/src/training/",
+      "status": "??",
+      "sha256": "6f76a48034da6d5a10732d5f8fecdda17c9f42b0196b28aaeb56df183a819a6c"
+    },
+    {
+      "path": "packages/platform-control/src/wiring/",
+      "status": "??",
+      "sha256": "79ee7d54911f86f436cb0c4eb2d5a7ec4e43b9623ea87413a3acfd437abe52ab"
+    },
+    {
+      "path": "packages/platform-identity/src/enterprise/",
+      "status": "??",
+      "sha256": "eb9fa7f1edb8f8e96b9291a138b679f2648c7e7449ff0a8ebee6f30785a8c6a2"
+    },
+    {
+      "path": "packages/platform-identity/tests/admission.test.ts",
+      "status": "??",
+      "sha256": "25e2eea9e33985e48fd9dbcbdc46b875964c186b15b0003b0077f964e517fddb"
+    },
+    {
+      "path": "packages/platform-identity/tests/enterprise-identity.test.ts",
+      "status": "??",
+      "sha256": "52de8129991decb9f3bfd3ae6e16f777ceb2c2e30089ad47a5377b86354cab0d"
+    },
+    {
+      "path": "packages/platform-identity/tests/post-mapping.test.ts",
+      "status": "??",
+      "sha256": "ffc58263115a1283ba3418c9d8460b7c87a9253dc88a7ec69314d23c5f36761f"
+    },
+    {
+      "path": "packages/platform-identity/tests/service-identity.test.ts",
+      "status": "??",
+      "sha256": "1f449b3dc146a8219b770c70a92bf5c212d773c625fda143cbe3e1ae288141d0"
+    },
+    {
+      "path": "packages/platform-knowledge/scripts/cross-region-barrier-drill.mjs",
+      "status": "??",
+      "sha256": "0c86a3ef59ec267d0a14df4e80a1084874cb1bb99f68b6fbe8790c4dde9018cd"
+    },
+    {
+      "path": "packages/platform-knowledge/src/applicability/",
+      "status": "??",
+      "sha256": "e7114926779035b29388cbac18d3646bc0a50f13c22929e8300b0e2687c64923"
+    },
+    {
+      "path": "packages/platform-knowledge/src/authority/",
+      "status": "??",
+      "sha256": "822553448e5867d776370ef44707efae101b274426228f20bd9dc52c83a78c11"
+    },
+    {
+      "path": "packages/platform-knowledge/src/claims/",
+      "status": "??",
+      "sha256": "4a44b8c7633927ef16505439bf72179f9fea045b1fbb6d1af7f9185265c281ac"
+    },
+    {
+      "path": "packages/platform-knowledge/src/consumption/",
+      "status": "??",
+      "sha256": "0da443b3fafad55f76280b8ec8318eb882d43ec7c97c903d87a95d8928c165d9"
+    },
+    {
+      "path": "packages/platform-knowledge/src/lens/",
+      "status": "??",
+      "sha256": "df447c469f5bbf133cd93d10c0d593f65e705b1bd4f4a3a3bf38fd6a2b63eb93"
+    },
+    {
+      "path": "packages/platform-knowledge/src/profile/",
+      "status": "??",
+      "sha256": "97e14cbf5736aa5abb8543d43900928f73c5af723e93d8c6ed33794288dcbc48"
+    },
+    {
+      "path": "packages/platform-knowledge/src/read-facts/",
+      "status": "??",
+      "sha256": "6850fe933da17417f58da9df2feff86eeb5f820c0b6d761829bf36ebdfbfb9ad"
+    },
+    {
+      "path": "packages/platform-knowledge/src/residency/",
+      "status": "??",
+      "sha256": "459bb611001c2daa45eb8e1e864589cb550eb35bd5388afd652eb68e233db34c"
+    },
+    {
+      "path": "packages/platform-knowledge/src/role-cards/",
+      "status": "??",
+      "sha256": "a7320567c9f71f12dd1f32352d4443fab5ef8d8d61d5f463bf554984262d738d"
+    },
+    {
+      "path": "packages/platform-knowledge/src/schema-consumption.ts",
+      "status": "??",
+      "sha256": "20ab8d24b111e72f13cc9bb43cfaa0998672e18d29d98d3c269071f72fdf44e5"
+    },
+    {
+      "path": "packages/platform-knowledge/src/schema-governance.ts",
+      "status": "??",
+      "sha256": "56e3f1c5a001618ecfef023513b7069c8c1c7c6fbfadbadf5e5c40526f4b24e1"
+    },
+    {
+      "path": "packages/platform-knowledge/src/schema-profile.ts",
+      "status": "??",
+      "sha256": "151e0054ba64edc13ea4679a198d78adabdab608eeb997853ad057364da50021"
+    },
+    {
+      "path": "packages/platform-knowledge/src/scope-promotion/",
+      "status": "??",
+      "sha256": "8a94c2de671a154d10b6bf6cdc3383a2883b0ad45f8ea12aed3033156ae88f43"
+    },
+    {
+      "path": "packages/platform-knowledge/src/sources/",
+      "status": "??",
+      "sha256": "2a736329f0c0b204b3c3eb67b9b3074a43b695bf2bff10e27345ce9202363155"
+    },
+    {
+      "path": "packages/platform-knowledge/src/taxonomy/",
+      "status": "??",
+      "sha256": "403c8c8ee49b51aa9fdf6f8e98b2db4d63794f7493e86c96f52638899b349dbd"
+    },
+    {
+      "path": "packages/platform-knowledge/src/triage/",
+      "status": "??",
+      "sha256": "241fb823175429262f205189ebb8df6d0e551024d299428204da04db09ffa19b"
+    },
+    {
+      "path": "packages/platform-knowledge/src/usage/",
+      "status": "??",
+      "sha256": "63345ba3b76b6967538498630e9e7beda062db84357dd8268e3a659ce0b958b0"
+    },
+    {
+      "path": "packages/platform-runtime/src/credential/",
+      "status": "??",
+      "sha256": "40e7f20f5a57b49deb08bbced7bb2a3b2925f3a32fb5c87a6fa290ecb7fce6d0"
+    },
+    {
+      "path": "packages/platform-runtime/src/decision/",
+      "status": "??",
+      "sha256": "31152a59785492e6cc5f6468ce05ee20e08359fa6cedc840e4de5763b3e44483"
+    },
+    {
+      "path": "packages/platform-runtime/src/delivery/",
+      "status": "??",
+      "sha256": "437fb87340bf801a2d0a330d000930eb08a6178bfa7b71369c24ed5fb5621b77"
+    },
+    {
+      "path": "packages/platform-runtime/src/execution-limits/",
+      "status": "??",
+      "sha256": "67bf053faef90df24df1af27914fb334e272459a81cc2dd2c7100ce1207d7b0c"
+    },
+    {
+      "path": "packages/platform-runtime/src/failure/",
+      "status": "??",
+      "sha256": "6ebf05dd90a812b9e8e20d24774d407c4ee1257b5e056560149d75ca315e76e0"
+    },
+    {
+      "path": "packages/platform-runtime/src/formation/",
+      "status": "??",
+      "sha256": "966143cf4f6542104649de8b1d35ed29dd75460d1f1e8268a5bba73542b3df90"
+    },
+    {
+      "path": "packages/platform-runtime/src/handoff/",
+      "status": "??",
+      "sha256": "61cdb4e6eef54eedd969184e5bcd3bad1533478951d3cb93be9792b46bd10367"
+    },
+    {
+      "path": "packages/platform-runtime/src/input-change/",
+      "status": "??",
+      "sha256": "b93215ec7bb5c4027f443badcba66f9e1a92f2ebd9dc4345d90ac72c84172d1f"
+    },
+    {
+      "path": "packages/platform-runtime/src/operations/",
+      "status": "??",
+      "sha256": "362c12447445aaf262c95cbda124165d6951e08d733c7472cfee1519f662f467"
+    },
+    {
+      "path": "packages/platform-runtime/src/orchestration/",
+      "status": "??",
+      "sha256": "c0b69589b4f3697c514b02d3b82ac5e246d970cdbb0e21b5470956b355eb0947"
+    },
+    {
+      "path": "packages/platform-runtime/src/repair/",
+      "status": "??",
+      "sha256": "1e2b787417d155638147c959fecc0ee629a8bd9d33b96e461bd9892dc7894b2a"
+    },
+    {
+      "path": "packages/platform-runtime/src/review/",
+      "status": "??",
+      "sha256": "738770f34eec99208ef0b7952e881106c9cd518ade398668895f8ea0c0374d42"
+    },
+    {
+      "path": "packages/platform-runtime/tests/autonomy-audit.test.ts",
+      "status": "??",
+      "sha256": "8ad661b5484f2dabf904f85ecb0ffdcdbcbf901fcb4dfc404a7cf3906d482458"
+    },
+    {
+      "path": "packages/platform-runtime/tests/change-classification.test.ts",
+      "status": "??",
+      "sha256": "edb9e622037a70d21bc63c1d3a337e54b69cbade709334b1d619e69bc50c914f"
+    },
+    {
+      "path": "packages/platform-runtime/tests/decision-kernel-fixes.test.ts",
+      "status": "??",
+      "sha256": "849f27a37780f3a86cf84dd37deb37910ecc9da12e2b7be524d04b00d818d22e"
+    },
+    {
+      "path": "packages/platform-runtime/tests/decision-package.test.ts",
+      "status": "??",
+      "sha256": "41d87a1ec6a5f09a01a5d08605bffbe16e7ec431bfe394ff4061dcb925afbfc2"
+    },
+    {
+      "path": "packages/platform-runtime/tests/decision-policy.test.ts",
+      "status": "??",
+      "sha256": "c371033a281f6d9edb6037c80fc9b08adea85c0d3360cca2f1dae7e5c80d35ff"
+    },
+    {
+      "path": "packages/platform-runtime/tests/delivery.test.ts",
+      "status": "??",
+      "sha256": "c1a10b64c2ae4a216fa72289d11d757bbab481200c4e3301ad4286c4c6517a39"
+    },
+    {
+      "path": "packages/platform-runtime/tests/execution-limits.test.ts",
+      "status": "??",
+      "sha256": "d66981174e589d8f7d41d7a783fc3b52dc2358299fa599e99631a272532b554f"
+    },
+    {
+      "path": "packages/platform-runtime/tests/external-handoff.test.ts",
+      "status": "??",
+      "sha256": "e93c55a41d9f6895493a37e26f1cc9de5e7b84d31b66b12603083a1b738852e8"
+    },
+    {
+      "path": "packages/platform-runtime/tests/fair-queue.test.ts",
+      "status": "??",
+      "sha256": "d4655f0b41ae7ecd1fb3ed7ec8165fe2cfee59909457c421c52573c254d5cd08"
+    },
+    {
+      "path": "packages/platform-runtime/tests/formation.test.ts",
+      "status": "??",
+      "sha256": "2ed6bfda714a765945f1b9c0e27f618a0c38ae0b577e4e12011e5a3824dec6d1"
+    },
+    {
+      "path": "packages/platform-runtime/tests/handoff.test.ts",
+      "status": "??",
+      "sha256": "bec7c8b134dc1f351063ab49c06977cac48dcd8c374dcc6bfcf9662082fdb327"
+    },
+    {
+      "path": "packages/platform-runtime/tests/input-change.test.ts",
+      "status": "??",
+      "sha256": "b0211a89076bbf74564e1d468abc5b481bb49d359a718cb8add5fcbcd0a5278c"
+    },
+    {
+      "path": "packages/platform-runtime/tests/intervention-quality.test.ts",
+      "status": "??",
+      "sha256": "f497abaccaa9022b9f4ada9430bd8d39074c29621bbccdcb6aeddb11519469b0"
+    },
+    {
+      "path": "packages/platform-runtime/tests/issue-ledger.test.ts",
+      "status": "??",
+      "sha256": "841a020f4902f6ac5ce5edf37739c4b84a4d64c472df5528d0ec7b386c4f5198"
+    },
+    {
+      "path": "packages/platform-runtime/tests/model-failure.test.ts",
+      "status": "??",
+      "sha256": "ce4fcdba5bd0e1b68c4b2f07b27eb55f753c077640756425ce3deaf035ca5c20"
+    },
+    {
+      "path": "packages/platform-runtime/tests/orchestration-plan.test.ts",
+      "status": "??",
+      "sha256": "40d535cbddbdd36b3acd18aa066839350af5f9572fb36db4b8044462fc3e62c6"
+    },
+    {
+      "path": "packages/platform-runtime/tests/orchestration-proposal.test.ts",
+      "status": "??",
+      "sha256": "bbd6ba1309e5f982b9e02274691b791cc09517767823d546c306c50ee5eebf3b"
+    },
+    {
+      "path": "packages/platform-runtime/tests/post-tier.test.ts",
+      "status": "??",
+      "sha256": "f06717560c9ce09af6c5af969fb23b37ec8e4ed06dd70ee146b2069156446479"
+    },
+    {
+      "path": "packages/platform-runtime/tests/ready-condition.test.ts",
+      "status": "??",
+      "sha256": "f3d6644e3485d4bae845341cddebaf08b9509a8e20d0912f9d432a6585390c1b"
+    },
+    {
+      "path": "packages/platform-runtime/tests/recall-impact.test.ts",
+      "status": "??",
+      "sha256": "4de8188e2461fe462a57a6c4fa76c41237493e051f75ab98a26a0919b33136b6"
+    },
+    {
+      "path": "packages/platform-runtime/tests/reconcile.test.ts",
+      "status": "??",
+      "sha256": "adb55231f3cd9151a47cd0efbd5f1f9e58a9ac2ac0277b25eef0b70e250b41f6"
+    },
+    {
+      "path": "packages/platform-runtime/tests/recovery-fence.test.ts",
+      "status": "??",
+      "sha256": "4d3403f324c0b6126e3999ffda61b55cee08b189969be0d639211185aae82164"
+    },
+    {
+      "path": "packages/platform-runtime/tests/release-ban.test.ts",
+      "status": "??",
+      "sha256": "1e7c42e01970c538cb4d0b48d640ae7e8fa78f2ac044f095e1cc445cadaab040"
+    },
+    {
+      "path": "packages/platform-runtime/tests/repair.test.ts",
+      "status": "??",
+      "sha256": "956d8289f4035b7f8d91b27b8d9f2b56f10c3633971ec64af84bcc111be2aa03"
+    },
+    {
+      "path": "packages/platform-runtime/tests/review.test.ts",
+      "status": "??",
+      "sha256": "7d92abfcdc3470c3f184e95ad9bb3d3906f351fdbd2b4a54451afac97297201b"
+    },
+    {
+      "path": "packages/platform-runtime/tests/role-credential.test.ts",
+      "status": "??",
+      "sha256": "5a1a6a7a18140f04e7feaf3ff81ee030b4d7be229a443e81f0670309e65f1e12"
+    },
+    {
+      "path": "packages/platform-runtime/tests/spot-check.test.ts",
+      "status": "??",
+      "sha256": "38e02dfe7ca304eef2d61683216dcb2f9881dc226f179a2ff417b4103c8a26dd"
+    },
+    {
+      "path": "packages/platform-runtime/tests/subject-data-guard.test.ts",
+      "status": "??",
+      "sha256": "d3e73b5cb9293e4486c61dd51fd94da81e867b4afe444ae43f84749b3a110834"
+    },
+    {
+      "path": "packages/platform-runtime/tests/track-record.test.ts",
+      "status": "??",
+      "sha256": "12231b85835f093e25be866068f2217e2249ee0f6a1fb68fa1ee7812e69c7d6e"
+    }
+  ]
 }

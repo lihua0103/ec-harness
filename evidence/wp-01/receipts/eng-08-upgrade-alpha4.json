@@ -1,0 +1,32 @@
+{
+  "schema": "dsh.plan-receipt/1",
+  "id": "eng-08-upgrade-alpha4",
+  "wp": "WP-01",
+  "gate": "verify-all",
+  "command": "node scripts/verify-all.cjs",
+  "exitCode": 1,
+  "startedAt": "2026-12-09T06:10:01.446Z",
+  "finishedAt": "2026-12-09T06:13:58.281Z",
+  "codeVersion": {
+    "head": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
+    "gitStatusDigest": "7344c1dcd33167781d300dfc14226fa574cc54b8b96a2b9af7e0a2de4baccd51",
+    "gitDiffDigest": "ac06d7c3255dda7c2f26316e076f6a5886c71abc65284674071bfac05f12e377",
+    "upstream": "@deepseek-ai/dsh-root@0.2.3-alpha.4@da0d9842537f"
+  },
+  "executor": "machine:local",
+  "origin": "current-round",
+  "covers": [
+    "ENG-08"
+  ],
+  "cases": [
+    {
+      "id": "eng-08-upgrade-alpha4",
+      "covers": [
+        "ENG-08"
+      ],
+      "status": "FAIL",
+      "detail": "exit=1，耗时236832",
+      "evidence": "evidence/wp-01/logs/eng-08-upgrade-alpha4.log"
+    }
+  ]
+}

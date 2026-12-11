@@ -1,10 +1,10 @@
 {
   "ok": true,
-  "steps": 11,
-  "passed": 11,
+  "steps": 17,
+  "passed": 17,
   "failed": [],
   "auditEvents": 2,
-  "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
-  "storeDigest": "501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415",
+  "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-sYRAw2\\evidence",
+  "storeDigest": "bf837fbdc8f389ccb4a783f75eeb1fce6578547eb5256dea3ce8382eb1b2b385",
   "artifactFiles": 2
 }

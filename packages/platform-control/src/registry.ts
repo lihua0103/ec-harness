@@ -4,6 +4,7 @@ import { parseClinicalRoleSnapshot } from '@ec-clinical/platform-knowledge';
 import { resolveExecutionPlan, type ApplicationRelease, type ExecutionPlan } from '@ec-clinical/platform-runtime';
 import { PlatformStore, type AppRecord, type AppReleaseDraft, type AppState, type StoredAppBody } from './store.js';
 import { assertClosedSchema } from './input-schema.js';
+import { ISSUE_CATEGORIES } from './api-data/issue-classification.js';
 
 export class PlatformError extends Error {
   constructor(
@@ -87,6 +88,31 @@ const stringList = (value: unknown, field: string): string[] | undefined => {
   return [...new Set(value.map((item) => item.trim()))];
 };
 
+/** 应用问责三要素（目标 §4.6 场景侧）：业务负责人、能力限制、验收样例，进入 ACTIVE 前缺一不可。 */
+export interface AppAccountability {
+  /** 业务负责人（岗位 ID 口径）。 */
+  businessOwner: string;
+  /** 能力限制（该应用能做什么、不能做什么的封闭清单）。 */
+  capabilityLimits: string[];
+  /** 验收样例（仓库相对路径等可核查的样本指引）。 */
+  acceptanceSamples: string[];
+}
+
+/** 描述符的场景/问责扩展字段：在 store 的基础描述符上可选声明；封闭校验在 validateDraft。 */
+export type ScenarioAwareDescriptor = AppReleaseDraft['descriptor'] & {
+  /** 应用声明的默认场景 ID（场景注册表内必须已登记）。 */
+  defaultScenario?: string;
+  /** 问责三要素；登记即 ACTIVE，故登记边界就要求齐全。 */
+  accountability?: AppAccountability;
+};
+
+/** 应用登记的场景侧注入：场景注册表只用到 has（defaultScenario 是否已登记），
+ *  roleExists 是岗位字典查询（必备角色是否在字典内）。未注入时跳过对应校验。 */
+export interface ApplicationRegistryOptions {
+  scenarios?: { has(id: string): boolean };
+  roleExists?: (roleId: string) => boolean;
+}
+
 /** Declarative result views (E1-5): the descriptor may describe how its findings render. Views
  *  are data — a viewId, a rendering kind, the finding kind they read and explicit columns or
  *  metric declarations. Nothing here lets the platform branch on which application it is. */
@@ -153,7 +179,38 @@ function validateResultViews(value: unknown): void {
   }
 }
 
-function validateDraft(draft: AppReleaseDraft): void {  if (!draft || typeof draft !== 'object') throw new PlatformError('APP_RELEASE_INVALID');
+/** 场景/问责扩展字段的封闭校验：defaultScenario 形状、问责三要素齐全（缺一不得进入 ACTIVE）；
+ *  注入场景注册表时 defaultScenario 必须已登记，注入岗位字典时必备角色必须在字典内。 */
+function validateScenarioDescriptorFields(draft: AppReleaseDraft, options: ApplicationRegistryOptions): void {
+  const descriptor: ScenarioAwareDescriptor = draft.descriptor;
+  if (descriptor.defaultScenario !== undefined) identifier(descriptor.defaultScenario);
+  const accountability = descriptor.accountability;
+  if (accountability === undefined) throw new PlatformError('APP_ACCOUNTABILITY_INCOMPLETE', 'accountability 缺失');
+  const allowed = ['businessOwner', 'capabilityLimits', 'acceptanceSamples'];
+  for (const key of Object.keys(accountability)) {
+    if (!allowed.includes(key)) throw new PlatformError('APP_ACCOUNTABILITY_INCOMPLETE', key);
+  }
+  if (typeof accountability.businessOwner !== 'string' || !accountability.businessOwner.trim() || accountability.businessOwner.length > 100) {
+    throw new PlatformError('APP_ACCOUNTABILITY_INCOMPLETE', 'businessOwner');
+  }
+  for (const key of ['capabilityLimits', 'acceptanceSamples'] as const) {
+    const list = accountability[key];
+    if (!Array.isArray(list) || list.length === 0 || list.length > 20
+      || list.some((item) => typeof item !== 'string' || !item.trim() || item.length > 200)) {
+      throw new PlatformError('APP_ACCOUNTABILITY_INCOMPLETE', key);
+    }
+  }
+  if (options.scenarios && descriptor.defaultScenario !== undefined && !options.scenarios.has(descriptor.defaultScenario)) {
+    throw new PlatformError('APP_SCENARIO_UNKNOWN', descriptor.defaultScenario);
+  }
+  if (options.roleExists && draft.clinicalRoles !== undefined) {
+    for (const requirement of draft.clinicalRoles.requirements) {
+      if (!options.roleExists(requirement.id)) throw new PlatformError('APP_ROLE_UNKNOWN', requirement.id);
+    }
+  }
+}
+
+function validateDraft(draft: AppReleaseDraft, options: ApplicationRegistryOptions = {}): void {  if (!draft || typeof draft !== 'object') throw new PlatformError('APP_RELEASE_INVALID');
   const descriptor = draft.descriptor;
   if (!descriptor || typeof descriptor !== 'object') throw new PlatformError('APP_DESCRIPTOR_INVALID');
   identifier(descriptor.appId);
@@ -165,6 +222,7 @@ function validateDraft(draft: AppReleaseDraft): void {  if (!draft || typeof dra
   stringList(descriptor.resultTypes, 'resultTypes');
   validateResultViews(descriptor.resultViews);
   if (descriptor.knowledgePluginId !== undefined) identifier(descriptor.knowledgePluginId);
+  validateScenarioDescriptorFields(draft, options);
   // Input-schema contract envelope (R1/W1): JSON object only, bounded canonical size, and the
   // body must stay inside the declared closed subset (assertClosedSchema) so no keyword is ever
   // silently ignored. Submitted values are enforced at the Run freeze entry (input-schema.ts).
@@ -200,6 +258,31 @@ function validateDraft(draft: AppReleaseDraft): void {  if (!draft || typeof dra
   }
   if (!Array.isArray(draft.providers) || draft.providers.length === 0) {
     throw new PlatformError('APP_RELEASE_PROVIDERS_REQUIRED');
+  }
+  validateIssueDeclarations(descriptor);
+}
+
+/** 问题业务键与问题类别声明的形状校验：只校验形状，不拒绝未知键。业务键是台账分组的字段名，
+ *  故每项去空白后必须非空、内部不含空白字符；类别值必须落在四类之内。 */
+function validateIssueDeclarations(descriptor: AppReleaseDraft['descriptor']): void {
+  if (descriptor.issueBusinessKeys !== undefined) {
+    const keys = descriptor.issueBusinessKeys;
+    if (!Array.isArray(keys)
+      || keys.some((key) => typeof key !== 'string' || !key.trim() || /\s/.test(key.trim()))) {
+      throw new PlatformError('APP_ISSUE_BUSINESS_KEYS_INVALID', 'issueBusinessKeys');
+    }
+  }
+  if (descriptor.issueCategories !== undefined) {
+    const categories: unknown = descriptor.issueCategories;
+    if (categories === null || typeof categories !== 'object' || Array.isArray(categories)) {
+      throw new PlatformError('APP_ISSUE_CATEGORIES_INVALID', 'issueCategories');
+    }
+    for (const [kind, category] of Object.entries(categories as Record<string, unknown>)) {
+      if (!kind.trim() || typeof category !== 'string'
+        || !(ISSUE_CATEGORIES as readonly string[]).includes(category)) {
+        throw new PlatformError('APP_ISSUE_CATEGORIES_INVALID', kind);
+      }
+    }
   }
 }
 
@@ -282,10 +365,13 @@ export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' | '
 }
 
 export class ApplicationRegistry {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(
+    private readonly store: PlatformStore,
+    private readonly scenarioOptions: ApplicationRegistryOptions = {},
+  ) {}
 
   register(draft: AppReleaseDraft, actor: string): AppRecord {
-    validateDraft(draft);
+    validateDraft(draft, this.scenarioOptions);
     let plan: ExecutionPlan;
     try {
       plan = resolveExecutionPlan(releaseOf(draft));

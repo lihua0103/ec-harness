@@ -12,6 +12,7 @@ import { createKnowledgeServiceServer, headerIdentityAuthenticator } from './htt
 import { KnowledgeService } from './service.js';
 import { parseKnowledgeManifest } from './manifest.js';
 import { trustedDigestRef, validateReleasePolicyShape } from './release.js';
+import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
 
 export interface KnowledgeAuthorityConfig {
   storePath: string;
@@ -30,11 +31,15 @@ export interface KnowledgeAuthorityConfig {
    *  不匹配即拒绝启动——文件被改而封印未更新不可能悄悄生效。 */
   releasePolicyDigest?: string;
   auditAnchorFile?: string;
+  /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
+   *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。 */
+  lensViewerDirectoryFile?: string;
 }
 
 const AUTHORITY_ALLOWED_KEYS = new Set([
   'storePath', 'port', 'host', 'token', 'templateTenant',
   'enforceReleasePolicy', 'releasePolicy', 'releasePolicyFile', 'releasePolicyDigest', 'auditAnchorFile',
+  'lensViewerDirectoryFile',
 ]);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -127,6 +132,11 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
   if (auditAnchorFile !== undefined && (typeof auditAnchorFile !== 'string' || !auditAnchorFile.trim() || auditAnchorFile.length > 1024)) {
     authorityFail('auditAnchorFile');
   }
+  const lensViewerDirectoryFile = record.lensViewerDirectoryFile;
+  if (lensViewerDirectoryFile !== undefined
+    && (typeof lensViewerDirectoryFile !== 'string' || !lensViewerDirectoryFile.trim() || lensViewerDirectoryFile.length > 1024)) {
+    authorityFail('lensViewerDirectoryFile');
+  }
   return {
     storePath: storePath as string,
     port: port as number,
@@ -136,6 +146,7 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
     ...(record.enforceReleasePolicy !== undefined ? { enforceReleasePolicy: record.enforceReleasePolicy as boolean } : {}),
     ...(releasePolicy !== undefined ? { releasePolicy: releasePolicy as never } : {}),
     ...(auditAnchorFile !== undefined ? { auditAnchorFile: auditAnchorFile as string } : {}),
+    ...(lensViewerDirectoryFile !== undefined ? { lensViewerDirectoryFile: lensViewerDirectoryFile as string } : {}),
   };
 }
 
@@ -169,6 +180,11 @@ export async function startKnowledgeAuthority(config: KnowledgeAuthorityConfig):
     // 清单缺失只影响 agent 面，不影响偏好/话题/发布 HTTP 面；如实降级为无 agent 面。
   }
   if (validated.templateTenant !== undefined) service.setTemplateTenant(validated.templateTenant);
+  // KNW-10：查看者名册随部署配置注入（按 actorId 匹配）；文件缺失/形状不符让启动直接失败
+  // （失败关闭优于带病运行），名册已过期则在每次镜头读取时显式报错，不静默拒绝。
+  if (validated.lensViewerDirectoryFile !== undefined) {
+    service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
+  }
   const server = createKnowledgeServiceServer({
     service,
     authenticator: headerIdentityAuthenticator(validated.token !== undefined ? { token: validated.token } : {}),

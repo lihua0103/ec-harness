@@ -1,0 +1,114 @@
+[
+  {
+    "step": "T1 代理 GET /api/knowledge/releases?pluginId=plugin:acceptance",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/releases",
+    "status": 400,
+    "code": "RELEASE_ENTRIES_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RELEASE_ENTRIES_INVALID\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T1 代理 GET /api/knowledge/releases/acceptance-release/impact",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"runs\":[]}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/releases/acceptance-release/withdraw",
+    "status": 404,
+    "code": "RELEASE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RELEASE_NOT_FOUND\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 7
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/releases/acceptance-release/rollback",
+    "status": 400,
+    "code": "RELEASE_POINTER_MISSING",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RELEASE_POINTER_MISSING\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T1 代理 POST /api/templates/register",
+    "status": 400,
+    "code": "TEMPLATE_ASSET_REQUIRED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"TEMPLATE_ASSET_REQUIRED\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T1 代理 GET /api/templates/latest?pluginId=plugin:acceptance",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"template\":null}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T1 代理 GET /api/templates/list?pluginId=plugin:acceptance",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T1 代理 POST /api/templates/pin",
+    "status": 404,
+    "code": "TEMPLATE_VERSION_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"TEMPLATE_VERSION_NOT_FOUND\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T1 代理 GET /api/knowledge/review/candidates",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/review/candidates/acceptance-candidate/accept",
+    "status": 404,
+    "code": "API_ROUTE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"API_ROUTE_NOT_FOUND\",\"detail\":\"/api/knowledge/review/candidates/acceptance-candidate/accept\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/lens/read",
+    "status": 400,
+    "code": "KNOWLEDGE_LENS_VIEWER_UNRESOLVED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"KNOWLEDGE_LENS_VIEWER_UNRESOLVED\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T1 代理 POST /api/learning/capture-outbox",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"replayed\":0}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T1 代理 GET /api/learning/capture-outbox",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"counts\":{}}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T1 代理 GET /api/runs/acceptance-run/knowledge-citations",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T2 缺 pluginId GET /api/knowledge/releases",
+    "status": 400,
+    "code": "REQUEST_JSON_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"REQUEST_JSON_INVALID\",\"detail\":\"pluginId\"}",
+    "elapsedMs": 2
+  }
+]

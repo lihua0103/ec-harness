@@ -6,8 +6,8 @@
     "base": "HEAD~1",
     "head": "HEAD"
   },
-  "generatedAt": "2026-12-05T15:23:08.048Z",
-  "totalChanged": 1,
+  "generatedAt": "2026-12-10T15:33:54.095Z",
+  "totalChanged": 13,
   "groups": [
     {
       "id": "G1-identity-runtime",
@@ -60,7 +60,11 @@
         "packages/platform-knowledge/tests/release-policy.test.mjs",
         "packages/platform-knowledge/tests/releases.test.mjs",
         "packages/platform-control/tests/project-ledger.test.ts",
-        "packages/platform-control/tests/training.test.ts"
+        "packages/platform-control/tests/training.test.ts",
+        "packages/platform-control/tests/schema-ladder.test.ts",
+        "packages/platform-control/tests/writer-lease.test.ts",
+        "packages/platform-control/tests/migrate-cli.test.ts",
+        "packages/platform-control/tests/writer-lease-worker.ts"
       ],
       "unowned": [],
       "fileCount": 0,
@@ -82,17 +86,11 @@
     {
       "id": "G6-tests-config",
       "title": "测试与配置：夹具、套件、构建脚本",
-      "files": [
-        {
-          "path": "plugins/dm-dvp/package.json",
-          "status": "M",
-          "sha256": "98a8c987f2f1dc648236bd30df750278fe4213bf"
-        }
-      ],
+      "files": [],
       "tests": [],
       "unowned": [],
-      "fileCount": 1,
-      "groupDigest": "e5344d814c8788a6b04026a37c76af9eb30947de30eeba31bdb10f701ad70684"
+      "fileCount": 0,
+      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     {
       "id": "G7-build-outputs",
@@ -106,12 +104,79 @@
     {
       "id": "G8-docs-evidence",
       "title": "文档与证据：计划、ADR、缺陷报告、验收证据（不参与运行时）",
-      "files": [],
+      "files": [
+        {
+          "path": "docs/DVP-AI-训练知识体系-完整步骤.md",
+          "status": "A",
+          "sha256": "d83f775c26909c689ea5bc625ffa962743e8f857"
+        },
+        {
+          "path": "docs/DVP-KNOWLEDGE-TRAINING-ACCEPTANCE-SCENARIOS-20261206.md",
+          "status": "A",
+          "sha256": "6f28766575fad83c938c2591322abdfe7f4f19ef"
+        },
+        {
+          "path": "docs/DVP-R7-候选激活证据清单.md",
+          "status": "A",
+          "sha256": "e711ace3764a62f858b74d97d4e54c650bca6bdc"
+        },
+        {
+          "path": "docs/DVP-RUN-ISSUES-20261204.md",
+          "status": "A",
+          "sha256": "3b5764f68f535c202c928624d9b2ad10a51ddaf8"
+        },
+        {
+          "path": "docs/DVP-RUNTIME-ACCEPTANCE-RESULT-20261206.md",
+          "status": "A",
+          "sha256": "37b21c225401045e9994f7d6d0e01d09962b1899"
+        },
+        {
+          "path": "docs/DVP-RUNTIME-ACCEPTANCE-ROLLOVER-20261206.md",
+          "status": "A",
+          "sha256": "f8f5fe5ebe373af40f01d408e4efb232ceac36ea"
+        },
+        {
+          "path": "docs/DVP-RUNTIME-VERIFICATION-CHECKLIST.md",
+          "status": "A",
+          "sha256": "24799ecee82ed968ccb046c1ea6bc6829aadc5b7"
+        },
+        {
+          "path": "docs/DVP-TRAINING-RUN-AUDIT-LOG.md",
+          "status": "A",
+          "sha256": "f1c0c06a060689305db2dc08c845fb581c4f4e8d"
+        },
+        {
+          "path": "docs/DVP-TRAINING-SYSTEM-HANDOFF-20261206.md",
+          "status": "A",
+          "sha256": "6c69b590ac42c064d1b4684cfdc69c73b95f0a0f"
+        },
+        {
+          "path": "docs/DVP-TRAINING-SYSTEM-REVIEW-20261206.md",
+          "status": "A",
+          "sha256": "30e300ee42962732e75200f0b6212c1544bc1477"
+        }
+      ],
       "tests": [],
       "unowned": [],
-      "fileCount": 0,
-      "groupDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "fileCount": 10,
+      "groupDigest": "2b859a3fe6dea39d4856010617d463717f962148d048732c0d2ab53fe76fd646"
     }
   ],
-  "unassigned": []
+  "unassigned": [
+    {
+      "path": "DVP-9项目人工编写识别与处理经验.md",
+      "status": "A",
+      "sha256": "ba829373637d91933fefe176ceb491103acc3618"
+    },
+    {
+      "path": "DVP-9项目完整分析文档.md",
+      "status": "A",
+      "sha256": "6dabd64a55dbe49277fda9048ce2dd170a2f2b23"
+    },
+    {
+      "path": "DVP-人工编写规则矩阵.md",
+      "status": "A",
+      "sha256": "eccd36e6b5b001a633f782874765ecbf1049d808"
+    }
+  ]
 }

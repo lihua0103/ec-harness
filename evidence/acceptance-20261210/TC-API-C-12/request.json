@@ -1,0 +1,26 @@
+[
+  {
+    "step": "T1 GET /api/quotas",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/quotas",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/ops/panel",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/ops/panel",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/audit/export?limit=200",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/audit/export?limit=200",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

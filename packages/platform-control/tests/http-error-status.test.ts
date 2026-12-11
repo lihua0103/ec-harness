@@ -1,0 +1,196 @@
+/** 「带 code 的非控制面错误」的识别与状态码映射：清单逐条断言。 */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { typedErrorCode, typedErrorCodeStatus } from '../src/http-error-status.js';
+
+/** 构造一个带字符串 code 属性的普通 Error。 */
+const withCode = (code: string, message = 'x'): Error => {
+  const error = new Error(message);
+  (error as Error & { code?: string }).code = code;
+  return error;
+};
+
+test('typedErrorCode 只认 Error 实例上的 ALLCAPS 字符串 code', () => {
+  assert.equal(typedErrorCode(new Error('plain error without code')), null);
+  assert.equal(typedErrorCode(withCode('run_revision_stale')), null);
+  assert.equal(typedErrorCode(withCode('AB')), null);
+  assert.equal(typedErrorCode({ code: 'BUDGET_EXHAUSTED', message: 'not an Error' }), null);
+  assert.equal(typedErrorCode(withCode('RUN_REVISION_STALE')), 'RUN_REVISION_STALE');
+});
+
+/** 403 清单。 */
+const EXPECTED_403: ReadonlyArray<readonly [string, number]> = [
+  ['DATA_SCOPE_NOT_VISIBLE', 403],
+  ['TOOL_NOT_GRANTED', 403],
+  ['DECISION_ACTOR_NOT_ROUTED', 403],
+  ['MODEL_SWITCH_NOT_AUTHORIZED', 403],
+  ['AUTONOMY_THRESHOLD_FORBIDDEN', 403],
+  ['REVIEWER_NOT_INDEPENDENT', 403],
+  ['TOOL_NOT_IN_ROLE_SURFACE', 403],
+  ['REPAIR_SCOPE_VIOLATION', 403],
+  ['GLOBAL_STOP_RELEASE_UNCONFIRMED', 403],
+];
+
+/** 404 清单。 */
+const EXPECTED_404: ReadonlyArray<readonly [string, number]> = [
+  ['LAUNCH_PERMIT_NOT_FOUND', 404],
+  ['RESERVATION_NOT_FOUND', 404],
+  ['STEP_NOT_FOUND', 404],
+  ['ARBITRATION_TARGET_NOT_FOUND', 404],
+  ['ISSUE_NOT_FOUND', 404],
+];
+
+/** 429 清单。 */
+const EXPECTED_429: ReadonlyArray<readonly [string, number]> = [
+  ['BUDGET_EXHAUSTED', 429],
+];
+
+/** 409 清单。 */
+const EXPECTED_409: ReadonlyArray<readonly [string, number]> = [
+  ['PLAN_DEPENDENCY_CYCLE', 409],
+  ['PLAN_PROVIDER_CONFLICT', 409],
+  ['PLAN_PLUGIN_VERSION_CONFLICT', 409],
+  ['ROLE_CREDENTIAL_TTL_EXCEEDS_RUN', 409],
+  ['LAUNCH_PERMIT_ALREADY_GRANTED', 409],
+  ['GLOBAL_STOP_ALREADY_ACTIVE', 409],
+  ['GLOBAL_STOP_DISPATCH_BLOCKED', 409],
+  ['GLOBAL_STOP_NOT_ACTIVE', 409],
+  ['DECISION_PACKAGE_CLOSED', 409],
+  ['DECISION_PACKAGE_EXPIRED', 409],
+  ['EXTERNAL_HANDOFF_STAGE_OUT_OF_ORDER', 409],
+  ['DELIVERY_PACKAGE_CLOSED', 409],
+  ['DELIVERY_PACKAGE_REVISION_STALE', 409],
+  ['BUDGET_SCOPE_ALREADY_RESERVED', 409],
+  ['RESERVATION_ALREADY_SETTLED', 409],
+  ['BUDGET_EXTENSION_UNAUDITED', 409],
+  ['DEGRADE_PROTECTED', 409],
+  ['STEP_NOT_READY', 409],
+  ['STEP_SLOT_OCCUPIED', 409],
+  ['STEP_ATTEMPT_EXHAUSTED', 409],
+  ['STALE_ATTEMPT_SUBMISSION', 409],
+  ['INTEGRATION_INPUTS_PENDING', 409],
+  ['STEP_NOT_DEGRADABLE', 409],
+  ['DEGRADATION_NOT_APPROVED', 409],
+  ['DEGRADATION_NOT_PENDING', 409],
+  ['STEPS_NOT_TERMINAL', 409],
+  ['REVIEW_STALE', 409],
+  ['REVIEW_FAILED_NOT_RELEASABLE', 409],
+  ['FORMATION_PLAN_CYCLIC', 409],
+  ['INPUT_CHANGE_EVENT_OUT_OF_ORDER', 409],
+  ['INPUT_CHANGE_GENERATION_STALE', 409],
+  ['INPUT_CHANGE_EVENT_DUPLICATE', 409],
+  ['INPUT_GENERATION_INACTIVE', 409],
+  ['INPUT_STEP_PAUSED', 409],
+  ['INPUT_RESULT_MERGE_BLOCKED', 409],
+  ['INPUT_RELEASE_BLOCKED', 409],
+  ['INPUT_RELEASE_CAS_STALE', 409],
+  ['REPAIR_NO_FINDINGS', 409],
+  ['REPAIR_RUN_ID_COLLISION', 409],
+  ['ISSUE_ALREADY_CLOSED', 409],
+  ['ISSUE_REEVALUATE_NOT_PENDING', 409],
+  ['REVIEW_RUN_ID_COLLISION', 409],
+  ['HANDOFF_STAGE_EVIDENCE_MISMATCH', 409],
+  ['DECISION_PACKAGE_CHANGED', 409],
+  ['RUN_DECISION_PENDING', 409],
+  ['DECISION_PACKAGE_PENDING', 409],
+];
+
+/** 400 清单。 */
+const EXPECTED_400: ReadonlyArray<readonly [string, number]> = [
+  ['PLAN_ARTIFACT_DIGEST_INVALID', 400],
+  ['PLAN_CAPABILITY_MISSING', 400],
+  ['PLAN_CONTENT_MISMATCH', 400],
+  ['PLAN_DIGEST_MISMATCH', 400],
+  ['PLAN_IDENTIFIER_INVALID', 400],
+  ['PLAN_IDENTITY_INVALID', 400],
+  ['PLAN_NON_JSON_VALUE', 400],
+  ['PLAN_RUNTIME_DIGEST_INVALID', 400],
+  ['ROLE_CREDENTIAL_INVALID', 400],
+  ['ROLE_CREDENTIAL_TTL_TOO_LONG', 400],
+  ['LAUNCH_PERMIT_INVALID', 400],
+  ['DECISION_POLICY_INVALID', 400],
+  ['COUNTER_EVIDENCE_REQUIRED', 400],
+  ['EVIDENCE_REF_INVALID', 400],
+  ['OPTIONS_EMPTY', 400],
+  ['RECOMMENDATION_NOT_OPTION', 400],
+  ['REJECTED_OPTION_UNKNOWN', 400],
+  ['VALIDITY_INVALID', 400],
+  ['SPOT_CHECK_RATE_INVALID', 400],
+  ['SPOT_CHECK_SEED_MISSING', 400],
+  ['RECALL_DEFECT_REF_EMPTY', 400],
+  ['FAIR_QUEUE_POLICY_INVALID', 400],
+  ['EXTERNAL_HANDOFF_INPUT_INVALID', 400],
+  ['EXTERNAL_HANDOFF_STAGE_EVIDENCE_MISMATCH', 400],
+  ['DELIVERY_MANIFEST_DIGEST_INVALID', 400],
+  ['DELIVERY_MANIFEST_EMPTY', 400],
+  ['DELIVERY_MANIFEST_PATH_INVALID', 400],
+  ['DELIVERY_MANIFEST_SIZE_INVALID', 400],
+  ['DELIVERY_STATE_INVALID', 400],
+  ['RECEIVER_EVIDENCE_REQUIRED', 400],
+  ['BUDGET_AMOUNT_INVALID', 400],
+  ['SCENARIO_BUDGET_INVALID', 400],
+  ['RETRY_INPUT_MISSING_HANDOFF', 400],
+  ['RECONCILE_NOT_UNKNOWN', 400],
+  ['RESOLUTION_EVIDENCE_REQUIRED', 400],
+  ['STEP_NOT_UNKNOWN', 400],
+  ['INTEGRATION_REVISION_MISMATCH', 400],
+  ['SOURCE_LIST_INCOMPLETE', 400],
+  ['FORMATION_PLAN_DEPENDENCY_UNKNOWN', 400],
+  ['FORMATION_PLAN_INVALID', 400],
+  ['FORMATION_SCENARIO_INVALID', 400],
+  ['POST_TIER_INPUT_INVALID', 400],
+  ['HANDOFF_CONTENT_NOT_STRUCTURED', 400],
+  ['HANDOFF_DIGEST_MISMATCH', 400],
+  ['HANDOFF_INVALID', 400],
+  ['INPUT_CHANGE_TARGET_MISMATCH', 400],
+  ['INPUT_CHANGE_SPEND_INVALID', 400],
+  ['CONTEXT_BUDGET_INVALID', 400],
+  ['CONTEXT_SUMMARY_INCOMPLETE', 400],
+  ['PROPOSAL_INVALID', 400],
+  ['ORCHESTRATION_PLAN_INVALID', 400],
+  ['RECOVERY_EPOCH_INVALID', 400],
+  ['RECOVERY_FENCE_INCOMPLETE', 400],
+  ['RECOVERY_WRITER_UNKNOWN', 400],
+  ['REPAIR_NOTE_EMPTY', 400],
+  ['REPAIR_REVISION_EMPTY', 400],
+  ['REPAIR_ROUNDS_INVALID', 400],
+  ['DISPUTE_ROUNDS_INVALID', 400],
+  ['CITATION_INVALID', 400],
+  ['ISSUE_LEDGER_INPUT_INVALID', 400],
+  ['REVIEW_FINDING_INVALID', 400],
+  ['REVIEW_RUN_INPUT_INVALID', 400],
+];
+
+test('清单表条目数：403 九条、404 五条、429 一条、409 四十六条、400 六十二条', () => {
+  assert.equal(EXPECTED_403.length, 9);
+  assert.equal(EXPECTED_404.length, 5);
+  assert.equal(EXPECTED_429.length, 1);
+  assert.equal(EXPECTED_409.length, 46);
+  assert.equal(EXPECTED_400.length, 62);
+});
+
+test('typedErrorCodeStatus 按清单逐条映射', () => {
+  for (const [code, expected] of [
+    ...EXPECTED_403,
+    ...EXPECTED_404,
+    ...EXPECTED_429,
+    ...EXPECTED_409,
+    ...EXPECTED_400,
+  ]) {
+    assert.equal(typedErrorCodeStatus(code), expected, code);
+  }
+});
+
+test('typedErrorCodeStatus 通用表自身的用例', () => {
+  assert.equal(typedErrorCodeStatus('KNOWLEDGE_SERVICE_UNAVAILABLE'), 503);
+  assert.equal(typedErrorCodeStatus('WORK_NOT_FOUND'), 404);
+  assert.equal(typedErrorCodeStatus('SOMETHING_UNEXPECTED'), 409);
+});
+
+test('部署文件读不到按部署不可用映射 503，不落到兜底冲突', () => {
+  assert.equal(typedErrorCodeStatus('RELAY_DIRECTORY_UNREADABLE'), 503);
+});
+
+test('阶段证据被换成另一份按幂等冲突映射 409，不按请求体非法映射 400', () => {
+  assert.equal(typedErrorCodeStatus('HANDOFF_STAGE_EVIDENCE_MISMATCH'), 409);
+});

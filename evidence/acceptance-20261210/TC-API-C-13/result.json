@@ -1,0 +1,14 @@
+{
+  "id": "TC-API-C-13",
+  "face": "C",
+  "template": "T1",
+  "title": "问题清单与覆盖矩阵",
+  "route": "GET /api/issues、/api/coverage-matrix",
+  "expectation": "计数与账本逐项一致（KNW-14）",
+  "result": "BLOCKED",
+  "basis": [
+    "issues（带 workId）与 coverage-matrix 均 200，响应已留存；与账本逐项比对缺账本导出路由（表三未取证），KNW-14 计数一致性未验证"
+  ],
+  "evidence": "evidence/acceptance-20261210/TC-API-C-13/",
+  "recordedAt": "2026-12-10T16:50:48.729Z"
+}

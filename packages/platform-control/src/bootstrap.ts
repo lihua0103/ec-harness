@@ -17,8 +17,12 @@ import { resolveControlHome, resolveKnowledgeStorePath, validateConfig, type Con
 import { ChildProcessWorkerExecutor, staticEnvCredentialSource } from './child-worker.js';
 import { DshProfileExecutor } from './worker.js';
 import { RunScheduler } from './scheduler.js';
+import { createRoutingSource } from './autonomy/routing-source.js';
+import { createSpotCheckService } from './autonomy/spot-check-service.js';
 import type { RunKnowledgeBinder, PlatformControlService } from './service.js';
-import type { AppRecord, RunRecord } from './store.js';
+import { RunRepository } from './runs.js';
+import { ensureStartupFence, type StartupFenceRun } from './recovery/startup-fence.js';
+import type { AppRecord, PlatformStore, RunRecord } from './store.js';
 import type { KnowledgeTenantScope } from './policy.js';
 
 /** KA11/WP2 shared Run knowledge binding: a read-only snapshot of the app's knowledge domain
@@ -148,6 +152,8 @@ export function attachInProcessKnowledgeBinder(
 export function configureControlService(service: PlatformControlService, config: Config): void {
   // Validate before mutating the service, including callers that bypass deployment/Cordis parsing.
   config = validateConfig(config);
+  // 队形执行（首批、显式入口、默认关闭）：开关只随部署配置装配一次。
+  service.setFormationEnabled(config.formation?.enabled === true);
   if (config.worker) {
     // Persist exit evidence in launch_attempts so it survives control-process restarts.
     const evidence = {
@@ -204,6 +210,9 @@ export function configureControlService(service: PlatformControlService, config:
     // 既无服务也无显式文件口：知识应用拒绝创建，不静默无绑定（D14）。
     service.setKnowledgeBindingPolicy('unconfigured');
   }
+  // 绑定命令的本方服务身份：service 策略下 run.bind-knowledge 命令经身份内核校验后才触碰绑定
+  // 服务；未配置（或 delegation 缺失）时命令按服务不可用重试，不触碰绑定服务。
+  if (config.serviceIdentity) service.setServiceIdentity(config.serviceIdentity);
   // ADR-0005 D2/T04：学习个案投递面（分进程部署）。只装配投递访问面，不改变 Run 知识绑定
   // 策略——绑定仍由上面 knowledgeServiceUrl/knowledgeStorePath 分支裁决。capture sink 在无
   // 进程内 knowledge bundle 的部署经此访问面把个案开到权威服务（KA11：控制面仍不直接写库）。
@@ -249,6 +258,12 @@ export function configureControlService(service: PlatformControlService, config:
   service.setKnowledgeSnapshotSource((app, projectId, scope, options) =>
     bindKnowledgeSnapshot(knowledgeStorePath, app, projectId, scope, options),
   );
+  // WP-13：决定包路由来源。两个过渡目录文件都未配置时路由为空，内核按 NO_QUALIFIED_ROUTE
+  // 如实拒绝开包；文件读不到或不合 schema 时由加载器原样抛出（部署错误不静默降级）。
+  service.setDecisionRouting(createRoutingSource({
+    ...(config.postDirectory !== undefined ? { postDirectoryFile: config.postDirectory.file } : {}),
+    ...(config.projectDirectory !== undefined ? { projectDirectoryFile: config.projectDirectory.file } : {}),
+  }).routingOf);
 }
 
 export interface ControlRuntime {
@@ -263,13 +278,65 @@ export interface ControlRuntime {
  *  dispatch loops. */
 export function startControlRuntime(service: PlatformControlService, config: Config): ControlRuntime {
   if (config.reconcileOnStartup) {
+    // R10：恢复栅栏先于孤儿对账。库内已装代次落后于旁车权威代次时先装一次栅栏，把被超代的
+    // 在途 Run 记成 UNKNOWN（RECOVERY_EPOCH_SUPERSEDED），再让 reconcileOrphans 处置余下的。
+    // 端口全部用既有 store 能力实现：读在途、走 RunRepository 的既有迁移、审计走 store.audit。
+    const store = (service as unknown as { store: PlatformStore }).store;
+    const runs = new RunRepository(store);
+    ensureStartupFence(
+      store.db,
+      {
+        inFlightRuns: (): StartupFenceRun[] => {
+          const inFlight: StartupFenceRun[] = [];
+          for (let offset = 0; ; offset += 100) {
+            const page = runs.list(undefined, offset, 100);
+            for (const run of page.items) {
+              if (run.snapshot.state !== 'STARTING' && run.snapshot.state !== 'RUNNING') continue;
+              inFlight.push({ runId: run.runId, state: run.snapshot.state, revision: run.snapshot.revision });
+            }
+            if (page.items.length < 100) return inFlight;
+          }
+        },
+        markRunUnknown: (input) => {
+          try {
+            runs.apply(input.runId, { type: 'unknown', reason: input.reason }, input.expectedRevision, input.actor);
+            return true;
+          } catch {
+            // 修订过期/状态已变：拒绝迁移，由内核记入 runsSkipped，不抛。
+            return false;
+          }
+        },
+        audit: (actor, action, target, details) => store.audit(actor, action, target, details),
+      },
+      {
+        storePath: store.storePath,
+        actor: 'service:startup',
+        now: new Date().toISOString(),
+        reason: 'STARTUP_FENCE',
+      },
+    );
     service.reconcileOrphans({ actorId: 'service:startup', kind: 'service' });
   }
   if (config.worker && config.scheduler?.enabled !== false) {
+    // 抽检采样：只有部署配置了抽检策略才构造服务并注入调度拍；未配置时调度器不采样，
+    // 与未接线前的行为一致。样本与控制面同库，操作审计走 store 的同一写口。
+    const spotCheckPolicy = config.spotCheck;
+    const store = spotCheckPolicy === undefined
+      ? undefined
+      : (service as unknown as { store: PlatformStore }).store;
+    const spotCheck = store === undefined || spotCheckPolicy === undefined
+      ? undefined
+      : createSpotCheckService({
+          db: store.db,
+          policyOf: () => spotCheckPolicy,
+          now: () => new Date().toISOString(),
+          audit: (actor, action, target, details) => store.audit(actor, action, target, details),
+        });
     const scheduler = new RunScheduler(
       service,
       config.scheduler?.intervalMs ?? 5000,
       { actorId: 'service:scheduler', kind: 'service' },
+      spotCheck === undefined ? {} : { spotCheck },
     );
     const stopScheduler = scheduler.start();
     return { schedulerStarted: true, stop: stopScheduler };

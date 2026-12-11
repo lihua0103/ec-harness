@@ -1,0 +1,163 @@
+/** 自主审计事实流的持久化（autonomy-audit-store）：autonomy_audit_events 只追加表的读写。
+ *  sequence 由库内 AUTOINCREMENT 分配并保序，event_id 由 UNIQUE 去重；重复追加按幂等处理，
+ *  不写第二行、返回既有行的 sequence。全部函数收 db 参数，供 PlatformStore 一行委托；不自带事务。 */
+import { DatabaseSync } from 'node:sqlite';
+import { PlatformError } from './registry.js';
+
+/** 追加时的审计事实；event_id 是幂等键，可空事实列如实给 null。 */
+export interface AutonomyAuditRecord {
+  eventId: string;
+  traceId: string | null;
+  eventType: string;
+  tenantId: string | null;
+  actor: string | null;
+  action: string | null;
+  autonomyLevel: string | null;
+  outcome: string | null;
+  /** 事实发生时刻（ISO 文本），区间查询按它做闭区间过滤。 */
+  at: string;
+  /** 事件正文（JSON 字符串），模块原样存取。 */
+  document: string;
+}
+
+/** 读回形态：审计事实加库内分配的 sequence。 */
+export interface AutonomyAuditRow extends AutonomyAuditRecord {
+  sequence: number;
+}
+
+/** 过滤条件：可选等值过滤与 at 的闭区间。
+ *  tenantId / actor / action 三个等值条件同样下推到 SQL（列在表上，不需要解 document）。
+ *  等值条件给空串（或纯空白）时按未传处理；eventTypes 空清单按未传处理。 */
+export interface AutonomyAuditFilterQuery {
+  traceId?: string;
+  /** 单值事件类型，按等值过滤。 */
+  eventType?: string;
+  /** 多值事件类型，非空清单按 IN 过滤；与 eventType 同时给出时两个条件同时生效。 */
+  eventTypes?: readonly string[];
+  tenantId?: string;
+  actor?: string;
+  action?: string;
+  from?: string;
+  to?: string;
+}
+
+/** 列表查询条件：过滤条件加分页，limit 必填、offset 可选。 */
+export interface AutonomyAuditQuery extends AutonomyAuditFilterQuery {
+  limit: number;
+  offset?: number;
+}
+
+const nullableText = (value: unknown): string | null =>
+  value === null || value === undefined ? null : String(value);
+
+/** autonomy_audit_events 一行的解码；可空列如实给 null。 */
+const decodeRow = (row: Record<string, unknown>): AutonomyAuditRow => ({
+  sequence: Number(row.sequence),
+  eventId: String(row.event_id),
+  traceId: nullableText(row.trace_id),
+  eventType: String(row.event_type),
+  tenantId: nullableText(row.tenant_id),
+  actor: nullableText(row.actor),
+  action: nullableText(row.action),
+  autonomyLevel: nullableText(row.autonomy_level),
+  outcome: nullableText(row.outcome),
+  at: String(row.at),
+  document: String(row.document),
+});
+
+/** 追加一条审计事实，返回该事实的 sequence：新写入时为库内新分配的号，event_id 已存在时
+ *  不写第二行、也不抛原始 UNIQUE 错误，返回既有行的 sequence（同一条事实重放幂等）。
+ *  不自带事务。副作用：至多插一行并推进 AUTOINCREMENT。 */
+export function autonomyAuditAppend(db: DatabaseSync, record: AutonomyAuditRecord): number {
+  const result = db.prepare(
+    `INSERT INTO autonomy_audit_events(event_id,trace_id,event_type,tenant_id,actor,action,autonomy_level,outcome,at,document)
+     VALUES(?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(event_id) DO NOTHING`,
+  ).run(
+    record.eventId, record.traceId, record.eventType, record.tenantId, record.actor, record.action,
+    record.autonomyLevel, record.outcome, record.at, record.document,
+  );
+  if (Number(result.changes) === 1) return Number(result.lastInsertRowid);
+  const existing = autonomyAuditGet(db, record.eventId);
+  if (existing === undefined) throw new Error(`audit append lost the existing row for event_id=${record.eventId}`);
+  return existing.sequence;
+}
+
+/** 按 event_id 读取一条审计事实；不存在返回 undefined。只读。 */
+export function autonomyAuditGet(db: DatabaseSync, eventId: string): AutonomyAuditRow | undefined {
+  const row = db.prepare('SELECT * FROM autonomy_audit_events WHERE event_id=?').get(eventId);
+  return row ? decodeRow(row) : undefined;
+}
+
+/** 等值筛选值：空串与纯空白按「未传」处理，返回 undefined 表示跳过该条件。 */
+const filterValue = (value: string | undefined): string | undefined =>
+  value === undefined || value.trim() === '' ? undefined : value;
+
+/** 多值筛选：去掉空串与纯空白项后去重保序；空清单按「未传」处理。 */
+const filterValues = (values: readonly string[] | undefined): string[] => {
+  if (values === undefined) return [];
+  return [...new Set(values.filter((value) => value.trim() !== ''))];
+};
+
+/** 校验分页参数：limit 必须是正整数，offset 若给出必须是非负整数；不合法抛 AUTONOMY_AUDIT_QUERY_INVALID。 */
+const assertPage = (query: AutonomyAuditQuery): void => {
+  if (!Number.isSafeInteger(query.limit) || query.limit < 1) {
+    throw new PlatformError('AUTONOMY_AUDIT_QUERY_INVALID', `limit=${String(query.limit)}`);
+  }
+  if (query.offset !== undefined && (!Number.isSafeInteger(query.offset) || query.offset < 0)) {
+    throw new PlatformError('AUTONOMY_AUDIT_QUERY_INVALID', `offset=${String(query.offset)}`);
+  }
+};
+
+/** 由过滤条件拼出 WHERE 子句与参数：列表与总数共用，保证两边同口径。 */
+const buildWhere = (query: AutonomyAuditFilterQuery): { clause: string; values: Array<string | number> } => {
+  const where: string[] = [];
+  const values: Array<string | number> = [];
+  const pushEquals = (column: string, value: string | undefined): void => {
+    const filter = filterValue(value);
+    if (filter === undefined) return;
+    where.push(`${column}=?`);
+    values.push(filter);
+  };
+  pushEquals('trace_id', query.traceId);
+  pushEquals('event_type', query.eventType);
+  const eventTypes = filterValues(query.eventTypes);
+  if (eventTypes.length > 0) {
+    where.push(`event_type IN (${eventTypes.map(() => '?').join(',')})`);
+    values.push(...eventTypes);
+  }
+  pushEquals('tenant_id', query.tenantId);
+  pushEquals('actor', query.actor);
+  pushEquals('action', query.action);
+  const from = filterValue(query.from);
+  if (from !== undefined) {
+    where.push('at>=?');
+    values.push(from);
+  }
+  const to = filterValue(query.to);
+  if (to !== undefined) {
+    where.push('at<=?');
+    values.push(to);
+  }
+  return { clause: where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`, values };
+};
+
+/** 按可选条件（trace_id / event_type 或 eventTypes 多值 / tenant_id / actor / action 等值、
+ *  at 闭区间）列出审计事实，按 sequence 倒序，最多 limit 条、可跳 offset 条；没有返回空数组。
+ *  条件全部下推到 SQL。空串筛选等同未传；limit / offset 不合法抛 AUTONOMY_AUDIT_QUERY_INVALID。 */
+export function autonomyAuditList(db: DatabaseSync, query: AutonomyAuditQuery): AutonomyAuditRow[] {
+  assertPage(query);
+  const { clause, values } = buildWhere(query);
+  const rows = db.prepare(
+    `SELECT * FROM autonomy_audit_events${clause} ORDER BY sequence DESC LIMIT ? OFFSET ?`,
+  ).all(...values, query.limit, query.offset ?? 0);
+  return rows.map((row) => decodeRow(row));
+}
+
+/** 同 autonomyAuditList 过滤条件下的总条数（不分页），没有命中返回 0。条件全部下推到 SQL，
+ *  与列表共用同一 WHERE 拼装。只读。 */
+export function autonomyAuditCount(db: DatabaseSync, query: AutonomyAuditFilterQuery = {}): number {
+  const { clause, values } = buildWhere(query);
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM autonomy_audit_events${clause}`).get(...values);
+  return Number(row?.count ?? 0);
+}

@@ -3,9 +3,9 @@
   "ticket": "H07-01",
   "title": "项目资格与独立 QC（工程就绪包）",
   "evidenceLevel": "ENGINEERING_VERIFIED (synthetic)",
-  "generatedAt": "2026-12-05T15:23:25.160Z",
+  "generatedAt": "2026-12-10T15:35:15.524Z",
   "baseline": {
-    "commit": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+    "commit": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
     "worktreeDirty": null,
     "note": "证据基于当前工作树；受控冻结制品须以 digest 单独签署"
   },
@@ -38,14 +38,14 @@
         "mode": "readonly",
         "command": "node scripts/verify-knowledge-golden.mjs",
         "exitCode": 0,
-        "durationMs": 790,
+        "durationMs": 3639,
         "keyOutputLines": [
           "ℹ tests 2"
         ],
         "tailLines": [
           "ℹ skipped 0",
           "ℹ todo 0",
-          "ℹ duration_ms 480.4208"
+          "ℹ duration_ms 2245.7659"
         ],
         "cwd": "repository root"
       }
@@ -62,14 +62,14 @@
         "mode": "synthetic",
         "command": "node scripts/accept-knowledge-roles.mjs",
         "exitCode": 0,
-        "durationMs": 781,
+        "durationMs": 4771,
         "keyOutputLines": [
           "A01–A16: PASS=10 FAIL=0 BLOCKED=2 NOT_RUN=4"
         ],
         "tailLines": [
-          "A01–A16: PASS=10 FAIL=0 BLOCKED=2 NOT_RUN=4",
-          "(node:26024) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
-          "(Use `node --trace-warnings ...` to show where the warning was created)"
+          "NOT_RUN A15 [QA] 全仓门禁由 scripts/verify-all.cjs 统一执行并汇总（本脚本是其子目标）；聚合结果与目标清单见门禁输出，子检查不重复声称",
+          "NOT_RUN A16 [运维] 需隔离环境迁移、故障停写、回退与对账、单一写者校验与运维签字；生产/隔离环境演练未执行",
+          "A01–A16: PASS=10 FAIL=0 BLOCKED=2 NOT_RUN=4"
         ],
         "cwd": "repository root"
       }
@@ -86,7 +86,7 @@
         "mode": "selftest",
         "command": "node scripts/dvp-eval-90.mjs --selftest",
         "exitCode": 0,
-        "durationMs": 112,
+        "durationMs": 1386,
         "keyOutputLines": [
           "PASS dvp-eval-90 selftest — 73/73 checks passed"
         ],
@@ -110,7 +110,7 @@
         "mode": "selftest",
         "command": "node scripts/dvp-column-regression-harness.mjs --selftest",
         "exitCode": 0,
-        "durationMs": 78,
+        "durationMs": 729,
         "keyOutputLines": [
           "PASS 7/7 checks"
         ],
@@ -134,7 +134,7 @@
         "mode": "synthetic",
         "command": "node scripts/dvp-arm-comparison.mjs",
         "exitCode": 0,
-        "durationMs": 117,
+        "durationMs": 267,
         "keyOutputLines": [
           "  \"verifyAll\": true"
         ],
@@ -158,12 +158,12 @@
         "mode": "selftest",
         "command": "node scripts/dvp-round-comparison.mjs --selftest",
         "exitCode": 0,
-        "durationMs": 111,
+        "durationMs": 360,
         "keyOutputLines": [
-          "round-comparison selftest passed (differingTotal=0)"
+          "round-comparison selftest passed (differingTotal=3)"
         ],
         "tailLines": [
-          "round-comparison selftest passed (differingTotal=0)"
+          "round-comparison selftest passed (differingTotal=3)"
         ],
         "cwd": "repository root"
       }
@@ -180,7 +180,7 @@
         "mode": "selftest",
         "command": "node scripts/dvp-training-cleanup.mjs --selftest",
         "exitCode": 0,
-        "durationMs": 256,
+        "durationMs": 556,
         "keyOutputLines": [
           "cleanup selftest 8/8 passed"
         ],
@@ -203,14 +203,14 @@
         "mode": "synthetic",
         "command": "node scripts/verify-applications.mjs",
         "exitCode": 0,
-        "durationMs": 235,
+        "durationMs": 1463,
         "keyOutputLines": [
           "4/4 applications registered"
         ],
         "tailLines": [
-          "4/4 applications registered",
-          "(node:31924) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
-          "(Use `node --trace-warnings ...` to show where the warning was created)"
+          "OK ec.participants@0.1.9 release=c9f18fa13c82 plan=fdd12350d37f [app=0.1.9 cap=ec.participants.profile@1.0.0 pkg=ec-clinical-dm-participants@0.1.9]",
+          "OK ec.viz@0.1.9 release=4be85f245c0d plan=530395efe96e [app=0.1.9 cap=ec.viz.deliver@1.0.0 pkg=ec-clinical-dm-viz@0.1.9]",
+          "4/4 applications registered"
         ],
         "cwd": "repository root"
       }
@@ -227,14 +227,14 @@
         "mode": "readonly",
         "command": "node scripts/verify-knowledge-coverage.mjs",
         "exitCode": 0,
-        "durationMs": 140,
+        "durationMs": 1096,
         "keyOutputLines": [
           "coverage 7/7 managed plugins; 0 pending release blockers"
         ],
         "tailLines": [
-          "coverage 7/7 managed plugins; 0 pending release blockers",
-          "(node:33352) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
-          "(Use `node --trace-warnings ...` to show where the warning was created)"
+          "MANAGED plugins/dm-participants ec-clinical-dm-participants dm-participants.agent@1.0.0 owner=dm-participants 维护者 seeds=10 validators=0 golden=6",
+          "MANAGED plugins/dm-viz ec-clinical-dm-viz dm-viz.agent@1.0.0 owner=dm-viz 维护者 seeds=7 validators=0 golden=6",
+          "coverage 7/7 managed plugins; 0 pending release blockers"
         ],
         "cwd": "repository root"
       }
@@ -251,7 +251,7 @@
         "mode": "readonly",
         "command": "node scripts/check-development-standard.mjs",
         "exitCode": 0,
-        "durationMs": 369,
+        "durationMs": 5050,
         "keyOutputLines": [
           "DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。"
         ],
@@ -275,7 +275,7 @@
         "mode": "selftest",
         "command": "node scripts/check-development-standard.mjs --self-test",
         "exitCode": 0,
-        "durationMs": 163,
+        "durationMs": 1387,
         "keyOutputLines": [
           "SELF-TEST PASSED: 跨插件导入、包引插件、绕过 exports、包间扫描面、ratchet 基线机制与知识沉淀合同违规均被检出，合规实现不误报。"
         ],
@@ -297,7 +297,7 @@
         "mode": "readonly",
         "command": "node fixtures/s1-qc/verify.mjs",
         "exitCode": 0,
-        "durationMs": 90,
+        "durationMs": 1031,
         "keyOutputLines": [
           "RESULT: PASS (61 项检查全绿)"
         ],
@@ -321,7 +321,7 @@
         "mode": "readonly",
         "command": "node fixtures/s1-pilot/verify.mjs",
         "exitCode": 0,
-        "durationMs": 92,
+        "durationMs": 826,
         "keyOutputLines": [
           "RESULT: PASS (42 项检查全绿)"
         ],
@@ -345,7 +345,7 @@
         "mode": "readonly",
         "command": "node fixtures/s1-rehearsal/verify.mjs",
         "exitCode": 0,
-        "durationMs": 160,
+        "durationMs": 1711,
         "keyOutputLines": [
           "RESULT: PASS (62 项检查全绿)"
         ],
@@ -369,7 +369,7 @@
         "mode": "readonly",
         "command": "node fixtures/s1-listing-rerun/verify.mjs",
         "exitCode": 0,
-        "durationMs": 781,
+        "durationMs": 6125,
         "keyOutputLines": [
           "RESULT: PASS (65 项检查全绿)"
         ],
@@ -394,14 +394,14 @@
         "mode": "synthetic",
         "command": "node scripts/drill-backup-restore.cjs",
         "exitCode": 0,
-        "durationMs": 434,
+        "durationMs": 6167,
         "keyOutputLines": [
           "  \"ok\": true,"
         ],
         "tailLines": [
-          "[D27] 证据: C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\d27-drill-PLJ1kD\\evidence",
-          "(node:31516) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
-          "(Use `node --trace-warnings ...` to show where the warning was created)"
+          "  \"artifactFiles\": 2",
+          "}",
+          "[D27] 证据: C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\d27-drill-pofMBQ\\evidence"
         ],
         "cwd": "repository root"
       }
@@ -505,7 +505,7 @@
         "method": "KnowledgeService.capture+validate 合成激活 → search/get/snapshot 跨租户断言",
         "result": "跨租户列表/直接读取/快照均不互见"
       },
-      "at": "2026-12-05T15:23:24.949Z"
+      "at": "2026-12-10T15:35:15.008Z"
     },
     {
       "id": "ISO-04",
@@ -514,7 +514,7 @@
         "method": "存量项目行写入临时库（KnowledgeStore）→ search/readSnapshot 跨项目断言",
         "result": "项目域知识只对所属 projectId 上下文可见"
       },
-      "at": "2026-12-05T15:23:25.056Z"
+      "at": "2026-12-10T15:35:15.222Z"
     },
     {
       "id": "EV-01..04",
@@ -523,7 +523,7 @@
         "method": "cite/reconcileCitations 对未授权与跨租户引用断言",
         "result": "未授权引用进入 rejected/unknown，绝不写成采纳"
       },
-      "at": "2026-12-05T15:23:25.132Z"
+      "at": "2026-12-10T15:35:15.490Z"
     },
     {
       "id": "TOOLS",
@@ -533,82 +533,82 @@
           {
             "id": "verify-knowledge-golden",
             "exitCode": 0,
-            "durationMs": 790
+            "durationMs": 3639
           },
           {
             "id": "accept-knowledge-roles",
             "exitCode": 0,
-            "durationMs": 781
+            "durationMs": 4771
           },
           {
             "id": "dvp-eval-90",
             "exitCode": 0,
-            "durationMs": 112
+            "durationMs": 1386
           },
           {
             "id": "dvp-column-regression-harness",
             "exitCode": 0,
-            "durationMs": 78
+            "durationMs": 729
           },
           {
             "id": "dvp-arm-comparison",
             "exitCode": 0,
-            "durationMs": 117
+            "durationMs": 267
           },
           {
             "id": "dvp-round-comparison",
             "exitCode": 0,
-            "durationMs": 111
+            "durationMs": 360
           },
           {
             "id": "dvp-training-cleanup",
             "exitCode": 0,
-            "durationMs": 256
+            "durationMs": 556
           },
           {
             "id": "verify-applications",
             "exitCode": 0,
-            "durationMs": 235
+            "durationMs": 1463
           },
           {
             "id": "verify-knowledge-coverage",
             "exitCode": 0,
-            "durationMs": 140
+            "durationMs": 1096
           },
           {
             "id": "check-development-standard",
             "exitCode": 0,
-            "durationMs": 369
+            "durationMs": 5050
           },
           {
             "id": "check-development-standard-selftest",
             "exitCode": 0,
-            "durationMs": 163
+            "durationMs": 1387
           },
           {
             "id": "fixtures-s1-qc-verify",
             "exitCode": 0,
-            "durationMs": 90
+            "durationMs": 1031
           },
           {
             "id": "fixtures-s1-pilot-verify",
             "exitCode": 0,
-            "durationMs": 92
+            "durationMs": 826
           },
           {
             "id": "fixtures-s1-rehearsal-verify",
             "exitCode": 0,
-            "durationMs": 160
+            "durationMs": 1711
           },
           {
             "id": "fixtures-s1-listing-rerun-verify",
             "exitCode": 0,
-            "durationMs": 781
+            "durationMs": 6125
           },
           {
             "id": "drill-backup-restore",
             "exitCode": 0,
-            "durationMs": 434
+            "durationMs": 6167
           }
         ],
         "skipped": [
@@ -632,63 +632,63 @@
             "title": "跨租户检索不泄漏（org-a 不见 org-b 的 ACTIVE 知识，反之亦然）",
             "status": "PASS",
             "detail": "org-a=[\"h0701.neighbor-org\"] org-b=[\"h0701.other-org\"] total(a/b)=1/1 激活=ACTIVE/ACTIVE",
-            "at": "2026-12-05T15:23:24.934Z"
+            "at": "2026-12-10T15:35:14.977Z"
           },
           {
             "id": "ISO-02",
             "title": "跨租户直接 ID 读取失败关闭（返回 KNOWLEDGE_NOT_FOUND，不掩蔽为成功）",
             "status": "PASS",
             "detail": "code=KNOWLEDGE_NOT_FOUND",
-            "at": "2026-12-05T15:23:24.934Z"
+            "at": "2026-12-10T15:35:14.978Z"
           },
           {
             "id": "ISO-03",
             "title": "跨租户快照互不包含（service 与只读 readSnapshot 两条入口一致）",
             "status": "PASS",
             "detail": "snapA=h0701.neighbor-org snapB=h0701.other-org digestOk=true/true",
-            "at": "2026-12-05T15:23:24.949Z"
+            "at": "2026-12-10T15:35:15.008Z"
           },
           {
             "id": "ISO-04",
             "title": "跨项目隔离：P-1 上下文看不到 P-2 的项目知识（检索与快照两条路径）",
             "status": "PASS",
             "detail": "searchP1=[\"h0701.proj-p1\"] searchP2=[\"h0701.proj-p2\"] snapP1=h0701.proj-p1 snapP2=h0701.proj-p2",
-            "at": "2026-12-05T15:23:25.056Z"
+            "at": "2026-12-10T15:35:15.222Z"
           },
           {
             "id": "EV-01",
             "title": "cite 对未授权引用结构化拒绝（NOT_IN_SNAPSHOT），只记录快照内引用",
             "status": "PASS",
             "detail": "recorded=[\"h0701.cited\"] rejected=[{\"knowledgeId\":\"h0701.not-in-snapshot\",\"revision\":1,\"reason\":\"NOT_IN_SNAPSHOT\"}]",
-            "at": "2026-12-05T15:23:25.131Z"
+            "at": "2026-12-10T15:35:15.489Z"
           },
           {
             "id": "EV-02",
             "title": "cite 对摘要不匹配的引用拒绝（DIGEST_MISMATCH），不写引用台账",
             "status": "PASS",
             "detail": "recorded=0 rejected=[{\"knowledgeId\":\"h0701.cited\",\"revision\":1,\"reason\":\"DIGEST_MISMATCH\"}]",
-            "at": "2026-12-05T15:23:25.131Z"
+            "at": "2026-12-10T15:35:15.489Z"
           },
           {
             "id": "EV-03",
             "title": "reconcileCitations 把未出现在实际返回中的引用归入 unknown（不冒称采纳）",
             "status": "PASS",
             "detail": "cited=h0701.cited unknown=h0701.fabricated uncited=h0701.uncited",
-            "at": "2026-12-05T15:23:25.132Z"
+            "at": "2026-12-10T15:35:15.490Z"
           },
           {
             "id": "EV-04",
             "title": "跨租户复用他人快照被拒绝（KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH）",
             "status": "PASS",
             "detail": "code=KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH",
-            "at": "2026-12-05T15:23:25.132Z"
+            "at": "2026-12-10T15:35:15.490Z"
           },
           {
             "id": "EV-05",
             "title": "searchPinned 的 evidence 结构可区分 BOUND/DEGRADED（returned 与 excluded 分列，摘要带快照 digest）",
             "status": "PASS",
             "detail": "status=BOUND returned=2 excluded=0 digest=b235c383b9eb",
-            "at": "2026-12-05T15:23:25.149Z"
+            "at": "2026-12-10T15:35:15.507Z"
           }
         ],
         "allPassed": true

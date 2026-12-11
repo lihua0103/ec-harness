@@ -1,0 +1,9 @@
+[
+  {
+    "step": "GET /api/health",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"ok\":true}",
+    "elapsedMs": 3
+  }
+]

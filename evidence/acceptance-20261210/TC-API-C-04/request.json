@@ -1,0 +1,410 @@
+[
+  {
+    "step": "T3 GET /api/health（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/health",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/ops/panel（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/ops/panel",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/catalog?projectId=acceptance-project（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/catalog?projectId=acceptance-project",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/decision-policies（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/decision-policies",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/decision-policies（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/decision-policies",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/quotas（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/quotas",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/audit/export（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/audit/export",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/issues（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/issues",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/apps/ec.dvp/0.3.31/models（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/apps/ec.dvp/0.3.31/models",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/apps/ec.dvp/0.3.31/approval（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/apps/ec.dvp/0.3.31/approval",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/apps/ec.dvp/0.3.31/approval（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/apps/ec.dvp/0.3.31/approval",
+    "bodyDigest": "{\"releaseDigest\":\"acceptance-digest\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/apps/ec.dvp/0.3.31/approval/revoke（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/apps/ec.dvp/0.3.31/approval/revoke",
+    "bodyDigest": "{\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/apps/ec.dvp/0.3.31/rollback（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/apps/ec.dvp/0.3.31/rollback",
+    "bodyDigest": "{\"toVersion\":\"acceptance\",\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/apps（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/apps",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/apps/ec.dvp/0.3.31（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/apps/ec.dvp/0.3.31",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/projects（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/projects",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/projects（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/projects",
+    "bodyDigest": "{\"name\":\"acceptance-project\",\"code\":\"ACCEPTANCE\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/profile（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/profile",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "bodyDigest": "{\"name\":\"acceptance-workspace\",\"directory\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/works/query（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/works/query",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/works（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/works",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/works（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/works",
+    "bodyDigest": "{\"projectId\":\":project\",\"appId\":\":app\",\"appVersion\":\":ver\",\"title\":\"acceptance-work\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 PUT /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/workspace（不带凭据）",
+    "template": "T3",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/workspace",
+    "bodyDigest": "{\"workspaceId\":\"acceptance-workspace\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/conversation（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/conversation",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 PUT /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft（不带凭据）",
+    "template": "T3",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "{\"text\":\"acceptance\",\"expectedRevision\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/archive（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/archive",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/runs/query（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/runs/query",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/runs（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/runs",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/runs/acceptance-run/reconcile（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/runs/acceptance-run/reconcile",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run/activities/stream（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/activities/stream",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run/events/stream（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/events/stream",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/knowledge/releases?pluginId=plugin:acceptance（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/knowledge/releases?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/knowledge/releases（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/knowledge/releases",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"audience\":\"acceptance\",\"entries\":[],\"expectedVersion\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/knowledge/releases/acceptance-release/impact（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/knowledge/releases/acceptance-release/impact",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/knowledge/releases/acceptance-release/withdraw（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/knowledge/releases/acceptance-release/withdraw",
+    "bodyDigest": "{\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/knowledge/releases/acceptance-release/rollback（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/knowledge/releases/acceptance-release/rollback",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"expectedVersion\":0,\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/templates/register（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/templates/register",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"assetBase64\":\"\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/templates/latest?pluginId=plugin:acceptance（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/templates/latest?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/templates/list?pluginId=plugin:acceptance（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/templates/list?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/templates/pin（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/templates/pin",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"version\":1}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/knowledge/review/candidates（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/knowledge/review/candidates",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/knowledge/review/candidates/acceptance-candidate/accept（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/knowledge/review/candidates/acceptance-candidate/accept",
+    "bodyDigest": "{\"candidateId\":\"acceptance-candidate\",\"expectedRevision\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/knowledge/lens/read（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/knowledge/lens/read",
+    "bodyDigest": "{\"knowledgeId\":\"acceptance-knowledge\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 POST /api/learning/capture-outbox（不带凭据）",
+    "template": "T3",
+    "method": "POST",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/learning/capture-outbox（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run/knowledge-citations（不带凭据）",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/knowledge-citations",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T3 错误凭据访问 /api/apps",
+    "template": "T3",
+    "method": "GET",
+    "path": "/api/apps",
+    "bodyDigest": "(无请求体)",
+    "credentials": "已携带凭据"
+  }
+]

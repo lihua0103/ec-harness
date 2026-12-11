@@ -23,7 +23,8 @@ test('the client bundle registers a ModuleLoader factory with apply/inject', () 
   const requireStub = () => new Proxy({}, { get: () => () => ({}) });
   const exports = captured!.factory(requireStub);
   assert.equal(typeof exports.apply, 'function');
-  assert.equal(JSON.stringify(exports.inject), JSON.stringify(['slots', 'layout', 'sessions', 'workspaces']));
+  // alpha.4 adds uiWorkspace to the workbench entry's inject list.
+  assert.equal(JSON.stringify(exports.inject), JSON.stringify(['slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace']));
 });
 
 test('the client bundle never embeds a second React or a top-level ESM import', () => {

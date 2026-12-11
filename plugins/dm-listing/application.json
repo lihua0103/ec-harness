@@ -27,5 +27,19 @@
     "protocol_schedule_table": ["review", "data-management"],
     "listing_output": ["review", "analysis"],
     "summary_report": ["project-management", "delivery"]
+  },
+  "defaultScenario": "listing.produce",
+  "accountability": {
+    "businessOwner": "clinical.dm",
+    "capabilityLimits": [
+      "输入限于需求说明、ALS/数据结构、数据批次与已有程序",
+      "输出限于程序、Listing 结果与检查证据",
+      "开发与修改、换批复跑沿用同一 Listing 工作的定义"
+    ],
+    "acceptanceSamples": [
+      "plugins/dm-listing/tests/core.test.ts",
+      "plugins/dm-listing/tests/integration.test.ts",
+      "plugins/dm-listing/tests/comparison.test.ts"
+    ]
   }
 }

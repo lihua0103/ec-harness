@@ -1,0 +1,14 @@
+{
+  "_instructions": "这是签署模板，不构成签署。具名人类签署人填写后改名为 signoff.json，accept-enterprise-harness.mjs 才会按 T 级证据放行。逐条要求：(1) decision 改为 ACCEPTED；(2) signer 填具名人类，不得以 dev: 开头，不得为 agent/bot/model/assistant/ai 前缀或同名主体；(3) role 必须为 IT_OPS（本票未登记专属角色，T 级按 harness 回退角色 IT_OPS）；(4) stage 填真实环境阶段，如 qa/enterprise/production/pilot/acceptance，不得为 development（development 只算开发签署，不计入等级）；(5) date 填 YYYY-MM-DD；(6) levels 为 T/Qᴮ/Pᴬ 的非空数组，本票填 [\"T\"]（注意 Qᴮ/Pᴬ 为上标字符，不是 QB/PA）；(7) scope 填干净环境锁依赖安装/升级/卸载/再挂载矩阵的复核范围，evidence_ref 填实际证据引用，不可留空。",
+  "ticket": "H04-02",
+  "decision": "PENDING",
+  "stage": "",
+  "scope": "",
+  "signer": "",
+  "role": "IT_OPS",
+  "date": "",
+  "evidence_ref": "evidence/h04/atomic-commit-groups.json",
+  "levels": ["T"],
+  "targetLevel": "T",
+  "conditions": []
+}

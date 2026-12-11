@@ -18,5 +18,19 @@
   "clinicalRoleTopicHints": {
     "visit_activation_config": ["database-design", "data-management"],
     "participant_listing": ["review", "data-management"]
+  },
+  "defaultScenario": "participants.produce",
+  "accountability": {
+    "businessOwner": "clinical.pm",
+    "capabilityLimits": [
+      "输入限于设计稿（自包含 HTML）、处理后 Excel 数据与样式约定",
+      "输出限于图表配置、参与者档案图表页与验收证据",
+      "数据通道固定为 EDC rawdata→统一清洗→Excel→数据集→builder 渲染，原始数据保留不覆盖",
+      "输出为配置候选，需按设计稿逐图业务验收"
+    ],
+    "acceptanceSamples": [
+      "plugins/dm-participants/tests/core.test.ts",
+      "plugins/dm-participants/tests/artifact-isolation.test.ts"
+    ]
   }
 }

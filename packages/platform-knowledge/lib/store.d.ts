@@ -1,4 +1,7 @@
 import { type KnowledgeDraft, type KnowledgeRecord, type State } from './schema.js';
+import { type ConsumptionStore } from './consumption/consumption-store.js';
+import { type ProfileConfirmInput, type RetrievalProfile } from './profile/confirm.js';
+import type { ProfileRevisionRecord } from './profile/register.js';
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type { KnowledgeReleaseEntry, KnowledgeReleasePointer, KnowledgeReleaseRecord, LearningCaseProposal, LearningCaseRecord, LearningCaseStatus } from './learning.js';
 import type { CorrectionCode, FeedbackKind, FeedbackRecord, RevocationCode } from './feedback.js';
@@ -240,6 +243,8 @@ export declare class KnowledgeStore {
     readonly ftsEnabled: boolean;
     /** 文档语料 FTS 是否可用。 */
     readonly chunksFtsEnabled: boolean;
+    /** v18（KNW-22）：消费数据面读写面——修订生命周期与消费许可。 */
+    readonly consumption: ConsumptionStore;
     constructor(path: string);
     close(): void;
     /** 库文件路径：快照公式共用（service.createSnapshot 委托 snapshot-readonly.readSnapshot 保证逐字节一致）。 */
@@ -390,6 +395,21 @@ export declare class KnowledgeStore {
         orgId?: string;
         region?: string;
     }, limit?: number): KnowledgeRecord[];
+    /**
+     * 覆盖矩阵供数（只读精简行）：指定状态的全部记录，不分页（不受 listByStates 的 500 条上限截断）；
+     * 只取展开事实行所需的列，cardMeta 用 json_extract 从 body 内取切片，不整行解码。
+     * 租户口径与 listByStates 相同：带归属的行必须一致，NULL 旧行在未提供对应过滤值时可见。
+     */
+    listStatesLean(states: readonly State[], tenant?: {
+        orgId?: string;
+        region?: string;
+    }): Array<{
+        pluginId: string;
+        knowledgeId: string;
+        revision: number;
+        state: State;
+        cardMeta: unknown;
+    }>;
     /**
      * 全文检索：匹配、作用域、状态、标签过滤、按 id 取最新命中修订、排序（作用域级别 → bm25 → id）
      * 与分页全部在 SQL 内完成；只解码当前页正文。命中语义 = trigram 短语包含于记录字段值
@@ -720,5 +740,9 @@ export declare class KnowledgeStore {
     } | undefined;
     /** KA16：事务一致备份到新文件（SQLite VACUUM INTO），不修改源库。 */
     backup(targetPath: string): void;
+    /** 项目档案确认（PRJ-07）：转发 confirmProfile——规则校验与 confirm 审计同一事务。 */
+    confirmProjectProfile(input: ProfileConfirmInput): ProfileRevisionRecord;
+    /** 检索用档案（PRJ-07）：转发 resolveRetrievalProfile——最新 confirmed 修订，无则最新 draft。 */
+    profileForRetrieval(projectId: string): RetrievalProfile | undefined;
 }
 export {};

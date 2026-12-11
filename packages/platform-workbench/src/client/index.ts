@@ -27,9 +27,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { WORKBENCH_CSS } from './styles.js'
-import { EmbeddedSessionHost, WorkbenchPage, type SubmissionWatchOptions } from './WorkbenchPage.js'
+import { EmbeddedSessionHost, WorkbenchPage, type SubmissionWatchOptions, type WorkbenchSessionInjected } from './WorkbenchPage.js'
 import { createConversationApplicationSource, type ConversationApplication } from './conversation-application.js'
 import { SubmissionWatcher, type SubmissionIo } from './submission-observer.js'
 import { WorkbenchApi } from '../api.js'
@@ -37,9 +38,10 @@ import { createRouteStore } from './route-store.js'
 import { SidebarLeadingOpener, SidebarNav } from './sidebar-nav.js'
 
 /** Required services: slot registry, layout panel selection, the Client Session object layer
- *  (independent view retention plus durable composer submissions), and the native Workspace
- *  registry used to admit a Work's directory before its Session is created. */
-export const inject = ['slots', 'layout', 'sessions', 'workspaces']
+ *  (independent view retention plus durable composer submissions), the native Workspace
+ *  registry used to admit a Work's directory before its Session is created, and the Workspace
+ *  UI navigation that opens a Hero-picked Workspace as the native main Session. */
+export const inject = ['slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace']
 
 /** The single plugin-owned main page; `conversation` stays upstream-owned. */
 export const PLATFORM_PANEL_ID = 'emerald-platform'
@@ -259,9 +261,16 @@ export function apply(ctx: ClientContext): void {
     subscribe: (listener: () => void): (() => void) =>
       ctx.slots.subscribe('conversation.view', listener),
   }
+  const sessionInjected: WorkbenchSessionInjected = {
+    hooks: { conversationViewIds },
+    /// alpha.4 ConversationContentInputProps requires each occurrence to handle a Hero
+    /// Workspace pick itself; open it as the native main Session — the behavior the
+    /// pre-alpha.4 factory provided by default for this occurrence.
+    openWorkspace: (workspaceId, adopt) => ctx.uiWorkspace.openWorkspace(workspaceId, adopt),
+  }
   ctx.slots.inject('workbench.session', () => ctx.slots.register({
     name: 'workbench.session',
-    inject: () => ({ hooks: { conversationViewIds } }),
+    inject: () => sessionInjected,
   }, EmbeddedSessionHost))
 
   // First screen is the enterprise platform page, through the locked shell's PUBLIC layout API

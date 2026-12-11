@@ -90,7 +90,7 @@
 | `operator`（运维/控制面会话） | 签发独立验证请求（V-01）；发布/撤回/回滚（授权在 `platform-control` 的 `knowledge.release.*`） | 不代验证执行域提交回执；不在工具面激活知识 |
 | `validator`（独立验证执行域） | 经一次性权限提交回执（V-02） | 不能签发请求（`KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED`）；不能发布 |
 | `service`（控制面/服务身份） | 生成固定绑定（B-01）、派发前复核（B-03） | 不自报租户；不在 SQLite 事务内发网络请求（D05 P-01 时序） |
-| `agent`（普通 Agent / 模型工具面） | 调用知识工具检索、`cite`、提交候选（I-02）、写个人草稿 | **无激活权**（`KNOWLEDGE_ACTIVATION_NOT_ALLOWED`）；不能发布/撤回；不能写 `shared` |
+| `agent`（普通 Agent / 模型工具面） | 调用知识工具检索、`cite`、提交候选（I-02）、写个人草稿 | **无激活权**（`KNOWLEDGE_ACTIVATION_NOT_ALLOWED`；指模型主体不得自报激活。激活由独立验证域 `validator` 在批准范围内凭机器验证回执自动执行，不设人工确认）〔2026-12-11 修订〕；不能发布/撤回；不能写 `shared` |
 
 主体一律由认证连接派生，**请求体不得携带 `orgId/region/actorId/kind`**（携带即 `KNOWLEDGE_SCOPE_ESCALATION`）。
 

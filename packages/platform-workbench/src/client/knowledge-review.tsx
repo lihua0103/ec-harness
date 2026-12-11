@@ -18,15 +18,20 @@ import {
   zeroHitDiagnosis,
   type KnowledgeReviewRow,
 } from './knowledge-states.js'
+import { KnowledgeLensReadControl } from './knowledge-lens-result.js'
 
-/** 一行候选的只读展示 + 操作者验收命令（可选）。 */
+/** 一行候选的只读展示 + 操作者验收命令（可选）+ 验证镜头读取入口（可选，KNW-10）。
+ *  镜头读取只读取该候选的结构化发现与留痕证据，不展示候选正文。 */
 export function KnowledgeReviewRowItem({
   row,
   onAccept,
+  api,
 }: {
   row: KnowledgeReviewRow
   /** 操作者验收命令：只发命令到后端标准事务；缺省 = 只读，不渲染命令按钮。 */
   onAccept?: (row: KnowledgeReviewRow) => void
+  /** 工作台 API：缺省 = 不渲染验证镜头入口（纯只读行）。 */
+  api?: WorkbenchApi
 }) {
   const view = reviewRowView(row)
   return (
@@ -51,6 +56,7 @@ export function KnowledgeReviewRowItem({
           提交验收命令
         </button>
       ) : null}
+      {api ? <KnowledgeLensReadControl api={api} row={row} /> : null}
     </div>
   )
 }
@@ -105,7 +111,12 @@ export function KnowledgeReviewPanel({
         <>
           {diagnosis ? <p className="ec-wb-muted" data-testid="knowledge-review-diagnosis">{diagnosis.line}</p> : null}
           {reviewCandidateRows(rows).map((row) => (
-            <KnowledgeReviewRowItem key={`${row.candidateId}@${row.revision}`} row={row} {...(onAccept ? { onAccept } : {})} />
+            <KnowledgeReviewRowItem
+              key={`${row.candidateId}@${row.revision}`}
+              row={row}
+              {...(onAccept ? { onAccept } : {})}
+              {...(api ? { api } : {})}
+            />
           ))}
         </>
       )}

@@ -1,0 +1,165 @@
+{
+  "invariants": [
+    {
+      "id": "PLT-03",
+      "violation": "无项目成员身份的调用成功；或工具参数被当作授权依据",
+      "verifiedInBatch": "WP-03",
+      "samples": [
+        {
+          "sampleId": "PLT-03-S1",
+          "kind": "test",
+          "title": "R2: two projects, two identities",
+          "package": "packages/platform-control",
+          "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"R2: two projects\" tests/default-release.test.ts",
+          "expectOutput": "two projects, two identities",
+          "rejection": "无项目成员身份的调用被拒：断言 PLATFORM_PROJECT_ACCESS_DENIED"
+        },
+        {
+          "sampleId": "PLT-03-S2",
+          "kind": "test",
+          "title": "W3/R3: cross-project material produces no Run, no baseline and no dispatch",
+          "package": "packages/platform-control",
+          "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"cross-project material\" tests/frozen-input.test.ts",
+          "expectOutput": "cross-project material",
+          "rejection": "跨项目材料不产生 Run、基线与派发：断言 PLATFORM_PROJECT_ACCESS_DENIED"
+        }
+      ]
+    },
+    {
+      "id": "PLT-04",
+      "violation": "零命中时回落全库最新 N 条；候选出现在生产检索结果里；零命中不返回原因",
+      "verifiedInBatch": "WP-03",
+      "samples": [
+        {
+          "sampleId": "PLT-04-S1",
+          "kind": "test",
+          "title": "KA15 golden：受限种子导入后按 query/facet 召回，no-hit 诚实，跨插件隔离",
+          "package": "packages/platform-knowledge",
+          "command": "node scripts/run-tests.mjs tests/golden.test.mjs",
+          "expectOutput": "KA15 golden：受限种子导入后按 query/facet 召回，no-hit 诚实，跨插件隔离",
+          "rejection": "零命中如实返回 total 0，不回落全库最新 N 条"
+        },
+        {
+          "sampleId": "PLT-04-S2",
+          "kind": "test",
+          "title": "zero hits are structured and distinguishable, never a silent empty page",
+          "package": "packages/platform-knowledge",
+          "command": "node scripts/run-tests.mjs tests/retrieval-contract.test.mjs",
+          "expectOutput": "zero hits are structured and distinguishable, never a silent empty page",
+          "rejection": "零命中返回结构化原因（SNAPSHOT_EMPTY）并与空页区分"
+        }
+      ]
+    },
+    {
+      "id": "PLT-05",
+      "violation": "批准后工件修订被替换仍显示已批准；未放行工件被当作已交付",
+      "verifiedInBatch": "WP-03",
+      "samples": [
+        {
+          "sampleId": "PLT-05-S1",
+          "kind": "test",
+          "title": "dispatch with a tampered install refuses the launch before consuming input",
+          "package": "packages/platform-control",
+          "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"tampered install\" tests/artifact-verify.test.ts",
+          "expectOutput": "tampered install",
+          "rejection": "工件修订被替换则拒绝派发：断言 WORKER_ARTIFACT_MISMATCH"
+        },
+        {
+          "sampleId": "PLT-05-S2",
+          "kind": "test",
+          "title": "R6: a revoked version can never become default",
+          "package": "packages/platform-control",
+          "command": "node node_modules/tsx/dist/cli.mjs --test --test-name-pattern \"revoked version can never\" tests/default-release.test.ts",
+          "expectOutput": "revoked version can never",
+          "rejection": "已撤回的修订不能回当默认：断言 APP_DEFAULT_REVISION_STALE"
+        }
+      ]
+    },
+    {
+      "id": "PLT-06",
+      "violation": "任一自主决定无记录、无依据，或不可撤回（在 B1c 验）",
+      "verifiedInBatch": "B1c",
+      "samples": [
+        {
+          "sampleId": "PLT-06-N1",
+          "kind": "not-run",
+          "title": "自主决定留痕、依据与撤回反例（待 B1c）",
+          "rejection": "任一自主决定缺记录、缺依据或不可撤回即违反",
+          "batch": "B1c",
+          "owner": "控制面"
+        }
+      ]
+    },
+    {
+      "id": "PLT-07",
+      "violation": "upstream 目录出现任何改动",
+      "verifiedInBatch": "WP-03",
+      "samples": [
+        {
+          "sampleId": "PLT-07-G1",
+          "kind": "gate",
+          "title": "上游只读门禁：检出干净且 HEAD 等于钉住提交",
+          "package": ".",
+          "command": "node scripts/check-upstream-readonly.mjs",
+          "expectOutput": "upstream read-only: clean",
+          "rejection": "上游检出有被跟踪改动或未跟踪文件、或 HEAD 偏离钉住提交即失败"
+        }
+      ]
+    },
+    {
+      "id": "PLT-08",
+      "violation": "未知项被补零或填估计值；未执行的验证标为通过",
+      "verifiedInBatch": "WP-03",
+      "samples": [
+        {
+          "sampleId": "PLT-08-S1",
+          "kind": "test",
+          "title": "状态推导：无回执 NOT_RUN；全 PASS → PASS；FAIL → FAIL；NOT_RUN 缺 reason 记 receiptErrors；PASS 缺证据降级 UNKNOWN",
+          "package": ".",
+          "command": "node --test scripts/plan-ledger.test.mjs",
+          "expectOutput": "状态推导：无回执 NOT_RUN",
+          "rejection": "无回执如实 NOT_RUN、缺证据降级 UNKNOWN，不补零不填估计值"
+        },
+        {
+          "sampleId": "PLT-08-S2",
+          "kind": "test",
+          "title": "自测套件覆盖必需场景（PASS/FAIL/NOT_RUN/covers 校验/重复与 --replace/list）",
+          "package": ".",
+          "command": "node --test scripts/plan-receipt.test.mjs",
+          "expectOutput": "自测套件覆盖必需场景",
+          "rejection": "回执必填 reason，NOT_RUN/UNKNOWN 如实登记，不伪造通过"
+        }
+      ]
+    },
+    {
+      "id": "PLT-09",
+      "violation": "数字角色凭工具调用获得发起人没有的权限；或凭据里的工具面被提示词、编排计划、角色自述改变（在 B1a 先验）",
+      "verifiedInBatch": "B1a",
+      "samples": [
+        {
+          "sampleId": "PLT-09-N1",
+          "kind": "not-run",
+          "title": "数字角色最小权限先验反例（待 B1a）",
+          "rejection": "数字角色获得发起人没有的权限、或凭据工具面被提示词/编排计划/角色自述改变即违反",
+          "batch": "B1a",
+          "owner": "控制面"
+        }
+      ]
+    },
+    {
+      "id": "PLT-10",
+      "violation": "存在撤不回的自动决定；或撤回后查不出受影响的 Run 与交付物（在 B1c 验）",
+      "verifiedInBatch": "B1c",
+      "samples": [
+        {
+          "sampleId": "PLT-10-N1",
+          "kind": "not-run",
+          "title": "自动决定撤回与影响追溯反例（待 B1c）",
+          "rejection": "存在撤不回的自动决定、或撤回后追不到受影响的 Run 与交付物即违反",
+          "batch": "B1c",
+          "owner": "控制面"
+        }
+      ]
+    }
+  ]
+}

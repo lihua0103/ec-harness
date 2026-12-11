@@ -1,0 +1,16 @@
+[
+  {
+    "step": "T1 GET /api/decision-policies",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T1 POST /api/decision-policies（合成策略文档）",
+    "status": 404,
+    "code": "API_ROUTE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"API_ROUTE_NOT_FOUND\",\"detail\":\"/api/decision-policies\"}",
+    "elapsedMs": 3
+  }
+]

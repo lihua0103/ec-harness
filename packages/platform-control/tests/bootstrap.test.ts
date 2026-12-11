@@ -131,7 +131,7 @@ test('hybrid assembly: authority HTTP for interactive face while run bindings ke
   }
 });
 
-test('service-only assembly keeps refusing run binding creation without a sync binder (D14)', async () => {
+test('service-only assembly defers run binding to the command queue (D14 async)', async () => {
   const root = await mkdtemp(join(tmpdir(), 'platform-bootstrap-'));
   const knowledgePath = join(root, 'platform', 'knowledge.sqlite');
   const knowledge = new KnowledgeService(knowledgePath, {});
@@ -144,10 +144,13 @@ test('service-only assembly keeps refusing run binding creation without a sync b
       { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 't' },
       operator(),
     );
-    assert.throws(
-      () => service.createWorkRun(work.workId, {}, operator()),
-      isPlatformError('RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE'),
-    );
+    const run = service.createWorkRun(work.workId, {}, operator());
+    assert.equal(run.snapshot.state, 'QUEUED', '创建成功，绑定交给命令');
+    assert.equal(run.knowledge, undefined, '绑定未写回前 Run 不带知识');
+    assert.equal(service.runBindingPending(run.runId), true, '绑定命令仍未决');
+    const tick = await service.processRunCommands(serviceActor);
+    assert.equal(tick.retried, 1, '没有服务身份：命令按服务不可用重试，不触碰绑定服务');
+    assert.equal(service.getRun(run.runId, operator()).snapshot.state, 'QUEUED');
   } finally {
     service.close();
     knowledge.close();

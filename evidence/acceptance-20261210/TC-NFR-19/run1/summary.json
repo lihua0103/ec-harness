@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "steps": 17,
+  "passed": 17,
+  "failed": [],
+  "auditEvents": 2,
+  "evidenceDir": "D:\\project\\company\\ec-clinical-dsh\\evidence\\acceptance-20261210\\TC-NFR-19\\run1",
+  "storeDigest": "59a8fa18e52cf75318a62aca9bd0245141b3f38d78b24f22be31ecbb4b653b71",
+  "artifactFiles": 2
+}

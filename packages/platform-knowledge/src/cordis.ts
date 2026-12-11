@@ -18,6 +18,7 @@ import { createKnowledgeServiceServer, credentialAuthenticator, headerIdentityAu
 import { CONSUME_MODE, PinnedKnowledgeConsumer, validateConsumeConfig, type KnowledgeConsumeConfig } from './consume.js';
 import { FileAuditAnchorSink } from './audit-anchor-file.js';
 import { resolveRunBindingFile } from './run-binding-file.js';
+import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
 import { validateReleasePolicyShape } from './release.js';
 import type { Server } from 'node:http';
 export const name = 'ec-platform-knowledge';
@@ -99,6 +100,10 @@ export interface Config {
    *  与对话路径同源；缺省不启用（web 宿主本地即可解析，行为不变）。
    *  失败关闭：文件缺失/损坏/形状不符或 `runId` 与请求不符 → 绑定不可用（不静默造快照）。 */
   runBindingFile?: string;
+  /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
+   *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。
+   *  相对路径按 DSH_HOME 解析。未配置 = 名册端口未装配，镜头读取一律拒绝（失败关闭）。 */
+  lensViewerDirectoryFile?: string;
 }
 const resolveSecretRef = (value: string, field: string): string => {
   if (!value.startsWith('env:')) return value;
@@ -194,6 +199,8 @@ const validateConfig = (
   http?: ResolvedHttpConfig;
   consume?: KnowledgeConsumeConfig;
   runBindingFile?: string;
+  /** KNW-10：验证镜头查看者名册文件（绝对路径，validateConfig 已按 DSH_HOME 解析）。 */
+  lensViewerDirectoryFile?: string;
   /** H04-01：组织发布策略。生产部署必须显式给出，否则自动晋级/缩减保护不可达（QA P0-5）。 */
   releasePolicy?: unknown;
   /** H04-01：强制策略模式（REG-02：非开发部署必须显式声明；开发模式缺省 false）。 */
@@ -209,7 +216,7 @@ const validateConfig = (
   for (const key of Object.keys(config))
     if (key !== 'storePath' && key !== 'scopes' && key !== 'corpusDocPrefixes' && key !== 'http' && key !== 'consume'
       && key !== 'runBindingFile' && key !== 'releasePolicy' && key !== 'enforceReleasePolicy' && key !== 'templateTenant'
-      && key !== 'auditAnchorFile' && key !== 'reviewTools')
+      && key !== 'auditAnchorFile' && key !== 'reviewTools' && key !== 'lensViewerDirectoryFile')
       throw new Error(`KNOWLEDGE_CONFIG_INVALID:${key}`);
   if (config.reviewTools !== undefined && typeof config.reviewTools !== 'boolean')
     throw new Error('KNOWLEDGE_CONFIG_INVALID:reviewTools');
@@ -235,6 +242,9 @@ const validateConfig = (
   const home = resolve(process.env.DSH_HOME ?? '.runtime/dsh-home');
   if (config.runBindingFile !== undefined && (typeof config.runBindingFile !== 'string' || !config.runBindingFile.trim()))
     throw new Error('KNOWLEDGE_CONFIG_INVALID:runBindingFile');
+  if (config.lensViewerDirectoryFile !== undefined
+    && (typeof config.lensViewerDirectoryFile !== 'string' || !config.lensViewerDirectoryFile.trim()))
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:lensViewerDirectoryFile');
   // H04-01 生产装配：策略形状在此校验（部署写错就启动失败，而不是静默不生效）。
   if (config.enforceReleasePolicy !== undefined && typeof config.enforceReleasePolicy !== 'boolean')
     throw new Error('KNOWLEDGE_CONFIG_INVALID:enforceReleasePolicy');
@@ -281,6 +291,10 @@ const validateConfig = (
     ...(config.consume !== undefined ? { consume: config.consume } : {}),
     // dispatch 写进 job 目录的是绝对路径；相对路径按 DSH_HOME 解析，避免按控制面进程 cwd 误读。
     ...(config.runBindingFile !== undefined ? { runBindingFile: resolve(home, config.runBindingFile) } : {}),
+    // KNW-10：查看者名册与知识库分离；相对路径按 DSH_HOME 解析，不按进程 cwd 误读。
+    ...(config.lensViewerDirectoryFile !== undefined
+      ? { lensViewerDirectoryFile: resolve(home, config.lensViewerDirectoryFile) }
+      : {}),
     // H04-01 生产装配：策略与强制位必须能被部署注入（QA P0-5：此前白名单拒绝，导致策略门不可达）。
     ...(releasePolicy !== undefined ? { releasePolicy } : {}),
     // REG-02：解析后的强制位总是有值（开发模式 false / 其余部署显式声明）。
@@ -435,6 +449,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   // 模板是插件资产：部署声明租户后，dm-dvp 等生成端只传 pluginId 也能解析到已注册母本。
   if (validated.templateTenant !== undefined) service.setTemplateTenant(validated.templateTenant);
+  // KNW-10：查看者名册随部署配置注入（按 actorId 匹配）；文件缺失/形状不符让启动直接失败
+  // （失败关闭优于带病运行），名册已过期则在每次镜头读取时显式报错，不静默拒绝。
+  if (validated.lensViewerDirectoryFile !== undefined) {
+    service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
+  }
   const unregister = service.registerAgentManifest(manifest);
   ctx.provide('clinicalKnowledge', service);
   ctx.effect(() => () => {

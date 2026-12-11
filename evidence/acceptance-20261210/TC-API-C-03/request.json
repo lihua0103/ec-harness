@@ -1,0 +1,42 @@
+[
+  {
+    "step": "T2 POST /api/projects 空体",
+    "template": "T2",
+    "method": "POST",
+    "path": "/api/projects",
+    "bodyDigest": "{}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T2 POST /api/works 空体",
+    "template": "T2",
+    "method": "POST",
+    "path": "/api/works",
+    "bodyDigest": "{}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T2 POST /api/projects/:id/workspaces 空体",
+    "template": "T2",
+    "method": "POST",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "bodyDigest": "{}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T2 PUT /api/works/:id/draft 类型错误",
+    "template": "T2",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "{\"text\":42,\"expectedRevision\":\"stale\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T2 PUT /api/works/:id/workspace 类型错误",
+    "template": "T2",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/workspace",
+    "bodyDigest": "{\"workspaceId\":42}",
+    "credentials": "未携带凭据"
+  }
+]

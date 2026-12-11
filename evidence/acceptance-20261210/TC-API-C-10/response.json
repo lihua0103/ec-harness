@@ -1,0 +1,16 @@
+[
+  {
+    "step": "T1 POST /api/learning/capture-outbox",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"replayed\":0}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T1 GET /api/learning/capture-outbox",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"counts\":{}}",
+    "elapsedMs": 3
+  }
+]

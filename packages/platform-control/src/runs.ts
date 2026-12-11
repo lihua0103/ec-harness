@@ -6,6 +6,7 @@ import { validateRunInput } from './input-schema.js';
 import { PlatformStore, type AppRecord, type InputCommit, type RunRecord } from './store.js';
 import type { ModelConfigSnapshot } from './models.js';
 import { metrics } from './observability.js';
+import type { RunKnowledgeBindingResult } from './service.js';
 
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item) => {
@@ -25,28 +26,49 @@ const digest = (value: unknown): string => createHash('sha256').update(canonical
 export const runInputDigest = digest;
 const MAX_INPUT_BYTES = 1024 * 1024;
 
+/** 队形步骤身份：随 context 的扩展键进入记录体（service 侧以 spread 写入），读回按此形状取出。 */
+export interface FormationStepIdentity {
+  formationId: string;
+  planId: string;
+  stepId: string;
+  roleId: string;
+  attempt: number;
+}
+
+/** 从记录体的可信上下文里取队形步骤身份；普通 Run 不带，返回 undefined。 */
+const formationStepOf = (record: RunRecord): FormationStepIdentity | undefined =>
+  (record.context as RunRecord['context'] & { formation?: FormationStepIdentity })?.formation;
+
+/** create 的选项体：常规 Run 上下文字段 + deferDispatch（知识绑定经命令异步完成后再派发）。 */
+export type CreateRunOptions = Pick<
+  RunRecord,
+  'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'
+> & { deferDispatch?: boolean };
+
 export class RunRepository {
   /** Optional terminal sink (A/B: knowledge usage aggregate). Called once per apply that lands a
    *  terminal state, INSIDE the same store transaction; failures must not break the transition. */
   onTerminalRun?: (record: RunRecord, actor: string) => void;
   constructor(private readonly store: PlatformStore) {}
 
-  create(
+  /** 两入口共用的记录体构造：输入规范化与大小校验、封闭参数合同校验、台账初始快照与全部冻结事实。 */
+  private recordOf(
     app: AppRecord,
     input: unknown,
-    actor: string,
-    model: ModelConfigSnapshot | null = null,
-    workId: string | null = null,
+    model: ModelConfigSnapshot | null,
+    workId: string | null,
     context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'> = {},
+    specifiedRunId?: string,
   ): RunRecord {
     const inputBody = canonical(input);
     if (Buffer.byteLength(inputBody, 'utf8') > MAX_INPUT_BYTES) throw new PlatformError('RUN_INPUT_TOO_LARGE');
     // R1/R3：声明的封闭参数合同在冻结前校验（创建与换批共用此入口）；非法输入零写入。
     validateRunInput(app.draft.descriptor, input);
-    const runId = randomUUID();
+    // 队形步骤入口指定稳定 runId（fs-…，见 step-run-identity）；快照与记录体必须同值。
+    const runId = specifiedRunId ?? randomUUID();
     const ledger = new RunLedger(runId);
     const now = new Date().toISOString();
-    const record: RunRecord = {
+    return {
       ...context,
       runId,
       workId,
@@ -63,6 +85,72 @@ export class RunRepository {
       createdAt: now,
       updatedAt: now,
     };
+  }
+
+  /** 创建审计的基础详情；队形入口只换动作名并追加步骤身份，基础事实保持一致。 */
+  private createdAuditDetails(
+    app: AppRecord,
+    model: ModelConfigSnapshot | null,
+    record: RunRecord,
+    workId: string | null,
+  ): Record<string, unknown> {
+    return {
+      appId: app.appId,
+      appVersion: app.appVersion,
+      releaseDigest: app.releaseDigest,
+      planDigest: app.plan.planDigest,
+      inputDigest: record.inputDigest,
+      workId,
+      ...(model
+        ? {
+            modelSelectionId: model.selectionId,
+            modelRoute: `${model.provider}/${model.model}`,
+            modelAdapter: model.adapter,
+            catalogDigest: model.catalogDigest,
+            modelSelectionSource: model.selectionSource,
+          }
+        : { modelSelectionId: null }),
+    };
+  }
+
+  /** 两个创建入口共用的落库序列：Run 行、首个输入、派发 outbox、创建审计与计数；调用方自带事务。 */
+  private writeRun(
+    record: RunRecord,
+    app: AppRecord,
+    actor: string,
+    auditAction: string,
+    auditDetails: Record<string, unknown>,
+    deferDispatch = false,
+  ): RunRecord {
+    this.store.runInsert(record);
+    this.store.inputInsert({
+      commitId: randomUUID(),
+      runId: record.runId,
+      sequence: 1,
+      contentDigest: record.inputDigest,
+      body: record.input,
+      state: 'PENDING',
+      createdAt: record.createdAt,
+    });
+    // Dispatch intent is durable and committed with the run: a crash before the worker starts
+    // resumes from the queue instead of stranding a QUEUED run. With knowledge binding deferred
+    // to a command, the intent is only enqueued once the binding lands (runApplyKnowledge).
+    if (!deferDispatch) this.store.outboxEnqueue(record.runId, record.createdAt);
+    this.store.audit(actor, auditAction, record.runId, auditDetails);
+    metrics.counter('platform_run_created', { appId: app.appId });
+    return record;
+  }
+
+  create(
+    app: AppRecord,
+    input: unknown,
+    actor: string,
+    model: ModelConfigSnapshot | null = null,
+    workId: string | null = null,
+    context: CreateRunOptions = {},
+  ): RunRecord {
+    const { deferDispatch = false, ...recordContext } = context;
+    const record = this.recordOf(app, input, model, workId, recordContext);
     return this.store.transaction(() => {
       // Same-Work admission is checked INSIDE the freeze transaction: a duplicate submission that
       // races an in-flight admit must see the first Run and refuse, so it can never cause a
@@ -72,45 +160,52 @@ export class RunRepository {
       if (record.workspace && this.store.activeRunForDirectory(record.workspace.directory)) {
         throw new PlatformError('WORKSPACE_ACTIVE_RUN_EXISTS', '此目录仍有未结清的运行，请先完成或停止该运行。');
       }
-      this.store.runInsert(record);
-      this.store.inputInsert({
-        commitId: randomUUID(),
-        runId,
-        sequence: 1,
-        contentDigest: record.inputDigest,
-        body: record.input,
-        state: 'PENDING',
-        createdAt: now,
-      });
-      // Dispatch intent is durable and committed with the run: a crash before the worker starts
-      // resumes from the queue instead of stranding a QUEUED run.
-      this.store.outboxEnqueue(runId, now);
-      this.store.audit(actor, 'RUN_CREATED', runId, {
-        appId: app.appId,
-        appVersion: app.appVersion,
-        releaseDigest: app.releaseDigest,
-        planDigest: app.plan.planDigest,
-        inputDigest: record.inputDigest,
-        workId,
-        ...(model
-          ? {
-              modelSelectionId: model.selectionId,
-              modelRoute: `${model.provider}/${model.model}`,
-              modelAdapter: model.adapter,
-              catalogDigest: model.catalogDigest,
-              modelSelectionSource: model.selectionSource,
-            }
-          : { modelSelectionId: null }),
-      });
-      metrics.counter('platform_run_created', { appId: app.appId });
-      return record;
+      return this.writeRun(record, app, actor, 'RUN_CREATED', this.createdAuditDetails(app, model, record, workId), deferDispatch);
     });
+  }
+
+  /** 队形步骤 Run 创建入口：与 create 的差别只有两点——不查「一个 Work / 一个目录一个活动 Run」
+   *  两道约束（每步至多一个活动 attempt 由 formation_step_claims 的认领主键保证），审计动作名用
+   *  FORMATION_STEP_RUN_CREATED 且详情带步骤身份；其余校验与写入顺序照旧。 */
+  createStep(
+    app: AppRecord,
+    input: unknown,
+    actor: string,
+    model: ModelConfigSnapshot | null = null,
+    workId: string | null = null,
+    context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'> = {},
+    runId?: string,
+  ): RunRecord {
+    const record = this.recordOf(app, input, model, workId, context, runId);
+    const step = formationStepOf(record);
+    const details: Record<string, unknown> = {
+      ...this.createdAuditDetails(app, model, record, workId),
+      formationId: step?.formationId ?? null,
+      stepId: step?.stepId ?? null,
+      roleId: step?.roleId ?? null,
+      attempt: step?.attempt ?? null,
+    };
+    return this.store.transaction(() => this.writeRun(record, app, actor, 'FORMATION_STEP_RUN_CREATED', details));
   }
 
   get(runId: string): RunRecord {
     const record = this.store.runGet(runId);
     if (!record) throw new PlatformError('RUN_NOT_FOUND', runId);
     return record;
+  }
+
+  /** 异步绑定写回（绑定命令处理器调用）：只委托 store，绑定写回与派发消息在同一事务落库。 */
+  applyKnowledgeBinding(
+    runId: string,
+    binding: RunKnowledgeBindingResult,
+    now: string,
+  ): 'APPLIED' | 'SAME' | 'CONFLICT' | 'RUN_NOT_FOUND' | 'RUN_NOT_QUEUED' {
+    return this.store.runApplyKnowledgeBinding(runId, binding, now, () => this.store.outboxEnqueue(runId, now));
+  }
+
+  /** 派发意图是否已在 outbox；延迟派发的 Run 在绑定写回前为 false。 */
+  outboxDispatchExists(runId: string): boolean {
+    return this.store.outboxDispatchExists(runId);
   }
 
   list(appId: string | undefined, offset: number, limit: number, projectIds?: string[]): { items: RunRecord[]; total: number } {

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import {
   ALLOWED_METHODS,
   CONTROL_PREFIX,
+  apply,
   forwardedHeaders,
   forwardedResponseHeaders,
   safeProxiedPath,
@@ -92,4 +94,136 @@ test('a browser write is accepted only from this origin', () => {
   // A CLI probe or same-origin GET has no Origin header; it is not a cross-site browser write.
   assert.equal(writeOriginAllowed({ headers: new Headers({ host: '127.0.0.1:3095' }) }), true);
   assert.equal(writeOriginAllowed({ headers: new Headers({ origin: 'not a url', host: '127.0.0.1:3095' }) }), false);
+});
+
+type ProxyHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
+/** Register the real proxy through a stand-in Cordis context and capture its prefix handler. */
+function proxyHandler(): ProxyHandler {
+  let registered: ProxyHandler | undefined;
+  const ctx = {
+    effect: (fn: () => unknown): unknown => fn(),
+    webServer: {
+      register: (route: { handler: ProxyHandler }): (() => void) => {
+        registered = route.handler;
+        return () => {};
+      },
+    },
+  };
+  apply(ctx as never);
+  assert.ok(registered, 'the host proxy registers its prefix route');
+  return registered;
+}
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      assert.ok(address && typeof address === 'object');
+      resolve(address.port);
+    });
+  });
+}
+
+function close(server: Server): Promise<void> {
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+function call(
+  port: number,
+  method: string,
+  path: string,
+  options: { origin?: string; authorization?: string; body?: string } = {},
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { connection: 'close' };
+    if (options.origin) headers.origin = options.origin;
+    if (options.authorization) headers.authorization = options.authorization;
+    if (options.body !== undefined) headers['content-type'] = 'application/json';
+    const req = httpRequest({ host: '127.0.0.1', port, path, method, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.setTimeout(5000, () => req.destroy(new Error('PROXY_TEST_TIMEOUT')));
+    req.end(options.body);
+  });
+}
+
+test('a collaboration PATCH reaches the control plane only on the exact Work detail path', async () => {
+  const savedTarget = process.env.PLATFORM_WORKBENCH_CONTROL_URL;
+  const upstreamSeen: { method: string; url: string; authorization?: string; body: string }[] = [];
+  const upstream = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      upstreamSeen.push({
+        method: req.method ?? '',
+        url: req.url ?? '',
+        ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+        body: Buffer.concat(chunks).toString('utf8'),
+      });
+      const text = JSON.stringify({ ok: true, method: req.method, url: req.url });
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(text)) });
+      res.end(text);
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  process.env.PLATFORM_WORKBENCH_CONTROL_URL = `http://127.0.0.1:${upstreamPort}`;
+  const handler = proxyHandler();
+  const host = createServer((req, res) => {
+    void handler(req, res);
+  });
+  const hostPort = await listen(host);
+  try {
+    const origin = `http://127.0.0.1:${hostPort}`;
+    const detailPath = '/platform-workbench/api/works/w1';
+
+    // The one write the collaboration client actually sends: exact path, body and caller auth kept.
+    const patched = await call(hostPort, 'PATCH', detailPath, { origin, authorization: 'Bearer caller-token', body: '{"title":"draft 2","version":3}' });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body, JSON.stringify({ ok: true, method: 'PATCH', url: '/api/works/w1' }));
+    assert.deepEqual(upstreamSeen, [{
+      method: 'PATCH',
+      url: '/api/works/w1',
+      authorization: 'Bearer caller-token',
+      body: '{"title":"draft 2","version":3}',
+    }]);
+
+    // Any other PATCH stays refused and never reaches the control plane.
+    const subPath = await call(hostPort, 'PATCH', '/platform-workbench/api/works/w1/members', { origin, body: '{}' });
+    assert.equal(subPath.status, 405);
+    const trailingSlash = await call(hostPort, 'PATCH', '/platform-workbench/api/works/w1/', { origin, body: '{}' });
+    assert.equal(trailingSlash.status, 405);
+    assert.equal(trailingSlash.headers.allow, 'GET, HEAD, POST, PUT');
+    const emptyId = await call(hostPort, 'PATCH', '/platform-workbench/api/works/', { origin, body: '{}' });
+    assert.equal(emptyId.status, 405);
+    // The global method list is not widened; PATCH only appears in ALLOW on the detail path.
+    const deleteOnDetail = await call(hostPort, 'DELETE', detailPath, { origin });
+    assert.equal(deleteOnDetail.status, 405);
+    assert.equal(deleteOnDetail.headers.allow, 'GET, HEAD, POST, PUT, PATCH');
+    assert.equal(upstreamSeen.length, 1);
+
+    // A cross-origin page cannot use the new PATCH entry to write.
+    const crossOrigin = await call(hostPort, 'PATCH', detailPath, { origin: 'https://evil.example', body: '{}' });
+    assert.equal(crossOrigin.status, 403);
+
+    // An id that tries to escape or carry an encoded separator is refused before forwarding.
+    for (const path of [
+      '/platform-workbench/api/works/..%2fsecret',
+      '/platform-workbench/api/works/%2e%2e',
+      '/platform-workbench/api/works/..',
+      '/platform-workbench/api/works/w1\\secret',
+    ]) {
+      const rejected = await call(hostPort, 'PATCH', path, { origin, body: '{}' });
+      assert.ok(rejected.status === 400 || rejected.status === 405, `${path} → ${rejected.status}`);
+    }
+    assert.equal(upstreamSeen.length, 1);
+  } finally {
+    await close(host);
+    await close(upstream);
+    if (savedTarget === undefined) delete process.env.PLATFORM_WORKBENCH_CONTROL_URL;
+    else process.env.PLATFORM_WORKBENCH_CONTROL_URL = savedTarget;
+  }
 });

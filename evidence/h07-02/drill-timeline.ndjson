@@ -1,13 +1,19 @@
-{"at":"2026-12-05T15:23:25.886Z","step":"00 合成 store 就绪","status":"PASS","detail":{"works":1,"runs":2,"storeSha256":"4fb06460d1ce7fe29ceea19fdca7db700097d68fbd716a79cf0b0066535b387b"}}
-{"at":"2026-12-05T15:23:25.938Z","step":"01 备份完成","status":"PASS","detail":{"manifest":"C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\d27-drill-m4285j\\backup-clean\\manifest.json","storeBytes":20480,"storeDigest":"501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415","artifactFiles":2}}
-{"at":"2026-12-05T15:23:25.942Z","step":"02 干净备份校验通过","status":"PASS","detail":{"ok":true,"problems":[]}}
-{"at":"2026-12-05T15:23:25.981Z","step":"03 篡改备份内 store 一个字节","status":"PASS","detail":{"offset":10240,"before":0,"after":255}}
-{"at":"2026-12-05T15:23:25.984Z","step":"04 篡改备份校验被拒绝","status":"PASS","detail":{"ok":false,"problems":["STORE_DIGEST_MISMATCH"]}}
-{"at":"2026-12-05T15:23:25.986Z","step":"05 篡改备份恢复被阻止且目标不落盘","status":"PASS","detail":{"blocked":true,"code":"BACKUP_VERIFY_FAILED","targetExists":false}}
-{"at":"2026-12-05T15:23:26.005Z","step":"06 干净备份恢复成功","status":"PASS","detail":{"ok":true}}
-{"at":"2026-12-05T15:23:26.006Z","step":"07 恢复 store 字节摘要与清单一致","status":"PASS","detail":{"restoredDigest":"501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415","manifestDigest":"501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415"}}
-{"at":"2026-12-05T15:23:26.008Z","step":"08 恢复产物字节逐项一致","status":"PASS","detail":{"aBinDigest":"945b59e082015436805d661f24ec2ee92b93c6c36ed52f5717a45224419c3c23","aBinExpected":"945b59e082015436805d661f24ec2ee92b93c6c36ed52f5717a45224419c3c23"}}
-{"at":"2026-12-05T15:23:26.009Z","step":"09 恢复库数据行与原始逐项相等","status":"PASS","detail":{"works":1,"runs":2}}
-{"at":"2026-12-05T15:23:26.009Z","step":"08/审计 DEAD_LETTER_REPLAY","status":"INFO","detail":{"actorId":"session:d27-drill","kind":"operator","allowed":true,"reason":"AUTHORIZED"}}
-{"at":"2026-12-05T15:23:26.009Z","step":"08/审计 DEAD_LETTER_REPLAY","status":"INFO","detail":{"actorId":"service:d27-drill","kind":"service","allowed":false,"reason":"PLATFORM_AUTHORIZATION_DENIED"}}
-{"at":"2026-12-05T15:23:26.009Z","step":"10 死信重放授权：操作者放行、非操作者拒绝且两类尝试均留审计","status":"PASS","detail":{"operatorAllowed":true,"serviceDenied":true,"serviceDenyCode":"PLATFORM_AUTHORIZATION_DENIED","auditEvents":2}}
+{"at":"2026-12-10T15:35:20.829Z","step":"00 合成 store 就绪","status":"PASS","detail":{"works":1,"runs":2,"inFlight":{"outbox":["dispatch-run-002:PENDING"],"permits":["permit-d27-001:GRANTED"],"attempts":["launch-d27-001:RUNNING"]},"storeSha256":"01bcaff8269dab525f183c7f53ce4c5077ab2b5d0d4725254fb26f743076bf91"}}
+{"at":"2026-12-10T15:35:21.718Z","step":"01 备份完成","status":"PASS","detail":{"manifest":"C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\d27-drill-ZcLtz7\\backup-clean\\manifest.json","storeBytes":765952,"storeDigest":"bf837fbdc8f389ccb4a783f75eeb1fce6578547eb5256dea3ce8382eb1b2b385","artifactFiles":2}}
+{"at":"2026-12-10T15:35:21.921Z","step":"02 干净备份校验通过","status":"PASS","detail":{"ok":true,"problems":[]}}
+{"at":"2026-12-10T15:35:22.154Z","step":"03 篡改备份内 store 一个字节","status":"PASS","detail":{"offset":382976,"before":112,"after":143}}
+{"at":"2026-12-10T15:35:22.165Z","step":"04 篡改备份校验被拒绝","status":"PASS","detail":{"ok":false,"problems":["STORE_DIGEST_MISMATCH"]}}
+{"at":"2026-12-10T15:35:22.173Z","step":"05 篡改备份恢复被阻止且目标不落盘","status":"PASS","detail":{"blocked":true,"code":"BACKUP_VERIFY_FAILED","targetExists":false}}
+{"at":"2026-12-10T15:35:22.497Z","step":"06 干净备份恢复成功","status":"PASS","detail":{"ok":true}}
+{"at":"2026-12-10T15:35:22.509Z","step":"07 恢复 store 字节摘要与清单一致","status":"PASS","detail":{"restoredDigest":"bf837fbdc8f389ccb4a783f75eeb1fce6578547eb5256dea3ce8382eb1b2b385","manifestDigest":"bf837fbdc8f389ccb4a783f75eeb1fce6578547eb5256dea3ce8382eb1b2b385"}}
+{"at":"2026-12-10T15:35:22.520Z","step":"08 恢复产物字节逐项一致","status":"PASS","detail":{"aBinDigest":"945b59e082015436805d661f24ec2ee92b93c6c36ed52f5717a45224419c3c23","aBinExpected":"945b59e082015436805d661f24ec2ee92b93c6c36ed52f5717a45224419c3c23"}}
+{"at":"2026-12-10T15:35:22.524Z","step":"09 恢复库数据行与原始逐项相等","status":"PASS","detail":{"works":1,"runs":2}}
+{"at":"2026-12-10T15:35:22.592Z","step":"09b-a 恢复后安装栅栏：作废范围覆盖恢复前在途 Run","status":"PASS","detail":{"fenceBeforeEpoch":0,"sidecarEpochBefore":0,"authorityEpoch":1,"kind":"RECOVERY","expectedKind":"RECOVERY","fromEpoch":0,"toEpoch":1,"supersededRunIds":["run-002"]}}
+{"at":"2026-12-10T15:35:22.650Z","step":"09b-b 旧代次外发物作废：outbox 转 DEAD、许可转 REVOKED（旧许可不能再外发）","status":"PASS","detail":{"outbox":{"messageId":"dispatch-run-002","state":"DEAD","lastError":"RECOVERY_EPOCH_SUPERSEDED"},"permit":{"permitId":"permit-d27-001","state":"REVOKED","reason":"RECOVERY_EPOCH_SUPERSEDED"},"outboxSuperseded":1,"permitsSuperseded":1}}
+{"at":"2026-12-10T15:35:22.652Z","step":"09b-c 旧代次回执判定为只作对账证据","status":"PASS","detail":{"installedEpoch":1,"itemEpoch":0,"kind":"receipt","verdict":"RECONCILE_ONLY"}}
+{"at":"2026-12-10T15:35:22.652Z","step":"09b-d 代次倒退拒绝安装","status":"PASS","detail":{"attemptedEpoch":0,"installedEpoch":1,"code":"RECOVERY_EPOCH_REGRESSED"}}
+{"at":"2026-12-10T15:35:22.653Z","step":"09b-e 旧命令重达不可 claim：旧外发消息仍是 DEAD","status":"PASS","detail":{"claimedMessageIds":[],"outboxState":"DEAD"}}
+{"at":"2026-12-10T15:35:22.653Z","step":"09b-f 同一代次重复安装零计数（幂等）","status":"PASS","detail":{"kind":"RECOVERY","fromEpoch":1,"toEpoch":1,"outbox":{"stamped":0,"superseded":0},"permits":{"stamped":0,"superseded":0},"openLaunches":{"stamped":0,"supersededLaunchIds":[]},"supersededRunIds":[]}}
+{"at":"2026-12-10T15:35:22.661Z","step":"08/审计 DEAD_LETTER_REPLAY","status":"INFO","detail":{"actorId":"session:d27-drill","kind":"operator","allowed":true,"reason":"AUTHORIZED"}}
+{"at":"2026-12-10T15:35:22.662Z","step":"08/审计 DEAD_LETTER_REPLAY","status":"INFO","detail":{"actorId":"service:d27-drill","kind":"service","allowed":false,"reason":"PLATFORM_AUTHORIZATION_DENIED"}}
+{"at":"2026-12-10T15:35:22.662Z","step":"10 死信重放授权：操作者放行、非操作者拒绝且两类尝试均留审计","status":"PASS","detail":{"operatorAllowed":true,"serviceDenied":true,"serviceDenyCode":"PLATFORM_AUTHORIZATION_DENIED","auditEvents":2}}

@@ -12,6 +12,7 @@ import { resolveStorePath, validateConfig, type Config } from './config.js';
 import { configureControlService, startControlRuntime, attachInProcessKnowledgeBinder } from './bootstrap.js';
 import { resolveRunBindingFile } from './knowledge-binding.js';
 import { TrainingLedger } from './training.js';
+import { createTrainingWiring, type TrainingWiring } from './wiring/training-wiring.js';
 import { publicCatalog } from './models.js';
 import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
@@ -27,6 +28,9 @@ export const inject = ['tools'];
 declare module '@deepseek-ai/cordis' {
   interface Context {
     platformControl: PlatformControlService;
+    /** 训练控制面接线：训练台账配置时提供，供启动 HTTP 的宿主原样交给工作台服务；
+     *  未配置时不提供（训练路径按部署缺口回 503）。 */
+    platformTraining?: TrainingWiring;
   }
 }
 
@@ -59,21 +63,25 @@ export function apply(ctx: Context, config: Config = {}): void {
   const validated = validateConfig(config);
   // H01-04：训练 OFF 臂先验授权装配。trainingLedgerPath 配置时装配 arm 只读查询；
   // 缺省不装配查询，服务层仅按 experimentPolicy 允许清单校验（未配置则 required 语义拒绝任何 OFF）。
+  // 台账实例只建一次：既供 arm 只读查询，也交给训练接线（同一实例，不另建第二个）。
+  let trainingLedger: TrainingLedger | undefined;
   let trainingArmLookup: ((armId: string) => { knowledgeMode: 'OFF' | 'ON'; state: string } | undefined) | undefined;
   if (validated.trainingLedgerPath) {
     const ledgerPath = resolveStorePath(validated);
     const sep = Math.max(ledgerPath.lastIndexOf('/'), ledgerPath.lastIndexOf('\\'));
     const ledgerDir = sep > 0 ? ledgerPath.slice(0, sep) : '.';
-    const trainingLedger = new TrainingLedger(join(ledgerDir, validated.trainingLedgerPath));
+    trainingLedger = new TrainingLedger(join(ledgerDir, validated.trainingLedgerPath));
+    const ledger = trainingLedger;
     trainingArmLookup = (armId: string) => {
-      const arm = trainingLedger.armGet(armId);
+      const arm = ledger.armGet(armId);
       return arm ? { knowledgeMode: arm.knowledgeMode, state: arm.state } : undefined;
     };
   }
+  const policy = new LocalOperatorPolicy(validated.allowedApps ? { allowedApps: validated.allowedApps } : {});
   const service = new PlatformControlService(
     resolveStorePath(validated),
     null,
-    validated.allowedApps ? new LocalOperatorPolicy({ allowedApps: validated.allowedApps }) : undefined,
+    policy,
     {
       requireArtifacts: validated.requireArtifacts,
       requireReleaseApproval: validated.requireReleaseApproval,
@@ -205,6 +213,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     ).then((opened) => ({ outcome: 'PENDING_ANALYSIS', caseId: opened.case.caseId, duplicate: opened.duplicate }));
   });
   ctx.provide('platformControl', service);
+  // TRN-02：台账装配时把训练接线交出去（与 arm 查询同一实例）；未装配就不提供，
+  // 启动 HTTP 的宿主按「缺省即 503」处理，训练路径不会静默 404。
+  if (trainingLedger !== undefined) {
+    const ledger = trainingLedger;
+    ctx.provide('platformTraining', createTrainingWiring({
+      ledger,
+      authorize: (principal: Principal, action, resource) => policy.authorize(principal, action, resource),
+    }));
+  }
   ctx.effect(() => () => service.close());
   // WP4: identical reconcile-before-schedule ordering as the HTTP entry.
   const runtime = startControlRuntime(service, validated);

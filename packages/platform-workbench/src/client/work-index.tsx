@@ -12,6 +12,7 @@ import { monogram, type WorkRow } from '../reports.js'
 import { t, usePreferences } from './i18n.js'
 import { groupWorkRows, workTimeLabel } from './work-index-model.js'
 import type { WorkIndexData, WorkIndexFilters } from './use-work-index.js'
+import { facetOptions } from '../view-models/work-facets.js'
 
 export interface WorkIndexChip {
   label: string
@@ -55,6 +56,13 @@ export function WorkIndex({ index, filters, onFiltersChange, selectedId, session
     + (filters.state !== 'active' ? 1 : 0)
     + (filters.sort !== 'recent' ? 1 : 0)
     + (filters.projectId ? 1 : 0)
+    + (filters.appId ? 1 : 0)
+    + (filters.batch ? 1 : 0)
+    + (filters.workspaceId ? 1 : 0)
+  // WB-10: 应用/空间/批次 下拉的选项只来自分面读取；分面未到或读取失败时只有「全部」。
+  const appOptions = facetOptions(index.facets, 'appIds')
+  const workspaceOptions = facetOptions(index.facets, 'workspaces')
+  const batchOptions = facetOptions(index.facets, 'batches')
   const now = Date.now()
   const sections = filters.sort === 'recent'
     ? groupWorkRows(index.rows, now, locale)
@@ -144,6 +152,39 @@ export function WorkIndex({ index, filters, onFiltersChange, selectedId, session
                 </select>
               </label>
               <label className="ec-wb-desk-filter-field">
+                {t('home.appFilter', locale)}
+                <select
+                  className="ec-wb-select"
+                  value={filters.appId ?? ''}
+                  onChange={(event) => onFiltersChange({ appId: event.target.value })}
+                >
+                  <option value="">{t('home.allApps', locale)}</option>
+                  {appOptions.map((option) => <option key={option.key} value={option.key}>{option.key} ({option.count})</option>)}
+                </select>
+              </label>
+              <label className="ec-wb-desk-filter-field">
+                {t('home.workspaceFilter', locale)}
+                <select
+                  className="ec-wb-select"
+                  value={filters.workspaceId ?? ''}
+                  onChange={(event) => onFiltersChange({ workspaceId: event.target.value })}
+                >
+                  <option value="">{t('home.allWorkspaces', locale)}</option>
+                  {workspaceOptions.map((option) => <option key={option.key} value={option.key}>{option.label ?? option.key} ({option.count})</option>)}
+                </select>
+              </label>
+              <label className="ec-wb-desk-filter-field">
+                {t('home.batchFilter', locale)}
+                <select
+                  className="ec-wb-select"
+                  value={filters.batch ?? ''}
+                  onChange={(event) => onFiltersChange({ batch: event.target.value })}
+                >
+                  <option value="">{t('home.allBatches', locale)}</option>
+                  {batchOptions.map((option) => <option key={option.key} value={option.key}>{option.key} ({option.count})</option>)}
+                </select>
+              </label>
+              <label className="ec-wb-desk-filter-field">
                 {t('home.sort', locale)}
                 <select
                   className="ec-wb-select"
@@ -163,7 +204,7 @@ export function WorkIndex({ index, filters, onFiltersChange, selectedId, session
                     <button
                       type="button"
                       className="ec-wb-button"
-                      onClick={() => onFiltersChange({ query: '', state: 'active', sort: 'recent', projectId: '' })}
+                      onClick={() => onFiltersChange({ query: '', state: 'active', sort: 'recent', projectId: '', appId: '', workspaceId: '', batch: '' })}
                     >
                       {t('home.reset', locale)}
                     </button>
@@ -185,7 +226,7 @@ export function WorkIndex({ index, filters, onFiltersChange, selectedId, session
                   <button
                     type="button"
                     className="ec-wb-button"
-                    onClick={() => onFiltersChange({ query: '', state: 'active', sort: 'recent', projectId: '' })}
+                    onClick={() => onFiltersChange({ query: '', state: 'active', sort: 'recent', projectId: '', appId: '', batch: '' })}
                   >
                     {t('home.reset', locale)}
                   </button>

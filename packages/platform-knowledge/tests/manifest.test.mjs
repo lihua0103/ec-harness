@@ -123,7 +123,8 @@ test('clinical role snapshots are strictly parsed and digest-verified, never acc
   // A hand-edited digest or body never survives: the content digest is recomputed here.
   assert.throws(() => parseClinicalRoleSnapshot({ ...genuine, digest: 'c'.repeat(64) }), /CLINICAL_ROLE_SNAPSHOT_DIGEST_MISMATCH/);
   assert.throws(() => parseClinicalRoleSnapshot({ ...genuine, extra: true }), /CLINICAL_ROLE_SNAPSHOT_UNKNOWN_FIELD/);
-  assert.throws(() => parseClinicalRoleSnapshot({ ...genuine, version: '2' }), /CLINICAL_ROLE_SNAPSHOT_VERSION_INVALID/);
+  // 快照版本 '2' 现已合法（分派给 v2 解析器），故不支持的版本以 '3' 为反例。
+  assert.throws(() => parseClinicalRoleSnapshot({ ...genuine, version: '3' }), /CLINICAL_ROLE_SNAPSHOT_VERSION_INVALID/);
   assert.throws(() => parseClinicalRoleSnapshot({ ...genuine, roles: 'x' }), /CLINICAL_ROLE_SNAPSHOT_ROLES_INVALID/);
   assert.throws(() => parseClinicalRoleSnapshot({ ...genuine, requirements: 'x' }), /CLINICAL_ROLE_SNAPSHOT_REQUIREMENTS_INVALID/);
   assert.throws(

@@ -186,6 +186,20 @@ var InProcessKnowledgeAccess = class {
       )
     );
   }
+  /** 控制面只读供数：同进程直接转发 service 只读方法（租户按调用方主体收窄）。 */
+  runCitationFacts(runId) {
+    return Promise.resolve(this.service.runCitationFacts(runId));
+  }
+  coverageFacts(principal, filter = {}) {
+    return Promise.resolve(this.service.coverageFacts(principal, filter));
+  }
+  projectProfile(projectId) {
+    return Promise.resolve(this.service.projectProfile(projectId));
+  }
+  /** 验证镜头读取转发：同进程直接转发 service（KNW-10；查看者名册由服务端装配裁决）。 */
+  readCandidate(principal, input) {
+    return Promise.resolve(this.service.readCandidate(principal, input));
+  }
   templateRegister(principal, input) {
     return Promise.resolve(this.service.templateRegister(principal, input));
   }
@@ -210,6 +224,31 @@ var HttpKnowledgeAccess = class {
   }
   recordRunRuleUsage(input) {
     return this.call("/usage/rules", { body: input });
+  }
+  /** 控制面只读供数：只读路由，不挂服务间凭据——覆盖矩阵按转发头主体的租户收窄；
+   *  引用/档案两个方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
+  runCitationFacts(runId) {
+    return this.call("/citations", {
+      principal: { actorId: "service:platform-control", kind: "service" },
+      body: { runId }
+    }).then((page) => page.items);
+  }
+  coverageFacts(principal, filter = {}) {
+    return this.call("/coverage-facts", { principal, body: filter });
+  }
+  projectProfile(projectId) {
+    return this.call("/project-profile", {
+      principal: { actorId: "service:platform-control", kind: "service" },
+      body: { projectId }
+    });
+  }
+  /** 验证镜头读取转发：POST /lens/read——operator 主体放转发头，请求体只带 knowledgeId
+   *  与可选 revision；路由闸与查看者名册由服务端裁决，非 2xx 错误码原样带出。 */
+  readCandidate(principal, input) {
+    return this.call("/lens/read", {
+      principal,
+      body: { knowledgeId: input.knowledgeId, ...input.revision !== void 0 ? { revision: input.revision } : {} }
+    });
   }
   baseUrl;
   credentials;

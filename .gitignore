@@ -20,7 +20,10 @@ upstream/
 
 # Agent session scratch (plans, local tool state) and one-off verification logs
 .zcode/
+/.trae/
 dp06-verify.log
+/kt5.log
+/kt6.log
 
 # Python caches / local sources for the deid service
 __pycache__/
@@ -28,3 +31,7 @@ deid-service/deidcore/
 
 # Office lock files
 ~$*
+
+# Windows 保留设备名：2>NUL 重定向会误建同名文件
+NUL
+nul

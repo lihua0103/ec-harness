@@ -1,0 +1,464 @@
+{
+  "evidenceType": "knowledge-retrieval-benchmark",
+  "generatedAt": "2026-12-10T16:32:22.919Z",
+  "retrievalEntry": {
+    "name": "KnowledgeService.search",
+    "file": "packages/platform-knowledge/src/service.ts:788",
+    "mode": "FTS5_TRIGRAM（词长 <3 或含引号时降级作用域子串扫描）",
+    "snapshotPath": "UNKNOWN（readPinned/searchPinned 未测，原因见 unknowns）"
+  },
+  "dataset": {
+    "requested": 30000,
+    "records": 30000,
+    "seed": 20261210,
+    "distribution": "scope 分布 project=10000 / plugin=10000 / shared=10000；主题数 500（每记录 1 个 syn.topic.NNNN）；队列数 12（每队列 2500 条）；状态全部 ACTIVE；租户 bench-org / 区域 region-alpha",
+    "ingestMs": 37990.2
+  },
+  "environment": {
+    "packageVersion": "0.1.0",
+    "hardware": {
+      "cpu": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+      "cpuCount": 8,
+      "totalMemBytes": 34043187200,
+      "node": "v24.23.0",
+      "platform": "win32-x64"
+    },
+    "encoding": {
+      "text": "UTF-8",
+      "normalization": "NFKC + toLocaleLowerCase，与 service.search 的分词口径一致",
+      "locale": "zh-CN",
+      "stdoutEncoding": "pipe"
+    }
+  },
+  "concurrency": {
+    "requested": 1,
+    "applied": "SERIAL"
+  },
+  "cache": {
+    "cold": "首轮（round 0）视作冷：检索索引页尚未被查询预热",
+    "warm": "第 2 轮起视作热：同进程内索引页已缓存",
+    "osPageCacheCold": "UNKNOWN"
+  },
+  "repeats": 3,
+  "metrics": {
+    "hit": {
+      "samples": 60,
+      "p50ms": 14.47,
+      "p95ms": 24.197,
+      "maxMs": 59.386,
+      "minMs": 1.934,
+      "recall": 1,
+      "recallDefinition": "返回页(limit=20)内属于期望命中集合的条数 / min(|期望集合|, 20) 的均值；1.0 表示一页被相关条目填满",
+      "zeroResultRate": 0,
+      "orderOkRate": 1,
+      "uniqueTop1Rate": 1,
+      "searchModes": [
+        "FTS5_TRIGRAM"
+      ]
+    },
+    "miss": {
+      "samples": 24,
+      "p50ms": 0.512,
+      "p95ms": 1.418,
+      "maxMs": 2.514,
+      "minMs": 0.322,
+      "recall": 1,
+      "recallDefinition": "未命中集不适用集合召回；此字段记「正确判零率」（返回零结果的比例），与 zeroResultRate 同值",
+      "zeroResultRate": 1,
+      "orderOkRate": 1,
+      "uniqueTop1Rate": null,
+      "searchModes": [
+        "FTS5_TRIGRAM"
+      ]
+    }
+  },
+  "wideQueries": [
+    {
+      "round": 0,
+      "id": "wide-topic-only",
+      "query": "syn.topic.0007",
+      "ms": 42.408,
+      "total": 60,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 0,
+      "id": "wide-method-cohort",
+      "query": "method alpha cohort11",
+      "ms": 97.284,
+      "total": 2500,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 0,
+      "id": "wide-cjk",
+      "query": "合成记录",
+      "ms": 733.94,
+      "total": 30000,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 0,
+      "id": "wide-signal",
+      "query": "signalgrp0007",
+      "ms": 21.799,
+      "total": 30,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 1,
+      "id": "wide-topic-only",
+      "query": "syn.topic.0007",
+      "ms": 51.627,
+      "total": 60,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 1,
+      "id": "wide-method-cohort",
+      "query": "method alpha cohort11",
+      "ms": 93.477,
+      "total": 2500,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 1,
+      "id": "wide-cjk",
+      "query": "合成记录",
+      "ms": 824.878,
+      "total": 30000,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 1,
+      "id": "wide-signal",
+      "query": "signalgrp0007",
+      "ms": 20.023,
+      "total": 30,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 2,
+      "id": "wide-topic-only",
+      "query": "syn.topic.0007",
+      "ms": 62.111,
+      "total": 60,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 2,
+      "id": "wide-method-cohort",
+      "query": "method alpha cohort11",
+      "ms": 103.365,
+      "total": 2500,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 2,
+      "id": "wide-cjk",
+      "query": "合成记录",
+      "ms": 841.865,
+      "total": 30000,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    },
+    {
+      "round": 2,
+      "id": "wide-signal",
+      "query": "signalgrp0007",
+      "ms": 30.273,
+      "total": 30,
+      "returned": 20,
+      "searchMode": "FTS5_TRIGRAM"
+    }
+  ],
+  "rounds": [
+    {
+      "round": 0,
+      "cache": "cold",
+      "summary": {
+        "hit": {
+          "samples": 20,
+          "p50ms": 12.046,
+          "p95ms": 20.88,
+          "maxMs": 23.804,
+          "minMs": 2.253,
+          "recall": 1,
+          "recallDefinition": "返回页(limit=20)内属于期望命中集合的条数 / min(|期望集合|, 20) 的均值；1.0 表示一页被相关条目填满",
+          "zeroResultRate": 0,
+          "orderOkRate": 1,
+          "uniqueTop1Rate": 1,
+          "searchModes": [
+            "FTS5_TRIGRAM"
+          ]
+        },
+        "miss": {
+          "samples": 8,
+          "p50ms": 0.336,
+          "p95ms": 0.598,
+          "maxMs": 0.598,
+          "minMs": 0.322,
+          "recall": 1,
+          "recallDefinition": "未命中集不适用集合召回；此字段记「正确判零率」（返回零结果的比例），与 zeroResultRate 同值",
+          "zeroResultRate": 1,
+          "orderOkRate": 1,
+          "uniqueTop1Rate": null,
+          "searchModes": [
+            "FTS5_TRIGRAM"
+          ]
+        }
+      }
+    },
+    {
+      "round": 1,
+      "cache": "warm",
+      "summary": {
+        "hit": {
+          "samples": 20,
+          "p50ms": 12.785,
+          "p95ms": 22.494,
+          "maxMs": 33.106,
+          "minMs": 1.934,
+          "recall": 1,
+          "recallDefinition": "返回页(limit=20)内属于期望命中集合的条数 / min(|期望集合|, 20) 的均值；1.0 表示一页被相关条目填满",
+          "zeroResultRate": 0,
+          "orderOkRate": 1,
+          "uniqueTop1Rate": 1,
+          "searchModes": [
+            "FTS5_TRIGRAM"
+          ]
+        },
+        "miss": {
+          "samples": 8,
+          "p50ms": 0.748,
+          "p95ms": 1.418,
+          "maxMs": 1.418,
+          "minMs": 0.486,
+          "recall": 1,
+          "recallDefinition": "未命中集不适用集合召回；此字段记「正确判零率」（返回零结果的比例），与 zeroResultRate 同值",
+          "zeroResultRate": 1,
+          "orderOkRate": 1,
+          "uniqueTop1Rate": null,
+          "searchModes": [
+            "FTS5_TRIGRAM"
+          ]
+        }
+      }
+    },
+    {
+      "round": 2,
+      "cache": "warm",
+      "summary": {
+        "hit": {
+          "samples": 20,
+          "p50ms": 16.097,
+          "p95ms": 31.17,
+          "maxMs": 59.386,
+          "minMs": 1.984,
+          "recall": 1,
+          "recallDefinition": "返回页(limit=20)内属于期望命中集合的条数 / min(|期望集合|, 20) 的均值；1.0 表示一页被相关条目填满",
+          "zeroResultRate": 0,
+          "orderOkRate": 1,
+          "uniqueTop1Rate": 1,
+          "searchModes": [
+            "FTS5_TRIGRAM"
+          ]
+        },
+        "miss": {
+          "samples": 8,
+          "p50ms": 0.512,
+          "p95ms": 2.514,
+          "maxMs": 2.514,
+          "minMs": 0.368,
+          "recall": 1,
+          "recallDefinition": "未命中集不适用集合召回；此字段记「正确判零率」（返回零结果的比例），与 zeroResultRate 同值",
+          "zeroResultRate": 1,
+          "orderOkRate": 1,
+          "uniqueTop1Rate": null,
+          "searchModes": [
+            "FTS5_TRIGRAM"
+          ]
+        }
+      }
+    }
+  ],
+  "consistency": {
+    "consistent": true,
+    "verdictConsistent": true,
+    "timingStable": true,
+    "note": "consistent 只判「三次结果一致」（各轮阈值/召回/排序/零结果/top1 全过且相同）；墙钟分位数波动另记 timingStable 与 deltas，不参与 PASS/FAIL",
+    "verdicts": [
+      {
+        "round": 0,
+        "ok": true,
+        "hitRecall": 1,
+        "hitOrder": 1,
+        "hitTop1": 1,
+        "missZero": 1
+      },
+      {
+        "round": 1,
+        "ok": true,
+        "hitRecall": 1,
+        "hitOrder": 1,
+        "hitTop1": 1,
+        "missZero": 1
+      },
+      {
+        "round": 2,
+        "ok": true,
+        "hitRecall": 1,
+        "hitOrder": 1,
+        "hitTop1": 1,
+        "missZero": 1
+      }
+    ],
+    "deltas": [
+      {
+        "round": 2,
+        "metric": "hit.p50ms",
+        "before": 12.785,
+        "after": 16.097,
+        "delta": 3.312,
+        "tolerance": 6.393,
+        "within": true
+      },
+      {
+        "round": 2,
+        "metric": "hit.p95ms",
+        "before": 22.494,
+        "after": 31.17,
+        "delta": 8.676,
+        "tolerance": 11.247,
+        "within": true
+      },
+      {
+        "round": 2,
+        "metric": "miss.p50ms",
+        "before": 0.748,
+        "after": 0.512,
+        "delta": -0.236,
+        "tolerance": 2,
+        "within": true
+      },
+      {
+        "round": 2,
+        "metric": "miss.p95ms",
+        "before": 1.418,
+        "after": 2.514,
+        "delta": 1.096,
+        "tolerance": 4,
+        "within": true
+      }
+    ]
+  },
+  "unknowns": [
+    {
+      "metric": "pinned.readPinned/searchPinned.p50/p95",
+      "reason": "readPinned 走 Run 绑定快照（service.ts:1168）而 searchPinned 对快照逐条解码，复杂度 O(snapshot.records)：30 000 条下单次实测约 10 s 量级，不属于 NFR-01 的 FTS5 trigram 检索口径；本报告只测 service.search（service.ts:788）的 FTS5 路径，未测绑定快照路径的分位数。"
+    },
+    {
+      "metric": "cache.osPageCacheCold",
+      "reason": "进程内无法清空操作系统页缓存；「冷」只指首轮（索引页尚未被检索预热），真实冷盘缓存读数拿不到。"
+    }
+  ],
+  "thresholds": {
+    "p50": 30,
+    "p95": 120
+  },
+  "summary": {
+    "status": "PASS",
+    "exitCode": 0,
+    "failed": []
+  },
+  "checks": [
+    {
+      "name": "hit.p50<=30ms",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "hit.p95<=120ms",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "hit.samples>0",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "miss.p50<=30ms",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "miss.p95<=120ms",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "miss.samples>0",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "miss.zeroResultRate==1",
+      "expected": 1,
+      "actual": 1,
+      "pass": true
+    },
+    {
+      "name": "miss.recall==1",
+      "expected": 1,
+      "actual": 1,
+      "pass": true
+    },
+    {
+      "name": "hit.recall==1",
+      "expected": 1,
+      "actual": 1,
+      "pass": true
+    },
+    {
+      "name": "hit.orderOkRate==1",
+      "expected": 1,
+      "actual": 1,
+      "pass": true
+    },
+    {
+      "name": "hit.uniqueTop1Rate==1",
+      "expected": 1,
+      "actual": 1,
+      "pass": true
+    },
+    {
+      "name": "consistent",
+      "expected": true,
+      "actual": true,
+      "pass": true
+    },
+    {
+      "name": "dataset.records==requested",
+      "expected": 30000,
+      "actual": 30000,
+      "pass": true
+    }
+  ]
+}

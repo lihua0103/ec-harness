@@ -63,3 +63,67 @@ test('channel isolation still applies after env resolution', () => {
     delete process.env.SYNTH_KNOWLEDGE_SAME;
   }
 });
+
+test('serviceIdentity: a valid configuration passes through with fields intact', () => {
+  const config = validateConfig({
+    ...base,
+    serviceIdentity: {
+      subjectService: 'control-plane',
+      audience: 'knowledge-service',
+      keyId: 'key-1',
+      purposes: ['knowledge.bind'],
+      notBefore: '2026-01-01T00:00:00.000Z',
+      notAfter: '2026-12-31T23:59:59.999Z',
+      trustedUpstreams: ['control-plane'],
+      acceptedPurposes: ['knowledge.bind'],
+      delegation: { subject: 'operator-1', kind: 'operator', projectId: 'SYN-001' },
+    },
+  });
+  assert.deepEqual(config.serviceIdentity, {
+    subjectService: 'control-plane',
+    audience: 'knowledge-service',
+    keyId: 'key-1',
+    purposes: ['knowledge.bind'],
+    notBefore: '2026-01-01T00:00:00.000Z',
+    notAfter: '2026-12-31T23:59:59.999Z',
+    trustedUpstreams: ['control-plane'],
+    acceptedPurposes: ['knowledge.bind'],
+    delegation: { subject: 'operator-1', kind: 'operator', projectId: 'SYN-001' },
+  });
+});
+
+test('serviceIdentity: an unknown key is rejected with the key path', () => {
+  invalid(
+    {
+      ...base,
+      serviceIdentity: { subjectService: 'a', audience: 'b', keyId: 'c', secret: 'x' },
+    },
+    'serviceIdentity.secret',
+  );
+});
+
+test('serviceIdentity: notBefore not earlier than notAfter is rejected', () => {
+  invalid(
+    {
+      ...base,
+      serviceIdentity: {
+        subjectService: 'a',
+        audience: 'b',
+        keyId: 'c',
+        notBefore: '2026-06-01T00:00:00.000Z',
+        notAfter: '2026-01-01T00:00:00.000Z',
+      },
+    },
+    'serviceIdentity.notBefore',
+  );
+});
+
+test('serviceIdentity: an empty subjectService is rejected', () => {
+  invalid(
+    {
+      ...base,
+      serviceIdentity: { subjectService: '  ', audience: 'b', keyId: 'c' },
+    },
+    'serviceIdentity.subjectService',
+  );
+});

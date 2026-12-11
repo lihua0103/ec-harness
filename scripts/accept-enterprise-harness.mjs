@@ -26,6 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { countsAsLevelEvidence, readSignoffFile } from './lib/signoff-rules.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -137,47 +138,10 @@ const notRun = (expected, actual) => ({ status: 'NOT_RUN', expected, actual, com
 
 /** 读取并校验签署记录 evidence/<票>/signoff.json。
  *  返回 state：absent（无记录）/ invalid（记录不合规）/ development（开发签署，仅 synthetic）/
- *  real（具名主体签署）。不在这里判定「够不够某一级」——那是 levelEvidence 的事。 */
+ *  simulation（模拟签署，仅流程验证，不计等级证据）/ real（具名主体签署）。不在这里判定「够不够某一级」——那是 levelEvidence 的事。
+ *  校验规则在 scripts/lib/signoff-rules.mjs，这里只接线本仓库的目录与账号表。 */
 function readSignoff(ticketId) {
-  const signoffPath = join(ROOT, 'evidence', ticketId, 'signoff.json');
-  if (!existsSync(signoffPath)) return { state: 'absent' };
-  const invalid = (problems) => ({ state: 'invalid', problems });
-  let signoff;
-  try {
-    signoff = JSON.parse(readFileSync(signoffPath, 'utf8'));
-  } catch {
-    return invalid([`evidence/${ticketId}/signoff.json 无法解析（不是合法 JSON）`]);
-  }
-  if (!signoff || typeof signoff !== 'object' || Array.isArray(signoff)) return invalid(['签署记录必须是 JSON 对象']);
-  const missing = ['decision', 'signer', 'role', 'scope', 'date'].filter((key) => typeof signoff[key] !== 'string' || !signoff[key].trim());
-  if (missing.length) return invalid([`签署记录缺字段：${missing.join(',')}（签名不可为空）`]);
-  if (signoff.decision !== 'ACCEPTED') return invalid([`签署决定为 ${signoff.decision}，未接受`]);
-  if (signoff.ticket !== undefined && signoff.ticket !== ticketId) return invalid([`签署所属票证 ${signoff.ticket} ≠ ${ticketId}`]);
-  // 生成者不得自签：AI/代理主体标识一律拒绝。
-  if (/^(agent|bot|model|assistant|ai)[:/]/i.test(signoff.signer) || /^(agent|bot|model|assistant|ai)$/i.test(signoff.signer)) {
-    return invalid([`签署主体 "${signoff.signer}" 为生成者/自动化主体，不构成独立签署`]);
-  }
-  const day = String(signoff.date).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) return invalid([`签署日期格式非法：${signoff.date}`]);
-  const isDevelopment = signoff.stage === 'development' || String(signoff.signer).startsWith('dev:');
-  if (isDevelopment) {
-    const expectedDevSigner = DEV_SIGNERS[ticketId];
-    if (fixture !== 'synthetic') return invalid([`开发角色账号 "${signoff.signer}" 不能用于 ${fixture} 环境；须具名人工重签`]);
-    if (!expectedDevSigner) return invalid([`本票没有开发签署账号；"${signoff.signer}" 不被承认`]);
-    if (signoff.stage !== 'development' || signoff.signer !== expectedDevSigner) {
-      return invalid([`开发签署须由 ${expectedDevSigner} 以 stage=development 签署；实际为 ${signoff.signer}`]);
-    }
-    return { state: 'development', signoff };
-  }
-  // 具名主体签署：阶段必须是真实环境（不得缺省、不得 development），并附所复核证据的引用。
-  const problems = [];
-  if (typeof signoff.stage !== 'string' || !signoff.stage.trim()) problems.push('缺 stage（须为 qa/enterprise/production/pilot 等非 development 阶段）');
-  if (typeof signoff.evidence_ref !== 'string' || !signoff.evidence_ref.trim()) problems.push('缺 evidence_ref（所复核证据的引用）');
-  if (signoff.levels !== undefined && (!Array.isArray(signoff.levels) || signoff.levels.length === 0
-    || signoff.levels.some((level) => !['T', 'Qᴮ', 'Pᴬ'].includes(level)))) {
-    problems.push('levels 须为 T/Qᴮ/Pᴬ 的非空数组');
-  }
-  return problems.length ? invalid(problems) : { state: 'real', signoff };
+  return readSignoffFile(join(ROOT, 'evidence'), ticketId, { fixture, devSigners: DEV_SIGNERS });
 }
 
 /** E+T 票的环境级证据按计划 §217「环境由 IT/Ops 独立复核」；七张已登记的票沿用签署登记表的角色。 */
@@ -199,7 +163,10 @@ function levelEvidence(ticketId, level, def) {
   const read = readSignoff(ticketId);
   if (read.state === 'absent') return notRun(expected, `缺具名签署（evidence/${ticketId}/signoff.json 不存在），见 docs/H-SIGNOFF-REGISTER-20261205.md`);
   if (read.state === 'invalid') return notRun(expected, read.problems.join('；'));
-  if (read.state === 'development') {
+  if (read.state === 'simulation') {
+    return notRun(expected, `模拟签署（simulation，${read.signoff.signer}，stage=simulation）：仅用于流程验证，不构成 ${level} 级证据；真实签署须由具名人员完成，工程侧结果见 levels.E`);
+  }
+  if (!countsAsLevelEvidence(read.state, level)) {
     return notRun(expected, `仅有开发签署（${read.signoff.signer}，stage=development，fixture=synthetic）：不构成 ${level} 级证据；工程侧结果见 levels.E`);
   }
   const problems = [];

@@ -3,6 +3,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { canonical, digest, normalizeDraft, type KnowledgeDraft, type KnowledgeRecord, type State } from './schema.js';
+import { applyGovernanceSchema } from './schema-governance.js';
+import { applyProfileSchema } from './schema-profile.js';
+import { applyConsumptionSchema } from './schema-consumption.js';
+import { createConsumptionStore, type ConsumptionStore } from './consumption/consumption-store.js';
+import { confirmProfile, resolveRetrievalProfile, type ProfileConfirmInput, type RetrievalProfile } from './profile/confirm.js';
+import type { ProfileRevisionRecord } from './profile/register.js';
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type {
   KnowledgeReleaseEntry,
@@ -105,8 +111,14 @@ export interface AuditChainExternalReport {
  *  v14: REG-12/REG-03③ 模板资产迁出 BLOB：知识库只存通用不可变资产引用（sha256/大小/相对路径），
  *       字节落在库外内容寻址资产库（<库目录>/knowledge-assets/<sha256>.bin），纳入备份覆盖。
  *       旧 `dvp_templates` 表只读保留（清退需保留期限/备份复验/另行批准，见计划 §6）。
- *  v15: 候选自动验证任务台账：幂等入队、租约/epoch、退避重试与终态恢复。 */
-const SCHEMA_VERSION = 15;
+ *  v15: 候选自动验证任务台账：幂等入队、租约/epoch、退避重试与终态恢复。
+ *  v16: 治理数据面（KNW-19/20）：通用 taxonomy（taxonomy_terms/taxonomy_bindings）与
+ *       来源登记（knowledge_sources/knowledge_source_links）。只新增表，不改既有表的结构与数据。
+ *  v17: 项目档案数据面（PRJ-01..05）：project_profiles 修订表与 profile_audit 更正审计表。
+ *       只新增表，不改既有表的结构与数据。
+ *  v18: 消费数据面（KNW-22）：revision_lifecycles 修订裁定表与 consumption_licenses 消费许可表。
+ *       只新增表，不改既有表的结构与数据。 */
+const SCHEMA_VERSION = 18;
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export function searchText(record: KnowledgeRecord | KnowledgeDraft): string {
   const parts = [
@@ -514,6 +526,8 @@ export class KnowledgeStore {
   readonly ftsEnabled: boolean;
   /** 文档语料 FTS 是否可用。 */
   readonly chunksFtsEnabled: boolean;
+  /** v18（KNW-22）：消费数据面读写面——修订生命周期与消费许可。 */
+  readonly consumption: ConsumptionStore;
   constructor(path: string) {
     this.dbPath = path;
     this.assetsDir = join(dirname(path), 'knowledge-assets');
@@ -1012,6 +1026,13 @@ export class KnowledgeStore {
       // REG-12：v11 `dvp_templates`（asset BLOB）→ 通用资产引用 + 库外资产文件。
       // 旧表只读保留；迁移幂等（已存在版本不覆盖）。
       this.migrateLegacyTemplates();
+      // v16（KNW-19/20 治理数据面）：通用 taxonomy 与来源登记表，只新增，不动既有表。
+      applyGovernanceSchema(this.db);
+      // v17（PRJ 项目档案）：project_profiles 修订表与 profile_audit 更正审计表，只新增，不动既有表。
+      applyProfileSchema(this.db);
+      // v18（KNW-22 消费数据面）：revision_lifecycles 与 consumption_licenses 表，只新增，不动既有表。
+      applyConsumptionSchema(this.db);
+      this.consumption = createConsumptionStore(this.db);
       this.db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`);
     } catch (error) {
       this.db.close();
@@ -1642,6 +1663,39 @@ export class KnowledgeStore {
         )
         .all(...args)
         .map((row) => this.decode(row))
+    );
+  }
+  /**
+   * 覆盖矩阵供数（只读精简行）：指定状态的全部记录，不分页（不受 listByStates 的 500 条上限截断）；
+   * 只取展开事实行所需的列，cardMeta 用 json_extract 从 body 内取切片，不整行解码。
+   * 租户口径与 listByStates 相同：带归属的行必须一致，NULL 旧行在未提供对应过滤值时可见。
+   */
+  listStatesLean(
+    states: readonly State[],
+    tenant?: { orgId?: string; region?: string },
+  ): Array<{ pluginId: string; knowledgeId: string; revision: number; state: State; cardMeta: unknown }> {
+    const stateList = [...new Set(states)];
+    if (stateList.length === 0) return [];
+    const orgClause = tenant?.orgId !== undefined ? 'AND (r.org_id=? OR r.org_id IS NULL)' : '';
+    const regionClause = tenant?.region !== undefined ? 'AND (r.region=? OR r.region IS NULL)' : '';
+    const args: SQLInputValue[] = [...stateList];
+    if (tenant?.orgId !== undefined) args.push(tenant.orgId);
+    if (tenant?.region !== undefined) args.push(tenant.region);
+    return (
+      this.db
+        .prepare(
+          `SELECT r.id,r.revision,r.state,r.plugin_id,json_extract(r.body,'$.cardMeta') AS card_meta
+      FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => '?').join(',')})
+      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC`,
+        )
+        .all(...args)
+        .map((row) => ({
+          pluginId: String(row.plugin_id ?? ''),
+          knowledgeId: String(row.id),
+          revision: Number(row.revision),
+          state: String(row.state) as State,
+          cardMeta: row.card_meta === null ? null : JSON.parse(String(row.card_meta)),
+        }))
     );
   }
   /**
@@ -2946,5 +3000,14 @@ export class KnowledgeStore {
   /** KA16：事务一致备份到新文件（SQLite VACUUM INTO），不修改源库。 */
   backup(targetPath: string): void {
     this.db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
+  }
+  // ---------- 项目档案（PRJ-07）：确认与检索用档案的薄转发 ----------
+  /** 项目档案确认（PRJ-07）：转发 confirmProfile——规则校验与 confirm 审计同一事务。 */
+  confirmProjectProfile(input: ProfileConfirmInput): ProfileRevisionRecord {
+    return confirmProfile(this.db, input);
+  }
+  /** 检索用档案（PRJ-07）：转发 resolveRetrievalProfile——最新 confirmed 修订，无则最新 draft。 */
+  profileForRetrieval(projectId: string): RetrievalProfile | undefined {
+    return resolveRetrievalProfile(this.db, projectId);
   }
 }

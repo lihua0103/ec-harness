@@ -3,9 +3,9 @@
   "ticket": "H07-02",
   "title": "限定试点与撤权灾备（工程演练）",
   "evidenceLevel": "ENGINEERING_VERIFIED (synthetic)",
-  "generatedAt": "2026-12-05T15:23:26.216Z",
+  "generatedAt": "2026-12-10T15:35:23.267Z",
   "baseline": {
-    "commit": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+    "commit": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
     "note": "证据基于当前工作树与合成夹具；受控试点须按冻结制品 digest 另行签署"
   },
   "dataBoundary": "仅合成夹具；未读真实临床正文、.runtime 项目内容、生产知识 SQLite、凭据；未启动真实宿主。",
@@ -15,140 +15,140 @@
       "title": "发布指针生效：readSnapshot 能看到该 ACTIVE 条目（摘要可复算）",
       "status": "PASS",
       "detail": "pointerVersion=1 total=1 digest=c3703336b375",
-      "at": "2026-12-05T15:23:25.475Z"
+      "at": "2026-12-10T15:35:17.768Z"
     },
     {
       "id": "R-02",
       "title": "withdrawRelease 后 readSnapshot 立即不再返回该条目（无缓存）",
       "status": "PASS",
       "detail": "entries=1 afterTotal=0 afterDigest=10ff77056308",
-      "at": "2026-12-05T15:23:25.481Z"
+      "at": "2026-12-10T15:35:17.780Z"
     },
     {
       "id": "R-03",
       "title": "撤权后未回落活库：活库 ACTIVE 仍在，但受管快照不再注入",
       "status": "PASS",
       "detail": "liveActive=true managedSnapshotTotal=0",
-      "at": "2026-12-05T15:23:25.482Z"
+      "at": "2026-12-10T15:35:17.782Z"
     },
     {
       "id": "R-04",
       "title": "新服务实例读取同一库同样不再返回（撤销事实落库，非进程内缓存）",
       "status": "PASS",
       "detail": "freshTotal=0",
-      "at": "2026-12-05T15:23:25.491Z"
+      "at": "2026-12-10T15:35:17.809Z"
     },
     {
       "id": "R-05",
       "title": "撤回台账逐条失效并留痕（可追溯复算）",
       "status": "PASS",
-      "detail": "ledger={\"releaseId\":\"8ba2d586-782e-41f9-a4c5-c35719ac7e0f\",\"reason\":\"H07-02 synthetic drill revocation\",\"code\":\"OTHER\"}",
-      "at": "2026-12-05T15:23:25.498Z"
+      "detail": "ledger={\"releaseId\":\"3def8c34-7c6e-49a6-b140-19ed37482916\",\"reason\":\"H07-02 synthetic drill revocation\",\"code\":\"OTHER\"}",
+      "at": "2026-12-10T15:35:17.833Z"
     },
     {
       "id": "R-06",
       "title": "重新发布不复活撤回正文（撤回台账持续生效）",
       "status": "PASS",
       "detail": "total=0",
-      "at": "2026-12-05T15:23:25.503Z"
+      "at": "2026-12-10T15:35:17.849Z"
     },
     {
       "id": "R-07",
       "title": "REVOKED 前：发布指针快照包含该条目",
       "status": "PASS",
       "detail": "pointerVersion=1 total=1",
-      "at": "2026-12-05T15:23:25.559Z"
+      "at": "2026-12-10T15:35:18.037Z"
     },
     {
       "id": "R-08",
       "title": "setState(REVOKED) 后 readSnapshot 立即不再返回（无缓存，失败关闭或空快照）",
       "status": "PASS",
       "detail": "after=undefined(失败关闭)",
-      "at": "2026-12-05T15:23:25.564Z"
+      "at": "2026-12-10T15:35:18.053Z"
     },
     {
       "id": "R-09",
       "title": "REVOKED 事实保留在活库（可审计），但受管快照不注入",
       "status": "PASS",
       "detail": "liveRevoked=true",
-      "at": "2026-12-05T15:23:25.565Z"
+      "at": "2026-12-10T15:35:18.054Z"
     },
     {
       "id": "BP-00",
       "title": "坏指针对照：无指针时活库 ACTIVE 正常可读",
       "status": "PASS",
       "detail": "liveTotal=1",
-      "at": "2026-12-05T15:23:25.621Z"
+      "at": "2026-12-10T15:35:18.297Z"
     },
     {
       "id": "BP-01",
       "title": "坏指针（清单条目不存在）→ readSnapshot undefined，不回活库 ACTIVE",
       "status": "PASS",
       "detail": "result=undefined",
-      "at": "2026-12-05T15:23:25.630Z"
+      "at": "2026-12-10T15:35:18.318Z"
     },
     {
       "id": "BP-02",
       "title": "坏指针（内容摘要不匹配）→ readSnapshot undefined，不读活库 ACTIVE",
       "status": "PASS",
       "detail": "result=undefined",
-      "at": "2026-12-05T15:23:25.636Z"
+      "at": "2026-12-10T15:35:18.355Z"
     },
     {
       "id": "DR-01",
       "title": "备份→校验→篡改拒绝→恢复→对账演练退出码为 0",
       "status": "PASS",
       "detail": "exit=0",
-      "at": "2026-12-05T15:23:26.030Z"
+      "at": "2026-12-10T15:35:22.832Z"
     },
     {
       "id": "DR-02",
       "title": "演练时间线完整（≥10 个 PASS 步骤、0 个 FAIL、summary.ok=true）",
       "status": "PASS",
-      "detail": "steps=13 pass=11 fail=0 summaryOk=true",
-      "at": "2026-12-05T15:23:26.032Z"
+      "detail": "steps=19 pass=17 fail=0 summaryOk=true",
+      "at": "2026-12-10T15:35:22.838Z"
     },
     {
       "id": "AC-01",
       "title": "备份前审计链连续（只验不造）",
       "status": "PASS",
-      "detail": "total=7 head=4d7edccd6168 legacyRows=0 snapshotTotal=1",
-      "at": "2026-12-05T15:23:26.115Z"
+      "detail": "total=7 head=754a26948d01 legacyRows=0 snapshotTotal=1",
+      "at": "2026-12-10T15:35:23.028Z"
     },
     {
       "id": "DR-03",
       "title": "知识库一致备份与恢复字节级一致（sha256）",
       "status": "PASS",
-      "detail": "backup=fe3e21f4e014 restored=fe3e21f4e014 bytes=430080",
-      "at": "2026-12-05T15:23:26.143Z"
+      "detail": "backup=a79a2ae75910 restored=a79a2ae75910 bytes=536576",
+      "at": "2026-12-10T15:35:23.117Z"
     },
     {
       "id": "AC-02",
       "title": "恢复后审计链连续且链头一致（事件数/链头 hash/无断点）",
       "status": "PASS",
       "detail": "valid=true total=7/7 breaks=0 headMatch=true",
-      "at": "2026-12-05T15:23:26.171Z"
+      "at": "2026-12-10T15:35:23.164Z"
     },
     {
       "id": "AC-03",
       "title": "恢复后知识快照与备份前逐字节一致（摘要相等、条数相等、条目身份相同）",
       "status": "PASS",
       "detail": "snapshot=0669e51bc297/0669e51bc297 total=1/1 recordsMatch=true",
-      "at": "2026-12-05T15:23:26.173Z"
+      "at": "2026-12-10T15:35:23.168Z"
     },
     {
       "id": "AC-04",
       "title": "恢复后检索与治理事实一致（REVOKED 可见性可与源库对账）",
       "status": "PASS",
       "detail": "revoked=1",
-      "at": "2026-12-05T15:23:26.174Z"
+      "at": "2026-12-10T15:35:23.170Z"
     },
     {
       "id": "AC-05",
       "title": "恢复后篡改审计事件可被 verifyAuditChain 检出（链校验不是空转）",
       "status": "PASS",
       "detail": "valid=false breaks=1",
-      "at": "2026-12-05T15:23:26.199Z"
+      "at": "2026-12-10T15:35:23.232Z"
     }
   ],
   "probes": [
@@ -157,33 +157,33 @@
       "title": "悬空指针（指针行存在、release 行缺失）失败关闭（附加探针）",
       "status": "PASS",
       "detail": "undefined（失败关闭）",
-      "at": "2026-12-05T15:23:25.642Z"
+      "at": "2026-12-10T15:35:18.369Z"
     }
   ],
   "findings": [],
   "drill": {
     "exitCode": 0,
-    "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
+    "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-sYRAw2\\evidence",
     "timelinePath": "D:\\project\\company\\ec-clinical-dsh\\evidence\\h07-02\\drill-timeline.ndjson",
-    "sourceTimelinePath": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence\\timeline.ndjson",
+    "sourceTimelinePath": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-sYRAw2\\evidence\\timeline.ndjson",
     "summary": {
       "ok": true,
-      "steps": 11,
-      "passed": 11,
+      "steps": 17,
+      "passed": 17,
       "failed": [],
       "auditEvents": 2,
-      "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
-      "storeDigest": "501961bc314ccb51c9e36f3dbefa8649ca03d2271adb7a8875d1629a475a7415",
+      "evidenceDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-sYRAw2\\evidence",
+      "storeDigest": "bf837fbdc8f389ccb4a783f75eeb1fce6578547eb5256dea3ce8382eb1b2b385",
       "artifactFiles": 2
     },
-    "steps": 13,
-    "pass": 11,
+    "steps": 19,
+    "pass": 17,
     "fail": 0,
     "tail": [
+      "  \"storeDigest\": \"bf837fbdc8f389ccb4a783f75eeb1fce6578547eb5256dea3ce8382eb1b2b385\",",
+      "  \"artifactFiles\": 2",
       "}",
-      "[D27] 证据: C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-yypJ8C\\evidence",
-      "(node:25028) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
-      "(Use `node --trace-warnings ...` to show where the warning was created)"
+      "[D27] 证据: C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\h0702-drill-evidence-sYRAw2\\evidence"
     ]
   },
   "signoffs": {

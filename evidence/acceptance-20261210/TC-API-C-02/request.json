@@ -1,0 +1,402 @@
+[
+  {
+    "step": "T1 GET /api/health",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/health",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/ops/panel",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/ops/panel",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/catalog?projectId=acceptance-project",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/catalog?projectId=acceptance-project",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/decision-policies",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/decision-policies",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/decision-policies",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/decision-policies",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/quotas",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/quotas",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/audit/export",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/audit/export",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/issues",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/issues",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/apps/ec.dvp/0.3.31/models",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/apps/ec.dvp/0.3.31/models",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/apps/ec.dvp/0.3.31/approval",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/apps/ec.dvp/0.3.31/approval",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/apps/ec.dvp/0.3.31/approval",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/apps/ec.dvp/0.3.31/approval",
+    "bodyDigest": "{\"releaseDigest\":\"acceptance-digest\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/apps/ec.dvp/0.3.31/approval/revoke",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/apps/ec.dvp/0.3.31/approval/revoke",
+    "bodyDigest": "{\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/apps/ec.dvp/0.3.31/rollback",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/apps/ec.dvp/0.3.31/rollback",
+    "bodyDigest": "{\"toVersion\":\"acceptance\",\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/apps",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/apps",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/apps/ec.dvp/0.3.31",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/apps/ec.dvp/0.3.31",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/projects",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/projects",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/projects",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/projects",
+    "bodyDigest": "{\"name\":\"acceptance-project\",\"code\":\"ACCEPTANCE\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/profile",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/profile",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces",
+    "bodyDigest": "{\"name\":\"acceptance-workspace\",\"directory\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/works/query",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/works/query",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/works",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/works",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/works",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/works",
+    "bodyDigest": "{\"projectId\":\":project\",\"appId\":\":app\",\"appVersion\":\":ver\",\"title\":\"acceptance-work\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 PUT /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/workspace",
+    "template": "T1",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/workspace",
+    "bodyDigest": "{\"workspaceId\":\"acceptance-workspace\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/conversation",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/conversation",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 PUT /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "template": "T1",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "{\"text\":\"acceptance\",\"expectedRevision\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/archive",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/archive",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/runs/query",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/query",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/runs",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/runs/acceptance-run/reconcile",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/runs/acceptance-run/reconcile",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/runs/acceptance-run",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/runs/acceptance-run/activities/stream",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/activities/stream",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/runs/acceptance-run/events/stream",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/events/stream",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/knowledge/releases?pluginId=plugin:acceptance",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/knowledge/releases?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/knowledge/releases",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/releases",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"audience\":\"acceptance\",\"entries\":[],\"expectedVersion\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/knowledge/releases/acceptance-release/impact",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/knowledge/releases/acceptance-release/impact",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/knowledge/releases/acceptance-release/withdraw",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/releases/acceptance-release/withdraw",
+    "bodyDigest": "{\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/knowledge/releases/acceptance-release/rollback",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/releases/acceptance-release/rollback",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"expectedVersion\":0,\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/templates/register",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/templates/register",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"assetBase64\":\"\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/templates/latest?pluginId=plugin:acceptance",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/templates/latest?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/templates/list?pluginId=plugin:acceptance",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/templates/list?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/templates/pin",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/templates/pin",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"version\":1}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/knowledge/review/candidates",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/knowledge/review/candidates",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/knowledge/review/candidates/acceptance-candidate/accept",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/review/candidates/acceptance-candidate/accept",
+    "bodyDigest": "{\"candidateId\":\"acceptance-candidate\",\"expectedRevision\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/knowledge/lens/read",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/lens/read",
+    "bodyDigest": "{\"knowledgeId\":\"acceptance-knowledge\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 POST /api/learning/capture-outbox",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/learning/capture-outbox",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/runs/acceptance-run/knowledge-citations",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/knowledge-citations",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

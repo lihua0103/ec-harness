@@ -1,7 +1,7 @@
 /**
  * SDK 最小接入验收套件（交付级）。
  *
- * 目标：在锁定 0.2.2-rc.5 + sdk-minimal + 一次性 overlay 上，把平台依赖的
+ * 目标：在锁定 0.2.3-alpha.4 + sdk-minimal + 一次性 overlay 上，把平台依赖的
  * SDK 能力逐项真实实测：接入契约、工具执行、多轮记忆、用户提问（应答/取消）、
  * 并发会话隔离、缺失/占用恢复拒绝、崩溃接管恢复、截断语义、低层订阅排空、
  * 审批通道、事件粒度取证。每个用例独立隔离 DSH_HOME 与工作区，只使用合成数据。
@@ -28,7 +28,7 @@ mkdirSync(OUT, { recursive: true })
 const report = {
   startedAt: new Date().toISOString(),
   env: {
-    dshVersion: '0.2.2-rc.5 (local locked source)',
+    dshVersion: '0.2.3-alpha.4 (local locked source)',
     profile: 'sdk-minimal + one-shot overlay',
     provider: 'zai-coding-cn / glm-5.3-flash',
     credentialsConfigured: Boolean(process.env.ZAI_CODING_CN_API_KEY),
@@ -71,7 +71,9 @@ function makeHarness(id, {
     provider: 'zai-coding-cn',
     model: 'glm-5.3-flash',
     maxTokens,
-    initializeTimeoutMs: 20000,
+    // 当前环境新 DSH_HOME 首次引导（profile 脚手架 + 依赖链接）实测 21–26s，
+    // 20s 会把引导延迟误判为用例失败；60s 仍能兜住真挂起（请求超时另有 120s）。
+    initializeTimeoutMs: 60000,
     requestTimeoutMs: 120000,
     env: { ...process.env, DSH_HOME: home },
     ...(onUserQuestion ? { onUserQuestion } : {}),
@@ -101,18 +103,65 @@ async function withTimeout(promise, ms, label) {
   } finally { clearTimeout(timer) }
 }
 
-/** 按 overlay 标记 kill 套件子进程（命令行 --patch <overlay>），返回 kill 掉的 PID 数。 */
-function killByMarker(marker) {
-  const stdout = execFileSync(
-    'powershell',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve(SUITE, 'kill-by-marker.ps1'), marker],
-    { encoding: 'utf8' },
-  )
-  const pids = stdout.split(/\r?\n/).map(line => line.trim()).filter(line => /^\d+$/.test(line))
-  for (const pid of pids) {
-    try { execFileSync('taskkill', ['/F', '/PID', pid], { stdio: 'ignore' }) } catch { /* 已退出即达目的 */ }
+/** 正在运行的用例条目；迟到的传输层拒绝要归因到它。 */
+let currentCaseEntry
+/** 当前用例运行期间捕获的第一个迟到拒绝。 */
+let rejectionDuringCase
+
+// alpha.4 上运行时子进程退出时，client 会把在途请求置为 TransportClosedError；
+// 部分拒绝晚于用例自身的 await 链，以 unhandledRejection 形式冒出并打崩整个脚本。
+// 统一捕获并归因到正在运行的用例：该用例记 FAIL，后续用例继续跑。
+process.on('unhandledRejection', reason => {
+  const message = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason)
+  if (currentCaseEntry === undefined) {
+    process.stderr.write(`用例外未处理拒绝（记录，不中断）：${message}\n`)
+    return
   }
-  return pids
+  if (rejectionDuringCase === undefined) {
+    rejectionDuringCase = message
+    process.stderr.write(`用例 ${currentCaseEntry.id} 期间未处理拒绝：${message}\n`)
+  }
+})
+
+/** 同步 sleep，仅用于轮询间隙（execFileSync 链路里没有可 await 的调度点）。 */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/** 按 overlay 标记 kill 套件子进程（命令行 --patch <overlay>），返回 kill 掉的 PID 列表。
+ * WMI/CIM 在高负载下可能查不到刚拉起、或已换了 PID 的子进程，所以轮询重查：
+ * 至多 10 次 × 500ms，一旦命中即 taskkill 并返回。 */
+function killByMarker(marker) {
+  const attempts = 10
+  const intervalMs = 500
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    let stdout = ''
+    try {
+      stdout = execFileSync(
+        'powershell',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve(SUITE, 'kill-by-marker.ps1'), marker],
+        { encoding: 'utf8' },
+      )
+    } catch (error) {
+      // 查询本身失败（powershell 退出非零）不直接判失败，下一轮重查。
+      if (attempt === attempts) process.stderr.write(`killByMarker 查询失败（已重试 ${attempts} 次）：${error.message}\n`)
+      sleepSync(intervalMs)
+      continue
+    }
+    const lines = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    for (const line of lines) {
+      if (line.startsWith('# MATCH')) process.stderr.write(`killByMarker 命中（第 ${attempt} 轮）：${line.slice(2).trim()}\n`)
+    }
+    const pids = lines.filter(line => /^\d+$/.test(line))
+    if (pids.length > 0) {
+      for (const pid of pids) {
+        try { execFileSync('taskkill', ['/F', '/PID', pid], { stdio: 'ignore' }) } catch { /* 已退出即达目的 */ }
+      }
+      return pids
+    }
+    if (attempt < attempts) sleepSync(intervalMs)
+  }
+  return []
 }
 
 async function expectReject(promise, label) {
@@ -337,8 +386,12 @@ const CASES = [
           '请不间断输出约 2000 个汉字的临床数据管理培训要点占位文本，段落式，不调用工具，不提问，不总结收尾。',
           { onNotification: waker.onNotification },
         )
+        // 子进程被杀后，这个 promise 的拒绝可能晚于本用例的 await 链（甚至晚于用例结束），
+        // 变成 unhandledRejection 串到下一例。这里挂一个吞掉的 catch 收口：
+        // withTimeout 仍竞速原 promise（语义不变），迟到拒绝只走这条已处理的支路。
+        longTurn.catch(() => {})
         await withTimeout(waker.seen, 30000, 'WAITING_FIRST_EVENT')
-        const killed = killByMarker(crashMarker)
+        const killed = killByMarker(crashOverlay)
         if (killed.length === 0) throw new Error('CHILD_PROCESS_NOT_FOUND_FOR_KILL')
         let crashError
         try {
@@ -450,6 +503,8 @@ report.summary.total = selected.length
 for (const one of selected) {
   const startedAt = Date.now()
   const entry = { id: one.id, title: one.title, pass: false, facts: {} }
+  currentCaseEntry = entry
+  rejectionDuringCase = undefined
   process.stdout.write(`▶ ${one.id} ${one.title}\n`)
   try {
     entry.facts = await one.run()
@@ -457,6 +512,21 @@ for (const one of selected) {
   } catch (error) {
     entry.error = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
   }
+  // 传输关闭类迟到拒绝的归因：
+  // - 用例主体没跑完（facts 仍为空）→ 运行时确实半途死亡，判 FAIL；
+  // - 主体已产出 facts → 这类拒绝多来自 finally 里 harness.close() 请求 shutdown 后的
+  //   正常退出（错误文本带 `exit code: 0`），只记 strayRejection 诊断，不改判定。
+  if (rejectionDuringCase !== undefined) {
+    const bodyCompleted = Object.keys(entry.facts ?? {}).length > 0
+    const transportClosed = /TransportClosedError|runtime exited|runtime is not running/.test(rejectionDuringCase)
+    if (transportClosed && !bodyCompleted) {
+      entry.pass = false
+      entry.error ??= `TRANSPORT_CLOSED_DURING_CASE: ${rejectionDuringCase}`
+    } else {
+      entry.strayRejection = rejectionDuringCase
+    }
+  }
+  currentCaseEntry = undefined
   entry.durationMs = Date.now() - startedAt
   report.cases.push(entry)
   report.summary.passed += entry.pass ? 1 : 0

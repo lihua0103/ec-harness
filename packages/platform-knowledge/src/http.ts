@@ -89,6 +89,8 @@ const NOT_FOUND_CODES = new Set([
   'KNOWLEDGE_BIND_RUN_NOT_FOUND',
   // v11 模板注册表 / 缺陷 b 项目枚举
   'TEMPLATE_VERSION_NOT_FOUND',
+  // 控制面只读供数：项目没有可用档案（confirmed/draft 皆无）按不存在掩蔽
+  'KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND',
 ]);
 const CONFLICT_CODES = new Set([
   'PREFERENCE_REVISION_STALE',
@@ -128,6 +130,12 @@ const FORBIDDEN_CODES = new Set([
   'TEMPLATE_FORBIDDEN',
   // REG-07：审计链治理面——主体种类不足以校验/落锚点/重设基线。
   'KNOWLEDGE_AUDIT_FORBIDDEN',
+  // KNW-10：验证镜头——名册未登记/租户不符/角色不符/未获本案授权/非候选修订，一律 403。
+  'KNOWLEDGE_LENS_VIEWER_UNRESOLVED',
+  'KNOWLEDGE_LENS_TENANT_MISMATCH',
+  'KNOWLEDGE_LENS_ROLE_DENIED',
+  'KNOWLEDGE_LENS_CASE_NOT_AUTHORIZED',
+  'KNOWLEDGE_LENS_NOT_CANDIDATE',
 ]);
 /** 413：请求体/解码 payload 超限（H01-02 模板资产上限）。 */
 const TOO_LARGE_CODES = new Set(['TEMPLATE_ASSET_TOO_LARGE', 'KNOWLEDGE_HTTP_BODY_TOO_LARGE']);
@@ -157,6 +165,17 @@ export function knowledgeErrorStatus(code: string): number {
   return 400;
 }
 
+/** KNW-10：按路由收窄的 403 映射——/lens/read 的主体种类闸按治理面语义回 403；
+ *  /business-decision 对同一码的既有 400 合同不受影响。 */
+const ROUTE_FORBIDDEN_CODES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['/lens/read', new Set(['KNOWLEDGE_VALIDATION_FORBIDDEN'])],
+  // KNW-16：作用域提升是 operator 治理动作——主体种类不足按治理面语义回 403。
+  ['/scope/promote', new Set(['KNOWLEDGE_VALIDATION_FORBIDDEN'])],
+]);
+
+/** 201：受控创建类路由（KNW-16 作用域提升另建新记录）。其余路由保持既有 200 合同。 */
+const ROUTE_CREATED_CODES: ReadonlySet<string> = new Set(['/scope/promote']);
+
 interface RouteCall {
   (service: KnowledgeService, principal: KnowledgePrincipal, body: Record<string, unknown>): unknown | Promise<unknown>;
 }
@@ -179,6 +198,19 @@ function contextFrom(principal: KnowledgePrincipal, body: Record<string, unknown
 }
 
 /** 全部路由：1:1 对应 KnowledgeAccess 合同（access.ts）。 */
+/** KNW-22：/binding/read 的消费身份透传——body 里带 consumer 才传；必须是对象且三个字段为非空字符串。 */
+function readPinnedConsumer(value: unknown): { subject: string; role: string; purpose: string } {
+  const raw = value as Record<string, unknown>;
+  if (
+    !raw || typeof raw !== 'object' || Array.isArray(raw) ||
+    typeof raw.subject !== 'string' || !raw.subject.trim() ||
+    typeof raw.role !== 'string' || !raw.role.trim() ||
+    typeof raw.purpose !== 'string' || !raw.purpose.trim()
+  )
+    throw new Error('KNOWLEDGE_CONSUMER_INVALID');
+  return { subject: raw.subject, role: raw.role, purpose: raw.purpose };
+}
+
 const ROUTES: Record<string, RouteCall> = {
   '/learning/capture-safe': (service, principal, body) => {
     if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
@@ -396,6 +428,7 @@ const ROUTES: Record<string, RouteCall> = {
       ...(typeof raw.projectId === 'string' ? { projectId: raw.projectId } : {}),
       ...(typeof raw.scenario === 'string' ? { scenario: raw.scenario } : {}),
       ...(typeof raw.query === 'string' ? { query: raw.query } : {}),
+      ...(raw.consumer !== undefined ? { consumer: readPinnedConsumer(raw.consumer) } : {}),
       ...(Array.isArray(raw.topics) ? { topics: raw.topics as string[] } : {}),
       ...(typeof raw.offset === 'number' ? { offset: raw.offset } : {}),
       ...(typeof raw.limit === 'number' ? { limit: raw.limit } : {}),
@@ -452,6 +485,37 @@ const ROUTES: Record<string, RouteCall> = {
       ...(typeof body.maxAttempts === 'number' ? { maxAttempts: body.maxAttempts } : {}),
     });
   },
+  // KNW-11：业务裁定通道——只有 operator 可发起；具名负责人本人由服务内负责人名单再核。
+  '/business-decision': (service, principal, body) => {
+    if ((principal.kind ?? '') !== 'operator') throw new Error('KNOWLEDGE_VALIDATION_FORBIDDEN');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('KNOWLEDGE_BUSINESS_DECISION_INVALID');
+    return service.decideBusinessActivation(principal, body as unknown as Parameters<KnowledgeService['decideBusinessActivation']>[1]);
+  },
+  // KNW-10：验证镜头读取——只有 operator 可发起；查看者角色与本案授权由注入的名册端口再核。
+  '/lens/read': (service, principal, body) => {
+    if ((principal.kind ?? '') !== 'operator') throw new Error('KNOWLEDGE_VALIDATION_FORBIDDEN');
+    if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.knowledgeId !== 'string' || !body.knowledgeId.trim())
+      throw new Error('KNOWLEDGE_LENS_REQUEST_INVALID');
+    return service.readCandidate(principal, {
+      knowledgeId: body.knowledgeId,
+      ...(typeof body.revision === 'number' ? { revision: body.revision } : {}),
+    });
+  },
+  // KNW-16：shared/project 范围受控写入口——operator 治理动作；主体与租户来自连接身份，
+  // 请求体不得自报；另建新 ID 落候选，原记录一字不改。
+  '/scope/promote': (service, principal, body) => {
+    if ((principal.kind ?? '') !== 'operator') throw new Error('KNOWLEDGE_VALIDATION_FORBIDDEN');
+    if (
+      !body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.knowledgeId !== 'string' || !body.knowledgeId.trim() ||
+      !Number.isSafeInteger(body.revision) || (body.revision as number) < 1 ||
+      !body.target || typeof body.target !== 'object' || Array.isArray(body.target) ||
+      typeof body.idempotencyKey !== 'string' || !body.idempotencyKey.trim() ||
+      !body.authorization || typeof body.authorization !== 'object' || Array.isArray(body.authorization)
+    )
+      throw new Error('KNOWLEDGE_PROMOTION_REQUEST_INVALID');
+    return service.promoteScope(principal, body as unknown as Parameters<KnowledgeService['promoteScope']>[1]);
+  },
   // REG-07：审计链校验/锚点/重设基线/导出——治理面，此前四个服务方法没有任何生产调用入口。
   //  校验、落锚点、导出：operator 或 service；重设基线：仅 operator（人工治理动作，服务身份不得自我批准
   //  把「库被回滚」的截断事实追认为无问题）。
@@ -473,6 +537,32 @@ const ROUTES: Record<string, RouteCall> = {
       ...(typeof body.afterSequence === 'number' ? { afterSequence: body.afterSequence } : {}),
       ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
     });
+  },
+  // 控制面只读供数：运行知识引用 / 覆盖矩阵 / 项目档案。只读路由，不挂服务间凭据——
+  // 覆盖矩阵按转发头主体做租户收窄；体不合法一律 400，档案缺失按不存在掩蔽（404）。
+  '/citations': (service, principal, body) => {
+    void principal;
+    if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.runId !== 'string' || !body.runId.trim())
+      throw new Error('KNOWLEDGE_CITATIONS_REQUEST_INVALID');
+    return { items: service.runCitationFacts(body.runId) };
+  },
+  '/coverage-facts': (service, principal, body) => {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID');
+    if (
+      body.pluginIds !== undefined &&
+      (!Array.isArray(body.pluginIds) || body.pluginIds.some((id) => typeof id !== 'string'))
+    )
+      throw new Error('KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID');
+    const filter = Array.isArray(body.pluginIds) ? { pluginIds: body.pluginIds as string[] } : {};
+    return service.coverageFacts(principal, filter);
+  },
+  '/project-profile': (service, principal, body) => {
+    void principal;
+    if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.projectId !== 'string' || !body.projectId.trim())
+      throw new Error('KNOWLEDGE_PROJECT_PROFILE_REQUEST_INVALID');
+    const profile = service.projectProfile(body.projectId);
+    if (profile === undefined) throw new Error('KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND');
+    return profile;
   },
 };
 
@@ -542,9 +632,12 @@ async function handleRequest(
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(payload));
   };
+  // 路由路径提升到 try 外：错误分派（含按路由收窄的 403 映射）在 catch 里也要用到。
+  let routePath = '/';
   try {
     const url = new URL(request.url ?? '/', 'http://localhost');
     const path = url.pathname.replace(/\/+$/, '') || '/';
+    routePath = path;
     if (request.method === 'GET' && path === '/health') {
       respond(200, { ok: true });
       return;
@@ -597,11 +690,11 @@ async function handleRequest(
     const bodyText = Buffer.concat(chunks).toString('utf8');
     const body = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
     const result = await route(options.service, principal, body);
-    respond(200, { ok: true, result });
+    respond(ROUTE_CREATED_CODES.has(routePath) ? 201 : 200, { ok: true, result });
   } catch (error) {
     const code = error instanceof Error ? error.message : 'KNOWLEDGE_HTTP_INTERNAL';
     const base = code.split(':')[0] ?? code;
     // 错误日志不含正文/查询词（§5）：只记代码与路径。
-    respond(knowledgeErrorStatus(base), { ok: false, error: base });
+    respond(ROUTE_FORBIDDEN_CODES.get(routePath)?.has(base) === true ? 403 : knowledgeErrorStatus(base), { ok: false, error: base });
   }
 }

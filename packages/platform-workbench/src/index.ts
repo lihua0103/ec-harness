@@ -31,8 +31,32 @@ export const MODEL_ROUTE_PATH = `${CONTROL_PREFIX}/api/model-routes`
 /** 把目录选择项同步到宿主默认模型（agent-default-model）的路径。 */
 export const MODEL_ROUTE_DEFAULT_PATH = `${CONTROL_PREFIX}/api/model-routes/default`
 
-/** Methods the workbench page needs; anything else is refused before a socket is opened. */
+/** Methods the workbench page needs; anything else is refused before a socket is opened.
+ *  PATCH is deliberately not in this list: it is admitted only for one exact Work detail path. */
 export const ALLOWED_METHODS = ['GET', 'HEAD', 'POST', 'PUT'] as const
+
+/** Exact Work detail path below the proxy prefix: one non-empty safe id, no sub-path, no trailing slash.
+ *  Collaboration updates (`PATCH /api/works/<id>`) are the only non-listed method the proxy accepts. */
+export function workDetailPatchPath(pathname: string): boolean {
+  const base = `${CONTROL_PREFIX}/api/works/`
+  if (!pathname.startsWith(base)) return false
+  const id = pathname.slice(base.length)
+  if (!id || id.includes('/')) return false
+  // Same decoding rules as every other proxied path; a Work id never needs a control character.
+  if (!safeProxiedPath(pathname)) return false
+  try {
+    const decoded = decodeURIComponent(id)
+    return decoded.length > 0 && !/[\u0000-\u001f\u007f]/.test(decoded)
+  } catch {
+    return false
+  }
+}
+
+/** ALLOW header for one proxied path: the global list, plus PATCH only on the Work detail path. */
+export function allowedMethodsFor(pathname: string): string {
+  const base = ALLOWED_METHODS.join(', ')
+  return workDetailPatchPath(pathname) ? `${base}, PATCH` : base
+}
 
 /** Hard cap for one enterprise request body; the control plane enforces its own limit too. */
 export const MAX_PROXY_BODY = 1024 * 1024
@@ -189,11 +213,12 @@ export function apply(ctx: Context): void {
         });
         res.end(text);
       };
-      if (!(ALLOWED_METHODS as readonly string[]).includes(method)) {
-        reply(405, 'METHOD_NOT_ALLOWED', { allow: ALLOWED_METHODS.join(', ') });
+      const targetUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+      const patchWorkDetail = method === 'PATCH' && workDetailPatchPath(targetUrl.pathname);
+      if (!(ALLOWED_METHODS as readonly string[]).includes(method) && !patchWorkDetail) {
+        reply(405, 'METHOD_NOT_ALLOWED', { allow: allowedMethodsFor(targetUrl.pathname) });
         return;
       }
-      const targetUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
       if (!safeProxiedPath(targetUrl.pathname)) {
         reply(400, 'PROXY_PATH_INVALID');
         return;

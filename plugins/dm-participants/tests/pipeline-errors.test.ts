@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import Tools, { type ToolExecutionInput, type ToolExecutionResult } from '@deepseek-ai/dsh-tools';
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
+import { NativeToolRegistry, ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
 import * as Plugin from '../src/index.js';
 
 // P07: actual plugin definitions, Cordis registry and public host pipeline.
@@ -33,9 +33,11 @@ async function withHost(
     ctx.provide('clinicalKnowledge', knowledge);
     const plugin = ctx.plugin(Plugin);
     await plugin;
+    // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
+    ctx.tools.setRoot(new NativeToolRegistry());
     assert.ok(ctx.tools.get('pt_viz_methods'), 'the actual plugin must be mounted');
     assert.ok(ctx.tools.get('pt_viz_status'));
-    const pipeline = new ToolExecutionPipeline(ctx);
+    const pipeline = new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) });
     const observed: ToolExecutionResult[] = [];
     ctx.on('tools/result', (_exec, result) => { observed.push(result); });
     let sequence = 0;

@@ -1,0 +1,23 @@
+[
+  {
+    "step": "T1 GET /api/quotas",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"maxConcurrentRunsPerProject\":0,\"maxRunsPerDayPerProject\":0,\"scope\":{\"counted\":\"runs bound to a Work (by the Work project)\",\"notCounted\":[\"runs without a Work\",\"runs outside the UTC day window\"]},\"dayBoundary\":\"UTC day of run creation\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T1 GET /api/ops/panel",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"generatedAt\":\"2026-12-10T16:50:46.673Z\",\"metrics\":{\"startedAt\":\"2026-12-10T16:50:44.011Z\",\"counters\":{\"platform_http_requests{method=GET,route=/api/health,status=200}\":4,\"platform_http_requests{method=GET,route=/api/apps,status=200}\":3,\"platform_http_requests{method=POST,route=/api/apps/:id/default-release,status=200}\":1,\"platform_http_requests{method=GET,route=/api/projects,status=200}\":3,\"plat…(原始 13905 字符)",
+    "elapsedMs": 303
+  },
+  {
+    "step": "T1 GET /api/audit/export?limit=200",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"sequence\":1,\"actor\":\"dev:admin\",\"action\":\"APP_RELEASE_REGISTERED\",\"target\":\"ec.dvp@0.3.31\",\"details\":{\"capabilities\":[\"ec.dvp.develop@1.0.0\"],\"planDigest\":\"259a4205d8d2cdf1b31e078a8b3026f3f5bcb8e4b473ec6ae4408faa1c52767a\",\"releaseDigest\":\"a80b6cf51cb26f210e699bb0e3c21775e06853b724c23e3e6e6e785f42721155\"},\"createdAt\":\"2026-12-10T16:50:44.145Z\",\"prevDigest\":\"000000000000000000000000000000000000000…(原始 5169 字符)",
+    "elapsedMs": 5
+  }
+]

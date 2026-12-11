@@ -1,0 +1,1059 @@
+{
+  "generatedAt": "2026-12-09",
+  "sources": [
+    "evidence/wp-01/direct-scripts-controlled-list.json",
+    "evidence/wp-03/decision-switches.json",
+    "evidence/wp-02/store-authorities.md",
+    "evidence/wp-02/store-authorities.json",
+    "docs/UPSTREAM-BASELINE.md",
+    "docs/clinical-doc/03-详细开发计划.md"
+  ],
+  "directScripts": {
+    "total": 96,
+    "byGroup": [
+      {
+        "group": "plugins/dm-dvp",
+        "count": 2,
+        "high": 0,
+        "medium": 2,
+        "ownerRole": "未指派",
+        "entryStatus": "脚本仍在仓库中，处置状态均为 controlled-pending-removal（受控、待移除）；来源未说明是否已有禁用入口或执行拦截",
+        "openItem": "处置权确认与移除排期（来源未说明排期）",
+        "ownerNote": "03 未点名任何插件包的主责 WP；03:69 仅把「复核敏感直连脚本处置权」列在 WP-01（主责：平台架构师）之下"
+      },
+      {
+        "group": "plugins/dm-listing",
+        "count": 4,
+        "high": 0,
+        "medium": 4,
+        "ownerRole": "未指派",
+        "entryStatus": "脚本仍在仓库中，处置状态均为 controlled-pending-removal（受控、待移除）；来源未说明是否已有禁用入口或执行拦截",
+        "openItem": "处置权确认与移除排期（来源未说明排期）",
+        "ownerNote": "03 未点名任何插件包的主责 WP；03:69 仅把「复核敏感直连脚本处置权」列在 WP-01（主责：平台架构师）之下"
+      },
+      {
+        "group": "plugins/dm-participants",
+        "count": 90,
+        "high": 21,
+        "medium": 69,
+        "ownerRole": "未指派",
+        "entryStatus": "脚本仍在仓库中，处置状态均为 controlled-pending-removal（受控、待移除）；来源未说明是否已有禁用入口或执行拦截",
+        "openItem": "处置权确认与移除排期（来源未说明排期）",
+        "ownerNote": "03 未点名任何插件包的主责 WP；03:69 仅把「复核敏感直连脚本处置权」列在 WP-01（主责：平台架构师）之下"
+      }
+    ],
+    "items": [
+      {
+        "file": "plugins/dm-dvp/scripts/release-lib.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-dvp/scripts/release.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-listing/scripts/maintenance.ts",
+        "extension": ".ts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-listing/scripts/release-lib.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-listing/scripts/release.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-listing/scripts/verify.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/browser-current-study.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/browser-default-env-facts.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/browser-pp-login.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/browser-verify-pp-env.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/browser-verify-pp.mjs",
+        "extension": ".mjs",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/chk-single.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/dedup-via-temp.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/place-rbqm-pp.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-18-data-needs.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-analytes.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-bulkcopy-hypothesis.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-bundle-json.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-chart-tables.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-conn-strings.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-dedup-registry.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-delete-as-admin.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-delete-perm.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-delete-test.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-design-options.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-env-names.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-imported-fields.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-perm-compare.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-preview-then-save.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-queue-distribution.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-aes-check.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-after.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-configlist.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-current-env.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-default-env.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-default-name.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-default-tables.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-delay.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-diagrams.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-env-lag.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-env204.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-env206-registry.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-fail.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-files.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-find-default-env.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-find-patients.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-health.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-inflight.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-kick.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-noenv.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-patients.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-pp-ab.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-pp-curr.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-pp-diag.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-pp-diagrams.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-pp-table.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-preview.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-queue.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-registry-list.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-registry-min.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-search.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-search2.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-sweep.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-table-rows.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-tree-now.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-tree.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-type-option.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-type-slots.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-upload-trace.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-upload.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-val-deep.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-val-pp.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-val-sweep.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-war.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rbqm-wide-cols.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-real-table-name.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-rebuilt.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-registry-dup.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-registry-now.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-save-delete.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-save-fullbody.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-single-options.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-sp-configs.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-sp-option.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-sp-type.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-whoami.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-wide-columns.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-wide-status.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-workbench-delete.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-workbench-run.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/probe-xlsx-dims.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/registry-write-dedup.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": true,
+        "disposition": "controlled-pending-removal",
+        "risk": "high"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/render-e2e-imported.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/render-e2e.mts",
+        "extension": ".mts",
+        "hasProductionAddress": false,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/verify-rbqm-pp.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      },
+      {
+        "file": "plugins/dm-participants/scripts/watch-rbqm-import.mts",
+        "extension": ".mts",
+        "hasProductionAddress": true,
+        "hasDeleteStatement": false,
+        "disposition": "controlled-pending-removal",
+        "risk": "medium"
+      }
+    ]
+  },
+  "storageAuthority": [
+    {
+      "id": "STG-10-D1",
+      "question": "哪一份是控制面权威、哪一份是知识权威？",
+      "blockedUntil": "项目负责人（平台负责人）在 WP-02 收口评审时决定",
+      "ownerRole": "项目负责人（平台负责人）",
+      "entryStatus": "登记表内该库 authority/writable 留空（null），校验脚本按未决如实报不通过；收口步骤（store-authorities.md §4）现状未执行"
+    },
+    {
+      "id": "STG-10-D2",
+      "question": "部署生成器 scripts/workbench-deployment.cjs:398 是否改回规范名 control.sqlite？",
+      "blockedUntil": "部署脚本负责人确认迁移提示方案后",
+      "ownerRole": "部署脚本负责人",
+      "entryStatus": "登记表内该库 authority/writable 留空（null），校验脚本按未决如实报不通过；收口步骤（store-authorities.md §4）现状未执行"
+    },
+    {
+      "id": "STG-10-D3",
+      "question": "常驻服务启动脚本（.runtime 下）是否改为只指向权威库？",
+      "blockedUntil": "负责人同意读取 .runtime 脚本并确认指向方案后",
+      "ownerRole": "未指派",
+      "entryStatus": "登记表内该库 authority/writable 留空（null），校验脚本按未决如实报不通过；收口步骤（store-authorities.md §4）现状未执行",
+      "ownerNote": "原文只写「负责人同意」，未写具体角色"
+    }
+  ],
+  "upstreamUpgrade": [
+    {
+      "item": "全量门禁在 alpha.4 上的修复后复跑",
+      "status": "尚未执行，结果以后续回执为准",
+      "sourceLine": "docs/UPSTREAM-BASELINE.md:112",
+      "precondition": "按升级步骤重建各单元 lib 与 apps/web/dist 后跑全量门禁",
+      "ownerRole": "平台架构师"
+    },
+    {
+      "item": "SDK 验收套件修复后的全量重跑",
+      "status": "进行中，结果见后续回执",
+      "sourceLine": "docs/UPSTREAM-BASELINE.md:128",
+      "precondition": "overlay 条目补包名修复已落地（:98-101）",
+      "ownerRole": "平台架构师"
+    },
+    {
+      "item": "按锁定源码核对架构与真实公开 exports/UI/provider 调用链、依赖与运行环境检查、插件装配及安全测试",
+      "status": "尚未完成；在线文档与源码获取成功不替代这些验证",
+      "sourceLine": "docs/UPSTREAM-BASELINE.md:51",
+      "precondition": "以现有 checkout 为只读基线",
+      "ownerRole": "平台架构师"
+    },
+    {
+      "item": "upstream/deepseek-harness 坏检出（只有 .git、残留 shallow.lock）的删除/重建",
+      "status": "未处理，不得作为基线或构建输入",
+      "sourceLine": "docs/UPSTREAM-BASELINE.md:58",
+      "precondition": "删除/重建属需确认的破坏性动作",
+      "ownerRole": "未指派"
+    },
+    {
+      "item": "受管模式退出证明只能到「运行时进程」一级；目录 32768 输出上限",
+      "status": "既有局限，未关闭",
+      "sourceLine": "docs/UPSTREAM-BASELINE.md:132",
+      "precondition": "来源未说明",
+      "ownerRole": "平台架构师"
+    },
+    {
+      "item": "真测脚本不自动起控制面；全新控制面库需先设默认发布指针",
+      "status": "既有局限，未关闭",
+      "sourceLine": "docs/UPSTREAM-BASELINE.md:133",
+      "precondition": "来源未说明",
+      "ownerRole": "平台架构师"
+    }
+  ],
+  "decisionSwitches": [
+    {
+      "id": "P-K",
+      "title": "知识：自动触发与自动采纳拆开",
+      "adr": "ADR-0006",
+      "decision": "自动触发与自动采纳拆开。工具固定回归产生回执，候选保留。稳定技术知识只有在完整正文、全部适用断言、批准套件、独立回执均匹配，且自动范围获准时，才可激活到 CONTENT_CLAIMS；业务采纳需要独立授权。存量 ACTIVE 条目须重新核对用途授权",
+      "activation": "知识负责人、业务和 QA 确认适用范围；先盘点旧 ACTIVE，对不齐资料的条目隔离；未确认时只生成回执，验证域继续工作",
+      "ownerRoles": [
+        "知识负责人",
+        "业务",
+        "QA"
+      ],
+      "relatedRequirements": [
+        "KNW-08",
+        "KNW-09",
+        "KNW-13"
+      ],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-09",
+      "switch": {
+        "name": "knowledge.auto-adoption",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-B",
+      "title": "知识绑定服务模式：先单机 SQLite 经服务完成绑定再迁库",
+      "adr": "ADR-0008",
+      "decision": "先在单机 SQLite 经服务完成绑定、消费方迁移和文件通道退役，再迁库；多一次切换换取可单独定位的失败。Work 固定基线，每角色单独登记收窄后的绑定；创建 Run 无远程依赖",
+      "activation": "架构、控制/知识和运维确认；SQLite 上完成一次断网、超时后重放、两角色固定消费和指针换版试验。任一失败禁止派发，不重开文件回落",
+      "ownerRoles": [
+        "架构",
+        "控制",
+        "知识",
+        "运维"
+      ],
+      "relatedRequirements": [
+        "KNW-12"
+      ],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-10",
+      "switch": {
+        "name": "knowledge.binding-service-mode",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-O",
+      "title": "运行合同：一 Work 一活动队形、同步骤最多一个活动 attempt",
+      "adr": null,
+      "decision": "兼容旧模式。一 Work 每一队形修订只准一个活动队形，同步骤最多一个活动 attempt；独立步骤可并行。每个 Run 始终独占其 worker、permit、home 及根会话",
+      "activation": "先按旧键迁出已活动的单步 Work；证明重复投递不重复启动、UNKNOWN 占用其位置、跨版本回包拒收，再启用多步模式",
+      "ownerRoles": [
+        "控制面负责人"
+      ],
+      "relatedRequirements": [],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-10",
+      "switch": {
+        "name": "run.multi-step-mode",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-T",
+      "title": "租户和区域进入所有业务键、外键及投影",
+      "adr": null,
+      "decision": "租户和区域进入所有业务键、外键及投影。不可唯一归属的老行隔离。共享模板按授权发布，不设一个可读所有租户的隐式租户",
+      "activation": "DB/安全负责人从两租户相同 ID 合成数据验证增删查、索引、缓存、导出和撤回。通过前仅单租户隔离试验",
+      "ownerRoles": [
+        "DB/安全负责人"
+      ],
+      "relatedRequirements": [
+        "STG-08",
+        "STG-12"
+      ],
+      "otherSourceIds": [
+        "REG-13"
+      ],
+      "latestDecisionPoint": "WP-16",
+      "switch": {
+        "name": "tenant.region-keys",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-X",
+      "title": "封闭分类改为带命名空间的版本字典，规模口径统一为 30,000 条",
+      "adr": null,
+      "decision": "保留不按项目相似度检索和插件领域贡献。将封闭分类改为带命名空间的版本字典；明确证据支持的研究设计/系统版本可作为强制适用谓词，空值未知。规模口径统一为 30,000 条，20,000 仅作历史对照",
+      "activation": "业务和 QA 核准强制条件、领域注册及迁移映射。显式 any 必须有依据。通过旧版回放、跨 EDC 否定样例后启用",
+      "ownerRoles": [
+        "业务",
+        "QA"
+      ],
+      "relatedRequirements": [
+        "KNW-01",
+        "KNW-14",
+        "PRJ-03"
+      ],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-08",
+      "switch": {
+        "name": "domain.namespace-dictionary",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-R",
+      "title": "普通更新只影响新基线，撤权与紧急封禁立即拒新增访问并召回",
+      "adr": null,
+      "decision": "普通更新只影响新基线。权威冲突阻断争议用途；撤权/紧急封禁立即拒新增访问并持久化停止意图。按影响表隔离已产生的输出，已交付件启动召回",
+      "activation": "负责人演练证实网络分区、缓存命中、运行中和已外发场景。无法证明停止则 UNKNOWN 并持锁，不以操作者点击作为恢复证据",
+      "ownerRoles": [
+        "负责人"
+      ],
+      "relatedRequirements": [
+        "REL-05"
+      ],
+      "otherSourceIds": [
+        "GOV-03"
+      ],
+      "latestDecisionPoint": "WP-18",
+      "switch": {
+        "name": "release.stop-propagation",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-G",
+      "title": "shared 插件走专门受控通道与显式受众",
+      "adr": null,
+      "decision": "shared 使用专门受控通道及显式受众。地域复制、Sponsor IP、外部模型传输分别核准；批准链必须覆盖全部派生用途",
+      "activation": "数据所有者、法务、IT、QA 在首个真实相应用例前核定地域和用途矩阵。未获准则接口拒绝，开发用合成对象走通验证",
+      "ownerRoles": [
+        "数据所有者",
+        "法务",
+        "IT",
+        "QA"
+      ],
+      "relatedRequirements": [
+        "KNW-16",
+        "I18-02"
+      ],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-18",
+      "switch": {
+        "name": "plugin.shared-controlled-channel",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    }
+  ],
+  "pendingUserDecisions": [
+    "STG-10-D1 哪一份是控制面权威、哪一份是知识权威（来源：evidence/wp-02/store-authorities.json pendingDecisions / store-authorities.md §6）",
+    "STG-10-D2 部署生成器 workbench-deployment.cjs:398 是否改回规范名 control.sqlite（来源：同上）",
+    "STG-10-D3 .runtime 下常驻服务启动脚本是否改为只指向权威库（来源：同上）",
+    "P-K、P-B、P-O、P-T、P-X、P-R、P-G 七个决策开关的开启与最晚决定点（来源：evidence/wp-03/decision-switches.json）",
+    "96 条敏感直连脚本的处置权确认与移除排期（来源：docs/clinical-doc/03-详细开发计划.md:69）",
+    "upstream/deepseek-harness 坏检出的删除/重建（破坏性动作，需确认）（来源：docs/UPSTREAM-BASELINE.md:58）",
+    "未决安全项的责任人指派与禁用入口清单（来源：docs/clinical-doc/03-详细开发计划.md:71）"
+  ]
+}

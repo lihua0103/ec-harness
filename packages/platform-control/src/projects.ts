@@ -5,6 +5,9 @@ import { constants } from 'node:fs';
 import { isAbsolute, basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PlatformError } from './registry.js';
 import { PlatformStore, type ProjectRecord, type WorkspaceRecord } from './store.js';
+import {
+  digestOf, findIdempotent, idempotencyScope, recordIdempotent, type IdempotencyContext,
+} from './api-data/idempotency-store.js';
 
 export interface ProjectDraft { name: string; code?: string }
 export interface WorkspaceDraft {
@@ -51,15 +54,30 @@ async function canonicalizePath(candidate: string): Promise<string> {
 export class ProjectRepository {
   constructor(private readonly store: PlatformStore) {}
 
-  create(draft: ProjectDraft, actor: string): ProjectRecord {
+  create(draft: ProjectDraft, actor: string, idempotency?: IdempotencyContext): ProjectRecord {
     const name = requiredText(draft?.name, 200, 'name');
     const code = draft.code === undefined || draft.code === '' ? '' : requiredText(draft.code, 100, 'code');
     const record: ProjectRecord = {
       projectId: randomUUID(), name, code, source: 'local', createdBy: actor, createdAt: new Date().toISOString(),
     };
+    const scope = idempotency === undefined ? null : idempotencyScope(idempotency, 'project.create', 'project');
+    const requestDigest = idempotency === undefined ? null : digestOf({ name, code });
     return this.store.transaction(() => {
+      if (scope !== null && requestDigest !== null) {
+        // 命令面幂等：同键同体返回原引用，同键异体 409 且不建行（与工具面「重复即拒」语义不同）。
+        const existing = findIdempotent(this.store.db, scope);
+        if (existing !== null) {
+          if (existing.requestDigest !== requestDigest) {
+            throw new PlatformError('IDEMPOTENCY_KEY_CONFLICT', existing.resultRef);
+          }
+          return this.get(existing.resultRef);
+        }
+      }
       this.store.projectInsert(record);
       this.store.audit(actor, 'PROJECT_CREATED', record.projectId, { name, code });
+      if (scope !== null && requestDigest !== null) {
+        recordIdempotent(this.store.db, scope, requestDigest, record.projectId);
+      }
       return record;
     });
   }

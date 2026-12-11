@@ -1,0 +1,34 @@
+[
+  {
+    "step": "T5 并发创建项目 A（同一请求体）",
+    "template": "T5",
+    "method": "POST",
+    "path": "/api/projects",
+    "bodyDigest": "{\"name\":\"acceptance-concurrent-1796921446704\",\"code\":\"CONCURRENT\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T5 并发创建项目 B（同一请求体）",
+    "template": "T5",
+    "method": "POST",
+    "path": "/api/projects",
+    "bodyDigest": "{\"name\":\"acceptance-concurrent-1796921446704\",\"code\":\"CONCURRENT\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T5 并发创建同一工作 A（同一请求体）",
+    "template": "T5",
+    "method": "POST",
+    "path": "/api/works",
+    "bodyDigest": "{\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"title\":\"acceptance-concurrent-1796921446704\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T5 并发创建同一工作 B（同一请求体）",
+    "template": "T5",
+    "method": "POST",
+    "path": "/api/works",
+    "bodyDigest": "{\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"title\":\"acceptance-concurrent-1796921446704\"}",
+    "credentials": "未携带凭据"
+  }
+]

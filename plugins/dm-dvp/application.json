@@ -20,5 +20,19 @@
     "dvp_check_sheet": ["review", "data-management"],
     "check_rule_sheet": ["review", "data-management"],
     "summary_report": ["project-management", "delivery"]
+  },
+  "defaultScenario": "dvp.produce",
+  "accountability": {
+    "businessOwner": "clinical.dm-lead",
+    "capabilityLimits": [
+      "输入限于研究方案、DVP 模板、数据库结构与已有规则",
+      "输出限于 DVP 候选工作簿、规则诊断、用例候选",
+      "输出为候选，需业务复核；不代表已在 EDC 实施或通过 UAT"
+    ],
+    "acceptanceSamples": [
+      "plugins/dm-dvp/tests/rules.test.ts",
+      "plugins/dm-dvp/tests/cases.test.ts",
+      "plugins/dm-dvp/tests/coverage.test.ts"
+    ]
   }
 }

@@ -339,13 +339,7 @@ function generate() {
       dataBoundary: '只读仓库源码/脚本/合成夹具与上游引擎 checkout；未读真实临床正文、.runtime 真实项目目录或真实知识库。',
     },
   };
-  mkdirSync(path.dirname(MANIFEST_PATH), { recursive: true });
-  writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  const digest = sha256File(MANIFEST_PATH);
-  console.log('RC freeze manifest written');
-  console.log(`path:   ${posix(path.relative(ROOT, MANIFEST_PATH))}`);
-  console.log(`sha256: ${digest}`);
-  console.log(`time:   ${manifest.freeze.generatedAt}`);
+  const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
   console.log('counts:');
   for (const line of summarize(facts)) console.log(`  ${line}`);
   const errors = [];
@@ -357,12 +351,33 @@ function generate() {
     if (facts.packages[pkg].counts.exit !== 0 || facts.packages[pkg].counts.fail !== 0) errors.push(`${pkg} tests not green`);
   }
   if (facts.rollback.exit !== 0 || facts.rollback.fail !== 0) errors.push('rollback tests not green');
+  // 先判定、通过才写：门禁不通过时绝不覆写已提交的基线清单（否则审计追溯被污染）。
   if (errors.length) {
     console.error('\nFREEZE REFUSED (counts are not green):');
     for (const message of errors) console.error(`- ${message}`);
+    console.error('manifest NOT written: the existing baseline is left untouched.');
     process.exitCode = 1;
     return;
   }
+  if (existsSync(MANIFEST_PATH)) {
+    const previousRaw = readFileSync(MANIFEST_PATH, 'utf8');
+    if (previousRaw !== serialized) {
+      let previousAt = 'n/a';
+      try {
+        previousAt = JSON.parse(previousRaw).freeze?.generatedAt ?? 'n/a';
+      } catch {
+        previousAt = 'unparsable';
+      }
+      console.log(`[freeze] 将覆写既有清单：${posix(path.relative(ROOT, MANIFEST_PATH))}（原 freeze.generatedAt=${previousAt} → 新 ${manifest.freeze.generatedAt}）`);
+    }
+  }
+  mkdirSync(path.dirname(MANIFEST_PATH), { recursive: true });
+  writeFileSync(MANIFEST_PATH, serialized, 'utf8');
+  const digest = sha256File(MANIFEST_PATH);
+  console.log('RC freeze manifest written');
+  console.log(`path:   ${posix(path.relative(ROOT, MANIFEST_PATH))}`);
+  console.log(`sha256: ${digest}`);
+  console.log(`time:   ${manifest.freeze.generatedAt}`);
   console.log('\nFREEZE OK');
 }
 

@@ -1,0 +1,29 @@
+{
+  "schema": "dsh.storage-contract-reference/1",
+  "adapter": "knowledge-sqlite",
+  "capturedAt": "2026-12-09T05:10:51.725Z",
+  "capturedWith": {
+    "head": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
+    "upstreamHead": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8"
+  },
+  "results": {
+    "KNW-CON-01": "PASS",
+    "KNW-CON-02": "PASS",
+    "KNW-IDEM-01": "PASS",
+    "KNW-IDEM-02": "PASS",
+    "KNW-IDEM-03": "PASS",
+    "KNW-IDEM-04": "PASS",
+    "KNW-TXN-01": "PASS",
+    "KNW-TXN-02": "PASS",
+    "KNW-TXN-03": "PASS",
+    "KNW-SNAP-01": "PASS",
+    "KNW-SNAP-02": "PASS",
+    "KNW-OOO-01": "GAP",
+    "KNW-OOO-02": "PASS",
+    "KNW-CONC-01": "PASS",
+    "KNW-CONC-02": "PASS",
+    "KNW-CONC-03": "PASS",
+    "KNW-WR-01": "PASS",
+    "KNW-WR-02": "GAP"
+  }
+}

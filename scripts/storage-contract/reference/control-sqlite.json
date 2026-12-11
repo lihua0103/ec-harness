@@ -1,0 +1,36 @@
+{
+  "schema": "dsh.storage-contract-reference/1",
+  "adapter": "control-sqlite",
+  "capturedAt": "2026-12-09T05:47:24.758Z",
+  "capturedWith": {
+    "head": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
+    "upstreamHead": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8"
+  },
+  "results": {
+    "CTL-CON-01": "PASS",
+    "CTL-CON-02": "PASS",
+    "CTL-CON-03": "PASS",
+    "CTL-SCH-01": "PASS",
+    "CTL-SCH-02": "PASS",
+    "CTL-SCH-03": "PASS",
+    "CTL-IDEM-01": "PASS",
+    "CTL-IDEM-02": "GAP",
+    "CTL-IDEM-03": "GAP",
+    "CTL-TXN-01": "PASS",
+    "CTL-TXN-02": "PASS",
+    "CTL-TXN-03": "PASS",
+    "CTL-SNAP-01": "PASS",
+    "CTL-OOO-01": "PASS",
+    "CTL-OOO-02": "PASS",
+    "CTL-OOO-03": "GAP",
+    "CTL-CONC-01": "PASS",
+    "CTL-CONC-02": "PASS",
+    "CTL-WR-01": "PASS",
+    "CTL-WR-02": "PASS",
+    "CTL-WR-03": "PASS",
+    "CTL-WR-04": "PASS",
+    "CTL-WR-05": "PASS",
+    "CTL-BASE-01": "PASS",
+    "CTL-BASE-02": "PASS"
+  }
+}

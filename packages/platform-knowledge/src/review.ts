@@ -13,6 +13,7 @@ import type { KnowledgeStore } from './store.js';
 import type { KnowledgeContext, KnowledgeRecord } from './schema.js';
 import { identifier } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
+import { activationEvidence } from './claims/activation-evidence.js';
 
 /** 审核面候选视图（与工作台 KnowledgeReviewCandidate 同形；只含标识、生命周期与验证结局）。 */
 export interface ReviewCandidateView {
@@ -123,6 +124,8 @@ export function acceptReviewCandidate(
   if (target.revision !== expectedRevision) throw new Error('KNOWLEDGE_REVIEW_REVISION_CONFLICT');
   if (target.state === 'ACTIVE') return viewOf(store, target); // 幂等：重复验收不重复记账
   if (target.state !== 'CANDIDATE') throw new Error('KNOWLEDGE_REVIEW_STATE_INVALID');
+  // 业务裁定类记录不走技术验证激活（与 validation 路径同码同口径），也不得经操作者复核通道激活。
+  if (target.kind === 'project_decision') throw new Error('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE');
   // 证据闸与 resolveRevalidation 同口径：跨进程 ACTIVATED 回执 + 进程内 passed CONTENT_CLAIMS
   // 验证记录，任一通道有合格证据即可；无证据一律拒绝（审核面不是自批入口）。
   const crossProcess = store
@@ -134,11 +137,21 @@ export function acceptReviewCandidate(
   const receiptDigests = [...crossProcess.map((receipt) => receipt.receiptDigest), ...inProcess.map((record) => record.digest)];
   if (receiptDigests.length === 0) throw new Error('KNOWLEDGE_REVIEW_EVIDENCE_REQUIRED');
   store.transaction(() => {
+    // 复核激活没有套件结果：覆盖 = 复核证据摘要集合（suiteId/suiteVersion 用 activation-evidence
+    // 里写明的固定约定值），三件摘要随 ACTIVE 事件详情留痕。
+    const evidence = activationEvidence({
+      knowledgeId: candidateId,
+      candidateRevision: expectedRevision,
+      content: target,
+      claims: target.claims ?? [],
+      coverage: { suiteId: 'operator-review', suiteVersion: '1', caseIds: receiptDigests },
+    });
     store.supersedeActive(candidateId, expectedRevision);
     store.setState(candidateId, expectedRevision, 'ACTIVE', {
       source: 'operator-review',
       acceptedBy: principal.actorId,
       receiptDigests,
+      activationEvidence: evidence,
     });
     store.event(candidateId, expectedRevision, 'KNOWLEDGE_REVIEW_ACCEPTED', {
       acceptedBy: principal.actorId,

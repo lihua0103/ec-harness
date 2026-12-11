@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   KnowledgeService,
+  KnowledgeStore,
   buildRunInputManifest,
   parseRunInputManifest,
   digest,
@@ -64,9 +65,20 @@ const withService = (action) => {
   }
 };
 
+/** 缺省绑定检索只取非候选状态：夹具记录经 store 置为 ACTIVE，避免排序断言被状态过滤带偏。 */
+const activate = (service, record) => {
+  const writer = new KnowledgeStore(service.storePath);
+  try {
+    writer.setState(record.knowledgeId, record.revision, 'ACTIVE', '测试激活');
+  } finally {
+    writer.close();
+  }
+  return record;
+};
+
 const pinnedOf = (service, seeds) => {
   const records = seeds.map((seed) => {
-    const record = service.capture(ctx, seed);
+    const record = activate(service, service.capture(ctx, seed));
     return { knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest };
   });
   return manualSnapshot(ctx, records);
@@ -141,12 +153,12 @@ test('declared scenario family is an exact-match signal, not project similarity'
 test('conflict declarations never drop a party: both cards return and the target status is disclosed', () =>
   withService((service) => {
     // 先建目标，再建引用方（写入时核对目标存在且可达：悬空引用被拒是 KT-1 合同）。
-    service.capture(ctx, card('retrieval.card-window', 'date-window', {
+    activate(service, service.capture(ctx, card('retrieval.card-window', 'date-window', {
       evidenceSlots: [{ slot: 'window_definition', sourcePriority: ['protocol_schedule_table'], requiredWhen: 'always' }],
-    }));
-    const visit = service.capture(ctx, card('retrieval.card-visit', 'visit-applicability', {
+    })));
+    const visit = activate(service, service.capture(ctx, card('retrieval.card-visit', 'visit-applicability', {
       conflictsWith: [{ knowledgeId: 'retrieval.card-window', relation: 'refines' }],
-    }));
+    })));
     const windowRef = service.get(ctx, 'retrieval.card-window');
     const onlyVisit = manualSnapshot(ctx, [
       { knowledgeId: visit.knowledgeId, revision: visit.revision, contentDigest: visit.contentDigest },

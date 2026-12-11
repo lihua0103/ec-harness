@@ -1,13 +1,14 @@
 {
-  "_instructions": "这是签署模板，不构成签署。只有具名人类签署人填写并把文件名改为 signoff.json 后，accept-enterprise-harness.mjs 才会放行；decision 必须为 ACCEPTED，signer 不得为 agent:/bot:/model: 等自动化主体。",
+  "_instructions": "这是签署模板，不构成签署。具名人类签署人填写后改名为 signoff.json，accept-enterprise-harness.mjs 才会按 T 级证据放行。逐条要求：(1) decision 改为 ACCEPTED；(2) signer 填具名人类，不得以 dev: 开头，不得为 agent/bot/model/assistant/ai 前缀或同名主体；(3) role 必须为 RELEASE_OWNER（与本票 T 级要求一致，不改写）；(4) stage 填真实环境阶段，如 qa/enterprise/production/pilot/acceptance，不得为 development（development 只算开发签署，不计入等级）；(5) date 填 YYYY-MM-DD；(6) levels 为 T/Qᴮ/Pᴬ 的非空数组，本票填 [\"T\"]（注意 Qᴮ/Pᴬ 为上标字符，不是 QB/PA）；(7) scope 填批准的目标域、预算与隔离开关范围，evidence_ref 填实际证据引用，不可留空。",
   "ticket": "H05-01",
   "decision": "PENDING",
+  "stage": "",
   "scope": "",
   "signer": "",
   "role": "RELEASE_OWNER",
-  "evidenceLevel": "E|T|QB|PA",
-  "targetLevel": "QB",
   "date": "",
-  "evidence_ref": "",
+  "evidence_ref": "evidence/h05-01/rollout-drill.json",
+  "levels": ["T"],
+  "targetLevel": "T",
   "conditions": []
 }

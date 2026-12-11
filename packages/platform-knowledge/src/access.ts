@@ -25,6 +25,10 @@ import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeContext } from './schema.js';
 import type { BindInput, KnowledgeBind, ReadPinnedInput, RevalidateResult } from './binding.js';
 import type { ValidationReceiptV2, ValidationRequestV2 } from './validation-protocol.js';
+import type { RunCitationFact } from './read-facts/citation-facts.js';
+import type { CoverageFact } from './read-facts/coverage-facts.js';
+import type { RetrievalProfile } from './profile/confirm.js';
+import type { LensReadResult } from './lens/lens-read-service.js';
 import { SERVICE_ROUTES } from './http.js';
 
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
@@ -176,6 +180,18 @@ export interface KnowledgeAccess {
   recordRunUsage?(input: KnowledgeRunUsageInput): Promise<{ recorded: number }>;
   /** KT-3：规则级采用账（对账四元组）的受控写入面——只收标识与摘要。 */
   recordRunRuleUsage?(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }>;
+  /** 控制面只读供数（运行知识引用/覆盖矩阵/项目档案）；可选能力——文件口部署与既有部分实现可缺省。 */
+  runCitationFacts?(runId: string): Promise<RunCitationFact[]>;
+  coverageFacts?(
+    principal: KnowledgePrincipal,
+    filter?: { pluginIds?: readonly string[] },
+  ): Promise<{ facts: CoverageFact[]; skipped: number }>;
+  projectProfile?(projectId: string): Promise<RetrievalProfile | undefined>;
+  /** 验证镜头读取转发：控制面代理工作台的具名证据验收入口（KNW-10，operator 专用路由）。 */
+  readCandidate?(
+    principal: KnowledgePrincipal,
+    input: { knowledgeId: string; revision?: number },
+  ): Promise<LensReadResult>;
   revalidateBinding(
     principal: KnowledgePrincipal,
     input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
@@ -403,6 +419,26 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
       ),
     );
   }
+  /** 控制面只读供数：同进程直接转发 service 只读方法（租户按调用方主体收窄）。 */
+  runCitationFacts(runId: string): Promise<RunCitationFact[]> {
+    return Promise.resolve(this.service.runCitationFacts(runId));
+  }
+  coverageFacts(
+    principal: KnowledgePrincipal,
+    filter: { pluginIds?: readonly string[] } = {},
+  ): Promise<{ facts: CoverageFact[]; skipped: number }> {
+    return Promise.resolve(this.service.coverageFacts(principal, filter));
+  }
+  projectProfile(projectId: string): Promise<RetrievalProfile | undefined> {
+    return Promise.resolve(this.service.projectProfile(projectId));
+  }
+  /** 验证镜头读取转发：同进程直接转发 service（KNW-10；查看者名册由服务端装配裁决）。 */
+  readCandidate(
+    principal: KnowledgePrincipal,
+    input: { knowledgeId: string; revision?: number },
+  ): Promise<LensReadResult> {
+    return Promise.resolve(this.service.readCandidate(principal, input));
+  }
   templateRegister(
     principal: KnowledgePrincipal,
     input: { pluginId: string; assetBase64: string; sha256?: string; sourceProject?: string; note?: string },
@@ -455,6 +491,39 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   }
   recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }> {
     return this.call('/usage/rules', { body: input });
+  }
+  /** 控制面只读供数：只读路由，不挂服务间凭据——覆盖矩阵按转发头主体的租户收窄；
+   *  引用/档案两个方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
+  runCitationFacts(runId: string): Promise<RunCitationFact[]> {
+    return this
+      .call<{ items: RunCitationFact[] }>('/citations', {
+        principal: { actorId: 'service:platform-control', kind: 'service' },
+        body: { runId },
+      })
+      .then((page) => page.items);
+  }
+  coverageFacts(
+    principal: KnowledgePrincipal,
+    filter: { pluginIds?: readonly string[] } = {},
+  ): Promise<{ facts: CoverageFact[]; skipped: number }> {
+    return this.call<{ facts: CoverageFact[]; skipped: number }>('/coverage-facts', { principal, body: filter });
+  }
+  projectProfile(projectId: string): Promise<RetrievalProfile | undefined> {
+    return this.call<RetrievalProfile | undefined>('/project-profile', {
+      principal: { actorId: 'service:platform-control', kind: 'service' },
+      body: { projectId },
+    });
+  }
+  /** 验证镜头读取转发：POST /lens/read——operator 主体放转发头，请求体只带 knowledgeId
+   *  与可选 revision；路由闸与查看者名册由服务端裁决，非 2xx 错误码原样带出。 */
+  readCandidate(
+    principal: KnowledgePrincipal,
+    input: { knowledgeId: string; revision?: number },
+  ): Promise<LensReadResult> {
+    return this.call<LensReadResult>('/lens/read', {
+      principal,
+      body: { knowledgeId: input.knowledgeId, ...(input.revision !== undefined ? { revision: input.revision } : {}) },
+    });
   }
   private readonly baseUrl: string;
   private readonly credentials: HttpKnowledgeAccessOptions;

@@ -13,6 +13,8 @@ import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:
 import { dirname, join, relative, resolve } from 'node:path';
 import { AuthorizationError, type PlatformPolicy, type Principal } from './policy.js';
 import { PlatformError } from './registry.js';
+import { isManifestFacts, readFactWatermarks, type FactWatermarks } from './recovery/fact-watermarks.js';
+import { readRecoveryEpoch } from './recovery/recovery-epoch.js';
 import { CONTROL_APPLICATION_ID } from './store.js';
 
 /** 知识库的 SQLite application_id（与 platform-knowledge/src/store.ts 的常量保持一致）。
@@ -29,6 +31,9 @@ export interface BackupManifest {
   /** REG-12/REG-03③：知识库旁的库外资产库（模板等不可变资产），与知识库同一份清单覆盖。 */
   knowledgeAssets?: { dir: string; files: number; bytes: number; digest: string };
   artifacts?: { files: number; bytes: number; digest: string };
+  /** NFR-04：备份时点的事实水位（取自快照副本，与备份字节严格一致）与恢复代次（取自活库旁的
+   *  recovery-epoch sidecar）。受守卫恢复据此拒绝「旧备份覆盖新事实」；旧清单没有该段照常通过。 */
+  facts?: { control: FactWatermarks; recoveryEpoch: number };
 }
 
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
@@ -105,6 +110,16 @@ async function assertBackupSource(
   }
 }
 
+/** 备份清单的事实水位取自已生成的快照副本（不是活库），与备份字节严格一致。 */
+function readSnapshotWatermarks(snapshotPath: string): FactWatermarks {
+  const db = new DatabaseSync(snapshotPath, { readOnly: true, allowExtension: false });
+  try {
+    return readFactWatermarks(db);
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Copy the control store, the knowledge store (when provided) and the sealed-artifact root
  * (when provided) into a new directory. The target must be empty or absent; an existing backup
@@ -155,6 +170,11 @@ export async function backupControlStore(options: {
       format: 'platform-control-backup/v1',
       createdAt: (options.now ?? new Date()).toISOString(),
       store: { file: storeFile, bytes: storeData.length, digest: sha256(storeData) },
+    };
+    // NFR-04：水位读刚生成的快照副本，代次读活库旁的 recovery-epoch sidecar。
+    manifest.facts = {
+      control: readSnapshotWatermarks(target),
+      recoveryEpoch: readRecoveryEpoch(resolve(options.storePath)).epoch,
     };
     if (knowledgeSource) {
       const knowledgeFile = 'knowledge.sqlite';
@@ -219,6 +239,8 @@ export async function verifyBackup(outDir: string): Promise<BackupVerification> 
     throw new PlatformError('BACKUP_MANIFEST_MISSING', root);
   }
   if (manifest.format !== 'platform-control-backup/v1') problems.push('FORMAT_UNSUPPORTED');
+  // NFR-04：清单带 facts 段时必须形状完整；旧清单没有该段照常通过。
+  if (manifest.facts !== undefined && !isManifestFacts(manifest.facts)) problems.push('FACTS_SHAPE_INVALID');
   let storePath: string | undefined;
   try {
     // P2-1：manifest 里的 file 不得逃出备份目录。

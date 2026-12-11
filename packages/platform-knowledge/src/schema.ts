@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parseCardMeta, type CardMeta } from './safety.js';
+import { parseKnowledgeAuthority, type KnowledgeAuthority } from './authority/authority-meta.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -57,6 +58,9 @@ export interface KnowledgeDraft {
   /** KT-1 场景判定卡元数据（封闭键，由 safety.parseCardMeta 单点校验）：只做检索/分流元数据，
    *  不携带权限或激活语义；缺省 = 非卡（不落盘 null，检索体按 isCard:false 标注）。 */
   cardMeta?: CardMeta;
+  /** 权威元数据（KNW-21，封闭键，由 authority/authority-meta.parseKnowledgeAuthority 单点校验）：
+   *  只做检索适用性元数据，不参与排序或加权；显式 null 与缺省同义，不写入记录体。 */
+  authority?: KnowledgeAuthority;
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
   revision: number;
@@ -258,6 +262,11 @@ export function normalizeDraft(value: KnowledgeDraft): KnowledgeDraft {
   if (value.cardMeta !== undefined && value.cardMeta !== null) {
     const cardMeta = parseCardMeta(value.cardMeta);
     if (cardMeta) result.cardMeta = cardMeta;
+  }
+  // 权威元数据（KNW-21）：封闭键校验只有 authority.parseKnowledgeAuthority 一处；缺省不落键，
+  // 避免给全部存量种子制造无意义的修订哈希漂移（与 cardMeta 同一口径）。
+  if (value.authority !== undefined && value.authority !== null) {
+    result.authority = parseKnowledgeAuthority(value.authority);
   }
   if (canonical(result).length > 200000) throw new Error('KNOWLEDGE_DRAFT_TOO_LARGE');
   return result as unknown as KnowledgeDraft;

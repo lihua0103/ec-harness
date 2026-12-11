@@ -2,13 +2,13 @@
   "ticket": "H05-02",
   "title": "自动发布分档 · 演练（合成夹具）",
   "evidenceType": "H（工程合成证据；不含真实受众审批、真实观测窗口或真实临床正文）",
-  "generatedAt": "2026-12-05T15:23:17.937Z",
-  "gitCommit": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+  "generatedAt": "2026-12-10T15:34:31.982Z",
+  "gitCommit": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
   "environment": {
-    "node": "v24.9.0",
+    "node": "v24.23.0",
     "platform": "win32 10.0.26200",
     "sqlite": "node:sqlite (DatabaseSync)",
-    "fixtureRoot": "h05-02-staging-Jyvucx",
+    "fixtureRoot": "h05-02-staging-BH87WT",
     "serviceSources": [
       "packages/platform-knowledge/src/release.ts",
       "packages/platform-knowledge/src/service.ts",
@@ -54,8 +54,8 @@
         },
         {
           "name": "阶段推进不改指针",
-          "expected": "{\"releaseId\":\"49ed578d-124d-4ca2-9f23-2585aaa0008a\",\"version\":1,\"manifestDigest\":\"4fa0f25884f6fceaf6fe231ebff0426d6e8d6aa088905aab20cb9d99d6f036ce\"}",
-          "actual": "{\"releaseId\":\"49ed578d-124d-4ca2-9f23-2585aaa0008a\",\"version\":1,\"manifestDigest\":\"4fa0f25884f6fceaf6fe231ebff0426d6e8d6aa088905aab20cb9d99d6f036ce\"}",
+          "expected": "{\"releaseId\":\"f6b94f14-20d3-4d91-86ab-1ffb1dd66378\",\"version\":1,\"manifestDigest\":\"4fa0f25884f6fceaf6fe231ebff0426d6e8d6aa088905aab20cb9d99d6f036ce\"}",
+          "actual": "{\"releaseId\":\"f6b94f14-20d3-4d91-86ab-1ffb1dd66378\",\"version\":1,\"manifestDigest\":\"4fa0f25884f6fceaf6fe231ebff0426d6e8d6aa088905aab20cb9d99d6f036ce\"}",
           "ok": true
         },
         {
@@ -107,7 +107,7 @@
         "stagePersistenceNote": "release 表无 stage 列；SHADOW 仅为校验结论，业务可见性由指针派生",
         "isolatedSnapshot": [],
         "shadowPublishProbe": {
-          "releaseId": "d987abbe-f08e-4eb4-9cfd-8124cd4466a4",
+          "releaseId": "29942fc2-c166-4528-b003-f91cf5407211",
           "pointerVersion": 2,
           "snapshotAfterPublish": [
             "h05.staging.base@1",
@@ -162,7 +162,7 @@
         }
       ],
       "facts": {
-        "releaseId": "79b86d7a-3ebe-4497-bf19-4e5bc953eabb",
+        "releaseId": "28dec124-8e23-441a-b308-cbbeadb3b0ce",
         "policy": {
           "minCanarySamples": 10,
           "minObservationMs": 1000
@@ -187,8 +187,8 @@
         },
         {
           "name": "回归拒绝不改指针",
-          "expected": "{\"releaseId\":\"43ab8954-6b4f-4fc1-a414-7fdffa6079f4\",\"version\":4,\"manifestDigest\":\"1096f5656e7178c1b5e67692990b12ef5fa2263986ca072072657e4a5aa94fc0\"}",
-          "actual": "{\"releaseId\":\"43ab8954-6b4f-4fc1-a414-7fdffa6079f4\",\"version\":4,\"manifestDigest\":\"1096f5656e7178c1b5e67692990b12ef5fa2263986ca072072657e4a5aa94fc0\"}",
+          "expected": "{\"releaseId\":\"bdb5b7f0-67e2-403e-909d-1f6de0da0098\",\"version\":4,\"manifestDigest\":\"b9d6064c1761389222dcd70c05bef56fa6a4d4fea7e54fdd2058ad4f38a43f63\"}",
+          "actual": "{\"releaseId\":\"bdb5b7f0-67e2-403e-909d-1f6de0da0098\",\"version\":4,\"manifestDigest\":\"b9d6064c1761389222dcd70c05bef56fa6a4d4fea7e54fdd2058ad4f38a43f63\"}",
           "ok": true
         },
         {
@@ -205,7 +205,7 @@
         }
       ],
       "facts": {
-        "releaseId": "43ab8954-6b4f-4fc1-a414-7fdffa6079f4",
+        "releaseId": "bdb5b7f0-67e2-403e-909d-1f6de0da0098",
         "regressionError": "RELEASE_METRICS_REGRESSED",
         "pointerUnchanged": true
       },
@@ -265,7 +265,7 @@
         }
       ],
       "facts": {
-        "releaseId": "97ecb282-938d-47c0-bdb4-f7f6021a13c3",
+        "releaseId": "48373102-c2f8-469b-b2dd-73bd1a17349b",
         "deniedError": "RELEASE_POLICY_DENIED",
         "missingError": "RELEASE_POLICY_MISSING",
         "blankApproverError": "RELEASE_POLICY_UNAPPROVED",
@@ -299,8 +299,8 @@
         },
         {
           "name": "缩减拒绝后指针不变",
-          "expected": "{\"releaseId\":\"05bbde84-b3eb-47a6-8295-79bbd2cc62e1\",\"version\":6,\"manifestDigest\":\"fa49683b3629aecaa7a3974de7a1d773c8e50ce1927b38d1695b61f57bc82470\"}",
-          "actual": "{\"releaseId\":\"05bbde84-b3eb-47a6-8295-79bbd2cc62e1\",\"version\":6,\"manifestDigest\":\"fa49683b3629aecaa7a3974de7a1d773c8e50ce1927b38d1695b61f57bc82470\"}",
+          "expected": "{\"releaseId\":\"45b52c6c-7d37-4c05-9743-1d0db7871ad4\",\"version\":6,\"manifestDigest\":\"f80f41862bcc72c2b52475da8223c9a41e56d6cf440ee6de88811132d7e7dfad\"}",
+          "actual": "{\"releaseId\":\"45b52c6c-7d37-4c05-9743-1d0db7871ad4\",\"version\":6,\"manifestDigest\":\"f80f41862bcc72c2b52475da8223c9a41e56d6cf440ee6de88811132d7e7dfad\"}",
           "ok": true
         },
         {
@@ -379,8 +379,8 @@
       "assertions": [
         {
           "name": "有效策略发布成功",
-          "expected": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
-          "actual": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+          "expected": "e21a4cd8-1793-4192-a32a-2a62aac3f45d",
+          "actual": "e21a4cd8-1793-4192-a32a-2a62aac3f45d",
           "ok": true
         },
         {
@@ -391,8 +391,8 @@
         },
         {
           "name": "过期拒绝后指针不变",
-          "expected": "{\"releaseId\":\"2594a88d-26ab-4e54-8405-bbb366ad1e0d\",\"version\":8,\"manifestDigest\":\"0dff20cce394dfc539e08647d15efd0e3f1901141a7fbb372709ceba63c2c7ab\"}",
-          "actual": "{\"releaseId\":\"2594a88d-26ab-4e54-8405-bbb366ad1e0d\",\"version\":8,\"manifestDigest\":\"0dff20cce394dfc539e08647d15efd0e3f1901141a7fbb372709ceba63c2c7ab\"}",
+          "expected": "{\"releaseId\":\"e21a4cd8-1793-4192-a32a-2a62aac3f45d\",\"version\":8,\"manifestDigest\":\"1858de325d286a00efc010f6378068212261aa4b37fdeac694b00513a91ae3d0\"}",
+          "actual": "{\"releaseId\":\"e21a4cd8-1793-4192-a32a-2a62aac3f45d\",\"version\":8,\"manifestDigest\":\"1858de325d286a00efc010f6378068212261aa4b37fdeac694b00513a91ae3d0\"}",
           "ok": true
         },
         {
@@ -421,15 +421,15 @@
         }
       ],
       "facts": {
-        "releaseId": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+        "releaseId": "e21a4cd8-1793-4192-a32a-2a62aac3f45d",
         "pointerBefore": {
           "version": 8,
-          "releaseId": "2594a88d-26ab-4e54-8405-bbb366ad1e0d"
+          "releaseId": "e21a4cd8-1793-4192-a32a-2a62aac3f45d"
         },
         "pointerAfter": {
-          "releaseId": "2594a88d-26ab-4e54-8405-bbb366ad1e0d",
+          "releaseId": "e21a4cd8-1793-4192-a32a-2a62aac3f45d",
           "version": 8,
-          "manifestDigest": "0dff20cce394dfc539e08647d15efd0e3f1901141a7fbb372709ceba63c2c7ab"
+          "manifestDigest": "1858de325d286a00efc010f6378068212261aa4b37fdeac694b00513a91ae3d0"
         },
         "expiredPublishError": "RELEASE_POLICY_EXPIRED",
         "expiredStageError": "RELEASE_POLICY_EXPIRED",
@@ -445,7 +445,7 @@
       "status": "NOT_IMPLEMENTED_AS_STATED",
       "detail": "publishRelease 在同一事务内立即切换发布指针，readSnapshot 按指针派生业务可见性；advanceReleaseStage 是纯校验函数且 knowledge_releases 无 stage 列，SHADOW/CANARY 阶段不落库。因此无法构造“已发布但处于 SHADOW 且业务不可见”的状态。本子项可验证的等价保证是：未进入发布清单的已激活条目对受管快照不可见；且把阶段推进到 SHADOW 不会改动指针或清单。",
       "probe": {
-        "releaseId": "d987abbe-f08e-4eb4-9cfd-8124cd4466a4",
+        "releaseId": "29942fc2-c166-4528-b003-f91cf5407211",
         "pointerVersion": 2,
         "snapshotExposedNewEntry": true
       }

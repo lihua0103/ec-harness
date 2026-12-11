@@ -1,0 +1,10 @@
+[
+  {
+    "step": "T4 伪造 x-dsh-subject/x-dsh-org/x-dsh-roles 后读实际主体",
+    "template": "T4",
+    "method": "GET",
+    "path": "/api/models/authorization",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

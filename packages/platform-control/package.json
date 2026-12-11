@@ -12,12 +12,13 @@
   "files": ["lib", "scripts", "cordis.patch.yml", "README.md", "knowledge"],
   "description": "应用发布注册、确定性执行计划绑定、持久运行与审计的平台控制面 bundle；不执行应用代码。",
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
-  "engines": { "node": ">=24.9.0" },
+  "engines": { "node": "^24.22.3 || >=26.13.1" },
   "scripts": {
     "build": "node build.mjs",
     "serve:workbench": "node node_modules/tsx/dist/cli.mjs src/api-cli.ts",
     "backup": "node node_modules/tsx/dist/cli.mjs src/backup-cli.ts",
     "doctor": "node node_modules/tsx/dist/cli.mjs src/doctor-cli.ts",
+    "migrate": "node node_modules/tsx/dist/cli.mjs src/migrate-cli.ts",
     "test": "tsx --test tests/*.test.ts",
     "build:job-supervisor": "node scripts/build-job-supervisor.mjs",
     "typecheck": "tsc --noEmit",
@@ -25,8 +26,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-sdk-client": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-sdk-client": "0.2.3-alpha.4"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-sdk-client": { "optional": true }

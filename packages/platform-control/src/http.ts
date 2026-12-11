@@ -6,18 +6,59 @@
  *  authenticator and put this behind their identity-aware proxy/BFF.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { DatabaseSync } from 'node:sqlite';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { PlatformControlService, effectiveAdmissionLabels } from './service.js';
-import { PlatformError } from './registry.js';
-import { AuthorizationError, type Principal } from './policy.js';
+import type { RunFinding } from './service.js';
+import type { FormationStartInput } from './formation-executor/formation-service.js';
+import type { PlanReassignRequest } from './api-data/plan-data-service.js';
+import type { DecisionPackageQuery, DecisionPackageStatus } from './decision-package-store.js';
+import type {
+  DecisionPackageView,
+  DecisionPackageViewPage,
+  OpenDecisionPackageInput,
+} from './autonomy/decision-package-service.js';
+import { PlatformError, identifier } from './registry.js';
+import { typedErrorCode, typedErrorCodeStatus } from './http-error-status.js';
+import { handleWorkCollabRequest, matchWorkCollabRoute } from './collaboration/work-collab-routes.js';
+import { handleIssueRequest, matchIssueRoute } from './api-data/issue-answer-routes.js';
+import { createAuditWiring } from './wiring/audit-wiring.js';
+import {
+  createDeliveryFactsWiring,
+  fromPackageGet,
+  type DeliveryPackageStateRecord,
+} from './wiring/delivery-facts-wiring.js';
+import { createChangeReportWiring } from './wiring/change-report-wiring.js';
+import { createCandidateProvenanceWiring } from './wiring/candidate-provenance-wiring.js';
+import { createHandoffWiring, type HandoffStorePorts } from './wiring/handoff-wiring.js';
+import { createReadinessWiring } from './wiring/readiness-wiring.js';
+import { createRoleEvaluationWiring } from './wiring/role-evaluation-wiring.js';
+import { createSpotCheckWiring } from './wiring/spot-check-wiring.js';
+import type { FormationSnapshot } from './formation-store.js';
+import type { TrainingWiring } from './wiring/training-wiring.js';
+import {
+  AuthorizationError,
+  type PlatformAction,
+  type PlatformPolicy,
+  type Principal,
+  type ResourceScope,
+} from './policy.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { TEMPLATE_MAX_BASE64_CHARS } from '@ec-clinical/platform-knowledge';
 import { publicCatalog } from './models.js';
 import type { DoctorReport } from './doctor.js';
-import type { AppRecord, ArtifactRecord, InputCommit, RunRecord, WorkRecord } from './store.js';
+import {
+  workRevisionOf,
+  type AppRecord,
+  type ArtifactRecord,
+  type InputCommit,
+  type ReviewRecord,
+  type RunRecord,
+  type WorkRecord,
+} from './store.js';
 import { correlationFromHeader, metrics, runWithCorrelation } from './observability.js';
 
 export type Authenticator = (req: IncomingMessage) => Principal | Promise<Principal>;
@@ -65,6 +106,9 @@ export interface WorkbenchApiOptions {
   /** Operations panel (E3-1): the deployment's doctor probe. Absent means the panel states
    *  "doctor 未接入" instead of inventing checks. */
   doctor?: () => Promise<DoctorReport> | DoctorReport;
+  /** 训练控制面接线（TRN-02）：台账实例由启动层建好交进来，本层只转调。
+   *  未提供时训练路径按部署缺口明确回 503（TRAINING_SERVICE_UNAVAILABLE），不混进 404。 */
+  training?: TrainingWiring;
 }
 
 const MAX_BODY = 1024 * 1024;
@@ -173,12 +217,17 @@ const errorStatus = (error: unknown): number => {
     if (/_TOO_LARGE$/.test(error.code)) return 413;
     if (/_QUOTA_/.test(error.code)) return 429;
     // §5 故障语义：知识/偏好权威服务不可用是部署降级（503），不是请求错误。
-    if (error.code === 'KNOWLEDGE_SERVICE_UNAVAILABLE' || error.code === 'PREFERENCE_SERVICE_UNAVAILABLE') return 503;
+    // 训练台账未装配同属部署缺口，也按 503 回，不落到下面 _UNAVAILABLE$ 的 400。
+    if (error.code === 'KNOWLEDGE_SERVICE_UNAVAILABLE' || error.code === 'PREFERENCE_SERVICE_UNAVAILABLE'
+      || error.code === 'TRAINING_SERVICE_UNAVAILABLE') return 503;
     if (/_EXISTS$|_ARCHIVED$|_TERMINAL$|_NOT_ACTIVE$|_REVISION_STALE$|_VERSION_STALE$|_CANCEL_|_ALREADY_|_CONFLICT$/.test(error.code)) return 409;
     if (/_INVALID$|_UNKNOWN$|_REQUIRED$|_UNAVAILABLE$|_MISMATCH$|_OPTION_|_CHANGED$|_LEAK$/.test(error.code)) return 400;
     return 409;
   }
   if (error instanceof RunError) return 409;
+  // runtime 等非控制面错误带字符串 code：按统一映射表给状态码，不静默折成 500。
+  const typed = typedErrorCode(error);
+  if (typed) return typedErrorCodeStatus(typed);
   // 知识权威服务经 KnowledgeAccess 抛出 Error('CODE') 形式的错误代码：按同一张表映射，
   // 不让代理错误静默变成 500（越权/不存在掩蔽、修订冲突等语义必须对工作台如实可见）。
   const knowledgeCode = knowledgeCodeOf(error);
@@ -204,6 +253,9 @@ const errorBody = (error: unknown): { ok: false; code: string; detail: string } 
   if (error instanceof PlatformError || error instanceof AuthorizationError || error instanceof RunError) {
     return { ok: false, code: error.code, detail: error.message };
   }
+  // 非控制面错误的字符串 code 同样带出，正文与状态码同源，工作台可按码分支。
+  const typed = typedErrorCode(error);
+  if (typed) return { ok: false, code: typed, detail: (error as Error).message };
   const knowledgeCode = knowledgeCodeOf(error);
   if (knowledgeCode) return { ok: false, code: knowledgeCode, detail: '知识权威服务拒绝该请求（见错误代码）。' };
   return { ok: false, code: 'PLATFORM_OPERATION_FAILED', detail: '操作未完成；控制面未返回可公开的错误正文。' };
@@ -245,6 +297,38 @@ const objectBody = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new PlatformError('REQUEST_JSON_INVALID');
   return value as Record<string, unknown>;
 };
+
+/** 创建命令的幂等键：请求头大小写不敏感（Node 已小写化）；缺失返回 undefined，重复头按非法请求拒绝。 */
+const idempotencyKeyOf = (req: IncomingMessage): string | undefined => {
+  const raw = req.headers['idempotency-key'];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new PlatformError('REQUEST_JSON_INVALID', 'Idempotency-Key');
+  }
+  return raw.trim();
+};
+
+/** 决定包状态筛选：缺省不筛；'OPEN' 是伪状态（PENDING 或 ESCALATED）；其余必须是封闭枚举里的值。 */
+const DECISION_PACKAGE_STATUSES: readonly (DecisionPackageStatus | 'OPEN')[] = [
+  'OPEN', 'PENDING', 'ESCALATED', 'DECIDED', 'EXPIRED', 'WITHDRAWN',
+];
+const decisionStatus = (value: string | null): DecisionPackageStatus | 'OPEN' | undefined => {
+  if (value === null || value === '') return undefined;
+  const hit = DECISION_PACKAGE_STATUSES.find((status) => status === value);
+  if (hit === undefined) throw new PlatformError('DECISION_PACKAGE_QUERY_INVALID', 'status');
+  return hit;
+};
+
+/** 决定包视图投影：工作台合同把解析后的内核对象放在 `package` 字段，服务模块的视图叫
+ *  `document`；这里只换键名，不解释正文。 */
+const decisionPackageJson = (view: DecisionPackageView) => {
+  const { document, ...rest } = view;
+  return { ...rest, package: document };
+};
+const decisionPageJson = (page: DecisionPackageViewPage) => ({
+  items: page.items.map(decisionPackageJson),
+  total: page.total,
+});
 
 /** Serve only whitelisted assets inside appDir; never the repository or arbitrary files. */
 async function serveAsset(appDir: string, pathname: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
@@ -306,7 +390,104 @@ async function pickLocalDirectory(): Promise<string | null> {
 }
 
 export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
-  const { service, authenticate, appDir, workspace } = options;
+  const { service, authenticate, appDir, workspace, training } = options;
+
+  // ── 已建接线模块的装配（DLV-03/07/08、OPS-02、TRN-01、抽检）：控制面服务没有公开库与策略，
+  //    沿用 bootstrap.ts 在同一进程内取窄口的既有做法；取不到库或策略就不挂载，请求仍走 404。
+  //    鉴权动作、租户口径与 Work 归属判定全部留在各模块内部，本层只转调，不另加也不放宽。
+  const bridge = service as unknown as {
+    store?: HandoffStorePorts & {
+      db: DatabaseSync;
+      packageGet(packageId: string): DeliveryPackageStateRecord | undefined;
+      workGet(workId: string): WorkRecord | undefined;
+      runGet(runId: string): RunRecord | undefined;
+      formationLatestByWork(workId: string): FormationSnapshot | undefined;
+      reviewsForRun(runId: string): ReviewRecord[];
+      inputs(runId: string, offset: number, limit: number): { items: InputCommit[]; total: number };
+      findings(runId: string): RunFinding[];
+    };
+    policy?: PlatformPolicy;
+  };
+  /** 接线只装配一次：构造幂等（建表均 IF NOT EXISTS），handle 复用同一组端口。
+   *  库或策略取不到时返回 null，各族都不挂载、请求仍走 404，不伪造可用性。 */
+  let mounted: {
+    audit: ReturnType<typeof createAuditWiring>;
+    deliveryFacts: ReturnType<typeof createDeliveryFactsWiring>;
+    readiness: ReturnType<typeof createReadinessWiring>;
+    handoff: ReturnType<typeof createHandoffWiring>;
+    roleEvaluation: ReturnType<typeof createRoleEvaluationWiring>;
+    spotCheck: ReturnType<typeof createSpotCheckWiring>;
+    changeReport: ReturnType<typeof createChangeReportWiring>;
+    candidateProvenance: ReturnType<typeof createCandidateProvenanceWiring>;
+  } | null | undefined;
+  const wiringOf = () => {
+    if (mounted !== undefined) return mounted;
+    const store = bridge.store;
+    const policy = bridge.policy;
+    if (store === undefined || policy === undefined) {
+      mounted = null;
+      return mounted;
+    }
+    const now = () => new Date().toISOString();
+    const authorize = (principal: Principal, action: PlatformAction, resource?: ResourceScope): void =>
+      policy.authorize(principal, action, resource);
+    mounted = {
+      audit: createAuditWiring({
+        db: store.db,
+        authorize: (principal, action, resource) => policy.authorize(principal, action, resource),
+        now,
+      }),
+      deliveryFacts: createDeliveryFactsWiring({
+        db: store.db,
+        packageOf: fromPackageGet((packageId) => store.packageGet(packageId)),
+        authorize,
+        now,
+      }),
+      readiness: createReadinessWiring({
+        db: store.db,
+        workGet: (workId) => store.workGet(workId),
+        authorize,
+        now,
+      }),
+      handoff: createHandoffWiring({
+        store,
+        now,
+        authorize,
+        canAccessWork: (principal, workId) => {
+          service.getWork(workId, principal);
+        },
+      }),
+      roleEvaluation: createRoleEvaluationWiring({ db: store.db, authorize, now }),
+      spotCheck: createSpotCheckWiring({
+        db: store.db,
+        // 抽检采样由调度拍按部署配置驱动，本 HTTP 层没有策略来源；四端点不走采样口。
+        policyOf: () => {
+          throw new PlatformError('SPOT_CHECK_POLICY_UNAVAILABLE');
+        },
+        authorize,
+        now,
+      }),
+      // 差异报告与候选工件来源登记都落在 runs 分支内部，转调在 runs 子路径之后（见下）。
+      changeReport: createChangeReportWiring({
+        runGet: (runId) => store.runGet(runId),
+        findings: (runId) => store.findings(runId),
+        db: store.db,
+        authorize,
+        now,
+      }),
+      candidateProvenance: createCandidateProvenanceWiring({
+        db: store.db,
+        runGet: (runId) => store.runGet(runId),
+        workGet: (workId) => store.workGet(workId),
+        formationLatestByWork: (workId) => store.formationLatestByWork(workId),
+        reviewsForRun: (runId) => store.reviewsForRun(runId),
+        inputs: (runId, offset, limit) => store.inputs(runId, offset, limit),
+        authorize,
+        now,
+      }),
+    };
+    return mounted;
+  };
 
   const handleApi = async (req: IncomingMessage, res: ServerResponse, url: URL, principal: Principal) => {
     const segments = url.pathname.split('/').filter(Boolean); // ['api', ...]
@@ -664,6 +845,16 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         return;
       }
     }
+    // ── 验证镜头读取代理：工作台经控制面转发到知识权威服务（KNW-10，operator 专用路由） ──
+    if (segments[1] === 'knowledge' && segments[2] === 'lens' && segments[3] === 'read' && segments.length === 4 && method === 'POST') {
+      const body = objectBody(await readBody(req));
+      json(res, 200, await service.knowledgeLensRead(
+        principal,
+        String(body.knowledgeId ?? ''),
+        typeof body.revision === 'number' ? body.revision : undefined,
+      ));
+      return;
+    }
     // ── T04：知识捕获 outbox 状态与死信重放（运维观测面，不记录私有正文） ──
     if (segments[1] === 'learning' && segments[2] === 'capture-outbox' && method === 'POST' && segments.length === 3) {
       // D26：重放是写动作；服务端按主体授权（run.reconcile），不再是任何人都能触发的入口。
@@ -784,6 +975,30 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, { items: service.listReleaseApprovals(principal) });
       return;
     }
+    // 自治档位决策策略：读现行 active 清单；写一份版本化策略（document 必须能被
+    // parseDecisionPolicy 解析，版本回退拒绝）。授权与校验在服务方法内。
+    if (segments[1] === 'decision-policies' && segments.length === 2) {
+      if (method === 'GET') {
+        json(res, 200, service.listDecisionPolicies(principal));
+        return;
+      }
+      if (method === 'PUT') {
+        const body = objectBody(await readBody(req));
+        const scope = body.scope === 'global' || body.scope === 'scenario' ? body.scope : undefined;
+        if (scope === undefined) throw new PlatformError('REQUEST_JSON_INVALID', 'scope');
+        if (typeof body.document !== 'string' || typeof body.version !== 'number'
+          || !Number.isSafeInteger(body.version) || body.version < 1) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'version / document');
+        }
+        json(res, 201, service.putDecisionPolicy({
+          scope,
+          version: body.version,
+          document: body.document,
+          ...(scope === 'scenario' ? { scenarioId: identifier(body.scenarioId) } : {}),
+        }, principal));
+        return;
+      }
+    }
     if (segments[1] === 'quotas' && segments.length === 2 && method === 'GET') {
       json(res, 200, service.quotaFacts(principal));
       return;
@@ -793,6 +1008,110 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
     if (segments[1] === 'todos' && segments.length === 2 && method === 'GET') {
       json(res, 200, { items: service.pendingTodos(principal) });
       return;
+    }
+    // ── WP-13 决定包：列表 / 我的待办 / 详情 / 开包 / 裁决 / 撤回 / 改派（鉴权在 service 方法内） ──
+    if (segments[1] === 'decisions') {
+      if (segments.length === 3 && segments[2] === 'todo' && method === 'GET') {
+        json(res, 200, decisionPageJson(service.decisionTodo(principal, limit(), offset())));
+        return;
+      }
+      if (segments.length === 2 && method === 'GET') {
+        const status = decisionStatus(url.searchParams.get('status'));
+        const query: DecisionPackageQuery = {
+          ...(url.searchParams.get('runId') !== null ? { runId: url.searchParams.get('runId') as string } : {}),
+          ...(url.searchParams.get('workId') !== null ? { workId: url.searchParams.get('workId') as string } : {}),
+          ...(status !== undefined ? { status } : {}),
+          ...(url.searchParams.get('assignee') !== null ? { assignee: url.searchParams.get('assignee') as string } : {}),
+          limit: limit(),
+          offset: offset(),
+        };
+        json(res, 200, decisionPageJson(service.listDecisionPackages(query, principal)));
+        return;
+      }
+      if (segments.length === 2 && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 201, decisionPackageJson(service.openDecisionPackage({
+          packageId: identifier(body.packageId),
+          subject: String(body.subject ?? ''),
+          scenarioId: identifier(body.scenarioId),
+          evidence: body.evidence as OpenDecisionPackageInput['evidence'],
+          options: body.options as OpenDecisionPackageInput['options'],
+          recommendation: String(body.recommendation ?? ''),
+          counterEvidence: body.counterEvidence as OpenDecisionPackageInput['counterEvidence'],
+          ...(body.rejectedOptions !== undefined
+            ? { rejectedOptions: body.rejectedOptions as readonly string[] }
+            : {}),
+          validUntil: String(body.validUntil ?? ''),
+          waitPolicy: body.waitPolicy as OpenDecisionPackageInput['waitPolicy'],
+          routing: body.routing as OpenDecisionPackageInput['routing'],
+          runId: identifier(body.runId),
+          ...(body.workId !== undefined ? { workId: body.workId as string | null } : {}),
+        }, principal)));
+        return;
+      }
+      if (segments.length === 3 && method === 'GET') {
+        json(res, 200, decisionPackageJson(service.getDecisionPackage(segments[2], principal)));
+        return;
+      }
+      if (segments.length === 4 && method === 'POST' && segments[3] === 'decide') {
+        const body = objectBody(await readBody(req));
+        if (body.outcome !== 'approve' && body.outcome !== 'reject') {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'outcome');
+        }
+        json(res, 200, decisionPackageJson(service.decideDecisionPackage(segments[2], {
+          outcome: body.outcome,
+          note: String(body.note ?? ''),
+        }, principal)));
+        return;
+      }
+      if (segments.length === 4 && method === 'POST' && segments[3] === 'withdraw') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, decisionPackageJson(service.withdrawDecisionPackage(segments[2], {
+          ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+        }, principal)));
+        return;
+      }
+      if (segments.length === 4 && method === 'POST' && segments[3] === 'reassign') {
+        const body = objectBody(await readBody(req));
+        if (typeof body.assignee !== 'string' || !body.assignee.trim()) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'assignee');
+        }
+        json(res, 200, decisionPackageJson(service.reassignDecisionPackage(segments[2], {
+          assignee: body.assignee,
+          // 工作台合同里的 reason 就是改派备注（内核分派记录固定记 MANUAL_DISPATCH）。
+          ...(typeof body.reason === 'string' ? { note: body.reason } : {}),
+        }, principal)));
+        return;
+      }
+    }
+    // ── WP-13 全局停止：查看 / 触发（原因必填）/ 解除（第二确认人必填） ──
+    if (segments[1] === 'global-stop') {
+      if (segments.length === 2 && method === 'GET') {
+        json(res, 200, service.globalStopView(principal));
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'trigger' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        if (typeof body.reason !== 'string' || !body.reason.trim()) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'reason');
+        }
+        json(res, 200, service.triggerGlobalStop({ reason: body.reason }, principal).state);
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'release' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        // 第二确认人是解除动作的授权事实（须与操作者不同人），缺省按未获授权拒绝。
+        if (typeof body.confirmationBy !== 'string' || !body.confirmationBy.trim()) {
+          throw new AuthorizationError('GLOBAL_STOP_RELEASE_UNCONFIRMED', '解除全局停止需要第二人确认');
+        }
+        const released = service.releaseGlobalStop({
+          confirmationBy: body.confirmationBy,
+          ...(typeof body.reason === 'string' ? { note: body.reason } : {}),
+        }, principal);
+        // 合同形状是停止状态视图；rearmed 是解除后重启受阻派发的实数，如实一并给出。
+        json(res, 200, { ...released.state, rearmed: released.rearmed });
+        return;
+      }
     }
     // E4-6 global search across works, runs, projects and apps.
     if (segments[1] === 'search' && segments.length === 2 && method === 'GET') {
@@ -828,6 +1147,27 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, { path: await pickLocalDirectory() });
       return;
     }
+    // ── E5/E7 工作台运行数据只读端点（鉴权在 service 方法内，路由不重复判定） ──
+    if (segments[1] === 'coverage-matrix' && segments.length === 2 && method === 'GET') {
+      json(res, 200, await service.coverageMatrix(principal));
+      return;
+    }
+    if (segments[1] === 'issues' && segments.length === 2 && method === 'GET') {
+      json(res, 200, service.issues(principal, {
+        ...(url.searchParams.get('workId') !== null ? { workId: url.searchParams.get('workId') as string } : {}),
+        ...(url.searchParams.get('runId') !== null ? { runId: url.searchParams.get('runId') as string } : {}),
+      }));
+      return;
+    }
+    // ── WB-07 用量与运行诊断（鉴权在 service 方法内，路由不重复判定） ──
+    if (segments[1] === 'usage' && segments[2] === 'works' && segments.length === 4 && method === 'GET') {
+      json(res, 200, service.workUsage(segments[3], principal));
+      return;
+    }
+    if (segments[1] === 'usage' && segments[2] === 'diagnosis' && segments.length === 3 && method === 'GET') {
+      json(res, 200, service.runDiagnosis(principal));
+      return;
+    }
     if (segments[1] === 'projects') {
       if (segments.length === 2 && method === 'GET') {
         json(res, 200, { items: service.listProjects(principal) });
@@ -835,7 +1175,16 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
       if (segments.length === 2 && method === 'POST') {
         const body = objectBody(await readBody(req));
-        json(res, 201, service.createProject({ name: body.name as string, code: body.code as string | undefined }, principal));
+        json(res, 201, service.createProject(
+          { name: body.name as string, code: body.code as string | undefined },
+          principal,
+          idempotencyKeyOf(req),
+        ));
+        return;
+      }
+      // E6 GET /api/projects/:id/profile：项目档案面板输入事实（鉴权在 service 方法内）。
+      if (segments.length === 4 && segments[3] === 'profile' && method === 'GET') {
+        json(res, 200, await service.projectProfile(principal, segments[2]));
         return;
       }
       if (segments.length === 4 && segments[3] === 'workspaces') {
@@ -864,15 +1213,31 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         const result = service.queryWorks({
           ...(param('projectId') !== undefined ? { projectId: param('projectId') } : {}),
           ...(param('appId') !== undefined ? { appId: param('appId') } : {}),
+          ...(param('batch') !== undefined ? { batch: param('batch') } : {}),
+          ...(param('workspaceId') !== undefined ? { workspaceId: param('workspaceId') } : {}),
           ...(state !== undefined ? { state: state as 'ACTIVE' | 'ARCHIVED' } : {}),
           ...(param('q') !== undefined ? { q: param('q') } : {}),
         }, param('cursor') ?? null, limit(50), principal);
         json(res, 200, { items: result.items.map(publicWork), nextCursor: result.nextCursor });
         return;
       }
+      // WB-10 facets must match before the generic /api/works/:id read below, which would
+      // otherwise treat "facets" as a Work id.
+      if (segments.length === 3 && segments[2] === 'facets' && method === 'GET') {
+        json(res, 200, service.workFacets(principal));
+        return;
+      }
       if (segments.length === 2 && method === 'GET') {
-        const state = url.searchParams.get('state') ?? undefined;
-        json(res, 200, service.listWorks(state as 'ACTIVE' | 'ARCHIVED' | undefined, offset(), limit(), principal));
+        const param = (name: string) => {
+          const value = url.searchParams.get(name);
+          return value === null || value === '' ? undefined : value;
+        };
+        const state = param('state');
+        json(res, 200, service.listWorks(state as 'ACTIVE' | 'ARCHIVED' | undefined, offset(), limit(), principal, {
+          ...(param('appId') !== undefined ? { appId: param('appId') } : {}),
+          ...(param('batch') !== undefined ? { batch: param('batch') } : {}),
+          ...(param('workspaceId') !== undefined ? { workspaceId: param('workspaceId') } : {}),
+        }));
         return;
       }
       if (segments.length === 2 && method === 'POST') {
@@ -888,15 +1253,33 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
               title: body.title as string,
               ...(body.workspaceId !== undefined ? { workspaceId: body.workspaceId as string } : {}),
               ...(body.goal !== undefined ? { goal: body.goal as string } : {}),
+              ...(body.batch !== undefined ? { batch: body.batch as string } : {}),
             },
             principal,
+            idempotencyKeyOf(req),
           ),
         );
         return;
       }
       if (segments.length === 3 && method === 'GET') {
-        json(res, 200, service.getWork(segments[2], principal));
+        // 记录全量原样外发，仅叠 revision（缺省按 1）与 assignee（未标注为 null）。
+        const work = service.getWork(segments[2], principal);
+        json(res, 200, { ...work, revision: workRevisionOf(work), assignee: work.assignee ?? null });
         return;
+      }
+      // ── WB-09 工作协作四端点：PATCH 修改、POST 改派、GET/POST 评论 ──
+      if (matchWorkCollabRoute(method, segments) !== null) {
+        const collab = await handleWorkCollabRequest(service.workCollab(principal), {
+          method,
+          segments,
+          query: url.searchParams,
+          readJsonBody: () => readBody(req),
+          principal,
+        });
+        if (collab !== null) {
+          json(res, collab.status, collab.body);
+          return;
+        }
       }
       if (segments.length === 4 && segments[3] === 'workspace' && method === 'PUT') {
         const body = objectBody(await readBody(req));
@@ -921,6 +1304,28 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
       if (segments.length === 4 && segments[3] === 'archive' && method === 'POST') {
         json(res, 200, service.archiveWork(segments[2], principal));
+        return;
+      }
+      // ── E2/E3/E4 计划数据端点（鉴权与工作可见性在 service 方法内） ──
+      if (segments.length === 4 && segments[3] === 'plan-activity' && method === 'GET') {
+        json(res, 200, service.workPlanActivity(segments[2], principal));
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'plan' && method === 'GET') {
+        json(res, 200, service.workPlan(segments[2], principal));
+        return;
+      }
+      if (segments.length === 5 && segments[3] === 'plan' && segments[4] === 'reassign' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        if (!Array.isArray(body.changes) || typeof body.expectedPlanRevision !== 'number') {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'changes');
+        }
+        // Reassignment returns the outcome (ok true/false) with 200: a rejected change is a
+        // domain answer the workbench renders, not an HTTP failure.
+        json(res, 200, service.reassignWorkPlan(segments[2], {
+          changes: body.changes as PlanReassignRequest['changes'],
+          expectedPlanRevision: body.expectedPlanRevision,
+        }, principal));
         return;
       }
       if (segments.length === 4 && segments[3] === 'runs' && method === 'GET') {
@@ -949,6 +1354,16 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           ...admission,
         });
         json(res, 201, { ...publicRun(run), admission: admissionProjection(service, principal, body) });
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'formation' && method === 'GET') {
+        json(res, 200, service.getWorkFormation(segments[2], principal));
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'formation' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        assertNoIdentityInBody(body);
+        json(res, 201, service.startWorkFormation(segments[2], body as FormationStartInput, principal));
         return;
       }
       if (segments.length === 4 && segments[3] === 'binding' && method === 'GET') {
@@ -1340,6 +1755,28 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, { items: service.findings(segments[2], principal) });
         return;
       }
+      // 发现项回答（POST /api/runs/:runId/findings/:key/answer）：先按路径匹配，命中才读 JSON 体。
+      if (matchIssueRoute(method, segments) !== null) {
+        const answer = handleIssueRequest(service.issueRouteDeps(principal), {
+          method,
+          segments,
+          body: await readBody(req),
+          principal,
+        });
+        if (answer !== null) {
+          json(res, answer.status, answer.body);
+          return;
+        }
+      }
+      // ── E8/E9 运行知识引用与模型路由事实（鉴权在 service 方法内） ──
+      if (segments.length === 4 && segments[3] === 'knowledge-citations' && method === 'GET') {
+        json(res, 200, await service.runKnowledgeCitations(principal, segments[2]));
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'model-route' && method === 'GET') {
+        json(res, 200, service.runModelRoute(principal, segments[2]));
+        return;
+      }
       // 目标 §6：结构化临床角色判断文档（无声明/未收口时 items 为 null，如实缺省）。
       if (segments.length === 4 && segments[3] === 'clinical-judgments' && method === 'GET') {
         json(res, 200, { document: service.clinicalRoleJudgments(segments[2], principal) ?? null });
@@ -1406,6 +1843,87 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 201, { ...publicRun(run), admission: admissionProjection(service, principal, body) });
         return;
       }
+      // DLV-06 / DLV-04：差异报告与候选工件来源登记都落在 runs 分支内部，排在既有子路径之后，
+      // 不抢占 artifacts/findings 等既有路径；未命中返回 null，命中就按模块给的状态码与正文写回。
+      const runWiring = wiringOf();
+      if (runWiring !== null) {
+        const changeReport = segments.length === 4 && segments[3] === 'change-report' && method === 'GET'
+          ? await runWiring.changeReport.handle(method, segments, url.searchParams, () => readBody(req), principal)
+          : null;
+        if (changeReport !== null) {
+          json(res, changeReport.status, changeReport.body);
+          return;
+        }
+        const provenance = segments.length === 6
+          && segments[3] === 'artifacts'
+          && segments[5] === 'provenance'
+          && method === 'GET'
+          ? runWiring.candidateProvenance.handle(method, segments, url.searchParams, () => readBody(req), principal)
+          : null;
+        if (provenance !== null) {
+          json(res, provenance.status, provenance.body);
+          return;
+        }
+      }
+    }
+    // ── 已建接线模块的转调（DLV-03/07/08、OPS-02、TRN-01、抽检四端点）：放在既有分支之后、
+    //    兜底 404 之前，既有路径的命中顺序与响应不变（/api/audit/export 仍先命中上面的分支）。
+    //    各模块未命中返回 null，命中就按它给的状态码与正文写回；错误原样抛出交给统一映射。
+    const wiring = wiringOf();
+    if (wiring !== null) {
+      const readJsonBody = () => readBody(req);
+      const audit = segments[1] === 'audit'
+        ? await wiring.audit.handle(method, segments, url.searchParams, principal)
+        : null;
+      if (audit !== null) {
+        json(res, audit.status, audit.body);
+        return;
+      }
+      const deliveryFacts = segments[1] === 'delivery-facts' || segments[1] === 'delivery-packages'
+        ? await wiring.deliveryFacts.handle(method, segments, url.searchParams, readJsonBody, principal)
+        : null;
+      if (deliveryFacts !== null) {
+        json(res, deliveryFacts.status, deliveryFacts.body);
+        return;
+      }
+      const readiness = segments[1] === 'apps' || segments[1] === 'works'
+        ? await wiring.readiness.handle(method, segments, url.searchParams, readJsonBody, principal)
+        : null;
+      if (readiness !== null) {
+        json(res, readiness.status, readiness.body);
+        return;
+      }
+      const handoff = segments[1] === 'works' || segments[1] === 'handoffs'
+        ? await wiring.handoff.handle(method, segments, url.searchParams, readJsonBody, principal)
+        : null;
+      if (handoff !== null) {
+        json(res, handoff.status, handoff.body);
+        return;
+      }
+      const roleEvaluation = segments[1] === 'role-evaluation'
+        ? await wiring.roleEvaluation.handle(method, segments, url.searchParams, readJsonBody, principal)
+        : null;
+      if (roleEvaluation !== null) {
+        json(res, roleEvaluation.status, roleEvaluation.body);
+        return;
+      }
+      const spotCheck = segments[1] === 'spot-checks'
+        ? await wiring.spotCheck.handle(method, segments, url.searchParams, readJsonBody, principal)
+        : null;
+      if (spotCheck !== null) {
+        json(res, spotCheck.status, spotCheck.body);
+        return;
+      }
+    }
+    // ── 训练控制面（TRN-02）：接线由启动层注入（台账实例与鉴权口），本层只转调。
+    //    台账未装配是部署缺口，按知识/偏好同一故障语义回 503，不退回 404 让人误当路径不存在。
+    if (segments[1] === 'training') {
+      if (training === undefined) throw new PlatformError('TRAINING_SERVICE_UNAVAILABLE');
+      const trained = await training.handle(method, segments, url.searchParams, () => readBody(req), principal);
+      if (trained !== null) {
+        json(res, trained.status, trained.body);
+        return;
+      }
     }
     json(res, 404, { ok: false, code: 'API_ROUTE_NOT_FOUND', detail: url.pathname });
   };
@@ -1445,8 +1963,18 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not found');
       } catch (error) {
-        if (!res.headersSent) json(res, errorStatus(error), errorBody(error));
-        else res.end();
+        // 兜底异常必须留痕：映射表未覆盖的错误只回 PLATFORM_OPERATION_FAILED 500 时，
+        // 事后无从判断是部署降级（应为 503）还是真实缺陷；已分类的错误（含 503 降级）不刷日志。
+        // 只记异常名与首行消息，不记正文与身份数据。
+        const body = errorBody(error);
+        if (!res.headersSent) {
+          if (body.code === 'PLATFORM_OPERATION_FAILED') {
+            console.error('[control] unclassified error', error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+          }
+          json(res, errorStatus(error), body);
+        } else {
+          res.end();
+        }
       } finally {
         const path = (req.url ?? '/').split('?')[0];
         const route = path

@@ -12,7 +12,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { CONTROL_APPLICATION_ID } from './store.js';
+import { CONTROL_APPLICATION_ID, CONTROL_SCHEMA_VERSION } from './store.js';
 import type { WorkerConfig } from './worker.js';
 import { directoryDigest } from './release-manifest.js';
 import { EMPTY_DIRECTORY_DIGEST } from './artifact-verify.js';
@@ -83,7 +83,7 @@ const inspectStore = (path: string): { check: DoctorCheck; counts?: Record<strin
     }
     const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
     const application = Number((db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id);
-    if (version !== 1 || application !== CONTROL_APPLICATION_ID) {
+    if (version < 1 || version > CONTROL_SCHEMA_VERSION || application !== CONTROL_APPLICATION_ID) {
       return {
         check: {
           name: 'store.identity',

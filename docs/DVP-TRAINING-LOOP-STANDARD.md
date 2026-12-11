@@ -11,12 +11,13 @@
 
 铁律（2026-11-23 用户定调修订：**DVP 逻辑规则可读；真实临床项目信息仍禁读**）：
 
-> **2026-11-24 修订（用户定调：数据安全是用户自己开关的，与模型无关）**：下列第 1、3、5、6 条中的数据边界**只在数据安全开关开启时适用**。
-> **2026-12-05 声明更正（独立审计 §9.3 #2）**：该开关只约束训练/执行流程的人工与脚本行为，**产品代码不读取 `dataSecurity`**（`git grep dataSecurity -- packages plugins` 零命中；dm-dvp 仍把 Cover/Approval 标为 `readable: true`）。不得把它当作产品级脱敏能力或合规开关。
-> 开关是手动维护的 `.runtime/data-boundary.json`（`{ "dataSecurity": true | false }`），命令 `node .runtime/data-boundary.cjs on|off|status [--restart]` 或平台设置页「数据安全」卡片：
+> **2026-11-24 修订（用户定调：数据安全由用户掌控，与模型无关）**：下列第 1、3、5、6 条中的数据边界**只在「数据边界闸门」开启时适用**——闸门指手动维护的 `.runtime/data-boundary.json` / `.runtime/data-boundary.cjs` 脚本（操作约定，不是产品功能）。
+> **2026-12-05 声明更正（独立审计 §9.3 #2）**：该闸门只约束训练/执行流程的人工与脚本行为，**产品代码不读取 `dataSecurity`**（`git grep dataSecurity -- packages plugins` 零命中；dm-dvp 仍把 Cover/Approval 标为 `readable: true`）。不得把它当作产品级脱敏能力或合规开关。
+> **产品代码中不存在 `dataSecurity` 开关（对应 REG-15 / ENG-04）**：撤回的只是「闸门是产品级开关」的声明；闸门作为手动维护的操作约定照常运行：
+> 闸门配置在手动维护的 `.runtime/data-boundary.json`（`{ "dataSecurity": true | false }`），命令 `node .runtime/data-boundary.cjs on|off|status [--restart]` 或平台设置页「数据安全」卡片：
 > 开启（默认；文件缺失或损坏也按开启）——以上各条照旧生效；关闭——执行 agent 可直接读取真实项目内容，Cover / Approval / 人名 / 样例值原值返回。
-> 开关**不随模型目录变化**（之前"目录全是公司内部模型即全量"的自动判定已废弃）。当前状态：关闭。
-> 工作流纪律（done/blocked 回复、禁止 ask_user_question、磁盘→磁盘）与开关无关，照常适用。
+> 闸门**不随模型目录变化**（之前"目录全是公司内部模型即全量"的自动判定已废弃）。当前状态：关闭。
+> 工作流纪律（done/blocked 回复、禁止 ask_user_question、磁盘→磁盘）与闸门无关，照常适用。
 
 1. 执行 agent **不读取真实临床项目信息**：受试者数据、人名、样例值、方案临床正文等敏感数据不进入 agent 上下文。
 2. **DVP 逻辑规则可读**：规则文件、规则内容（Logic/discrepancy 文本、ID 词表、列形等）与规则统计属工作语料，允许执行 agent 直接读取。

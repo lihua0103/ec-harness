@@ -1,0 +1,15 @@
+{
+  "ticket": "H05-01",
+  "decision": "ACCEPTED",
+  "stage": "simulation",
+  "scope": "批准目标域、预算签署与隔离开关的模拟范围",
+  "signer": "simulation:release-owner-wang",
+  "role": "RELEASE_OWNER",
+  "date": "2026-12-11",
+  "evidence_ref": "evidence/h05-01/rollout-drill.json",
+  "levels": [
+    "T"
+  ],
+  "targetLevel": "T",
+  "note": "模拟签署，仅用于流程验证，不构成任何担责证据；真实签署须由具名人员完成"
+}

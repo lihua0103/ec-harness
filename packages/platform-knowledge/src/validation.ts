@@ -4,9 +4,10 @@
  *  依赖 KnowledgeStore + 服务回调（get / suites 注册表）以 deps 注入；类方法委托到此处，行为不变。 */
 import { randomUUID } from 'node:crypto';
 import type { KnowledgeStore } from './store.js';
-import type { KnowledgeContext, KnowledgeRecord, State, ValidationSuite } from './schema.js';
+import type { CaseGroup, KnowledgeContext, KnowledgeRecord, State, ValidationSuite } from './schema.js';
 import { canonical, digest, identifier, validateContext } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
+import { activationEvidence } from './claims/activation-evidence.js';
 import {
   bindRequestCandidate,
   caseSetDigest,
@@ -138,7 +139,8 @@ export async function validate(
     if (!suite.knowledgeIds.includes(id)) throw new Error('KNOWLEDGE_VALIDATOR_TARGET_MISMATCH');
     if (!['positive', 'negative', 'boundary'].every((g) => suite.cases.some((c) => c.group === g)))
       throw new Error('KNOWLEDGE_CASE_GROUPS_INCOMPLETE');
-    const results = [];
+    // 成功项与执行失败项形状不同：失败项只带 error，不带摘要，故为联合类型。
+    const results: (ValidationResult | { id: string; group: CaseGroup; passed: false; error: string })[] = [];
     for (const testCase of suite.cases) {
       try {
         const actual = await suite.execute(structuredClone(record), structuredClone(testCase));
@@ -226,10 +228,23 @@ export async function validate(
         return;
       }
       store.supersedeActive(id, revision);
+      const evidence = activationEvidence({
+        knowledgeId: id,
+        candidateRevision: revision,
+        content: record,
+        claims: declaredClaims,
+        coverage: {
+          suiteId: suite.id,
+          suiteVersion: suite.version,
+          caseIds: [...passedCaseIds],
+          expectedDigests: results.filter((r): r is ValidationResult => r.passed).map((r) => r.expectedDigest),
+        },
+      });
       store.setState(id, revision, 'ACTIVE', {
         receiptId: receipt.id,
         validationScope,
         validatedClaims: declaredClaims,
+        activationEvidence: evidence,
       });
     });
     return { ...receipt, state: deps.get(context, id, revision).state };
@@ -402,12 +417,25 @@ export function validateWithReceipt(
         return;
       }
       store.supersedeActive(id, revision);
+      const evidence = activationEvidence({
+        knowledgeId: id,
+        candidateRevision: revision,
+        content: record,
+        claims: declaredClaims,
+        coverage: {
+          suiteId: suite.id,
+          suiteVersion: suite.version,
+          caseIds: [...passedCaseIds],
+          expectedDigests: results.filter((result) => result.passed).map((result) => result.expectedDigest),
+        },
+      });
       store.setState(id, revision, 'ACTIVE', {
         receiptId,
         source: 'cross-process',
         executorId: receipt.executorId,
         validationScope,
         validatedClaims: declaredClaims,
+        activationEvidence: evidence,
       });
       state = 'ACTIVE';
       outcome = 'ACTIVATED';
@@ -827,6 +855,18 @@ export function applyValidationReceipt(
         finish('VALIDATION_SCOPE_INSUFFICIENT', 'TOOL_REGRESSION_ONLY', 'NO_OUTPUT', 'VALIDATION_SCOPE_INSUFFICIENT');
         return;
       }
+      const evidence = activationEvidence({
+        knowledgeId: validated.knowledgeId,
+        candidateRevision: validated.revision,
+        content: validated,
+        claims: declaredClaims,
+        coverage: {
+          suiteId: suite.id,
+          suiteVersion: suite.version,
+          caseIds: [...passedCaseIds],
+          expectedDigests: results.filter((result) => result.passed).map((result) => result.expectedDigest),
+        },
+      });
       writeEvidence('CONTENT_CLAIMS', true);
       store.supersedeActive(stored.knowledgeId, stored.revision);
       store.setState(stored.knowledgeId, stored.revision, 'ACTIVE', {
@@ -836,6 +876,7 @@ export function applyValidationReceipt(
         permissionId: permission.permissionId,
         validationScope: 'CONTENT_CLAIMS',
         validatedClaims: declaredClaims,
+        activationEvidence: evidence,
       });
       state = 'ACTIVE';
       finish('ACTIVATED', 'CONTENT_CLAIMS', 'ANALYSED');

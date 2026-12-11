@@ -1,0 +1,123 @@
+{
+  "switches": [
+    {
+      "id": "P-K",
+      "title": "知识：自动触发与自动采纳拆开",
+      "adr": "ADR-0006",
+      "decision": "自动触发与自动采纳拆开。工具固定回归产生回执，候选保留。稳定技术知识只有在完整正文、全部适用断言、批准套件、独立回执均匹配，且自动范围获准时，才可激活到 CONTENT_CLAIMS；业务采纳需要独立授权。存量 ACTIVE 条目须重新核对用途授权",
+      "activation": "知识负责人、业务和 QA 确认适用范围；先盘点旧 ACTIVE，对不齐资料的条目隔离；未确认时只生成回执，验证域继续工作",
+      "ownerRoles": ["知识负责人", "业务", "QA"],
+      "relatedRequirements": ["KNW-08", "KNW-09", "KNW-13"],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-09",
+      "switch": {
+        "name": "knowledge.auto-adoption",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-B",
+      "title": "知识绑定服务模式：先单机 SQLite 经服务完成绑定再迁库",
+      "adr": "ADR-0008",
+      "decision": "先在单机 SQLite 经服务完成绑定、消费方迁移和文件通道退役，再迁库；多一次切换换取可单独定位的失败。Work 固定基线，每角色单独登记收窄后的绑定；创建 Run 无远程依赖",
+      "activation": "架构、控制/知识和运维确认；SQLite 上完成一次断网、超时后重放、两角色固定消费和指针换版试验。任一失败禁止派发，不重开文件回落",
+      "ownerRoles": ["架构", "控制", "知识", "运维"],
+      "relatedRequirements": ["KNW-12"],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-10",
+      "switch": {
+        "name": "knowledge.binding-service-mode",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-O",
+      "title": "运行合同：一 Work 一活动队形、同步骤最多一个活动 attempt",
+      "adr": null,
+      "decision": "兼容旧模式。一 Work 每一队形修订只准一个活动队形，同步骤最多一个活动 attempt；独立步骤可并行。每个 Run 始终独占其 worker、permit、home 及根会话",
+      "activation": "先按旧键迁出已活动的单步 Work；证明重复投递不重复启动、UNKNOWN 占用其位置、跨版本回包拒收，再启用多步模式",
+      "ownerRoles": ["控制面负责人"],
+      "relatedRequirements": [],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-10",
+      "switch": {
+        "name": "run.multi-step-mode",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-T",
+      "title": "租户和区域进入所有业务键、外键及投影",
+      "adr": null,
+      "decision": "租户和区域进入所有业务键、外键及投影。不可唯一归属的老行隔离。共享模板按授权发布，不设一个可读所有租户的隐式租户",
+      "activation": "DB/安全负责人从两租户相同 ID 合成数据验证增删查、索引、缓存、导出和撤回。通过前仅单租户隔离试验",
+      "ownerRoles": ["DB/安全负责人"],
+      "relatedRequirements": ["STG-08", "STG-12"],
+      "otherSourceIds": ["REG-13"],
+      "latestDecisionPoint": "WP-16",
+      "switch": {
+        "name": "tenant.region-keys",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-X",
+      "title": "封闭分类改为带命名空间的版本字典，规模口径统一为 30,000 条",
+      "adr": null,
+      "decision": "保留不按项目相似度检索和插件领域贡献。将封闭分类改为带命名空间的版本字典；明确证据支持的研究设计/系统版本可作为强制适用谓词，空值未知。规模口径统一为 30,000 条，20,000 仅作历史对照",
+      "activation": "业务和 QA 核准强制条件、领域注册及迁移映射。显式 any 必须有依据。通过旧版回放、跨 EDC 否定样例后启用",
+      "ownerRoles": ["业务", "QA"],
+      "relatedRequirements": ["KNW-01", "KNW-14", "PRJ-03"],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-08",
+      "switch": {
+        "name": "domain.namespace-dictionary",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-R",
+      "title": "普通更新只影响新基线，撤权与紧急封禁立即拒新增访问并召回",
+      "adr": null,
+      "decision": "普通更新只影响新基线。权威冲突阻断争议用途；撤权/紧急封禁立即拒新增访问并持久化停止意图。按影响表隔离已产生的输出，已交付件启动召回",
+      "activation": "负责人演练证实网络分区、缓存命中、运行中和已外发场景。无法证明停止则 UNKNOWN 并持锁，不以操作者点击作为恢复证据",
+      "ownerRoles": ["负责人"],
+      "relatedRequirements": ["REL-05"],
+      "otherSourceIds": ["GOV-03"],
+      "latestDecisionPoint": "WP-18",
+      "switch": {
+        "name": "release.stop-propagation",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    },
+    {
+      "id": "P-G",
+      "title": "shared 插件走专门受控通道与显式受众",
+      "adr": null,
+      "decision": "shared 使用专门受控通道及显式受众。地域复制、Sponsor IP、外部模型传输分别核准；批准链必须覆盖全部派生用途",
+      "activation": "数据所有者、法务、IT、QA 在首个真实相应用例前核定地域和用途矩阵。未获准则接口拒绝，开发用合成对象走通验证",
+      "ownerRoles": ["数据所有者", "法务", "IT", "QA"],
+      "relatedRequirements": ["KNW-16", "I18-02"],
+      "otherSourceIds": [],
+      "latestDecisionPoint": "WP-18",
+      "switch": {
+        "name": "plugin.shared-controlled-channel",
+        "default": "off",
+        "enforcedBy": null,
+        "enforcementNote": "本批只登记，未在代码中强制"
+      }
+    }
+  ]
+}

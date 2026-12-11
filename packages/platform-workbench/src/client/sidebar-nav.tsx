@@ -33,7 +33,97 @@ const SIDE_NAV: ReadonlyArray<{ id: WorkbenchView }> = [
   { id: 'projects' },
   { id: 'apps' },
   { id: 'pending' },
+  { id: 'coverage' },
+  { id: 'training' },
+  { id: 'decisions' },
+  { id: 'audit' },
+  { id: 'facts' },
+  { id: 'spot-checks' },
 ]
+
+/** 覆盖矩阵: a small matrix grid, drawn inline so the package ships no assets. */
+function CoverageIcon({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="覆盖矩阵"
+      style={{ opacity: active ? 1 : 0.72 }}
+    >
+      <rect x="3" y="3" width="5.4" height="5.4" rx="1" fill="currentColor" />
+      <rect x="9.3" y="3" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="15.6" y="3" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="3" y="9.3" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="9.3" y="9.3" width="5.4" height="5.4" rx="1" fill="currentColor" />
+      <rect x="15.6" y="9.3" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="3" y="15.6" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="9.3" y="15.6" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="15.6" y="15.6" width="5.4" height="5.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  )
+}
+
+/** 决定包收件箱：一个带勾的收件盘，画出「看证据后裁决」。 */
+function DecisionsIcon({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="决定包收件箱"
+      style={{ opacity: active ? 1 : 0.72 }}
+    >
+      <path d="M3 12.5 6 5h12l3 7.5V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M3 12.5h5l1.5 2.5h5l1.5-2.5h5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M9.5 8.5 11.3 10.3 14.8 6.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** 审计检索：一页带序号的记录，末行是链头。 */
+function AuditIcon({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="审计检索"
+      style={{ opacity: active ? 1 : 0.72 }}
+    >
+      <rect x="4" y="3" width="16" height="18" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="7.5" y1="8" x2="11" y2="8" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="7.5" y1="12" x2="11" y2="12" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="7.5" y1="16" x2="11" y2="16" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="13.5" y1="8" x2="16.5" y2="8" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="13.5" y1="12" x2="16.5" y2="12" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="13.5" y1="16" x2="16.5" y2="16" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  )
+}
+
+/** 训练控制器：一条 R0→R5 的推进轴，末点是验收勾。 */
+function TrainingIcon({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="训练控制器"
+      style={{ opacity: active ? 1 : 0.72 }}
+    >
+      <path d="M3 18 8.5 10 13 13.5 20.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="3" cy="18" r="1.6" fill="currentColor" />
+      <circle cx="8.5" cy="10" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="13" cy="13.5" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="20.5" cy="4.5" r="1.6" fill="currentColor" />
+    </svg>
+  )
+}
 
 /** 方案 B 基准：全局轨默认收起为图标轨。标记记录**期望状态**：'collapsed'（默认/上次收起）或
  *  'expanded'（员工手动展开过，此后不再自动收起）。宿主进程重启恢复展开时，插件按标记再收起。 */
@@ -47,12 +137,58 @@ const writeRailIntent = (value: 'collapsed' | 'expanded'): void => {
   try { globalThis.localStorage?.setItem(RAIL_DEFAULT_KEY, value) } catch { /* storage-restricted shell keeps the intent in-memory only */ }
 }
 
+/** 四轴事实：四条互不相连的轴，各自一段，不画成单一进度条。 */
+function FactsIcon({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="四轴事实"
+      style={{ opacity: active ? 1 : 0.72 }}
+    >
+      <line x1="4" y1="6" x2="20" y2="6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <line x1="4" y1="10.7" x2="20" y2="10.7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <line x1="4" y1="15.3" x2="20" y2="15.3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <line x1="4" y1="20" x2="20" y2="20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 抽检：样本框上一支放大镜，只表示「抽取来看」，不表示判定结果。 */
+function SpotCheckIcon({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="抽检"
+      style={{ opacity: active ? 1 : 0.72 }}
+    >
+      <rect x="3" y="4" width="12" height="16" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="6" y1="8" x2="12" y2="8" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="6" y1="12" x2="12" y2="12" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="6" y1="16" x2="9.5" y2="16" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="16" cy="15" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <line x1="18.6" y1="17.6" x2="21" y2="20" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 const SIDE_ICONS: Record<WorkbenchView, (props: { size: number; active: boolean }) => React.ReactNode> = {
   works: EmeraldBrandMark,
   sessions: SessionsIcon,
   projects: ProjectsIcon,
   apps: AppsIcon,
   pending: PendingIcon,
+  coverage: CoverageIcon,
+  training: TrainingIcon,
+  decisions: DecisionsIcon,
+  audit: AuditIcon,
+  facts: FactsIcon,
+  'spot-checks': SpotCheckIcon,
   settings: SettingsIcon,
 }
 

@@ -1,0 +1,18 @@
+[
+  {
+    "step": "T6 冲突类（运行未建，退用草稿过期 revision）：PUT /api/works/:id/draft",
+    "template": "T6",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "{\"text\":\"acceptance conflict probe\",\"expectedRevision\":9999}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T6 403 类：错误凭据访问 /api/ops/panel",
+    "template": "T6",
+    "method": "GET",
+    "path": "/api/ops/panel",
+    "bodyDigest": "(无请求体)",
+    "credentials": "已携带凭据"
+  }
+]

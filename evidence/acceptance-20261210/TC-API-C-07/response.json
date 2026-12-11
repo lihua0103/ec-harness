@@ -1,0 +1,44 @@
+[
+  {
+    "step": "T1 创建运行 POST /api/works/:id/runs",
+    "status": 409,
+    "code": "WORK_ARCHIVED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORK_ARCHIVED\",\"detail\":\"d455ea9e-dfe9-4c4c-93df-82687b5a015b\"}",
+    "elapsedMs": 31
+  },
+  {
+    "step": "T1 查询运行 GET /api/runs/:id",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T1 活动流 GET /api/runs/:id/activities/stream",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T1 事件流 GET /api/runs/:id/events/stream",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T1 取消运行 POST /api/runs/:id/cancel（过期版本号）",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T5 对不可对账运行 POST /api/runs/:id/reconcile",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 2
+  }
+]

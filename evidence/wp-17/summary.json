@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "steps": 11,
+  "passed": 11,
+  "failed": [],
+  "auditEvents": 2,
+  "evidenceDir": "D:\\project\\company\\ec-clinical-dsh\\evidence\\wp-17",
+  "storeDigest": "933fcd95096ad9437ca891e19483fe6ae9de8a5cb6e310e53064c4ad79b32e09",
+  "artifactFiles": 2
+}

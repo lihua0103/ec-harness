@@ -1,0 +1,222 @@
+{
+  "schema": "dsh.store-authorities/1",
+  "environment": "development",
+  "requirement": {
+    "id": "STG-10",
+    "acceptance": "每一服务恰有一个可写权威，控制与知识保有不同写者职责；副本不具备生产写入权或故障兜底资格"
+  },
+  "classes": [
+    {
+      "class": "control",
+      "writerResponsibility": "控制面进程写控制库（api-cli 拉起的 PlatformStore 是控制库唯一写者）",
+      "architecture": "docs/clinical-doc/01-系统架构设计.md:635"
+    },
+    {
+      "class": "knowledge",
+      "writerResponsibility": "知识服务（KnowledgeService）是知识数据唯一写者，控制面对知识库只读",
+      "architecture": "docs/clinical-doc/01-系统架构设计.md:635"
+    },
+    {
+      "class": "plugin-local",
+      "writerResponsibility": "插件自管，不在本需求范围",
+      "architecture": ""
+    }
+  ],
+  "stores": [
+    {
+      "id": "control-canonical",
+      "class": "control",
+      "file": "control.sqlite",
+      "pathPattern": "<DSH_HOME>/platform/control.sqlite；DSH_HOME 未设时为 .runtime/dsh-home/platform/control.sqlite",
+      "pathSource": [
+        "packages/platform-control/src/config.ts:669",
+        "packages/platform-control/src/config.ts:663",
+        "packages/platform-control/src/config.ts:671-672"
+      ],
+      "openedBy": [
+        "api-cli.ts:59（npm run serve:workbench）可写：--store 优先，其次部署配置 storePath，再次默认路径",
+        "doctor-cli.ts:22-26 → doctor.ts:131 只读打开",
+        "backup.ts:146 备份时打开并对源库 VACUUM INTO（只读源）",
+        "migration.ts:169 只读探测"
+      ],
+      "writerProcess": "控制面进程（api-cli 拉起的 PlatformControlService / PlatformStore）",
+      "lock": "WAL、busy_timeout=5000、synchronous=FULL，写事务 BEGIN IMMEDIATE，靠 SQLite 文件锁保证同一时刻只有一个写事务（store.ts:795,797）",
+      "recovery": "packages/platform-control/src/backup-cli.ts：restore --backup <dir> --store <target.sqlite>，按「先校验、清 WAL 侧车、暂存改名、失败回滚」五步；演练脚本 scripts/drill-backup-restore.cjs、scripts/backup-cadence.mjs",
+      "authority": true,
+      "writable": true,
+      "failover": false,
+      "status": "canonical-name",
+      "notes": "规范名（config.ts:666-668）：workbench.sqlite 曾是 api-cli 的分歧默认名，已被 control.sqlite 统一取代；没有自动数据迁移，手上有旧 workbench.sqlite 的运维人员必须自己显式移动文件。"
+    },
+    {
+      "id": "control-deployment",
+      "class": "control",
+      "file": "control.sqlite",
+      "pathPattern": "<outDir>/control.sqlite，默认 outDir=<仓库根>/.runtime/workbench",
+      "pathSource": [
+        "scripts/workbench-deployment.cjs:406",
+        "scripts/workbench-deployment.cjs:63"
+      ],
+      "openedBy": [
+        "经部署配置（环境变量 PLATFORM_WORKBENCH_DEPLOYMENT 指向）由 api-cli.ts:59 resolveStorePath 打开，可写"
+      ],
+      "writerProcess": "由该部署配置拉起的控制面进程",
+      "lock": "同 PlatformStore：WAL、busy_timeout=5000、synchronous=FULL、写事务 BEGIN IMMEDIATE（store.ts:795,797）",
+      "recovery": "backup-cli restore 机制适用（--store 指向该文件时）",
+      "authority": false,
+      "writable": false,
+      "failover": false,
+      "status": "deployment-generated",
+      "notes": "部署生成器已改用规范名 control.sqlite（scripts/workbench-deployment.cjs:406，依据架构 01-系统架构设计.md:106、:586 收口要求）。旧 workbench.sqlite 无自动数据迁移（config.ts:835-838），已有部署重新生成后须由运维显式移动旧文件。"
+    },
+    {
+      "id": "control-startup",
+      "class": "control",
+      "file": "workbench-startup.sqlite",
+      "pathPattern": "待核实：常驻开发服务在用，路径来自 .runtime 目录下的启动脚本（本任务未读）",
+      "pathSource": [
+        "scripts/start-all-services.ps1:69-79（委托 .runtime\\start-control.ps1 / .runtime\\start-web-current.ps1，脚本未读）",
+        "scripts/supervise-services.ps1:37-38（委托 .runtime\\restart-control-3096.ps1 / .runtime\\restart-web-3095.ps1，脚本未读）"
+      ],
+      "openedBy": [
+        "常驻控制面服务（端口 3096）可写；打开方式与完整路径待核实（架构 docs/clinical-doc/01-系统架构设计.md:586 记录其与 workbench.sqlite 并存）"
+      ],
+      "writerProcess": "待核实：常驻控制面服务进程（由 .runtime 下启动脚本拉起）",
+      "lock": "待核实：本任务未读到打开该库的代码，锁策略未取证",
+      "recovery": "待核实：未见指向该文件的备份脚本；backup-cli 的恢复机制见 control-canonical 条目",
+      "authority": false,
+      "writable": false,
+      "failover": false,
+      "status": "in-use-unverified",
+      "notes": "仓库代码与脚本里搜不到该文件名（0 命中）；来源在 .runtime 下（未读，待负责人同意后核实）。"
+    },
+    {
+      "id": "control-native",
+      "class": "control",
+      "file": "native-workbench.sqlite",
+      "pathPattern": "<home>/platform/native-workbench.sqlite（local：descriptor.home；hosted：<仓库根>/.runtime/native-workbench-hosted），均经 --store 传入",
+      "pathSource": [
+        "scripts/native-workbench-start.cjs:118",
+        "scripts/native-workbench-start.cjs:152",
+        "scripts/native-workbench-seed-reports.mjs:23",
+        "scripts/native-workbench-seed-t12.mjs:23"
+      ],
+      "openedBy": [
+        "api-cli.ts（native local/hosted 入口经 --store 传入后打开，可写）",
+        "native-workbench-seed-reports.mjs / native-workbench-seed-t12.mjs 播种，可写"
+      ],
+      "writerProcess": "隔离环境（native local/hosted）的控制面进程与播种脚本",
+      "lock": "同 PlatformStore：WAL、busy_timeout=5000、synchronous=FULL、写事务 BEGIN IMMEDIATE（store.ts:795,797）",
+      "recovery": "backup-cli restore 机制适用（--store 指向该文件时）",
+      "authority": false,
+      "writable": false,
+      "failover": false,
+      "status": "isolated-environment",
+      "notes": "属隔离环境（架构 docs/clinical-doc/01-系统架构设计.md:584：工作台启动脚本经 --store 传入的控制库）。隔离环境自有控制库，独立部署单元，非本控制面权威（架构 docs/clinical-doc/01-系统架构设计.md:112）。"
+    },
+    {
+      "id": "knowledge-canonical",
+      "class": "knowledge",
+      "file": "knowledge.sqlite",
+      "pathPattern": "<DSH_HOME>/platform/knowledge.sqlite",
+      "pathSource": [
+        "packages/platform-knowledge/src/cordis.ts:278",
+        "packages/platform-control/src/bootstrap.ts:245-251"
+      ],
+      "openedBy": [
+        "KnowledgeService（authority-cli.ts:153；配置 --config <json>，storePath 必填）可写",
+        "cordis.ts:416（插件内唯一实例，首个安装的 provider 拥有该库）可写",
+        "控制面 bootstrap.ts:249-250 只读绑定快照"
+      ],
+      "writerProcess": "知识服务（KnowledgeService）是知识数据唯一写者",
+      "lock": "WAL、busy_timeout=5000、synchronous=FULL，写事务 BEGIN IMMEDIATE（packages/platform-knowledge/src/store.ts:548）",
+      "recovery": "备份与控制面同在 backup.ts（--knowledge）；恢复经 backup-cli，按「先校验、清 WAL 侧车、暂存改名、失败回滚」五步",
+      "authority": true,
+      "writable": true,
+      "failover": false,
+      "status": "canonical-name",
+      "notes": "知识库规范名；控制面只读绑定同一文件（bootstrap.ts:245-246 注释：控制面只读知识库，知识库唯一写者仍是 KnowledgeService）。"
+    },
+    {
+      "id": "knowledge-deployment",
+      "class": "knowledge",
+      "file": "knowledge.sqlite",
+      "pathPattern": "<outDir>/knowledge/knowledge.sqlite，默认 outDir=<仓库根>/.runtime/workbench",
+      "pathSource": [
+        "scripts/workbench-deployment.cjs:389",
+        "scripts/workbench-deployment.cjs:180"
+      ],
+      "openedBy": [
+        "部署生成的常驻知识权威服务（writeKnowledgeServiceArtifacts 产出的服务进程）可写"
+      ],
+      "writerProcess": "部署生成的知识服务进程",
+      "lock": "同 KnowledgeService：WAL、busy_timeout=5000、synchronous=FULL、写事务 BEGIN IMMEDIATE（packages/platform-knowledge/src/store.ts:548）",
+      "recovery": "backup-cli（--knowledge）机制适用（--store 指向该文件时）",
+      "authority": false,
+      "writable": false,
+      "failover": false,
+      "status": "deployment-generated",
+      "notes": "与规范名 knowledge.sqlite 同名不同位：架构 docs/clinical-doc/01-系统架构设计.md:586 记录「知识权威库与部署库各一份」。"
+    },
+    {
+      "id": "plugin-tasks",
+      "class": "plugin-local",
+      "file": "tasks.sqlite",
+      "pathPattern": "dm-listing 插件数据目录下的 tasks.sqlite（root 由插件构造时给定）",
+      "pathSource": [
+        "plugins/dm-listing/src/storage.ts:26",
+        "plugins/dm-listing/src/storage.ts:29"
+      ],
+      "openedBy": [
+        "dm-listing 插件进程（storage.ts:29 DatabaseSync）可写（插件自管）"
+      ],
+      "writerProcess": "dm-listing 插件自管，不在本需求范围",
+      "lock": "WAL、busy_timeout=5000、synchronous=FULL（storage.ts:30），写事务 BEGIN IMMEDIATE",
+      "recovery": "无（插件自管，不在本需求范围）",
+      "authority": false,
+      "writable": false,
+      "failover": false,
+      "status": "plugin-local",
+      "notes": "插件任务状态库，不属于控制/知识两类，不参与 STG-10 权威收口。"
+    }
+  ],
+  "pendingDecisions": [
+    {
+      "id": "STG-10-D1",
+      "question": "哪一份是控制面权威、哪一份是知识权威？",
+      "options": [
+        "控制面：以 workbench-startup.sqlite（常驻服务当前实际在用）为权威",
+        "控制面：以 control.sqlite（规范名）为权威，由常驻服务改指",
+        "知识：以 <DSH_HOME>/platform/knowledge.sqlite 为权威，部署库封存",
+        "知识：以 <outDir>/knowledge/knowledge.sqlite（部署生成）为权威"
+      ],
+      "recommendation": "以常驻服务当前实际在用的那一份为权威；数据合并不自动做，其余副本改名为已封存、不再被任何启动脚本指向。",
+      "blockedUntil": "已定案（WP-02 按架构设计收口，不再阻塞）",
+      "status": "decided",
+      "decision": "控制面权威＝control-canonical（<DSH_HOME>/platform/control.sqlite），知识权威＝knowledge-canonical（<DSH_HOME>/platform/knowledge.sqlite）；其余副本 authority=false、writable=false、failover=false。",
+      "resolvedBy": "按架构设计 docs/clinical-doc/01-系统架构设计.md:106-107 定位规范权威库"
+    },
+    {
+      "id": "STG-10-D2",
+      "question": "部署生成器 scripts/workbench-deployment.cjs:398 是否改回规范名 control.sqlite？",
+      "options": [
+        "改回 CONTROL_STORE_FILENAME（control.sqlite）",
+        "维持 workbench.sqlite 并在部署文档标注为旧分歧名",
+        "改生成器的同时要求运维先显式移动旧文件再重新生成部署"
+      ],
+      "recommendation": "改回规范名前必须先给出迁移提示：改名后现有部署会指向一个空库（config.ts:666-668：没有自动数据迁移，旧 workbench.sqlite 须运维显式移动文件）。",
+      "blockedUntil": "部署脚本负责人确认迁移提示方案后"
+    },
+    {
+      "id": "STG-10-D3",
+      "question": "常驻服务启动脚本（.runtime 下）是否改为只指向权威库？",
+      "options": [
+        "改 .runtime\\start-control.ps1 / .runtime\\restart-control-3096.ps1 只指向权威库",
+        "改 .runtime\\start-web-current.ps1 / .runtime\\restart-web-3095.ps1 同步",
+        "保持现状，仅登记不收口"
+      ],
+      "recommendation": "改为只指向权威库；需先读取这些脚本核实 workbench-startup.sqlite 的实际路径（本任务未获准读取 .runtime）。",
+      "blockedUntil": "负责人同意读取 .runtime 脚本并确认指向方案后"
+    }
+  ]
+}

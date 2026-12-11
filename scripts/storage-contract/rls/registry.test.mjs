@@ -1,0 +1,131 @@
+// storage-contract 行级安全登记自测：checkRlsRegistry 每条规则一个夹具用例（合成数据，无建库），
+// 再做登记表 × 源码 CREATE TABLE 的静态双向对账——源码新加了表没登记、登记了源码没有的表，这里都会红。
+// 不是业务验收。规则原文见 registry-check.mjs 头注释；负测文件存在性用 docs 下不存在的路径做反例夹具。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkRlsRegistry } from './registry-check.mjs';
+import { RLS_REGISTRY } from './registry.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+/** 只匹配真 DDL：表名后必须紧跟建表括号，避免数到注释里提及的 CREATE TABLE。 */
+const CREATE_TABLE = /CREATE TABLE (?:IF NOT EXISTS )?([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+
+/** 从一个包的建表源文件里提取全部用户表名（去重、排序）。 */
+function extractTables(packageSrc, fileNames) {
+  const tables = new Set();
+  for (const name of fileNames) {
+    const text = readFileSync(join(REPO_ROOT, packageSrc, name), 'utf8');
+    for (const match of text.matchAll(CREATE_TABLE)) tables.add(match[1]);
+  }
+  return [...tables].sort();
+}
+
+/**
+ * 控制面：src 顶层文件名含 schema 的文件（schema-tables.ts 等）承载大部分建表语句；
+ * 另有 9 个子目录 schema 文件由 store.ts 在控制面空库上 apply（见 store.ts 的 import 与建表调用），
+ * 这里显式列出。故意不做递归扫描：递归会带进 artifact_provenance / ready_conditions /
+ * readiness_observations 等由独立 store 建表、不在控制面空库里的表，导致静态对账多算。
+ */
+const controlTables = extractTables(
+  'packages/platform-control/src',
+  [
+    ...readdirSync(join(REPO_ROOT, 'packages/platform-control/src')).filter((name) => name.endsWith('.ts') && name.includes('schema')),
+    'api-data/idempotency-schema.ts',
+    'api-data/issue-answer-schema.ts',
+    'autonomy/spot-check-schema.ts',
+    'collaboration/work-comment-schema.ts',
+    'delivery/delivery-facts-schema.ts',
+    'delivery/handoff-schema.ts',
+    'integration/usage-report-schema.ts',
+    'recovery/recovery-fence-schema.ts',
+    'review/issue-ledger-schema.ts',
+    'training/role-evaluation-schema.ts',
+  ],
+);
+/** 知识库：store.ts 与 schema*.ts（治理/档案/消费数据面各自建表）。 */
+const knowledgeTables = extractTables(
+  'packages/platform-knowledge/src',
+  readdirSync(join(REPO_ROOT, 'packages/platform-knowledge/src')).filter((name) => name.endsWith('.ts') && (name === 'store.ts' || name.startsWith('schema'))),
+);
+
+test('TABLE_UNREGISTERED：库里有表没登记 → 违例', () => {
+  const { ok, violations } = checkRlsRegistry([entryKnown()], ['known', 'fresh_table']);
+  assert.equal(ok, false);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, 'TABLE_UNREGISTERED');
+  assert.equal(violations[0].table, 'fresh_table');
+});
+
+test('ENTRY_STALE：登记了库里不存在的表 → 违例', () => {
+  const { ok, violations } = checkRlsRegistry([entryKnown(), entry('gone', { rls: false, reason: 'r' })], ['known']);
+  assert.equal(ok, false);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, 'ENTRY_STALE');
+  assert.equal(violations[0].table, 'gone');
+});
+
+test('ENABLED_WITHOUT_NEGATIVE_TEST：启用行级安全但负测清单为空 → 违例', () => {
+  const { ok, violations } = checkRlsRegistry([entry('t', { rls: true, negativeTests: [] })], ['t']);
+  assert.equal(ok, false);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, 'ENABLED_WITHOUT_NEGATIVE_TEST');
+});
+
+test('DISABLED_WITHOUT_REASON：未启用行级安全且没写原因 → 违例', () => {
+  const { ok, violations } = checkRlsRegistry([entry('t', { rls: false })], ['t']);
+  assert.equal(ok, false);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, 'DISABLED_WITHOUT_REASON');
+});
+
+test('NEGATIVE_TEST_FILE_MISSING：负测清单里的文件不存在 → 违例', () => {
+  const entryItem = entry('t', { rls: true, negativeTests: ['docs/不存在的负测-rls-negative.test.ts'] });
+  const { ok, violations } = checkRlsRegistry([entryItem], ['t']);
+  assert.equal(ok, false);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, 'NEGATIVE_TEST_FILE_MISSING');
+});
+
+test('DUPLICATE_ENTRY：同一表名登记多条 → 一条违例', () => {
+  const { ok, violations } = checkRlsRegistry([entryKnown(), entry('known', { rls: false, reason: '重复条目' })], ['known']);
+  assert.equal(ok, false);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, 'DUPLICATE_ENTRY');
+  assert.equal(violations[0].table, 'known');
+});
+
+test('ENTRY_INVALID：条目缺字段（table 缺失 / rls 非布尔）→ 违例', () => {
+  const noTable = checkRlsRegistry([{ rls: false, reason: 'r' }], ['t']);
+  assert.equal(noTable.ok, false);
+  assert.equal(noTable.violations[0].rule, 'ENTRY_INVALID');
+  const badRls = checkRlsRegistry([{ table: 't', rls: 'yes' }], ['t']);
+  assert.equal(badRls.ok, false);
+  assert.equal(badRls.violations[0].rule, 'ENTRY_INVALID');
+});
+
+test('登记齐全且条目合法 → ok=true 无违例（含 rls=true 且负测文件存在的形态）', () => {
+  const entryItem = entry('t', { rls: true, negativeTests: ['scripts/storage-contract/rls/registry-check.mjs'] });
+  const { ok, violations } = checkRlsRegistry([entryKnown(), entryItem], ['known', 't']);
+  assert.deepEqual({ ok, violations }, { ok: true, violations: [] });
+});
+
+test('静态对账：控制面登记表与源码 CREATE TABLE 一一对应（双向）', () => {
+  assert.deepEqual(RLS_REGISTRY.control.map((entryItem) => entryItem.table).sort(), controlTables);
+});
+
+test('静态对账：知识库登记表与源码 CREATE TABLE 一一对应（双向）', () => {
+  assert.deepEqual(RLS_REGISTRY.knowledge.map((entryItem) => entryItem.table).sort(), knowledgeTables);
+});
+
+/** 合法的未启用条目夹具。 */
+function entryKnown() {
+  return entry('known', { rls: false, reason: '夹具原因：单租户单库文件部署' });
+}
+
+/** 构造登记条目：table 必填，其余字段按用例需要给。 */
+function entry(table, fields) {
+  return { table, ...fields };
+}

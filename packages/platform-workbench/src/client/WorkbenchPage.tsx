@@ -33,6 +33,7 @@ import { RunEvents } from './run-events.js'
 import { useCallback, useEffect, useLayoutEffect, memo, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   conversationPhase,
+  type WorkspaceSelectedHandler,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionListState, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {
@@ -118,6 +119,23 @@ import {
   type SessionHistorySnapshotLike,
 } from './session-history.js'
 import { KnowledgeBasisCard } from './run-insights.js'
+import { KnowledgeCitationsCard } from './knowledge-citations-card.js'
+import { ModelRouteCard } from './model-route-card.js'
+import { ExecutionEnvironmentPanel } from './execution-environment-panel.js'
+import { ProjectProfilePanel } from './project-profile-panel.js'
+import { CoverageMatrixPage } from './coverage-matrix-page.js'
+import { TrainingPage } from './training-panel.js'
+import { DecisionInboxPage } from './decision-inbox-panel.js'
+import { AuditPage } from './audit-page.js'
+import { DeliverableAxisPage } from './deliverable-axis-page.js'
+import { SpotCheckPage } from './spot-check-page.js'
+import { GlobalStopPanel } from './global-stop-panel.js'
+import { FormationPanel } from './formation-panel.js'
+import { PlanActivityPanel } from './plan-activity-panel.js'
+import { RunDiagnosisPanel, WorkUsagePanel } from './usage-panel.js'
+import { PlanReassignPanel } from './plan-reassign-panel.js'
+import { IssuesPanel } from './issues-panel.js'
+import { WorkCollabPanel } from './work-collab-panel.js'
 import { KnowledgeReviewPanel } from './knowledge-review.js'
 import type { KnowledgeReviewRow } from './knowledge-states.js'
 import { RUN_EVENT_LABELS, WorkBrief } from './work-brief.js'
@@ -145,7 +163,7 @@ export type { SubmissionWatchOptions } from './submission-observer.js'
 export type { WorkbenchView } from './view-state.js'
 
 /** Closed set used to validate a persisted view coordinate before it is applied at boot. */
-const WORKBENCH_VIEWS: WorkbenchView[] = ['works', 'sessions', 'projects', 'apps', 'pending', 'settings']
+const WORKBENCH_VIEWS: WorkbenchView[] = ['works', 'sessions', 'projects', 'apps', 'pending', 'coverage', 'training', 'decisions', 'audit', 'facts', 'spot-checks', 'settings']
 
 /** Host session catalog exposed as an ObservableSnapshot (the uSES subscribe/getSnapshot pair). */
 type SessionListSource = {
@@ -188,9 +206,16 @@ export type WorkbenchPageProps =
 
 /** Props of the embedded-session host entry: session-maybe standard seats, the factory seat, and
  *  the registered conversation View roster (a hooks source from this entry's inject face). */
-type WorkbenchSessionHostProps = PropsRuntime<'workbench.session'> & PropsRenderFactories & {
-  useConversationViewIds: <S>(select: (ids: readonly string[]) => S) => S
+/** Inject face of the platform page's embedded-session slot: the host-elected conversation View
+ *  roster (a hooks source) and the alpha.4 per-occurrence Hero Workspace-pick handler. */
+export interface WorkbenchSessionInjected {
+  hooks: { conversationViewIds: { getSnapshot(): readonly string[]; subscribe(listener: () => void): () => void } }
+  /** Open the picked Workspace as the native main Session — the behavior the pre-alpha.4
+   *  conversation factory provided by default for this occurrence. */
+  openWorkspace: WorkspaceSelectedHandler
 }
+
+type WorkbenchSessionHostProps = PropsRuntime<'workbench.session'> & PropsRenderFactories & InjectFace<WorkbenchSessionInjected>
 
 /** The `views` local slot of the `conversation.content` factory: our embedded occurrence renders
  *  the host-elected View (see `embedded-views.tsx`), the seat the native header does not provide. */
@@ -206,7 +231,7 @@ const EMBEDDED_CONTENT_SLOTS = { views: EmbeddedConversationViews }
  * opened, or summary-blank).
  */
 export function EmbeddedSessionHost({
-  sessionId, useSession, useSessions, useConversation, renderFactorySlot, useConversationViewIds,
+  sessionId, useSession, useSessions, useConversation, renderFactorySlot, useConversationViewIds, openWorkspace,
 }: WorkbenchSessionHostProps) {
   const session = useSession(s => s)
   const conversation = useConversation(s => s)
@@ -245,7 +270,7 @@ export function EmbeddedSessionHost({
     <div className="ec-wb-session-conversation" data-ec-embedded-session={sessionId ?? undefined}>
       {tabStrip}
       <EmbeddedViewsProvider selected={election.selected}>
-        {renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: EMBEDDED_CONTENT_SLOTS })}
+        {renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero, onWorkspaceSelected: openWorkspace }, { slots: EMBEDDED_CONTENT_SLOTS })}
       </EmbeddedViewsProvider>
     </div>
   )
@@ -3887,6 +3912,9 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                   </section>
                   <RunEvents api={api} runId={selectedRun.runId} token={token} />
                   <KnowledgeBasisCard api={api} runId={selectedRun.runId} />
+                  <KnowledgeCitationsCard api={api} runId={selectedRun.runId} />
+                  <ModelRouteCard api={api} runId={selectedRun.runId} />
+                  <ExecutionEnvironmentPanel api={api} runId={selectedRun.runId} />
                 </>
               )
               : null}
@@ -3906,6 +3934,16 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
 
             {selectedRun ? <ClinicalJudgmentsCard api={api} run={selectedRun} /> : null}
           </section>
+
+          {/* WP-14：队形与计划活动按 Work 读取（不是按 Run），故在运行分组之后常驻；端点未就绪时
+              两个面板各自显示失败态，不遮挡其它资料。 */}
+          <FormationPanel api={api} workId={workId} token={token} />
+          <PlanActivityPanel api={api} workId={workId} token={token} />
+          <WorkUsagePanel api={api} workId={workId} token={token} />
+          {/* 协作写操作会改工作标题/负责人，故写完用 refreshAll 同步右栏与首页计数。 */}
+          <WorkCollabPanel api={api} workId={workId} token={token} onChanged={refreshAll} />
+          <PlanReassignPanel api={api} workId={workId} token={token} />
+          <IssuesPanel api={api} workId={workId} token={token} />
 
           <section className="ec-wb-rail-group" aria-labelledby="ec-wb-rail-pending">
             <h2 className="ec-wb-rail-group-title" id="ec-wb-rail-pending">{t('rail.pending')}</h2>
@@ -4281,6 +4319,7 @@ function ProjectsPage({ api, data, onReload, selectedProjectId, onSelect }: {
           </div>
         </aside>
       </div>
+      {selectedProjectId ? <ProjectProfilePanel api={api} projectId={selectedProjectId} /> : null}
     </div>
   )
 }
@@ -4588,6 +4627,7 @@ function OperationsCard({ api }: { api: WorkbenchApi }) {
           </div>
         </>
       ) : null}
+      <RunDiagnosisPanel api={api} />
     </section>
   )
 }
@@ -4817,6 +4857,12 @@ const VIEW_TITLES: Record<WorkbenchView, string> = {
   projects: '项目空间',
   apps: '应用中心',
   pending: '待我处理',
+  coverage: '覆盖矩阵',
+  training: '训练控制器',
+  decisions: '决定包收件箱',
+  audit: '审计检索',
+  facts: '四轴事实',
+  'spot-checks': '抽检',
   settings: '平台设置',
 }
 
@@ -5706,6 +5752,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
             {deskIndexNode}
           </section>
           <main id="ec-wb-content" className={options.session ? 'ec-wb-main ec-wb-main-session' : 'ec-wb-main'}>
+            <GlobalStopPanel api={api} />
             {networkHint || noticeText ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || noticeText}</p> : null}
             {children}
           </main>
@@ -5725,6 +5772,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         {topbar}
         <div className="ec-wb-shell">
           <main id="ec-wb-content" className={options.session ? 'ec-wb-main ec-wb-main-session' : 'ec-wb-main'}>
+            <GlobalStopPanel api={api} />
             {networkHint || noticeText ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || noticeText}</p> : null}
             {children}
           </main>
@@ -5858,6 +5906,12 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       {page === 'apps' ? <AppsPage data={data} /> : null}
       {page === 'pending' ? <PendingPage api={api} data={data} onOpen={(workId, runId) => void openPendingById(workId, runId)} /> : null}
       {page === 'settings' ? <SettingsPage api={api} data={data} onReload={load} /> : null}
+      {page === 'coverage' ? <CoverageMatrixPage api={api} /> : null}
+      {page === 'training' ? <TrainingPage api={api} /> : null}
+      {page === 'decisions' ? <DecisionInboxPage api={api} /> : null}
+      {page === 'audit' ? <AuditPage api={api} /> : null}
+      {page === 'facts' ? <DeliverableAxisPage api={api} /> : null}
+      {page === 'spot-checks' ? <SpotCheckPage api={api} /> : null}
     </>,
     { desk: page === 'works' },
   )

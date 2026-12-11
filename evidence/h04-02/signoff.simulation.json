@@ -1,0 +1,15 @@
+{
+  "ticket": "H04-02",
+  "decision": "ACCEPTED",
+  "stage": "simulation",
+  "scope": "干净环境锁依赖安装/升级/卸载/再挂载矩阵（受控矩阵）的模拟复核范围",
+  "signer": "simulation:it-ops-li",
+  "role": "IT_OPS",
+  "date": "2026-12-11",
+  "evidence_ref": "evidence/h04/atomic-commit-groups.json",
+  "levels": [
+    "T"
+  ],
+  "targetLevel": "T",
+  "note": "模拟签署，仅用于流程验证，不构成任何担责证据；真实签署须由具名人员完成"
+}

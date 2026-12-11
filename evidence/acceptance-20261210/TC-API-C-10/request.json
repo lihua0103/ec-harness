@@ -1,0 +1,18 @@
+[
+  {
+    "step": "T1 POST /api/learning/capture-outbox",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 GET /api/learning/capture-outbox",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

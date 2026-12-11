@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KnowledgeService, digest, reconcileCitations } from '../lib/index.js';
+import { KnowledgeService, KnowledgeStore, digest, reconcileCitations } from '../lib/index.js';
 import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 import { withLegacyStore, legacyDraft, seedLegacyRecord } from './fixtures/legacy-store.mjs';
 
@@ -24,13 +24,20 @@ test('evidence separates the bound set, actual returns and final citations', () 
     assert.equal(emptyPage.evidence.snapshot.total, 0);
 
     const record = service.capture(ctx, safeSeed('evidence.method'));
+    // 缺省绑定检索只取非候选状态：夹具按既有语义先置为 ACTIVE，再绑定快照。
+    const writer = new KnowledgeStore(service.storePath);
+    try {
+      writer.setState(record.knowledgeId, record.revision, 'ACTIVE', '测试激活');
+    } finally {
+      writer.close();
+    }
     const snapshot = manualSnapshot(ctx, [
       { knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest },
     ]);
     const page = service.searchPinned(ctx, snapshot);
     assert.equal(page.evidence.status, 'BOUND');
     assert.equal(page.evidence.returned.length, 1);
-    assert.equal(page.evidence.returned[0].state, 'CANDIDATE');
+    assert.equal(page.evidence.returned[0].state, 'ACTIVE');
 
     const ref = page.evidence.returned[0];
     const first = service.cite(ctx, 'run-1', snapshot, [{ knowledgeId: ref.knowledgeId, revision: ref.revision }]);

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
-import Prompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,8 +17,11 @@ test('the control bundle mounts its tools and service without a worker executor'
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = root;
   try {
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt needs the sessionProjections service chain, which this wiring cannot resolve; the prompt is not what these tests exercise.
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
+    ctx.tools.setRoot(new NativeToolRegistry());
     const fiber = ctx.plugin(Plugin);
     await fiber;
     assert(ctx.platformControl);
@@ -67,8 +70,11 @@ test('bundle config is validated and allowedApps restricts the local operator', 
       (error: unknown) => error instanceof Error && 'code' in error && error.code === 'PLATFORM_CONFIG_INVALID',
     );
     const ctx = new Context();
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt needs the sessionProjections service chain, which this wiring cannot resolve; the prompt is not what these tests exercise.
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
+    ctx.tools.setRoot(new NativeToolRegistry());
     const fiber = ctx.plugin(Plugin, { allowedApps: ['listing'] });
     await fiber;
     assert.equal(ctx.platformControl.registerApp(draft('listing'), principal).appId, 'listing');

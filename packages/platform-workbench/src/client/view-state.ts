@@ -25,7 +25,7 @@ export interface PersistedView {
 
 /** The workbench's keyed pages. Defined here (the view-coordinate module) so the sidebar and
  *  the route store can share it without importing the page component. */
-export type WorkbenchView = 'works' | 'sessions' | 'projects' | 'apps' | 'pending' | 'settings'
+export type WorkbenchView = 'works' | 'sessions' | 'projects' | 'apps' | 'pending' | 'coverage' | 'training' | 'decisions' | 'audit' | 'facts' | 'spot-checks' | 'settings'
 
 const VIEW_KEY = 'ec-wb-view'
 
@@ -73,7 +73,7 @@ export function clearPersistedView(): void {
 }
 
 /** Closed set of keyed pages a deep link may name; an unknown page is refused, not coerced. */
-const LINKABLE_PAGES = ['works', 'sessions', 'projects', 'apps', 'pending', 'settings'] as const
+const LINKABLE_PAGES = ['works', 'sessions', 'projects', 'apps', 'pending', 'coverage', 'training', 'decisions', 'audit', 'facts', 'spot-checks', 'settings'] as const
 
 /**
  * Encode a view coordinate as a shareable URL hash. Ids only — a deep link is a navigation

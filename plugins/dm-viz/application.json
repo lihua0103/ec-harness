@@ -18,5 +18,17 @@
   "clinicalRoleTopicHints": {
     "viz_trend_data": ["analysis", "review"],
     "summary_report": ["project-management", "delivery"]
+  },
+  "accountability": {
+    "businessOwner": "clinical.dm",
+    "capabilityLimits": [
+      "输入限于设计稿（自包含 HTML）、数据产物与样式约定",
+      "输出限于图表配置、图表页与验收证据",
+      "输出为配置候选，需按设计稿逐图业务验收"
+    ],
+    "acceptanceSamples": [
+      "plugins/dm-viz/tests/targets.test.ts",
+      "plugins/dm-viz/tests/independence.test.ts"
+    ]
   }
 }

@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+/** 引擎无关存储合同集运行器（需求 STG-02 批次 B0；入口只做接线）。
+ *
+ *  用法：node scripts/storage-contract/run.mjs [--adapter <名称>…] [--out <文件>]
+ *        [--update-reference] [--reference-dir <目录>]
+ *  职责拆分：lib/parse-args.mjs（参数）、lib/run-adapter.mjs（启动/合成）、
+ *  lib/judge.mjs（判定）、lib/report.mjs（打印与落盘）。
+ */
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from './lib/parse-args.mjs';
+import { judgeAdapter, readReference } from './lib/judge.mjs';
+import { loadContractList, loadRegisteredGaps, runAdapter } from './lib/run-adapter.mjs';
+import { collectGitInfo, printAdapterTable, printSummary, summarizeCounts, writeReferenceFile, writeResultsFile } from './lib/report.mjs';
+
+const STORAGE_CONTRACT_DIR = resolve(dirname(fileURLToPath(import.meta.url)));
+const REPO_ROOT = resolve(STORAGE_CONTRACT_DIR, '..', '..');
+const DEFAULT_REFERENCE_DIR = resolve(STORAGE_CONTRACT_DIR, 'reference');
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const referenceDir = resolve(process.cwd(), options.referenceDir ?? DEFAULT_REFERENCE_DIR);
+  const adapters = {};
+  const summary = {};
+  let anyFail = false;
+
+  for (const name of options.adapters) {
+    const outcome = await runAdapter(name);
+    const judged = judgeAdapter({
+      domain: outcome.domain,
+      contractList: await loadContractList(outcome.domain),
+      adapterRows: outcome.rows,
+      executed: outcome.executed,
+      crashNote: outcome.crashNote,
+      reference: readReference(referenceDir, name),
+      registeredGapIds: loadRegisteredGaps(outcome.domain),
+    });
+    for (const hint of judged.hints) console.log(`提示[${name}] ${hint}`);
+    printAdapterTable(name, judged.rows);
+    summary[name] = summarizeCounts(judged.rows);
+    printSummary(name, summary[name]);
+    adapters[name] = judged.rows;
+    if (summary[name].FAIL > 0) anyFail = true;
+
+    if (options.updateReference && outcome.executed) {
+      const file = writeReferenceFile(referenceDir, name, outcome.rows, collectGitInfo(REPO_ROOT));
+      console.log(`已更新参考结果 ${file}`);
+    }
+  }
+
+  if (options.out) {
+    const gitInfo = collectGitInfo(REPO_ROOT);
+    writeResultsFile(options.out, {
+      schema: 'dsh.storage-contract-results/1',
+      generatedAt: new Date().toISOString(),
+      gitHead: gitInfo.head,
+      upstreamHead: gitInfo.upstreamHead,
+      adapters,
+      summary,
+    });
+    console.log(`结果已写入 ${options.out}`);
+  }
+  return anyFail ? 1 : 0;
+}
+
+main()
+  .then((code) => {
+    console.log(`STORAGE_CONTRACT_EXIT=${code}`);
+    process.exit(code);
+  })
+  .catch((error) => {
+    console.error(`storage-contract 运行失败：${error instanceof Error ? error.message : String(error)}`);
+    console.log('STORAGE_CONTRACT_EXIT=1');
+    process.exit(1);
+  });

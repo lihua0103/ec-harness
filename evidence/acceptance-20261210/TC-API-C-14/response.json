@@ -1,0 +1,30 @@
+[
+  {
+    "step": "T5 并发创建项目 A（同一请求体）",
+    "status": 201,
+    "code": "CONCURRENT",
+    "bodyDigest": "{\"projectId\":\"a09f61fa-519f-46c0-84a5-36ece3c33352\",\"name\":\"acceptance-concurrent-1796921446704\",\"code\":\"CONCURRENT\",\"source\":\"local\",\"createdBy\":\"dev:admin\",\"createdAt\":\"2026-12-10T16:50:46.704Z\"}",
+    "elapsedMs": 7
+  },
+  {
+    "step": "T5 并发创建项目 B（同一请求体）",
+    "status": 201,
+    "code": "CONCURRENT",
+    "bodyDigest": "{\"projectId\":\"32983f84-8f29-4b12-bfe6-c26858ddaf06\",\"name\":\"acceptance-concurrent-1796921446704\",\"code\":\"CONCURRENT\",\"source\":\"local\",\"createdBy\":\"dev:admin\",\"createdAt\":\"2026-12-10T16:50:46.708Z\"}",
+    "elapsedMs": 11
+  },
+  {
+    "step": "T5 并发创建同一工作 A（同一请求体）",
+    "status": 201,
+    "code": null,
+    "bodyDigest": "{\"workId\":\"f2a058f3-186b-4dae-a779-ff010218d3b7\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"title\":\"acceptance-concurrent-1796921446704\",\"createdBy\":\"dev:admin\",\"state\":\"ACTIVE\",\"createdAt\":\"2026-12-10T16:50:46.720Z\",\"updatedAt\":\"2026-12-10T16:50:46.720Z\"}",
+    "elapsedMs": 9
+  },
+  {
+    "step": "T5 并发创建同一工作 B（同一请求体）",
+    "status": 201,
+    "code": null,
+    "bodyDigest": "{\"workId\":\"68447498-4036-4538-914a-cb7b1ddca22b\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"title\":\"acceptance-concurrent-1796921446704\",\"createdBy\":\"dev:admin\",\"state\":\"ACTIVE\",\"createdAt\":\"2026-12-10T16:50:46.726Z\",\"updatedAt\":\"2026-12-10T16:50:46.726Z\"}",
+    "elapsedMs": 14
+  }
+]

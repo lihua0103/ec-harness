@@ -1,0 +1,10 @@
+[
+  {
+    "step": "GET /api/health",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/health",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

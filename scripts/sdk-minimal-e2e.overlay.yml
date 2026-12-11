@@ -20,15 +20,21 @@
       config:
         provider: zai-coding-cn
         model: glm-5.3-flash
+    # alpha.4 条目校验要求 name 必填（disabled 条目同样被校验），按上游包名补齐。
     - id: tool-plugin-manager
+      name: '@deepseek-ai/dsh-plugin-manager/tools'
       disabled: true
     - id: tool-schedule
+      name: '@deepseek-ai/dsh-tool-schedule'
       disabled: true
     - id: workspace-dependencies
+      name: '@deepseek-ai/dsh-tool-workspace-dependencies'
       disabled: true
     - id: tool-bash-persistent
+      name: '@deepseek-ai/dsh-tool-bash-persistent'
       disabled: true
     - id: tool-pwsh-persistent
+      name: '@deepseek-ai/dsh-tool-pwsh-persistent'
       disabled: true
     - id: tool-fs
       name: '@deepseek-ai/dsh-tool-fs'
@@ -37,5 +43,7 @@
         readImage: false
         write: false
         edit: false
+        applyPatch: false
     - id: tool-working-directory
+      name: '@deepseek-ai/dsh-tool-working-directory'
       disabled: true

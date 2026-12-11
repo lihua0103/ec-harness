@@ -3,6 +3,12 @@ import { isAbsolute, resolve } from 'node:path';
 import { PlatformError } from './registry.js';
 import type { WorkerConfig, WorkerReleaseEnvelopeConfig } from './worker.js';
 import type { KnowledgeDeploymentScope } from './policy.js';
+import type { ServiceIdentityConfig } from './run-command/bind-knowledge-wiring.js';
+import { validatePostDirectoryConfig } from './autonomy/post-directory.js';
+import { validateProjectDirectoryConfig } from './autonomy/project-directory.js';
+import { validateRelayDirectoryConfig } from './scenarios/relay-directory.js';
+import { validateReleaseTierConfig, validateSpotCheckConfig, validateUsageConfig, type ReleaseTierConfig, type UsageConfig } from './config-autonomy.js';
+import type { SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 
 export interface Config {
   /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/control.sqlite`. */
@@ -25,6 +31,8 @@ export interface Config {
   maxConcurrentRuns?: number;
   /** Platform-owned QUEUED run scheduling; enabled by default when a worker executor exists. */
   scheduler?: { enabled?: boolean; intervalMs?: number };
+  /** Formation execution (first batch, explicit entry points); disabled by default. */
+  formation?: { enabled?: boolean };
   /** Fail STARTING/RUNNING runs left by a previous control process; disabled by default. */
   reconcileOnStartup?: boolean;
   /** Knowledge store path (absolute, or relative to DSH_HOME). When set, Run creation binds a
@@ -67,6 +75,25 @@ export interface Config {
   /** H01-04：训练台账 JSON 路径（绝对或相对 DSH_HOME）。配置时装配 arm 只读查询，
    *  供 OFF 臂先验授权校验存在性/模式/状态；缺省时不装配查询（仅按允许清单校验）。 */
   trainingLedgerPath?: string;
+  /** 绑定命令的本方服务身份：service 策略下 run.bind-knowledge 命令经身份内核校验后才触碰
+   *  绑定服务；delegation 是内核硬要求，部署必须给出。缺省不装配——命令按服务不可用重试。 */
+  serviceIdentity?: ServiceIdentityConfig;
+  /** 岗位现任的受控过渡映射文件（身份包 schema `dsh.post-mapping/1`），绝对路径或相对 DSH_HOME；
+   *  缺省时不装配过渡岗位来源。 */
+  postDirectory?: { file: string };
+  /** 项目成员/负责人的过渡项目目录（schema `dsh.project-directory/1`），绝对路径或相对 DSH_HOME；
+   *  缺省时不装配过渡项目来源。 */
+  projectDirectory?: { file: string };
+  /** 接力注册来源的部署配置文件（schema `dsh.relay-registrations/1`），绝对路径或相对 DSH_HOME；
+   *  缺省时不装配接力登记。 */
+  relayDirectory?: { file: string };
+  /** 放行档位判定的部署级入参（环境、数据类别、是否受监管、租户上限、签署规则是否已知）；
+   *  独立性与战绩由接线时计算，不从配置取。缺省时不提供部署级判定入参。 */
+  releaseTier?: ReleaseTierConfig;
+  /** 用量报告应到齐的来源清单；缺省时不校验来源齐全性。 */
+  usage?: UsageConfig;
+  /** 抽检策略：A2/A3 各档位的抽检比例与确定性抽样种子；缺省时不提供抽检策略。 */
+  spotCheck?: SpotCheckPolicy;
 }
 
 const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
@@ -371,6 +398,24 @@ const validateScheduler = (value: unknown): { enabled?: boolean; intervalMs?: nu
   };
 };
 
+const validateFormation = (value: unknown): { enabled?: boolean } => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'formation');
+  }
+  const formation = value as Record<string, unknown>;
+  for (const key of Object.keys(formation)) {
+    if (key !== 'enabled') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `formation.${key}`);
+    }
+  }
+  if (formation.enabled !== undefined && typeof formation.enabled !== 'boolean') {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'formation.enabled');
+  }
+  return {
+    ...(formation.enabled !== undefined ? { enabled: formation.enabled } : {}),
+  };
+};
+
 const validateKnowledgeScope = (value: unknown): KnowledgeDeploymentScope => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeScope');
@@ -405,6 +450,104 @@ const validateKnowledgeScope = (value: unknown): KnowledgeDeploymentScope => {
   };
 };
 
+/** 绑定命令的本方服务身份校验：键封闭、主体/受众/密钥必填、列表非空、时间窗可解析且有序、
+ *  delegation 形状封闭。未知键与坏值都以 PLATFORM_CONFIG_INVALID 指明 path，返回规范化后的对象。 */
+const validateServiceIdentity = (value: unknown): ServiceIdentityConfig => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'serviceIdentity');
+  }
+  const identity = value as Record<string, unknown>;
+  for (const key of Object.keys(identity)) {
+    if (
+      ![
+        'subjectService',
+        'audience',
+        'keyId',
+        'purposes',
+        'notBefore',
+        'notAfter',
+        'trustedUpstreams',
+        'acceptedPurposes',
+        'delegation',
+      ].includes(key)
+    ) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `serviceIdentity.${key}`);
+    }
+  }
+  for (const key of ['subjectService', 'audience', 'keyId'] as const) {
+    if (typeof identity[key] !== 'string' || !(identity[key] as string).trim()) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `serviceIdentity.${key}`);
+    }
+  }
+  const stringListOf = (key: string): readonly string[] | undefined => {
+    const list = identity[key];
+    if (list === undefined) return undefined;
+    if (
+      !Array.isArray(list) ||
+      list.length === 0 ||
+      list.some((item) => typeof item !== 'string' || !item.trim())
+    ) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `serviceIdentity.${key}`);
+    }
+    return [...(list as string[])];
+  };
+  const purposes = stringListOf('purposes');
+  const acceptedPurposes = stringListOf('acceptedPurposes');
+  const trustedUpstreams = stringListOf('trustedUpstreams');
+  for (const key of ['notBefore', 'notAfter'] as const) {
+    const at = identity[key];
+    if (at === undefined) continue;
+    if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `serviceIdentity.${key}`);
+    }
+  }
+  if (
+    identity.notBefore !== undefined &&
+    identity.notAfter !== undefined &&
+    Date.parse(String(identity.notBefore)) >= Date.parse(String(identity.notAfter))
+  ) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'serviceIdentity.notBefore');
+  }
+  let delegation: ServiceIdentityConfig['delegation'];
+  if (identity.delegation !== undefined) {
+    const spec = identity.delegation;
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'serviceIdentity.delegation');
+    }
+    const fields = spec as Record<string, unknown>;
+    for (const key of Object.keys(fields)) {
+      if (!['subject', 'kind', 'projectId'].includes(key)) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `serviceIdentity.delegation.${key}`);
+      }
+    }
+    if (typeof fields.subject !== 'string' || !fields.subject.trim()) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'serviceIdentity.delegation.subject');
+    }
+    if (fields.kind !== 'operator' && fields.kind !== 'service') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'serviceIdentity.delegation.kind');
+    }
+    if (fields.projectId !== undefined && (typeof fields.projectId !== 'string' || !fields.projectId.trim())) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'serviceIdentity.delegation.projectId');
+    }
+    delegation = {
+      subject: fields.subject,
+      kind: fields.kind,
+      ...(fields.projectId !== undefined ? { projectId: fields.projectId } : {}),
+    };
+  }
+  return {
+    subjectService: String(identity.subjectService),
+    audience: String(identity.audience),
+    keyId: String(identity.keyId),
+    ...(purposes !== undefined ? { purposes } : {}),
+    ...(acceptedPurposes !== undefined ? { acceptedPurposes } : {}),
+    ...(trustedUpstreams !== undefined ? { trustedUpstreams } : {}),
+    ...(identity.notBefore !== undefined ? { notBefore: String(identity.notBefore) } : {}),
+    ...(identity.notAfter !== undefined ? { notAfter: String(identity.notAfter) } : {}),
+    ...(delegation !== undefined ? { delegation } : {}),
+  };
+};
+
 export function validateConfig(value: unknown): Config {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID');
@@ -423,6 +566,7 @@ export function validateConfig(value: unknown): Config {
         'quotas',
         'maxConcurrentRuns',
         'scheduler',
+        'formation',
         'reconcileOnStartup',
         'knowledgeStorePath',
         'knowledgeScope',
@@ -434,6 +578,13 @@ export function validateConfig(value: unknown): Config {
         'runBindingFile',
         'experimentPolicy',
         'trainingLedgerPath',
+        'serviceIdentity',
+        'postDirectory',
+        'projectDirectory',
+        'relayDirectory',
+        'releaseTier',
+        'usage',
+        'spotCheck',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
@@ -615,6 +766,24 @@ export function validateConfig(value: unknown): Config {
       ? { maxConcurrentRuns: Number(config.maxConcurrentRuns) }
       : {}),
     ...(config.scheduler !== undefined ? { scheduler: validateScheduler(config.scheduler) } : {}),
+    ...(config.serviceIdentity !== undefined
+      ? { serviceIdentity: validateServiceIdentity(config.serviceIdentity) }
+      : {}),
+    ...(config.postDirectory !== undefined
+      ? { postDirectory: validatePostDirectoryConfig(config.postDirectory) }
+      : {}),
+    ...(config.projectDirectory !== undefined
+      ? { projectDirectory: validateProjectDirectoryConfig(config.projectDirectory) }
+      : {}),
+    ...(config.relayDirectory !== undefined
+      ? { relayDirectory: validateRelayDirectoryConfig(config.relayDirectory) }
+      : {}),
+    ...(config.releaseTier !== undefined
+      ? { releaseTier: validateReleaseTierConfig(config.releaseTier) }
+      : {}),
+    ...(config.usage !== undefined ? { usage: validateUsageConfig(config.usage) } : {}),
+    ...(config.spotCheck !== undefined ? { spotCheck: validateSpotCheckConfig(config.spotCheck) } : {}),
+    ...(config.formation !== undefined ? { formation: validateFormation(config.formation) } : {}),
     ...(config.reconcileOnStartup !== undefined ? { reconcileOnStartup: config.reconcileOnStartup } : {}),
     ...(config.knowledgeScope !== undefined ? { knowledgeScope: validateKnowledgeScope(config.knowledgeScope) } : {}),
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),

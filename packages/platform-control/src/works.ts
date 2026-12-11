@@ -1,7 +1,10 @@
 /** Persistent Work records: the employee's continuous task, with Runs as attempts under it. */
 import { randomUUID } from 'node:crypto';
 import { PlatformError } from './registry.js';
-import { PlatformStore, type RunRecord, type WorkRecord, type WorkState } from './store.js';
+import { PlatformStore, type RunRecord, type WorkFilter, type WorkRecord, type WorkState } from './store.js';
+import {
+  digestOf, findIdempotent, idempotencyScope, recordIdempotent, type IdempotencyContext,
+} from './api-data/idempotency-store.js';
 
 export interface WorkDraft {
   projectId: string;
@@ -10,6 +13,8 @@ export interface WorkDraft {
   title: string;
   workspaceId?: string;
   goal?: string;
+  /** WB-10 optional batch label; validated by the service layer before it reaches here. */
+  batch?: string;
 }
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 const PROJECT = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
@@ -24,7 +29,7 @@ const text = (value: unknown, max: number, field: string): string => {
 export class WorkRepository {
   constructor(private readonly store: PlatformStore) {}
 
-  create(draft: WorkDraft, actor: string): WorkRecord {
+  create(draft: WorkDraft, actor: string, idempotency?: IdempotencyContext): WorkRecord {
     if (!draft || typeof draft !== 'object') throw new PlatformError('WORK_INVALID');
     if (typeof draft.projectId !== 'string' || !PROJECT.test(draft.projectId)) {
       throw new PlatformError('WORK_INVALID', 'projectId');
@@ -54,16 +59,44 @@ export class WorkRepository {
       title,
       createdBy: actor,
       state: 'ACTIVE',
+      // The body is stored canonically, so a batch the caller declared is part of the record and
+      // round-trips through workGet unchanged.
+      ...(draft.batch !== undefined ? { batch: draft.batch } : {}),
       createdAt: now,
       updatedAt: now,
     };
+    const scope = idempotency === undefined ? null : idempotencyScope(idempotency, 'work.create', 'work');
+    const requestDigest = idempotency === undefined
+      ? null
+      : digestOf({
+        projectId: draft.projectId,
+        appId: draft.appId,
+        appVersion: draft.appVersion,
+        title,
+        ...(draft.workspaceId !== undefined ? { workspaceId: draft.workspaceId } : {}),
+        ...(goal !== undefined ? { goal } : {}),
+        ...(draft.batch !== undefined ? { batch: draft.batch } : {}),
+      });
     return this.store.transaction(() => {
+      if (scope !== null && requestDigest !== null) {
+        // 命令面幂等：同键同体返回原引用，同键异体 409 且不建行（与工具面「重复即拒」语义不同）。
+        const existing = findIdempotent(this.store.db, scope);
+        if (existing !== null) {
+          if (existing.requestDigest !== requestDigest) {
+            throw new PlatformError('IDEMPOTENCY_KEY_CONFLICT', existing.resultRef);
+          }
+          return this.get(existing.resultRef);
+        }
+      }
       this.store.workInsert(record);
       this.store.audit(actor, 'WORK_CREATED', record.workId, {
         projectId: record.projectId,
         appId: record.appId,
         appVersion: record.appVersion,
       });
+      if (scope !== null && requestDigest !== null) {
+        recordIdempotent(this.store.db, scope, requestDigest, record.workId);
+      }
       return record;
     });
   }
@@ -74,14 +107,21 @@ export class WorkRepository {
     return record;
   }
 
-  list(state: WorkState | undefined, offset: number, limit: number, projectIds?: string[]): { items: WorkRecord[]; total: number } {
+  /** WB-10: the optional filter is a trailing parameter so existing callers keep their shape. */
+  list(
+    state: WorkState | undefined,
+    offset: number,
+    limit: number,
+    projectIds?: string[],
+    filter: WorkFilter = {},
+  ): { items: WorkRecord[]; total: number } {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new PlatformError('WORK_PAGE_INVALID');
     }
     if (state !== undefined && state !== 'ACTIVE' && state !== 'ARCHIVED') {
       throw new PlatformError('WORK_STATE_INVALID', String(state));
     }
-    return this.store.workList(state, offset, limit, projectIds);
+    return this.store.workList(state, offset, limit, projectIds, filter);
   }
 
   archive(workId: string, actor: string): WorkRecord {

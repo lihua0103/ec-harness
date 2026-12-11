@@ -206,6 +206,24 @@ Skill 使用 kebab-case 名称、准确路由描述和 `modelInvocable`/`userInv
 - 公共工具/schema/协议/持久化变化评估全部消费者。兼容新增不强制升 schema 主版本；破坏兼容变更必须新版本及明确迁移/拒绝/只读降级，不能悄悄按新格式解释旧产物。
 - 迁移保留数据与摘要，按风险提供备份、恢复和回退验证；失败不静默删除用户记录。取消、重试和恢复分别记录，不能以重试掩盖前次未知副作用。
 
+### 9.1 包边界路径 B
+
+包边界采用[01-系统架构设计](clinical-doc/01-系统架构设计.md) §7.3 决定 C-05 确定的路径 B：逐包构建、不引入根 workspace；显式声明内部依赖与各包独立锁是它的前置（需求 ENG-06）。
+
+- 逐包构建，不引入根 workspace。仓库根不设 `pnpm-workspace.yaml`，不把各包聚合为统一安装或构建图；`packages/*`、`plugins/*`、`apps/*` 各自持有 `package.json`，各自安装、各自构建。不为统一构建顺序或公共 devDependencies 引入根 workspace。
+- 内部依赖必须显式声明。包间依赖写在本包 `package.json` 的 `dependencies`/`devDependencies`，用 `link:` 相对路径指向被依赖包：插件依赖平台包写 `"@ec-clinical/platform-knowledge": "link:../../packages/platform-knowledge"`，同级包依赖写 `"link:../platform-runtime"`，上游依赖写 `"link:../../upstream/deepseek-harness-git/packages/..."`。引用某包的子路径前，该子路径必须先在被依赖包的 `exports` 中声明，并在本包 `package.json` 有对应依赖条目；不绕过 `exports` 相对导入其他包 `src`（§3.3），不因本机 link 可解析而遗漏声明（§11.1）。
+- 各包独立锁文件。每个单元在包目录维护自己的 `pnpm-lock.yaml`，不以根锁或兄弟包锁替代。现状是部分单元已有独立锁，尚不是每个单元都有：`apps/enterprise-workbench` 目前没有锁文件，补齐前不得宣称独立可安装（与 §10 包验证的独立安装要求一致）。
+- 各包能独立构建与测试。在包目录执行 `npm run build`、`npm run verify`；全量门禁是仓库根 `scripts/verify-all.cjs`，它对每个单元只调用该单元自身的 `scripts.verify`，不引入跨包构建顺序。新增单元必须提供这两个 script。
+
+现状核对（2026-12-09）：
+
+| 要求 | 结论 | 事实 |
+|---|---|---|
+| 逐包构建、不引入根 workspace | 已符合 | 仓库根无 pnpm workspace；`packages/*` 7 个、`plugins/*` 4 个、`apps/enterprise-workbench` 各自独立 `package.json`、独立安装 |
+| 内部依赖显式声明 | 已符合 | 包间与上游依赖已用 `link:` 写在 `dependencies`/`devDependencies`（含 `link:../../upstream/deepseek-harness-git/packages/...` 形式）；未发现绕过 `exports` 的跨包相对 `src` 导入 |
+| 各包独立锁文件 | 部分符合 | 12 个单元中 11 个有独立 `pnpm-lock.yaml`；`apps/enterprise-workbench` 还没有 |
+| 各包能独立构建与测试 | 部分符合 | 12 个单元均有 `scripts.verify`，可独立 `npm run verify`；11 个有 `scripts.build`，`apps/enterprise-workbench` 没有 |
+
 ## 10. 测试、检查与验收
 
 检查按能力与风险选择，不强迫每个插件重复运行全部平台验收。所有检查必须写明对象/版本、输入类别、命令或方式、实际结果及未覆盖项；失败/跳过/被阻止不伪报通过。

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { identifier } from './schema.js';
 import { manifestDigest, type ClinicalRoleDeclaration, type KnowledgeManifest } from './manifest.js';
+import { parseClinicalRoleSnapshotV2, type ClinicalRoleSnapshotV2 } from './role-cards/snapshot-v2.js';
 
 export interface ClinicalRoleCandidate extends Omit<ClinicalRoleDeclaration, 'topics' | 'capabilities'> {
   readonly topics: readonly string[];
@@ -146,10 +147,24 @@ const snapshotIdentifiers = (value: unknown, code: string): readonly string[] =>
   return Object.freeze((value as unknown[]).map((item) => snapshotIdentifier(item, code)));
 };
 
-/** 注册边界合同：只接受由 createClinicalRoleSnapshot 产出的完整快照。未知字段、畸形角色、
+/** 普通对象守卫：与 manifest/快照各解析器同一判定，供版本分派安全读取 version 键。 */
+const isSnapshotRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  && Object.getPrototypeOf(value) === Object.prototype;
+
+/** 注册边界合同：按快照版本分派——'1' 走下方 v1 原有逻辑（行为不变），'2' 交给 v2 解析器
+ *  （role-cards/snapshot-v2.ts，同一封闭键加摘要复算原则）；返回两种快照的联合类型。 */
+export function parseClinicalRoleSnapshot(value: unknown): ClinicalRoleSnapshot | ClinicalRoleSnapshotV2 {
+  if (isSnapshotRecord(value) && value.version === '2') {
+    return parseClinicalRoleSnapshotV2(value);
+  }
+  return parseClinicalRoleSnapshotV1(value);
+}
+
+/** v1 注册边界合同：只接受由 createClinicalRoleSnapshot 产出的完整快照。未知字段、畸形角色、
  *  以及任何 body 与 digest 不一致的手工改动一律拒绝——与发布封套同一原则：摘要绝不取信于调用方。
  *  错误以 Error(code) 抛出，调用方（如平台控制面登记）负责映射为各自的错误类型。 */
-export function parseClinicalRoleSnapshot(value: unknown): ClinicalRoleSnapshot {
+function parseClinicalRoleSnapshotV1(value: unknown): ClinicalRoleSnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
     snapshotFail('CLINICAL_ROLE_SNAPSHOT_INVALID');
   }

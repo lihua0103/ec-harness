@@ -1,0 +1,332 @@
+/** 队形执行的持久化（formation-store）：formations / formation_steps / formation_step_claims /
+ *  formation_handoffs 四张表的读写。每步同一时刻至多一个活动 attempt 的互斥由
+ *  formation_step_claims 的主键表达：认领成功即插一行，RUNNING 与 UNKNOWN 都算占用，
+ *  按证据处置后才释放。全部函数收 db 参数，供 PlatformStore 一行委托；多语句方法不自带事务。 */
+import { DatabaseSync } from 'node:sqlite';
+import { PlatformError } from './registry.js';
+import type { Principal } from './policy.js';
+
+/** 步骤状态的封闭枚举：RUNNING 与 UNKNOWN 都占认领槽位，按证据处置后才释放。 */
+export type FormationStepState =
+  | 'PENDING' | 'RUNNING' | 'UNKNOWN' | 'DONE' | 'FAILED' | 'CANCELLED' | 'SKIPPED' | 'DEGRADED';
+
+/** 仍未终态的步骤状态：只要有一步处于其中，队形就还在活动中。 */
+const NON_TERMINAL_STEP_STATES: readonly FormationStepState[] = ['PENDING', 'RUNNING', 'UNKNOWN'];
+
+/** formations 一行的内存形态：基础 9 列、第 5 级的 7 个编排列（原始列值，JSON 列仍为文本）与
+ *  第 6 级的发起人两列。insert 缺省发起人（NULL / operator），读回恒带值（存量行 initiatedBy
+ *  收敛为空串）；所有步骤 Run 以发起人为创建主体。 */
+export interface FormationRecord {
+  formationId: string;
+  workId: string;
+  runId: string;
+  scenarioId: string;
+  formationKind: string;
+  planRevision: number;
+  state: string;
+  planId: string;
+  planVersion: number;
+  maxConcurrency: number;
+  degradable: string;
+  degradations: string;
+  resolutions: string;
+  cancelRequested: number;
+  initiatedBy?: string;
+  initiatorKind?: Principal['kind'];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** formation_steps 一行的内存形态；dependsOn 由 depends_on 列的 JSON 文本解出。 */
+export interface FormationStepRecord {
+  formationId: string;
+  stepId: string;
+  roleId: string;
+  kind: string;
+  /** 依赖的前置 stepId 列表，以 JSON 文本存 depends_on 列。 */
+  dependsOn: string[];
+  position: number;
+  state: FormationStepState;
+  activeRunId?: string;
+  attempts: number;
+  outputRevision?: string;
+  inputRevision?: string;
+  degradedTo?: string;
+  /** 该步骤的升级发现级别（五级之一）；未定级不写键。 */
+  escalationLevel?: string;
+  updatedAt: string;
+}
+
+/** formation_handoffs 一行的内存形态。 */
+export interface FormationHandoffRecord {
+  handoffId: string;
+  formationId: string;
+  fromStep: string;
+  toStep: string;
+  runId: string;
+  artifactDigest?: string;
+  /** 交接锁定的工件修订；同 (formation, from, to, revision) 只许一条。 */
+  revision: string;
+  createdAt: string;
+}
+
+/** formationGet 的返回：队形头一行加全部步骤（按 position 升序）。 */
+export interface FormationSnapshot {
+  formation: FormationRecord;
+  steps: FormationStepRecord[];
+}
+
+/** formationStepUpdate 的增量：只带要改的字段；updated_at 必带（每次推进都留时刻）。 */
+export interface FormationStepPatch {
+  state?: FormationStepState;
+  /** null 表示清空活动认领；undefined 表示不动。 */
+  activeRunId?: string | null;
+  outputRevision?: string;
+  inputRevision?: string;
+  degradedTo?: string;
+  /** 升级发现级别；undefined 表示不动。 */
+  escalationLevel?: string | null;
+  /** 已用尝试数；undefined 表示不动。 */
+  attempts?: number;
+  updatedAt: string;
+}
+
+const STEP_STATES: readonly FormationStepState[] = [
+  'PENDING', 'RUNNING', 'UNKNOWN', 'DONE', 'FAILED', 'CANCELLED', 'SKIPPED', 'DEGRADED',
+];
+const PATCH_COLUMNS: ReadonlyArray<{
+  column: string;
+  key: 'state' | 'activeRunId' | 'outputRevision' | 'inputRevision' | 'degradedTo' | 'escalationLevel' | 'attempts';
+}> = [
+  { column: 'state', key: 'state' },
+  { column: 'active_run_id', key: 'activeRunId' },
+  { column: 'output_revision', key: 'outputRevision' },
+  { column: 'input_revision', key: 'inputRevision' },
+  { column: 'degraded_to', key: 'degradedTo' },
+  { column: 'escalation_level', key: 'escalationLevel' },
+  { column: 'attempts', key: 'attempts' },
+];
+
+/** 把行里的 state 收敛到封闭枚举；越界值在这里显式报错而不是悄悄带出去。 */
+function stepStateOf(value: unknown): FormationStepState {
+  const text = String(value);
+  const hit = STEP_STATES.find((item) => item === text);
+  if (hit === undefined) throw new Error(`FORMATION_ROW_INVALID state=${text}`);
+  return hit;
+}
+
+const decodeDependencies = (value: unknown): string[] => {
+  const parsed: unknown = JSON.parse(String(value));
+  if (!Array.isArray(parsed)) throw new Error('FORMATION_ROW_INVALID depends_on');
+  return parsed.map((item) => String(item));
+};
+
+const decodeStepRow = (row: Record<string, unknown>): FormationStepRecord => ({
+  formationId: String(row.formation_id),
+  stepId: String(row.step_id),
+  roleId: String(row.role_id),
+  kind: String(row.kind),
+  dependsOn: decodeDependencies(row.depends_on),
+  position: Number(row.position),
+  state: stepStateOf(row.state),
+  ...(row.active_run_id !== null && row.active_run_id !== undefined ? { activeRunId: String(row.active_run_id) } : {}),
+  attempts: Number(row.attempts),
+  ...(row.output_revision !== null && row.output_revision !== undefined ? { outputRevision: String(row.output_revision) } : {}),
+  ...(row.input_revision !== null && row.input_revision !== undefined ? { inputRevision: String(row.input_revision) } : {}),
+  ...(row.degraded_to !== null && row.degraded_to !== undefined ? { degradedTo: String(row.degraded_to) } : {}),
+  ...(row.escalation_level !== null && row.escalation_level !== undefined ? { escalationLevel: String(row.escalation_level) } : {}),
+  updatedAt: String(row.updated_at),
+});
+
+/** 用途：读 JSON 数组文本列；不是合法 JSON 数组即抛 FORMATION_ROW_INVALID。
+ *  参数：column 为列名，value 为行里的原始列值。
+ *  返回：原文文本。 */
+const decodeJsonArrayColumn = (column: string, value: unknown): string => {
+  const text = String(value);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new PlatformError('FORMATION_ROW_INVALID', column);
+  }
+  if (!Array.isArray(parsed)) throw new PlatformError('FORMATION_ROW_INVALID', column);
+  return text;
+};
+
+const decodeFormationRow = (row: Record<string, unknown>): FormationRecord => ({
+  formationId: String(row.formation_id),
+  workId: String(row.work_id),
+  runId: String(row.run_id),
+  scenarioId: String(row.scenario_id),
+  formationKind: String(row.formation_kind),
+  planRevision: Number(row.plan_revision),
+  state: String(row.state),
+  planId: String(row.plan_id),
+  planVersion: Number(row.plan_version),
+  maxConcurrency: Number(row.max_concurrency),
+  degradable: String(row.degradable),
+  degradations: decodeJsonArrayColumn('degradations', row.degradations),
+  resolutions: decodeJsonArrayColumn('resolutions', row.resolutions),
+  cancelRequested: Number(row.cancel_requested),
+  initiatedBy: row.initiated_by === null || row.initiated_by === undefined ? '' : String(row.initiated_by),
+  initiatorKind: row.initiator_kind === 'service' ? 'service' : 'operator',
+  createdAt: String(row.created_at),
+  updatedAt: String(row.updated_at),
+});
+
+/** 插入队形与其全部步骤。基础 9 列连同第 5 级编排列与发起人两列一次 INSERT 写全；停在更早级
+ *  的库没有这些列，按库内已有列裁剪（升级后存量行按建表缺省读回）。步骤行同理按 formation_steps
+ *  已有列裁剪，级别列缺失时只是不写该列。
+ *  不自带事务。副作用：formations 插一行、formation_steps 插 steps.length 行。 */
+export function formationInsert(db: DatabaseSync, formation: FormationRecord, steps: readonly FormationStepRecord[]): void {
+  const columns = db.prepare('PRAGMA table_info(formations)').all() as Array<{ name: string }>;
+  const present = new Set(columns.map((column) => column.name));
+  const stepColumns = (db.prepare('PRAGMA table_info(formation_steps)').all() as Array<{ name: string }>)
+    .map((column) => column.name);
+  const values = ([
+    ['formation_id', formation.formationId],
+    ['work_id', formation.workId],
+    ['run_id', formation.runId],
+    ['scenario_id', formation.scenarioId],
+    ['formation_kind', formation.formationKind],
+    ['plan_revision', formation.planRevision],
+    ['state', formation.state],
+    ['created_at', formation.createdAt],
+    ['updated_at', formation.updatedAt],
+    ['plan_id', formation.planId],
+    ['plan_version', formation.planVersion],
+    ['max_concurrency', formation.maxConcurrency],
+    ['degradable', formation.degradable],
+    ['degradations', formation.degradations],
+    ['resolutions', formation.resolutions],
+    ['cancel_requested', formation.cancelRequested],
+    ['initiated_by', formation.initiatedBy ?? null],
+    ['initiator_kind', formation.initiatorKind ?? 'operator'],
+  ] as Array<[string, string | number | null]>).filter(([column]) => present.has(column));
+  db.prepare(
+    `INSERT INTO formations(${values.map(([column]) => column).join(',')}) VALUES(${values.map(() => '?').join(',')})`,
+  ).run(...values.map(([, value]) => value));
+  const insertStep = db.prepare(
+    `INSERT INTO formation_steps(${stepColumns.join(',')}) VALUES(${stepColumns.map(() => '?').join(',')})`,
+  );
+  for (const step of steps) {
+    const stepValues: Array<[string, string | number | null]> = [
+      ['formation_id', step.formationId],
+      ['step_id', step.stepId],
+      ['role_id', step.roleId],
+      ['kind', step.kind],
+      ['depends_on', JSON.stringify(step.dependsOn)],
+      ['position', step.position],
+      ['state', step.state],
+      ['active_run_id', step.activeRunId ?? null],
+      ['attempts', step.attempts],
+      ['output_revision', step.outputRevision ?? null],
+      ['input_revision', step.inputRevision ?? null],
+      ['degraded_to', step.degradedTo ?? null],
+      ['escalation_level', step.escalationLevel ?? null],
+      ['updated_at', step.updatedAt],
+    ];
+    insertStep.run(...stepValues.filter(([column]) => stepColumns.includes(column)).map(([, value]) => value));
+  }
+}
+
+/** 读取队形与全部步骤（步骤按 position 升序）；队形不存在返回 undefined。只读。 */
+export function formationGet(db: DatabaseSync, formationId: string): FormationSnapshot | undefined {
+  const row = db.prepare('SELECT * FROM formations WHERE formation_id=?').get(formationId);
+  if (!row) return undefined;
+  return { formation: decodeFormationRow(row), steps: formationStepsList(db, formationId) };
+}
+
+/** 某 Work 的最新一个队形（创建时间倒序取一个，同刻按 formation_id 稳定排序）；没有返回 undefined。只读。 */
+export function formationLatestByWork(db: DatabaseSync, workId: string): FormationSnapshot | undefined {
+  const row = db
+    .prepare('SELECT * FROM formations WHERE work_id=? ORDER BY created_at DESC, formation_id DESC LIMIT 1')
+    .get(workId);
+  if (!row) return undefined;
+  return { formation: decodeFormationRow(row), steps: formationStepsList(db, String(row.formation_id)) };
+}
+
+/** 仍有至少一步处于非终态（PENDING/RUNNING/UNKNOWN）的队形，按创建时间升序。只读。
+ *  终态集合与 formation-executor 的 TERMINAL_STEP_STATES 同域：DONE/FAILED/CANCELLED/SKIPPED/DEGRADED。 */
+export function formationListActive(db: DatabaseSync): FormationSnapshot[] {
+  const placeholders = NON_TERMINAL_STEP_STATES.map((state) => `'${state}'`).join(',');
+  const rows = db
+    .prepare(
+      `SELECT * FROM formations WHERE formation_id IN (
+         SELECT formation_id FROM formation_steps WHERE state IN (${placeholders})
+       ) ORDER BY created_at, formation_id`,
+    )
+    .all();
+  return rows.map((row) => ({ formation: decodeFormationRow(row), steps: formationStepsList(db, String(row.formation_id)) }));
+}
+
+/** 认领步骤槽位：向 formation_step_claims 插一行（主键 (formation_id, step_id)），已有占用即
+ *  返回 false——RUNNING 与 UNKNOWN 的占用都靠这张表表达。步骤不存在（formations 里没有
+ *  该 (formation_id, step_id)）同样返回 false 且零写入。成功同时把步骤置 RUNNING、
+ *  active_run_id 记 runId、attempts 加一并更新 updated_at。不自带事务。
+ *  副作用：成功时 claims 插一行、steps 改一行；失败时零写入。 */
+export function formationStepClaim(db: DatabaseSync, formationId: string, stepId: string, runId: string): boolean {
+  const stepExists = db
+    .prepare('SELECT 1 AS one FROM formation_steps WHERE formation_id=? AND step_id=?')
+    .get(formationId, stepId);
+  if (!stepExists) return false;
+  const claimedAt = new Date().toISOString();
+  const result = db
+    .prepare('INSERT OR IGNORE INTO formation_step_claims(formation_id,step_id,run_id,claimed_at) VALUES(?,?,?,?)')
+    .run(formationId, stepId, runId, claimedAt);
+  if (Number(result.changes) === 0) return false;
+  db.prepare(
+    "UPDATE formation_steps SET state='RUNNING', active_run_id=?, attempts=attempts+1, updated_at=? WHERE formation_id=? AND step_id=?",
+  ).run(runId, claimedAt, formationId, stepId);
+  return true;
+}
+
+/** 释放步骤槽位：仅当 claims 行的 run_id 与传入一致才删除（旧 runId 晚到不释放、返回 false）。
+ *  成功时顺带清掉步骤上的 active_run_id；状态本身由 formationStepUpdate 按处置证据改。
+ *  不自带事务。副作用：成功时 claims 删一行、steps 改一行 active_run_id；失败时零写入。 */
+export function formationStepRelease(db: DatabaseSync, formationId: string, stepId: string, runId: string): boolean {
+  const result = db
+    .prepare('DELETE FROM formation_step_claims WHERE formation_id=? AND step_id=? AND run_id=?')
+    .run(formationId, stepId, runId);
+  if (Number(result.changes) === 0) return false;
+  db.prepare('UPDATE formation_steps SET active_run_id=NULL WHERE formation_id=? AND step_id=?')
+    .run(formationId, stepId);
+  return true;
+}
+
+/** 更新步骤的可达字段（state / active_run_id / 输入输出修订 / 降级目标 / 升级级别 / 尝试数），
+ *  updated_at 必带。
+ *  返回是否命中一行（步骤不存在返回 false）。不自带事务。副作用：至多改一行。 */
+export function formationStepUpdate(db: DatabaseSync, formationId: string, stepId: string, patch: FormationStepPatch): boolean {
+  const values: Array<string | number | null> = [];
+  const sets: string[] = [];
+  for (const entry of PATCH_COLUMNS) {
+    const value = patch[entry.key];
+    if (value === undefined) continue;
+    sets.push(`${entry.column}=?`);
+    values.push(value);
+  }
+  sets.push('updated_at=?');
+  values.push(patch.updatedAt);
+  const result = db.prepare(`UPDATE formation_steps SET ${sets.join(',')} WHERE formation_id=? AND step_id=?`)
+    .run(...values, formationId, stepId);
+  return Number(result.changes) === 1;
+}
+
+/** 某队形的全部步骤，按 position 升序（同位次按 step_id 稳定排序）；没有返回空数组。只读。 */
+export function formationStepsList(db: DatabaseSync, formationId: string): FormationStepRecord[] {
+  const rows = db.prepare('SELECT * FROM formation_steps WHERE formation_id=? ORDER BY position, step_id')
+    .all(formationId);
+  return rows.map((row) => decodeStepRow(row));
+}
+
+/** 追加一次交接记录；(formation_id, from_step, to_step, revision) 重复由 UNIQUE 当场拒绝
+ *  （原始 SqliteError 向上抛）。不自带事务。副作用：插一行。 */
+export function formationHandoffAppend(db: DatabaseSync, handoff: FormationHandoffRecord): void {
+  db.prepare(
+    'INSERT INTO formation_handoffs(handoff_id,formation_id,from_step,to_step,run_id,artifact_digest,revision,created_at) VALUES(?,?,?,?,?,?,?,?)',
+  ).run(
+    handoff.handoffId, handoff.formationId, handoff.fromStep, handoff.toStep, handoff.runId,
+    handoff.artifactDigest ?? null, handoff.revision, handoff.createdAt,
+  );
+}

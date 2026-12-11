@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
-import Prompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import Skills from '@deepseek-ai/dsh-skill';
 import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,8 +20,12 @@ test('dm-dvp mounts with the platform knowledge bundle and no dm-listing package
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = root;
   try {
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt needs the sessionProjections service chain, which this
+    // bundle cannot resolve; the prompt is not what this test mounts DVP against.
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
+    ctx.tools.setRoot(new NativeToolRegistry());
     await ctx.plugin(Skills);
     ctx.provide('clinicalKnowledgeSafetyChecker', createApprovedAbstractionChecker(
       dvpSeeds.map(seed => ({ abstraction: seed.abstraction, topics: seed.topics })),

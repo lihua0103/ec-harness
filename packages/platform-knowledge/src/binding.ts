@@ -107,6 +107,8 @@ export interface ReadPinnedInput {
   topics?: string[];
   offset?: number;
   limit?: number;
+  /** KNW-22：消费身份——已登记消费许可的修订必须带身份并通过判定才返回正文（其余修订不受影响）。 */
+  consumer?: import('./consumption/read-guard.js').ConsumptionConsumer;
 }
 
 /** 服务端按 runId 还原的关联：legacy=内嵌快照；binding=引用中心绑定（readPinned 用）。

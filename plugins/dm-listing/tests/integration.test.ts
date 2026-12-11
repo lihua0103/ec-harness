@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
-import Prompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import Skills from '@deepseek-ai/dsh-skill';
 import Questions from '@deepseek-ai/dsh-user-questions';
 import * as Plugin from '../src/index.ts';
@@ -18,7 +18,13 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
   const root=await mkdtemp(join(tmpdir(),'listing-platform-integration-')),previousHome=process.env.DSH_HOME;
   process.env.DSH_HOME=root;
   try{
-    await ctx.plugin(Prompt);await ctx.plugin(Tools);await ctx.plugin(Skills);await ctx.plugin(Questions);
+    // alpha.4 SystemPrompt needs the sessionProjections service chain, which this
+    // bundle cannot resolve; the prompt is not what this test mounts Listing against.
+    ctx.provide('systemPrompt',{tools:()=>()=>{}} satisfies Pick<Context['systemPrompt'],'tools'>);
+    await ctx.plugin(Tools);
+    // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
+    ctx.tools.setRoot(new NativeToolRegistry());
+    await ctx.plugin(Skills);await ctx.plugin(Questions);
     ctx.provide('clinicalKnowledgeSafetyChecker',createApprovedAbstractionChecker(
       listingSeeds.map(seed=>({abstraction:seed.abstraction,topics:seed.topics})),
     ));

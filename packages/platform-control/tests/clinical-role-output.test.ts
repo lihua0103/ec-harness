@@ -50,6 +50,11 @@ const hintsDraft = () => {
     displayName: 'fake listing',
     description: 'fake',
     knowledgePluginId: 'dm-listing',
+    accountability: {
+      businessOwner: 'clinical.dm',
+      capabilityLimits: ['控制面测试合成应用：不访问真实项目数据'],
+      acceptanceSamples: ['tests/clinical-role-output.test.ts'],
+    },
     clinicalRoleTopicHints: {
       dvp_check_sheet: ['review', 'data-management'],
       summary_report: ['project-management'],

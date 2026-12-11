@@ -4,7 +4,10 @@
  *
  * 在临时目录对合成 store 完整执行：
  *   backup → 逐项校验 → （篡改一个字节）→ verify 拒绝 → restore 被阻止 →
- *   从干净备份 restore → store/产物摘要与数据逐项核对 → 死信重放授权负测
+ *   从干净备份 restore → store/产物摘要与数据逐项核对 →
+ *   恢复代次栅栏（旧外发物作废、旧回执只作对账、代次倒退拒绝、旧命令重达不可 claim）→
+ *   审计锚点重设基线（知识库与库外锚点文件备份 → 时间点恢复后锚点领先 → 经批准 rebaseline → 再落锚点不触发回放）→
+ *   死信重放授权负测
  * 全程记录带时间戳的时间线（timeline.ndjson）与授权审计（audit.ndjson）。
  *
  * 用法：
@@ -36,16 +39,32 @@ const pkgRequire = createRequire(path.join(repoRoot, 'packages', 'platform-contr
 // ── 通过 tsx 注册 TS 加载钩子，直接 require .ts 源码 ──
 let backupMod;
 let policyMod;
+let storeMod;
+let fenceMod;
+let epochMod;
+let knowledgeMod;
+let anchorFileMod;
 try {
   pkgRequire('tsx/cjs/api').register();
   backupMod = require(path.join(repoRoot, 'packages', 'platform-control', 'src', 'backup.ts'));
   policyMod = require(path.join(repoRoot, 'packages', 'platform-control', 'src', 'policy.ts'));
+  storeMod = require(path.join(repoRoot, 'packages', 'platform-control', 'src', 'store.ts'));
+  fenceMod = require(path.join(repoRoot, 'packages', 'platform-control', 'src', 'recovery', 'epoch-fence.ts'));
+  epochMod = require(path.join(repoRoot, 'packages', 'platform-control', 'src', 'recovery', 'recovery-epoch.ts'));
+  // TC-NFR-19 ⑤：知识库与库外锚点同用生产源码（不另写一份锚点逻辑）。
+  knowledgeMod = require(path.join(repoRoot, 'packages', 'platform-knowledge', 'src', 'store.ts'));
+  anchorFileMod = require(path.join(repoRoot, 'packages', 'platform-knowledge', 'src', 'audit-anchor-file.ts'));
 } catch (error) {
   console.error('[D27] 无法加载平台源码（需要 packages/platform-control 下的 tsx）:', error);
   process.exit(2);
 }
 const { backupControlStore, verifyBackup, restoreBackup, authorizeOpsReplay } = backupMod;
 const { LocalOperatorPolicy } = policyMod;
+const { PlatformStore } = storeMod;
+const { installRecoveryFence, readRecoveryFence, recoveryPermitVerdict } = fenceMod;
+const { advanceRecoveryEpoch, readRecoveryEpoch } = epochMod;
+const { KnowledgeStore } = knowledgeMod;
+const { FileAuditAnchorSink } = anchorFileMod;
 const { DatabaseSync } = require('node:sqlite');
 
 const args = process.argv.slice(2);
@@ -59,6 +78,37 @@ const existsSync = (p) => fs.existsSync(p);
 const timeline = [];
 const audit = [];
 const failures = [];
+
+/** 演练用的操作者主体与「恢复前在途」合成行身份（同一个合成 Run）。 */
+const DRILL_ACTOR = 'session:d27-drill';
+const IN_FLIGHT = {
+  runId: 'run-002',
+  messageId: 'dispatch-run-002',
+  permitId: 'permit-d27-001',
+  launchId: 'launch-d27-001',
+};
+/** 完成屏障的最小形状：本演练不推进 Run 状态，只要求记录体可被正规写口接受。 */
+const EMPTY_BARRIER = { inputsSettled: false, descendantsDone: false, artifactsRegistered: false, cleanedUp: false };
+
+/** 恢复代次栅栏一步的各断言名（09b-a…f），导出给自测核对步骤清单。 */
+const FENCE_STEPS = {
+  install: '09b-a 恢复后安装栅栏：作废范围覆盖恢复前在途 Run',
+  supersede: '09b-b 旧代次外发物作废：outbox 转 DEAD、许可转 REVOKED（旧许可不能再外发）',
+  receipt: '09b-c 旧代次回执判定为只作对账证据',
+  regress: '09b-d 代次倒退拒绝安装',
+  redelivery: '09b-e 旧命令重达不可 claim：旧外发消息仍是 DEAD',
+  idempotent: '09b-f 同一代次重复安装零计数（幂等）',
+};
+
+/** TC-NFR-19 ⑤ 审计锚点重设基线一步的各断言名（09c-a…c）。 */
+const ANCHOR_STEPS = {
+  backup: '09c-a 知识库与库外审计锚点文件纳入备份并记摘要',
+  rebaseline: '09c-b 时间点恢复后经批准重设锚点基线：head/total 与恢复库一致且无库外锚点问题',
+  reland: '09c-c 重设基线后再落锚点不触发回放守卫（库外锚点文件续写、链仍有效）',
+};
+
+/** 演练合成凭据：重设基线必须带非空批准凭据引用（生产口径只记标识、不记正文）。 */
+const ANCHOR_TICKET = 'DRILL-TC-NFR-19-20261211';
 
 function record(step, status, detail) {
   const entry = { at: new Date().toISOString(), step, status, ...(detail === undefined ? {} : { detail }) };
@@ -76,31 +126,117 @@ function check(condition, step, detail) {
   return false;
 }
 
-function seedSyntheticStore(storePath) {
+/** 最小 Run 记录：满足 runs 行约束即可，状态由调用方指定。 */
+function runRecord(runId, state, at) {
+  return {
+    runId,
+    workId: 'work-001',
+    appId: 'app-d27',
+    appVersion: '1.0.0',
+    releaseDigest: 'digest-d27',
+    planDigest: 'plan-d27',
+    inputDigest: 'input-d27',
+    input: {},
+    model: null,
+    dispatchedThrough: null,
+    result: null,
+    snapshot: { runId, state, revision: 1, cancelRequested: false, fencingToken: 0, barrier: EMPTY_BARRIER },
+    createdAt: at,
+    updatedAt: at,
+  };
+}
+
+/** 用 PlatformStore 的正规写口建合成 store：Work/Run 行与三条「恢复前在途」行
+ *  （同属 run-002、代次均为缺省 0），不写裸 SQL。 */
+function seedSyntheticStore(storePath, at) {
+  const store = new PlatformStore(storePath);
+  try {
+    store.workInsert({
+      workId: 'work-001',
+      projectId: 'project-d27',
+      appId: 'app-d27',
+      appVersion: '1.0.0',
+      title: 'D27 合成工作',
+      createdBy: DRILL_ACTOR,
+      state: 'ACTIVE',
+      createdAt: at,
+      updatedAt: at,
+    });
+    store.runInsert(runRecord('run-001', 'SUCCEEDED', at));
+    store.runInsert(runRecord(IN_FLIGHT.runId, 'QUEUED', at));
+    // 三条在途行：待发外发消息、未消费许可、在跑 launch，都在恢复前第 0 代。
+    store.outboxEnqueue(IN_FLIGHT.runId, at);
+    store.spawnPermitGrant({
+      permitId: IN_FLIGHT.permitId,
+      runId: IN_FLIGHT.runId,
+      launchId: IN_FLIGHT.launchId,
+      fencingToken: 1,
+      grantedAt: at,
+    });
+    store.attemptInsert({
+      launchId: IN_FLIGHT.launchId,
+      runId: IN_FLIGHT.runId,
+      fencingToken: 1,
+      state: 'RUNNING',
+      startedAt: at,
+    });
+  } finally {
+    store.close();
+  }
+}
+
+/** 恢复前的库内状态：已采纳第 0 代栅栏、从未恢复过。恢复后推进旁车代次，
+ *  安装才会走 RECOVERY 分支（旧代次在途外发物作废）而不是首装盖章。 */
+function adoptFenceAtZero(storePath, at) {
   const db = new DatabaseSync(storePath);
   try {
-    // 备份入口（P0-1）只接受带平台身份的库：application_id/user_version 全 0 会被拒绝。
-    // 这里是合成控制面库，因此写入控制面自己的身份，而不是绕过校验。
-    db.exec('PRAGMA application_id=1162038092; PRAGMA user_version=1;');
-    db.exec('PRAGMA journal_mode=WAL');
-    db.exec('CREATE TABLE works (work_id TEXT PRIMARY KEY, title TEXT)');
-    db.exec('CREATE TABLE runs (run_id TEXT PRIMARY KEY, work_id TEXT, state TEXT, goal TEXT)');
-    const insertWork = db.prepare('INSERT INTO works (work_id, title) VALUES (?, ?)');
-    const insertRun = db.prepare('INSERT INTO runs (run_id, work_id, state, goal) VALUES (?, ?, ?, ?)');
-    insertWork.run('work-001', 'D27 合成工作');
-    insertRun.run('run-001', 'work-001', 'SUCCEEDED', '演练目标一');
-    insertRun.run('run-002', 'work-001', 'QUEUED', '演练目标二');
+    db.exec('PRAGMA busy_timeout=5000');
+    return installRecoveryFence(db, { authorityEpoch: 0, actor: DRILL_ACTOR, now: at, reason: 'DRILL_SEED_ADOPT' });
   } finally {
     db.close();
+  }
+}
+
+/** TC-NFR-19 ⑤：合成知识库 + 库外锚点文件（照 seedSyntheticStore 的做法，走生产写口）。
+ *  锚点文件落在知识库目录**之外**（root/anchor-store/），与生产「库外受控位置」一致；
+ *  先写两条审计事件再落两个锚点，作为「备份时点」的锚点面状态。 */
+function seedSyntheticKnowledge(knowledgePath, anchorPath) {
+  const store = new KnowledgeStore(knowledgePath);
+  try {
+    store.setExternalAuditAnchorSink(new FileAuditAnchorSink(anchorPath));
+    store.event('kn-evt-001', 1, 'KNOWLEDGE_REGISTERED', { note: 'drill seed 1' });
+    store.event('kn-evt-002', 1, 'KNOWLEDGE_REGISTERED', { note: 'drill seed 2' });
+    store.recordAuditAnchor('drill-seed-anchor-1');
+    store.recordAuditAnchor('drill-seed-anchor-2');
+  } finally {
+    store.close();
+  }
+}
+
+/** 备份之后知识库继续前进：库外锚点文件已见证更多锚点，而备份里的库仍停在备份时点。
+ *  时间点恢复后即「库外锚点领先库内」——正是需要经批准重设基线的场景。 */
+function driftKnowledgeAfterBackup(knowledgePath, anchorPath) {
+  const store = new KnowledgeStore(knowledgePath);
+  try {
+    store.setExternalAuditAnchorSink(new FileAuditAnchorSink(anchorPath));
+    store.event('kn-evt-003', 1, 'KNOWLEDGE_REGISTERED', { note: 'drill post-backup 3' });
+    store.event('kn-evt-004', 1, 'KNOWLEDGE_REGISTERED', { note: 'drill post-backup 4' });
+    store.recordAuditAnchor('drill-post-backup-anchor-1');
+    store.recordAuditAnchor('drill-post-backup-anchor-2');
+  } finally {
+    store.close();
   }
 }
 
 function readRows(storePath) {
   const db = new DatabaseSync(storePath);
   try {
-    const works = db.prepare('SELECT work_id, title FROM works ORDER BY work_id').all();
-    const runs = db.prepare('SELECT run_id, work_id, state, goal FROM runs ORDER BY run_id').all();
-    return { works, runs };
+    const works = db.prepare('SELECT work_id, state FROM works ORDER BY work_id').all();
+    const runs = db.prepare('SELECT run_id, work_id, state FROM runs ORDER BY run_id').all();
+    const outbox = db.prepare('SELECT message_id, state, last_error FROM outbox_messages ORDER BY message_id').all();
+    const permits = db.prepare('SELECT permit_id, state FROM spawn_permits ORDER BY permit_id').all();
+    const attempts = db.prepare('SELECT launch_id, state FROM launch_attempts ORDER BY launch_id').all();
+    return { works, runs, outbox, permits, attempts };
   } finally {
     db.close();
   }
@@ -121,11 +257,19 @@ async function main() {
     const artifactA = Buffer.from('sealed artifact payload — D27');
     fs.writeFileSync(path.join(artifactsRoot, 'a.bin'), artifactA);
     fs.writeFileSync(path.join(artifactsRoot, 'b.txt'), 'second artifact');
-    seedSyntheticStore(storePath);
+    const seedAt = new Date().toISOString();
+    seedSyntheticStore(storePath, seedAt);
+    // 备份前先让库采纳第 0 代栅栏：库内已有栅栏行，恢复后的安装才会走 RECOVERY 分支。
+    adoptFenceAtZero(storePath, seedAt);
     const originalRows = readRows(storePath);
     record('00 合成 store 就绪', 'PASS', {
       works: originalRows.works.length,
       runs: originalRows.runs.length,
+      inFlight: {
+        outbox: originalRows.outbox.map((row) => `${row.message_id}:${row.state}`),
+        permits: originalRows.permits.map((row) => `${row.permit_id}:${row.state}`),
+        attempts: originalRows.attempts.map((row) => `${row.launch_id}:${row.state}`),
+      },
       storeSha256: sha256(fs.readFileSync(storePath)),
     });
 
@@ -210,6 +354,245 @@ async function main() {
       { works: restoredRows.works.length, runs: restoredRows.runs.length },
     );
 
+    // ── 9b. 恢复代次栅栏：旧外发物作废、旧回执只作对账、代次倒退拒绝、旧命令重达不可 claim ──
+    const fenceNow = new Date().toISOString();
+    const fenceDb = new DatabaseSync(restoredStore);
+    let liveStore;
+    try {
+      fenceDb.exec('PRAGMA busy_timeout=5000');
+      const fenceBefore = readRecoveryFence(fenceDb);
+      // 旁车代次在库外：恢复只换库文件，因此恢复库的旁车仍是备份时的 0 代，推进一次得到新权威代次。
+      const epochBefore = readRecoveryEpoch(restoredStore).epoch;
+      advanceRecoveryEpoch(restoredStore, { reason: 'DRILL_POST_RESTORE', actor: DRILL_ACTOR, at: fenceNow });
+      const authorityEpoch = readRecoveryEpoch(restoredStore).epoch;
+      const installReport = installRecoveryFence(fenceDb, {
+        authorityEpoch,
+        actor: DRILL_ACTOR,
+        now: fenceNow,
+        reason: 'DRILL_POST_RESTORE',
+      });
+      // 库内已有栅栏行（备份前已采纳第 0 代）→ 权威代次更大即 RECOVERY；从未装过才是首装。
+      const expectedKind = fenceBefore ? 'RECOVERY' : 'FIRST_ADOPTION';
+      check(
+        installReport.kind === expectedKind && installReport.supersededRunIds.includes(IN_FLIGHT.runId),
+        FENCE_STEPS.install,
+        {
+          fenceBeforeEpoch: fenceBefore ? fenceBefore.installedEpoch : null,
+          sidecarEpochBefore: epochBefore,
+          authorityEpoch,
+          kind: installReport.kind,
+          expectedKind,
+          fromEpoch: installReport.fromEpoch,
+          toEpoch: installReport.toEpoch,
+          supersededRunIds: installReport.supersededRunIds,
+        },
+      );
+
+      // b/e 走生产读口：旧外发消息与许可的终态、以及「旧命令重达」时能否被 claim。
+      liveStore = new PlatformStore(restoredStore);
+      const deadOutbox = liveStore.outboxGet(IN_FLIGHT.messageId);
+      const revokedPermit = liveStore.spawnPermit(IN_FLIGHT.launchId);
+      check(
+        deadOutbox !== undefined
+          && deadOutbox.state === 'DEAD'
+          && deadOutbox.lastError === 'RECOVERY_EPOCH_SUPERSEDED'
+          && revokedPermit !== undefined
+          && revokedPermit.state === 'REVOKED',
+        FENCE_STEPS.supersede,
+        {
+          outbox: deadOutbox ? { messageId: deadOutbox.messageId, state: deadOutbox.state, lastError: deadOutbox.lastError } : null,
+          permit: revokedPermit ? { permitId: revokedPermit.permitId, state: revokedPermit.state, reason: revokedPermit.reason } : null,
+          outboxSuperseded: installReport.outbox.superseded,
+          permitsSuperseded: installReport.permits.superseded,
+        },
+      );
+
+      const receiptVerdict = recoveryPermitVerdict(readRecoveryFence(fenceDb), 0, 'receipt');
+      check(receiptVerdict === 'RECONCILE_ONLY', FENCE_STEPS.receipt, {
+        installedEpoch: readRecoveryFence(fenceDb).installedEpoch,
+        itemEpoch: 0,
+        kind: 'receipt',
+        verdict: receiptVerdict,
+      });
+
+      let regressedCode = '';
+      try {
+        installRecoveryFence(fenceDb, { authorityEpoch: authorityEpoch - 1, actor: DRILL_ACTOR, now: fenceNow });
+      } catch (error) {
+        regressedCode = error && error.code ? String(error.code) : 'THROWN';
+      }
+      check(regressedCode === 'RECOVERY_EPOCH_REGRESSED', FENCE_STEPS.regress, {
+        attemptedEpoch: authorityEpoch - 1,
+        installedEpoch: readRecoveryFence(fenceDb).installedEpoch,
+        code: regressedCode,
+      });
+
+      // 旧命令重达：按生产的 claim 口实际试一次，旧消息不得被领走，状态仍是 DEAD。
+      const claimedAfterRecovery = liveStore.outboxClaim('d27-drill-redelivery', fenceNow, 10, 30_000);
+      const redeliveredOutbox = liveStore.outboxGet(IN_FLIGHT.messageId);
+      check(
+        !claimedAfterRecovery.some((message) => message.messageId === IN_FLIGHT.messageId)
+          && redeliveredOutbox !== undefined
+          && redeliveredOutbox.state === 'DEAD',
+        FENCE_STEPS.redelivery,
+        {
+          claimedMessageIds: claimedAfterRecovery.map((message) => message.messageId),
+          outboxState: redeliveredOutbox ? redeliveredOutbox.state : null,
+        },
+      );
+
+      // 同一代次重复安装：不写任何行、不作废任何东西（幂等）。
+      const idleReport = installRecoveryFence(fenceDb, { authorityEpoch, actor: DRILL_ACTOR, now: fenceNow });
+      check(
+        idleReport.fromEpoch === authorityEpoch
+          && idleReport.toEpoch === authorityEpoch
+          && idleReport.outbox.superseded === 0
+          && idleReport.permits.superseded === 0
+          && idleReport.outbox.stamped === 0
+          && idleReport.permits.stamped === 0
+          && idleReport.openLaunches.stamped === 0
+          && idleReport.openLaunches.supersededLaunchIds.length === 0
+          && idleReport.supersededRunIds.length === 0,
+        FENCE_STEPS.idempotent,
+        {
+          kind: idleReport.kind,
+          fromEpoch: idleReport.fromEpoch,
+          toEpoch: idleReport.toEpoch,
+          outbox: idleReport.outbox,
+          permits: idleReport.permits,
+          openLaunches: idleReport.openLaunches,
+          supersededRunIds: idleReport.supersededRunIds,
+        },
+      );
+    } finally {
+      if (liveStore) liveStore.close();
+      fenceDb.close();
+    }
+
+    // ── 9c. TC-NFR-19 ⑤：审计锚点重设基线（知识库 + 库外锚点文件的时间点恢复） ──
+    //   架构 01:640「锚点文件纳入备份清单；从时间点恢复之后要按经批准重设基线流程对齐，
+    //   否则下一次落锚点会因回放检测而失败关闭」；需求 OPS-03 / STG-07。
+    //   演练不依赖运行中的知识服务：直接加载生产 KnowledgeStore / FileAuditAnchorSink，
+    //   调同一个 auditAnchorRebaseline（与 HTTP /audit/anchor/rebaseline 同实现）。
+    const knowledgePath = path.join(root, 'knowledge-live', 'knowledge.sqlite');
+    const anchorPath = path.join(root, 'anchor-store', 'audit-anchor.jsonl');
+    fs.mkdirSync(path.dirname(knowledgePath), { recursive: true });
+    fs.mkdirSync(path.dirname(anchorPath), { recursive: true });
+    seedSyntheticKnowledge(knowledgePath, anchorPath);
+    const anchorDigestAtBackup = sha256(fs.readFileSync(anchorPath));
+
+    // 备份：知识库走生产 backupControlStore 的 knowledgeStorePath（进 manifest.knowledge），
+    // 库外锚点文件不在该清单内 → 演练脚本单独复制进同一备份目录并记摘要（对齐 STG-07）。
+    const knowledgeBackupDir = path.join(root, 'backup-knowledge');
+    const knowledgeBackup = await backupControlStore({
+      storePath,
+      knowledgeStorePath: knowledgePath,
+      outDir: knowledgeBackupDir,
+    });
+    fs.copyFileSync(anchorPath, path.join(knowledgeBackupDir, 'audit-anchor.jsonl'));
+    const anchorBackupDigest = sha256(fs.readFileSync(path.join(knowledgeBackupDir, 'audit-anchor.jsonl')));
+
+    // 备份之后库外锚点继续前进（时间点恢复的真实形态：库被回滚，库外受控文件保留全部见证）。
+    driftKnowledgeAfterBackup(knowledgePath, anchorPath);
+    const anchorDigestAfterDrift = sha256(fs.readFileSync(anchorPath));
+
+    // 恢复：只把知识库恢复到备份时点；库外锚点文件留在受控位置不动。
+    const knowledgeRestoreRoot = path.join(root, 'restore-knowledge');
+    await restoreBackup({
+      backupDir: knowledgeBackupDir,
+      targetStorePath: path.join(knowledgeRestoreRoot, 'control.sqlite'),
+      targetKnowledgePath: path.join(knowledgeRestoreRoot, 'knowledge.sqlite'),
+    });
+    const restoredKnowledgePath = path.join(knowledgeRestoreRoot, 'knowledge.sqlite');
+    check(
+      knowledgeBackup.manifest.knowledge !== undefined
+        && sha256(fs.readFileSync(restoredKnowledgePath)) === knowledgeBackup.manifest.knowledge.digest
+        && anchorBackupDigest === anchorDigestAtBackup,
+      ANCHOR_STEPS.backup,
+      {
+        knowledgeManifestDigest: knowledgeBackup.manifest.knowledge ? knowledgeBackup.manifest.knowledge.digest : null,
+        knowledgeBackupBytes: knowledgeBackup.manifest.knowledge ? knowledgeBackup.manifest.knowledge.bytes : null,
+        anchorBackupDigest,
+        anchorDigestAtBackup,
+        anchorDigestAfterDrift,
+        anchorBackupFile: 'audit-anchor.jsonl',
+      },
+    );
+
+    // 恢复库 + 未回滚的锚点文件：库外已见证、库内缺失 → 校验必须失败关闭（重设基线的前置事实）。
+    const restoredKnowledge = new KnowledgeStore(restoredKnowledgePath);
+    let rebaselineReport;
+    let preRebaselineProblems = [];
+    let preRebaselineHead = { headSequence: 0, total: 0 };
+    let postRebaselineProblems = [];
+    try {
+      restoredKnowledge.setExternalAuditAnchorSink(new FileAuditAnchorSink(anchorPath));
+      const preVerdict = restoredKnowledge.verifyAuditChain();
+      preRebaselineProblems = preVerdict.problems;
+      preRebaselineHead = { headSequence: preVerdict.headSequence, total: preVerdict.total };
+      rebaselineReport = restoredKnowledge.auditAnchorRebaseline('DRILL_TC_NFR_19 时间点恢复后重设审计锚点基线', ANCHOR_TICKET);
+      postRebaselineProblems = restoredKnowledge.verifyAuditChain().problems;
+    } finally {
+      restoredKnowledge.close();
+    }
+    const externalProblemsAfter = postRebaselineProblems.filter(
+      (code) => code.startsWith('EXTERNAL_ANCHOR_') || code === 'TRUNCATED_BELOW_EXTERNAL_ANCHOR',
+    );
+    check(
+      preRebaselineProblems.includes('EXTERNAL_ANCHOR_MISSING_IN_DB')
+        && rebaselineReport.superseded.length > 0
+        && rebaselineReport.head.headSequence === preRebaselineHead.headSequence
+        && rebaselineReport.head.total === preRebaselineHead.total
+        && rebaselineReport.fileEntries > preRebaselineHead.total
+        && externalProblemsAfter.length === 0,
+      ANCHOR_STEPS.rebaseline,
+      {
+        preRebaselineProblems,
+        superseded: rebaselineReport.superseded,
+        head: rebaselineReport.head,
+        restoredHead: preRebaselineHead,
+        fileEntries: rebaselineReport.fileEntries,
+        ticket: ANCHOR_TICKET,
+        postRebaselineProblems,
+      },
+    );
+
+    // 重设基线后再落锚点：库内 anchor_id 已越过锚点文件里的最大 id，回放守卫不应触发。
+    const relanded = new KnowledgeStore(restoredKnowledgePath);
+    let relandError = '';
+    let relandAnchorId = null;
+    let relandChainValid = false;
+    let relandExternalLive = 0;
+    try {
+      relanded.setExternalAuditAnchorSink(new FileAuditAnchorSink(anchorPath));
+      try {
+        relandAnchorId = relanded.recordAuditAnchor('drill-post-rebaseline-anchor').anchorId;
+      } catch (error) {
+        relandError = error instanceof Error ? error.message : String(error);
+      }
+      const verdict = relanded.verifyAuditChain();
+      relandChainValid = verdict.chainValid === true;
+      relandExternalLive = verdict.external ? verdict.external.live : 0;
+    } finally {
+      relanded.close();
+    }
+    check(
+      relandError === ''
+        && typeof relandAnchorId === 'number'
+        && relandAnchorId > Math.max(0, ...rebaselineReport.superseded)
+        && relandChainValid
+        && relandExternalLive > 0,
+      ANCHOR_STEPS.reland,
+      {
+        relandedAnchorId: relandAnchorId,
+        supersededMax: Math.max(0, ...rebaselineReport.superseded),
+        relandError,
+        chainValid: relandChainValid,
+        externalLive: relandExternalLive,
+        anchorFileEntries: fs.readFileSync(anchorPath, 'utf8').split('\n').filter((line) => line.length > 0).length,
+      },
+    );
+
     // ── 8. 死信重放授权负测：操作者放行、服务主体拒绝，均留审计 ──
     const policy = new LocalOperatorPolicy();
     const operatorPrincipal = { actorId: 'session:d27-drill', kind: 'operator' };
@@ -251,6 +634,14 @@ async function main() {
       evidenceDir,
       storeDigest: backup.manifest.store.digest,
       artifactFiles: backup.manifest.artifacts ? backup.manifest.artifacts.files : 0,
+      knowledgeDigest: knowledgeBackup.manifest.knowledge ? knowledgeBackup.manifest.knowledge.digest : null,
+      anchorFileDigest: anchorBackupDigest,
+      anchorRebaseline: {
+        ticket: ANCHOR_TICKET,
+        superseded: rebaselineReport.superseded,
+        head: rebaselineReport.head,
+        fileEntries: rebaselineReport.fileEntries,
+      },
     };
     fs.writeFileSync(path.join(evidenceDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
     console.log('\n[D27] 演练摘要:', JSON.stringify(summary, null, 2));
@@ -271,4 +662,7 @@ async function main() {
   }
 }
 
-main();
+// 直接运行才演练；被自测 require 时只导出步骤清单与入口。
+if (require.main === module) main();
+
+module.exports = { main, FENCE_STEPS, ANCHOR_STEPS, IN_FLIGHT };

@@ -1,0 +1,15 @@
+{
+  "ticket": "H06-03",
+  "decision": "ACCEPTED",
+  "stage": "simulation",
+  "scope": "许可证图复核与 SBOM 的模拟复核范围",
+  "signer": "simulation:legal-chen",
+  "role": "LEGAL_OR_SUPPLY_CHAIN",
+  "date": "2026-12-11",
+  "evidence_ref": "evidence/h06-03/sbom.json + evidence/h06-03/license-review.md",
+  "levels": [
+    "T"
+  ],
+  "targetLevel": "T",
+  "note": "模拟签署，仅用于流程验证，不构成任何担责证据；真实签署须由具名人员完成"
+}

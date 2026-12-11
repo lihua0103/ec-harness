@@ -14,6 +14,11 @@
     "containsRealPatientData": false,
     "containsRealClinicalBodyText": false,
     "publicSourceCoordinatesOnly": true,
+    "generationAgentAccess": "denied",
+    "audience": [
+      "D25",
+      "D37"
+    ],
     "blindIsolation": "blind/ 仅 D25/D37 评阅人可读，禁止生成 Agent，不进模型可读范围与公共 CI 日志",
     "changeControl": "任何变更须受控再冻结：改内容→重算摘要→更新本清单→verify.mjs 全绿",
     "thresholdsDeferredTo": "docs/DEV-D06-QA-TRACEABILITY.md TH-xx（留空待签）"

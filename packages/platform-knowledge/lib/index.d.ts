@@ -1,6 +1,13 @@
 /** Platform knowledge bundle entry: exports the core service, contracts and schema types. */
 export * from './service.js';
 export * from './schema.js';
+export * from './claims/claim-digest.js';
+export * from './claims/activation-evidence.js';
+export * from './consumption/license.js';
+export * from './consumption/activation.js';
+export * from './triage/learning-triage.js';
+export * from './usage/usage-facts.js';
+export * from './lens/validation-lens.js';
 export * from './safety.js';
 export * from './hygiene.js';
 export * from './manifest.js';

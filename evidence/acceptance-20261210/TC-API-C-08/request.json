@@ -1,0 +1,10 @@
+[
+  {
+    "step": "T5 PUT /api/works/:id/draft 过期 expectedRevision",
+    "template": "T5",
+    "method": "PUT",
+    "path": "/api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft",
+    "bodyDigest": "{\"text\":\"acceptance draft\",\"expectedRevision\":9999}",
+    "credentials": "未携带凭据"
+  }
+]

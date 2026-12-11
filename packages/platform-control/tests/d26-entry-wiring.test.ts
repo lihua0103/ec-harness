@@ -7,8 +7,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
-import Prompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import * as Plugin from '../src/cordis.ts';
 import { PlatformControlService, type ScenarioAdmissionRequest } from '../src/service.js';
 import { PlatformError } from '../src/registry.js';
@@ -284,8 +284,11 @@ test('D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参�
   process.env.DSH_HOME = root;
   const ctx = new Context();
   try {
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt 需要 sessionProjections 服务链，测试装配解析不到；本用例不依赖 prompt 内容。
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 工具查找经挂载的根注册表解析，与宿主一致装上原生注册表。
+    ctx.tools.setRoot(new NativeToolRegistry());
     const fiber = ctx.plugin(Plugin);
     await fiber;
     const service = ctx.platformControl;

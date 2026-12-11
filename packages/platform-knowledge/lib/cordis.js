@@ -1,6 +1,6 @@
 // src/cordis.ts
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { resolve } from "node:path";
 
 // src/schema.ts
@@ -196,6 +196,108 @@ function checkSafeAbstraction(value, checker, topics = []) {
   }
 }
 
+// src/authority/authority-meta.ts
+var AUTHORITY_CATEGORIES = [
+  "regulation",
+  "sop",
+  "template",
+  "method",
+  "project-decision",
+  "defect-pattern"
+];
+var AUTHORITY_CONDITION_FIELDS = [
+  "jurisdiction",
+  "projectId",
+  "edcFamily",
+  "edcVersion",
+  "studyType",
+  "phase",
+  "design",
+  "therapeuticArea",
+  "deliveryLanguage",
+  "protocolVersion",
+  "alsVersion"
+];
+var AUTHORITY_KEYS = [
+  "category",
+  "authority",
+  "jurisdiction",
+  "effectiveFrom",
+  "expiresAt",
+  "currency",
+  "conditions",
+  "supportedActions",
+  "evidence",
+  "templateSlots"
+];
+var DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+function fail(code) {
+  throw new Error(code);
+}
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function parseStringList(value, key, maxItems, maxLength, codePrefix = "KNOWLEDGE_AUTHORITY_INVALID") {
+  if (!Array.isArray(value) || !value.length || value.length > maxItems) fail(`${codePrefix}:${key}`);
+  return value.map((item) => {
+    if (typeof item !== "string" || !item.trim() || item.length > maxLength) fail(`${codePrefix}:${key}`);
+    return item;
+  });
+}
+function parseAuthorityDate(value, key) {
+  if (typeof value !== "string" || !DATE_PATTERN.test(value)) fail(`KNOWLEDGE_AUTHORITY_DATES_INVALID:${key}`);
+  const parsed = /* @__PURE__ */ new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) fail(`KNOWLEDGE_AUTHORITY_DATES_INVALID:${key}`);
+  return value;
+}
+function parseAuthorityCondition(value) {
+  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "field,op,value")
+    fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID");
+  const field = AUTHORITY_CONDITION_FIELDS.find((candidate) => candidate === value.field);
+  if (!field) fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID:field");
+  if (value.op === "eq") {
+    if (typeof value.value !== "string" || !value.value.trim() || value.value.length > 200)
+      fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID:value");
+    return { field, op: "eq", value: value.value };
+  }
+  if (value.op === "in") {
+    const values = parseStringList(value.value, "value", 32, 200, "KNOWLEDGE_AUTHORITY_CONDITION_INVALID");
+    return { field, op: "in", value: values };
+  }
+  return fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID:op");
+}
+function parseKnowledgeAuthority(value) {
+  if (!isPlainObject(value)) fail("KNOWLEDGE_AUTHORITY_INVALID");
+  const unknownKey = Object.keys(value).find((key) => !AUTHORITY_KEYS.includes(key));
+  if (unknownKey !== void 0) fail(`KNOWLEDGE_AUTHORITY_INVALID:${unknownKey}`);
+  const category = AUTHORITY_CATEGORIES.find((candidate) => candidate === value.category);
+  if (!category) fail("KNOWLEDGE_AUTHORITY_INVALID:category");
+  if (typeof value.authority !== "string" || !value.authority.trim() || value.authority.length > 200)
+    fail("KNOWLEDGE_AUTHORITY_INVALID:authority");
+  const result = { category, authority: value.authority };
+  if (value.jurisdiction !== void 0) result.jurisdiction = parseStringList(value.jurisdiction, "jurisdiction", 32, 64);
+  const effectiveFrom = value.effectiveFrom === void 0 ? void 0 : parseAuthorityDate(value.effectiveFrom, "effectiveFrom");
+  const expiresAt = value.expiresAt === void 0 ? void 0 : parseAuthorityDate(value.expiresAt, "expiresAt");
+  if (effectiveFrom !== void 0 && expiresAt !== void 0 && effectiveFrom > expiresAt)
+    fail("KNOWLEDGE_AUTHORITY_DATES_INVALID:order");
+  if (effectiveFrom !== void 0) result.effectiveFrom = effectiveFrom;
+  if (expiresAt !== void 0) result.expiresAt = expiresAt;
+  if (value.currency !== void 0) {
+    const currency = value.currency === "verified" ? "verified" : value.currency === "unknown" ? "unknown" : fail("KNOWLEDGE_AUTHORITY_INVALID:currency");
+    result.currency = currency;
+  }
+  if (value.conditions !== void 0) {
+    if (!Array.isArray(value.conditions) || value.conditions.length > 64) fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID");
+    result.conditions = value.conditions.map(parseAuthorityCondition);
+  }
+  if (value.supportedActions !== void 0)
+    result.supportedActions = parseStringList(value.supportedActions, "supportedActions", 32, 200);
+  if (value.evidence !== void 0) result.evidence = parseStringList(value.evidence, "evidence", 64, 512);
+  if (value.templateSlots !== void 0) result.templateSlots = parseStringList(value.templateSlots, "templateSlots", 64, 200);
+  if (category === "template" && !result.templateSlots) fail("KNOWLEDGE_AUTHORITY_INVALID:templateSlots");
+  return result;
+}
+
 // src/schema.ts
 var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
 function canonical(value) {
@@ -316,6 +418,9 @@ function normalizeDraft(value) {
     const cardMeta = parseCardMeta(value.cardMeta);
     if (cardMeta) result.cardMeta = cardMeta;
   }
+  if (value.authority !== void 0 && value.authority !== null) {
+    result.authority = parseKnowledgeAuthority(value.authority);
+  }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;
 }
@@ -424,23 +529,23 @@ var TOP_LEVEL = /* @__PURE__ */ new Set([
   "clinicalRoleRequirements",
   "pluginVersion"
 ]);
-function fail(code) {
+function fail2(code) {
   throw new Error(code);
 }
 var object = (value, code) => {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype)
-    fail(code);
+    fail2(code);
   return value;
 };
 var unknownKeys = (value, allowed, code) => {
-  for (const key of Object.keys(value)) if (!allowed.has(key)) fail(`${code}:${key}`);
+  for (const key of Object.keys(value)) if (!allowed.has(key)) fail2(`${code}:${key}`);
 };
 var nonEmpty = (value, max = 4096) => {
-  if (typeof value !== "string" || !value.trim() || value.length > max) fail("KNOWLEDGE_MANIFEST_TEXT_INVALID");
+  if (typeof value !== "string" || !value.trim() || value.length > max) fail2("KNOWLEDGE_MANIFEST_TEXT_INVALID");
   return value.trim();
 };
 var identifierList = (value, code, max = 128) => {
-  if (!Array.isArray(value) || value.length > max) fail(code);
+  if (!Array.isArray(value) || value.length > max) fail2(code);
   for (const item of value) identifier(item);
   return [...new Set(value)];
 };
@@ -458,14 +563,14 @@ var deepFreeze = (value) => {
 function parseKnowledgeManifest(value) {
   const raw = object(value, "KNOWLEDGE_MANIFEST_INVALID");
   unknownKeys(raw, TOP_LEVEL, "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
-  if (raw.schemaVersion !== KNOWLEDGE_MANIFEST_SCHEMA_VERSION) fail("KNOWLEDGE_MANIFEST_SCHEMA_UNSUPPORTED");
+  if (raw.schemaVersion !== KNOWLEDGE_MANIFEST_SCHEMA_VERSION) fail2("KNOWLEDGE_MANIFEST_SCHEMA_UNSUPPORTED");
   const pluginId = identifierValue(raw.pluginId);
   const owner = nonEmpty(raw.owner, 200);
   const source = nonEmpty(raw.source, 512);
   const taxonomyRaw = object(raw.taxonomy, "KNOWLEDGE_MANIFEST_TAXONOMY_INVALID");
   unknownKeys(taxonomyRaw, /* @__PURE__ */ new Set(["topics", "scenarioAliases"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
   const topics = identifierList(taxonomyRaw.topics, "KNOWLEDGE_MANIFEST_TOPICS_INVALID");
-  if (!topics.length) fail("KNOWLEDGE_MANIFEST_TOPICS_INVALID");
+  if (!topics.length) fail2("KNOWLEDGE_MANIFEST_TOPICS_INVALID");
   const scenarioAliases = {};
   if (taxonomyRaw.scenarioAliases !== void 0) {
     const aliases = object(taxonomyRaw.scenarioAliases, "KNOWLEDGE_MANIFEST_ALIAS_INVALID");
@@ -475,7 +580,7 @@ function parseKnowledgeManifest(value) {
     }
   }
   const seedsRaw = raw.seeds;
-  if (!Array.isArray(seedsRaw) || seedsRaw.length > 512) fail("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+  if (!Array.isArray(seedsRaw) || seedsRaw.length > 512) fail2("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
   const seeds = [];
   for (const entry of seedsRaw) {
     const seed = object(entry, "KNOWLEDGE_MANIFEST_SEEDS_INVALID");
@@ -483,7 +588,7 @@ function parseKnowledgeManifest(value) {
     const knowledgeId = identifierValue(seed.knowledgeId);
     const seedTopics = identifierList(seed.topics, "KNOWLEDGE_MANIFEST_SEEDS_INVALID");
     if (seed.claims !== void 0 && (!Number.isSafeInteger(seed.claims) || seed.claims < 0))
-      fail("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+      fail2("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
     if (seed.validator !== void 0) identifier(seed.validator);
     seeds.push({
       knowledgeId,
@@ -492,15 +597,15 @@ function parseKnowledgeManifest(value) {
       ...seed.validator !== void 0 ? { validator: seed.validator } : {}
     });
   }
-  if (new Set(seeds.map((seed) => seed.knowledgeId)).size !== seeds.length) fail("KNOWLEDGE_MANIFEST_SEEDS_DUPLICATE");
+  if (new Set(seeds.map((seed) => seed.knowledgeId)).size !== seeds.length) fail2("KNOWLEDGE_MANIFEST_SEEDS_DUPLICATE");
   const validatorsRaw = raw.validators;
-  if (!Array.isArray(validatorsRaw) || validatorsRaw.length > 64) fail("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+  if (!Array.isArray(validatorsRaw) || validatorsRaw.length > 64) fail2("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
   const validators = [];
   for (const entry of validatorsRaw) {
     const validator = object(entry, "KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
     unknownKeys(validator, /* @__PURE__ */ new Set(["id", "version", "covers"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     const covers = identifierList(validator.covers, "KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
-    if (!covers.length) fail("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+    if (!covers.length) fail2("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
     validators.push({
       id: identifierValue(validator.id),
       version: identifierValue(validator.version),
@@ -508,41 +613,41 @@ function parseKnowledgeManifest(value) {
     });
   }
   if (new Set(validators.map((validator) => validator.id)).size !== validators.length)
-    fail("KNOWLEDGE_MANIFEST_VALIDATORS_DUPLICATE");
+    fail2("KNOWLEDGE_MANIFEST_VALIDATORS_DUPLICATE");
   for (const seed of seeds) {
     if (!seed.validator) continue;
     const validator = validators.find((entry) => entry.id === seed.validator);
-    if (!validator || !validator.covers.includes(seed.knowledgeId)) fail("KNOWLEDGE_MANIFEST_VALIDATOR_UNBOUND");
+    if (!validator || !validator.covers.includes(seed.knowledgeId)) fail2("KNOWLEDGE_MANIFEST_VALIDATOR_UNBOUND");
   }
   const capabilitiesRaw = raw.capabilities;
-  if (!Array.isArray(capabilitiesRaw) || capabilitiesRaw.length > 128) fail("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+  if (!Array.isArray(capabilitiesRaw) || capabilitiesRaw.length > 128) fail2("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
   const capabilities = capabilitiesRaw.map((entry) => {
     const capability = object(entry, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
     unknownKeys(capability, /* @__PURE__ */ new Set(["tool", "topics"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(capability.tool), topics: identifierList(capability.topics, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID") };
   });
   const noMethodRaw = raw.noMethodKnowledge ?? [];
-  if (!Array.isArray(noMethodRaw) || noMethodRaw.length > 128) fail("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+  if (!Array.isArray(noMethodRaw) || noMethodRaw.length > 128) fail2("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
   const noMethodKnowledge = noMethodRaw.map((entry) => {
     const capability = object(entry, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
     unknownKeys(capability, /* @__PURE__ */ new Set(["tool", "reason"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(capability.tool), reason: nonEmpty(capability.reason, 512) };
   });
-  if (!seeds.length && !capabilities.length) fail("KNOWLEDGE_MANIFEST_EMPTY");
+  if (!seeds.length && !capabilities.length) fail2("KNOWLEDGE_MANIFEST_EMPTY");
   const agentRaw = object(raw.agent, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
   unknownKeys(agentRaw, /* @__PURE__ */ new Set(["id", "version", "owner", "topics", "tools", "noMethodTools"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
   const agentTopics = identifierList(agentRaw.topics, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
-  if (!agentTopics.length) fail("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  if (!agentTopics.length) fail2("KNOWLEDGE_MANIFEST_AGENT_INVALID");
   const agentTools = Array.isArray(agentRaw.tools) ? agentRaw.tools.map((entry) => {
     const tool = object(entry, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
     unknownKeys(tool, /* @__PURE__ */ new Set(["tool", "topics"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(tool.tool), topics: identifierList(tool.topics, "KNOWLEDGE_MANIFEST_AGENT_INVALID") };
-  }) : fail("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  }) : fail2("KNOWLEDGE_MANIFEST_AGENT_INVALID");
   const agentNoMethod = Array.isArray(agentRaw.noMethodTools) ? agentRaw.noMethodTools.map((entry) => {
     const tool = object(entry, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
     unknownKeys(tool, /* @__PURE__ */ new Set(["tool", "reason"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(tool.tool), reason: nonEmpty(tool.reason, 512) };
-  }) : fail("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  }) : fail2("KNOWLEDGE_MANIFEST_AGENT_INVALID");
   const agent = {
     id: identifierValue(agentRaw.id),
     version: identifierValue(agentRaw.version),
@@ -553,9 +658,9 @@ function parseKnowledgeManifest(value) {
   };
   const feedbackRaw = object(raw.feedback, "KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   unknownKeys(feedbackRaw, /* @__PURE__ */ new Set(["events", "projectionVersion"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
-  if (!Array.isArray(feedbackRaw.events) || !feedbackRaw.events.length) fail("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+  if (!Array.isArray(feedbackRaw.events) || !feedbackRaw.events.length) fail2("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   for (const event of feedbackRaw.events) {
-    if (!FEEDBACK_EVENTS.includes(event)) fail("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+    if (!FEEDBACK_EVENTS.includes(event)) fail2("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   }
   const feedback2 = {
     events: [...new Set(feedbackRaw.events)],
@@ -564,15 +669,15 @@ function parseKnowledgeManifest(value) {
   const goldenRaw = object(raw.goldenSet, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
   unknownKeys(goldenRaw, /* @__PURE__ */ new Set(["id", "version", "cases"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
   if (!Array.isArray(goldenRaw.cases) || !goldenRaw.cases.length || goldenRaw.cases.length > 256)
-    fail("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    fail2("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
   const cases = goldenRaw.cases.map((entry) => {
     const item = object(entry, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
     unknownKeys(item, /* @__PURE__ */ new Set(["query", "expect", "expectEmpty"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     const query = nonEmpty(item.query, 512);
     const expect = item.expect === void 0 ? [] : identifierList(item.expect, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
     const expectEmpty = item.expectEmpty === true;
-    if (!expect.length && !expectEmpty) fail("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
-    if (expect.length && expectEmpty) fail("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    if (!expect.length && !expectEmpty) fail2("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    if (expect.length && expectEmpty) fail2("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
     return { query, expect, ...expectEmpty ? { expectEmpty } : {} };
   });
   let corpus;
@@ -591,18 +696,18 @@ function parseKnowledgeManifest(value) {
     if (scopeRaw.projects === "all") scope.projects = "all";
     else {
       const projects = identifierList(scopeRaw.projects, "KNOWLEDGE_MANIFEST_SCOPE_INVALID");
-      if (!projects.length) fail("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+      if (!projects.length) fail2("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
       scope.projects = projects;
     }
   }
-  if (!scope.orgId && !scope.region && scope.projects === void 0) fail("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+  if (!scope.orgId && !scope.region && scope.projects === void 0) fail2("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
   const clinicalRoles = raw.clinicalRoles === void 0 ? void 0 : (() => {
     if (!Array.isArray(raw.clinicalRoles) || raw.clinicalRoles.length > 128)
-      fail("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
+      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
     const roles = raw.clinicalRoles.map((entry) => {
       const role = object(entry, "KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
       unknownKeys(role, /* @__PURE__ */ new Set(["id", "version", "topics", "capabilities", "priority", "guidance"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
-      if (!Number.isSafeInteger(role.priority)) fail("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
+      if (!Number.isSafeInteger(role.priority)) fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
       return {
         id: identifierValue(role.id),
         version: identifierValue(role.version),
@@ -613,19 +718,19 @@ function parseKnowledgeManifest(value) {
       };
     });
     if (new Set(roles.map((role) => `${role.id}@${role.version}`)).size !== roles.length)
-      fail("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_DUPLICATE");
+      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_DUPLICATE");
     return roles;
   })();
   const clinicalRoleRequirements = raw.clinicalRoleRequirements === void 0 ? void 0 : (() => {
     if (!Array.isArray(raw.clinicalRoleRequirements) || raw.clinicalRoleRequirements.length > 128)
-      fail("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
+      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
     const requirements = raw.clinicalRoleRequirements.map((entry) => {
       const requirement = object(entry, "KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
       unknownKeys(requirement, /* @__PURE__ */ new Set(["id", "version"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
       return { id: identifierValue(requirement.id), version: identifierValue(requirement.version) };
     });
     if (new Set(requirements.map((item) => `${item.id}@${item.version}`)).size !== requirements.length)
-      fail("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
+      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
     return requirements;
   })();
   return deepFreeze({
@@ -653,7 +758,7 @@ function parseKnowledgeManifest(value) {
   });
 }
 function nonEmptyList(value, code) {
-  if (!Array.isArray(value) || !value.length || value.length > 64) fail(code);
+  if (!Array.isArray(value) || !value.length || value.length > 64) fail2(code);
   const list2 = value.map((item) => nonEmpty(item, 512));
   return [...new Set(list2)];
 }
@@ -753,7 +858,7 @@ var KnowledgeAgentRegistry = class {
 };
 
 // src/service.ts
-import { randomUUID as randomUUID8, createHash as createHash6 } from "node:crypto";
+import { randomUUID as randomUUID8, createHash as createHash8 } from "node:crypto";
 
 // src/hygiene.ts
 var NOT_IN_PATH = `\\s"'<>|\uFF0C\u3002\uFF1B`;
@@ -801,13 +906,422 @@ function abstractionText(value) {
 
 // src/store.ts
 import { DatabaseSync } from "node:sqlite";
-import { createHash as createHash3, randomUUID } from "node:crypto";
+import { createHash as createHash4, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+// src/schema-governance.ts
+function createTaxonomyTerms(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS taxonomy_terms(
+    taxonomy_version TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    term_id TEXT NOT NULL,
+    dimension TEXT NOT NULL,
+    parent_term_id TEXT,
+    primary_language TEXT NOT NULL,
+    names TEXT NOT NULL,
+    aliases TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active','deprecated')),
+    replaced_by TEXT,
+    owner TEXT NOT NULL,
+    issued_by TEXT NOT NULL,
+    PRIMARY KEY(taxonomy_version, namespace, term_id)
+  ) STRICT;`);
+}
+function createTaxonomyBindings(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS taxonomy_bindings(
+    namespace TEXT NOT NULL,
+    term_id TEXT NOT NULL,
+    taxonomy_version TEXT NOT NULL,
+    ref_kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    PRIMARY KEY(namespace, term_id, taxonomy_version, ref_kind, ref_id)
+  ) STRICT;`);
+}
+function createKnowledgeSources(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_sources(
+    source_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    authority TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    locator_digest TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    rights TEXT NOT NULL,
+    body_class TEXT NOT NULL CHECK(body_class IN ('generic','project')),
+    supersedes TEXT,
+    derived_from TEXT,
+    registered_by TEXT NOT NULL,
+    registered_at TEXT NOT NULL,
+    PRIMARY KEY(source_id, revision)
+  ) STRICT;`);
+}
+function createKnowledgeSourceLinks(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_source_links(
+    chunk_id INTEGER NOT NULL,
+    source_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY(chunk_id, source_id, revision)
+  ) STRICT;`);
+}
+function applyGovernanceSchema(db) {
+  createTaxonomyTerms(db);
+  createTaxonomyBindings(db);
+  createKnowledgeSources(db);
+  createKnowledgeSourceLinks(db);
+}
+
+// src/schema-profile.ts
+function createProjectProfiles(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS project_profiles(
+    project_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    document TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    protocol_version TEXT NOT NULL,
+    als_version TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('draft','confirmed')),
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(project_id, revision)
+  ) STRICT;`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS pp_input_digest ON project_profiles(project_id, input_digest);`);
+  db.exec(`CREATE INDEX IF NOT EXISTS pp_project_revision ON project_profiles(project_id, revision DESC);`);
+}
+function createProfileAudit(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS profile_audit(
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    field TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;`);
+}
+function applyProfileSchema(db) {
+  createProjectProfiles(db);
+  createProfileAudit(db);
+}
+
+// src/schema-consumption.ts
+function createRevisionLifecycles(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS revision_lifecycles(
+    knowledge_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    lifecycle TEXT NOT NULL CHECK(lifecycle IN ('CANDIDATE','ACTIVE','WITHDRAWN')),
+    activation TEXT,
+    decided_by TEXT,
+    decision_ref TEXT,
+    decided_at TEXT,
+    PRIMARY KEY(knowledge_id, revision)
+  ) STRICT;`);
+}
+function createConsumptionLicenses(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS consumption_licenses(
+    license_id TEXT PRIMARY KEY,
+    knowledge_id TEXT,
+    revision INTEGER,
+    subject TEXT,
+    role TEXT,
+    purpose TEXT,
+    region TEXT,
+    project_id TEXT,
+    not_before TEXT,
+    not_after TEXT,
+    document TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;`);
+  db.exec(`CREATE INDEX IF NOT EXISTS consumption_licenses_by_revision ON consumption_licenses(knowledge_id, revision);`);
+}
+function applyConsumptionSchema(db) {
+  createRevisionLifecycles(db);
+  createConsumptionLicenses(db);
+}
+
+// src/consumption/consumption-store.ts
+import { createHash as createHash3 } from "node:crypto";
+
+// src/claims/claim-digest.ts
+var ClaimDigestError = class extends Error {
+  code;
+  constructor(code) {
+    super(code);
+    this.name = "ClaimDigestError";
+    this.code = code;
+  }
+};
+function contentDigest(body) {
+  return digest(body);
+}
+function claimDigest(claim) {
+  return digest({
+    claimId: claim.claimId,
+    claim: claim.claim,
+    checkType: claim.checkType,
+    ...claim.checkArgs !== void 0 ? { checkArgs: claim.checkArgs } : {}
+  });
+}
+function claimSetDigest(claims) {
+  if (claims.length === 0) throw new ClaimDigestError("CLAIM_SET_EMPTY");
+  const claimIds = /* @__PURE__ */ new Set();
+  for (const claim of claims) {
+    if (typeof claim.claimId !== "string" || !claim.claimId.trim()) throw new ClaimDigestError("CLAIM_ID_INVALID");
+    if (claimIds.has(claim.claimId)) throw new ClaimDigestError("CLAIM_ID_DUPLICATE");
+    claimIds.add(claim.claimId);
+  }
+  const digests = claims.map(claimDigest).sort();
+  return digest(digests);
+}
+function coverageDigest(input) {
+  return digest({
+    knowledgeId: input.knowledgeId,
+    candidateRevision: input.candidateRevision,
+    contentDigest: input.contentDigest,
+    claimSetDigest: input.claimSetDigest,
+    suiteId: input.suiteId,
+    suiteVersion: input.suiteVersion,
+    caseIds: [...input.caseIds].sort(),
+    expectedDigests: [...input.expectedDigests].sort()
+  });
+}
+
+// src/consumption/consumption-store.ts
+function toLifecycleRecord(row) {
+  return {
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    lifecycle: String(row.lifecycle),
+    activation: row.activation === null ? null : JSON.parse(String(row.activation)),
+    decidedBy: String(row.decided_by),
+    decisionRef: String(row.decision_ref),
+    decidedAt: String(row.decided_at)
+  };
+}
+function toLicenseRecord(row) {
+  return {
+    licenseId: String(row.license_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    license: JSON.parse(String(row.document)),
+    createdAt: String(row.created_at)
+  };
+}
+function licenseIdOf(document) {
+  return createHash3("sha256").update(document).digest("hex");
+}
+function createConsumptionStore(db) {
+  const putLifecycle = db.prepare(
+    `INSERT INTO revision_lifecycles(knowledge_id,revision,lifecycle,activation,decided_by,decision_ref,decided_at)
+     VALUES(?,?,?,?,?,?,?)
+     ON CONFLICT(knowledge_id,revision) DO UPDATE SET
+       lifecycle=excluded.lifecycle,activation=excluded.activation,
+       decided_by=excluded.decided_by,decision_ref=excluded.decision_ref,decided_at=excluded.decided_at`
+  );
+  const getLifecycle = db.prepare("SELECT * FROM revision_lifecycles WHERE knowledge_id=? AND revision=?");
+  const hasLicense = db.prepare("SELECT 1 AS present FROM consumption_licenses WHERE license_id=?");
+  const insertLicense = db.prepare(
+    `INSERT INTO consumption_licenses(license_id,knowledge_id,revision,subject,role,purpose,region,project_id,not_before,not_after,document,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
+  );
+  const listLicenses = db.prepare(
+    "SELECT * FROM consumption_licenses WHERE knowledge_id=? AND revision=? ORDER BY created_at, license_id"
+  );
+  return {
+    lifecyclePut(record) {
+      putLifecycle.run(
+        record.knowledgeId,
+        record.revision,
+        record.lifecycle,
+        record.activation === null ? null : canonical(record.activation),
+        record.decidedBy,
+        record.decisionRef,
+        record.decidedAt
+      );
+    },
+    lifecycleGet(knowledgeId, revision) {
+      const row = getLifecycle.get(knowledgeId, revision);
+      return row === void 0 ? void 0 : toLifecycleRecord(row);
+    },
+    licenseInsert(knowledgeId, license, createdAt) {
+      const document = canonical(license);
+      const licenseId = licenseIdOf(document);
+      if (hasLicense.get(licenseId) !== void 0) return { licenseId, inserted: false };
+      insertLicense.run(
+        licenseId,
+        knowledgeId,
+        license.revision,
+        license.subject,
+        license.role,
+        license.purpose,
+        license.region,
+        license.projectId ?? null,
+        license.notBefore,
+        license.notAfter,
+        document,
+        createdAt
+      );
+      return { licenseId, inserted: true };
+    },
+    licenseList(knowledgeId, revision) {
+      return listLicenses.all(knowledgeId, revision).map(toLicenseRecord);
+    }
+  };
+}
+
+// src/profile/project-profile.ts
+var PROFILE_FIELD_KEYS = [
+  "edcFamily",
+  "edcVersion",
+  "studyType",
+  "phase",
+  "design",
+  "visitStructureSummary",
+  "therapeuticArea",
+  "deliveryLanguage",
+  "protocolVersion",
+  "alsVersion"
+];
+function profileError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function assertClosedKeys(value, allowed) {
+  const expected = [...allowed].sort().join(",");
+  const actual = Object.keys(value).sort().join(",");
+  if (actual !== expected) throw profileError("PROFILE_INVALID", `\u6863\u6848\u952E\u5C01\u95ED\uFF08\u671F\u671B ${expected}\uFF0C\u5B9E\u9645 ${actual || "\u7A7A"}\uFF09`);
+}
+function parseProfileEvidence(value) {
+  if (!Array.isArray(value)) throw profileError("PROFILE_INVALID", "\u6863\u6848\u5B57\u6BB5\u8BC1\u636E\u5FC5\u987B\u4E3A\u6570\u7EC4");
+  return value.map((item) => {
+    if (!isRecord(item)) throw profileError("PROFILE_INVALID", "\u6863\u6848\u8BC1\u636E\u6761\u76EE\u5FC5\u987B\u4E3A\u5BF9\u8C61");
+    assertClosedKeys(item, ["kind", "locator", "digest"]);
+    if (item.kind !== "protocol" && item.kind !== "als") throw profileError("PROFILE_INVALID", "\u6863\u6848\u8BC1\u636E kind \u53EA\u5141\u8BB8 protocol/als");
+    if (typeof item.locator !== "string" || !item.locator.trim()) throw profileError("PROFILE_INVALID", "\u6863\u6848\u8BC1\u636E locator \u5FC5\u987B\u4E3A\u975E\u7A7A\u5B57\u7B26\u4E32");
+    if (typeof item.digest !== "string" || !item.digest.trim()) throw profileError("PROFILE_INVALID", "\u6863\u6848\u8BC1\u636E digest \u5FC5\u987B\u4E3A\u975E\u7A7A\u5B57\u7B26\u4E32");
+    return { kind: item.kind, locator: item.locator, digest: item.digest };
+  });
+}
+function parseField(key, value) {
+  if (!isRecord(value)) throw profileError("PROFILE_INVALID", `\u6863\u6848\u5B57\u6BB5 ${key} \u5FC5\u987B\u4E3A\u5BF9\u8C61`);
+  assertClosedKeys(value, ["value", "confidence", "evidence"]);
+  if (typeof value.value !== "string" && value.value !== null) throw profileError("PROFILE_INVALID", `\u6863\u6848\u5B57\u6BB5 ${key} \u7684 value \u975E\u5B57\u7B26\u4E32`);
+  if (value.confidence !== "high" && value.confidence !== "low" && value.confidence !== "unknown")
+    throw profileError("PROFILE_INVALID", `\u6863\u6848\u5B57\u6BB5 ${key} \u7684\u7F6E\u4FE1\u5EA6\u975E\u679A\u4E3E`);
+  return { value: value.value, confidence: value.confidence, evidence: parseProfileEvidence(value.evidence) };
+}
+function parseProjectProfile(document) {
+  if (!isRecord(document)) throw profileError("PROFILE_INVALID", "\u9879\u76EE\u6863\u6848\u5FC5\u987B\u4E3A\u5BF9\u8C61");
+  assertClosedKeys(document, PROFILE_FIELD_KEYS);
+  return {
+    edcFamily: parseField("edcFamily", document.edcFamily),
+    edcVersion: parseField("edcVersion", document.edcVersion),
+    studyType: parseField("studyType", document.studyType),
+    phase: parseField("phase", document.phase),
+    design: parseField("design", document.design),
+    visitStructureSummary: parseField("visitStructureSummary", document.visitStructureSummary),
+    therapeuticArea: parseField("therapeuticArea", document.therapeuticArea),
+    deliveryLanguage: parseField("deliveryLanguage", document.deliveryLanguage),
+    protocolVersion: parseField("protocolVersion", document.protocolVersion),
+    alsVersion: parseField("alsVersion", document.alsVersion)
+  };
+}
+function toEdcProjectContext(profile) {
+  const field = profile.edcFamily;
+  return { edcFamily: field.confidence === "high" && field.value !== null ? field.value : null };
+}
+
+// src/profile/confirm.ts
+function profileConfirmError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+function maxRevisionOf(db, projectId) {
+  const row = db.prepare("SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?").get(projectId);
+  return row && typeof row === "object" && "max_revision" in row ? Number(row.max_revision) : 0;
+}
+function rowToRecord(projectId, revision, row) {
+  let document;
+  try {
+    document = JSON.parse(String(row.document));
+  } catch {
+    throw profileConfirmError("PROFILE_DOCUMENT_CORRUPT", `\u6863\u6848\u4FEE\u8BA2 ${projectId}@${revision} \u6587\u6863\u4E0D\u53EF\u89E3\u6790`);
+  }
+  return {
+    projectId,
+    revision,
+    document: parseProjectProfile(document),
+    inputDigest: String(row.input_digest),
+    protocolVersion: String(row.protocol_version),
+    alsVersion: String(row.als_version),
+    status: row.status === "confirmed" ? "confirmed" : "draft",
+    actor: String(row.actor),
+    createdAt: String(row.created_at)
+  };
+}
+function readRevision(db, projectId, revision) {
+  const row = db.prepare("SELECT document,input_digest,protocol_version,als_version,status,actor,created_at FROM project_profiles WHERE project_id=? AND revision=?").get(projectId, revision);
+  if (!row || typeof row !== "object") return void 0;
+  return rowToRecord(projectId, revision, row);
+}
+function confirmProfile(db, input) {
+  identifier(input.projectId);
+  identifier(input.actor);
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1)
+    throw profileConfirmError("PROFILE_REVISION_INVALID", "revision \u5FC5\u987B\u4E3A\u6B63\u6574\u6570");
+  if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 512)
+    throw profileConfirmError("PROFILE_INVALID", "\u786E\u8BA4\u539F\u56E0\u5FC5\u987B\u4E3A\u975E\u7A7A\u4E14\u4E0D\u8D85\u8FC7 512 \u5B57\u7B26\u7684\u5B57\u7B26\u4E32");
+  const existing = readRevision(db, input.projectId, input.revision);
+  if (!existing) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
+  if (input.revision !== maxRevisionOf(db, input.projectId))
+    throw profileConfirmError("PROFILE_REVISION_NOT_LATEST", `\u53EA\u6709\u6700\u65B0\u4FEE\u8BA2\u53EF\u786E\u8BA4: ${input.projectId}@${input.revision}`);
+  if (existing.actor === input.actor) throw profileConfirmError("PROFILE_CONFIRM_SELF_APPROVAL", "\u672C\u4EBA\u4E0D\u80FD\u786E\u8BA4\u81EA\u5DF1\u4EA7\u51FA\u7684\u6863\u6848\u4FEE\u8BA2");
+  if (existing.status === "confirmed") return existing;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=?").run(input.projectId, input.revision);
+    db.prepare("INSERT INTO profile_audit(project_id,revision,action,field,actor,reason,created_at) VALUES(?,?,?,?,?,?,?)").run(
+      input.projectId,
+      input.revision,
+      "confirm",
+      "",
+      input.actor,
+      input.reason,
+      (/* @__PURE__ */ new Date()).toISOString()
+    );
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  const confirmed = readRevision(db, input.projectId, input.revision);
+  if (!confirmed) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
+  return confirmed;
+}
+function resolveRetrievalProfile(db, projectId) {
+  identifier(projectId);
+  const latest = maxRevisionOf(db, projectId);
+  if (latest === 0) return void 0;
+  const confirmedRow = db.prepare("SELECT revision FROM project_profiles WHERE project_id=? AND status='confirmed' ORDER BY revision DESC LIMIT 1").get(projectId);
+  const confirmedRevision = confirmedRow && typeof confirmedRow === "object" && "revision" in confirmedRow ? Number(confirmedRow.revision) : 0;
+  const chosenRevision = confirmedRevision > 0 ? confirmedRevision : latest;
+  const record = readRevision(db, projectId, chosenRevision);
+  if (!record) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${projectId}@${chosenRevision}`);
+  return {
+    profile: record.document,
+    revision: chosenRevision,
+    status: record.status,
+    ...chosenRevision < latest ? { pendingRevision: latest } : {}
+  };
+}
+
+// src/store.ts
 var APPLICATION_ID = 1162038091;
-var AUDIT_GENESIS = createHash3("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+var AUDIT_GENESIS = createHash4("sha256").update("knowledge-audit-genesis-v12").digest("hex");
 function auditEventHash(prevHash, id, revision, operation, details, createdAt) {
-  return createHash3("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
+  return createHash4("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
 }
 var AUDIT_ANCHOR_INTERVAL = 128;
 var entryFingerprint = (entry) => JSON.stringify([entry.kind, entry.storeId, entry.at, entry.kind === "anchor" && entry.anchor ? entry.anchor.anchorId : null, entry.ticket ?? null, entry.reason]);
@@ -823,7 +1337,7 @@ var anchorFaultCode = (error) => {
   const code = error instanceof Error ? error.message : "";
   return ANCHOR_FAULT_CODES.has(code) ? code : "KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE";
 };
-var SCHEMA_VERSION = 15;
+var SCHEMA_VERSION = 18;
 function searchText(record) {
   const parts = [
     record.knowledgeId,
@@ -1069,6 +1583,8 @@ var KnowledgeStore = class {
   ftsEnabled;
   /** 文档语料 FTS 是否可用。 */
   chunksFtsEnabled;
+  /** v18（KNW-22）：消费数据面读写面——修订生命周期与消费许可。 */
+  consumption;
   constructor(path) {
     this.dbPath = path;
     this.assetsDir = join(dirname(path), "knowledge-assets");
@@ -1523,6 +2039,10 @@ var KnowledgeStore = class {
         }
       }
       this.migrateLegacyTemplates();
+      applyGovernanceSchema(this.db);
+      applyProfileSchema(this.db);
+      applyConsumptionSchema(this.db);
+      this.consumption = createConsumptionStore(this.db);
       this.db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`);
     } catch (error) {
       this.db.close();
@@ -2012,6 +2532,31 @@ var KnowledgeStore = class {
       `SELECT r.* FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => "?").join(",")})
       ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC LIMIT ?`
     ).all(...args).map((row) => this.decode(row));
+  }
+  /**
+   * 覆盖矩阵供数（只读精简行）：指定状态的全部记录，不分页（不受 listByStates 的 500 条上限截断）；
+   * 只取展开事实行所需的列，cardMeta 用 json_extract 从 body 内取切片，不整行解码。
+   * 租户口径与 listByStates 相同：带归属的行必须一致，NULL 旧行在未提供对应过滤值时可见。
+   */
+  listStatesLean(states, tenant) {
+    const stateList = [...new Set(states)];
+    if (stateList.length === 0) return [];
+    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
+    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+    const args = [...stateList];
+    if (tenant?.orgId !== void 0) args.push(tenant.orgId);
+    if (tenant?.region !== void 0) args.push(tenant.region);
+    return this.db.prepare(
+      `SELECT r.id,r.revision,r.state,r.plugin_id,json_extract(r.body,'$.cardMeta') AS card_meta
+      FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => "?").join(",")})
+      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC`
+    ).all(...args).map((row) => ({
+      pluginId: String(row.plugin_id ?? ""),
+      knowledgeId: String(row.id),
+      revision: Number(row.revision),
+      state: String(row.state),
+      cardMeta: row.card_meta === null ? null : JSON.parse(String(row.card_meta))
+    }));
   }
   /**
    * 全文检索：匹配、作用域、状态、标签过滤、按 id 取最新命中修订、排序（作用域级别 → bm25 → id）
@@ -3094,10 +3639,19 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
   backup(targetPath) {
     this.db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
   }
+  // ---------- 项目档案（PRJ-07）：确认与检索用档案的薄转发 ----------
+  /** 项目档案确认（PRJ-07）：转发 confirmProfile——规则校验与 confirm 审计同一事务。 */
+  confirmProjectProfile(input) {
+    return confirmProfile(this.db, input);
+  }
+  /** 检索用档案（PRJ-07）：转发 resolveRetrievalProfile——最新 confirmed 修订，无则最新 draft。 */
+  profileForRetrieval(projectId) {
+    return resolveRetrievalProfile(this.db, projectId);
+  }
 };
 
 // src/corpus.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 var HEADING = /^(#{1,6})\s+(.*)$/;
 function detectLocale(text2) {
   const cjk = text2.match(/[　-鿿豈-﫿＀-￯]/g)?.length ?? 0;
@@ -3147,7 +3701,7 @@ function chunkMarkdown(text2) {
 function documentEntry(docPath, text2) {
   return {
     docPath,
-    docDigest: createHash4("sha256").update(text2, "utf8").digest("hex"),
+    docDigest: createHash5("sha256").update(text2, "utf8").digest("hex"),
     chunks: chunkMarkdown(text2).map((chunk) => ({ ...chunk, locale: detectLocale(chunk.body) }))
   };
 }
@@ -3325,7 +3879,7 @@ function verifySnapshotDigest(snapshot) {
 }
 
 // src/retrieval.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 var RUN_INPUT_MANIFEST_INVALID = "RUN_INPUT_MANIFEST_INVALID";
 var MANIFEST_KEYS = ["artifacts", "digest"];
 var ARTIFACT_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
@@ -3338,7 +3892,7 @@ var canonicalJson = (value) => JSON.stringify(value, (_key, item) => {
   }
   return item;
 });
-var sha256 = (value) => createHash5("sha256").update(canonicalJson(value)).digest("hex");
+var sha256 = (value) => createHash6("sha256").update(canonicalJson(value)).digest("hex");
 var normalizeArtifacts = (value) => {
   if (!Array.isArray(value) || value.length < 1 || value.length > MANIFEST_MAX_ARTIFACTS) {
     throw new Error(RUN_INPUT_MANIFEST_INVALID);
@@ -3544,6 +4098,235 @@ function isExpired(bind, nowMs = Date.now()) {
   return Number.isFinite(until) && nowMs >= until;
 }
 
+// src/applicability/edc-families.ts
+var EDC_WILDCARD = "any";
+
+// src/applicability/edc-narrowing.ts
+function narrowingKey(value) {
+  return value.normalize("NFKC").trim().toLowerCase();
+}
+function narrowByEdc(card, project) {
+  const declared = card.appliesTo?.edcFamilies;
+  const projectKey = project.edcFamily === null ? null : narrowingKey(project.edcFamily);
+  const legacyRaw = typeof card.legacyEdc === "string" && card.legacyEdc.trim() !== "" ? card.legacyEdc : null;
+  const legacyKey = legacyRaw === null ? null : narrowingKey(legacyRaw);
+  if (declared !== void 0) {
+    const declaredKeys = declared.map(narrowingKey);
+    if (legacyRaw !== null && !declaredKeys.includes(narrowingKey(legacyRaw))) {
+      return {
+        applicable: false,
+        reason: "EDC_DECLARATION_CONFLICT",
+        conflict: { declared: [...declared], legacy: legacyRaw }
+      };
+    }
+    if (projectKey === null) {
+      return declaredKeys.includes(EDC_WILDCARD) ? { applicable: true, reason: "WILDCARD_ANY" } : { applicable: false, reason: "PROJECT_EDC_UNKNOWN_NON_WILDCARD" };
+    }
+    if (declaredKeys.includes(projectKey)) return { applicable: true, reason: "FAMILY_MATCH" };
+    if (declaredKeys.includes(EDC_WILDCARD)) return { applicable: true, reason: "WILDCARD_ANY" };
+    return { applicable: false, reason: "EDC_NOT_APPLICABLE" };
+  }
+  if (legacyKey === null || legacyKey === EDC_WILDCARD) {
+    return { applicable: false, reason: "LEGACY_EMPTY_UNKNOWN" };
+  }
+  if (projectKey === null) return { applicable: false, reason: "PROJECT_EDC_UNKNOWN_NON_WILDCARD" };
+  if (legacyKey === projectKey) return { applicable: true, reason: "FAMILY_MATCH" };
+  return { applicable: false, reason: "EDC_NOT_APPLICABLE" };
+}
+
+// src/applicability/profile-guard.ts
+var FORBIDDEN_KEYS = ["similarProject", "projectCluster", "projectSimilarity"];
+function forbiddenError(key) {
+  return Object.assign(new Error(`PROJECT_SIMILARITY_FORBIDDEN: \u68C0\u7D22\u9009\u9879\u643A\u5E26\u7981\u7528\u7684\u9879\u76EE\u76F8\u4F3C\u5EA6\u952E: ${key}`), {
+    code: "PROJECT_SIMILARITY_FORBIDDEN"
+  });
+}
+function assertNoProjectSimilarity(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return;
+  for (const key of Object.keys(options)) {
+    if (FORBIDDEN_KEYS.includes(key)) throw forbiddenError(key);
+  }
+}
+function resolveNarrowingContext(profile, context) {
+  if (profile) return toEdcProjectContext(profile);
+  if (context.edc) return { edcFamily: context.edc };
+  return null;
+}
+function narrowRecordByLegacyEdc(edcValues, project) {
+  let first;
+  for (const value of edcValues) {
+    const result = narrowByEdc({ legacyEdc: value }, project);
+    if (result.applicable) return { applicable: true, reason: result.reason };
+    first ??= result;
+  }
+  return first ? { applicable: first.applicable, reason: first.reason } : { applicable: false, reason: "LEGACY_EMPTY_UNKNOWN" };
+}
+
+// src/authority/evaluate.ts
+function conditionValueOf(context, field) {
+  if (field === "jurisdiction") return { value: context.jurisdiction ?? null, confidenceUnknown: false };
+  if (field === "projectId") return { value: context.projectId ?? null, confidenceUnknown: false };
+  const profileField = context.profile?.[field];
+  return { value: profileField?.value ?? null, confidenceUnknown: profileField?.confidence === "unknown" };
+}
+function matchAuthorityCondition(condition, context) {
+  const actual = conditionValueOf(context, condition.field);
+  if (actual.value === null || actual.confidenceUnknown) return "MISSING";
+  if (condition.op === "eq") return condition.value === actual.value ? "MATCH" : "MISMATCH";
+  return condition.value.includes(actual.value) ? "MATCH" : "MISMATCH";
+}
+function evaluateAuthority(authority, context) {
+  if (!authority) return { applicable: true };
+  const today = context.now.slice(0, 10);
+  if (authority.expiresAt !== void 0 && authority.expiresAt < today) return { applicable: false, reason: "AUTHORITY_EXPIRED" };
+  if (authority.effectiveFrom !== void 0 && authority.effectiveFrom > today)
+    return { applicable: false, reason: "AUTHORITY_NOT_YET_EFFECTIVE" };
+  const missingFields = [];
+  if (authority.jurisdiction?.length) {
+    if (context.jurisdiction === void 0) missingFields.push("jurisdiction");
+    else if (!authority.jurisdiction.includes(context.jurisdiction)) return { applicable: false, reason: "JURISDICTION_MISMATCH" };
+  }
+  for (const condition of authority.conditions ?? []) {
+    const outcome = matchAuthorityCondition(condition, context);
+    if (outcome === "MISMATCH") return { applicable: false, reason: "CONDITION_MISMATCH" };
+    if (outcome === "MISSING" && !missingFields.includes(condition.field)) missingFields.push(condition.field);
+  }
+  if (missingFields.length) return { pending: true, missingFields };
+  return authority.currency === "unknown" && authority.category === "regulation" ? { applicable: true, currencyUnknown: true } : { applicable: true };
+}
+
+// src/applicability/profile-narrowing.ts
+function narrowCandidateByProfile(candidate, narrowing) {
+  if (!narrowing) return { applicable: true };
+  const verdict = narrowRecordByLegacyEdc(candidate.edc, narrowing);
+  if (verdict.applicable) return { applicable: true };
+  return {
+    applicable: false,
+    exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: verdict.reason }
+  };
+}
+function authoritySummaryOf(authority) {
+  if (!authority) return {};
+  return {
+    authoritySummary: {
+      category: authority.category,
+      authority: authority.authority,
+      ...authority.effectiveFrom !== void 0 ? { effectiveFrom: authority.effectiveFrom } : {},
+      ...authority.expiresAt !== void 0 ? { expiresAt: authority.expiresAt } : {}
+    }
+  };
+}
+function narrowCandidate(candidate, context) {
+  const profileVerdict = narrowCandidateByProfile(candidate, context.narrowing);
+  if (!profileVerdict.applicable) return profileVerdict;
+  const authorityVerdict = evaluateAuthority(candidate.authority, context.authority);
+  if ("pending" in authorityVerdict) return { applicable: true, pendingFields: [...authorityVerdict.missingFields] };
+  if (authorityVerdict.applicable)
+    return authorityVerdict.currencyUnknown ? { applicable: true, currencyUnknown: true } : { applicable: true };
+  return {
+    applicable: false,
+    exclusion: {
+      knowledgeId: candidate.knowledgeId,
+      revision: candidate.revision,
+      reason: authorityVerdict.reason,
+      ...authoritySummaryOf(candidate.authority)
+    }
+  };
+}
+function scanNarrowingPage(page, narrowing, authority, candidateOffset, limit, items, exclusions, refs, pending, currencyUnknown) {
+  for (let index = 0; index < page.items.length && items.length < limit; index += 1) {
+    const record = page.items[index];
+    const verdict = authority ? narrowCandidate(record, { narrowing, authority }) : narrowCandidateByProfile(record, narrowing);
+    if (!verdict.applicable) {
+      exclusions.push(verdict.exclusion);
+      continue;
+    }
+    if ("pendingFields" in verdict && verdict.pendingFields?.length) {
+      pending.push({ knowledgeId: record.knowledgeId, revision: record.revision, fields: [...verdict.pendingFields] });
+    }
+    if (verdict.currencyUnknown) currencyUnknown.push({ knowledgeId: record.knowledgeId, revision: record.revision });
+    items.push(record);
+    const ref = page.refs?.[candidateOffset + index];
+    if (ref) refs.push(ref);
+  }
+  return candidateOffset + page.items.length;
+}
+function collectNarrowedPage(fetchPage, narrowing, offset, limit, maxPages = 10, authority) {
+  const first = fetchPage(offset, limit);
+  if (!narrowing && !authority) {
+    return {
+      items: [...first.items],
+      exclusions: [],
+      refs: [...first.refs ?? []],
+      nextOffset: offset + limit,
+      total: first.total,
+      scanned: first.items.length,
+      truncated: false
+    };
+  }
+  const items = [];
+  const exclusions = [];
+  const refs = [];
+  const pending = [];
+  const currencyUnknown = [];
+  let page = first;
+  let candidateOffset = offset;
+  let pages = 0;
+  while (items.length < limit && candidateOffset < first.total && pages < maxPages) {
+    pages += 1;
+    candidateOffset = scanNarrowingPage(
+      page,
+      narrowing,
+      authority,
+      candidateOffset,
+      limit,
+      items,
+      exclusions,
+      refs,
+      pending,
+      currencyUnknown
+    );
+    if (items.length < limit && candidateOffset < first.total && pages < maxPages) page = fetchPage(candidateOffset, limit);
+  }
+  return {
+    items,
+    exclusions,
+    refs,
+    nextOffset: candidateOffset,
+    total: first.total,
+    scanned: items.length + exclusions.length,
+    truncated: items.length < limit && candidateOffset < first.total,
+    ...authority ? { pending, currencyUnknown } : {}
+  };
+}
+
+// src/authority/escalation.ts
+function deriveAuthorityEscalations(conflicts, lookup) {
+  const escalations = [];
+  const seenPairs = /* @__PURE__ */ new Set();
+  for (const conflict of conflicts) {
+    const firstAuthority = lookup(conflict.knowledgeId)?.authority;
+    const secondAuthority = lookup(conflict.with)?.authority;
+    if (!firstAuthority || !secondAuthority) continue;
+    if (firstAuthority.authority === secondAuthority.authority) continue;
+    const orderedIds = [conflict.knowledgeId, conflict.with].sort();
+    const pair = [orderedIds[0], orderedIds[1]];
+    const pairKey = pair.join("|");
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+    const firstIsFirst = pair[0] === conflict.knowledgeId;
+    const leadAuthority = firstIsFirst ? firstAuthority : secondAuthority;
+    const otherAuthority = firstIsFirst ? secondAuthority : firstAuthority;
+    escalations.push({
+      knowledgeIds: pair,
+      reason: "AUTHORITY_CONFLICT",
+      categories: [leadAuthority.category, otherAuthority.category],
+      authorities: [leadAuthority.authority, otherAuthority.authority]
+    });
+  }
+  return escalations;
+}
+
 // src/feedback.ts
 var FEEDBACK_KINDS = ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"];
 var CORRECTION_CODES = ["INCORRECT", "MISAPPLIED", "OUTDATED", "SCOPE_MISMATCH", "OTHER"];
@@ -3613,18 +4396,18 @@ function releasePolicyUsable(policy, need, nowMs = Date.now()) {
   if (need === "default" && policy.allowDefaultPromote !== true) return { ok: false, reason: "RELEASE_POLICY_DENIED" };
   return { ok: true };
 }
-function validateReleasePolicyShape(value, fail2) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return fail2("shape");
+function validateReleasePolicyShape(value, fail3) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return fail3("shape");
   const p = value;
-  if (typeof p.policyVersion !== "string" || !p.policyVersion.trim()) return fail2("policyVersion");
-  if (typeof p.approvedBy !== "string" || !p.approvedBy.trim()) return fail2("approvedBy");
+  if (typeof p.policyVersion !== "string" || !p.policyVersion.trim()) return fail3("policyVersion");
+  if (typeof p.approvedBy !== "string" || !p.approvedBy.trim()) return fail3("approvedBy");
   for (const flag of ["allowAudienceRelease", "allowDefaultPromote"]) {
-    if (typeof p[flag] !== "boolean") return fail2(flag);
+    if (typeof p[flag] !== "boolean") return fail3(flag);
   }
   for (const num of ["maxShrinkEntries", "maxShrinkRatio", "minObservationMs", "minCanarySamples"]) {
-    if (p[num] !== void 0 && (typeof p[num] !== "number" || !Number.isFinite(p[num]))) return fail2(num);
+    if (p[num] !== void 0 && (typeof p[num] !== "number" || !Number.isFinite(p[num]))) return fail3(num);
   }
-  if (p.expiresAt !== void 0 && (typeof p.expiresAt !== "string" || Number.isNaN(Date.parse(p.expiresAt)))) return fail2("expiresAt");
+  if (p.expiresAt !== void 0 && (typeof p.expiresAt !== "string" || Number.isNaN(Date.parse(p.expiresAt)))) return fail3("expiresAt");
   return p;
 }
 function releaseShrinkAllowed(policy, currentCount, nextCount) {
@@ -3802,6 +4585,27 @@ function getRelease(store, principal, releaseId) {
   return release;
 }
 
+// src/claims/activation-evidence.ts
+function activationEvidence(input) {
+  const emptyContent = input.content === void 0 || input.content === null || typeof input.content === "string" && input.content.trim() === "";
+  if (emptyContent || !input.coverage || input.coverage.caseIds.length === 0)
+    throw new Error("KNOWLEDGE_ACTIVATION_EVIDENCE_INCOMPLETE");
+  const content = contentDigest(input.content);
+  const claims = input.claims.map((claim) => ({ claimId: claim, claim, checkType: "declared-text" }));
+  const claimSet = claimSetDigest(claims);
+  const coverage = coverageDigest({
+    knowledgeId: input.knowledgeId,
+    candidateRevision: input.candidateRevision,
+    contentDigest: content,
+    claimSetDigest: claimSet,
+    suiteId: input.coverage.suiteId,
+    suiteVersion: input.coverage.suiteVersion,
+    caseIds: input.coverage.caseIds,
+    expectedDigests: input.coverage.expectedDigests ?? []
+  });
+  return { contentDigest: content, claimSetDigest: claimSet, coverageDigest: coverage };
+}
+
 // src/review.ts
 var REVIEW_STATES = ["CANDIDATE", "ACTIVE"];
 function tenantVisible(context, record) {
@@ -3860,16 +4664,25 @@ function acceptReviewCandidate(store, context, principal, candidateId, expectedR
   if (target.revision !== expectedRevision) throw new Error("KNOWLEDGE_REVIEW_REVISION_CONFLICT");
   if (target.state === "ACTIVE") return viewOf(store, target);
   if (target.state !== "CANDIDATE") throw new Error("KNOWLEDGE_REVIEW_STATE_INVALID");
+  if (target.kind === "project_decision") throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
   const crossProcess = store.receiptsFor(candidateId, expectedRevision).filter((receipt) => receipt.pluginId === target.pluginId && receipt.outcome === "ACTIVATED");
   const inProcess = store.validationsFor(candidateId, expectedRevision).filter((record) => record.passed && record.scope === "CONTENT_CLAIMS");
   const receiptDigests = [...crossProcess.map((receipt) => receipt.receiptDigest), ...inProcess.map((record) => record.digest)];
   if (receiptDigests.length === 0) throw new Error("KNOWLEDGE_REVIEW_EVIDENCE_REQUIRED");
   store.transaction(() => {
+    const evidence = activationEvidence({
+      knowledgeId: candidateId,
+      candidateRevision: expectedRevision,
+      content: target,
+      claims: target.claims ?? [],
+      coverage: { suiteId: "operator-review", suiteVersion: "1", caseIds: receiptDigests }
+    });
     store.supersedeActive(candidateId, expectedRevision);
     store.setState(candidateId, expectedRevision, "ACTIVE", {
       source: "operator-review",
       acceptedBy: principal.actorId,
-      receiptDigests
+      receiptDigests,
+      activationEvidence: evidence
     });
     store.event(candidateId, expectedRevision, "KNOWLEDGE_REVIEW_ACCEPTED", {
       acceptedBy: principal.actorId,
@@ -4574,10 +5387,23 @@ async function validate(store, deps, context, id, revision, validatorId, princip
       return;
     }
     store.supersedeActive(id, revision);
+    const evidence = activationEvidence({
+      knowledgeId: id,
+      candidateRevision: revision,
+      content: record,
+      claims: declaredClaims,
+      coverage: {
+        suiteId: suite.id,
+        suiteVersion: suite.version,
+        caseIds: [...passedCaseIds],
+        expectedDigests: results.filter((r) => r.passed).map((r) => r.expectedDigest)
+      }
+    });
     store.setState(id, revision, "ACTIVE", {
       receiptId: receipt.id,
       validationScope,
-      validatedClaims: declaredClaims
+      validatedClaims: declaredClaims,
+      activationEvidence: evidence
     });
   });
   return { ...receipt, state: deps.get(context, id, revision).state };
@@ -4710,12 +5536,25 @@ function validateWithReceipt(store, deps, context, id, revision, request, receip
       return;
     }
     store.supersedeActive(id, revision);
+    const evidence = activationEvidence({
+      knowledgeId: id,
+      candidateRevision: revision,
+      content: record,
+      claims: declaredClaims,
+      coverage: {
+        suiteId: suite.id,
+        suiteVersion: suite.version,
+        caseIds: [...passedCaseIds],
+        expectedDigests: results.filter((result) => result.passed).map((result) => result.expectedDigest)
+      }
+    });
     store.setState(id, revision, "ACTIVE", {
       receiptId,
       source: "cross-process",
       executorId: receipt.executorId,
       validationScope,
-      validatedClaims: declaredClaims
+      validatedClaims: declaredClaims,
+      activationEvidence: evidence
     });
     state = "ACTIVE";
     outcome = "ACTIVATED";
@@ -5058,6 +5897,18 @@ function applyValidationReceipt(store, deps, principal, input) {
       finish("VALIDATION_SCOPE_INSUFFICIENT", "TOOL_REGRESSION_ONLY", "NO_OUTPUT", "VALIDATION_SCOPE_INSUFFICIENT");
       return;
     }
+    const evidence = activationEvidence({
+      knowledgeId: validated.knowledgeId,
+      candidateRevision: validated.revision,
+      content: validated,
+      claims: declaredClaims,
+      coverage: {
+        suiteId: suite.id,
+        suiteVersion: suite.version,
+        caseIds: [...passedCaseIds],
+        expectedDigests: results.filter((result) => result.passed).map((result) => result.expectedDigest)
+      }
+    });
     writeEvidence("CONTENT_CLAIMS", true);
     store.supersedeActive(stored.knowledgeId, stored.revision);
     store.setState(stored.knowledgeId, stored.revision, "ACTIVE", {
@@ -5066,7 +5917,8 @@ function applyValidationReceipt(store, deps, principal, input) {
       executorId: receipt.executorId,
       permissionId: permission.permissionId,
       validationScope: "CONTENT_CLAIMS",
-      validatedClaims: declaredClaims
+      validatedClaims: declaredClaims,
+      activationEvidence: evidence
     });
     state = "ACTIVE";
     finish("ACTIVATED", "CONTENT_CLAIMS", "ANALYSED");
@@ -5274,6 +6126,509 @@ async function drainValidationTasks(store, deps, options = {}) {
   return counts;
 }
 
+// src/scope-promotion/promote.ts
+import { createHash as createHash7 } from "node:crypto";
+function parseRequest(input) {
+  const raw = input;
+  const target = raw?.target;
+  const authorization = raw?.authorization;
+  const approvedBy = typeof authorization?.approvedBy === "string" ? authorization.approvedBy.trim() : "";
+  const note = typeof authorization?.note === "string" ? authorization.note.trim() : "";
+  const idempotencyKey = typeof raw?.idempotencyKey === "string" ? raw.idempotencyKey.trim() : "";
+  const scope = target?.scope;
+  const shared = scope === "shared";
+  const projectId = target?.projectId;
+  if (!raw || typeof raw !== "object" || typeof raw.knowledgeId !== "string" || !raw.knowledgeId.trim() || !Number.isSafeInteger(raw.revision) || raw.revision < 1 || !target || typeof target !== "object" || scope !== "shared" && scope !== "project" || shared && projectId !== void 0 || scope === "project" && (typeof projectId !== "string" || !projectId.trim()) || !approvedBy || !note || !idempotencyKey)
+    throw new Error("KNOWLEDGE_PROMOTION_REQUEST_INVALID");
+  identifier(raw.knowledgeId);
+  if (scope === "project") identifier(projectId);
+  return {
+    knowledgeId: raw.knowledgeId,
+    revision: raw.revision,
+    target: shared ? { scope: "shared" } : { scope: "project", projectId },
+    idempotencyKey,
+    approvedBy,
+    note
+  };
+}
+function visibleSource(ports, principal, knowledgeId, revision) {
+  const source = ports.get(knowledgeId, revision);
+  if (!source || source.orgId !== void 0 && source.orgId !== principal.orgId || source.region !== void 0 && source.region !== principal.region)
+    throw new Error("KNOWLEDGE_NOT_FOUND");
+  return source;
+}
+function audienceOf(ports, source) {
+  if (source.pluginId === void 0) return void 0;
+  const pointer = ports.releasePointer(source.pluginId, { orgId: source.orgId, region: source.region });
+  const release = pointer ? ports.releaseGet(pointer.releaseId) : void 0;
+  if (!release) return void 0;
+  const listed = release.entries.some((entry) => entry.knowledgeId === source.knowledgeId && entry.revision === source.revision);
+  return listed ? release.audience : void 0;
+}
+function promotedId(source, target, idempotencyKey) {
+  const hash = createHash7("sha256").update(canonical({ knowledgeId: source.knowledgeId, revision: source.revision, target, idempotencyKey })).digest("hex");
+  return (target.scope === "shared" ? "shared-" : "project-") + hash.slice(0, 32);
+}
+function promotedDraft(source, target, knowledgeId) {
+  const shared = target.scope === "shared";
+  return normalizeDraft({
+    knowledgeId,
+    scope: target.scope,
+    ...shared ? {} : { pluginId: source.pluginId, projectId: target.projectId },
+    ...source.orgId !== void 0 ? { orgId: source.orgId } : {},
+    ...source.region !== void 0 ? { region: source.region } : {},
+    ...source.i18n !== void 0 ? { i18n: source.i18n } : {},
+    ...source.eventRef !== void 0 ? { eventRef: source.eventRef } : {},
+    kind: source.kind,
+    title: source.title,
+    problemSignal: source.problemSignal,
+    cause: source.cause,
+    method: source.method,
+    scenarios: [...source.scenarios],
+    edc: [...source.edc],
+    topics: [...source.topics],
+    preconditions: [...source.preconditions],
+    notApplicable: [...source.notApplicable],
+    counterexamples: [...source.counterexamples],
+    sources: [...source.sources],
+    ...source.claims !== void 0 ? { claims: [...source.claims] } : {},
+    ...source.cardMeta !== void 0 ? { cardMeta: source.cardMeta } : {},
+    ...source.authority !== void 0 ? { authority: source.authority } : {},
+    // derivedFrom 分隔符用 ':'：schema 的 identifier() 不放行 '@'（<id>:<revision> 即来源修订）。
+    derivedFrom: `${source.knowledgeId}:${source.revision}`
+  });
+}
+function assertDeprojected(draft, source) {
+  if (source.projectId === void 0) return;
+  const body = { ...draft };
+  delete body.derivedFrom;
+  if (canonical(body).includes(source.projectId)) throw new Error("KNOWLEDGE_PROMOTION_PROJECT_REFERENCE");
+}
+function promoteScope(ports, principal, input) {
+  if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_SCOPE_WRITE_FORBIDDEN");
+  const request = parseRequest(input);
+  const fingerprint = digest({ knowledgeId: request.knowledgeId, revision: request.revision, target: request.target });
+  const ledgerKey = "scope-promotion:" + digest({ idempotencyKey: request.idempotencyKey, orgId: principal.orgId ?? "", region: principal.region ?? "" });
+  const replay = () => {
+    const existing = ports.optionalSnapshot(ledgerKey);
+    if (!existing) return void 0;
+    if (existing.fingerprint !== fingerprint) throw new Error("KNOWLEDGE_PROMOTION_IDEMPOTENCY_CONFLICT");
+    return existing.result;
+  };
+  const hit = replay();
+  if (hit) return hit;
+  const source = visibleSource(ports, principal, request.knowledgeId, request.revision);
+  if (source.scope === request.target.scope) throw new Error("KNOWLEDGE_SCOPE_IN_PLACE_CHANGE_REFUSED");
+  const audience = audienceOf(ports, source);
+  if (audience !== void 0 && audience !== "default") throw new Error("KNOWLEDGE_PROMOTION_AUDIENCE_RESTRICTED");
+  const draft = promotedDraft(source, request.target, promotedId(source, request.target, request.idempotencyKey));
+  assertDeprojected(draft, source);
+  return ports.transaction(() => {
+    const again = replay();
+    if (again) return again;
+    const created = ports.insert(draft, 0);
+    ports.event(created.knowledgeId, created.revision, "SCOPE_PROMOTED", {
+      source: { knowledgeId: source.knowledgeId, revision: source.revision, scope: source.scope },
+      target: {
+        knowledgeId: created.knowledgeId,
+        revision: created.revision,
+        scope: created.scope,
+        ...created.projectId !== void 0 ? { projectId: created.projectId } : {}
+      },
+      approvedBy: request.approvedBy,
+      note: request.note,
+      idempotencyKey: request.idempotencyKey
+    });
+    const result = { created, source };
+    ports.saveSnapshot(ledgerKey, { fingerprint, result });
+    return result;
+  });
+}
+
+// src/consumption/activation.ts
+function isBlank(value) {
+  return value.trim() === "";
+}
+function decideActivation(request) {
+  if (request.tier !== "PROJECT_DECISION" && request.tier !== "BUSINESS_REVIEW") {
+    return { ok: false, code: "ACTIVATION_TIER_INVALID" };
+  }
+  const decidedBy = request.decidedBy.trim();
+  if (decidedBy === "") return { ok: false, code: "ACTIVATION_OWNER_MISSING" };
+  if (request.autonomyLevel !== "A1") return { ok: false, code: "ACTIVATION_REQUIRES_A1" };
+  if (isBlank(request.purpose) || request.objectScope.length === 0 || request.basis.length === 0 || isBlank(request.reevaluateWhen)) {
+    return { ok: false, code: "ACTIVATION_SCOPE_INCOMPLETE" };
+  }
+  if (request.audience.length === 0) return { ok: false, code: "ACTIVATION_AUDIENCE_MISSING" };
+  if (request.validUntil !== void 0 && Number.isNaN(Date.parse(request.validUntil))) {
+    return { ok: false, code: "ACTIVATION_VALIDITY_INVALID" };
+  }
+  return {
+    ok: true,
+    activation: {
+      tier: request.tier,
+      decidedBy,
+      purpose: request.purpose,
+      objectScope: request.objectScope,
+      basis: request.basis,
+      reevaluateWhen: request.reevaluateWhen,
+      validUntil: request.validUntil
+    }
+  };
+}
+function nextLifecycle(current, input) {
+  if (current === "WITHDRAWN") return "WITHDRAWN";
+  if (current === "ACTIVE") return "ACTIVE";
+  if (input.activation.ok) return "ACTIVE";
+  return "CANDIDATE";
+}
+
+// src/consumption/business-decision.ts
+function blank(value) {
+  return value.trim() === "";
+}
+function applyBusinessDecision(ports, principal, input) {
+  if ((principal.kind ?? "agent") !== "operator") throw new Error("KNOWLEDGE_BUSINESS_DECISION_FORBIDDEN");
+  const record = ports.recordOf(input.knowledgeId, input.revision);
+  if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
+  if (record.kind !== "project_decision" || record.projectId === void 0 || record.projectId === "") {
+    throw new Error("KNOWLEDGE_BUSINESS_DECISION_NOT_APPLICABLE");
+  }
+  if (blank(input.decisionRef)) throw new Error("KNOWLEDGE_DECISION_REF_REQUIRED");
+  if (input.audience.length === 0) throw new Error("KNOWLEDGE_BUSINESS_AUDIENCE_REQUIRED");
+  if (blank(input.validUntil) || blank(input.purpose) || blank(input.region) || blank(input.consumerRole)) {
+    throw new Error("KNOWLEDGE_BUSINESS_DECISION_INVALID");
+  }
+  const owners = ports.projectOwnersOf(record.projectId);
+  if (owners === void 0 || owners.length === 0) {
+    if (ports.notePending) {
+      ports.notePending(input.knowledgeId, input.revision, {
+        pending: "KNOWLEDGE_BUSINESS_OWNER_MISSING",
+        decisionRef: input.decisionRef,
+        projectId: record.projectId
+      });
+    }
+    throw new Error("KNOWLEDGE_BUSINESS_OWNER_MISSING");
+  }
+  if (!owners.includes(principal.actorId)) throw new Error("KNOWLEDGE_BUSINESS_DECISION_FORBIDDEN");
+  const decision = decideActivation({
+    tier: "PROJECT_DECISION",
+    decidedBy: principal.actorId,
+    autonomyLevel: "A1",
+    purpose: input.purpose,
+    objectScope: input.objectScope,
+    basis: [...input.basis, `decision:${input.decisionRef}`],
+    reevaluateWhen: input.reevaluateWhen,
+    audience: input.audience,
+    validUntil: input.validUntil
+  });
+  if (!decision.ok) {
+    const rejected = new Error("KNOWLEDGE_BUSINESS_DECISION_REJECTED");
+    rejected.detail = decision.code;
+    throw rejected;
+  }
+  const existing = ports.lifecycleOf(input.knowledgeId, input.revision);
+  const current = existing?.lifecycle ?? (record.state === "REVOKED" || record.state === "SUPERSEDED" ? "WITHDRAWN" : "CANDIDATE");
+  const lifecycle = nextLifecycle(current, { activation: decision });
+  if (lifecycle === "WITHDRAWN") throw new Error("KNOWLEDGE_BUSINESS_DECISION_NOT_APPLICABLE");
+  const evidence = activationEvidence({
+    knowledgeId: input.knowledgeId,
+    candidateRevision: input.revision,
+    content: record,
+    claims: record.claims ?? [],
+    coverage: { suiteId: "business-decision", suiteVersion: "1", caseIds: input.audience }
+  });
+  const at = ports.now();
+  ports.lifecyclePut({
+    knowledgeId: input.knowledgeId,
+    revision: input.revision,
+    lifecycle,
+    activation: decision.activation,
+    decidedBy: principal.actorId,
+    decisionRef: input.decisionRef,
+    decidedAt: at
+  });
+  const licenseIds = [];
+  for (const subject of input.audience) {
+    const { licenseId } = ports.licenseInsert(
+      input.knowledgeId,
+      {
+        subject,
+        role: input.consumerRole,
+        purpose: input.purpose,
+        revision: input.revision,
+        notBefore: at,
+        notAfter: input.validUntil,
+        region: input.region,
+        projectId: record.projectId
+      },
+      at
+    );
+    licenseIds.push(licenseId);
+  }
+  if (record.state !== "ACTIVE") {
+    ports.activate(input.knowledgeId, input.revision, {
+      source: "business-decision",
+      activationEvidence: evidence,
+      businessDecision: {
+        decidedBy: principal.actorId,
+        decisionRef: input.decisionRef,
+        purpose: input.purpose,
+        audience: [...input.audience],
+        licenseIds
+      }
+    });
+  }
+  return { knowledgeId: input.knowledgeId, revision: input.revision, lifecycle, licenseIds, decidedBy: principal.actorId, decisionRef: input.decisionRef };
+}
+
+// src/lens/validation-lens.ts
+var LENS_ROLES = ["knowledge-engineer", "independent-validator", "qc"];
+function isLensRole(role) {
+  return LENS_ROLES.some((candidate) => candidate === role);
+}
+function deepFreeze2(value) {
+  if (value !== null && typeof value === "object") {
+    for (const item of Object.values(value)) deepFreeze2(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+function decideLensVisibility(input) {
+  const { viewer, record, channel } = input;
+  if (record.lifecycle === "WITHDRAWN") return { visible: false, code: "KNOWLEDGE_WITHDRAWN" };
+  if (record.lifecycle === "CANDIDATE" && channel !== "validation-lens") {
+    return { visible: false, code: "KNOWLEDGE_CANDIDATE_CHANNEL_CLOSED" };
+  }
+  if (channel !== "validation-lens") return { visible: true };
+  if (viewer.subject !== record.ownerSubject) return { visible: false, code: "KNOWLEDGE_LENS_TENANT_MISMATCH" };
+  if (!isLensRole(viewer.role)) return { visible: false, code: "KNOWLEDGE_LENS_ROLE_DENIED" };
+  if (!viewer.caseAuthorizations.includes(record.knowledgeId)) {
+    return { visible: false, code: "KNOWLEDGE_LENS_CASE_NOT_AUTHORIZED" };
+  }
+  return { visible: true };
+}
+function projectLensFinding(record, decision) {
+  if (!decision.visible) return null;
+  const finding = {
+    knowledgeId: record.knowledgeId,
+    revision: record.revision,
+    locator: record.locator,
+    description: record.description
+  };
+  return deepFreeze2(finding);
+}
+
+// src/lens/lens-read.ts
+var LENS_CHANNEL = "validation-lens";
+var STATE_TO_LIFECYCLE = {
+  CANDIDATE: "CANDIDATE",
+  ACTIVE: "ACTIVE",
+  CONFLICT: "WITHDRAWN",
+  SUPERSEDED: "WITHDRAWN",
+  REVOKED: "WITHDRAWN"
+};
+function lensRecordOf(record) {
+  const lensRecord = {
+    knowledgeId: record.knowledgeId,
+    revision: record.revision,
+    lifecycle: STATE_TO_LIFECYCLE[record.state],
+    ownerSubject: record.orgId ?? "",
+    locator: `knowledge:${record.knowledgeId}@${record.revision}`,
+    description: record.title,
+    restrictedDetail: record.method
+  };
+  return lensRecord;
+}
+function readThroughLens(input) {
+  const { record, viewer, at } = input;
+  const lensRecord = lensRecordOf(record);
+  const lensViewer = {
+    subject: viewer.subject,
+    role: viewer.role,
+    caseAuthorizations: viewer.caseAuthorizations ?? []
+  };
+  const buildEvidence = (allowed, code) => ({
+    knowledgeId: record.knowledgeId,
+    revision: record.revision,
+    viewerSubject: viewer.subject,
+    viewerRole: viewer.role,
+    channel: LENS_CHANNEL,
+    allowed,
+    ...code === void 0 ? {} : { code },
+    at
+  });
+  if (record.state !== "CANDIDATE") {
+    return { allowed: false, code: "KNOWLEDGE_LENS_NOT_CANDIDATE", evidence: buildEvidence(false, "KNOWLEDGE_LENS_NOT_CANDIDATE") };
+  }
+  const decision = decideLensVisibility({ viewer: lensViewer, record: lensRecord, channel: LENS_CHANNEL });
+  if (!decision.visible) {
+    return { allowed: false, code: decision.code, evidence: buildEvidence(false, decision.code) };
+  }
+  const finding = projectLensFinding(lensRecord, decision);
+  return { allowed: true, finding, evidence: buildEvidence(true) };
+}
+
+// src/lens/lens-read-service.ts
+var LENS_READ_OPERATION = "VALIDATION_LENS_READ";
+function resolveViewer(deps, principal) {
+  const entry = deps.viewerResolver?.(principal);
+  if (!entry) throw new Error("KNOWLEDGE_LENS_VIEWER_UNRESOLVED");
+  return entry;
+}
+function requireSameTenant(principal, record) {
+  if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
+  if (record.orgId !== void 0 && record.orgId !== principal.orgId) throw new Error("KNOWLEDGE_NOT_FOUND");
+  if (record.region !== void 0 && record.region !== principal.region) throw new Error("KNOWLEDGE_NOT_FOUND");
+  return record;
+}
+function auditDetails(principal, evidence) {
+  return { ...evidence, actorId: principal.actorId, kind: principal.kind };
+}
+function readCandidate(deps, principal, input) {
+  const viewer = resolveViewer(deps, principal);
+  const record = requireSameTenant(principal, deps.get(input.knowledgeId, input.revision));
+  const outcome = readThroughLens({
+    record,
+    viewer: { subject: principal.orgId ?? "", role: viewer.role, caseAuthorizations: viewer.caseAuthorizations },
+    at: deps.now()
+  });
+  deps.event(record.knowledgeId, record.revision, LENS_READ_OPERATION, auditDetails(principal, outcome.evidence));
+  if (!outcome.allowed) throw new Error(outcome.code);
+  return { finding: outcome.finding, evidence: outcome.evidence };
+}
+
+// src/read-facts/citation-facts.ts
+function runCitationFactsOf(citations, recordOf) {
+  return citations.map((citation) => {
+    const source = recordOf(citation.knowledgeId, citation.revision);
+    const meta = source?.cardMeta;
+    return {
+      runId: citation.runId,
+      knowledgeId: citation.knowledgeId,
+      revision: citation.revision,
+      contentDigest: citation.contentDigest,
+      citedBy: citation.citedBy,
+      citedAt: citation.citedAt,
+      locator: `knowledge:${citation.knowledgeId}@${citation.revision}`,
+      ...meta?.scenarioFamily !== void 0 ? { scenarioFamily: meta.scenarioFamily } : {},
+      ...meta?.appliesTo !== void 0 ? { pageSet: [...meta.appliesTo.pageSet] } : {},
+      edcFamilies: meta?.appliesTo ? [...meta.appliesTo.edcFamilies] : [],
+      conflictsWith: (meta?.conflictsWith ?? []).map((ref) => ref.knowledgeId),
+      ...source?.validationScope !== void 0 ? { validationScope: source.validationScope } : {}
+    };
+  });
+}
+
+// src/read-facts/coverage-facts.ts
+function coverageFactsOf(records, validatorsOf) {
+  const facts = [];
+  let skipped = 0;
+  for (const record of records) {
+    const appliesTo = record.cardMeta?.appliesTo;
+    if (!record.cardMeta || !appliesTo || appliesTo.pageSet.length === 0 || appliesTo.edcFamilies.length === 0) {
+      skipped += 1;
+      continue;
+    }
+    const validators = validatorsOf(record);
+    for (const page of appliesTo.pageSet) {
+      for (const edcFamily of appliesTo.edcFamilies) {
+        facts.push({
+          pluginId: record.pluginId,
+          scenarioFamily: record.cardMeta.scenarioFamily,
+          pageSet: page,
+          edcFamily,
+          state: record.state,
+          knowledgeId: record.knowledgeId,
+          validators
+        });
+      }
+    }
+  }
+  return { facts, skipped };
+}
+
+// src/consumption/license.ts
+function deny(code) {
+  return { allowed: false, code };
+}
+function decideConsumption(request) {
+  const { consumer, at, license, state } = request;
+  const activation = state.activation;
+  if (state.lifecycle !== "ACTIVE") return deny("KNOWLEDGE_REVISION_NOT_ACTIVE");
+  if (state.audiencePublished !== true) return deny("KNOWLEDGE_AUDIENCE_UNPUBLISHED");
+  if (activation === null || activation === void 0) return deny("KNOWLEDGE_ACTIVATION_MISSING");
+  if (activation.validUntil !== void 0 && Date.parse(at) > Date.parse(activation.validUntil)) {
+    return deny("KNOWLEDGE_ACTIVATION_EXPIRED");
+  }
+  if (consumer.purpose !== activation.purpose) return deny("KNOWLEDGE_PURPOSE_NOT_LICENSED");
+  if (license.subject !== consumer.subject) return deny("KNOWLEDGE_LICENSE_SUBJECT_MISMATCH");
+  if (license.role !== consumer.role) return deny("KNOWLEDGE_LICENSE_ROLE_MISMATCH");
+  if (license.purpose !== consumer.purpose) return deny("KNOWLEDGE_LICENSE_PURPOSE_MISMATCH");
+  if (license.region !== consumer.region) return deny("KNOWLEDGE_LICENSE_REGION_MISMATCH");
+  if (license.projectId !== void 0 && license.projectId !== consumer.projectId) {
+    return deny("KNOWLEDGE_LICENSE_PROJECT_MISMATCH");
+  }
+  if (license.revision !== state.revision) return deny("KNOWLEDGE_LICENSE_REVISION_MISMATCH");
+  const atMillis = Date.parse(at);
+  const notBeforeMillis = Date.parse(license.notBefore);
+  const notAfterMillis = Date.parse(license.notAfter);
+  if (Number.isNaN(atMillis) || Number.isNaN(notBeforeMillis) || Number.isNaN(notAfterMillis)) {
+    return deny("KNOWLEDGE_LICENSE_TIME_INVALID");
+  }
+  if (atMillis < notBeforeMillis || atMillis > notAfterMillis) return deny("KNOWLEDGE_LICENSE_TIME_INVALID");
+  return { allowed: true, knowledgeId: state.knowledgeId, revision: state.revision, purpose: consumer.purpose };
+}
+
+// src/consumption/read-guard.ts
+function stateToLifecycle(state) {
+  if (state === "ACTIVE") return "ACTIVE";
+  if (state === "REVOKED") return "WITHDRAWN";
+  return "CANDIDATE";
+}
+function consumableRecords(input) {
+  const allowed = [];
+  const denied = [];
+  for (const entry of input.records) {
+    const licenses = input.licensesOf(entry.knowledgeId, entry.revision);
+    if (licenses.length === 0) {
+      allowed.push(entry);
+      continue;
+    }
+    if (input.consumer === void 0) {
+      denied.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, code: "KNOWLEDGE_CONSUMER_REQUIRED" });
+      continue;
+    }
+    const lifecycleRow = input.lifecycleOf(entry.knowledgeId, entry.revision);
+    const state = {
+      knowledgeId: entry.knowledgeId,
+      revision: entry.revision,
+      lifecycle: lifecycleRow?.lifecycle ?? stateToLifecycle(entry.record.state),
+      validationScope: "TOOL_REGRESSION",
+      audiencePublished: input.audiencePublishedOf(entry.knowledgeId, entry.revision),
+      activation: lifecycleRow?.activation ?? null
+    };
+    const consumer = {
+      ...input.consumer,
+      ...input.region !== void 0 ? { region: input.region } : { region: "" },
+      projectId: input.projectId
+    };
+    let firstCode;
+    let permitted = false;
+    for (const license of licenses) {
+      const decision = decideConsumption({ consumer, at: input.at, license, state });
+      if (decision.allowed) {
+        permitted = true;
+        break;
+      }
+      if (firstCode === void 0) firstCode = decision.code;
+    }
+    if (permitted) allowed.push(entry);
+    else denied.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, code: firstCode ?? "KNOWLEDGE_CONSUMER_REQUIRED" });
+  }
+  return { allowed, denied };
+}
+
 // src/service.ts
 var TEMPLATE_MAX_ASSET_BYTES = 32e6;
 var TEMPLATE_MAX_BASE64_CHARS = 43e6;
@@ -5283,6 +6638,33 @@ function freezeMetadata(value) {
     Object.freeze(value);
   }
   return value;
+}
+function profileBasisOf(profile) {
+  return {
+    revision: profile.revision,
+    status: profile.status,
+    ...profile.pendingRevision !== void 0 ? { pendingRevision: profile.pendingRevision } : {}
+  };
+}
+function minimalExclusions(exclusions) {
+  return exclusions.map(({ knowledgeId, revision, reason }) => ({ knowledgeId, revision, reason }));
+}
+function viewerSeesAuthorityDetail(options) {
+  return (options.viewerKind ?? "agent") !== "agent";
+}
+function authorityContextOf(options, profile, projectId) {
+  return {
+    now: (/* @__PURE__ */ new Date()).toISOString(),
+    ...options.jurisdiction !== void 0 ? { jurisdiction: options.jurisdiction } : {},
+    ...projectId !== void 0 ? { projectId } : {},
+    profile
+  };
+}
+function assertDisclosureOptions(options) {
+  if (options.viewerKind !== void 0 && !["operator", "agent", "validator", "service"].includes(options.viewerKind))
+    throw new Error("KNOWLEDGE_VIEWER_KIND_INVALID");
+  if (options.jurisdiction !== void 0 && (typeof options.jurisdiction !== "string" || !options.jurisdiction.trim()))
+    throw new Error("KNOWLEDGE_JURISDICTION_INVALID");
 }
 var KnowledgeService = class {
   store;
@@ -5808,8 +7190,17 @@ var KnowledgeService = class {
       (item) => open.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, revalidationPending: true } : item
     );
   }
+  /** 现行性未知附注（KNW-21）：regulation 类别现行性未知的命中条目如实标注——它是适用性标注而非
+   *  权威摘要，agent 视角同样可见；只贴标记，不改排序、不排除。 */
+  withCurrencyUnknownFlags(items, unknown) {
+    if (items.length === 0 || unknown.size === 0) return [...items];
+    return items.map(
+      (item) => unknown.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, currencyUnknown: true } : item
+    );
+  }
   search(context, options = {}) {
     validateContext(context);
+    assertNoProjectSimilarity(options);
     const { offset = 0, limit = 20 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error("KNOWLEDGE_PAGE_INVALID");
@@ -5819,6 +7210,10 @@ var KnowledgeService = class {
     const aliases = this.contributions.get(context.pluginId)?.scenarioAliases ?? {};
     const scenarios = context.scenario ? /* @__PURE__ */ new Set([context.scenario, ...aliases[context.scenario] ?? []]) : void 0;
     const terms = (options.query ?? "").normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const retrievalProfile = options.profile === void 0 && context.projectId !== void 0 ? this.store.profileForRetrieval(context.projectId) : void 0;
+    const narrowing = resolveNarrowingContext(options.profile ?? retrievalProfile?.profile ?? null, context);
+    assertDisclosureOptions(options);
+    const authority = authorityContextOf(options, options.profile ?? retrievalProfile?.profile ?? null, context.projectId);
     const ftsEligible = this.store.ftsEnabled && terms.length > 0 && terms.every((term) => [...term].length >= 3 && !term.includes('"'));
     if (ftsEligible) {
       const match = terms.map((term) => `"${term}"`).join(" ");
@@ -5826,52 +7221,74 @@ var KnowledgeService = class {
       if (scenarios) facets.scenarios = [...scenarios];
       if (context.edc) facets.edc = [context.edc];
       if (options.topics?.length) facets.topics = [...new Set(options.topics)];
-      const page = this.store.ftsPage(
-        match,
-        states,
-        context.pluginId,
-        context.projectId,
-        facets,
+      const page = collectNarrowedPage(
+        (pageOffset, pageLimit) => this.store.ftsPage(match, states, context.pluginId, context.projectId, facets, pageOffset, pageLimit, {
+          orgId: context.orgId,
+          region: context.region
+        }),
+        narrowing,
         offset,
         limit,
-        { orgId: context.orgId, region: context.region }
+        10,
+        authority
       );
+      const applicabilityActive = narrowing !== null || page.exclusions.length > 0 || (page.pending?.length ?? 0) > 0;
+      const discloseDetail2 = viewerSeesAuthorityDetail(options);
+      const currencyUnknownIds2 = new Set((page.currencyUnknown ?? []).map((e) => `${e.knowledgeId}@${e.revision}`));
       return {
-        items: this.withRevalidationFlags(page.items),
+        items: this.withCurrencyUnknownFlags(this.withRevalidationFlags(page.items), currencyUnknownIds2),
         total: page.total,
         offset,
-        nextOffset: offset + limit < page.total ? offset + limit : null,
+        nextOffset: page.nextOffset < page.total ? page.nextOffset : null,
         resultDigest: digest(
           page.refs.map((r) => ({ id: r.id, revision: r.revision, digest: r.digest, state: r.state }))
         ),
         searchMode: "FTS5_TRIGRAM",
+        ...applicabilityActive ? {
+          excludedReasons: discloseDetail2 ? page.exclusions : minimalExclusions(page.exclusions),
+          narrowedOut: page.exclusions.length,
+          truncated: page.truncated
+        } : {},
+        ...discloseDetail2 && page.pending?.length ? { pendingEvidence: page.pending } : {},
         // 活库检索没有 Run 输入工件清单，排序只能按作用域/主题：如实标注，不假称场景排序。
         matched: page.total,
         ranking: "topics-only",
-        ...page.total === 0 ? { reason: "FILTERS_EXCLUDED_ALL" } : {}
+        ...retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {},
+        ...page.items.length === 0 && (applicabilityActive ? !page.truncated && (page.total === 0 || page.exclusions.length > 0) : page.total === 0) ? { reason: "FILTERS_EXCLUDED_ALL" } : {}
       };
     }
     const rows = this.store.scoped(context.pluginId, context.projectId, {
       orgId: context.orgId,
       region: context.region
     });
+    const applicabilityExcluded = [];
+    const pendingEvidenceRows = [];
+    const currencyUnknownIds = /* @__PURE__ */ new Set();
     const seen = /* @__PURE__ */ new Set(), matching = [];
     for (const row of rows) {
       if (!states.includes(row.state) || seen.has(row.knowledgeId)) continue;
       if (scenarios && row.scenarios.length && !row.scenarios.some((s) => scenarios.has(s))) continue;
-      if (context.edc && row.edc.length && !row.edc.includes(context.edc)) continue;
+      const verdict = narrowCandidate(row, { narrowing, authority });
+      if (!verdict.applicable) {
+        applicabilityExcluded.push(verdict.exclusion);
+        continue;
+      }
       if (options.topics?.length && !options.topics.some((t) => row.topics.includes(t))) continue;
       const text2 = canonical(row).normalize("NFKC").toLocaleLowerCase();
       if (!terms.every((term) => text2.includes(term))) continue;
       seen.add(row.knowledgeId);
+      if (verdict.pendingFields?.length)
+        pendingEvidenceRows.push({ knowledgeId: row.knowledgeId, revision: row.revision, fields: verdict.pendingFields });
+      if (verdict.currencyUnknown) currencyUnknownIds.add(`${row.knowledgeId}@${row.revision}`);
       matching.push(row);
     }
     matching.sort((a, b) => {
       const rank = (r) => r.scope === "project" ? 0 : r.scope === "plugin" ? 1 : 2;
       return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
     });
+    const discloseDetail = viewerSeesAuthorityDetail(options);
     return {
-      items: this.withRevalidationFlags(matching.slice(offset, offset + limit)),
+      items: this.withCurrencyUnknownFlags(this.withRevalidationFlags(matching.slice(offset, offset + limit)), currencyUnknownIds),
       total: matching.length,
       offset,
       nextOffset: offset + limit < matching.length ? offset + limit : null,
@@ -5879,6 +7296,10 @@ var KnowledgeService = class {
         matching.map((r) => ({ id: r.knowledgeId, revision: r.revision, digest: r.contentDigest, state: r.state }))
       ),
       searchMode: "SCOPED_UNICODE_SUBSTRING",
+      // PRJ-06/KNW-21：被统一适用判定排除的条目逐条给原因，不静默丢弃。
+      excludedReasons: discloseDetail ? applicabilityExcluded : minimalExclusions(applicabilityExcluded),
+      ...discloseDetail && pendingEvidenceRows.length ? { pendingEvidence: pendingEvidenceRows } : {},
+      ...retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {},
       // 活库检索无 Run 输入工件清单：排序只按作用域/主题，如实标注。
       matched: matching.length,
       ranking: "topics-only",
@@ -5902,15 +7323,23 @@ var KnowledgeService = class {
   searchPinned(context, snapshot, options = {}, retrieval = {}) {
     validateContext(context);
     this.boundSnapshot(context, snapshot);
+    assertNoProjectSimilarity(options);
     const { offset = 0, limit = 20 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error("KNOWLEDGE_PAGE_INVALID");
-    const states = options.states;
-    if (states && (!states.length || states.some((s) => !["CANDIDATE", "ACTIVE", "CONFLICT", "SUPERSEDED", "REVOKED"].includes(s))))
+    const states = options.states ?? ["ACTIVE", "SUPERSEDED", "CONFLICT"];
+    if (!states.length || states.some((s) => !["CANDIDATE", "ACTIVE", "CONFLICT", "SUPERSEDED", "REVOKED"].includes(s)))
       throw new Error("KNOWLEDGE_STATE_INVALID");
     const aliases = this.contributions.get(context.pluginId)?.scenarioAliases ?? {};
     const scenarios = context.scenario ? /* @__PURE__ */ new Set([context.scenario, ...aliases[context.scenario] ?? []]) : void 0;
     const terms = (options.query ?? "").normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const retrievalProfile = options.profile === void 0 && context.projectId !== void 0 ? this.store.profileForRetrieval(context.projectId) : void 0;
+    const narrowing = resolveNarrowingContext(options.profile ?? retrievalProfile?.profile ?? null, context);
+    assertDisclosureOptions(options);
+    const authority = authorityContextOf(options, options.profile ?? retrievalProfile?.profile ?? null, context.projectId);
+    const applicabilityExcluded = [];
+    const pendingEvidenceRows = [];
+    const currencyUnknownIds = /* @__PURE__ */ new Set();
     const matching = [];
     const excluded = [];
     for (const ref of snapshot.records) {
@@ -5937,15 +7366,22 @@ var KnowledgeService = class {
         excluded.push({ ...ref, reason: "WITHDRAWN" });
         continue;
       }
-      if (states && !states.includes(record.state)) continue;
+      if (!states.includes(record.state)) continue;
       if (scenarios && record.scenarios.length && !record.scenarios.some((s) => scenarios.has(s))) continue;
-      if (context.edc && record.edc.length && !record.edc.includes(context.edc)) continue;
+      const verdict = narrowCandidate(record, { narrowing, authority });
+      if (!verdict.applicable) {
+        applicabilityExcluded.push(verdict.exclusion);
+        continue;
+      }
       if (options.topics?.length && !options.topics.some((t) => record.topics.includes(t))) continue;
       if (options.scenarioFamilies?.length && (!record.cardMeta || !options.scenarioFamilies.includes(record.cardMeta.scenarioFamily))) continue;
       if (terms.length) {
         const text2 = canonical(record).normalize("NFKC").toLocaleLowerCase();
         if (!terms.every((term) => text2.includes(term))) continue;
       }
+      if (verdict.pendingFields?.length)
+        pendingEvidenceRows.push({ knowledgeId: record.knowledgeId, revision: record.revision, fields: verdict.pendingFields });
+      if (verdict.currencyUnknown) currencyUnknownIds.add(`${record.knowledgeId}@${record.revision}`);
       matching.push(record);
     }
     const ranked = rankPinnedRecords(matching, {
@@ -5967,13 +7403,20 @@ var KnowledgeService = class {
       returned,
       excluded
     };
+    const applicableById = new Map(matching.map((record) => [record.knowledgeId, record]));
+    const escalations = deriveAuthorityEscalations(ranked.conflicts, (knowledgeId) => applicableById.get(knowledgeId));
+    const discloseDetail = viewerSeesAuthorityDetail(options);
     return {
-      items: ordered.slice(offset, offset + limit),
+      items: this.withCurrencyUnknownFlags(ordered.slice(offset, offset + limit), currencyUnknownIds),
       total: ordered.length,
       offset,
       nextOffset: offset + limit < ordered.length ? offset + limit : null,
       resultDigest: digest(returned.map((ref) => ({ id: ref.knowledgeId, revision: ref.revision, digest: ref.contentDigest, state: ref.state }))),
       searchMode: "PINNED_SNAPSHOT",
+      // PRJ-06/KNW-21：被统一适用判定排除的条目逐条给原因，不静默丢弃。
+      excludedReasons: discloseDetail ? applicabilityExcluded : minimalExclusions(applicabilityExcluded),
+      ...discloseDetail && pendingEvidenceRows.length ? { pendingEvidence: pendingEvidenceRows } : {},
+      ...retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {},
       evidence,
       // 五级过滤链第 4/5 级：零命中给结构化原因，不回落活库、不读候选。
       matched: ordered.length,
@@ -5981,6 +7424,7 @@ var KnowledgeService = class {
       inputManifest: retrieval.inputManifest ? { digest: retrieval.inputManifest.digest, artifacts: [...retrieval.inputManifest.artifacts] } : null,
       missingSlots: ranked.missingSlots,
       conflicts: ranked.conflicts,
+      ...discloseDetail && escalations.length ? { escalations } : {},
       ...ordered.length === 0 ? { reason: zeroMatchReason(snapshot.records.length, excluded.length) } : {}
     };
   }
@@ -6112,7 +7556,7 @@ var KnowledgeService = class {
           snapshotDigest: bind.snapshot.snapshotDigest,
           total: bind.snapshot.total
         },
-        result2
+        this.applyConsumptionGuard(boundContext, input, result2)
       );
     }
     const bound = resolved.context;
@@ -6125,8 +7569,39 @@ var KnowledgeService = class {
     );
     return this.frameReadPinned(
       { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
-      result
+      this.applyConsumptionGuard(bound, input, result)
     );
+  }
+  /** KNW-22：读取面消费许可校验——已登记消费许可的修订必须带消费身份并通过判定才返回；
+   *  被拒绝的记录不进结果，拒绝明细随 consumptionDenials 返回（无拒绝为空数组）。 */
+  applyConsumptionGuard(boundContext, input, result) {
+    const guarded = consumableRecords({
+      records: result.items.map((record) => ({ knowledgeId: record.knowledgeId, revision: record.revision, record })),
+      consumer: input.consumer,
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      region: boundContext.region,
+      projectId: boundContext.projectId,
+      lifecycleOf: (knowledgeId, revision) => this.store.consumption.lifecycleGet(knowledgeId, revision),
+      licensesOf: (knowledgeId, revision) => this.store.consumption.licenseList(knowledgeId, revision).map((row) => row.license),
+      audiencePublishedOf: (knowledgeId, revision) => this.revisionAudiencePublished(boundContext, knowledgeId, revision)
+    });
+    const denied = new Set(guarded.denied.map((entry) => `${entry.knowledgeId}@${entry.revision}`));
+    return {
+      ...result,
+      items: result.items.filter((record) => !denied.has(`${record.knowledgeId}@${record.revision}`)),
+      consumptionDenials: guarded.denied
+    };
+  }
+  /** KNW-22：受众发布状态——修订是否在现行发布清单里。
+   *  现成读口：store.releasePointer（现行发布指针）→ store.releaseGet（发布条目比对）；
+   *  无现行指针按未发布处理。 */
+  revisionAudiencePublished(boundContext, knowledgeId, revision) {
+    const record = this.store.get(knowledgeId, revision);
+    if (!record || record.pluginId === void 0) return false;
+    const pointer = this.store.releasePointer(record.pluginId, { orgId: boundContext.orgId, region: boundContext.region });
+    if (!pointer) return false;
+    const release = this.store.releaseGet(pointer.releaseId);
+    return release?.entries.some((entry) => entry.knowledgeId === knowledgeId && entry.revision === revision) ?? false;
   }
   /** B-01 bindKnowledge：受信身份+项目+场景+发布 → 不可变绑定引用（内容寻址、含版本与时效）。 */
   bindKnowledge(principal, input) {
@@ -6174,7 +7649,7 @@ var KnowledgeService = class {
     }
     validateContext({ pluginId: input.pluginId, edc: input.edc, locale: input.locale });
     const scenario = input.scenario;
-    const contentDigest = idempotencyContentDigest({
+    const contentDigest2 = idempotencyContentDigest({
       orgId,
       region,
       projectId: input.projectId,
@@ -6200,7 +7675,7 @@ var KnowledgeService = class {
         const prior = this.store.optionalSnapshot(requestKey);
         if (prior !== void 0) {
           if (!prior || typeof prior !== "object" || !("contentDigest" in prior) || !("bindId" in prior) || typeof prior.bindId !== "string") throw new Error("KNOWLEDGE_BIND_STALE");
-          if (prior.contentDigest !== contentDigest) throw new Error("KNOWLEDGE_BIND_IDEMPOTENCY_CONFLICT");
+          if (prior.contentDigest !== contentDigest2) throw new Error("KNOWLEDGE_BIND_IDEMPOTENCY_CONFLICT");
           const existing = this.resolveBinding(prior.bindId);
           if (!existing) throw new Error("KNOWLEDGE_BIND_STALE");
           return { ...existing, duplicate: true };
@@ -6260,7 +7735,7 @@ var KnowledgeService = class {
         declaration
       });
       this.store.saveSnapshot(`binding:${bind.bindId}`, bind);
-      if (requestKey !== void 0) this.store.saveSnapshot(requestKey, { contentDigest, bindId: bind.bindId });
+      if (requestKey !== void 0) this.store.saveSnapshot(requestKey, { contentDigest: contentDigest2, bindId: bind.bindId });
       return { ...bind, duplicate: false };
     });
   }
@@ -6336,6 +7811,44 @@ var KnowledgeService = class {
     identifier(runId);
     return this.store.citationsForRun(runId);
   }
+  /** 控制面只读供数：运行知识引用事实——一条引用对应一条；卡元数据切片与验证范围只在来源
+   *  确有时给出（验证范围取该修订最新验证证据 validationsFor——in-process 与 cross-process
+   *  两条激活路径都落在那里；证据缺失即缺省，不猜）。 */
+  runCitationFacts(runId) {
+    identifier(runId);
+    return runCitationFactsOf(this.store.citationsForRun(runId), (knowledgeId, revision) => {
+      const record = this.store.get(knowledgeId, revision);
+      const evidence = this.store.validationsFor(knowledgeId, revision);
+      return {
+        cardMeta: record?.cardMeta ?? null,
+        ...evidence.length > 0 ? { validationScope: evidence[evidence.length - 1].scope } : {}
+      };
+    });
+  }
+  /** 控制面只读供数：覆盖矩阵事实——全部 ACTIVE/CANDIDATE 记录（精简行查询，不受 500 条上限
+   *  截断）按卡元数据展开；租户两行规则按可信主体收窄（带归属的记录必须一致，NULL 旧行保持可见）。 */
+  coverageFacts(principal, filter = {}) {
+    const tenant = this.principalTenant(principal);
+    const wanted = filter.pluginIds !== void 0 && filter.pluginIds.length > 0 ? new Set(filter.pluginIds) : void 0;
+    const rows = this.store.listStatesLean(["ACTIVE", "CANDIDATE"], tenant).filter((row) => wanted === void 0 || wanted.has(row.pluginId)).map((row) => ({
+      ...row,
+      state: row.state,
+      cardMeta: row.cardMeta ?? null
+    }));
+    return coverageFactsOf(rows, (record) => {
+      const validators = /* @__PURE__ */ new Set();
+      for (const receipt of this.store.receiptsFor(record.knowledgeId, record.revision)) {
+        const validatorId = this.store.validationRequest(receipt.requestId)?.validatorId;
+        if (validatorId !== void 0) validators.add(validatorId);
+      }
+      return [...validators];
+    });
+  }
+  /** 控制面只读供数：项目档案（检索口径：最新 confirmed 优先，无则最新 draft 并如实记状态）。 */
+  projectProfile(projectId) {
+    identifier(projectId);
+    return this.store.profileForRetrieval(projectId);
+  }
   // ================= L2 个人记忆（§5 preferences.* 操作合同） =================
   /** owner 永远从可信身份派生；租户来自身份断言（orgId/region），不从参数取。 */
   principalTenant(principal) {
@@ -6403,6 +7916,11 @@ var KnowledgeService = class {
   proposeFromCase(context, principal, input) {
     return proposeFromCase(this.store, (context2, draft) => this.capture(context2, draft), context, principal, input);
   }
+  /** KNW-16：shared/project 范围受控写入口——只委托 scope-promotion 模块（校验、去项目化、
+   *  落候选、事件留据与幂等台账都在模块内；端口式，KnowledgeStore 结构兼容）。 */
+  promoteScope(principal, input) {
+    return promoteScope(this.store, principal, input);
+  }
   /** 个案项目枚举（缺陷 b）：capture 报 LEARNING_CASE_NOT_FOUND 时给调用方可用的 projectId 值域。
    *  与个案清单不同——本方法**不做 projectId 掩蔽**（传错 projectId 的调用方恰恰需要看到正确值域）；
    *  只回项目标识与个案计数（标识级披露），不回个案正文/假设键。 */
@@ -6453,7 +7971,7 @@ var KnowledgeService = class {
     }
     if (!asset.length) throw new Error("TEMPLATE_ASSET_REQUIRED");
     if (asset.length > TEMPLATE_MAX_ASSET_BYTES) throw new Error("TEMPLATE_ASSET_TOO_LARGE");
-    const sha2562 = createHash6("sha256").update(asset).digest("hex");
+    const sha2562 = createHash8("sha256").update(asset).digest("hex");
     if (input.sha256 !== void 0 && input.sha256 !== sha2562) throw new Error("TEMPLATE_DIGEST_MISMATCH");
     for (const field of ["sourceProject", "note"]) {
       const value = input[field];
@@ -6593,6 +8111,51 @@ var KnowledgeService = class {
     if (kind !== "operator" && kind !== "service") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
     const limit = Number.isSafeInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 500) : 50;
     return this.store.validationTasks(limit).filter((task) => (principal.orgId === void 0 || principal.orgId === task.orgId) && (principal.region === void 0 || principal.region === task.region));
+  }
+  /** KNW-11：项目业务负责人映射端口（部署装配方注入；置 undefined = 未配置，一律待裁定）。 */
+  businessOwnerResolver;
+  setBusinessOwnerResolver(resolver) {
+    this.businessOwnerResolver = resolver;
+  }
+  /** KNW-10：验证镜头查看者名册端口（部署装配方注入；置 undefined = 未配置，一律拒绝）。 */
+  lensViewerResolver;
+  setLensViewerResolver(resolver) {
+    this.lensViewerResolver = resolver;
+  }
+  /** KNW-10：验证镜头读取——获本案授权的验证角色经专门镜头读取候选修订并留据；生产检索不受影响。 */
+  readCandidate(principal, input) {
+    const store = this.store;
+    return readCandidate(
+      {
+        get: (id, revision) => store.get(id, revision),
+        event: (id, revision, operation, details) => store.event(id, revision, operation, details),
+        viewerResolver: this.lensViewerResolver,
+        now: () => (/* @__PURE__ */ new Date()).toISOString()
+      },
+      principal,
+      input
+    );
+  }
+  /** KNW-11：业务裁定通道——具名业务负责人以 A1 决定包把 project_decision 修订裁为 ACTIVE 并登记消费许可。 */
+  decideBusinessActivation(principal, input) {
+    const store = this.store;
+    return applyBusinessDecision(
+      {
+        recordOf: (knowledgeId, revision) => store.get(knowledgeId, revision),
+        projectOwnersOf: (projectId) => this.businessOwnerResolver?.(projectId),
+        lifecycleOf: (knowledgeId, revision) => store.consumption.lifecycleGet(knowledgeId, revision),
+        lifecyclePut: (record) => store.consumption.lifecyclePut(record),
+        licenseInsert: (knowledgeId, license, createdAt) => {
+          const existing = store.consumption.licenseList(knowledgeId, license.revision).find((row) => row.license.subject === license.subject && row.license.purpose === license.purpose);
+          return store.consumption.licenseInsert(knowledgeId, existing ? { ...license, notBefore: existing.license.notBefore } : license, createdAt);
+        },
+        activate: (id, revision, details) => store.setState(id, revision, "ACTIVE", details),
+        notePending: (id, revision, details) => store.event(id, revision, "BUSINESS_DECISION_PENDING", details),
+        now: () => (/* @__PURE__ */ new Date()).toISOString()
+      },
+      principal,
+      input
+    );
   }
   async validate(context, id, revision, validatorId, principal) {
     return validate(this.store, this.validationDeps(), context, id, revision, validatorId, principal);
@@ -7079,43 +8642,43 @@ var KnowledgeScopeError = class extends Error {
     this.code = code;
   }
 };
-var deny = (code) => {
+var deny2 = (code) => {
   throw new KnowledgeScopeError(code);
 };
 function validateScopeDeclaration(declaration) {
-  if (!declaration || typeof declaration !== "object" || Array.isArray(declaration)) deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+  if (!declaration || typeof declaration !== "object" || Array.isArray(declaration)) deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
   const allowed = /* @__PURE__ */ new Set(["pluginId", "orgId", "region", "projectIds", "allProjects", "locale", "corpusDocPrefixes"]);
-  for (const key of Object.keys(declaration)) if (!allowed.has(key)) deny(`KNOWLEDGE_SCOPE_DECLARATION_INVALID:${key}`);
+  for (const key of Object.keys(declaration)) if (!allowed.has(key)) deny2(`KNOWLEDGE_SCOPE_DECLARATION_INVALID:${key}`);
   identifier(declaration.pluginId);
   if (declaration.orgId !== void 0) identifier(declaration.orgId);
   if (declaration.region !== void 0) identifier(declaration.region);
   if (declaration.locale !== void 0 && !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(declaration.locale))
-    deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+    deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
   if (declaration.projectIds !== void 0) {
-    if (!Array.isArray(declaration.projectIds)) deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+    if (!Array.isArray(declaration.projectIds)) deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
     for (const project of declaration.projectIds) identifier(project);
   }
   if (declaration.projectIds !== void 0 && declaration.allProjects === true)
-    deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+    deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
   if (declaration.corpusDocPrefixes !== void 0) {
-    if (!Array.isArray(declaration.corpusDocPrefixes)) deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+    if (!Array.isArray(declaration.corpusDocPrefixes)) deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
     for (const prefix of declaration.corpusDocPrefixes) {
-      if (typeof prefix !== "string" || !prefix.trim() || prefix.length > 256) deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
-      if (prefix.startsWith("/") || /^[A-Za-z]:[\\/]/.test(prefix)) deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+      if (typeof prefix !== "string" || !prefix.trim() || prefix.length > 256) deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+      if (prefix.startsWith("/") || /^[A-Za-z]:[\\/]/.test(prefix)) deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
       if (prefix.split(/[\\/]/).filter((segment) => segment !== "").some((segment) => segment === ".." || segment === "."))
-        deny("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
+        deny2("KNOWLEDGE_SCOPE_DECLARATION_INVALID");
     }
   }
 }
 function deriveContext(declaration, request = {}) {
   validateScopeDeclaration(declaration);
-  if (request.pluginId !== void 0 && request.pluginId !== declaration.pluginId) deny("KNOWLEDGE_SCOPE_ESCALATION");
-  if (request.orgId !== void 0 && request.orgId !== declaration.orgId) deny("KNOWLEDGE_SCOPE_ESCALATION");
-  if (request.region !== void 0 && request.region !== declaration.region) deny("KNOWLEDGE_SCOPE_ESCALATION");
+  if (request.pluginId !== void 0 && request.pluginId !== declaration.pluginId) deny2("KNOWLEDGE_SCOPE_ESCALATION");
+  if (request.orgId !== void 0 && request.orgId !== declaration.orgId) deny2("KNOWLEDGE_SCOPE_ESCALATION");
+  if (request.region !== void 0 && request.region !== declaration.region) deny2("KNOWLEDGE_SCOPE_ESCALATION");
   if (request.projectId !== void 0) {
     identifier(request.projectId);
     if (declaration.allProjects !== true && !(declaration.projectIds ?? []).includes(request.projectId))
-      deny("KNOWLEDGE_PROJECT_OUT_OF_SCOPE");
+      deny2("KNOWLEDGE_PROJECT_OUT_OF_SCOPE");
   }
   const context = { pluginId: declaration.pluginId };
   if (declaration.orgId !== void 0) context.orgId = declaration.orgId;
@@ -7130,13 +8693,13 @@ function deriveContext(declaration, request = {}) {
 }
 function assertSnapshotInScope(declaration, snapshot) {
   validateScopeDeclaration(declaration);
-  if (!snapshot || typeof snapshot !== "object" || !Array.isArray(snapshot.records)) deny("KNOWLEDGE_SNAPSHOT_INVALID");
+  if (!snapshot || typeof snapshot !== "object" || !Array.isArray(snapshot.records)) deny2("KNOWLEDGE_SNAPSHOT_INVALID");
   const bound = snapshot.context;
-  if (!bound || bound.pluginId !== declaration.pluginId) deny("KNOWLEDGE_SCOPE_ESCALATION");
-  if ((bound.orgId ?? void 0) !== (declaration.orgId ?? void 0)) deny("KNOWLEDGE_SCOPE_ESCALATION");
-  if ((bound.region ?? void 0) !== (declaration.region ?? void 0)) deny("KNOWLEDGE_SCOPE_ESCALATION");
+  if (!bound || bound.pluginId !== declaration.pluginId) deny2("KNOWLEDGE_SCOPE_ESCALATION");
+  if ((bound.orgId ?? void 0) !== (declaration.orgId ?? void 0)) deny2("KNOWLEDGE_SCOPE_ESCALATION");
+  if ((bound.region ?? void 0) !== (declaration.region ?? void 0)) deny2("KNOWLEDGE_SCOPE_ESCALATION");
   if (bound.projectId !== void 0 && declaration.allProjects !== true && !(declaration.projectIds ?? []).includes(bound.projectId))
-    deny("KNOWLEDGE_PROJECT_OUT_OF_SCOPE");
+    deny2("KNOWLEDGE_PROJECT_OUT_OF_SCOPE");
 }
 var KnowledgeScopeBoundary = class {
   service;
@@ -7171,12 +8734,12 @@ var KnowledgeScopeBoundary = class {
     return this.service.events(this.context(request), knowledgeId, offset, limit);
   }
   capture(request, draft, expectedRevision = 0) {
-    if (draft && draft.scope === "shared") deny("KNOWLEDGE_SCOPE_ESCALATION");
+    if (draft && draft.scope === "shared") deny2("KNOWLEDGE_SCOPE_ESCALATION");
     return this.service.capture(this.context(request), draft, expectedRevision);
   }
   captureSafeAbstract(request, input) {
     if (Object.keys(request).some((key) => !["pluginId", "orgId", "region", "projectId"].includes(key)))
-      deny("KNOWLEDGE_SAFE_SHAPE_INVALID");
+      deny2("KNOWLEDGE_SAFE_SHAPE_INVALID");
     const context = this.context(request);
     return this.service.captureSafeAbstract({
       pluginId: context.pluginId,
@@ -7209,7 +8772,7 @@ var KnowledgeScopeBoundary = class {
   /** 语料入口同样受约束：未声明前缀即拒绝，不做全库检索。 */
   searchCorpus(options) {
     const prefixes = this.declaration.corpusDocPrefixes;
-    if (!prefixes || !prefixes.length) deny("KNOWLEDGE_CORPUS_SCOPE_REQUIRED");
+    if (!prefixes || !prefixes.length) deny2("KNOWLEDGE_CORPUS_SCOPE_REQUIRED");
     return this.service.searchCorpus({ ...options, docPrefixes: prefixes });
   }
 };
@@ -7270,7 +8833,9 @@ var NOT_FOUND_CODES = /* @__PURE__ */ new Set([
   "KNOWLEDGE_BIND_NOT_FOUND",
   "KNOWLEDGE_BIND_RUN_NOT_FOUND",
   // v11 模板注册表 / 缺陷 b 项目枚举
-  "TEMPLATE_VERSION_NOT_FOUND"
+  "TEMPLATE_VERSION_NOT_FOUND",
+  // 控制面只读供数：项目没有可用档案（confirmed/draft 皆无）按不存在掩蔽
+  "KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND"
 ]);
 var CONFLICT_CODES = /* @__PURE__ */ new Set([
   "PREFERENCE_REVISION_STALE",
@@ -7308,7 +8873,13 @@ var FORBIDDEN_CODES = /* @__PURE__ */ new Set([
   // H01-02：模板注册/固定无操作者角色 → 403。
   "TEMPLATE_FORBIDDEN",
   // REG-07：审计链治理面——主体种类不足以校验/落锚点/重设基线。
-  "KNOWLEDGE_AUDIT_FORBIDDEN"
+  "KNOWLEDGE_AUDIT_FORBIDDEN",
+  // KNW-10：验证镜头——名册未登记/租户不符/角色不符/未获本案授权/非候选修订，一律 403。
+  "KNOWLEDGE_LENS_VIEWER_UNRESOLVED",
+  "KNOWLEDGE_LENS_TENANT_MISMATCH",
+  "KNOWLEDGE_LENS_ROLE_DENIED",
+  "KNOWLEDGE_LENS_CASE_NOT_AUTHORIZED",
+  "KNOWLEDGE_LENS_NOT_CANDIDATE"
 ]);
 var TOO_LARGE_CODES = /* @__PURE__ */ new Set(["TEMPLATE_ASSET_TOO_LARGE", "KNOWLEDGE_HTTP_BODY_TOO_LARGE"]);
 var GONE_CODES = /* @__PURE__ */ new Set(["KNOWLEDGE_BIND_EXPIRED", "KNOWLEDGE_RECEIPT_PERMISSION_EXPIRED"]);
@@ -7332,6 +8903,12 @@ function knowledgeErrorStatus(code) {
   if (code === "KNOWLEDGE_AUTH_REQUIRED" || code === "KNOWLEDGE_AUTH_SUBJECT_REQUIRED") return 401;
   return 400;
 }
+var ROUTE_FORBIDDEN_CODES = /* @__PURE__ */ new Map([
+  ["/lens/read", /* @__PURE__ */ new Set(["KNOWLEDGE_VALIDATION_FORBIDDEN"])],
+  // KNW-16：作用域提升是 operator 治理动作——主体种类不足按治理面语义回 403。
+  ["/scope/promote", /* @__PURE__ */ new Set(["KNOWLEDGE_VALIDATION_FORBIDDEN"])]
+]);
+var ROUTE_CREATED_CODES = /* @__PURE__ */ new Set(["/scope/promote"]);
 function contextFrom(principal, body) {
   const raw = body.context ?? {};
   const context = {
@@ -7346,6 +8923,12 @@ function contextFrom(principal, body) {
   if (raw.orgId !== void 0 && raw.orgId !== principal.orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
   if (raw.region !== void 0 && raw.region !== principal.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
   return context;
+}
+function readPinnedConsumer(value) {
+  const raw = value;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof raw.subject !== "string" || !raw.subject.trim() || typeof raw.role !== "string" || !raw.role.trim() || typeof raw.purpose !== "string" || !raw.purpose.trim())
+    throw new Error("KNOWLEDGE_CONSUMER_INVALID");
+  return { subject: raw.subject, role: raw.role, purpose: raw.purpose };
 }
 var ROUTES = {
   "/learning/capture-safe": (service, principal, body) => {
@@ -7531,6 +9114,7 @@ var ROUTES = {
       ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
       ...typeof raw.scenario === "string" ? { scenario: raw.scenario } : {},
       ...typeof raw.query === "string" ? { query: raw.query } : {},
+      ...raw.consumer !== void 0 ? { consumer: readPinnedConsumer(raw.consumer) } : {},
       ...Array.isArray(raw.topics) ? { topics: raw.topics } : {},
       ...typeof raw.offset === "number" ? { offset: raw.offset } : {},
       ...typeof raw.limit === "number" ? { limit: raw.limit } : {}
@@ -7585,6 +9169,30 @@ var ROUTES = {
       ...typeof body.maxAttempts === "number" ? { maxAttempts: body.maxAttempts } : {}
     });
   },
+  // KNW-11：业务裁定通道——只有 operator 可发起；具名负责人本人由服务内负责人名单再核。
+  "/business-decision": (service, principal, body) => {
+    if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("KNOWLEDGE_BUSINESS_DECISION_INVALID");
+    return service.decideBusinessActivation(principal, body);
+  },
+  // KNW-10：验证镜头读取——只有 operator 可发起；查看者角色与本案授权由注入的名册端口再核。
+  "/lens/read": (service, principal, body) => {
+    if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.knowledgeId !== "string" || !body.knowledgeId.trim())
+      throw new Error("KNOWLEDGE_LENS_REQUEST_INVALID");
+    return service.readCandidate(principal, {
+      knowledgeId: body.knowledgeId,
+      ...typeof body.revision === "number" ? { revision: body.revision } : {}
+    });
+  },
+  // KNW-16：shared/project 范围受控写入口——operator 治理动作；主体与租户来自连接身份，
+  // 请求体不得自报；另建新 ID 落候选，原记录一字不改。
+  "/scope/promote": (service, principal, body) => {
+    if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.knowledgeId !== "string" || !body.knowledgeId.trim() || !Number.isSafeInteger(body.revision) || body.revision < 1 || !body.target || typeof body.target !== "object" || Array.isArray(body.target) || typeof body.idempotencyKey !== "string" || !body.idempotencyKey.trim() || !body.authorization || typeof body.authorization !== "object" || Array.isArray(body.authorization))
+      throw new Error("KNOWLEDGE_PROMOTION_REQUEST_INVALID");
+    return service.promoteScope(principal, body);
+  },
   // REG-07：审计链校验/锚点/重设基线/导出——治理面，此前四个服务方法没有任何生产调用入口。
   //  校验、落锚点、导出：operator 或 service；重设基线：仅 operator（人工治理动作，服务身份不得自我批准
   //  把「库被回滚」的截断事实追认为无问题）。
@@ -7606,6 +9214,29 @@ var ROUTES = {
       ...typeof body.afterSequence === "number" ? { afterSequence: body.afterSequence } : {},
       ...typeof body.limit === "number" ? { limit: body.limit } : {}
     });
+  },
+  // 控制面只读供数：运行知识引用 / 覆盖矩阵 / 项目档案。只读路由，不挂服务间凭据——
+  // 覆盖矩阵按转发头主体做租户收窄；体不合法一律 400，档案缺失按不存在掩蔽（404）。
+  "/citations": (service, principal, body) => {
+    void principal;
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.runId !== "string" || !body.runId.trim())
+      throw new Error("KNOWLEDGE_CITATIONS_REQUEST_INVALID");
+    return { items: service.runCitationFacts(body.runId) };
+  },
+  "/coverage-facts": (service, principal, body) => {
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID");
+    if (body.pluginIds !== void 0 && (!Array.isArray(body.pluginIds) || body.pluginIds.some((id) => typeof id !== "string")))
+      throw new Error("KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID");
+    const filter = Array.isArray(body.pluginIds) ? { pluginIds: body.pluginIds } : {};
+    return service.coverageFacts(principal, filter);
+  },
+  "/project-profile": (service, principal, body) => {
+    void principal;
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.projectId !== "string" || !body.projectId.trim())
+      throw new Error("KNOWLEDGE_PROJECT_PROFILE_REQUEST_INVALID");
+    const profile = service.projectProfile(body.projectId);
+    if (profile === void 0) throw new Error("KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND");
+    return profile;
   }
 };
 var SERVICE_ROUTES = /* @__PURE__ */ new Set([
@@ -7649,9 +9280,11 @@ async function handleRequest(options, request, response) {
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(payload));
   };
+  let routePath = "/";
   try {
     const url = new URL(request.url ?? "/", "http://localhost");
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    routePath = path;
     if (request.method === "GET" && path === "/health") {
       respond(200, { ok: true });
       return;
@@ -7697,11 +9330,11 @@ async function handleRequest(options, request, response) {
     const bodyText = Buffer.concat(chunks).toString("utf8");
     const body = bodyText ? JSON.parse(bodyText) : {};
     const result = await route(options.service, principal, body);
-    respond(200, { ok: true, result });
+    respond(ROUTE_CREATED_CODES.has(routePath) ? 201 : 200, { ok: true, result });
   } catch (error) {
     const code = error instanceof Error ? error.message : "KNOWLEDGE_HTTP_INTERNAL";
     const base = code.split(":")[0] ?? code;
-    respond(knowledgeErrorStatus(base), { ok: false, error: base });
+    respond(ROUTE_FORBIDDEN_CODES.get(routePath)?.has(base) === true ? 403 : knowledgeErrorStatus(base), { ok: false, error: base });
   }
 }
 
@@ -7715,6 +9348,31 @@ var HttpKnowledgeAccess = class {
   }
   recordRunRuleUsage(input) {
     return this.call("/usage/rules", { body: input });
+  }
+  /** 控制面只读供数：只读路由，不挂服务间凭据——覆盖矩阵按转发头主体的租户收窄；
+   *  引用/档案两个方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
+  runCitationFacts(runId) {
+    return this.call("/citations", {
+      principal: { actorId: "service:platform-control", kind: "service" },
+      body: { runId }
+    }).then((page) => page.items);
+  }
+  coverageFacts(principal, filter = {}) {
+    return this.call("/coverage-facts", { principal, body: filter });
+  }
+  projectProfile(projectId) {
+    return this.call("/project-profile", {
+      principal: { actorId: "service:platform-control", kind: "service" },
+      body: { projectId }
+    });
+  }
+  /** 验证镜头读取转发：POST /lens/read——operator 主体放转发头，请求体只带 knowledgeId
+   *  与可选 revision；路由闸与查看者名册由服务端裁决，非 2xx 错误码原样带出。 */
+  readCandidate(principal, input) {
+    return this.call("/lens/read", {
+      principal,
+      body: { knowledgeId: input.knowledgeId, ...input.revision !== void 0 ? { revision: input.revision } : {} }
+    });
   }
   baseUrl;
   credentials;
@@ -8075,10 +9733,10 @@ var PinnedKnowledgeConsumer = class {
 // src/audit-anchor-file.ts
 import { appendFileSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
-import { createHash as createHash7 } from "node:crypto";
-var ANCHOR_FILE_GENESIS = createHash7("sha256").update("knowledge-audit-anchor-file-v1").digest("hex");
+import { createHash as createHash9 } from "node:crypto";
+var ANCHOR_FILE_GENESIS = createHash9("sha256").update("knowledge-audit-anchor-file-v1").digest("hex");
 var canonicalEntry = (entry) => JSON.stringify(entry);
-var lineHash = (prev, entry) => createHash7("sha256").update(`${prev}|${canonicalEntry(entry)}`).digest("hex");
+var lineHash = (prev, entry) => createHash9("sha256").update(`${prev}|${canonicalEntry(entry)}`).digest("hex");
 var FileAuditAnchorSink = class {
   file;
   /** 已读到的最后一行哈希（首次访问时读文件）；追加后原地推进，避免每次追加都重读全文件。 */
@@ -8140,7 +9798,7 @@ var FileAuditAnchorSink = class {
 
 // src/run-binding-file.ts
 import { readFileSync as readFileSync3 } from "node:fs";
-var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function resolveRunBindingFile(path, expectedRunId, readFile = readFileSync3) {
   let parsed;
   try {
@@ -8148,7 +9806,7 @@ function resolveRunBindingFile(path, expectedRunId, readFile = readFileSync3) {
   } catch {
     return void 0;
   }
-  if (!isRecord(parsed)) return void 0;
+  if (!isRecord2(parsed)) return void 0;
   const runId = parsed.runId;
   if (typeof runId !== "string" || !runId) return void 0;
   if (expectedRunId !== void 0 && runId !== expectedRunId) return void 0;
@@ -8160,7 +9818,7 @@ function resolveRunBindingFile(path, expectedRunId, readFile = readFileSync3) {
   }
   const rawContext = parsed.context;
   const digest3 = parsed.snapshotDigest;
-  if (!isRecord(rawContext) || typeof digest3 !== "string" || !digest3) return void 0;
+  if (!isRecord2(rawContext) || typeof digest3 !== "string" || !digest3) return void 0;
   const pluginId = rawContext.pluginId;
   if (typeof pluginId !== "string" || !pluginId) return void 0;
   const context = {
@@ -8173,21 +9831,82 @@ function resolveRunBindingFile(path, expectedRunId, readFile = readFileSync3) {
   if (!Array.isArray(rawRecords)) return void 0;
   const records = [];
   for (const entry of rawRecords) {
-    if (!isRecord(entry)) return void 0;
+    if (!isRecord2(entry)) return void 0;
     const knowledgeId = entry.knowledgeId;
     const revision = entry.revision;
-    const contentDigest = entry.contentDigest;
+    const contentDigest2 = entry.contentDigest;
     if (typeof knowledgeId !== "string" || !knowledgeId) return void 0;
     if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return void 0;
-    if (typeof contentDigest !== "string" || !contentDigest) return void 0;
-    records.push({ knowledgeId, revision, contentDigest });
+    if (typeof contentDigest2 !== "string" || !contentDigest2) return void 0;
+    records.push({ knowledgeId, revision, contentDigest: contentDigest2 });
   }
   const rawManifest = parsed.inputManifest;
   return {
     snapshot: { context, records, snapshotDigest: digest3 },
     context,
-    ...isRecord(rawManifest) ? { inputManifest: rawManifest } : {}
+    ...isRecord2(rawManifest) ? { inputManifest: rawManifest } : {}
   };
+}
+
+// src/lens/lens-viewer-directory.ts
+import { readFileSync as readFileSync4 } from "node:fs";
+var LENS_VIEWER_DIRECTORY_SCHEMA = "dsh.lens-viewers/1";
+var LENS_VIEWER_ROLES = ["knowledge-engineer", "independent-validator", "qc"];
+function parseLensViewerDirectory(raw) {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: \u6839\u5FC5\u987B\u662F\u5BF9\u8C61");
+  }
+  const record = raw;
+  if (record.schema !== LENS_VIEWER_DIRECTORY_SCHEMA) {
+    throw new Error(`KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: schema \u5FC5\u987B\u662F ${LENS_VIEWER_DIRECTORY_SCHEMA}`);
+  }
+  if (typeof record.generatedAt !== "string" || !Number.isFinite(Date.parse(record.generatedAt))) {
+    throw new Error("KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: generatedAt \u5FC5\u987B\u662F\u53EF\u89E3\u6790\u7684\u65F6\u95F4\u5B57\u7B26\u4E32");
+  }
+  if (typeof record.validUntilDays !== "number" || !Number.isSafeInteger(record.validUntilDays) || record.validUntilDays < 1) {
+    throw new Error("KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: validUntilDays \u5FC5\u987B\u662F\u6B63\u6574\u6570");
+  }
+  if (!Array.isArray(record.viewers) || record.viewers.length === 0) {
+    throw new Error("KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: viewers \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4");
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const viewers = record.viewers.map((entry, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw new Error(`KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: viewers[${index}] \u5FC5\u987B\u662F\u5BF9\u8C61`);
+    }
+    const viewer = entry;
+    if (typeof viewer.subject !== "string" || !viewer.subject) {
+      throw new Error(`KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: viewers[${index}].subject \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
+    }
+    if (seen.has(viewer.subject)) {
+      throw new Error(`KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: viewers[${index}].subject \u91CD\u590D\uFF08${viewer.subject}\uFF09`);
+    }
+    seen.add(viewer.subject);
+    if (!LENS_VIEWER_ROLES.some((role) => role === viewer.role)) {
+      throw new Error(`KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: viewers[${index}].role \u5FC5\u987B\u662F ${LENS_VIEWER_ROLES.join("/")} \u4E4B\u4E00`);
+    }
+    if (!Array.isArray(viewer.caseAuthorizations) || viewer.caseAuthorizations.length === 0 || !viewer.caseAuthorizations.every((id) => typeof id === "string" && id !== "")) {
+      throw new Error(`KNOWLEDGE_LENS_VIEWER_DIRECTORY_INVALID: viewers[${index}].caseAuthorizations \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32\u6570\u7EC4`);
+    }
+    return { subject: viewer.subject, role: viewer.role, caseAuthorizations: [...viewer.caseAuthorizations] };
+  });
+  return { schema: record.schema, generatedAt: record.generatedAt, validUntilDays: record.validUntilDays, viewers };
+}
+function lensViewerDirectoryIsExpired(directory, now = Date.now()) {
+  return Date.parse(directory.generatedAt) + directory.validUntilDays * 864e5 < now;
+}
+function lensViewerResolverOf(directory, now = Date.now) {
+  const bySubject = new Map(directory.viewers.map((viewer) => [viewer.subject, {
+    role: viewer.role,
+    caseAuthorizations: viewer.caseAuthorizations
+  }]));
+  return (principal) => {
+    if (lensViewerDirectoryIsExpired(directory, now())) throw new Error("KNOWLEDGE_LENS_VIEWER_DIRECTORY_EXPIRED");
+    return bySubject.get(principal.actorId);
+  };
+}
+function loadLensViewerDirectory(path) {
+  return parseLensViewerDirectory(JSON.parse(readFileSync4(path, "utf8")));
 }
 
 // src/cordis.ts
@@ -8277,7 +9996,7 @@ function resolveHttpConfig(config) {
 var validateConfig = (config) => {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("KNOWLEDGE_CONFIG_INVALID");
   for (const key of Object.keys(config))
-    if (key !== "storePath" && key !== "scopes" && key !== "corpusDocPrefixes" && key !== "http" && key !== "consume" && key !== "runBindingFile" && key !== "releasePolicy" && key !== "enforceReleasePolicy" && key !== "templateTenant" && key !== "auditAnchorFile" && key !== "reviewTools")
+    if (key !== "storePath" && key !== "scopes" && key !== "corpusDocPrefixes" && key !== "http" && key !== "consume" && key !== "runBindingFile" && key !== "releasePolicy" && key !== "enforceReleasePolicy" && key !== "templateTenant" && key !== "auditAnchorFile" && key !== "reviewTools" && key !== "lensViewerDirectoryFile")
       throw new Error(`KNOWLEDGE_CONFIG_INVALID:${key}`);
   if (config.reviewTools !== void 0 && typeof config.reviewTools !== "boolean")
     throw new Error("KNOWLEDGE_CONFIG_INVALID:reviewTools");
@@ -8303,6 +10022,8 @@ var validateConfig = (config) => {
   const home = resolve(process.env.DSH_HOME ?? ".runtime/dsh-home");
   if (config.runBindingFile !== void 0 && (typeof config.runBindingFile !== "string" || !config.runBindingFile.trim()))
     throw new Error("KNOWLEDGE_CONFIG_INVALID:runBindingFile");
+  if (config.lensViewerDirectoryFile !== void 0 && (typeof config.lensViewerDirectoryFile !== "string" || !config.lensViewerDirectoryFile.trim()))
+    throw new Error("KNOWLEDGE_CONFIG_INVALID:lensViewerDirectoryFile");
   if (config.enforceReleasePolicy !== void 0 && typeof config.enforceReleasePolicy !== "boolean")
     throw new Error("KNOWLEDGE_CONFIG_INVALID:enforceReleasePolicy");
   const developmentMode = http === void 0 || http.token === void 0;
@@ -8342,6 +10063,8 @@ var validateConfig = (config) => {
     ...config.consume !== void 0 ? { consume: config.consume } : {},
     // dispatch 写进 job 目录的是绝对路径；相对路径按 DSH_HOME 解析，避免按控制面进程 cwd 误读。
     ...config.runBindingFile !== void 0 ? { runBindingFile: resolve(home, config.runBindingFile) } : {},
+    // KNW-10：查看者名册与知识库分离；相对路径按 DSH_HOME 解析，不按进程 cwd 误读。
+    ...config.lensViewerDirectoryFile !== void 0 ? { lensViewerDirectoryFile: resolve(home, config.lensViewerDirectoryFile) } : {},
     // H04-01 生产装配：策略与强制位必须能被部署注入（QA P0-5：此前白名单拒绝，导致策略门不可达）。
     ...releasePolicy !== void 0 ? { releasePolicy } : {},
     // REG-02：解析后的强制位总是有值（开发模式 false / 其余部署显式声明）。
@@ -8456,7 +10179,7 @@ function apply(ctx, config = {}) {
   if (ctx.get("clinicalKnowledge")) return;
   const installedChecker = ctx.get("clinicalKnowledgeSafetyChecker");
   const installedTopicVocabulary = ctx.get("clinicalKnowledgeTopicVocabulary");
-  const manifest = parseKnowledgeManifest(JSON.parse(readFileSync4(new URL("../knowledge/manifest.json", import.meta.url), "utf8")));
+  const manifest = parseKnowledgeManifest(JSON.parse(readFileSync5(new URL("../knowledge/manifest.json", import.meta.url), "utf8")));
   const service = new KnowledgeService(validated.storePath, {
     safetyChecker: typeof installedChecker === "function" ? installedChecker : void 0,
     ...installedTopicVocabulary && typeof installedTopicVocabulary.has === "function" ? { topicVocabulary: installedTopicVocabulary } : {},
@@ -8472,6 +10195,9 @@ function apply(ctx, config = {}) {
     throw new Error(witness.problem);
   }
   if (validated.templateTenant !== void 0) service.setTemplateTenant(validated.templateTenant);
+  if (validated.lensViewerDirectoryFile !== void 0) {
+    service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
+  }
   const unregister = service.registerAgentManifest(manifest);
   ctx.provide("clinicalKnowledge", service);
   ctx.effect(() => () => {

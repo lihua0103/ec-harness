@@ -172,7 +172,12 @@ export function buildAppReleaseDraft(
   const displayName = descriptorText(app.displayName, 200, 'displayName');
   const description = descriptorText(app.description, 4000, 'description');
 
-  const descriptor: AppReleaseDraft['descriptor'] = {
+  // 场景/问责扩展字段（registry 的 ScenarioAwareDescriptor）：accountability 原样透传（同 inputSchema），
+  // 三要素齐全等封闭校验在登记侧 validateDraft 做，装配层只保证 defaultScenario 是标识符。
+  const descriptor: AppReleaseDraft['descriptor'] & {
+    defaultScenario?: string;
+    accountability?: unknown;
+  } = {
     appId,
     version: manifest.version,
     displayName,
@@ -192,6 +197,8 @@ export function buildAppReleaseDraft(
       : {}),
     ...(app.inputSchema !== undefined ? { inputSchema: app.inputSchema } : {}),
     ...(app.inputSchemaVersion !== undefined ? { inputSchemaVersion: identifier(app.inputSchemaVersion) } : {}),
+    ...(app.defaultScenario !== undefined ? { defaultScenario: identifier(app.defaultScenario) } : {}),
+    ...(app.accountability !== undefined ? { accountability: app.accountability } : {}),
   };
 
   const knowledgePluginId = descriptor.knowledgePluginId ?? pluginId;

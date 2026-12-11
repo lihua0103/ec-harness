@@ -60,6 +60,11 @@ test('W6/R1+R3: a third synthetic app onboards purely by declaration — catalog
       capabilityId: 'ec.synthetic.run',
       capabilityVersion: '2.0.0',
       knowledgePluginId: 'synthetic-plugin',
+      accountability: {
+        businessOwner: 'clinical.dm',
+        capabilityLimits: ['控制面测试合成应用：不访问真实项目数据'],
+        acceptanceSamples: ['tests/w6-extension-drill.test.ts'],
+      },
     };
     const { draft: synthetic, versions } = buildAppReleaseDraft({
       application,

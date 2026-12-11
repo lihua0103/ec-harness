@@ -1,0 +1,359 @@
+[
+  {
+    "step": "T3 GET /api/health（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"ok\":true}",
+    "elapsedMs": 1
+  },
+  {
+    "step": "T3 GET /api/ops/panel（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"generatedAt\":\"2026-12-10T16:50:45.666Z\",\"metrics\":{\"startedAt\":\"2026-12-10T16:50:44.011Z\",\"counters\":{\"platform_http_requests{method=GET,route=/api/health,status=200}\":4,\"platform_http_requests{method=GET,route=/api/apps,status=200}\":2,\"platform_http_requests{method=POST,route=/api/apps/:id/default-release,status=200}\":1,\"platform_http_requests{method=GET,route=/api/projects,status=200}\":2,\"plat…(原始 13086 字符)",
+    "elapsedMs": 358
+  },
+  {
+    "step": "T3 GET /api/catalog?projectId=acceptance-project（不带凭据）",
+    "status": 404,
+    "code": "PROJECT_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"PROJECT_NOT_FOUND\",\"detail\":\"acceptance-project\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/decision-policies（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 1
+  },
+  {
+    "step": "T3 POST /api/decision-policies（不带凭据）",
+    "status": 404,
+    "code": "API_ROUTE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"API_ROUTE_NOT_FOUND\",\"detail\":\"/api/decision-policies\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/quotas（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"maxConcurrentRunsPerProject\":0,\"maxRunsPerDayPerProject\":0,\"scope\":{\"counted\":\"runs bound to a Work (by the Work project)\",\"notCounted\":[\"runs without a Work\",\"runs outside the UTC day window\"]},\"dayBoundary\":\"UTC day of run creation\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/audit/export（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"sequence\":1,\"actor\":\"dev:admin\",\"action\":\"APP_RELEASE_REGISTERED\",\"target\":\"ec.dvp@0.3.31\",\"details\":{\"capabilities\":[\"ec.dvp.develop@1.0.0\"],\"planDigest\":\"259a4205d8d2cdf1b31e078a8b3026f3f5bcb8e4b473ec6ae4408faa1c52767a\",\"releaseDigest\":\"a80b6cf51cb26f210e699bb0e3c21775e06853b724c23e3e6e6e785f42721155\"},\"createdAt\":\"2026-12-10T16:50:44.145Z\",\"prevDigest\":\"000000000000000000000000000000000000000…(原始 4744 字符)",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T3 GET /api/issues（不带凭据）",
+    "status": 400,
+    "code": "ISSUE_FILTER_REQUIRED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"ISSUE_FILTER_REQUIRED\",\"detail\":\"ISSUE_FILTER_REQUIRED\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 GET /api/apps/ec.dvp/0.3.31/models（不带凭据）",
+    "status": 404,
+    "code": "API_ROUTE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"API_ROUTE_NOT_FOUND\",\"detail\":\"/api/apps/ec.dvp/0.3.31/models\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/apps/ec.dvp/0.3.31/approval（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"approval\":null}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 POST /api/apps/ec.dvp/0.3.31/approval（不带凭据）",
+    "status": 400,
+    "code": "APP_APPROVAL_DIGEST_MISMATCH",
+    "bodyDigest": "{\"ok\":false,\"code\":\"APP_APPROVAL_DIGEST_MISMATCH\",\"detail\":\"acceptance-digest != a80b6cf51cb26f210e699bb0e3c21775e06853b724c23e3e6e6e785f42721155\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 POST /api/apps/ec.dvp/0.3.31/approval/revoke（不带凭据）",
+    "status": 404,
+    "code": "APP_APPROVAL_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"APP_APPROVAL_NOT_FOUND\",\"detail\":\"ec.dvp@0.3.31\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 POST /api/apps/ec.dvp/0.3.31/rollback（不带凭据）",
+    "status": 404,
+    "code": "APP_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"APP_NOT_FOUND\",\"detail\":\"ec.dvp@acceptance\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 GET /api/apps（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"state\":\"ACTIVE\",\"descriptor\":{\"accountability\":{\"acceptanceSamples\":[\"plugins/dm-dvp/tests/rules.test.ts\",\"plugins/dm-dvp/tests/cases.test.ts\",\"plugins/dm-dvp/tests/coverage.test.ts\"],\"businessOwner\":\"clinical.dm-lead\",\"capabilityLimits\":[\"输入限于研究方案、DVP 模板、数据库结构与已有规则\",\"输出限于 DVP 候选工作簿、规则诊断、用例候选\",\"输出为候选，需业务复核；不代表已在 EDC 实施或通过 UAT\"]},\"appId\":\"ec.dvp\",\"…(原始 5018 字符)",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/apps/ec.dvp/0.3.31（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"state\":\"ACTIVE\",\"descriptor\":{\"accountability\":{\"acceptanceSamples\":[\"plugins/dm-dvp/tests/rules.test.ts\",\"plugins/dm-dvp/tests/cases.test.ts\",\"plugins/dm-dvp/tests/coverage.test.ts\"],\"businessOwner\":\"clinical.dm-lead\",\"capabilityLimits\":[\"输入限于研究方案、DVP 模板、数据库结构与已有规则\",\"输出限于 DVP 候选工作簿、规则诊断、用例候选\",\"输出为候选，需业务复核；不代表已在 EDC 实施或通过 UAT\"]},\"appId\":\"ec.dvp\",\"clinicalRo…(原始 1215 字符)",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T3 GET /api/projects（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[{\"code\":\"ACCEPTANCE\",\"createdAt\":\"2026-12-10T16:50:44.955Z\",\"createdBy\":\"dev:admin\",\"name\":\"acceptance-project\",\"projectId\":\"42213a95-a6e8-4483-859e-9beab7e861ee\",\"source\":\"local\"},{\"code\":\"ACCEPTANCE\",\"createdAt\":\"2026-12-10T16:50:44.319Z\",\"createdBy\":\"dev:admin\",\"name\":\"acceptance-project-1796921444319\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"source\":\"local\"}]}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 POST /api/projects（不带凭据）",
+    "status": 201,
+    "code": "ACCEPTANCE",
+    "bodyDigest": "{\"projectId\":\"bba49b50-215a-4e24-87a4-6af95afc105e\",\"name\":\"acceptance-project\",\"code\":\"ACCEPTANCE\",\"source\":\"local\",\"createdBy\":\"dev:admin\",\"createdAt\":\"2026-12-10T16:50:45.811Z\"}",
+    "elapsedMs": 8
+  },
+  {
+    "step": "T3 GET /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/profile（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\"}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T3 GET /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T3 POST /api/projects/0850d1bd-c462-4345-8452-2ca9c4cad2b4/workspaces（不带凭据）",
+    "status": 400,
+    "code": "WORKSPACE_DIRECTORY_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORKSPACE_DIRECTORY_INVALID\",\"detail\":\"请选择本机上的绝对目录。\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/works/query（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"createdAt\":\"2026-12-10T16:50:44.329Z\",\"createdBy\":\"dev:admin\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"revision\":2,\"state\":\"ARCHIVED\",\"title\":\"acceptance-work-1796921444327\",\"updatedAt\":\"2026-12-10T16:50:45.059Z\",\"workId\":\"d455ea9e-dfe9-4c4c-93df-82687b5a015b\"}],\"nextCursor\":null}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/works（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"total\":1,\"items\":[{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"createdAt\":\"2026-12-10T16:50:44.329Z\",\"createdBy\":\"dev:admin\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"revision\":2,\"state\":\"ARCHIVED\",\"title\":\"acceptance-work-1796921444327\",\"updatedAt\":\"2026-12-10T16:50:45.059Z\",\"workId\":\"d455ea9e-dfe9-4c4c-93df-82687b5a015b\"}]}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 POST /api/works（不带凭据）",
+    "status": 400,
+    "code": "PLATFORM_IDENTIFIER_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"PLATFORM_IDENTIFIER_INVALID\",\"detail\":\":app\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"createdAt\":\"2026-12-10T16:50:44.329Z\",\"createdBy\":\"dev:admin\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"revision\":2,\"state\":\"ARCHIVED\",\"title\":\"acceptance-work-1796921444327\",\"updatedAt\":\"2026-12-10T16:50:45.059Z\",\"workId\":\"d455ea9e-dfe9-4c4c-93df-82687b5a015b\",\"assignee\":null}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 PUT /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/workspace（不带凭据）",
+    "status": 404,
+    "code": "WORKSPACE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORKSPACE_NOT_FOUND\",\"detail\":\"acceptance-workspace\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/conversation（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[],\"truncated\":false}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 GET /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"text\":\"acceptance\",\"revision\":1,\"updatedAt\":\"2026-12-10T16:50:45.049Z\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 PUT /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/draft（不带凭据）",
+    "status": 409,
+    "code": "WORK_DRAFT_REVISION_STALE",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORK_DRAFT_REVISION_STALE\",\"detail\":\"草稿已在另一窗口更新，请先保留当前文字再重新加载。\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 POST /api/works/d455ea9e-dfe9-4c4c-93df-82687b5a015b/archive（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"createdAt\":\"2026-12-10T16:50:44.329Z\",\"createdBy\":\"dev:admin\",\"projectId\":\"0850d1bd-c462-4345-8452-2ca9c4cad2b4\",\"revision\":2,\"state\":\"ARCHIVED\",\"title\":\"acceptance-work-1796921444327\",\"updatedAt\":\"2026-12-10T16:50:45.059Z\",\"workId\":\"d455ea9e-dfe9-4c4c-93df-82687b5a015b\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/runs/query（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[],\"nextCursor\":null}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/runs（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"total\":0,\"items\":[]}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 POST /api/runs/acceptance-run/reconcile（不带凭据）",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run（不带凭据）",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run/activities/stream（不带凭据）",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run/events/stream（不带凭据）",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/knowledge/releases?pluginId=plugin:acceptance（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 10
+  },
+  {
+    "step": "T3 POST /api/knowledge/releases（不带凭据）",
+    "status": 400,
+    "code": "RELEASE_ENTRIES_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RELEASE_ENTRIES_INVALID\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 7
+  },
+  {
+    "step": "T3 GET /api/knowledge/releases/acceptance-release/impact（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"runs\":[]}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 POST /api/knowledge/releases/acceptance-release/withdraw（不带凭据）",
+    "status": 404,
+    "code": "RELEASE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RELEASE_NOT_FOUND\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 8
+  },
+  {
+    "step": "T3 POST /api/knowledge/releases/acceptance-release/rollback（不带凭据）",
+    "status": 400,
+    "code": "RELEASE_POINTER_MISSING",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RELEASE_POINTER_MISSING\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T3 POST /api/templates/register（不带凭据）",
+    "status": 400,
+    "code": "TEMPLATE_ASSET_REQUIRED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"TEMPLATE_ASSET_REQUIRED\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 7
+  },
+  {
+    "step": "T3 GET /api/templates/latest?pluginId=plugin:acceptance（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"template\":null}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T3 GET /api/templates/list?pluginId=plugin:acceptance（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 7
+  },
+  {
+    "step": "T3 POST /api/templates/pin（不带凭据）",
+    "status": 404,
+    "code": "TEMPLATE_VERSION_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"TEMPLATE_VERSION_NOT_FOUND\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 6
+  },
+  {
+    "step": "T3 GET /api/knowledge/review/candidates（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"items\":[]}",
+    "elapsedMs": 7
+  },
+  {
+    "step": "T3 POST /api/knowledge/review/candidates/acceptance-candidate/accept（不带凭据）",
+    "status": 404,
+    "code": "API_ROUTE_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"API_ROUTE_NOT_FOUND\",\"detail\":\"/api/knowledge/review/candidates/acceptance-candidate/accept\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 POST /api/knowledge/lens/read（不带凭据）",
+    "status": 400,
+    "code": "KNOWLEDGE_LENS_VIEWER_UNRESOLVED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"KNOWLEDGE_LENS_VIEWER_UNRESOLVED\",\"detail\":\"知识权威服务拒绝该请求（见错误代码）。\"}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T3 POST /api/learning/capture-outbox（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"replayed\":0}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 GET /api/learning/capture-outbox（不带凭据）",
+    "status": 200,
+    "code": null,
+    "bodyDigest": "{\"counts\":{}}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T3 GET /api/runs/acceptance-run/knowledge-citations（不带凭据）",
+    "status": 404,
+    "code": "RUN_NOT_FOUND",
+    "bodyDigest": "{\"ok\":false,\"code\":\"RUN_NOT_FOUND\",\"detail\":\"acceptance-run\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T3 错误凭据访问 /api/apps",
+    "status": 401,
+    "code": "IDENTITY_VERIFIER_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"IDENTITY_VERIFIER_INVALID\",\"detail\":\"请求未通过平台身份校验。\"}",
+    "elapsedMs": 5
+  }
+]

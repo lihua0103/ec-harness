@@ -11,8 +11,8 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
-import Prompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import { PlatformControlService, type RunOutcome } from '../src/service.js';
 import { DshProfileExecutor, type WorkerHarnessFactory } from '../src/worker.js';
 import { knowledgeBindingArtifact, resolveRunBindingFile, KNOWLEDGE_BUNDLE_ID } from '../src/knowledge-binding.js';
@@ -92,8 +92,11 @@ test('验收2：worker 本地控制存储 miss → 解析器回退控制面投�
       records: [{ knowledgeId: 'k.one', revision: 1, contentDigest: 'a'.repeat(64) }],
     }));
     const ctx = new Context();
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt 需要 sessionProjections 服务链，测试装配解析不到；本用例不依赖 prompt 内容。
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 工具查找经挂载的根注册表解析，与宿主一致装上原生注册表。
+    ctx.tools.setRoot(new NativeToolRegistry());
     // 进程内知识服务替身：捕获控制面装配的解析器。
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     const knowledgeStub = {
@@ -125,8 +128,11 @@ test('验收3：占位 runId（任何库都查不到、无投递文件）→ 显
   try {
     await mkdir(join(root, 'platform'), { recursive: true });
     const ctx = new Context();
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt 需要 sessionProjections 服务链，测试装配解析不到；本用例不依赖 prompt 内容。
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 工具查找经挂载的根注册表解析，与宿主一致装上原生注册表。
+    ctx.tools.setRoot(new NativeToolRegistry());
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     ctx.provide('clinicalKnowledge', {
       setRunSnapshotResolver(fn: (runId: string) => RunBindingResolution | undefined): void { resolver = fn; },
@@ -155,8 +161,11 @@ test('验收4：真实 run + 空库 → 解析器返回空快照（EMPTY_PINNED�
     // 知识声明应用 + 空知识库（development-double 文件口）：Run 绑定 EMPTY_PINNED，records 为空。
     const knowledge = new KnowledgeService(join(root, 'knowledge.sqlite'));
     const ctx = new Context();
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt 需要 sessionProjections 服务链，测试装配解析不到；本用例不依赖 prompt 内容。
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 工具查找经挂载的根注册表解析，与宿主一致装上原生注册表。
+    ctx.tools.setRoot(new NativeToolRegistry());
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     ctx.provide('clinicalKnowledge', knowledge);
     // 控制面 bundle 自建 service 指向 DSH_HOME/platform/control.sqlite；显式配置空库文件口。
@@ -233,8 +242,11 @@ test('REG-05：文件回退缓存按 runId 隔离并受 TTL 约束（热 A 请�
     });
     await writeFile(bindingPath, valid());
     const ctx = new Context();
-    await ctx.plugin(Prompt);
+    // alpha.4 SystemPrompt 需要 sessionProjections 服务链，测试装配解析不到；本用例不依赖 prompt 内容。
+    ctx.provide('systemPrompt', { tools: () => () => {} } satisfies Pick<Context['systemPrompt'], 'tools'>);
     await ctx.plugin(Tools);
+    // alpha.4 工具查找经挂载的根注册表解析，与宿主一致装上原生注册表。
+    ctx.tools.setRoot(new NativeToolRegistry());
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     ctx.provide('clinicalKnowledge', {
       setRunSnapshotResolver(fn: (runId: string) => RunBindingResolution | undefined): void { resolver = fn; },

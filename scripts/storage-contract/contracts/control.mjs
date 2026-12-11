@@ -1,0 +1,226 @@
+/** 控制面存储合同清单（需求 STG-01/STG-02、PLT-01、PLT-02/NFR-03；不含 schema 阶梯目标版本选择策略
+ *  与跨引擎对照——后者属后续批次）。两域清单统一导出名为 CONTRACTS。
+ *
+ *  每条合同是一个引擎无关的可执行探针：target 是架构目标的一句话，check 是探针做法的一句话。
+ *  适配器（adapters/*.ts）按 id 实现探针，只报实测结果：达到 target 记 PASS，否则记 GAP。
+ */
+export const CONTRACTS = [
+  // ── 约束 ────────────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-CON-01',
+    store: 'control',
+    category: '约束',
+    requirement: 'STG-02',
+    target: '同一应用下同一幂等键的 Run 至多一条：第二次写入被数据库拒绝，库里只有一行，且按幂等键能查回第一行。',
+    check: '同库同键 runInsert 两次，第二次必须被拒；runByIdempotencyKey 读回第一行，只读连接数 runs 行数。',
+  },
+  {
+    id: 'CTL-CON-02',
+    store: 'control',
+    category: '约束',
+    requirement: 'STG-02',
+    target: '同一 Work 同时至多一个未结清 Run（不带队形身份的由 runs_one_plain_active_per_work 限一个活动；带队形身份的按 Work + 队形实例 + 步骤限一个活动，由 runs_one_active_per_formation_step 限一个活动，均为库侧硬约束）。',
+    check: '同一 workId 插入两个 QUEUED Run，第二次必须被索引拒绝，只读连接数该 work 的 runs 行数。',
+  },
+  {
+    id: 'CTL-CON-03',
+    store: 'control',
+    category: '约束',
+    requirement: 'STG-02',
+    target: '同一 Run 的派发认领至多一个持有者（DP07：一个 Run 只有一个派发槽位）。',
+    check: 'dispatchClaimAcquire 同一 runId 两次（不同 launchId），第二次必须返回 false。',
+  },
+  // ── schema（STG-01）──────────────────────────────────────────────────────────
+  {
+    id: 'CTL-SCH-01',
+    store: 'control',
+    category: 'schema',
+    requirement: 'STG-01',
+    target: '空库一次建到最新 schema 版本：user_version 等于 CONTROL_SCHEMA_VERSION，逻辑指纹是 64 位十六进制。',
+    check: '新建 PlatformStore 后用只读连接读 PRAGMA user_version，并跑 computeSchemaFingerprint 核对形状。',
+  },
+  {
+    id: 'CTL-SCH-02',
+    store: 'control',
+    category: 'schema',
+    requirement: 'STG-01',
+    target: '旧库升级保行：被删的后加表/索引/列按阶梯补回，已有数据行原样保留，指纹与空库新建设备一致。',
+    check: 'store 方法写一行后关库；裸连接（测试夹具）删一张后加表、删一个索引、删一列并把 user_version 退回 1；重开核对对象、行与指纹。',
+  },
+  {
+    id: 'CTL-SCH-03',
+    store: 'control',
+    category: 'schema',
+    requirement: 'STG-01',
+    target: '版本号高于当前代码的库拒绝打开（PLATFORM_STORE_IDENTITY_MISMATCH），绝不向下迁移。',
+    check: '建库后用裸连接（测试夹具）把 user_version 抬到 99，重开 PlatformStore 必须抛错。',
+  },
+  // ── 幂等 ────────────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-IDEM-01',
+    store: 'control',
+    category: '幂等',
+    requirement: 'STG-02',
+    target: '知识采集 outbox 同一 (kind, eventId) 只占一条：重复入队返回 existing，不新建行、不改原行。',
+    check: 'knowledgeOutboxEnqueue 同键两次，第二次必须返回 existing，核对行数为 1。',
+  },
+  {
+    id: 'CTL-IDEM-02',
+    store: 'control',
+    category: '幂等',
+    requirement: 'STG-02',
+    target: '学习个案幂等开案：同键同内容返回原案不新建；同键异内容必须报冲突，不得静默沿用原案（附录 F「拟定控制面新写协议」）。',
+    check: 'learningEpisodeOpenIdempotent 同键两次、内容不同（runId 与预算不同），观察第二次是报冲突还是悄悄返回原案。',
+  },
+  {
+    id: 'CTL-IDEM-03',
+    store: 'control',
+    category: '幂等',
+    requirement: 'STG-02',
+    target: '项目经验账本幂等立账：同键同内容返回原账不新建；同键异内容必须报冲突，不得静默沿用原账（附录 F「拟定控制面新写协议」）。',
+    check: 'projectLedgerOpenIdempotent 同键（runId+inputRevision）两次、entries 与 projectId 不同，观察第二次是报冲突还是悄悄返回原账。',
+  },
+  // ── 事务回滚 ────────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-TXN-01',
+    store: 'control',
+    category: '事务回滚',
+    requirement: 'STG-02',
+    target: '事务是原子单位：事务内任一步失败，本事务内的全部写入回滚，不留下半截状态。',
+    check: '外层事务里先写一行（audit）再抛错，事务结束后只读连接核对那一行不存在。',
+  },
+  {
+    id: 'CTL-TXN-02',
+    store: 'control',
+    category: '事务回滚',
+    requirement: 'STG-02',
+    target: '嵌套事务内层失败只回滚内层（savepoint），外层已写的行不受影响、外层随后写入照常提交。',
+    check: '外层写一行→内层写一行并抛错→外层捕获后再写一行并提交；核对内层行不存在、外层两行存在。',
+  },
+  {
+    id: 'CTL-TXN-03',
+    store: 'control',
+    category: '事务回滚',
+    requirement: 'STG-01',
+    target: '阶梯某一级失败时该级原子回滚：user_version 停在上一级，半成品对象不留痕。',
+    check: '配两级跑 applySchemaLadder（第 1 级 applyBaseSchema，第 2 级建表后抛错），捕获 SchemaStepFailure 后核对版本与表。',
+  },
+  // ── 快照隔离 ────────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-SNAP-01',
+    store: 'control',
+    category: '快照隔离',
+    requirement: 'STG-02',
+    target: '其他连接读不到未提交的写入；提交后立即可见（读写不交错）。',
+    check: '写事务里写入后未提交时，对同一文件另开的只读连接数行数（应为 0）；提交后再数（应为 1）。',
+  },
+  // ── 乱序 ────────────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-OOO-01',
+    store: 'control',
+    category: '乱序',
+    requirement: 'STG-02',
+    target: 'outbox 同一条消息重复收到完成回执，第二次不改变任何状态（行数、状态都不变）。',
+    check: '认领后 outboxComplete 两次，比对行数、状态与 attempts 是否保持。',
+  },
+  {
+    id: 'CTL-OOO-02',
+    store: 'control',
+    category: '乱序',
+    requirement: 'STG-02',
+    target: 'run_inputs 同一 Run 同一序号至多一行：重复写入被 UNIQUE(run_id, sequence) 拒绝。',
+    check: 'inputInsert 同 run 同序号两次（不同 commitId），第二次必须被拒，核对行数为 1。',
+  },
+  {
+    id: 'CTL-OOO-03',
+    store: 'control',
+    category: '乱序',
+    requirement: 'STG-02',
+    target: '认领过期后的晚到回执无副作用：旧持有者的完成不得改掉新持有者手里的消息状态（附录 F 监督器一行：旧 epoch 的回执、重复/晚到答复无副作用）。',
+    check: '甲认领→用租约参数把认领时间推到过期→乙重新认领成功→甲晚到 outboxComplete；核对消息归属与状态是否被甲改掉。',
+  },
+  // ── 并发 ────────────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-CONC-01',
+    store: 'control',
+    category: '并发',
+    requirement: 'STG-02',
+    target: '多进程并发认领 outbox：每条到期消息恰被一个进程认领到，无重复、无遗漏。',
+    check: '4 个子进程同时 outboxClaim 8 条到期消息，汇总各进程认领结果核对无重复无遗漏。',
+  },
+  {
+    id: 'CTL-CONC-02',
+    store: 'control',
+    category: '并发',
+    requirement: 'STG-02',
+    target: '多进程争抢同一可派发 Run 的派发认领：恰有一个进程成功，其余被拒。',
+    check: '4 个子进程同时 dispatchClaimAcquire 同一 runId，恰有一个返回 true。',
+  },
+  // ── 单一写者（PLT-02 / NFR-03）──────────────────────────────────────────────
+  {
+    id: 'CTL-WR-01',
+    store: 'control',
+    category: '单一写者',
+    requirement: 'PLT-02/NFR-03',
+    target: '一个进程持有写事务期间，其他进程的写事务被数据库拒绝或阻塞，不能与之交错；前者提交后后者写成功。',
+    check: '甲进程裸连接 BEGIN IMMEDIATE 持锁（本条为引擎文件锁探测，测试代码不走业务表），乙进程写事务先失败、甲释放后重试成功。',
+  },
+  {
+    id: 'CTL-WR-02',
+    store: 'control',
+    category: '单一写者',
+    requirement: 'PLT-02/NFR-03',
+    target: '写者租约被持有期间，第二个持有者被拒（WRITER_LEASE_HELD），交接记录不新增。',
+    check: '子进程带租约开库并打印 HELD；主进程再带租约开库必须失败；只读连接数 writer_handoffs。',
+  },
+  {
+    id: 'CTL-WR-03',
+    store: 'control',
+    category: '单一写者',
+    requirement: 'PLT-02/NFR-03',
+    target: '持有者进程死亡后租约可接管：epoch 加 1，交接记录多一条 reason=owner_dead 且 from_owner 为死去的持有者。',
+    check: '子进程持锁被强杀；主进程带租约接管后读 writer_lease 的 epoch 与 writer_handoffs 全行。',
+  },
+  {
+    id: 'CTL-WR-04',
+    store: 'control',
+    category: '单一写者',
+    requirement: 'PLT-02/NFR-03',
+    target: '失去租约的旧写者写入被拒（WRITER_LEASE_LOST），表里不新增任何行。',
+    check: '短租约甲（ttl 200ms、无心跳）过期、乙接管后，甲经事务与直写各写一次都必须被拒；数 model_catalog 行数。',
+  },
+  {
+    id: 'CTL-WR-05',
+    store: 'control',
+    category: '单一写者',
+    requirement: 'PLT-02/NFR-03',
+    target: '正常关闭释放租约后下一个持有者接管，交接记录末条 reason=released。',
+    check: '甲带租约开库随即 close，乙再开；只读连接读 writer_handoffs 最后一行。',
+  },
+  // ── 基线（PLT-01）────────────────────────────────────────────────────────────
+  {
+    id: 'CTL-BASE-01',
+    store: 'control',
+    category: '基线',
+    requirement: 'PLT-01',
+    target: '输入基线只追加：新批次产生新修订，旧修订的内容永不改写（T07）。',
+    check: 'InputBaselineRepository 追加两批，核对修订号递增、history 里旧修订 digest 不变、latest 指向新修订。',
+  },
+  {
+    id: 'CTL-BASE-02',
+    store: 'control',
+    category: '基线',
+    requirement: 'PLT-01',
+    target: 'Work 建立基线后更新默认发布，同一 Work 后派 Run 仍解析同一基线、绑定原版本，不混入新默认。',
+    check: '服务层建 Work/Run 记下基线，切默认到新版本，同 Work 再派一个 Run；核对基线修订与摘要不变、派发绑定仍是原版本。',
+  },
+  // ── 行级安全（STG-12）────────────────────────────────────────────────────────
+  {
+    id: 'CTL-RLS-01',
+    store: 'control',
+    category: '行级安全',
+    requirement: 'STG-12',
+    target: '每张用户表都登记行级安全状态；启用者有跨租户读写被拒的负测，未启用者写明原因。',
+    check: '登记表与新建空库的表清单对账。',
+  },
+];

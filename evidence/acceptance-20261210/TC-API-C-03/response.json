@@ -1,0 +1,37 @@
+[
+  {
+    "step": "T2 POST /api/projects 空体",
+    "status": 400,
+    "code": "PROJECT_INPUT_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"PROJECT_INPUT_INVALID\",\"detail\":\"name\"}",
+    "elapsedMs": 5
+  },
+  {
+    "step": "T2 POST /api/works 空体",
+    "status": 400,
+    "code": "PLATFORM_IDENTIFIER_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"PLATFORM_IDENTIFIER_INVALID\",\"detail\":\"undefined\"}",
+    "elapsedMs": 2
+  },
+  {
+    "step": "T2 POST /api/projects/:id/workspaces 空体",
+    "status": 400,
+    "code": "PROJECT_INPUT_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"PROJECT_INPUT_INVALID\",\"detail\":\"workspace.name\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T2 PUT /api/works/:id/draft 类型错误",
+    "status": 400,
+    "code": "WORK_DRAFT_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORK_DRAFT_INVALID\",\"detail\":\"WORK_DRAFT_INVALID\"}",
+    "elapsedMs": 4
+  },
+  {
+    "step": "T2 PUT /api/works/:id/workspace 类型错误",
+    "status": 400,
+    "code": "WORKSPACE_REQUIRED",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORKSPACE_REQUIRED\",\"detail\":\"WORKSPACE_REQUIRED\"}",
+    "elapsedMs": 2
+  }
+]

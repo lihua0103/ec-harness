@@ -1,6 +1,6 @@
 {
   "name": "@ec-clinical/dsh-dm-dvp",
-  "version": "0.3.30",
+  "version": "0.3.31",
   "description": "临床 DVP（数据核查计划）：公司模板工作簿解析、fire-when 逻辑校验、正/反/恰边界测试用例候选。生成物一律为候选，交 DM/医学/统计/DBD 审核。",
   "type": "module",
   "main": "./lib/index.js",
@@ -19,8 +19,8 @@
     "DEVELOPMENT.md"
   ],
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": "0.2.2-rc.5"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.2.3-alpha.4"
   },
   "dsh": {
     "bundle": {
@@ -45,8 +45,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.4"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../upstream/deepseek-harness-git/vendor/cordis",
@@ -61,9 +61,9 @@
     "@ec-clinical/platform-knowledge": "link:../../packages/platform-knowledge",
     "@ec-clinical/platform-workbook": "link:../../packages/platform-workbook",
     "@types/node": "22.20.1",
-    "@types/react": "18.3.1",
+    "@types/react": "~19.3.2",
     "esbuild": "0.28.2",
-    "react": "18.3.1",
+    "react": "^19.3.1",
     "tsx": "4.23.13",
     "typescript": "6.0.3"
   },

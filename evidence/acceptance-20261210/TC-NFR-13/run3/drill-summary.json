@@ -1,0 +1,892 @@
+{
+  "ok": true,
+  "steps": 12,
+  "passed": 12,
+  "failed": 0,
+  "evidenceType": "cross-region-barrier-drill",
+  "generatedAt": "2026-12-10T16:08:46.186Z",
+  "gitCommit": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
+  "environment": {
+    "node": "v24.23.0",
+    "platform": "win32"
+  },
+  "cases": [
+    {
+      "id": "serve",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "SERVE",
+          "actual": "SERVE",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        },
+        {
+          "name": "decisionDomain",
+          "expected": "domain-synthetic-1",
+          "actual": "domain-synthetic-1",
+          "pass": true
+        },
+        {
+          "name": "policyVersion",
+          "expected": 3,
+          "actual": 3,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "serve-outbound-approved",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true,
+          "outboundApproved": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "SERVE",
+          "actual": "SERVE",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "forward-revocation",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "REVOCATION_COMMITTED",
+            "region": "region-a"
+          },
+          {
+            "seq": 3,
+            "at": "2026-03-01T00:00:03.000Z",
+            "type": "BROADCAST_DELIVERED",
+            "region": "region-b"
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 3
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "REVOCATION_COMMITTED_FIRST",
+          "actual": "REVOCATION_COMMITTED_FIRST",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 3,
+          "actual": 3,
+          "pass": true
+        },
+        {
+          "name": "decisionDomain",
+          "expected": "domain-synthetic-1",
+          "actual": "domain-synthetic-1",
+          "pass": true
+        },
+        {
+          "name": "policyVersion",
+          "expected": 3,
+          "actual": 3,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "delayed-broadcast",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 4
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "SYNC_WATERMARK_UNTRUSTED",
+          "actual": "SYNC_WATERMARK_UNTRUSTED",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "check-unavailable",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "CHECK_UNAVAILABLE",
+          "actual": "CHECK_UNAVAILABLE",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "not-approved",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": false,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "NOT_APPROVED",
+          "actual": "NOT_APPROVED",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "path-closed",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": false
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "PATH_CLOSED",
+          "actual": "PATH_CLOSED",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "target-no-right",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": false,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "TARGET_NO_RIGHT",
+          "actual": "TARGET_NO_RIGHT",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "policy-version-mismatch",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 4,
+        "authorityHeadSeq": 2
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "POLICY_VERSION_MISMATCH",
+          "actual": "POLICY_VERSION_MISMATCH",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "log-invalid-seq-gap",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 4,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "BROADCAST_DELIVERED",
+            "region": "region-b"
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 4
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "LOG_INVALID",
+          "actual": "LOG_INVALID",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": null,
+          "actual": null,
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "reverse-order",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "TARGET_AUTH_CHANGED",
+            "region": "region-b",
+            "holdsRight": true
+          },
+          {
+            "seq": 3,
+            "at": "2026-03-01T00:00:03.000Z",
+            "type": "CONSUMPTION_COMMITTED",
+            "region": "region-b"
+          },
+          {
+            "seq": 4,
+            "at": "2026-03-01T00:00:04.000Z",
+            "type": "REVOCATION_COMMITTED",
+            "region": "region-a"
+          },
+          {
+            "seq": 5,
+            "at": "2026-03-01T00:00:05.000Z",
+            "type": "BROADCAST_DELIVERED",
+            "region": "region-b"
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 5
+      },
+      "checks": [
+        {
+          "name": "ok",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "code",
+          "expected": "REVOCATION_COMMITTED_FIRST",
+          "actual": "REVOCATION_COMMITTED_FIRST",
+          "pass": true
+        },
+        {
+          "name": "bodyAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "outboundAllowed",
+          "expected": false,
+          "actual": false,
+          "pass": true
+        },
+        {
+          "name": "headSeq",
+          "expected": 5,
+          "actual": 5,
+          "pass": true
+        },
+        {
+          "name": "impact.revocationSeq",
+          "expected": 4,
+          "actual": 4,
+          "pass": true
+        },
+        {
+          "name": "impact.toRecall",
+          "expected": [
+            3
+          ],
+          "actual": [
+            3
+          ],
+          "pass": true
+        },
+        {
+          "name": "impact.afterRevocation",
+          "expected": [],
+          "actual": [],
+          "pass": true
+        },
+        {
+          "name": "violation.afterRevocation",
+          "expected": [
+            6
+          ],
+          "actual": [
+            6
+          ],
+          "pass": true
+        },
+        {
+          "name": "subsequent.consumptionDenied",
+          "expected": "REVOCATION_COMMITTED_FIRST",
+          "actual": "REVOCATION_COMMITTED_FIRST",
+          "pass": true
+        }
+      ],
+      "pass": true
+    },
+    {
+      "id": "reproducible-decision",
+      "input": {
+        "entry": {
+          "entryId": "entry-synthetic-1",
+          "sourceRegion": "region-a",
+          "targetRegion": "region-b",
+          "decisionDomain": "domain-synthetic-1",
+          "policyVersion": 3,
+          "approved": true,
+          "targetHoldsRight": true,
+          "targetJoinedDecisionOrder": true
+        },
+        "log": [
+          {
+            "seq": 1,
+            "at": "2026-03-01T00:00:01.000Z",
+            "type": "SOURCE_CHECKED",
+            "region": "region-a"
+          },
+          {
+            "seq": 2,
+            "at": "2026-03-01T00:00:02.000Z",
+            "type": "REVOCATION_COMMITTED",
+            "region": "region-a"
+          },
+          {
+            "seq": 3,
+            "at": "2026-03-01T00:00:03.000Z",
+            "type": "BROADCAST_DELIVERED",
+            "region": "region-b"
+          }
+        ],
+        "at": "2026-03-01T00:00:30.000Z",
+        "policyVersion": 3,
+        "authorityHeadSeq": 3
+      },
+      "checks": [
+        {
+          "name": "verdict.deepEqual",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        },
+        {
+          "name": "impact.deepEqual",
+          "expected": true,
+          "actual": true,
+          "pass": true
+        }
+      ],
+      "pass": true
+    }
+  ],
+  "summary": {
+    "total": 12,
+    "passed": 12,
+    "failed": 0,
+    "status": "PASS"
+  },
+  "notCovered": [
+    "真实区域环境（本演练仅用合成 region-a / region-b）",
+    "网络分区实测（广播延迟以权威水位差模拟）",
+    "ISO-02 容器 / 虚拟机隔离评估",
+    "真实授权系统联动"
+  ],
+  "signoffs": null
+}

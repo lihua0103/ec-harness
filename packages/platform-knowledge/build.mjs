@@ -24,6 +24,14 @@ for (const [entry, outfile] of [
   ['src/run-binding-file.ts', 'lib/run-binding-file.js'],
   ['src/authority-cli.ts', 'lib/authority-cli.js'],
   ['src/clinicalRoleJudgment.ts', 'lib/clinical-role-judgment.js'],
+  ['src/role-cards/index.ts', 'lib/role-cards/index.js'],
+  ['src/applicability/index.ts', 'lib/applicability/index.js'],
+  ['src/applicability/profile-guard.ts', 'lib/applicability/profile-guard.js'],
+  ['src/schema-governance.ts', 'lib/schema-governance.js'],
+  ['src/schema-profile.ts', 'lib/schema-profile.js'],
+  ['src/profile/index.ts', 'lib/profile/index.js'],
+  ['src/taxonomy/index.ts', 'lib/taxonomy/index.js'],
+  ['src/sources/index.ts', 'lib/sources/index.js'],
 ]) {
   await build({
     entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm',

@@ -10,6 +10,11 @@ const { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } = requ
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+// 控制库名。须与 packages/platform-control/src/config.ts:838 的 CONTROL_STORE_FILENAME 保持一致：
+// 该常量在 TS 里，平台包只用动态 import() 读取编译产物，无法在本文件顶层同步取值，故此处复写。
+// 任一侧改名时两处同时改。
+const CONTROL_STORE_FILENAME = 'control.sqlite';
+
 /** 引擎身份：只认锁定上游 DSH 自己的 checkout。`upstream/` 本身不是 git 仓库，对它执行
  *  `git rev-parse` 会静默上溯到外层公司仓库（D08 实测：返回 5e69596 而非引擎 9c2670d），
  *  因此路径必须显式指到 `upstream/deepseek-harness-git`，并要求 git HEAD 与 package.json
@@ -395,7 +400,10 @@ async function main() {
   });
   writeFileSync(path.join(outDir, 'deployment.json'), `${JSON.stringify({
     config: {
-      storePath: path.join(outDir, 'workbench.sqlite'),
+      // 控制库用架构规定的规范名 control.sqlite（01-系统架构设计.md:106）。
+      // 旧 workbench.sqlite 不会被自动迁移：已有部署重新生成 deployment.json 后会指向
+      // 新建的空 control.sqlite，需要旧数据时由运维显式移动文件（config.ts:835-838）。
+      storePath: path.join(outDir, CONTROL_STORE_FILENAME),
       requireArtifacts: false,
       scheduler: { intervalMs: 1000 },
       knowledgeStorePath,
@@ -437,7 +445,7 @@ async function main() {
         displayName: modelName,
         description: '部署配置的模型路由；可用性以实际运行结果为准。',
         adapter,
-        adapterVersion: '0.2.2-rc.5',
+        adapterVersion: '0.2.3-alpha.4',
         enabled: true,
         verification: 'provider-declared',
         capabilities: { contextWindow: 1000000, modalities: ['text'] },
@@ -450,7 +458,7 @@ async function main() {
         displayName: extraModelName,
         description: '本机桥接路由（anthropic-messages）；可用性以实际运行结果为准。',
         adapter,
-        adapterVersion: '0.2.2-rc.5',
+        adapterVersion: '0.2.3-alpha.4',
         enabled: true,
         verification: 'provider-declared',
         capabilities: { contextWindow: 200000, modalities: ['text'], toolUse: 'unknown', reasoning: 'yes' },

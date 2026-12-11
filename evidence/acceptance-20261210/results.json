@@ -1,0 +1,39 @@
+{
+  "plan": "docs/ACCEPTANCE-TEST-PLAN-20261210/02-接口API验收.md",
+  "generatedAt": "2026-12-10T16:50:48.748Z",
+  "environment": {
+    "evidenceRoot": "D:\\project\\company\\ec-clinical-dsh\\evidence\\acceptance-20261210",
+    "only": "TC-API-C-13",
+    "keep": false,
+    "rootDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-9B6O6x",
+    "deploymentDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-9B6O6x\\deployment",
+    "controlStore": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-9B6O6x\\control-3197.sqlite",
+    "defaultRelease": {
+      "appId": "ec.dvp",
+      "version": "0.3.31"
+    },
+    "identityNote": "控制面按 local-operator 开发双替身装配（api-cli.ts:159），无企业身份验证器"
+  },
+  "counts": {
+    "PASS": 0,
+    "FAIL": 0,
+    "NOT_RUN": 0,
+    "BLOCKED": 1,
+    "N/A": 0
+  },
+  "total": 1,
+  "cases": [
+    {
+      "id": "TC-API-C-13",
+      "face": "C",
+      "template": "T1",
+      "title": "问题清单与覆盖矩阵",
+      "result": "BLOCKED",
+      "evidence": "evidence/acceptance-20261210/TC-API-C-13/",
+      "basis": [
+        "issues（带 workId）与 coverage-matrix 均 200，响应已留存；与账本逐项比对缺账本导出路由（表三未取证），KNW-14 计数一致性未验证"
+      ]
+    }
+  ],
+  "unverified": "未在真实环境跑完整 34 条（写脚本期间控制面全量测试在后台跑，重门禁同一时间只跑一份）"
+}

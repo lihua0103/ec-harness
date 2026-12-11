@@ -1,0 +1,130 @@
+[
+  {
+    "step": "T1 代理 GET /api/knowledge/releases?pluginId=plugin:acceptance",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/knowledge/releases?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/releases",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/releases",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"audience\":\"acceptance\",\"entries\":[],\"expectedVersion\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 GET /api/knowledge/releases/acceptance-release/impact",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/knowledge/releases/acceptance-release/impact",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/releases/acceptance-release/withdraw",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/releases/acceptance-release/withdraw",
+    "bodyDigest": "{\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/releases/acceptance-release/rollback",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/releases/acceptance-release/rollback",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"expectedVersion\":0,\"reason\":\"acceptance\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/templates/register",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/templates/register",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"assetBase64\":\"\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 GET /api/templates/latest?pluginId=plugin:acceptance",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/templates/latest?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 GET /api/templates/list?pluginId=plugin:acceptance",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/templates/list?pluginId=plugin:acceptance",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/templates/pin",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/templates/pin",
+    "bodyDigest": "{\"pluginId\":\"plugin:acceptance\",\"version\":1}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 GET /api/knowledge/review/candidates",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/knowledge/review/candidates",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/review/candidates/acceptance-candidate/accept",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/review/candidates/acceptance-candidate/accept",
+    "bodyDigest": "{\"candidateId\":\"acceptance-candidate\",\"expectedRevision\":0}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/knowledge/lens/read",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/knowledge/lens/read",
+    "bodyDigest": "{\"knowledgeId\":\"acceptance-knowledge\"}",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 POST /api/learning/capture-outbox",
+    "template": "T1",
+    "method": "POST",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 GET /api/learning/capture-outbox",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/learning/capture-outbox",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T1 代理 GET /api/runs/acceptance-run/knowledge-citations",
+    "template": "T1",
+    "method": "GET",
+    "path": "/api/runs/acceptance-run/knowledge-citations",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  },
+  {
+    "step": "T2 缺 pluginId GET /api/knowledge/releases",
+    "template": "T2",
+    "method": "GET",
+    "path": "/api/knowledge/releases",
+    "bodyDigest": "(无请求体)",
+    "credentials": "未携带凭据"
+  }
+]

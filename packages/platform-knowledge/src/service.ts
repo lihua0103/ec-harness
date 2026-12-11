@@ -44,6 +44,12 @@ import {
 } from './binding.js';
 import { KnowledgeAgentRegistry } from './manifest.js';
 import type { ExclusionReason, KnowledgeEvidence, KnowledgeRef } from './evidence.js';
+import type { ProjectProfile } from './profile/project-profile.js';
+import { assertNoProjectSimilarity, resolveNarrowingContext } from './applicability/profile-guard.js';
+import { collectNarrowedPage, narrowCandidate, type ApplicabilityExclusion } from './applicability/profile-narrowing.js';
+import { deriveAuthorityEscalations, type AuthorityEscalation } from './authority/escalation.js';
+import type { AuthorityContext } from './authority/evaluate.js';
+import type { RetrievalProfile } from './profile/confirm.js';
 import {
   type PersonalDraftRecord,
   type PersonalSettingRecord,
@@ -93,12 +99,26 @@ import * as learningCasesModule from './learning-cases.js';
 import * as feedbackLedgerModule from './feedback-ledger.js';
 import * as validationModule from './validation.js';
 import * as validationTaskModule from './validation-task.js';
+import * as scopePromotionModule from './scope-promotion/promote.js';
+import * as businessDecisionModule from './consumption/business-decision.js';
+import * as lensReadServiceModule from './lens/lens-read-service.js';
+import { runCitationFactsOf, type RunCitationFact } from './read-facts/citation-facts.js';
+import { coverageFactsOf, type CoverageFact } from './read-facts/coverage-facts.js';
+import { consumableRecords, type ConsumptionDenial } from './consumption/read-guard.js';
 export interface SearchOptions {
   query?: string;
   topics?: string[];
   states?: State[];
   /** A retrieval facet within the bound records. It does not participate in identity or visibility. */
   scenarioFamilies?: readonly CardScenarioFamily[];
+  /** 项目档案（PRJ-01/03/06）：在场即以档案置信度决定 EDC 收窄口径——低置信按项目族未知（只走显式通配）；
+   *  不做项目相似度检索，携带相似度键的选项被拒。 */
+  profile?: ProjectProfile;
+  /** 检索视角主体种类（KNW-21）：缺省按最小可见 'agent'（排除项只给原因码）；operator/validator/service
+   *  另见权威摘要与待补证字段。只影响披露粒度，不改变身份边界或排序。 */
+  viewerKind?: KnowledgePrincipal['kind'];
+  /** 业务法域（KNW-21，调用方声明）：缺省视为未知——涉法域权威条件进待补证，不猜测。 */
+  jurisdiction?: string;
   offset?: number;
   limit?: number;
 }
@@ -109,6 +129,38 @@ function freezeMetadata<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
+}
+/** 检索的档案依据（PRJ-06）：仅当用的是库内档案时返回——让调用方看见收窄依据的是未确认草稿或存在未确认新修订。 */
+function profileBasisOf(profile: RetrievalProfile): { revision: number; status: 'draft' | 'confirmed'; pendingRevision?: number } {
+  return {
+    revision: profile.revision,
+    status: profile.status,
+    ...(profile.pendingRevision !== undefined ? { pendingRevision: profile.pendingRevision } : {}),
+  };
+}
+/** 排除项最小披露（KNW-21）：agent 视角只保留 id/revision/reason，不给权威摘要与待补证字段。 */
+function minimalExclusions(exclusions: readonly ApplicabilityExclusion[]): Array<Pick<ApplicabilityExclusion, 'knowledgeId' | 'revision' | 'reason'>> {
+  return exclusions.map(({ knowledgeId, revision, reason }) => ({ knowledgeId, revision, reason }));
+}
+/** 披露粒度（KNW-21）：viewerKind 缺省按最小可见 agent——operator/validator/service 才见权威摘要、待补证字段与升级事项。 */
+function viewerSeesAuthorityDetail(options: SearchOptions): boolean {
+  return (options.viewerKind ?? 'agent') !== 'agent';
+}
+/** 统一适用判定上下文（KNW-21）：now 取当日；法域缺省视为未知；档案口径与收窄一致。 */
+function authorityContextOf(options: SearchOptions, profile: ProjectProfile | null, projectId?: string): AuthorityContext {
+  return {
+    now: new Date().toISOString(),
+    ...(options.jurisdiction !== undefined ? { jurisdiction: options.jurisdiction } : {}),
+    ...(projectId !== undefined ? { projectId } : {}),
+    profile,
+  };
+}
+/** KNW-21 选项校验：viewerKind 封闭枚举、jurisdiction 非空字符串；非法即拒。 */
+function assertDisclosureOptions(options: SearchOptions): void {
+  if (options.viewerKind !== undefined && !['operator', 'agent', 'validator', 'service'].includes(options.viewerKind))
+    throw new Error('KNOWLEDGE_VIEWER_KIND_INVALID');
+  if (options.jurisdiction !== undefined && (typeof options.jurisdiction !== 'string' || !options.jurisdiction.trim()))
+    throw new Error('KNOWLEDGE_JURISDICTION_INVALID');
 }
 /** V-02 结构核验失败 → D05 登记码；未登记的形态错误统一以 KNOWLEDGE_RECEIPT_REJECTED:<reason> 拒绝（400）。 */
 export class KnowledgeService {
@@ -722,8 +774,21 @@ export class KnowledgeService {
       open.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, revalidationPending: true as const } : item,
     );
   }
+  /** 现行性未知附注（KNW-21）：regulation 类别现行性未知的命中条目如实标注——它是适用性标注而非
+   *  权威摘要，agent 视角同样可见；只贴标记，不改排序、不排除。 */
+  private withCurrencyUnknownFlags<T extends { knowledgeId: string; revision: number }>(
+    items: readonly T[],
+    unknown: ReadonlySet<string>,
+  ): Array<T & { currencyUnknown?: true }> {
+    if (items.length === 0 || unknown.size === 0) return [...items];
+    return items.map((item) =>
+      unknown.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, currencyUnknown: true as const } : item,
+    );
+  }
   search(context: KnowledgeContext, options: SearchOptions = {}) {
     validateContext(context);
+    // PRJ-06：档案不做项目相似度检索——检索选项出现相似度键（similarProject/projectCluster/projectSimilarity）即拒绝。
+    assertNoProjectSimilarity(options);
     const { offset = 0, limit = 20 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error('KNOWLEDGE_PAGE_INVALID');
@@ -733,6 +798,16 @@ export class KnowledgeService {
     const aliases = this.contributions.get(context.pluginId)?.scenarioAliases ?? {};
     const scenarios = context.scenario ? new Set([context.scenario, ...(aliases[context.scenario] ?? [])]) : undefined;
     const terms = (options.query ?? '').normalize('NFKC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    // CD-07/PRJ-03：EDC 适用收窄统一走 applicability 判定；项目族未知只放行显式通配，
+    // 专属其他族排除并记原因（excludedReasons）；无档案且上下文无 EDC 时不收窄（旧口径）。
+    // PRJ-06：调用方未显式传档案且上下文带项目时，改用库内档案——最新 confirmed 修订，无则最新草稿
+    // （profileBasis 如实标注）；显式传入 options.profile 时行为不变。
+    const retrievalProfile =
+      options.profile === undefined && context.projectId !== undefined ? this.store.profileForRetrieval(context.projectId) : undefined;
+    const narrowing = resolveNarrowingContext(options.profile ?? retrievalProfile?.profile ?? null, context);
+    // KNW-21：统一适用判定（档案收窄 + 权威求值）；权威不影响排序，只产出排除原因/待补证/披露粒度。
+    assertDisclosureOptions(options);
+    const authority = authorityContextOf(options, options.profile ?? retrievalProfile?.profile ?? null, context.projectId);
     // trigram 全文召回要求每个词 ≥3 个码位且不含短语引号；不满足时走作用域子串扫描（语义与 v1 完全一致）。
     const ftsEligible =
       this.store.ftsEnabled &&
@@ -746,54 +821,88 @@ export class KnowledgeService {
       if (scenarios) facets.scenarios = [...scenarios];
       if (context.edc) facets.edc = [context.edc];
       if (options.topics?.length) facets.topics = [...new Set(options.topics)];
-      const page = this.store.ftsPage(
-        match,
-        states,
-        context.pluginId,
-        context.projectId,
-        facets,
+      // PRJ-06/KNW-21：FTS 命中走统一适用判定——逐页取候选做档案收窄与权威求值，凑满一页或取尽即停；
+      // 两者都不在场时只取第一页、不排除，结果与原行为逐字段相同。
+      const page = collectNarrowedPage(
+        (pageOffset, pageLimit) =>
+          this.store.ftsPage(match, states, context.pluginId, context.projectId, facets, pageOffset, pageLimit, {
+            orgId: context.orgId,
+            region: context.region,
+          }),
+        narrowing,
         offset,
         limit,
-        { orgId: context.orgId, region: context.region },
+        10,
+        authority,
       );
+      // KNW-21：统一判定在场（收窄或产生了权威排除/待补证）才披露排除三元组；agent 视角只给原因码。
+      const applicabilityActive = narrowing !== null || page.exclusions.length > 0 || (page.pending?.length ?? 0) > 0;
+      const discloseDetail = viewerSeesAuthorityDetail(options);
+      const currencyUnknownIds = new Set((page.currencyUnknown ?? []).map((e) => `${e.knowledgeId}@${e.revision}`));
       return {
-        items: this.withRevalidationFlags(page.items),
+        items: this.withCurrencyUnknownFlags(this.withRevalidationFlags(page.items), currencyUnknownIds),
         total: page.total,
         offset,
-        nextOffset: offset + limit < page.total ? offset + limit : null,
+        nextOffset: page.nextOffset < page.total ? page.nextOffset : null,
         resultDigest: digest(
           page.refs.map((r) => ({ id: r.id, revision: r.revision, digest: r.digest, state: r.state })),
         ),
         searchMode: 'FTS5_TRIGRAM' as const,
+        ...(applicabilityActive
+          ? {
+              excludedReasons: discloseDetail ? page.exclusions : minimalExclusions(page.exclusions),
+              narrowedOut: page.exclusions.length,
+              truncated: page.truncated,
+            }
+          : {}),
+        ...(discloseDetail && page.pending?.length ? { pendingEvidence: page.pending } : {}),
         // 活库检索没有 Run 输入工件清单，排序只能按作用域/主题：如实标注，不假称场景排序。
         matched: page.total,
         ranking: 'topics-only' as const,
-        ...(page.total === 0 ? { reason: 'FILTERS_EXCLUDED_ALL' as const } : {}),
+        ...(retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {}),
+        ...(page.items.length === 0 &&
+        (applicabilityActive ? !page.truncated && (page.total === 0 || page.exclusions.length > 0) : page.total === 0)
+          ? { reason: 'FILTERS_EXCLUDED_ALL' as const }
+          : {}),
       };
     }
     const rows = this.store.scoped(context.pluginId, context.projectId, {
       orgId: context.orgId,
       region: context.region,
     });
+    // CD-07/PRJ-03/KNW-21：统一适用判定（档案收窄 + 权威求值）；项目族未知只放行显式通配，
+    // 专属其他族或权威显性不符排除并记原因（excludedReasons）；无收窄口径且无权威元数据时与旧口径一致。
+    const applicabilityExcluded: ApplicabilityExclusion[] = [];
+    const pendingEvidenceRows: Array<{ knowledgeId: string; revision: number; fields: string[] }> = [];
+    const currencyUnknownIds = new Set<string>();
     // Keep the newest eligible revision per id: a new CANDIDATE never silently masks an old ACTIVE.
     const seen = new Set<string>(),
       matching: KnowledgeRecord[] = [];
     for (const row of rows) {
       if (!states.includes(row.state) || seen.has(row.knowledgeId)) continue;
       if (scenarios && row.scenarios.length && !row.scenarios.some((s) => scenarios.has(s))) continue;
-      if (context.edc && row.edc.length && !row.edc.includes(context.edc)) continue;
+      const verdict = narrowCandidate(row, { narrowing, authority });
+      if (!verdict.applicable) {
+        applicabilityExcluded.push(verdict.exclusion);
+        continue;
+      }
       if (options.topics?.length && !options.topics.some((t) => row.topics.includes(t))) continue;
       const text = canonical(row).normalize('NFKC').toLocaleLowerCase();
       if (!terms.every((term) => text.includes(term))) continue;
       seen.add(row.knowledgeId);
+      if (verdict.pendingFields?.length)
+        pendingEvidenceRows.push({ knowledgeId: row.knowledgeId, revision: row.revision, fields: verdict.pendingFields });
+      if (verdict.currencyUnknown) currencyUnknownIds.add(`${row.knowledgeId}@${row.revision}`);
       matching.push(row);
     }
     matching.sort((a, b) => {
       const rank = (r: KnowledgeRecord) => (r.scope === 'project' ? 0 : r.scope === 'plugin' ? 1 : 2);
       return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
     });
+    // KNW-21：agent 视角为最小披露（只给原因码）；operator/validator/service 另见权威摘要与待补证字段。
+    const discloseDetail = viewerSeesAuthorityDetail(options);
     return {
-      items: this.withRevalidationFlags(matching.slice(offset, offset + limit)),
+      items: this.withCurrencyUnknownFlags(this.withRevalidationFlags(matching.slice(offset, offset + limit)), currencyUnknownIds),
       total: matching.length,
       offset,
       nextOffset: offset + limit < matching.length ? offset + limit : null,
@@ -801,6 +910,10 @@ export class KnowledgeService {
         matching.map((r) => ({ id: r.knowledgeId, revision: r.revision, digest: r.contentDigest, state: r.state })),
       ),
       searchMode: 'SCOPED_UNICODE_SUBSTRING' as const,
+      // PRJ-06/KNW-21：被统一适用判定排除的条目逐条给原因，不静默丢弃。
+      excludedReasons: discloseDetail ? applicabilityExcluded : minimalExclusions(applicabilityExcluded),
+      ...(discloseDetail && pendingEvidenceRows.length ? { pendingEvidence: pendingEvidenceRows } : {}),
+      ...(retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {}),
       // 活库检索无 Run 输入工件清单：排序只按作用域/主题，如实标注。
       matched: matching.length,
       ranking: 'topics-only' as const,
@@ -837,15 +950,29 @@ export class KnowledgeService {
   ) {
     validateContext(context);
     this.boundSnapshot(context, snapshot);
+    // PRJ-06：档案不做项目相似度检索——检索选项出现相似度键（similarProject/projectCluster/projectSimilarity）即拒绝。
+    assertNoProjectSimilarity(options);
     const { offset = 0, limit = 20 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error('KNOWLEDGE_PAGE_INVALID');
-    const states = options.states;
-    if (states && (!states.length || states.some((s) => !['CANDIDATE', 'ACTIVE', 'CONFLICT', 'SUPERSEDED', 'REVOKED'].includes(s))))
+    // 缺省排除候选：只返回 ACTIVE 及原 Run 重放所需的 SUPERSEDED/CONFLICT；显式传入（含空数组）按调用方约束。
+    const states = options.states ?? ['ACTIVE', 'SUPERSEDED', 'CONFLICT'];
+    if (!states.length || states.some((s) => !['CANDIDATE', 'ACTIVE', 'CONFLICT', 'SUPERSEDED', 'REVOKED'].includes(s)))
       throw new Error('KNOWLEDGE_STATE_INVALID');
     const aliases = this.contributions.get(context.pluginId)?.scenarioAliases ?? {};
     const scenarios = context.scenario ? new Set([context.scenario, ...(aliases[context.scenario] ?? [])]) : undefined;
     const terms = (options.query ?? '').normalize('NFKC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    // CD-07/PRJ-03：EDC 适用收窄统一走 applicability 判定（口径与活库检索一致，见 search）。
+    // PRJ-06：调用方未显式传档案且上下文带项目时，改用库内档案（最新 confirmed；无则最新 draft）。
+    const retrievalProfile =
+      options.profile === undefined && context.projectId !== undefined ? this.store.profileForRetrieval(context.projectId) : undefined;
+    const narrowing = resolveNarrowingContext(options.profile ?? retrievalProfile?.profile ?? null, context);
+    // KNW-21：统一适用判定（档案收窄 + 权威求值）口径与活库检索一致；权威不影响排序。
+    assertDisclosureOptions(options);
+    const authority = authorityContextOf(options, options.profile ?? retrievalProfile?.profile ?? null, context.projectId);
+    const applicabilityExcluded: ApplicabilityExclusion[] = [];
+    const pendingEvidenceRows: Array<{ knowledgeId: string; revision: number; fields: string[] }> = [];
+    const currencyUnknownIds = new Set<string>();
     const matching: KnowledgeRecord[] = [];
     const excluded: Array<KnowledgeRef & { reason: ExclusionReason }> = [];
     for (const ref of snapshot.records) {
@@ -874,15 +1001,22 @@ export class KnowledgeService {
         excluded.push({ ...ref, reason: 'WITHDRAWN' });
         continue;
       }
-      if (states && !states.includes(record.state)) continue;
+      if (!states.includes(record.state)) continue;
       if (scenarios && record.scenarios.length && !record.scenarios.some((s) => scenarios.has(s))) continue;
-      if (context.edc && record.edc.length && !record.edc.includes(context.edc)) continue;
+      const verdict = narrowCandidate(record, { narrowing, authority });
+      if (!verdict.applicable) {
+        applicabilityExcluded.push(verdict.exclusion);
+        continue;
+      }
       if (options.topics?.length && !options.topics.some((t) => record.topics.includes(t))) continue;
       if (options.scenarioFamilies?.length && (!record.cardMeta || !options.scenarioFamilies.includes(record.cardMeta.scenarioFamily))) continue;
       if (terms.length) {
         const text = canonical(record).normalize('NFKC').toLocaleLowerCase();
         if (!terms.every((term) => text.includes(term))) continue;
       }
+      if (verdict.pendingFields?.length)
+        pendingEvidenceRows.push({ knowledgeId: record.knowledgeId, revision: record.revision, fields: verdict.pendingFields });
+      if (verdict.currencyUnknown) currencyUnknownIds.add(`${record.knowledgeId}@${record.revision}`);
       matching.push(record);
     }
     // KT-2：过滤链第 3/4 级——快照内按场景排序，并把缺证槽位与冲突声明显式披露。
@@ -907,13 +1041,22 @@ export class KnowledgeService {
       returned,
       excluded,
     };
+    // KNW-21：跨权威升级只在冲突披露可推导处产出——双方都在适用集合（matching）内才成立。
+    const applicableById = new Map(matching.map((record) => [record.knowledgeId, record]));
+    const escalations = deriveAuthorityEscalations(ranked.conflicts, (knowledgeId) => applicableById.get(knowledgeId));
+    // KNW-21：agent 视角为最小披露（只给原因码）；operator/validator/service 另见权威摘要与待补证字段。
+    const discloseDetail = viewerSeesAuthorityDetail(options);
     return {
-      items: ordered.slice(offset, offset + limit),
+      items: this.withCurrencyUnknownFlags(ordered.slice(offset, offset + limit), currencyUnknownIds),
       total: ordered.length,
       offset,
       nextOffset: offset + limit < ordered.length ? offset + limit : null,
       resultDigest: digest(returned.map((ref) => ({ id: ref.knowledgeId, revision: ref.revision, digest: ref.contentDigest, state: ref.state }))),
       searchMode: 'PINNED_SNAPSHOT' as const,
+      // PRJ-06/KNW-21：被统一适用判定排除的条目逐条给原因，不静默丢弃。
+      excludedReasons: discloseDetail ? applicabilityExcluded : minimalExclusions(applicabilityExcluded),
+      ...(discloseDetail && pendingEvidenceRows.length ? { pendingEvidence: pendingEvidenceRows } : {}),
+      ...(retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {}),
       evidence,
       // 五级过滤链第 4/5 级：零命中给结构化原因，不回落活库、不读候选。
       matched: ordered.length,
@@ -923,6 +1066,7 @@ export class KnowledgeService {
         : null,
       missingSlots: ranked.missingSlots,
       conflicts: ranked.conflicts,
+      ...(discloseDetail && escalations.length ? { escalations } : {}),
       ...(ordered.length === 0 ? { reason: zeroMatchReason(snapshot.records.length, excluded.length) } : {}),
     };
   }
@@ -1075,7 +1219,7 @@ export class KnowledgeService {
           snapshotDigest: bind.snapshot.snapshotDigest,
           total: bind.snapshot.total,
         },
-        result,
+        this.applyConsumptionGuard(boundContext, input, result),
       );
     }
     // legacy：内嵌快照，无中心绑定可核对。
@@ -1089,8 +1233,40 @@ export class KnowledgeService {
     );
     return this.frameReadPinned(
       { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
-      result,
+      this.applyConsumptionGuard(bound, input, result),
     );
+  }
+  /** KNW-22：读取面消费许可校验——已登记消费许可的修订必须带消费身份并通过判定才返回；
+   *  被拒绝的记录不进结果，拒绝明细随 consumptionDenials 返回（无拒绝为空数组）。 */
+  private applyConsumptionGuard(boundContext: KnowledgeContext, input: ReadPinnedInput, result: ReturnType<KnowledgeService['searchPinned']>) {
+    const guarded = consumableRecords({
+      records: result.items.map((record) => ({ knowledgeId: record.knowledgeId, revision: record.revision, record })),
+      consumer: input.consumer,
+      at: new Date().toISOString(),
+      region: boundContext.region,
+      projectId: boundContext.projectId,
+      lifecycleOf: (knowledgeId, revision) => this.store.consumption.lifecycleGet(knowledgeId, revision),
+      licensesOf: (knowledgeId, revision) =>
+        this.store.consumption.licenseList(knowledgeId, revision).map((row) => row.license),
+      audiencePublishedOf: (knowledgeId, revision) => this.revisionAudiencePublished(boundContext, knowledgeId, revision),
+    });
+    const denied = new Set(guarded.denied.map((entry) => `${entry.knowledgeId}@${entry.revision}`));
+    return {
+      ...result,
+      items: result.items.filter((record) => !denied.has(`${record.knowledgeId}@${record.revision}`)),
+      consumptionDenials: guarded.denied as readonly ConsumptionDenial[],
+    };
+  }
+  /** KNW-22：受众发布状态——修订是否在现行发布清单里。
+   *  现成读口：store.releasePointer（现行发布指针）→ store.releaseGet（发布条目比对）；
+   *  无现行指针按未发布处理。 */
+  private revisionAudiencePublished(boundContext: KnowledgeContext, knowledgeId: string, revision: number): boolean {
+    const record = this.store.get(knowledgeId, revision);
+    if (!record || record.pluginId === undefined) return false;
+    const pointer = this.store.releasePointer(record.pluginId, { orgId: boundContext.orgId, region: boundContext.region });
+    if (!pointer) return false;
+    const release = this.store.releaseGet(pointer.releaseId);
+    return release?.entries.some((entry) => entry.knowledgeId === knowledgeId && entry.revision === revision) ?? false;
   }
   /** B-01 bindKnowledge：受信身份+项目+场景+发布 → 不可变绑定引用（内容寻址、含版本与时效）。 */
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput): KnowledgeBind & { duplicate: boolean } {
@@ -1303,6 +1479,50 @@ export class KnowledgeService {
     identifier(runId);
     return this.store.citationsForRun(runId);
   }
+  /** 控制面只读供数：运行知识引用事实——一条引用对应一条；卡元数据切片与验证范围只在来源
+   *  确有时给出（验证范围取该修订最新验证证据 validationsFor——in-process 与 cross-process
+   *  两条激活路径都落在那里；证据缺失即缺省，不猜）。 */
+  runCitationFacts(runId: string): RunCitationFact[] {
+    identifier(runId);
+    return runCitationFactsOf(this.store.citationsForRun(runId), (knowledgeId, revision) => {
+      const record = this.store.get(knowledgeId, revision);
+      const evidence = this.store.validationsFor(knowledgeId, revision);
+      return {
+        cardMeta: record?.cardMeta ?? null,
+        ...(evidence.length > 0 ? { validationScope: evidence[evidence.length - 1].scope } : {}),
+      };
+    });
+  }
+  /** 控制面只读供数：覆盖矩阵事实——全部 ACTIVE/CANDIDATE 记录（精简行查询，不受 500 条上限
+   *  截断）按卡元数据展开；租户两行规则按可信主体收窄（带归属的记录必须一致，NULL 旧行保持可见）。 */
+  coverageFacts(
+    principal: KnowledgePrincipal,
+    filter: { pluginIds?: readonly string[] } = {},
+  ): { facts: CoverageFact[]; skipped: number } {
+    const tenant = this.principalTenant(principal);
+    const wanted = filter.pluginIds !== undefined && filter.pluginIds.length > 0 ? new Set(filter.pluginIds) : undefined;
+    const rows = this.store
+      .listStatesLean(['ACTIVE', 'CANDIDATE'], tenant)
+      .filter((row) => wanted === undefined || wanted.has(row.pluginId))
+      .map((row) => ({
+        ...row,
+        state: row.state as 'ACTIVE' | 'CANDIDATE',
+        cardMeta: (row.cardMeta ?? null) as CardMeta | null,
+      }));
+    return coverageFactsOf(rows, (record) => {
+      const validators = new Set<string>();
+      for (const receipt of this.store.receiptsFor(record.knowledgeId, record.revision)) {
+        const validatorId = this.store.validationRequest(receipt.requestId)?.validatorId;
+        if (validatorId !== undefined) validators.add(validatorId);
+      }
+      return [...validators];
+    });
+  }
+  /** 控制面只读供数：项目档案（检索口径：最新 confirmed 优先，无则最新 draft 并如实记状态）。 */
+  projectProfile(projectId: string): RetrievalProfile | undefined {
+    identifier(projectId);
+    return this.store.profileForRetrieval(projectId);
+  }
   // ================= L2 个人记忆（§5 preferences.* 操作合同） =================
   /** owner 永远从可信身份派生；租户来自身份断言（orgId/region），不从参数取。 */
   private principalTenant(principal: KnowledgePrincipal): { orgId?: string; region?: string } {
@@ -1398,6 +1618,14 @@ export class KnowledgeService {
     },
   ): { knowledgeId: string; revision: number; contentDigest: string; duplicate: boolean; caseId: string } {
     return learningCasesModule.proposeFromCase(this.store, (context, draft) => this.capture(context, draft), context, principal, input);
+  }
+  /** KNW-16：shared/project 范围受控写入口——只委托 scope-promotion 模块（校验、去项目化、
+   *  落候选、事件留据与幂等台账都在模块内；端口式，KnowledgeStore 结构兼容）。 */
+  promoteScope(
+    principal: KnowledgePrincipal,
+    input: scopePromotionModule.ScopePromotionInput,
+  ): scopePromotionModule.ScopePromotionResult {
+    return scopePromotionModule.promoteScope(this.store, principal, input);
   }
   /** 个案项目枚举（缺陷 b）：capture 报 LEARNING_CASE_NOT_FOUND 时给调用方可用的 projectId 值域。
    *  与个案清单不同——本方法**不做 projectId 掩蔽**（传错 projectId 的调用方恰恰需要看到正确值域）；
@@ -1653,6 +1881,61 @@ export class KnowledgeService {
     return this.store.validationTasks(limit).filter((task) =>
       (principal.orgId === undefined || principal.orgId === task.orgId) &&
       (principal.region === undefined || principal.region === task.region));
+  }
+  /** KNW-11：项目业务负责人映射端口（部署装配方注入；置 undefined = 未配置，一律待裁定）。 */
+  private businessOwnerResolver?: (projectId: string) => readonly string[] | undefined;
+  setBusinessOwnerResolver(resolver: ((projectId: string) => readonly string[] | undefined) | undefined): void {
+    this.businessOwnerResolver = resolver;
+  }
+  /** KNW-10：验证镜头查看者名册端口（部署装配方注入；置 undefined = 未配置，一律拒绝）。 */
+  private lensViewerResolver?: lensReadServiceModule.LensViewerResolver;
+  setLensViewerResolver(resolver: lensReadServiceModule.LensViewerResolver | undefined): void {
+    this.lensViewerResolver = resolver;
+  }
+  /** KNW-10：验证镜头读取——获本案授权的验证角色经专门镜头读取候选修订并留据；生产检索不受影响。 */
+  readCandidate(
+    principal: KnowledgePrincipal,
+    input: lensReadServiceModule.LensReadInput,
+  ): lensReadServiceModule.LensReadResult {
+    const store = this.store;
+    return lensReadServiceModule.readCandidate(
+      {
+        get: (id, revision) => store.get(id, revision),
+        event: (id, revision, operation, details) => store.event(id, revision, operation, details),
+        viewerResolver: this.lensViewerResolver,
+        now: () => new Date().toISOString(),
+      },
+      principal,
+      input,
+    );
+  }
+  /** KNW-11：业务裁定通道——具名业务负责人以 A1 决定包把 project_decision 修订裁为 ACTIVE 并登记消费许可。 */
+  decideBusinessActivation(
+    principal: KnowledgePrincipal,
+    input: businessDecisionModule.BusinessDecisionInput,
+  ): businessDecisionModule.BusinessDecisionResult {
+    const store = this.store;
+    return businessDecisionModule.applyBusinessDecision(
+      {
+        recordOf: (knowledgeId, revision) => store.get(knowledgeId, revision),
+        projectOwnersOf: (projectId) => this.businessOwnerResolver?.(projectId),
+        lifecycleOf: (knowledgeId, revision) => store.consumption.lifecycleGet(knowledgeId, revision),
+        lifecyclePut: (record) => store.consumption.lifecyclePut(record),
+        licenseInsert: (knowledgeId, license, createdAt) => {
+          // 续裁幂等：同主体同用途已登记的许可沿用原 notBefore（同文档 → 同 licenseId → 不重复登记）；
+          // 新受众/新用途仍以本次裁定时刻为起点。
+          const existing = store.consumption
+            .licenseList(knowledgeId, license.revision)
+            .find((row) => row.license.subject === license.subject && row.license.purpose === license.purpose);
+          return store.consumption.licenseInsert(knowledgeId, existing ? { ...license, notBefore: existing.license.notBefore } : license, createdAt);
+        },
+        activate: (id, revision, details) => store.setState(id, revision, 'ACTIVE', details),
+        notePending: (id, revision, details) => store.event(id, revision, 'BUSINESS_DECISION_PENDING', details),
+        now: () => new Date().toISOString(),
+      },
+      principal,
+      input,
+    );
   }
   async validate(
     context: KnowledgeContext,

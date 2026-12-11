@@ -98,7 +98,7 @@
 
 | 环节 | 入口（实际路由/工具/脚本） | 主体 | 关键前置 | 失败语义（主要） |
 |---|---|---|---|---|
-| ① 候选提出 | HTTP `POST /learning/cases/propose`；工具 `platform_knowledge_capture`；个人草稿 `POST /drafts/*` | `agent`（人经认证通道） | 私人贡献需显式确认；候选永不直接 ACTIVE | `LEARNING_CONTRIBUTION_NOT_CONFIRMED`、`LEARNING_PROPOSAL_CONFLICT`、`LEARNING_PROPOSAL_PROJECT_LEAK`、`KNOWLEDGE_SCOPE_ESCALATION` |
+| ① 候选提出 | HTTP `POST /learning/cases/propose`；工具 `platform_knowledge_capture_safe`（旧 `platform_knowledge_capture` 已退役，见 `packages/platform-knowledge/src/cordis.ts:683`，保留仅为兼容提示）；个人草稿 `POST /drafts/*` | `agent`（人经认证通道） | 私人贡献需显式确认；候选永不直接 ACTIVE | `LEARNING_CONTRIBUTION_NOT_CONFIRMED`、`LEARNING_PROPOSAL_CONFLICT`、`LEARNING_PROPOSAL_PROJECT_LEAK`、`KNOWLEDGE_SCOPE_ESCALATION` |
 | ② 独立验证签发 | HTTP `POST /receipt/issue`（V-01） | `operator` / `service` | 候选为 CANDIDATE、非 `project_decision`、证据齐、套件已注册且含正/反/边界 | `KNOWLEDGE_RECEIPT_ISSUE_NOT_ALLOWED`（403）、`KNOWLEDGE_EVIDENCE_INCOMPLETE`、`KNOWLEDGE_CASE_GROUPS_INCOMPLETE`、`KNOWLEDGE_NOT_TECHNICAL_CANDIDATE` |
 | ③ 回执 + CAS 激活 | HTTP `POST /receipt/apply`（V-02） | `validator` | 一次性权限未过期、epoch/执行器/摘要/覆盖全一致 | 见 §2.4 表（`KNOWLEDGE_RECEIPT_*` 7 码 + 沿用 13 码） |
 | ④ 受众发布 | HTTP `POST /releases/publish`（I-03） | 持 `knowledge.release.publish` 的控制面会话 | entries 同插件同租户且当前 ACTIVE；指针 `expectedVersion` CAS | `RELEASE_ENTRY_NOT_ACTIVE`、`RELEASE_VERSION_STALE`、`RELEASE_AUDIENCE_INVALID`、`RELEASE_EVAL_REF_INVALID` |
@@ -107,7 +107,7 @@
 
 ### 2.2 ① 候选提出
 
-- 入口：`/learning/cases/propose`（个案转候选）或工具 `platform_knowledge_capture`（直接候选）。
+- 入口：`/learning/cases/propose`（个案转候选）或工具 `platform_knowledge_capture_safe`（从 PENDING_ANALYSIS 个案提案，直接候选；旧 `platform_knowledge_capture` 已退役，仅保留兼容提示）。
 - 硬性语义：候选一律落 `CANDIDATE`，**不接受** `testPassed`、`state` 等自报字段；无 claims 的候选不会被激活（"函数跑通不等于知识已证实"）。
 - 幂等：同 `idempotencyKey` 同内容 → 原回执（`duplicate:true`）；同键异内容 → `LEARNING_PROPOSAL_CONFLICT`。不用最后写入覆盖。
 - 去项目化：个案路径由服务端强制 `scope='plugin'` 新建记录，不原地改可见性（§1.3）。

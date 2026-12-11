@@ -13,6 +13,9 @@
       "types": "./lib/clinicalRoleJudgment.d.ts",
       "import": "./lib/clinical-role-judgment.js"
     },
+    "./role-cards": {
+      "import": "./lib/role-cards/index.js"
+    },
     "./service": "./lib/service.js",
     "./store": "./lib/store.js",
     "./schema": "./lib/schema.js",
@@ -39,7 +42,7 @@
     }
   },
   "engines": {
-    "node": ">=24.9.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -49,7 +52,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../upstream/deepseek-harness-git/vendor/cordis",

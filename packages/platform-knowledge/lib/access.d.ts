@@ -12,6 +12,10 @@ import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeContext } from './schema.js';
 import type { BindInput, KnowledgeBind, ReadPinnedInput, RevalidateResult } from './binding.js';
 import type { ValidationReceiptV2, ValidationRequestV2 } from './validation-protocol.js';
+import type { RunCitationFact } from './read-facts/citation-facts.js';
+import type { CoverageFact } from './read-facts/coverage-facts.js';
+import type { RetrievalProfile } from './profile/confirm.js';
+import type { LensReadResult } from './lens/lens-read-service.js';
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
 export interface ReceiptOutcome {
     receiptDigest: string;
@@ -210,6 +214,20 @@ export interface KnowledgeAccess {
         recorded: number;
         rules: number;
     }>;
+    /** 控制面只读供数（运行知识引用/覆盖矩阵/项目档案）；可选能力——文件口部署与既有部分实现可缺省。 */
+    runCitationFacts?(runId: string): Promise<RunCitationFact[]>;
+    coverageFacts?(principal: KnowledgePrincipal, filter?: {
+        pluginIds?: readonly string[];
+    }): Promise<{
+        facts: CoverageFact[];
+        skipped: number;
+    }>;
+    projectProfile?(projectId: string): Promise<RetrievalProfile | undefined>;
+    /** 验证镜头读取转发：控制面代理工作台的具名证据验收入口（KNW-10，operator 专用路由）。 */
+    readCandidate?(principal: KnowledgePrincipal, input: {
+        knowledgeId: string;
+        revision?: number;
+    }): Promise<LensReadResult>;
     revalidateBinding(principal: KnowledgePrincipal, input: {
         bindId: string;
         bindDigest: string;
@@ -362,12 +380,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
     }): Promise<RevalidateResult>;
     readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<{
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
-        items: import("./schema.js").KnowledgeRecord[];
-        total: number;
-        offset: number;
-        nextOffset: number | null;
-        resultDigest: string;
-        searchMode: "PINNED_SNAPSHOT";
+        escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
         evidence: import("./evidence.ts").KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -377,6 +390,25 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         } | null;
         missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
         conflicts: import("./retrieval.ts").ConflictDisclosure[];
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        items: (import("./schema.js").KnowledgeRecord & {
+            currencyUnknown?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
         bind: {
             bindId: string | null;
             bindingEpoch: number;
@@ -447,6 +479,20 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         recorded: number;
         rules: number;
     }>;
+    /** 控制面只读供数：同进程直接转发 service 只读方法（租户按调用方主体收窄）。 */
+    runCitationFacts(runId: string): Promise<RunCitationFact[]>;
+    coverageFacts(principal: KnowledgePrincipal, filter?: {
+        pluginIds?: readonly string[];
+    }): Promise<{
+        facts: CoverageFact[];
+        skipped: number;
+    }>;
+    projectProfile(projectId: string): Promise<RetrievalProfile | undefined>;
+    /** 验证镜头读取转发：同进程直接转发 service（KNW-10；查看者名册由服务端装配裁决）。 */
+    readCandidate(principal: KnowledgePrincipal, input: {
+        knowledgeId: string;
+        revision?: number;
+    }): Promise<LensReadResult>;
     templateRegister(principal: KnowledgePrincipal, input: {
         pluginId: string;
         assetBase64: string;
@@ -507,6 +553,22 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         recorded: number;
         rules: number;
     }>;
+    /** 控制面只读供数：只读路由，不挂服务间凭据——覆盖矩阵按转发头主体的租户收窄；
+     *  引用/档案两个方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
+    runCitationFacts(runId: string): Promise<RunCitationFact[]>;
+    coverageFacts(principal: KnowledgePrincipal, filter?: {
+        pluginIds?: readonly string[];
+    }): Promise<{
+        facts: CoverageFact[];
+        skipped: number;
+    }>;
+    projectProfile(projectId: string): Promise<RetrievalProfile | undefined>;
+    /** 验证镜头读取转发：POST /lens/read——operator 主体放转发头，请求体只带 knowledgeId
+     *  与可选 revision；路由闸与查看者名册由服务端裁决，非 2xx 错误码原样带出。 */
+    readCandidate(principal: KnowledgePrincipal, input: {
+        knowledgeId: string;
+        revision?: number;
+    }): Promise<LensReadResult>;
     private readonly baseUrl;
     private readonly credentials;
     constructor(baseUrl: string, credentials?: HttpKnowledgeAccessOptions | string);

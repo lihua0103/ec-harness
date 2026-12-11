@@ -128,7 +128,8 @@ test('P0-4/1：不传 knowledgeStorePath 时 manifest 保持旧 v1 格式（无 
     const backup = await backupControlStore({ storePath, outDir: backupDir });
 
     assert.equal(Object.hasOwn(backup.manifest, 'knowledge'), false, '不得凭空增加 knowledge 字段');
-    assert.deepEqual(Object.keys(backup.manifest).sort(), ['createdAt', 'format', 'store']);
+    // NFR-04：清单新增 facts 段（事实水位 + 恢复代次），与 knowledge 段互不影响。
+    assert.deepEqual(Object.keys(backup.manifest).sort(), ['createdAt', 'facts', 'format', 'store']);
     const persisted = JSON.parse(await readFile(join(backupDir, 'manifest.json'), 'utf8')) as Record<string, unknown>;
     assert.equal(Object.hasOwn(persisted, 'knowledge'), false, '落盘 manifest 同样保持旧格式');
     assert.equal((await verifyBackup(backupDir)).ok, true);

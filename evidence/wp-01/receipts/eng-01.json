@@ -1,0 +1,32 @@
+{
+  "schema": "dsh.plan-receipt/1",
+  "id": "eng-01",
+  "wp": "WP-01",
+  "gate": "verify-all",
+  "command": "bash -c node scripts/verify-all.cjs 2>&1 | tee \"$LOG\"; rc=${PIPESTATUS[0]}; echo \"VERIFY_ALL_EXIT=$rc\" | tee -a \"$LOG\"; exit $rc",
+  "exitCode": 0,
+  "startedAt": "2026-12-09T04:26:16.120Z",
+  "finishedAt": "2026-12-09T04:30:26.585Z",
+  "codeVersion": {
+    "head": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
+    "gitStatusDigest": "00f74fa47e36247d0a3d68376e70df0ad442b5cfb2ed87fa587cd9a702ba1382",
+    "gitDiffDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "upstream": "@deepseek-ai/dsh-root@0.2.2-rc.5@9c2670d3bce5"
+  },
+  "executor": "machine:local",
+  "origin": "current-round",
+  "covers": [
+    "ENG-01"
+  ],
+  "cases": [
+    {
+      "id": "eng-01",
+      "covers": [
+        "ENG-01"
+      ],
+      "status": "PASS",
+      "detail": "exit=0，耗时250463；基线提交 51e7170；上游 rc.5 9c2670d3；Node v24.23.0；从 alpha.4 切回 rc.5 重装依赖后的复验，兼首次回退演练记录",
+      "evidence": "evidence/wp-01/logs/eng-01.log"
+    }
+  ]
+}

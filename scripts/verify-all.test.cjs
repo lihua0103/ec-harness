@@ -24,7 +24,24 @@ function fixture(t) {
   put('scripts/dvp-training-cleanup.mjs', 'process.stdout.write("cleanup selftest 8/8 passed\\n"); process.exit(0);');
   put('scripts/dvp-round-comparison.mjs', 'process.stdout.write("round-comparison selftest passed\\n"); process.exit(0);');
   put('scripts/verify-all.test.cjs', 'require("node:assert/strict").ok(true);');
+  put('scripts/storage-contract/judge.test.mjs', 'process.exit(0);');
+  put('scripts/storage-contract/rls/registry.test.mjs', 'process.exit(0);');
+  put('scripts/storage-contract/run.mjs', 'process.stdout.write("STORAGE_CONTRACT_EXIT=0\\n"); process.exit(0);');
   put('scripts/setup-worker-profile.test.mjs', 'process.exit(0);');
+  put('scripts/reason-code-register.test.mjs', 'process.exit(0);');
+  put('scripts/reason-code-register.mjs', 'process.exit(0);');
+  put('scripts/fixture-isolation-check.test.mjs', 'process.exit(0);');
+  put('scripts/fixture-isolation-check.mjs', 'process.exit(0);');
+  put('scripts/check-upstream-readonly.test.mjs', 'process.exit(0);');
+  put('scripts/check-upstream-readonly.mjs', 'process.exit(0);');
+  put('scripts/wp03-registries-check.test.mjs', 'process.exit(0);');
+  put('scripts/wp03-registries-check.mjs', 'process.exit(0);');
+  put('scripts/rebuild-all.test.mjs', 'process.exit(0);');
+  put('scripts/rebuild-all.mjs', 'process.exit(0);');
+  put('scripts/direct-scripts-registry.test.mjs', 'process.exit(0);');
+  put('scripts/direct-scripts-registry.mjs', 'process.exit(0);');
+  put('scripts/role-card-registration.test.mjs', 'process.exit(0);');
+  put('scripts/role-card-registration-check.mjs', 'process.exit(0);');
   put('scripts/boundary-baseline.json', JSON.stringify({ schemaVersion: 1, entries: [] }));
   const pkg = (directory = 'packages/example', overrides = {}) => {
     const manifest = { name: '@synthetic/example', version: '1.0.0', type: 'module', exports: './index.mjs', engines: { node: '>=24.9.0' }, scripts: { verify: 'node --check index.mjs' }, ...overrides };
@@ -91,7 +108,7 @@ test('discovers all package groups, checker self-test, and separate prototype ve
   const calls = [];
   const result = await runVerification(f.root, { execute: (command, args, options) => { calls.push({ command, args, options }); return { status: 0 }; }, log() {}, error() {} });
   assert.deepEqual(result.failures, []);
-  assert.equal(calls.length, 16);
+  assert.equal(calls.length, 33);
   assert.equal(calls.filter((call) => call.args.includes('verify')).length, 3);
   assert.equal(calls.filter((call) => call.args.includes('--self-test') || call.args.includes('--selftest')).length, 4);
   assert.ok(result.targets.some((target) => target.name.includes('not product acceptance')));
@@ -112,22 +129,22 @@ for (const result of [{ status: 1 }, { status: null, signal: 'SIGTERM' }, { stat
   test(`failed child cannot pass (${result.signal || result.error?.message || result.status})`, async (t) => {
     const f = fixture(t);
     const actual = await runVerification(f.root, { execute: () => result, log() {}, error() {} });
-    assert.equal(actual.failedCommands, 12);
-    assert.equal(actual.failures.length, 12);
+    assert.equal(actual.failedCommands, 29);
+    assert.equal(actual.failures.length, 29);
   });
 }
 
 test('a thrown executor error is reported as failure', async (t) => {
   const f = fixture(t);
   const result = await runVerification(f.root, { execute() { throw new Error('cannot spawn'); }, log() {}, error() {} });
-  assert.equal(result.failedCommands, 12);
+  assert.equal(result.failedCommands, 29);
   assert.ok(result.failures.every((failure) => failure.includes('cannot spawn')));
 });
 
 test('a rejected executor promise is reported as failure, not an unhandled rejection', async (t) => {
   const f = fixture(t);
   const result = await runVerification(f.root, { execute: () => Promise.reject(new Error('spawn ENOENT')), log() {}, error() {} });
-  assert.equal(result.failedCommands, 12);
+  assert.equal(result.failedCommands, 29);
   assert.ok(result.failures.every((failure) => failure.includes('spawn ENOENT')));
 });
 
@@ -137,7 +154,7 @@ test('a timed-out target reports the hang and leaves the containment hook a real
   // 注入的执行器超时且不带 pid：收尾必须是无操作，而不是去遍历/误杀真实进程。
   const timedOut = () => ({ status: null, signal: 'SIGKILL', error: Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' }) });
   const result = await runVerification(f.root, { execute: timedOut, log: (line) => logs.push(line), error() {} });
-  assert.equal(result.failedCommands, 12);
+  assert.equal(result.failedCommands, 29);
   assert.ok(result.failures.every((failure) => failure.includes('hung — killed after 15m')));
   assert.deepEqual(logs.filter((line) => line.includes('descendant process')), []);
 });
@@ -251,7 +268,7 @@ test('real subprocesses execute synthetic tooling and prototype checks without r
     log() {}, error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(result.targets.length, 13);
+  assert.equal(result.targets.length, 30);
 });
 
 test('supported Node versions preserve minimum 24.9 gate', () => {

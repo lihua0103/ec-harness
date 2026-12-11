@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "steps": 20,
+  "passed": 20,
+  "failed": [],
+  "auditEvents": 2,
+  "evidenceDir": "D:\\project\\company\\ec-clinical-dsh\\evidence\\acceptance-20261210\\TC-NFR-19-anchor\\run1",
+  "storeDigest": "324a630861fed81cc5de619f1493a121971d8c7ef0cbd74a6c2da8affa4d3941",
+  "artifactFiles": 2,
+  "knowledgeDigest": "ab5d47c6961c9247558d3478cc200f5c805bfd12558789c3226449db2e3bf376",
+  "anchorFileDigest": "4a17ae5d59ef340497350710217f504fecbe5f86ca708a25bd38c05fb94dfff7",
+  "anchorRebaseline": {
+    "ticket": "DRILL-TC-NFR-19-20261211",
+    "superseded": [
+      3,
+      4
+    ],
+    "head": {
+      "headSequence": 2,
+      "headHash": "d7b16c305e0b96da94836b8c3778fa73c2eb7d01f171b7d1c9779434afc5a7c2",
+      "total": 2
+    },
+    "fileEntries": 4
+  }
+}

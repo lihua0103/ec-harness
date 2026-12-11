@@ -1,0 +1,16 @@
+[
+  {
+    "step": "T6 冲突类（运行未建，退用草稿过期 revision）：PUT /api/works/:id/draft",
+    "status": 409,
+    "code": "WORK_DRAFT_REVISION_STALE",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORK_DRAFT_REVISION_STALE\",\"detail\":\"草稿已在另一窗口更新，请先保留当前文字再重新加载。\"}",
+    "elapsedMs": 3
+  },
+  {
+    "step": "T6 403 类：错误凭据访问 /api/ops/panel",
+    "status": 401,
+    "code": "IDENTITY_VERIFIER_INVALID",
+    "bodyDigest": "{\"ok\":false,\"code\":\"IDENTITY_VERIFIER_INVALID\",\"detail\":\"请求未通过平台身份校验。\"}",
+    "elapsedMs": 2
+  }
+]

@@ -42,6 +42,7 @@ export type PlatformAction =
   | 'model.default.set'
   | 'model.approve'
   | 'work.create'
+  | 'formation.start'
   | 'work.read'
   | 'work.input'
   | 'work.archive'
@@ -72,7 +73,27 @@ export type PlatformAction =
   | 'knowledge.release.rollback'
   // H03-04 审核面：候选只读清单与操作者验收（仅 operator；模型/员工面不可达）。
   | 'knowledge.review.read'
-  | 'knowledge.review.accept';
+  | 'knowledge.review.accept'
+  // WP-13 决定包与全局停止：读动作给读权限底座，开包/裁决/撤回/改派给操作员角色，
+  // 停止的触发与解除只给平台负责人（本部署里即 admin 治理集合）。
+  | 'decision.read'
+  | 'decision.open'
+  | 'decision.decide'
+  | 'decision.withdraw'
+  | 'decision.reassign'
+  | 'global-stop.read'
+  | 'global-stop.trigger'
+  | 'global-stop.release'
+  // 工作协作、训练、交付四轴事实与抽检的路由动作：读动作给读权限底座，写动作给操作员集合。
+  | 'work.edit'
+  | 'work.assign'
+  | 'work.comment'
+  | 'training.read'
+  | 'training.manage'
+  | 'delivery.facts.read'
+  | 'delivery.facts.record'
+  | 'spot-check.read'
+  | 'spot-check.verdict';
 export interface ResourceScope {
   appId?: string;
   modelSelectionId?: string;
@@ -127,6 +148,7 @@ const operatorActions = new Set<PlatformAction>([
   'model.default.set',
   'model.approve',
   'work.create',
+  'formation.start',
   'work.read',
   'work.input',
   'work.archive',
@@ -156,6 +178,26 @@ const operatorActions = new Set<PlatformAction>([
   'knowledge.release.rollback',
   'knowledge.review.read',
   'knowledge.review.accept',
+  // 决定包与全局停止的只读视图：旧 operator 全量集合同样要有（角色账号经 roleReadBase 拿）。
+  'decision.read',
+  'global-stop.read',
+  'decision.open',
+  'decision.decide',
+  'decision.withdraw',
+  'decision.reassign',
+  // 全局停止的触发与解除只给平台负责人：本部署里该职责由 admin（旧 operator 全量集合）承担。
+  'global-stop.trigger',
+  'global-stop.release',
+  // 工作协作写动作与训练/交付事实/抽检的读写：本部署没有独立运维角色，统一由 admin 承担。
+  'work.edit',
+  'work.assign',
+  'work.comment',
+  'training.read',
+  'training.manage',
+  'delivery.facts.read',
+  'delivery.facts.record',
+  'spot-check.read',
+  'spot-check.verdict',
 ]);
 const serviceActions = new Set<PlatformAction>([
   'run.read',
@@ -170,6 +212,8 @@ const serviceActions = new Set<PlatformAction>([
   'model.read',
   'work.read',
   'binding.read',
+  // 调度拍的到期推进用服务主体过 decision.decide；服务主体不参与开包与人工裁决。
+  'decision.decide',
 ]);
 
 /** 只读底座：各角色都能读自己业务域的既有视图，不能借读接口写。 */
@@ -190,6 +234,13 @@ const roleReadBase: PlatformAction[] = [
   'evaluation.read',
   'binding.read',
   'domain.read',
+  // 决定包与全局停止的只读视图：各角色都能看自己业务域的待办与开关状态，不能借读接口写。
+  'decision.read',
+  'global-stop.read',
+  // 训练、交付四轴事实与抽检的只读视图：各角色都能读，写入与裁决仍留给操作员集合。
+  'training.read',
+  'delivery.facts.read',
+  'spot-check.read',
 ];
 /** 角色动作集：admin 等价旧 operator 全量；其余角色只拿到职责内动作。 */
 const roleActions: Record<PlatformRole, Set<PlatformAction>> = {
@@ -233,6 +284,10 @@ const roleActions: Record<PlatformRole, Set<PlatformAction>> = {
     'preference.write',
     'fs.pick',
     'submission.record',
+    // 员工是能建工作的角色，工作协作的写动作随建工作一起给；训练治理、事实登记与抽检裁决不给。
+    'work.edit',
+    'work.assign',
+    'work.comment',
   ]),
 };
 

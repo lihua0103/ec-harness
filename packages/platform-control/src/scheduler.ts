@@ -3,12 +3,14 @@
  *  It is not Harness's native schedule plugin; it only services platform-owned work:
  *  1. renew launch leases for in-process workers (an expired lease triggers reconciliation);
  *  2. reconcile launches whose lease already expired (UNKNOWN, never a silent retry);
- *  3. claim due outbox messages and dispatch their runs, with backoff and dead-lettering.
+ *  3. pump formations, process queued run.bind-knowledge commands and close dead-lettered ones;
+ *  4. claim due outbox messages and dispatch their runs, with backoff and dead-lettering.
  *
  *  Overlapping ticks are skipped rather than queued, so a slow dispatch never doubles a run.
  */
 import type { Principal } from './policy.js';
 import type { PlatformControlService } from './service.js';
+import type { SpotCheckService } from './autonomy/spot-check-service.js';
 import { logger, metrics } from './observability.js';
 
 export interface SchedulerOptions {
@@ -16,6 +18,10 @@ export interface SchedulerOptions {
   leaseTtlMs?: number;
   /** Runs dispatched per tick. */
   batchSize?: number;
+  /** 抽检采样依赖：只有部署配置了抽检策略才注入；缺省时拍内采样步为无操作。 */
+  spotCheck?: Pick<SpotCheckService, 'sample'>;
+  /** 单轮每个抽检来源的读取上限；缺省取采样服务的默认值。 */
+  spotCheckBatchSize?: number;
 }
 
 export class RunScheduler {
@@ -35,6 +41,12 @@ export class RunScheduler {
     }
     if (options.batchSize !== undefined && (!Number.isSafeInteger(options.batchSize) || options.batchSize < 1 || options.batchSize > 100)) {
       throw new Error('SCHEDULER_BATCH_INVALID');
+    }
+    if (
+      options.spotCheckBatchSize !== undefined
+      && (!Number.isSafeInteger(options.spotCheckBatchSize) || options.spotCheckBatchSize < 1 || options.spotCheckBatchSize > 500)
+    ) {
+      throw new Error('SCHEDULER_SPOT_CHECK_BATCH_INVALID');
     }
   }
   start(): () => void {
@@ -61,6 +73,85 @@ export class RunScheduler {
       const reconciled = this.service.reconcileExpiredLaunches(this.principal);
       if (reconciled.reconciled > 0) {
         logger.warn('scheduler.reconciled_expired_launches', { count: reconciled.reconciled });
+      }
+      // 队形泵：放行就绪步骤并派发（开关关闭时泵如实返回全 0）；单拍失败按既有错误处理方式
+      // 记账，不阻断后面的拍。
+      try {
+        const pumped = await this.service.pumpFormations(this.principal);
+        if (pumped.launched > 0 || pumped.dispatched > 0) {
+          logger.debug('scheduler.formation_pump', pumped);
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        logger.error('scheduler.formation_pump_failed', {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+        });
+      }
+      // 绑定命令拍：service 策略下 Run 创建只入队 run.bind-knowledge 命令，这里逐条处理（取绑定、
+      // 写回、失败关闭）；单拍失败按既有方式记账，不阻断后面的拍。
+      try {
+        const commands = await this.service.processRunCommands(this.principal, {
+          limit: this.options.batchSize ?? 1,
+        });
+        if (commands.claimed > 0) {
+          logger.debug('scheduler.run_commands', { ...commands });
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        logger.error('scheduler.run_commands_failed', {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+        });
+      }
+      // 绑定死信扫尾拍：重试耗尽转死信的绑定命令把仍在排队的 Run 关闭，避免永远 QUEUED。
+      try {
+        const closed = await this.service.failClosedDeadBinds(this.principal, 10);
+        if (closed > 0) {
+          logger.debug('scheduler.bind_dead_sweep', { closed });
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        logger.error('scheduler.bind_dead_sweep_failed', {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+        });
+      }
+      // 决定包到期推进：把到期未决的包按等待策略推进（逐级升级 / 转 EXPIRED 并按处置回调），
+      // 排在派发前——到期处置的结果要先落库，同拍派发才看得到最新的未决集合。
+      try {
+        const expiry = this.service.advanceDecisionExpiry(this.principal);
+        if (expiry.advanced > 0 || expiry.expired > 0) {
+          logger.debug('scheduler.decision_expiry', {
+            advanced: expiry.advanced,
+            expired: expiry.expired,
+            unchanged: expiry.unchanged,
+          });
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        logger.error('scheduler.decision_expiry_failed', {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+        });
+      }
+      // 抽检采样拍：按租户策略把三来源候选抽成样本落库，排在派发前——先落库再派发，同拍派发
+      // 与挂起判定才看得到新样本；未配置抽检策略时该步为无操作，单拍失败不阻断后面的拍。
+      if (this.options.spotCheck !== undefined) {
+        try {
+          const sampled = this.options.spotCheckBatchSize === undefined
+            ? this.options.spotCheck.sample()
+            : this.options.spotCheck.sample(this.options.spotCheckBatchSize);
+          if (sampled.sampled > 0) {
+            metrics.counter('platform_scheduler_tick_spot_check', undefined, sampled.sampled);
+            logger.debug('scheduler.spot_check', {
+              sampled: sampled.sampled,
+              candidates: sampled.candidates,
+              byReason: sampled.byReason,
+            });
+          }
+        } catch (error) {
+          metrics.counter('platform_scheduler_tick_failed');
+          logger.error('scheduler.spot_check_failed', {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        }
       }
       const result = await this.service.dispatchOutbox(this.principal, {
         limit: this.options.batchSize ?? 1,

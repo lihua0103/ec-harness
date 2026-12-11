@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import Tools, { type ToolExecutionInput, type ToolExecutionResult } from '@deepseek-ai/dsh-tools';
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
+import { NativeToolRegistry, ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline';
 import * as Plugin from '../src/index.js';
 import { verifyDelivery } from '@ec-clinical/platform-viz';
 
@@ -31,7 +31,9 @@ async function withHost(check: (invoke: (name: string, args: unknown, agent: Ses
     ctx.provide('clinicalKnowledge', knowledge);
     const plugin = ctx.plugin(Plugin);
     await plugin;
-    const pipeline = new ToolExecutionPipeline(ctx);
+    // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
+    ctx.tools.setRoot(new NativeToolRegistry());
+    const pipeline = new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) });
     let sequence = 0;
     await check(async (name, args, agent) => {
       const prepared = await pipeline.prepare({

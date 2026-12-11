@@ -123,6 +123,108 @@ function exactWithOptional(value, required, optionalKeys, opaqueOptional = []) {
   });
 }
 
+// src/authority/authority-meta.ts
+var AUTHORITY_CATEGORIES = [
+  "regulation",
+  "sop",
+  "template",
+  "method",
+  "project-decision",
+  "defect-pattern"
+];
+var AUTHORITY_CONDITION_FIELDS = [
+  "jurisdiction",
+  "projectId",
+  "edcFamily",
+  "edcVersion",
+  "studyType",
+  "phase",
+  "design",
+  "therapeuticArea",
+  "deliveryLanguage",
+  "protocolVersion",
+  "alsVersion"
+];
+var AUTHORITY_KEYS = [
+  "category",
+  "authority",
+  "jurisdiction",
+  "effectiveFrom",
+  "expiresAt",
+  "currency",
+  "conditions",
+  "supportedActions",
+  "evidence",
+  "templateSlots"
+];
+var DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+function fail(code) {
+  throw new Error(code);
+}
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function parseStringList(value, key, maxItems, maxLength, codePrefix = "KNOWLEDGE_AUTHORITY_INVALID") {
+  if (!Array.isArray(value) || !value.length || value.length > maxItems) fail(`${codePrefix}:${key}`);
+  return value.map((item) => {
+    if (typeof item !== "string" || !item.trim() || item.length > maxLength) fail(`${codePrefix}:${key}`);
+    return item;
+  });
+}
+function parseAuthorityDate(value, key) {
+  if (typeof value !== "string" || !DATE_PATTERN.test(value)) fail(`KNOWLEDGE_AUTHORITY_DATES_INVALID:${key}`);
+  const parsed = /* @__PURE__ */ new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) fail(`KNOWLEDGE_AUTHORITY_DATES_INVALID:${key}`);
+  return value;
+}
+function parseAuthorityCondition(value) {
+  if (!isPlainObject(value) || Object.keys(value).sort().join(",") !== "field,op,value")
+    fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID");
+  const field = AUTHORITY_CONDITION_FIELDS.find((candidate) => candidate === value.field);
+  if (!field) fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID:field");
+  if (value.op === "eq") {
+    if (typeof value.value !== "string" || !value.value.trim() || value.value.length > 200)
+      fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID:value");
+    return { field, op: "eq", value: value.value };
+  }
+  if (value.op === "in") {
+    const values = parseStringList(value.value, "value", 32, 200, "KNOWLEDGE_AUTHORITY_CONDITION_INVALID");
+    return { field, op: "in", value: values };
+  }
+  return fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID:op");
+}
+function parseKnowledgeAuthority(value) {
+  if (!isPlainObject(value)) fail("KNOWLEDGE_AUTHORITY_INVALID");
+  const unknownKey = Object.keys(value).find((key) => !AUTHORITY_KEYS.includes(key));
+  if (unknownKey !== void 0) fail(`KNOWLEDGE_AUTHORITY_INVALID:${unknownKey}`);
+  const category = AUTHORITY_CATEGORIES.find((candidate) => candidate === value.category);
+  if (!category) fail("KNOWLEDGE_AUTHORITY_INVALID:category");
+  if (typeof value.authority !== "string" || !value.authority.trim() || value.authority.length > 200)
+    fail("KNOWLEDGE_AUTHORITY_INVALID:authority");
+  const result = { category, authority: value.authority };
+  if (value.jurisdiction !== void 0) result.jurisdiction = parseStringList(value.jurisdiction, "jurisdiction", 32, 64);
+  const effectiveFrom = value.effectiveFrom === void 0 ? void 0 : parseAuthorityDate(value.effectiveFrom, "effectiveFrom");
+  const expiresAt = value.expiresAt === void 0 ? void 0 : parseAuthorityDate(value.expiresAt, "expiresAt");
+  if (effectiveFrom !== void 0 && expiresAt !== void 0 && effectiveFrom > expiresAt)
+    fail("KNOWLEDGE_AUTHORITY_DATES_INVALID:order");
+  if (effectiveFrom !== void 0) result.effectiveFrom = effectiveFrom;
+  if (expiresAt !== void 0) result.expiresAt = expiresAt;
+  if (value.currency !== void 0) {
+    const currency = value.currency === "verified" ? "verified" : value.currency === "unknown" ? "unknown" : fail("KNOWLEDGE_AUTHORITY_INVALID:currency");
+    result.currency = currency;
+  }
+  if (value.conditions !== void 0) {
+    if (!Array.isArray(value.conditions) || value.conditions.length > 64) fail("KNOWLEDGE_AUTHORITY_CONDITION_INVALID");
+    result.conditions = value.conditions.map(parseAuthorityCondition);
+  }
+  if (value.supportedActions !== void 0)
+    result.supportedActions = parseStringList(value.supportedActions, "supportedActions", 32, 200);
+  if (value.evidence !== void 0) result.evidence = parseStringList(value.evidence, "evidence", 64, 512);
+  if (value.templateSlots !== void 0) result.templateSlots = parseStringList(value.templateSlots, "templateSlots", 64, 200);
+  if (category === "template" && !result.templateSlots) fail("KNOWLEDGE_AUTHORITY_INVALID:templateSlots");
+  return result;
+}
+
 // src/schema.ts
 var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
 function canonical(value) {
@@ -242,6 +344,9 @@ function normalizeDraft(value) {
   if (value.cardMeta !== void 0 && value.cardMeta !== null) {
     const cardMeta = parseCardMeta(value.cardMeta);
     if (cardMeta) result.cardMeta = cardMeta;
+  }
+  if (value.authority !== void 0 && value.authority !== null) {
+    result.authority = parseKnowledgeAuthority(value.authority);
   }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;

@@ -1,0 +1,9 @@
+[
+  {
+    "step": "T5 PUT /api/works/:id/draft 过期 expectedRevision",
+    "status": 409,
+    "code": "WORK_DRAFT_REVISION_STALE",
+    "bodyDigest": "{\"ok\":false,\"code\":\"WORK_DRAFT_REVISION_STALE\",\"detail\":\"草稿已在另一窗口更新，请先保留当前文字再重新加载。\"}",
+    "elapsedMs": 3
+  }
+]

@@ -8,7 +8,7 @@
  *  and no component prefetches per-row context, artifacts or events here.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { WorkbenchApi, errorText, type WorkbenchBootstrap, type WorkbenchItem } from '../api.js'
+import { WorkbenchApi, errorText, type WorkbenchBootstrap, type WorkbenchItem, type WorkFacets } from '../api.js'
 import { selectWorkRows, type WorkRow } from '../reports.js'
 import { t } from './i18n.js'
 
@@ -22,6 +22,12 @@ export interface WorkIndexFilters {
   sort: 'recent' | 'title' | 'project'
   /** Project scope; '' shows every authorized project. */
   projectId: string
+  /** Application scope from the index facets; '' shows every application. */
+  appId?: string
+  /** Delivery batch scope from the index facets; '' shows every batch. */
+  batch?: string
+  /** Workspace scope from the index facets; '' shows every workspace. */
+  workspaceId?: string
 }
 
 export interface WorkIndexData {
@@ -49,6 +55,9 @@ export interface WorkIndexData {
   loadMore(): Promise<void>
   /** Extend past the bootstrap page with plain list pages until the cap. */
   loadAll(): Promise<void>
+  /** WB-10 filter facets (state / application / project / workspace / batch buckets); null until the
+   *  first read resolves — a failed read leaves it null and the filter menus simply stay empty. */
+  facets: WorkFacets | null
 }
 
 export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null, filters: WorkIndexFilters): WorkIndexData {
@@ -58,8 +67,12 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
   const [server, setServer] = useState<{ rows: WorkRow[]; items: WorkbenchItem[]; cursor: string | null } | null>(null)
   const [serverBusy, setServerBusy] = useState(false)
   const [serverError, setServerError] = useState('')
+  const [facets, setFacets] = useState<WorkFacets | null>(null)
   const serverQuery = filters.query.trim()
   const serverState = filters.state === 'active' ? 'ACTIVE' : filters.state === 'archived' ? 'ARCHIVED' : undefined
+  const serverAppId = filters.appId ?? ''
+  const serverBatch = filters.batch ?? ''
+  const serverWorkspaceId = filters.workspaceId ?? ''
 
   const projects = useMemo(() => data?.projects ?? [], [data])
   const apps = useMemo(() => data?.apps ?? [], [data])
@@ -79,6 +92,16 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     appVersion: work.appVersion,
     appName: appLabel(work.appId, work.appVersion),
   })
+
+  // WB-10: one facet read per index entry. A failure is silent on purpose — the filter menus then
+  // only offer 「全部」 instead of inventing options the control plane never reported.
+  useEffect(() => {
+    let live = true
+    api.workFacets()
+      .then((next) => { if (live) setFacets(next) })
+      .catch(() => { if (live) setFacets(null) })
+    return () => { live = false }
+  }, [api])
 
   // The old queue remounted per project scope, which dropped extended loads with it; the hook
   // keeps one instance, so the scope change does the same reset explicitly.
@@ -105,13 +128,20 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
   useEffect(() => {
     setServer(null)
     setServerError('')
-    setServerBusy(Boolean(serverQuery || filters.projectId))
-    if (!serverQuery && !filters.projectId) return undefined
+    setServerBusy(Boolean(serverQuery || filters.projectId || serverAppId || serverBatch || serverWorkspaceId))
+    if (!serverQuery && !filters.projectId && !serverAppId && !serverBatch && !serverWorkspaceId) return undefined
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setServerBusy(true)
       api.queryWorks(
-        { q: serverQuery, projectId: filters.projectId, ...(serverState ? { state: serverState } : {}) },
+        {
+          q: serverQuery,
+          projectId: filters.projectId,
+          ...(serverAppId ? { appId: serverAppId } : {}),
+          ...(serverBatch ? { batch: serverBatch } : {}),
+          ...(serverWorkspaceId ? { workspaceId: serverWorkspaceId } : {}),
+          ...(serverState ? { state: serverState } : {}),
+        },
         controller.signal,
       )
         .then((page) => {
@@ -131,10 +161,10 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     return () => { controller.abort(); clearTimeout(timer) }
     // toRow/serverState derive from data and stateFilter; the query string is the real trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, serverQuery, filters.projectId, filters.state])
+  }, [api, serverQuery, filters.projectId, filters.state, serverAppId, serverBatch, serverWorkspaceId])
 
   const nextPage = useRef<AbortController | null>(null)
-  useEffect(() => () => nextPage.current?.abort(), [api, serverQuery, filters.projectId, filters.state])
+  useEffect(() => () => nextPage.current?.abort(), [api, serverQuery, filters.projectId, filters.state, serverAppId, serverBatch, serverWorkspaceId])
   const loadMore = async () => {
     if (!server?.cursor || serverBusy) return
     const request = new AbortController()
@@ -144,6 +174,9 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     try {
       const page = await api.queryWorks({
         q: serverQuery, projectId: filters.projectId,
+        ...(serverAppId ? { appId: serverAppId } : {}),
+        ...(serverBatch ? { batch: serverBatch } : {}),
+        ...(serverWorkspaceId ? { workspaceId: serverWorkspaceId } : {}),
         ...(serverState ? { state: serverState } : {}),
         cursor: server.cursor,
       }, request.signal)
@@ -181,12 +214,14 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     }
   }
 
-  const serverMode = serverQuery.length > 0 || Boolean(filters.projectId)
+  const serverMode = serverQuery.length > 0 || Boolean(filters.projectId) || Boolean(serverAppId) || Boolean(serverBatch)
+    || Boolean(serverWorkspaceId)
   const rows = serverMode ? (server?.rows ?? []) : selectWorkRows(all.map(toRow), { query: filters.query, state: filters.state, sort: filters.sort })
   // Server hits may sit outside the bootstrap page; they must still open, so they join byId.
   const byId = useMemo(() => new Map([...all, ...(server?.items ?? [])].map((work) => [work.workId, work])), [all, server])
   const archivedCount = all.filter((work) => work.state === 'ARCHIVED').length
-  const filtering = serverQuery.length > 0 || filters.state !== 'active' || filters.sort !== 'recent' || Boolean(filters.projectId)
+  const filtering = serverQuery.length > 0 || filters.state !== 'active' || filters.sort !== 'recent'
+    || Boolean(filters.projectId) || Boolean(serverAppId) || Boolean(serverBatch) || Boolean(serverWorkspaceId)
   const missing = Math.max(0, total - all.length)
 
   return {
@@ -205,5 +240,6 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     hasMore: serverMode ? Boolean(server?.cursor) : !complete,
     loadMore,
     loadAll,
+    facets,
   }
 }

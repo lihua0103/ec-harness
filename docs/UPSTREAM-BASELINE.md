@@ -56,8 +56,102 @@
 
 - 实际参与构建与联调的 checkout 是 `upstream/deepseek-harness-git`，`git rev-parse HEAD` = `9c2670d3bce5275e0d1610272958121af87787bb`，根 `package.json` 版本 `0.2.2-rc.5`。上文记录的 `fcc0ad46…`（rc.1）已不是当前基线。
 - `upstream/deepseek-harness` 是坏检出（只有 `.git`，`git rev-parse HEAD` 失败、残留 `shallow.lock`），**不得**作为基线或构建输入；删除/重建属需用户确认的破坏性动作，本轮未处理。
-- 本仓库插件 `engines.dsh` 统一声明 `0.2.2-rc.5`，与上述 checkout 一致。
-- 结论：发布制品与文档中的上游基线必须以 `9c2670d3…`（rc.5）为准；`fcc0ad46…` 仅保留为历史记录。
+- 本仓库插件 `engines.dsh` 统一声明 `0.2.2-rc.5`，与上述 checkout 一致（当时状态；现行声明见下一节）。
+- 结论：rc.5（`9c2670d3…`）是上一版基线；现行基线见下文「2026-12-09 升级到 0.2.3-alpha.4」一节；`fcc0ad46…`（rc.1）仅保留为历史记录。
+
+## 2026-12-09 升级到 0.2.3-alpha.4
+
+本节声明现行基线，并完整记录本次升级的步骤、兼容修复、验证结果与回退演练；上文 2026-11-08（rc.1）与 2026-12-05（rc.5）记录保留为历史。本节兼作 ENG-05（基线文档与实际一致）与 ENG-08（一次升级演练含回归结果与回退记录）的交付记录。
+
+- 现行基线：`0.2.3-alpha.4`，`git rev-parse HEAD` = `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`，有效检出仍是 `upstream/deepseek-harness-git`；升级全程上游受跟踪改动为 0（PLT-07）。
+- 升级前对照：上一版基线 rc.5 `9c2670d3bce5275e0d1610272958121af87787bb`（rc.5 上 verify-all 26/26）。
+- alpha.4 没有自己的升级指南（上游最高到 `docs/upgrade-guide/v0.2.3-alpha.3`），以下清单按本轮实际发生顺序记录。
+- Node 要求：上游根 `package.json` 声明 `engines.node` 为 `^24.22.3 || >=26.13.1`；本机 Node v24.23.0 满足。
+- 包管理器：pnpm `11.28.5`（`packages/platform-workbench` 按其 `.modules.yaml` 记录使用 pnpm `10.7.0`）。
+- 包仓：改用 `D:\.pnpm-store\v11-fresh\v11`；旧包仓 `D:\.pnpm-store\v11` 缺 473 个文件对象，不再使用。注意只有命令行 `--store-dir` 能生效。
+
+### 升级步骤清单
+
+1. Node 联接切到 v24.23.0，满足上游根 `engines.node`（`^24.22.3 || >=26.13.1`）。
+2. 上游检出切到 alpha.4（`da0d9842…`）；依赖从新包仓安装（`--store-dir D:\.pnpm-store\v11-fresh`）。
+3. 清掉 rc.5 遗留的 388 个 `lib/` 产物与 2 个 tsbuildinfo，用上游脚本 `pnpm run build:lib` 重建出 452 个 `lib/`。
+4. 11 个单元各自重建 `lib`（7 个平台包、4 个插件）。
+5. **重建上游 web 前端产物 `apps/web/dist`：`pnpm run build:web`。易漏，必须做。** 该目录是被 git 忽略的 vite 产物，本轮升级时漏掉，里面还是 2026-11-25 的旧文件，导致真实启动时工作台页面挂不上；补跑该脚本后恢复。以后每次升级这一步必须做。
+
+### 声明层改动
+
+- 本仓库 12 个 `package.json` 的 `engines.node` 统一改为 `^24.22.3 || >=26.13.1`，与上游根声明一致。
+- 4 个插件的 `engines.dsh` 与 `@deepseek-ai/dsh-*` peerDependencies 改为 `0.2.3-alpha.4`；插件版本：dm-dvp 0.3.31、dm-listing 0.2.12、dm-participants 0.1.9、dm-viz 0.1.9。
+- 3 个脚本与 4 份 overlay 的版本标注同步为 `0.2.3-alpha.4`；overlay 的 `tool-fs` 增加 `applyPatch: false`。
+
+### 源码层兼容修复
+
+全部只改本仓库，上游零改动。逐条按「现象 → 根因 → 改法」记录：
+
+1. **工作台客户端的工作区选择接线**
+   - 现象：工作台客户端缺少 `onWorkspaceSelected` 接线与 `uiWorkspace` 注入；alpha.4 的会话内容要求每个出现位置自己处理「工作区选择」。
+   - 改法：补 `onWorkspaceSelected` 接线并注入 `uiWorkspace`。
+2. **测试装配（SystemPrompt 与工具根注册表）**
+   - 现象：首轮全量门禁 2 个包 check failed，共 8 个用例失败。
+   - 根因：alpha.4 的 SystemPrompt 需要 sessionProjections 服务链；工具查找需要挂载根注册表。
+   - 改法：4 个插件的测试与控制面包 3 个测试文件改为注入 `systemPrompt` 桩并 `ctx.tools.setRoot(new NativeToolRegistry())`。共修 9 个失败用例，未改产品源码。
+3. **SDK 验收 overlay 条目缺包名**
+   - 现象：「崩溃接管恢复」「截断语义」两个用例失败；第 10 个用例期间验收脚本崩溃。
+   - 根因：alpha.4 新增条目校验，条目必须写 `name`；4 份 overlay 里 6 个只有 `id` 的条目不通过校验而未激活，运行时在截断回合后主动退出——正是上述两个用例失败的根因。
+   - 改法：6 个条目补上包名；验收脚本另加统一捕获。
+4. **dm-viz 工具描述失真**
+   - 现象：dm-viz 的工具描述与实际行为不符。
+   - 改法：按实际行为改正描述。
+
+### 真实验证结果
+
+**固化用例（verify-all 全量门禁）**
+
+- 首轮在 alpha.4 上：26/28 通过，失败 2 项共 8 个用例（即上面「测试装配」一条）。首轮按 FAIL 如实记入 `evidence/wp-01/receipts/eng-08-upgrade-alpha4.json`（exit 1）。
+- 修复后两个包单独复跑通过：控制面 561 例中 560 过、1 跳过；工作台 308 例全过。
+- 修复后的全量门禁复跑尚未执行，结果以后续回执为准。
+
+**真实启动（隔离验收环境，合成数据）**
+
+- 首轮页面未挂载（升级步骤清单第 5 步漏建前端产物所致）。
+- 用 `pnpm run build:web` 重建后：合成目录下向导五步全部通过；带真实部署的三进程（知识权威、控制面、DSH web）下全部场景通过，无未通过项，浏览器无控制台错误。
+- 期间确认两处环境问题（非上游问题）：真测脚本不自己起控制面；全新控制面库必须先设默认发布指针，否则应用目录为空。
+
+**真实运行**
+
+- 升级后第一个平台运行成功发起（201）并被 worker 接起，模型驱动运行约 6 分钟；终态 UNKNOWN，原因码 `EXIT_SCOPE_INSUFFICIENT:WORKER_FINISH_MAX_TOKENS`。
+- 两个原因：模型输出撞到目录里 32768 的输出上限；受管模式要求的退出证明在这台开发机上只能到「运行时进程」一级。属既有局限，不是 alpha.4 引入。
+
+**SDK 验收套件（真实宿主 + 真实模型）**
+
+- 首轮 9 个有结论的用例 8 过 1 败，第 10 个用例期间脚本崩溃（根因见上面「SDK 验收 overlay 条目缺包名」）。
+- 修复后的全量重跑进行中，结果见后续回执。
+
+### 已知局限
+
+- 真实运行终态 UNKNOWN：受管模式的退出证明在这台开发机只能到「运行时进程」一级，叠加目录 32768 输出上限（见上「真实运行」）。既有局限，与 alpha.4 无关。
+- 真测脚本不自己起控制面；全新控制面库需先设默认发布指针，否则应用目录为空。
+- alpha.4 无升级指南可循，升级步骤以本节清单为准。
+
+### 回退记录
+
+以下回退路径已验证可行（本轮从 alpha.4 切回 rc.5 时实际走过一遍，复验即 `evidence/wp-01/receipts/eng-01.json` 那次）：
+
+1. 上游检出切回 `9c2670d3bce5275e0d1610272958121af87787bb`。
+2. 按锁文件重装依赖（`--store-dir D:\.pnpm-store\v11-fresh`）。
+3. 清掉全部 `lib/` 后用 `pnpm run build:lib` 重建。
+4. `pnpm run build:web` 重建前端产物。
+5. 各单元重建 `lib`。
+6. 把声明层与源码层的兼容改动按提交逐项还原（即「声明层改动」「源码层兼容修复」两节所列文件）。
+
+rc.5 上全量门禁 26/26 通过（Node v24.23.0，回执 `evidence/wp-01/receipts/eng-01.json`）。
+
+### 证据索引
+
+- `evidence/wp-01/logs/eng-08-upgrade-alpha4.log`：alpha.4 首轮全量门禁日志（FAIL，`@ec-clinical/platform-control` 与 `@ec-clinical/platform-workbench` check failed）。
+- `evidence/wp-01/receipts/eng-08-upgrade-alpha4.json`：alpha.4 首轮门禁回执（FAIL，exit 1，2026-12-09）。
+- `evidence/wp-01/receipts/eng-01.json`：rc.5 基线回执，兼本次回退演练复验（PASS，verify-all 26/26）。
+- `.runtime/ui-live-verify/` 下各轮真实启动验证产物目录。
 
 ## 后续核对
 

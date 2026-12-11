@@ -1,6 +1,6 @@
 {
   "name": "@ec-clinical/dsh-dm-listing",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "description": "临床 Listing：Medical / Manual / Report / PK；真实项目只读工作流、合成执行验证与候选交付，生成物需业务审核。",
   "type": "module",
   "main": "./lib/index.js",
@@ -19,8 +19,8 @@
     "PROJECTION.md"
   ],
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": "0.2.2-rc.5"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.2.3-alpha.4"
   },
   "dsh": {
     "bundle": {
@@ -45,9 +45,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-user-questions": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-user-questions": "0.2.3-alpha.4"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../upstream/deepseek-harness-git/vendor/cordis",
@@ -64,11 +64,11 @@
     "@ec-clinical/platform-knowledge": "link:../../packages/platform-knowledge",
     "@ec-clinical/platform-workbook": "link:../../packages/platform-workbook",
     "@types/node": "22.20.1",
-    "@types/react": "18.3.1",
+    "@types/react": "~19.3.2",
     "@types/yauzl": "2.10.3",
     "esbuild": "0.28.2",
     "fflate": "0.8.2",
-    "react": "18.3.1",
+    "react": "^19.3.1",
     "tsx": "4.23.13",
     "typescript": "6.0.3"
   },

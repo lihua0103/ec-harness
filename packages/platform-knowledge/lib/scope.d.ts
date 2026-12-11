@@ -44,37 +44,56 @@ export declare class KnowledgeScopeBoundary {
     context(request?: ScopeRequest): KnowledgeContext;
     search(request: ScopeRequest, options?: SearchOptions): {
         reason?: "FILTERS_EXCLUDED_ALL" | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        matched: number;
+        ranking: "topics-only";
+        pendingEvidence?: import("./applicability/profile-narrowing.ts").ApplicabilityPending[] | undefined;
+        excludedReasons?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[] | undefined;
+        narrowedOut?: number | undefined;
+        truncated?: boolean | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
+        } & {
+            currencyUnknown?: true;
         })[];
         total: number;
         offset: number;
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "FTS5_TRIGRAM";
-        matched: number;
-        ranking: "topics-only";
     } | {
         reason?: "FILTERS_EXCLUDED_ALL" | "NO_RECORD_IN_SCOPE" | undefined;
+        matched: number;
+        ranking: "topics-only";
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
+        } & {
+            currencyUnknown?: true;
         })[];
         total: number;
         offset: number;
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "SCOPED_UNICODE_SUBSTRING";
-        matched: number;
-        ranking: "topics-only";
+        excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
     };
     searchPinned(request: ScopeRequest, snapshot: KnowledgeSnapshot, options?: SearchOptions): {
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
-        items: KnowledgeRecord[];
-        total: number;
-        offset: number;
-        nextOffset: number | null;
-        resultDigest: string;
-        searchMode: "PINNED_SNAPSHOT";
+        escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
         evidence: import("./evidence.ts").KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -84,16 +103,30 @@ export declare class KnowledgeScopeBoundary {
         } | null;
         missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
         conflicts: import("./retrieval.ts").ConflictDisclosure[];
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        items: (KnowledgeRecord & {
+            currencyUnknown?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
     };
     /** 服务端按 runRef 还原绑定快照（解析器由控制面装配注入，§5：不信任客户端自带快照）。 */
     searchPinnedForRun(request: ScopeRequest, runId: string, options?: SearchOptions): {
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
-        items: KnowledgeRecord[];
-        total: number;
-        offset: number;
-        nextOffset: number | null;
-        resultDigest: string;
-        searchMode: "PINNED_SNAPSHOT";
+        escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
         evidence: import("./evidence.ts").KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -103,6 +136,25 @@ export declare class KnowledgeScopeBoundary {
         } | null;
         missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
         conflicts: import("./retrieval.ts").ConflictDisclosure[];
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        items: (KnowledgeRecord & {
+            currencyUnknown?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
     };
     get(request: ScopeRequest, knowledgeId: string, revision?: number): KnowledgeRecord;
     events(request: ScopeRequest, knowledgeId: string, offset?: number, limit?: number): {
@@ -139,20 +191,11 @@ export declare class KnowledgeScopeBoundary {
             covered: string[];
             uncovered: string[];
         };
-        results: ({
+        results: (import("./validation-protocol.js").ValidationResult | {
             id: string;
             group: import("./schema.js").CaseGroup;
-            passed: boolean;
-            actualDigest: string;
-            expectedDigest: string;
-            error?: undefined;
-        } | {
-            id: string;
-            group: import("./schema.js").CaseGroup;
-            passed: boolean;
+            passed: false;
             error: string;
-            actualDigest?: undefined;
-            expectedDigest?: undefined;
         })[];
         recordedAt: string;
     }>;

@@ -1,0 +1,15 @@
+{
+  "ticket": "H04-03",
+  "decision": "ACCEPTED",
+  "stage": "simulation",
+  "scope": "R0–R6、A10–A16、真实宿主双样本与灾备演练的独立复验模拟范围",
+  "signer": "simulation:qa-lead-zhang",
+  "role": "QA_LEAD",
+  "date": "2026-12-11",
+  "evidence_ref": "evidence/h04-03/rc-reverify.json",
+  "levels": [
+    "T"
+  ],
+  "targetLevel": "T",
+  "note": "模拟签署，仅用于流程验证，不构成任何担责证据；真实签署须由具名人员完成"
+}

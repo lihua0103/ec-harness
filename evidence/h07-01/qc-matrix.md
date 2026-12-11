@@ -4,7 +4,7 @@
 > 所有 `____` 必须由具名独立主体（与生成者分离）从受控来源填写并签署；工程侧不得代填。
 > 编号与口径来源：计划 §10（关键质量因素 / 锁定测试 / 金标留出 / 失败定义 / 偏差 / 审计轨迹 / 可追溯复算）、
 > `docs/DEV-D06-QA-TRACEABILITY.md`（CQF-DVP-* / CQF-LST-* / TH-xx）、`docs/DEV-D19-QC-PROGRAM.md`（QC-01/02/03）。
-> 生成时间：2026-12-05T15:23:19.908Z · 基线提交：c251a2bec5887e09daaa570e4a519abac3942a2e · 数据边界：仅合成夹具，无真实临床正文/真实项目库/生产知识库。
+> 生成时间：2026-12-10T15:34:38.025Z · 基线提交：51e71702f18b43bd42ab3ad354ab8efe3fd67c59 · 数据边界：仅合成夹具，无真实临床正文/真实项目库/生产知识库。
 
 ## 0. 签署栏（每行独立签署；不得合并为一次签）
 
@@ -65,7 +65,7 @@
 | `scripts/dvp-eval-90.mjs --selftest` | DVP 独立评分协议（评分端母本隔离、行键匹配、精确分数、阈值只占位） | selftest | exit=0 | PASS dvp-eval-90 selftest — 73/73 checks passed |
 | `scripts/dvp-column-regression-harness.mjs --selftest` | KT-5 列回归 harness（写回栅栏：只统计当批摘要匹配的回执） | selftest | exit=0 | PASS 7/7 checks |
 | `scripts/dvp-arm-comparison.mjs` | FR-004 双臂对照（OFF 空快照 / ON 绑定快照 / 同输入同模型同评分器 / 独立评分） | synthetic | exit=0 | "verifyAll": true |
-| `scripts/dvp-round-comparison.mjs --selftest` | DVP 轮末三口径比对器（差异集合与守护线） | selftest | exit=0 | round-comparison selftest passed (differingTotal=0) |
+| `scripts/dvp-round-comparison.mjs --selftest` | DVP 轮末三口径比对器（差异集合与守护线） | selftest | exit=0 | round-comparison selftest passed (differingTotal=3) |
 | `scripts/dvp-training-cleanup.mjs --selftest` | DVP 轮末清理与归档序列（先归档后清理） | selftest | exit=0 | cleanup selftest 8/8 passed |
 | `scripts/verify-applications.mjs` | 插件 application.json → 控制面登记 → 回读 ACTIVE（合成控制面临时库） | synthetic | exit=0 | 4/4 applications registered |
 | `scripts/verify-knowledge-coverage.mjs` | 知识智能体发布覆盖门禁（managed 插件分母全覆盖，pending 发布阻断） | readonly | exit=0 | coverage 7/7 managed plugins; 0 pending release blockers |

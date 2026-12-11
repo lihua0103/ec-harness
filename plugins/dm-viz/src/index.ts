@@ -649,7 +649,7 @@ export function apply(ctx: Context): void {
     defineTool({
       name: 'dm_viz_deliver',
       description:
-        '交付封存：仅允许验收结果为 pass 时，把配置快照、系统图表页与验收记录写入交付目录；验收缺失、失败或存在 pending/diff 时拒绝交付。',
+        '交付封存：仅允许验收结果为 pass 时，把配置快照、系统图表页与验收记录写入交付目录；验收未通过（配置检查失败或存在 pending 配对）时拒绝交付且不写任何文件；diff 配对不阻止交付，随验收记录一并封存。',
       parameters: {
         pageId: required,
         pairsJson: { type: 'string', description: '可选 JSON 数组：设计稿配对结果。' },
