@@ -99,6 +99,7 @@
 | `PROJECT_PROFILE_VERSION_NOT_FOUND` | 按中心绑定方案版本时该版本未登记（PRJ-08） | 404 |
 | `RETRIEVAL_CALL_INVALID` | 检索调用账字段不合法：标识/摘要空白或修订非正整数（KNW-23） | 400 |
 | `KNOWLEDGE_REGION_WATERMARK_UNTRUSTED` | 区域撤回台账存在但可信撤回水位缺失/落后，有关读取已关闭（FAL-10） | 409 |
+| `ROLE_BINDING_CROSS_ROLE_DENIED` | 读他岗基线绑定：请求岗位不是该 Run 冻结的岗位（PLT-11） | 403 |
 
 ## 4. 签署与生效
 

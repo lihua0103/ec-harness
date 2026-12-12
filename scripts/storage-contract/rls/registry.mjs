@@ -123,6 +123,18 @@ export const RLS_REGISTRY = {
     entry('run_findings', REASON_TENANT),
     entry('run_inputs', REASON_TENANT),
     entry('run_interactions', REASON_TENANT),
+    // ORC-11 运行上下文摘要：按 run_id 归属租户，只由服务内部写入
+    entry('run_context_summaries', REASON_AUDIT),
+    entry('project_profile_center_bindings', REASON_TENANT),
+    // 批次2/3 新增的运行期证据表（懒建表）：均按 run/work 或角色归属，只由服务内部路径写入
+    entry('work_budget_extensions', REASON_AUDIT),
+    entry('work_cancellations', REASON_AUDIT),
+    entry('autonomy_relaxations', REASON_AUDIT),
+    entry('consult_conclusions', REASON_AUDIT),
+    entry('relay_handoffs', REASON_AUDIT),
+    entry('defect_patterns', REASON_AUDIT),
+    entry('deadlock_arbitrations', REASON_AUDIT),
+    entry('revision_verifications', REASON_AUDIT),
     entry('runs', REASON_TENANT),
     entry('spot_checks', REASON_TENANT),
     entry('submissions', REASON_TENANT),
@@ -165,6 +177,8 @@ export const RLS_REGISTRY = {
     entry('profile_audit', REASON_AUDIT),
     // 2026-12-11 补登记（GAP RLS-01）：知识使用事实只追加，按 run_id 归属租户
     entry('knowledge_usage_facts', REASON_AUDIT),
+    // KNW-13 使用事实的运行范围维度：按 fact_id 随事实同笔写入，无自有 org_id，归属随事实
+    entry('knowledge_usage_fact_scope', REASON_AUDIT),
     // KNW-11 业务负责人绑定：org_id 可空（未限定租户的全局登记），不做行级租户隔离
     entry('business_owner_bindings', '业务负责人绑定：org_id 可空，跨租户全局登记'),
     // KNW-28 撤回墓碑：只追加审计事实，org_id 随发布受众标识、读取按发布台账全局失效，不做行级租户隔离

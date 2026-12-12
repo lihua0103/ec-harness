@@ -7,7 +7,7 @@
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "275b18c727b667d380ac9d611cc3ccf159b57eb5a5258172d7b86bb4cac5e546"
+      "sha256": "5d1b493a6cf4c83c620001860a57885440fbd05e0147b61ac5140b943dafb985"
     }
   },
   "workPackages": [
@@ -5454,7 +5454,7 @@
       "text": "包边界路径：采用路径 B，逐包构建、不引入根 workspace（架构 §7.3 C-05 的决定）；显式声明内部依赖与各包独立锁；写入开发规范",
       "priority": "P1",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "开发规范写明逐包构建；各包可独立构建与测试；内部依赖有显式声明",
       "wp": "WP-04",
       "wpOwner": "临床产品负责人",
@@ -6048,7 +6048,7 @@
       "text": "企业集成通过有版本的适配器接入身份/目录、受控文档、凭据、计量/SIEM 和获准业务系统。每个连接声明方向、用途、数据边界、幂等键、外部确认及补偿，不以到达消息队列推断外部业务写入成功",
       "priority": "P1",
       "batch": "B3",
-      "historicalStatus": "待核实",
+      "historicalStatus": "已实现",
       "acceptance": "对一个输入源、一个运维系统和一个获准输出目标执行版本兼容、限速、断连、对端重复应答和人工对账。可证明只读或受控手工回传；未获准写入真实临床系统的连接保持关闭，界面不显示已写回",
       "wp": "WP-20",
       "wpOwner": "企业平台负责人",
@@ -6597,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-12T14:13:25.550Z",
-  "gitHead": "12e5cb0860b48dd80696187cbb8eba50f35c2542"
+  "generatedAt": "2026-12-12T15:17:05.820Z",
+  "gitHead": "2be8c2ee6c488c12b84bcf9a4d852b9d65c3e602"
 }

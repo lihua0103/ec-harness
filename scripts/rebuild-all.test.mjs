@@ -14,23 +14,21 @@ import { buildRecord, writeRecord, readUpstreamPorcelain } from './lib/rebuild/r
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const hashOf = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
-test('步骤表完整：2 条上游 + 11 条单元 build（packages 7 + plugins 4，现场清点）+ 1 条跳过，顺序固定', () => {
+test('步骤表完整：2 条上游 + 12 条单元 build（packages 7 + plugins 4 + apps 1，现场清点）+ 0 条跳过，顺序固定', () => {
   const steps = rebuildSteps(repoRoot);
   assert.equal(steps.length, 14);
   assert.equal(steps.filter((step) => step.id.startsWith('upstream:')).length, 2);
   const builds = steps.filter((step) => !step.skipReason && !step.id.startsWith('upstream:'));
-  assert.equal(builds.length, 11);
-  assert.equal(builds.filter((step) => step.command.slice(-2).join(' ') === 'run build').length, 11);
+  assert.equal(builds.length, 12);
+  assert.equal(builds.filter((step) => step.command.slice(-2).join(' ') === 'run build').length, 12);
   const skipped = steps.filter((step) => step.skipReason);
-  assert.equal(skipped.length, 1);
-  assert.ok(skipped[0].id.includes('enterprise-workbench'), skipped[0].id);
-  assert.ok(skipped[0].skipReason.trim().length > 0);
-  // 顺序：上游在前，packages 全部在 plugins 之前，跳过步在最后。
+  assert.equal(skipped.length, 0, 'ENG-06：企业工作台已定义独立构建，无跳过单元');
+  // 顺序：上游在前，packages 全部在 plugins 之前，apps 最后。
   assert.ok(steps[0].id.startsWith('upstream:') && steps[1].id.startsWith('upstream:'));
   const lastPackage = steps.findLastIndex((step) => step.id.startsWith('build:packages/'));
   const firstPlugin = steps.findIndex((step) => step.id.startsWith('build:plugins/'));
   assert.ok(lastPackage < firstPlugin);
-  assert.equal(steps[steps.length - 1], skipped[0]);
+  assert.equal(steps[steps.length - 1].id, 'build:apps/enterprise-workbench');
   // 每条可执行步骤都带正超时、env 与 cwd；上游步骤带 COREPACK_ENABLE_DOWNLOAD_PROMPT=0。
   for (const step of steps) {
     assert.ok(existsSync(step.cwd), step.cwd);

@@ -27,6 +27,7 @@ import { regionReplicaAdmit } from './enterprise/region-topology.js';
 import type { PgConnection } from './pg/pg-connection.js';
 import { PgPlatformStore, pgWriterLeaseEnabled } from './pg/pg-platform-store.js';
 import { createPgWriteLedger } from './integration/pg-write-ledger.js';
+import { createOutboundThrottle } from './integration/outbound-throttle.js';
 import { ChildProcessWorkerExecutor, staticEnvCredentialSource } from './child-worker.js';
 import { DshProfileExecutor } from './worker.js';
 import { RunScheduler } from './scheduler.js';
@@ -442,7 +443,7 @@ export function configureControlService(service: PlatformControlService, config:
   // 不装配，保持 RunRepository 的默认 no-op。
   const store = service.getStorePort();
   if (store instanceof PgPlatformStore) {
-    const ledger = createPgWriteLedger(store.db);
+    const ledger = createPgWriteLedger(store.db, undefined, createOutboundThrottle());
     service.setRunQueuedHook((record) => {
       ledger.recordQueued(record.runId, RUN_QUEUE_CONNECTOR_ID, RUN_QUEUE_TARGET);
     });

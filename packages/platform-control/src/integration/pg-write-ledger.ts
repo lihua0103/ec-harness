@@ -7,6 +7,7 @@ import { PlatformError } from '../registry.js';
 import { guardSharedScopeChange, normalizeSharedScope } from './shared-knowledge-scope.js';
 import type { SchemaExec, SqlConnection, SqlRow } from './connector-store.js';
 import type { WriteLedger, WriteLedgerState, WriteLedgerStatus } from './write-ledger.js';
+import { assertWithinOutboundLimit, type OutboundThrottle } from './outbound-throttle.js';
 
 /** integration_write_ledger 的建表 DDL；幂等，可随每次调用重放。 */
 export const INTEGRATION_WRITE_LEDGER_SCHEMA_DDL = `
@@ -39,10 +40,11 @@ const receiptIdsOf = (raw: unknown): string[] => {
   }
 };
 
-/** 创建 PG 版外部写入台账。输入：同步连接、可选时钟；返回：WriteLedger；无外部副作用。 */
+/** 创建 PG 版外部写入台账。输入：同步连接、可选时钟与出站节流；返回：WriteLedger；无外部副作用。 */
 export function createPgWriteLedger(
   connection: SqlConnection,
   now: () => string = () => new Date().toISOString(),
+  throttle?: OutboundThrottle,
 ): WriteLedger {
   const selectOne = () =>
     connection.prepare(
@@ -58,6 +60,8 @@ export function createPgWriteLedger(
         guardSharedScopeChange(existing.scope, normalizeSharedScope(scope));
         return;
       }
+      // ENT-05：新入队按连接器出站节流；超限抛 INTEGRATION_RATE_LIMITED（重复入队不重复扣额度）。
+      if (throttle !== undefined) assertWithinOutboundLimit(throttle, descriptorId, Date.parse(now()));
       connection
         .prepare(
           'INSERT INTO integration_write_ledger(idempotency_key, connector_id, target, scope, state,'

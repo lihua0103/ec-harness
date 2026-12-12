@@ -10,6 +10,8 @@
   "description": "EMERALD 企业工作台正式前端：工作、运行、模型目录与成果的最小纵向切片。",
   "engines": { "node": "^24.22.3 || >=26.13.1" },
   "scripts": {
+    "build": "node verify.mjs",
+    "test": "node verify.mjs",
     "verify": "node verify.mjs"
   }
 }

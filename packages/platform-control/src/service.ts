@@ -1229,6 +1229,42 @@ type ReviewModelRouting =
     }
   | { routed: false; writerRoleId: string; reason: 'WRITER_MODEL_UNCONFIGURED' };
 
+/** PLT-11：Run 创建时冻结的 Work 基线引用（没有基线就不伪造，读回 undefined）。 */
+export interface RunWorkBaselineRef {
+  workId: string;
+  baselineVersion: number;
+  projectionDigest: string;
+}
+
+/** PLT-11：从 Run 记录里取基线引用（形状不符按没有处理，不推定）。 */
+export function runWorkBaselineRefOf(run: RunRecord): RunWorkBaselineRef | undefined {
+  const raw = (run.context as Record<string, unknown> | undefined)?.workBaselineRef as
+    | { workId?: unknown; baselineVersion?: unknown; projectionDigest?: unknown }
+    | undefined;
+  if (raw === undefined) return undefined;
+  if (typeof raw.workId !== 'string' || raw.workId === '') return undefined;
+  if (!Number.isSafeInteger(raw.baselineVersion) || (raw.baselineVersion as number) < 1) return undefined;
+  if (typeof raw.projectionDigest !== 'string' || raw.projectionDigest === '') return undefined;
+  return {
+    workId: raw.workId,
+    baselineVersion: raw.baselineVersion as number,
+    projectionDigest: raw.projectionDigest,
+  };
+}
+
+/** PLT-11：Run 冻结的岗位（镜头绑定 / 队形步骤 / 临床选角三者取其一）；普通 Run 无岗位。 */
+function roleIdOfRun(run: RunRecord): string | undefined {
+  const lens = (run as unknown as { roleLensBinding?: { roleId?: unknown } }).roleLensBinding;
+  if (typeof lens?.roleId === 'string' && lens.roleId !== '') return lens.roleId;
+  const formation = (run.context as Record<string, unknown> | undefined)?.formation as { roleId?: unknown } | undefined;
+  if (typeof formation?.roleId === 'string' && formation.roleId !== '') return formation.roleId;
+  const selection = (run.context as Record<string, unknown> | undefined)?.clinicalRoleSelection as
+    | { roles?: Array<{ id?: unknown }> }
+    | undefined;
+  const first = selection?.roles?.[0]?.id;
+  return typeof first === 'string' && first !== '' ? first : undefined;
+}
+
 export class PlatformControlService {
   private readonly store: PlatformStorePort;
   private readonly registry: ApplicationRegistry;
@@ -1763,6 +1799,23 @@ export class PlatformControlService {
       ...(baseline !== undefined ? { baseline } : {}),
       bindings: listWorkBaselineBindings(this.store.db, workId, version),
     };
+  }
+  /** PLT-11：读某 Run 冻结的基线引用；不带基线创建的 Run 返回 undefined（不按 Work 最新值回填）。 */
+  runWorkBaselineRef(runId: string): RunWorkBaselineRef | undefined {
+    return runWorkBaselineRefOf(this.runs.get(runId));
+  }
+  /** PLT-11：读本岗基线绑定——只有 Run 自己冻结的岗位能读该 Run 的绑定；他岗/无岗位一律拒绝，
+   *  生产者因此读不到 QC 基准件或同事绑定。绑定缺失返回 undefined（不伪造）。 */
+  runBaselineBinding(runId: string, roleId: string): WorkBaselineBinding | undefined {
+    const run = this.runs.get(runId);
+    const boundRoleId = roleIdOfRun(run);
+    if (boundRoleId === undefined || boundRoleId !== roleId) {
+      throw new PlatformError('ROLE_BINDING_CROSS_ROLE_DENIED', `${runId}:${roleId}`);
+    }
+    const ref = runWorkBaselineRefOf(run);
+    if (ref === undefined) return undefined;
+    return listWorkBaselineBindings(this.store.db, ref.workId, ref.baselineVersion)
+      .find((item) => item.roleId === roleId);
   }
   /** KNW-12：登记 bindId→runId（服务端权威台账；重复 bindId/同 run 双 active 拒绝）。 */
   registerRunKnowledgeBinding(input: RegisterKnowledgeBindingInput): KnowledgeBindingRecord {
@@ -5955,6 +6008,19 @@ export class PlatformControlService {
         // context 体在记录体里携带该扩展键（登记与读回走 canonical 全体，读回经 runScenarioOf 校验形状）。
         const scenarioFact = this.scenarioFactFor(app, options);
         const scenarioContext: { scenario: RunScenarioFact } = { scenario: scenarioFact };
+        // PLT-11：Run 创建时把 Work 基线引用一起冻结（同 Work 的多个角色 Run 共用同一个
+        // workId+baselineVersion+投影摘要；没有基线就不写，不伪造）。
+        const frozenWorkBaseline = readWorkBaseline(this.store.db, workId);
+        const workBaselineContext: { workBaselineRef?: RunWorkBaselineRef } =
+          frozenWorkBaseline === undefined
+            ? {}
+            : {
+                workBaselineRef: {
+                  workId,
+                  baselineVersion: frozenWorkBaseline.baselineVersion,
+                  projectionDigest: frozenWorkBaseline.projectionDigest,
+                },
+              };
         // ROL-05：队形步骤与平级复核是逐岗位独立的 Run，按该岗位的卡片镜头冻结绑定（写进记录体，
         // 不改表）；没有岗位身份的普通 Run 不做绑定，不猜一个默认镜头。
         const selectedRoleId = override.formation?.roleId ?? override.peerReview?.reviewerRoleId;
@@ -5984,6 +6050,8 @@ export class PlatformControlService {
           ...(knowledgePlan.kind === 'deferred' ? { deferDispatch: true as const } : {}),
           context: {
             ...formationContext,
+            // PLT-11：Work 基线引用随 Run 上下文一起冻结（没有基线就不写）。
+            ...workBaselineContext,
             goal: override.goal ?? work.goal ?? work.title,
             previousRuns: history.items.reverse().map((previous) => ({
               runId: previous.runId, input: previous.input, result: previous.result,
