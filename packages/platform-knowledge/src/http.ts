@@ -3,6 +3,7 @@
  *  普通授权读取不加人工审批；越权与不存在对无权限方不可区分（404 掩蔽）；
  *  错误日志只记代码与路径，不记录查询词或正文。 */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createHash } from 'node:crypto';
 import type { KnowledgeService } from './service.js';
 import { TEMPLATE_MAX_BASE64_CHARS } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
@@ -688,6 +689,19 @@ export interface KnowledgeServiceServerOptions {
   /** 可选验签器：生产接线可注入 identity 包的 verifyServicePresentation；缺省用本文件内
    *  shape 相同的同语义内核（知识包不依赖 identity 包）。 */
   servicePresentationVerifier?: KnowledgeServicePresentationVerifier;
+  /** IDN-04：服务间调用的授权决策记录口。每次带凭据表现的调用（接受与拒绝）都以同一决策号
+   *  回调一次；部署据此把知识侧审计与控制面审计对到同一次判定。 */
+  serviceDecisionSink?: (decision: KnowledgeServiceDecisionRecord) => void;
+}
+
+/** IDN-04 的知识侧授权决策记录：决策号与控制面同公式，两侧可对账。 */
+export interface KnowledgeServiceDecisionRecord {
+  decisionId: string;
+  accepted: boolean;
+  subjectService: string;
+  purpose: string;
+  at: string;
+  code?: string;
 }
 
 /** 服务调用方身份表现：签名已由上游网关校验，本层只核对声明内容（IDN-06）。 */
@@ -755,22 +769,54 @@ function parseServicePresentation(
   return { presentation: candidate as unknown as KnowledgeServicePresentation, purpose };
 }
 
+/** IDN-04：授权决策号。与控制面 identity/service-presentation 的 serviceCallDecisionIdOf 同一
+ *  公式（主体服务、受众、用途、时刻、委托主体/种类/项目，排序后逐行 sha256），两侧同值。
+ *  纯函数，不读时钟。 */
+export function knowledgeServiceDecisionIdOf(input: {
+  presentation: KnowledgeServicePresentation;
+  request: { purpose: string; at: string };
+}): string {
+  const lines = [
+    `subject:${input.presentation.subjectService}`,
+    `audience:${input.presentation.audience}`,
+    `purpose:${input.request.purpose}`,
+    `at:${input.request.at}`,
+    `delegation:${input.presentation.delegation?.subject ?? ''}`,
+    `delegationKind:${input.presentation.delegation?.kind ?? ''}`,
+    `project:${input.presentation.delegation?.projectId ?? ''}`,
+  ].sort();
+  return createHash('sha256').update(lines.join('\n')).digest('hex');
+}
+
 /** 服务间路由的验签前置：配置 serviceTrust 后调用方必须带可核对的服务凭据表现；
- *  返回 undefined 表示放行，否则返回拒绝码（HTTP 403）。 */
-function servicePresentationDenial(
+ *  返回 undefined 表示放行，否则返回拒绝码（HTTP 403）。两条路都把决策记录交给
+ *  serviceDecisionSink（IDN-04），使知识侧审计带上与控制面相同的授权决策号。 */
+export function servicePresentationDenial(
   options: KnowledgeServiceServerOptions,
   request: IncomingMessage,
   at: string,
-): string | undefined {
+): { denial?: string; decisionId?: string } {
   const parsed = parseServicePresentation(request);
-  if (parsed === null) return 'SERVICE_PRESENTATION_MISSING';
+  if (parsed === null) return { denial: 'SERVICE_PRESENTATION_MISSING' };
   const verifier = options.servicePresentationVerifier ?? verifyKnowledgeServicePresentation;
   const verdict = verifier({
     presentation: parsed.presentation,
     trust: options.serviceTrust as KnowledgeServiceTrust,
     request: { purpose: parsed.purpose, at },
   });
-  return verdict.accepted ? undefined : (verdict.code ?? 'SERVICE_PRESENTATION_DENIED');
+  const decisionId = knowledgeServiceDecisionIdOf({
+    presentation: parsed.presentation,
+    request: { purpose: parsed.purpose, at },
+  });
+  options.serviceDecisionSink?.({
+    decisionId,
+    accepted: verdict.accepted,
+    subjectService: parsed.presentation.subjectService,
+    purpose: parsed.purpose,
+    at,
+    ...(verdict.accepted ? {} : { code: verdict.code ?? 'SERVICE_PRESENTATION_DENIED' }),
+  });
+  return verdict.accepted ? { decisionId } : { denial: verdict.code ?? 'SERVICE_PRESENTATION_DENIED', decisionId };
 }
 
 export function verifyKnowledgeServicePresentation(input: {
@@ -895,9 +941,14 @@ async function handleRequest(
     // IDN-06：配置服务信任后，服务间路由还要核对凭据表现（受众/用途/有效期/委托），
     // 失败一律 403，不进入业务处理。
     if (SERVICE_ROUTES.has(path) && options.serviceTrust !== undefined) {
-      const denial = servicePresentationDenial(options, request, new Date().toISOString());
-      if (denial !== undefined) {
-        respond(403, { ok: false, error: 'KNOWLEDGE_SERVICE_PRESENTATION_DENIED', detail: denial });
+      const decision = servicePresentationDenial(options, request, new Date().toISOString());
+      if (decision.denial !== undefined) {
+        respond(403, {
+          ok: false,
+          error: 'KNOWLEDGE_SERVICE_PRESENTATION_DENIED',
+          detail: decision.denial,
+          ...(decision.decisionId !== undefined ? { authorizationDecisionId: decision.decisionId } : {}),
+        });
         return;
       }
     }

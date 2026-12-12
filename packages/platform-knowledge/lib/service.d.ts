@@ -25,6 +25,8 @@ import { type KnowledgeReleaseEntry, type KnowledgeReleasePointer, type Knowledg
 import type { KnowledgePrincipal } from './identity-scope.js';
 import { type FeedbackInput, type FeedbackRecord, type LearningFlagCode, type RevocationCode } from './feedback.js';
 import { type ValidationReceipt, type ValidationReceiptV2, type ValidationRequest, type ValidationRequestV2 } from './validation-protocol.js';
+import { type ApprovedSuiteRecord } from './validation/suite-catalogue.js';
+import { type DraftedSuite } from './validation/suite-drafting.js';
 import { type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord, type PluginContribution, type State, type ValidationSuite } from './schema.js';
 import * as releaseModule from './release.js';
 import * as reviewModule from './review.js';
@@ -72,6 +74,10 @@ export declare class KnowledgeService {
     /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
      *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
     private readonly validatorFactories;
+    /** KNW-08：套件批准目录与强制准入开关。开启后未经具名独立批准并签版本的套件既不进注册表，
+     *  工厂按候选生成的套件也不参与验证（失败关闭）；缺省关闭以兼容既有部署与夹具。 */
+    private readonly suiteCatalogue;
+    private readonly requireApprovedValidators;
     /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
     private readonly agentRegistry;
     private readonly safetyChecker?;
@@ -110,6 +116,9 @@ export declare class KnowledgeService {
         learningBudgetTotalCases?: number;
         /** TRN-04：EDC 适配器注册表；缺省按 KNW-02 九族创建。 */
         edcAdapters?: EdcAdapterRegistry;
+        /** KNW-08：开启后 registerValidator 只接受已入批准目录且摘要匹配的套件；工厂产出的套件
+         *  也须按当前摘要入目录才参与验证。缺省关闭（既有部署行为不变）。 */
+        requireApprovedValidators?: boolean;
     });
     /** TRN-04：按族取 EDC 适配器；族名先经注册表归一，未知族抛 EDC_FAMILY_UNKNOWN。 */
     edcAdapterFor(familyId: string): EdcAdapter;
@@ -133,7 +142,8 @@ export declare class KnowledgeService {
     /** 库文件路径（快照公式与只读绑定口共用；HTTP /snapshot/resolve 用它读库）。 */
     get storePath(): string;
     registerContribution(value: PluginContribution): () => void;
-    /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON. */
+    /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON.
+     *  KNW-08：配置 requireApprovedValidators 后，套件必须已按同一登记摘要入批准目录，否则拒绝登记。 */
     registerValidator(pluginId: string, suite: ValidationSuite): () => void;
     /** KNW-26：权利/权威到期是变更事件——评估路径首次发现过期即落影响索引；同一 knowledge+revision
      *  由影响索引幂等键去重，重复检索不产生噪声。 */
@@ -169,6 +179,18 @@ export declare class KnowledgeService {
      *  对新捕获的候选天然不覆盖——把它们排进任务只会产生必然失败的 DEAD 噪音。 */
     private autoValidatorIds;
     private resolveSuite;
+    /** KNW-08：具名独立批准一套已安装套件并写入批准目录。批准人必须与作者不同；登记摘要由服务
+     *  自己按 validatorDigest 复算，调用方不能自报摘要。 */
+    admitValidationSuite(pluginId: string, suite: ValidationSuite, input: {
+        authorId: string;
+        approverId: string;
+        approvedAt?: string;
+    }): ApprovedSuiteRecord;
+    /** KNW-08：把「起草 → 具名独立批准」的结论接到批准目录。起草口径的批准与套件摘要先由
+     *  admitToCatalogue 逐项复核，再绑定安装套件的登记摘要；两者 id/版本不符即拒。 */
+    admitDraftedSuite(pluginId: string, drafted: DraftedSuite, installed: ValidationSuite, admittedAt?: string): ApprovedSuiteRecord;
+    /** KNW-08 读口：当前批准目录条目（按插件:套件@版本排序）。 */
+    approvedValidationSuites(): ApprovedSuiteRecord[];
     private visible;
     get(context: KnowledgeContext, id: string, revision?: number): KnowledgeRecord;
     private rejectLegacyExperienceWrite;

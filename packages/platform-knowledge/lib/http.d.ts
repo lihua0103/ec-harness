@@ -45,6 +45,18 @@ export interface KnowledgeServiceServerOptions {
     /** 可选验签器：生产接线可注入 identity 包的 verifyServicePresentation；缺省用本文件内
      *  shape 相同的同语义内核（知识包不依赖 identity 包）。 */
     servicePresentationVerifier?: KnowledgeServicePresentationVerifier;
+    /** IDN-04：服务间调用的授权决策记录口。每次带凭据表现的调用（接受与拒绝）都以同一决策号
+     *  回调一次；部署据此把知识侧审计与控制面审计对到同一次判定。 */
+    serviceDecisionSink?: (decision: KnowledgeServiceDecisionRecord) => void;
+}
+/** IDN-04 的知识侧授权决策记录：决策号与控制面同公式，两侧可对账。 */
+export interface KnowledgeServiceDecisionRecord {
+    decisionId: string;
+    accepted: boolean;
+    subjectService: string;
+    purpose: string;
+    at: string;
+    code?: string;
 }
 /** 服务调用方身份表现：签名已由上游网关校验，本层只核对声明内容（IDN-06）。 */
 export interface KnowledgeServicePresentation {
@@ -77,6 +89,23 @@ export type KnowledgeServicePresentationVerifier = (input: {
 }) => {
     accepted: boolean;
     code?: string;
+};
+/** IDN-04：授权决策号。与控制面 identity/service-presentation 的 serviceCallDecisionIdOf 同一
+ *  公式（主体服务、受众、用途、时刻、委托主体/种类/项目，排序后逐行 sha256），两侧同值。
+ *  纯函数，不读时钟。 */
+export declare function knowledgeServiceDecisionIdOf(input: {
+    presentation: KnowledgeServicePresentation;
+    request: {
+        purpose: string;
+        at: string;
+    };
+}): string;
+/** 服务间路由的验签前置：配置 serviceTrust 后调用方必须带可核对的服务凭据表现；
+ *  返回 undefined 表示放行，否则返回拒绝码（HTTP 403）。两条路都把决策记录交给
+ *  serviceDecisionSink（IDN-04），使知识侧审计带上与控制面相同的授权决策号。 */
+export declare function servicePresentationDenial(options: KnowledgeServiceServerOptions, request: IncomingMessage, at: string): {
+    denial?: string;
+    decisionId?: string;
 };
 export declare function verifyKnowledgeServicePresentation(input: {
     presentation: KnowledgeServicePresentation;

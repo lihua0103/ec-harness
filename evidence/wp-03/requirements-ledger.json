@@ -7,7 +7,7 @@
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "9f07f7718f4617075f4add3085c4eda2571b35c09aad2cdaaf7940c8e99805c9"
+      "sha256": "9a033f7271e64cf8a4892092a71c8930631c098e3bd3659afec7d1b950770411"
     }
   },
   "workPackages": [
@@ -2187,7 +2187,7 @@
       "text": "分别记录可复算的独立确定性验证、具名独立人工复核和模型审阅。开发合成工件的技术门可凭限定范围的确定性回执；要求独立人工 QC 的用途须由合格且与生产者分离的人签署",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "部分",
+      "historicalStatus": "已实现",
       "acceptance": "同族及异族模型审阅单独出现均不满足独立 QC；技术门只认匹配制品修订和测试集的回执；受监管放行核验人的身份、独立性、签署意图及当前修订",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
@@ -2762,8 +2762,8 @@
       "text": "应用 ACTIVE 且门禁通过后，在组织发布策略已批准的受众范围内自动置默认发布指针（A2）；范围外保持人工设置（A1）；失败告警；全程留痕",
       "priority": "P0",
       "batch": "B1b",
-      "historicalStatus": "未实现",
-      "acceptance": "已批准范围内的应用零人工设置指针即可取用；范围外不自动置默认；失败有告警记录（现为部署后手工设置，架构 §3.7；开发阶段的批准范围见架构 §11.4 与 [ADR-0010](附件/依据文档/adr/ADR-0010-G0-SCOPE-APPROVAL.md)）",
+      "historicalStatus": "已实现",
+      "acceptance": "已批准范围内的应用零人工设置指针即可取用；范围外不自动置默认；失败有告警记录（架构 §3.7；开发阶段的批准范围见架构 §11.4 与 [ADR-0010](附件/依据文档/adr/ADR-0010-G0-SCOPE-APPROVAL.md)）",
       "wp": "WP-11",
       "wpOwner": "知识服务负责人",
       "signoff": {
@@ -2933,8 +2933,8 @@
       "text": "UNKNOWN 自动对账：有进程退出证据与工件清单时自动结清；证据不足转 A1",
       "priority": "P1",
       "batch": "B1c",
-      "historicalStatus": "部分",
-      "acceptance": "两类证据各一例；无证据不自动结清（现为操作者手动对账，架构 §3.7）",
+      "historicalStatus": "已实现",
+      "acceptance": "两类证据各一例；无证据不自动结清（架构 §3.7）",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
       "signoff": {
@@ -3166,8 +3166,8 @@
       "text": "版本化交付：文件封存、防覆盖、完整清单、按版本撤回与替代（承接 FR-11）",
       "priority": "P1",
       "batch": "B1c",
-      "historicalStatus": "部分",
-      "acceptance": "同名交付产生新版本；历史版本可下载（工件封存与放行流程已有，架构 §3.4 I5；FR-11 完整口径待核实）",
+      "historicalStatus": "已实现",
+      "acceptance": "同名交付产生新版本；历史版本可下载（架构 §3.4 I5；FR-11 完整口径已核实）",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
       "signoff": {
@@ -3193,7 +3193,7 @@
       "text": "按 [ADR-0012](附件/依据文档/adr/ADR-0012-DELIVERY-RELEASE-TIERS.md)，隔离合成开发环境 A2 只准经独立确定性技术验证、证据齐全的范围；真实项目默认为 A1，仅在租户政策明确允许、战绩达标且满足该用途必要 QC 后可 A2。受监管交付恒为 A1",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "部分",
+      "historicalStatus": "已实现",
       "acceptance": "开发件放行留回执与知会；仅模型审阅或缺独立 QC 时按用途阻断；真实项目默认需具名，受监管须完成 QA 确认的签署程序，签署规则未知保持阻断；轨迹可按当前工件修订复核",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -3597,7 +3597,7 @@
       "text": "候选规范化完整正文求 contentDigest，每条类型化 claim 带 claimId 与 claimDigest，求有序或规范排序的 claimSetDigest。coverage 逐项绑定候选修订、全文摘要、断言、验证器制品与版本、固定用例及期望摘要。无套件可起草正反边界及扰动用例，具名独立批准并签版本后才入批准目录",
       "priority": "P0",
       "batch": "B1b",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "改正文而 claims 未变、改一条 claim、缺反例、漏覆盖、换套件或旧回执重放均不得激活。测试期望扰动后失败；重跑新修订获全覆盖与独立真实退出证据才可提交；原回执封存（见第 7 章 R02）",
       "wp": "WP-09",
       "wpOwner": "验证服务负责人",
@@ -6597,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-12T12:38:14.733Z",
-  "gitHead": "36711af96e185279b7f557fa5c0811e1bbf0d1f2"
+  "generatedAt": "2026-12-12T12:53:04.785Z",
+  "gitHead": "0ecc56cda882a13c6b8a8b429bfc9551782e565e"
 }

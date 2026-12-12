@@ -164,21 +164,30 @@ export function decodeBindCommand(message: RunCommandMessage): BindKnowledgePayl
   return parseBindPayload(parseJson(message.payload));
 }
 
-/** 本方服务身份判定：无认证器返回服务不可用码，内核拒绝返回其拒绝码，接受返回 undefined。 */
-function selfIdentityDenial(ports: BindKnowledgeHandlerPorts): string | undefined {
+/** 本方服务身份判定：无认证器返回服务不可用码，内核拒绝返回其拒绝码，接受返回 undefined。
+ *  结论同时带授权决策号（IDN-04），供控制面审计与知识侧对账到同一次判定。 */
+function selfIdentityDenial(ports: BindKnowledgeHandlerPorts): { denial?: string; decisionId: string } {
   const presentation = ports.presentation();
-  if (presentation === undefined) return BINDING_UNAVAILABLE;
+  if (presentation === undefined) return { denial: BINDING_UNAVAILABLE, decisionId: '' };
   // 与下游其他服务间调用共用同一验身实现（IDN-04）：身份/委托/可见性/区域用途/撤回。
   const decision = verifyServiceCall({
     presentation,
     trust: ports.trust(),
     request: { purpose: ports.purpose(), at: ports.now() },
   });
-  return decision.accepted ? undefined : decision.code;
+  return decision.accepted
+    ? { decisionId: decision.decisionId }
+    : { denial: decision.code, decisionId: decision.decisionId };
 }
 
-/** 处置一条解码成功的命令：不可用重试、无效关闭 Run、取得绑定则写回并审计；写回结果不影响 DONE。 */
-function settleBinding(ports: BindKnowledgeHandlerPorts, message: RunCommandMessage, payload: BindKnowledgePayload): RunCommandOutcome {
+/** 处置一条解码成功的命令：不可用重试、无效关闭 Run、取得绑定则写回并审计；写回结果不影响 DONE。
+ *  审计带授权决策号（IDN-04），与知识侧记录同号即可对账。 */
+function settleBinding(
+  ports: BindKnowledgeHandlerPorts,
+  message: RunCommandMessage,
+  payload: BindKnowledgePayload,
+  authorizationDecisionId: string,
+): RunCommandOutcome {
   const attempt = ports.bind(payload.request);
   if (attempt.kind === 'unavailable') return retryOutcome(ports, message, attempt.detail);
   if (attempt.kind === 'invalid') {
@@ -190,6 +199,7 @@ function settleBinding(ports: BindKnowledgeHandlerPorts, message: RunCommandMess
       messageId: message.messageId,
       runId: message.runId,
       code: attempt.code,
+      authorizationDecisionId,
     });
     return 'DONE';
   }
@@ -199,6 +209,7 @@ function settleBinding(ports: BindKnowledgeHandlerPorts, message: RunCommandMess
     messageId: message.messageId,
     runId: message.runId,
     applyResult,
+    authorizationDecisionId,
   });
   return 'DONE';
 }
@@ -218,9 +229,19 @@ export function createBindKnowledgeHandler(ports: BindKnowledgeHandlerPorts): Ru
       });
       return 'DEAD';
     }
-    const denial = selfIdentityDenial(ports);
-    if (denial !== undefined) return retryOutcome(ports, message, denial);
-    return settleBinding(ports, message, payload);
+    const identity = selfIdentityDenial(ports);
+    if (identity.denial !== undefined) {
+      // IDN-04：拒绝单独记一条带决策号的审计（成功路径把决策号并入既有审计，不另起事件）。
+      ports.audit({
+        event: 'RUN_KNOWLEDGE_BINDING_IDENTITY_DENIED',
+        messageId: message.messageId,
+        runId: message.runId,
+        code: identity.denial,
+        authorizationDecisionId: identity.decisionId,
+      });
+      return retryOutcome(ports, message, identity.denial);
+    }
+    return settleBinding(ports, message, payload, identity.decisionId);
   };
 }
 

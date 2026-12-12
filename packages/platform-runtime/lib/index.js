@@ -4236,7 +4236,7 @@ function decideReleaseTier(input) {
   }
   return hold(["ENVIRONMENT_DATA_MISMATCH_A1"]);
 }
-function buildReleaseReceipt(verdict, input, meta) {
+function buildReleaseReceipt(verdict, input, meta, binding) {
   return {
     tier: verdict.tier,
     autoReleasable: verdict.autoReleasable,
@@ -4248,7 +4248,8 @@ function buildReleaseReceipt(verdict, input, meta) {
     tenantCap: input.tenantCap,
     independence: input.independence,
     decidedAt: meta.decidedAt,
-    actor: meta.actor
+    actor: meta.actor,
+    ...binding !== void 0 ? { artifactRevision: binding.artifactRevision, testSetDigest: binding.testSetDigest } : {}
   };
 }
 

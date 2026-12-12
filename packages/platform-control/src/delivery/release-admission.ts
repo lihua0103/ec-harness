@@ -35,6 +35,14 @@ export interface ReleaseAdmissionInput {
   trackRecordMet?: boolean;
   /** QCP-05：可选模型审阅记录；只为留存与并列，不改变独立性判定。 */
   modelReview?: ModelReview;
+  /** QCP-05：确定性验证回执（制品修订 + 测试集摘要）与当前工件事实。两者一致才算独立的
+   *  确定性验证；不一致直接拒绝放行，不降级成人工复核口径。 */
+  deterministicReceipt?: {
+    artifactRevision: number;
+    testSetDigest: string;
+    expectedArtifactRevision: number;
+    expectedTestSetDigest: string;
+  };
 }
 
 /** 一次放行准入的结果：判定结论与按当时输入快照生成的回执；回执在运行时既有字段之上
@@ -66,7 +74,9 @@ const writingRoleIds = (structure: NonNullable<Scenario['coauthorStructure']>): 
 /** 拼装放行档位输入：五入参取部署配置；独立性由场景是否声明「独立」评审推出（声明了、主笔信息在、
  *  且复核岗位不落在编写岗位上，按 `human-review`；未声明、主笔缺失、同岗自审或场景的独立性约束
  *  明确声明「复核不必与编写岗位分离」，按 `none`，不把模型审阅算作独立 QC）；trackRecordMet 缺省
- *  false。纯函数，不改入参、不读时钟、无副作用。 */
+ *  false。给出确定性回执时，回执的制品修订与测试集必须与当前工件事实一致（QCP-05：技术门只认
+ *  匹配的回执），一致才按 `deterministic`，不一致抛 RELEASE_DETERMINISTIC_RECEIPT_MISMATCH。
+ *  纯函数，不改入参、不读时钟、无副作用。 */
 export function releaseTierInputOf(input: ReleaseAdmissionInput): ReleaseTierInput {
   const structure = input.scenario.coauthorStructure;
   const reviewer = structure?.independentReview;
@@ -76,7 +86,21 @@ export function releaseTierInputOf(input: ReleaseAdmissionInput): ReleaseTierInp
     && writingRoles !== undefined
     && constraintsAllowSeparation
     && !writingRoles.includes(reviewer.roleId);
-  const independence: IndependenceMethod = independent ? 'human-review' : 'none';
+  let independence: IndependenceMethod = independent ? 'human-review' : 'none';
+  if (input.deterministicReceipt !== undefined) {
+    const receipt = input.deterministicReceipt;
+    if (
+      !Number.isSafeInteger(receipt.artifactRevision) || receipt.artifactRevision < 1 ||
+      receipt.artifactRevision !== receipt.expectedArtifactRevision ||
+      receipt.testSetDigest !== receipt.expectedTestSetDigest
+    ) {
+      throw new PlatformError(
+        'RELEASE_DETERMINISTIC_RECEIPT_MISMATCH',
+        `回执 ${receipt.artifactRevision}/${receipt.testSetDigest} 与当前 ${receipt.expectedArtifactRevision}/${receipt.expectedTestSetDigest} 不符`,
+      );
+    }
+    independence = 'deterministic';
+  }
   return {
     environment: input.config.environment,
     dataClass: input.config.dataClass,
@@ -90,16 +114,22 @@ export function releaseTierInputOf(input: ReleaseAdmissionInput): ReleaseTierInp
 
 /** 放行准入：调内核 decideReleaseTier 判定档位，再按同一输入与 meta 生成回执。入参是拼好的
  *  完整 ReleaseTierInput；返回 { verdict, receipt }。modelReview 给出时只并进回执留存
- *  （QCP-05），不参与档位判定，缺省时回执与既有形态一致。
+ *  （QCP-05），不参与档位判定，缺省时回执与既有形态一致。binding 给出时把确定性回执绑定的
+ *  制品修订与测试集写进回执；independence 为 deterministic 却没有 binding 即拒绝——技术门只认
+ *  匹配的回执，不拿无绑定的声明充数。
  *  内核以带 code 的错误拒绝时抛控制面 PlatformError（码不变）；本函数不写库、无副作用。 */
 export function admitRelease(
   input: ReleaseTierInput,
   meta: { decidedAt: string; actor: string },
   modelReview?: ModelReview,
+  binding?: { artifactRevision: number; testSetDigest: string },
 ): ReleaseAdmission {
+  if (input.independence === 'deterministic' && binding === undefined) {
+    throw new PlatformError('RELEASE_DETERMINISTIC_RECEIPT_UNBOUND', '确定性验证回执缺制品修订与测试集');
+  }
   try {
     const verdict = decideReleaseTier(input);
-    const receipt = buildReleaseReceipt(verdict, input, meta);
+    const receipt = buildReleaseReceipt(verdict, input, meta, binding);
     return {
       verdict,
       receipt: modelReview === undefined ? receipt : { ...receipt, modelReview },

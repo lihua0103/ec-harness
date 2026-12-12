@@ -84,24 +84,37 @@ const PRESENTATION = {
 };
 const AT = '2026-12-11T00:00:00.000Z';
 
-test('IDN-04 统一验身：合法调用通过，伪造区域/不可见项目/已撤回均拒绝', () => {
+test('IDN-04 统一验身：合法调用通过，伪造区域/不可见项目/已撤回均拒绝，两侧审计带同一决策号', () => {
   const ok = verifyServiceCall({ presentation: PRESENTATION, trust: TRUST, request: { purpose: 'run-bind', at: AT } });
   assert.equal(ok.accepted, true);
+  assert.match(ok.decisionId, /^[a-f0-9]{64}$/, 'accepted calls carry an authorization decision id');
+  const replay = verifyServiceCall({ presentation: PRESENTATION, trust: TRUST, request: { purpose: 'run-bind', at: AT } });
+  assert.equal(replay.decisionId, ok.decisionId, 'the same facts give the same decision id on both sides');
+  assert.notEqual(
+    verifyServiceCall({ presentation: PRESENTATION, trust: TRUST, request: { purpose: 'publication', at: AT } }).decisionId,
+    ok.decisionId,
+    'a different purpose is a different decision',
+  );
   const wrongRegion = verifyServiceCall({
     presentation: PRESENTATION, trust: TRUST, request: { purpose: 'run-bind', at: AT },
     constraints: { region: 'cn-south-1', requiredRegion: 'cn-north-1' },
   });
-  assert.deepEqual(wrongRegion, { accepted: false, code: 'SERVICE_REGION_MISMATCH' });
+  assert.equal(wrongRegion.accepted, false);
+  assert.equal(wrongRegion.code, 'SERVICE_REGION_MISMATCH');
+  assert.match(wrongRegion.decisionId, /^[a-f0-9]{64}$/, 'denials are recorded under the same decision id');
   const invisible = verifyServiceCall({
     presentation: PRESENTATION, trust: TRUST, request: { purpose: 'run-bind', at: AT },
     constraints: { visibleProjectIds: ['proj-2'] },
   });
-  assert.deepEqual(invisible, { accepted: false, code: 'SERVICE_PROJECT_NOT_VISIBLE' });
+  assert.equal(invisible.accepted, false);
+  assert.equal(invisible.code, 'SERVICE_PROJECT_NOT_VISIBLE');
   const revoked = verifyServiceCall({
     presentation: PRESENTATION, trust: TRUST, request: { purpose: 'run-bind', at: AT },
     constraints: { revokedSubjects: ['operator-a'] },
   });
-  assert.deepEqual(revoked, { accepted: false, code: 'SERVICE_DELEGATION_REVOKED' });
+  assert.equal(revoked.accepted, false);
+  assert.equal(revoked.code, 'SERVICE_DELEGATION_REVOKED');
+  assert.equal(revoked.decisionId, wrongRegion.decisionId, 'constraint outcomes share the decision facts');
 });
 
 test('IDN-04 失败关闭入口抛 403 语义错误码，未通过时不返回调用身份', () => {

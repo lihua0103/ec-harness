@@ -130,7 +130,7 @@ test('a run without sealed artifacts cannot be sealed into a delivery package', 
   }
 });
 
-test('supersession is explicit, same-Work only, and never silently replaces a package', async () => {
+test('same-Work supersession is DLV-01 versioned: a same-name seal replaces the live predecessor', async () => {
   const { root, service, work, run } = await setup();
   try {
     const first = service.sealDeliveryPackage(work.workId, { runId: run.runId }, operator);
@@ -153,11 +153,18 @@ test('supersession is explicit, same-Work only, and never silently replaces a pa
       () => service.supersedeDeliveryPackage(first.packageId, first.packageId, first.revision, operator),
       isPlatformError('DELIVERY_PACKAGE_SUPERSEDE_INVALID'),
     );
-    const superseded = service.supersedeDeliveryPackage(first.packageId, second.packageId, first.revision, operator);
-    assert.equal(superseded.state, 'SUPERSEDED');
-    assert.equal(superseded.supersededBy, second.packageId);
+    // DLV-01: the same-name seal already migrated the live predecessor in the same transaction;
+    // the explicit supersede entry can only confirm that fact, never regress a closed package.
+    assert.throws(
+      () => service.supersedeDeliveryPackage(first.packageId, second.packageId, first.revision, operator),
+      isPlatformError('DELIVERY_PACKAGE_STATE'),
+    );
     const history = service.deliveryPackagesForWork(work.workId, 0, 10, operator);
     assert.equal(history.total, 2);
+    const predecessor = history.items.find((item) => item.packageId === first.packageId);
+    assert.ok(predecessor);
+    assert.equal(predecessor.state, 'SUPERSEDED');
+    assert.equal(predecessor.supersededBy, second.packageId);
     assert.equal(history.items[0].packageId, second.packageId, 'newest first');
   } finally {
     service.close();

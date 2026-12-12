@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { PlatformError } from './registry.js';
 import { canonical, PlatformStorePort, type DeliveryPackageRecord, type DeliveryPackageState } from './store.js';
+import type { SealPlan } from './delivery/versioned-delivery-adapter.js';
 
 const MAX_NOTE = 4000;
 
@@ -36,6 +37,44 @@ export class DeliveryPackageRepository {
         artifacts: record.manifest.artifacts.length,
         reviewState: record.manifest.review?.state ?? null,
       });
+      return record;
+    });
+  }
+
+  /** DLV-01：版本化封存——同一事务里插新包、把被替代的旧包迁到 SUPERSEDED 并各写一条审计。
+   *  旧包按自身修订号做 CAS，并发封存时后到者以 DELIVERY_PACKAGE_REVISION_STALE 拒绝。 */
+  appendVersioned(record: DeliveryPackageRecord, plan: SealPlan, actor: string): DeliveryPackageRecord {
+    return this.store.transaction(() => {
+      this.store.packageInsert(record);
+      this.store.audit(actor, 'DELIVERY_PACKAGE_SEALED', record.workId, {
+        packageId: record.packageId,
+        runId: record.runId,
+        packageDigest: record.packageDigest,
+        artifacts: record.manifest.artifacts.length,
+        reviewState: record.manifest.review?.state ?? null,
+        version: record.version ?? null,
+        supersedes: plan.supersedes,
+      });
+      if (plan.superseded !== null) {
+        const previous = this.store.packageGet(plan.superseded.packageId);
+        if (!previous) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND', plan.superseded.packageId);
+        const next: DeliveryPackageRecord = {
+          ...previous,
+          state: plan.superseded.state,
+          supersededBy: plan.superseded.supersededBy,
+          revision: plan.superseded.revision,
+          updatedAt: new Date().toISOString(),
+        };
+        if (!this.store.packageUpdate(next, previous.revision)) {
+          throw new PlatformError('DELIVERY_PACKAGE_REVISION_STALE');
+        }
+        this.store.audit(actor, 'DELIVERY_PACKAGE_SUPERSEDED', record.workId, {
+          packageId: previous.packageId,
+          supersededBy: record.packageId,
+          version: previous.version ?? null,
+          nextVersion: record.version ?? null,
+        });
+      }
       return record;
     });
   }

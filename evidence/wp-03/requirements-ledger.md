@@ -1,12 +1,12 @@
 # 需求证据台账（plan-ledger）
 
-由 `scripts/plan-ledger.mjs build` 机器生成，不要手改。生成时间：2026-12-12T12:38:14.733Z；git HEAD：`36711af96e185279b7f557fa5c0811e1bbf0d1f2`。
+由 `scripts/plan-ledger.mjs build` 机器生成，不要手改。生成时间：2026-12-12T12:53:04.785Z；git HEAD：`0ecc56cda882a13c6b8a8b429bfc9551782e565e`。
 
 ## 文档输入
 
 | 文档 | 路径 | sha256 |
 |---|---|---|
-| 需求书 | docs/clinical-doc/02-详细需求说明书.md | 9f07f7718f4617075f4add3085c4eda2571b35c09aad2cdaaf7940c8e99805c9 |
+| 需求书 | docs/clinical-doc/02-详细需求说明书.md | 9a033f7271e64cf8a4892092a71c8930631c098e3bd3659afec7d1b950770411 |
 | 开发计划 | docs/clinical-doc/03-详细开发计划.md | f56fae2e3ed64948217d5b76d10a64f62118d32c569bf9c6b9c0cf4f4654409d |
 
 ## 本轮证据状态（批次 × 状态）
@@ -29,9 +29,9 @@
 | 历史状态 | 需求数 |
 |---|---:|
 | （未记录） | 13 |
-| 未实现 | 86 |
-| 已实现 | 23 |
-| 部分 | 42 |
+| 未实现 | 84 |
+| 已实现 | 29 |
+| 部分 | 38 |
 | 待核实 | 44 |
 | 合计 | 208 |
 

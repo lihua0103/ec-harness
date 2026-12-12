@@ -5817,6 +5817,217 @@ function validateLearningFlagCode(value) {
   return value;
 }
 
+// src/validation-protocol.ts
+var sha = (value) => digest(value);
+function createValidationRequest(args) {
+  const request = { ...args };
+  const idempotencyKey = sha({
+    pluginId: request.pluginId,
+    knowledgeId: request.knowledgeId,
+    revision: request.revision,
+    candidateDigest: request.candidateDigest,
+    validatorId: request.validatorId,
+    validatorVersion: request.validatorVersion,
+    validatorDigest: request.validatorDigest,
+    caseSetDigest: request.caseSetDigest,
+    executionEpoch: request.executionEpoch
+  });
+  request.idempotencyKey = idempotencyKey;
+  return request;
+}
+function requestDigest(request) {
+  const body = { ...request };
+  delete body.idempotencyKey;
+  delete body.duplicate;
+  return sha(body);
+}
+function caseSetDigest(suite) {
+  return sha({ cases: suite.cases, id: suite.id, version: suite.version });
+}
+function validatorDigest(suite) {
+  return sha({ id: suite.id, version: suite.version, knowledgeIds: suite.knowledgeIds, cases: suite.cases });
+}
+var RESULT_GROUPS = ["positive", "negative", "boundary"];
+function resultsContractInvalid(results) {
+  if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: "RESULTS_EMPTY" };
+  for (const r of results) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return { ok: false, reason: "RESULTS_INVALID" };
+    const item = r;
+    if (typeof item.id !== "string" || typeof item.passed !== "boolean" || typeof item.actualDigest !== "string" || typeof item.expectedDigest !== "string" || !RESULT_GROUPS.includes(item.group)) return { ok: false, reason: "RESULTS_INVALID" };
+    if (item.passed === true && item.actualDigest !== item.expectedDigest) return { ok: false, reason: "FAKE_PASSED" };
+  }
+  return void 0;
+}
+function exitEvidenceInvalid(receipt) {
+  const exit = receipt.exit;
+  if (exit === void 0) return false;
+  if (!exit || typeof exit !== "object" || Array.isArray(exit)) return true;
+  return !["COMPLETED", "CRASHED", "TIMEOUT", "UNKNOWN"].includes(exit.outcome);
+}
+function verifyValidationReceipt(request, receipt, allowedExecutors) {
+  if (!allowedExecutors.includes(receipt.executorId)) return { ok: false, reason: "EXECUTOR_NOT_APPROVED" };
+  if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
+    return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
+  const invalid = resultsContractInvalid(receipt.results);
+  if (invalid) return invalid;
+  if (exitEvidenceInvalid(receipt)) return { ok: false, reason: "EXIT_EVIDENCE_INVALID" };
+  return { ok: true };
+}
+function receiptDigest(receipt) {
+  return sha(canonical(receipt));
+}
+function bindRequestCandidate(request, record) {
+  return request.knowledgeId === record.knowledgeId && request.revision === record.revision && request.candidateDigest === record.contentDigest;
+}
+function executionPlanDigest(binding) {
+  return sha({ plan: binding });
+}
+function runtimeBundleDigest(binding) {
+  return sha({
+    bundle: {
+      validatorId: binding.validatorId,
+      validatorVersion: binding.validatorVersion,
+      validatorDigest: binding.validatorDigest,
+      caseSetDigest: binding.caseSetDigest
+    }
+  });
+}
+function isPermissionExpired(permission, nowMs = Date.now()) {
+  const expires = Date.parse(permission.expiresAt);
+  return Number.isFinite(expires) && nowMs >= expires;
+}
+function verifyValidationReceiptV2(request, receipt, nowMs = Date.now()) {
+  const permission = request.receiptPermission;
+  if (!permission || permission.requestId !== request.requestId) return { ok: false, reason: "PERMISSION_BINDING_MISMATCH" };
+  if (isPermissionExpired(permission, nowMs)) return { ok: false, reason: "PERMISSION_EXPIRED" };
+  if (receipt.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch)
+    return { ok: false, reason: "EPOCH_MISMATCH" };
+  if (receipt.executorId !== permission.issuedTo || receipt.permissionId !== permission.permissionId || receipt.nonce !== permission.nonce)
+    return { ok: false, reason: "EXECUTOR_MISMATCH" };
+  if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
+    return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
+  const invalid = resultsContractInvalid(receipt.results);
+  if (invalid) return invalid;
+  if (exitEvidenceInvalid(receipt)) return { ok: false, reason: "EXIT_EVIDENCE_INVALID" };
+  return { ok: true };
+}
+function createValidationReceiptV2(request, executorId, results, facts = {}) {
+  const { recordedAt = (/* @__PURE__ */ new Date()).toISOString(), ...rest } = facts;
+  const receipt = {
+    requestId: request.requestId,
+    requestDigest: requestDigest(request),
+    executorId,
+    results,
+    recordedAt,
+    executionEpoch: request.executionEpoch,
+    permissionId: request.receiptPermission?.permissionId ?? "",
+    nonce: request.receiptPermission?.nonce ?? "",
+    ...rest
+  };
+  return receipt;
+}
+
+// src/validation/suite-catalogue.ts
+var SUITE_NOT_APPROVED = "KNOWLEDGE_SUITE_NOT_APPROVED";
+var SUITE_DIGEST_MISMATCH = "KNOWLEDGE_SUITE_DIGEST_MISMATCH";
+var SUITE_SIGNATURE_INVALID = "KNOWLEDGE_SUITE_SIGNATURE_INVALID";
+var SUITE_APPROVAL_NOT_INDEPENDENT = "KNOWLEDGE_SUITE_APPROVAL_NOT_INDEPENDENT";
+var SUITE_APPROVAL_INVALID = "KNOWLEDGE_SUITE_APPROVAL_INVALID";
+var HEX64 = /^[a-f0-9]{64}$/;
+function suiteAdmissionSignatureOf(record) {
+  return digest({
+    pluginId: record.pluginId,
+    suiteId: record.suiteId,
+    version: record.version,
+    validatorDigest: record.validatorDigest,
+    approverId: record.approverId,
+    approvedAt: record.approvedAt
+  });
+}
+function approveSuiteVersion(input) {
+  for (const key of ["pluginId", "suiteId", "version", "authorId", "approverId"]) {
+    const value = input[key];
+    if (typeof value !== "string" || !value.trim()) throw new Error(`${SUITE_APPROVAL_INVALID}:${key}`);
+  }
+  if (!HEX64.test(input.validatorDigest)) throw new Error(`${SUITE_APPROVAL_INVALID}:validatorDigest`);
+  if (input.approverId === input.authorId) throw new Error(SUITE_APPROVAL_NOT_INDEPENDENT);
+  const base = {
+    pluginId: input.pluginId,
+    suiteId: input.suiteId,
+    version: input.version,
+    validatorDigest: input.validatorDigest,
+    approverId: input.approverId,
+    approvedAt: input.approvedAt
+  };
+  return { ...base, signature: suiteAdmissionSignatureOf(base) };
+}
+var SuiteCatalogue = class _SuiteCatalogue {
+  entries = /* @__PURE__ */ new Map();
+  static keyOf(pluginId, suiteId, version) {
+    return `${pluginId}:${suiteId}@${version}`;
+  }
+  /** 入目录：签名必须自洽；同键重复登记拒绝（换版走新 version）。 */
+  admit(record) {
+    const expected = suiteAdmissionSignatureOf(record);
+    if (record.signature !== expected) throw new Error(SUITE_SIGNATURE_INVALID);
+    const key = _SuiteCatalogue.keyOf(record.pluginId, record.suiteId, record.version);
+    if (this.entries.has(key)) throw new Error(`${SUITE_APPROVAL_INVALID}:duplicate`);
+    this.entries.set(key, record);
+  }
+  get(pluginId, suiteId, version) {
+    return this.entries.get(_SuiteCatalogue.keyOf(pluginId, suiteId, version));
+  }
+  list() {
+    return [...this.entries.values()].sort((left, right) => `${left.pluginId}:${left.suiteId}@${left.version}`.localeCompare(`${right.pluginId}:${right.suiteId}@${right.version}`));
+  }
+  /** 注册准入：未入目录即拒；已入目录但登记摘要不符（换用例/换目标）同样拒。 */
+  assertRegistered(pluginId, suite) {
+    const entry = this.get(pluginId, suite.id, suite.version);
+    if (entry === void 0) throw new Error(`${SUITE_NOT_APPROVED}:${pluginId}:${suite.id}@${suite.version}`);
+    if (entry.validatorDigest !== validatorDigest(suite)) throw new Error(SUITE_DIGEST_MISMATCH);
+  }
+  /** 只读判定（工厂产出的套件用）：返回是否已按当前摘要入目录，不抛错。 */
+  isRegistered(pluginId, suite) {
+    const entry = this.get(pluginId, suite.id, suite.version);
+    return entry !== void 0 && entry.validatorDigest === validatorDigest(suite);
+  }
+};
+
+// src/validation/suite-drafting.ts
+function computeSuiteDigest(suite) {
+  const { suiteDigest: _ignored, approval: _approval, ...rest } = suite;
+  return digest(rest);
+}
+function admitToCatalogue(suite, admittedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+  if (!suite || typeof suite !== "object") throw new Error("SUITE_ADMISSION_INVALID");
+  const approval = suite.approval;
+  if (!approval) throw new Error("SUITE_NOT_APPROVED");
+  if (approval.approverId === suite.authorId) throw new Error("SUITE_APPROVAL_NOT_INDEPENDENT");
+  if (approval.version !== suite.version) throw new Error("SUITE_VERSION_SIGNATURE_MISMATCH");
+  if (approval.suiteDigest !== suite.suiteDigest) throw new Error("SUITE_VERSION_SIGNATURE_MISMATCH");
+  const expectedSignature = digest({
+    suiteDigest: suite.suiteDigest,
+    approverId: approval.approverId,
+    approvedAt: approval.approvedAt,
+    version: suite.version
+  });
+  if (approval.signature !== expectedSignature) throw new Error("SUITE_VERSION_SIGNATURE_MISMATCH");
+  if (computeSuiteDigest(suite) !== suite.suiteDigest) throw new Error("SUITE_DIGEST_MISMATCH");
+  if (!suite.cases.some((c) => c.perturbed)) throw new Error("SUITE_PERTURBATION_CASE_MISSING");
+  return {
+    suiteId: suite.suiteId,
+    version: suite.version,
+    knowledgeId: suite.knowledgeId,
+    contentDigest: suite.contentDigest,
+    claimSetDigest: suite.claimSetDigest,
+    suiteDigest: suite.suiteDigest,
+    approverId: approval.approverId,
+    approvedAt: approval.approvedAt,
+    signature: approval.signature,
+    admittedAt
+  };
+}
+
 // src/release.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 
@@ -6312,8 +6523,8 @@ function validationOf(store, record) {
   const latestInProcess = inProcess[inProcess.length - 1];
   const openRevalidation = store.revalidationList(record.knowledgeId, "OPEN").some((row) => row.revision === record.revision);
   const requestId = latestReceipt?.requestId ?? latestInProcess?.id;
-  const receiptDigest2 = latestReceipt?.receiptDigest ?? latestInProcess?.digest;
-  if (openRevalidation) return { outcome: "STALE", ...requestId ? { requestId } : {}, ...receiptDigest2 ? { receiptDigest: receiptDigest2 } : {} };
+  const receiptDigest3 = latestReceipt?.receiptDigest ?? latestInProcess?.digest;
+  if (openRevalidation) return { outcome: "STALE", ...requestId ? { requestId } : {}, ...receiptDigest3 ? { receiptDigest: receiptDigest3 } : {} };
   if (latestReceipt) {
     const outcome = latestReceipt.outcome === "ACTIVATED" ? "PASSED" : "FAILED";
     return { outcome, requestId: latestReceipt.requestId, receiptDigest: latestReceipt.receiptDigest };
@@ -6808,118 +7019,6 @@ function dispatchLearningSignal(input) {
 
 // src/validation.ts
 import { randomUUID as randomUUID8 } from "node:crypto";
-
-// src/validation-protocol.ts
-var sha = (value) => digest(value);
-function createValidationRequest(args) {
-  const request = { ...args };
-  const idempotencyKey = sha({
-    pluginId: request.pluginId,
-    knowledgeId: request.knowledgeId,
-    revision: request.revision,
-    candidateDigest: request.candidateDigest,
-    validatorId: request.validatorId,
-    validatorVersion: request.validatorVersion,
-    validatorDigest: request.validatorDigest,
-    caseSetDigest: request.caseSetDigest,
-    executionEpoch: request.executionEpoch
-  });
-  request.idempotencyKey = idempotencyKey;
-  return request;
-}
-function requestDigest(request) {
-  const body = { ...request };
-  delete body.idempotencyKey;
-  delete body.duplicate;
-  return sha(body);
-}
-function caseSetDigest(suite) {
-  return sha({ cases: suite.cases, id: suite.id, version: suite.version });
-}
-function validatorDigest(suite) {
-  return sha({ id: suite.id, version: suite.version, knowledgeIds: suite.knowledgeIds, cases: suite.cases });
-}
-var RESULT_GROUPS = ["positive", "negative", "boundary"];
-function resultsContractInvalid(results) {
-  if (!Array.isArray(results) || results.length === 0) return { ok: false, reason: "RESULTS_EMPTY" };
-  for (const r of results) {
-    if (!r || typeof r !== "object" || Array.isArray(r)) return { ok: false, reason: "RESULTS_INVALID" };
-    const item = r;
-    if (typeof item.id !== "string" || typeof item.passed !== "boolean" || typeof item.actualDigest !== "string" || typeof item.expectedDigest !== "string" || !RESULT_GROUPS.includes(item.group)) return { ok: false, reason: "RESULTS_INVALID" };
-    if (item.passed === true && item.actualDigest !== item.expectedDigest) return { ok: false, reason: "FAKE_PASSED" };
-  }
-  return void 0;
-}
-function exitEvidenceInvalid(receipt) {
-  const exit = receipt.exit;
-  if (exit === void 0) return false;
-  if (!exit || typeof exit !== "object" || Array.isArray(exit)) return true;
-  return !["COMPLETED", "CRASHED", "TIMEOUT", "UNKNOWN"].includes(exit.outcome);
-}
-function verifyValidationReceipt(request, receipt, allowedExecutors) {
-  if (!allowedExecutors.includes(receipt.executorId)) return { ok: false, reason: "EXECUTOR_NOT_APPROVED" };
-  if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
-    return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
-  const invalid = resultsContractInvalid(receipt.results);
-  if (invalid) return invalid;
-  if (exitEvidenceInvalid(receipt)) return { ok: false, reason: "EXIT_EVIDENCE_INVALID" };
-  return { ok: true };
-}
-function receiptDigest(receipt) {
-  return sha(canonical(receipt));
-}
-function bindRequestCandidate(request, record) {
-  return request.knowledgeId === record.knowledgeId && request.revision === record.revision && request.candidateDigest === record.contentDigest;
-}
-function executionPlanDigest(binding) {
-  return sha({ plan: binding });
-}
-function runtimeBundleDigest(binding) {
-  return sha({
-    bundle: {
-      validatorId: binding.validatorId,
-      validatorVersion: binding.validatorVersion,
-      validatorDigest: binding.validatorDigest,
-      caseSetDigest: binding.caseSetDigest
-    }
-  });
-}
-function isPermissionExpired(permission, nowMs = Date.now()) {
-  const expires = Date.parse(permission.expiresAt);
-  return Number.isFinite(expires) && nowMs >= expires;
-}
-function verifyValidationReceiptV2(request, receipt, nowMs = Date.now()) {
-  const permission = request.receiptPermission;
-  if (!permission || permission.requestId !== request.requestId) return { ok: false, reason: "PERMISSION_BINDING_MISMATCH" };
-  if (isPermissionExpired(permission, nowMs)) return { ok: false, reason: "PERMISSION_EXPIRED" };
-  if (receipt.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch)
-    return { ok: false, reason: "EPOCH_MISMATCH" };
-  if (receipt.executorId !== permission.issuedTo || receipt.permissionId !== permission.permissionId || receipt.nonce !== permission.nonce)
-    return { ok: false, reason: "EXECUTOR_MISMATCH" };
-  if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
-    return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
-  const invalid = resultsContractInvalid(receipt.results);
-  if (invalid) return invalid;
-  if (exitEvidenceInvalid(receipt)) return { ok: false, reason: "EXIT_EVIDENCE_INVALID" };
-  return { ok: true };
-}
-function createValidationReceiptV2(request, executorId, results, facts = {}) {
-  const { recordedAt = (/* @__PURE__ */ new Date()).toISOString(), ...rest } = facts;
-  const receipt = {
-    requestId: request.requestId,
-    requestDigest: requestDigest(request),
-    executorId,
-    results,
-    recordedAt,
-    executionEpoch: request.executionEpoch,
-    permissionId: request.receiptPermission?.permissionId ?? "",
-    nonce: request.receiptPermission?.nonce ?? "",
-    ...rest
-  };
-  return receipt;
-}
-
-// src/validation.ts
 function suiteFor(deps, pluginId, validatorId, record) {
   return deps.suites.get(`${pluginId}:${validatorId}`) ?? deps.resolveSuite?.(pluginId, validatorId, record);
 }
@@ -8454,6 +8553,10 @@ var KnowledgeService = class {
   /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
    *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
   validatorFactories = /* @__PURE__ */ new Map();
+  /** KNW-08：套件批准目录与强制准入开关。开启后未经具名独立批准并签版本的套件既不进注册表，
+   *  工厂按候选生成的套件也不参与验证（失败关闭）；缺省关闭以兼容既有部署与夹具。 */
+  suiteCatalogue = new SuiteCatalogue();
+  requireApprovedValidators;
   /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
   agentRegistry = new KnowledgeAgentRegistry();
   safetyChecker;
@@ -8474,6 +8577,7 @@ var KnowledgeService = class {
   edcAdapters;
   constructor(path, options = {}) {
     this.store = new KnowledgeStore(path);
+    this.requireApprovedValidators = options.requireApprovedValidators === true;
     if (options.auditAnchorSink) this.store.setExternalAuditAnchorSink(options.auditAnchorSink);
     this.safetyChecker = options.safetyChecker;
     this.topicVocabulary = options.topicVocabulary;
@@ -8681,11 +8785,13 @@ var KnowledgeService = class {
       if (this.contributions.get(value.pluginId) === contribution) this.contributions.delete(value.pluginId);
     };
   }
-  /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON. */
+  /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON.
+   *  KNW-08：配置 requireApprovedValidators 后，套件必须已按同一登记摘要入批准目录，否则拒绝登记。 */
   registerValidator(pluginId, suite) {
     identifier(pluginId);
     identifier(suite.id);
     identifier(suite.version);
+    if (this.requireApprovedValidators) this.suiteCatalogue.assertRegistered(pluginId, suite);
     const key = `${pluginId}:${suite.id}`;
     if (this.suites.has(key)) throw new Error("KNOWLEDGE_VALIDATOR_ALREADY_REGISTERED");
     const cases = structuredClone(suite.cases), knowledgeIds = [...suite.knowledgeIds];
@@ -8876,7 +8982,50 @@ var KnowledgeService = class {
     if (!suite || suite.id !== validatorId) return void 0;
     if (!suite.knowledgeIds.includes(record.knowledgeId)) return void 0;
     if (!["positive", "negative", "boundary"].every((group) => suite.cases.some((testCase) => testCase.group === group))) return void 0;
+    if (this.requireApprovedValidators && !this.suiteCatalogue.isRegistered(pluginId, suite)) return void 0;
     return suite;
+  }
+  /** KNW-08：具名独立批准一套已安装套件并写入批准目录。批准人必须与作者不同；登记摘要由服务
+   *  自己按 validatorDigest 复算，调用方不能自报摘要。 */
+  admitValidationSuite(pluginId, suite, input) {
+    identifier(pluginId);
+    identifier(suite.id);
+    identifier(suite.version);
+    const record = approveSuiteVersion({
+      pluginId,
+      suiteId: suite.id,
+      version: suite.version,
+      validatorDigest: validatorDigest(suite),
+      authorId: input.authorId,
+      approverId: input.approverId,
+      approvedAt: input.approvedAt ?? (/* @__PURE__ */ new Date()).toISOString()
+    });
+    this.suiteCatalogue.admit(record);
+    return record;
+  }
+  /** KNW-08：把「起草 → 具名独立批准」的结论接到批准目录。起草口径的批准与套件摘要先由
+   *  admitToCatalogue 逐项复核，再绑定安装套件的登记摘要；两者 id/版本不符即拒。 */
+  admitDraftedSuite(pluginId, drafted, installed, admittedAt) {
+    identifier(pluginId);
+    const admission = admitToCatalogue(drafted, admittedAt);
+    if (admission.suiteId !== installed.id || admission.version !== installed.version) {
+      throw new Error("KNOWLEDGE_SUITE_APPROVAL_INVALID:installed-mismatch");
+    }
+    const base = {
+      pluginId,
+      suiteId: installed.id,
+      version: installed.version,
+      validatorDigest: validatorDigest(installed),
+      approverId: admission.approverId,
+      approvedAt: admission.approvedAt
+    };
+    const record = { ...base, signature: suiteAdmissionSignatureOf(base) };
+    this.suiteCatalogue.admit(record);
+    return record;
+  }
+  /** KNW-08 读口：当前批准目录条目（按插件:套件@版本排序）。 */
+  approvedValidationSuites() {
+    return this.suiteCatalogue.list();
   }
   visible(context, record) {
     if (record.orgId !== void 0 && record.orgId !== context.orgId) return false;

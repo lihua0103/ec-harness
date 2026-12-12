@@ -82,11 +82,19 @@ import {
 } from './feedback.js';
 import {
   receiptDigest,
+  validatorDigest,
   type ValidationReceipt,
   type ValidationReceiptV2,
   type ValidationRequest,
   type ValidationRequestV2,
 } from './validation-protocol.js';
+import {
+  approveSuiteVersion,
+  suiteAdmissionSignatureOf,
+  SuiteCatalogue,
+  type ApprovedSuiteRecord,
+} from './validation/suite-catalogue.js';
+import { type DraftedSuite, admitToCatalogue } from './validation/suite-drafting.js';
 import {
   canonical,
   digest,
@@ -213,6 +221,10 @@ export class KnowledgeService {
   /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
    *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
   private readonly validatorFactories = new Map<string, (record: KnowledgeRecord) => ValidationSuite | undefined>();
+  /** KNW-08：套件批准目录与强制准入开关。开启后未经具名独立批准并签版本的套件既不进注册表，
+   *  工厂按候选生成的套件也不参与验证（失败关闭）；缺省关闭以兼容既有部署与夹具。 */
+  private readonly suiteCatalogue = new SuiteCatalogue();
+  private readonly requireApprovedValidators: boolean;
   /** M2-01：已注册的插件知识智能体定义（按插件与版本解析）。 */
   private readonly agentRegistry = new KnowledgeAgentRegistry();
   private readonly safetyChecker?: SafetyChecker;
@@ -249,9 +261,13 @@ export class KnowledgeService {
       learningBudgetTotalCases?: number;
       /** TRN-04：EDC 适配器注册表；缺省按 KNW-02 九族创建。 */
       edcAdapters?: EdcAdapterRegistry;
+      /** KNW-08：开启后 registerValidator 只接受已入批准目录且摘要匹配的套件；工厂产出的套件
+       *  也须按当前摘要入目录才参与验证。缺省关闭（既有部署行为不变）。 */
+      requireApprovedValidators?: boolean;
     } = {},
   ) {
     this.store = new KnowledgeStore(path);
+    this.requireApprovedValidators = options.requireApprovedValidators === true;
     if (options.auditAnchorSink) this.store.setExternalAuditAnchorSink(options.auditAnchorSink);
     this.safetyChecker = options.safetyChecker;
     this.topicVocabulary = options.topicVocabulary;
@@ -482,11 +498,13 @@ export class KnowledgeService {
       if (this.contributions.get(value.pluginId) === contribution) this.contributions.delete(value.pluginId);
     };
   }
-  /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON. */
+  /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON.
+   *  KNW-08：配置 requireApprovedValidators 后，套件必须已按同一登记摘要入批准目录，否则拒绝登记。 */
   registerValidator(pluginId: string, suite: ValidationSuite): () => void {
     identifier(pluginId);
     identifier(suite.id);
     identifier(suite.version);
+    if (this.requireApprovedValidators) this.suiteCatalogue.assertRegistered(pluginId, suite);
     const key = `${pluginId}:${suite.id}`;
     if (this.suites.has(key)) throw new Error('KNOWLEDGE_VALIDATOR_ALREADY_REGISTERED');
     const cases = structuredClone(suite.cases),
@@ -695,7 +713,60 @@ export class KnowledgeService {
     if (!suite || suite.id !== validatorId) return undefined;
     if (!suite.knowledgeIds.includes(record.knowledgeId)) return undefined;
     if (!['positive', 'negative', 'boundary'].every((group) => suite!.cases.some((testCase) => testCase.group === group))) return undefined;
+    // KNW-08：强制准入时，工厂产出的套件必须按当前登记摘要入过批准目录，否则不参与验证。
+    if (this.requireApprovedValidators && !this.suiteCatalogue.isRegistered(pluginId, suite)) return undefined;
     return suite;
+  }
+  /** KNW-08：具名独立批准一套已安装套件并写入批准目录。批准人必须与作者不同；登记摘要由服务
+   *  自己按 validatorDigest 复算，调用方不能自报摘要。 */
+  admitValidationSuite(
+    pluginId: string,
+    suite: ValidationSuite,
+    input: { authorId: string; approverId: string; approvedAt?: string },
+  ): ApprovedSuiteRecord {
+    identifier(pluginId);
+    identifier(suite.id);
+    identifier(suite.version);
+    const record = approveSuiteVersion({
+      pluginId,
+      suiteId: suite.id,
+      version: suite.version,
+      validatorDigest: validatorDigest(suite),
+      authorId: input.authorId,
+      approverId: input.approverId,
+      approvedAt: input.approvedAt ?? new Date().toISOString(),
+    });
+    this.suiteCatalogue.admit(record);
+    return record;
+  }
+  /** KNW-08：把「起草 → 具名独立批准」的结论接到批准目录。起草口径的批准与套件摘要先由
+   *  admitToCatalogue 逐项复核，再绑定安装套件的登记摘要；两者 id/版本不符即拒。 */
+  admitDraftedSuite(
+    pluginId: string,
+    drafted: DraftedSuite,
+    installed: ValidationSuite,
+    admittedAt?: string,
+  ): ApprovedSuiteRecord {
+    identifier(pluginId);
+    const admission = admitToCatalogue(drafted, admittedAt);
+    if (admission.suiteId !== installed.id || admission.version !== installed.version) {
+      throw new Error('KNOWLEDGE_SUITE_APPROVAL_INVALID:installed-mismatch');
+    }
+    const base = {
+      pluginId,
+      suiteId: installed.id,
+      version: installed.version,
+      validatorDigest: validatorDigest(installed),
+      approverId: admission.approverId,
+      approvedAt: admission.approvedAt,
+    };
+    const record: ApprovedSuiteRecord = { ...base, signature: suiteAdmissionSignatureOf(base) };
+    this.suiteCatalogue.admit(record);
+    return record;
+  }
+  /** KNW-08 读口：当前批准目录条目（按插件:套件@版本排序）。 */
+  approvedValidationSuites(): ApprovedSuiteRecord[] {
+    return this.suiteCatalogue.list();
   }
   private visible(context: KnowledgeContext, record: KnowledgeRecord): boolean {
     // 租户/区域来自可信上下文：非空记录必须匹配；NULL 旧行保留本地兼容可见性（未猜测归属）。

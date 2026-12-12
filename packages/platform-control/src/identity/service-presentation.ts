@@ -10,6 +10,7 @@ import {
   type ServicePresentation,
   type ServiceTrust,
 } from '@ec-clinical/platform-identity/enterprise';
+import { createHash } from 'node:crypto';
 import { PlatformError } from '../registry.js';
 
 /** 控制面在 identity 内核之上新增的拒绝码。 */
@@ -39,28 +40,46 @@ export interface ServiceCallInput {
   constraints?: ServiceCallConstraints;
 }
 
-/** 调用判定：接受时带主体与委托，拒绝时给第一个失败码。 */
+/** 调用判定：接受时带主体、委托与授权决策号，拒绝时给第一个失败码与同一决策号，
+ *  两侧审计据此关联到同一次授权判定（IDN-04）。 */
 export type ServiceCallDecision =
-  | { accepted: true; subjectService: string; delegation: ServicePresentation['delegation'] }
-  | { accepted: false; code: ServiceCallDenyCode };
+  | { accepted: true; subjectService: string; delegation: ServicePresentation['delegation']; decisionId: string }
+  | { accepted: false; code: ServiceCallDenyCode; decisionId: string };
+
+/** 授权决策号：对调用的事实（主体服务、受众、用途、时刻、委托主体与项目）取 sha256 前缀。
+ *  同一输入重放得到同一决策号，供控制面与知识侧审计对齐；不同读者看到同一值。
+ *  纯函数，不读时钟。 */
+export function serviceCallDecisionIdOf(input: ServiceCallInput): string {
+  const lines = [
+    `subject:${input.presentation.subjectService}`,
+    `audience:${input.presentation.audience}`,
+    `purpose:${input.request.purpose}`,
+    `at:${input.request.at}`,
+    `delegation:${input.presentation.delegation?.subject ?? ''}`,
+    `delegationKind:${input.presentation.delegation?.kind ?? ''}`,
+    `project:${input.presentation.delegation?.projectId ?? ''}`,
+  ].sort();
+  return createHash('sha256').update(lines.join('\n')).digest('hex');
+}
 
 /** 按固定顺序判定一次服务调用：先走 identity 内核，再查区域、委托项目可见性与撤回名单。
- *  纯函数，不读时钟、不写存储、不抛异常。 */
+ *  纯函数，不读时钟、不写存储、不抛异常；每条结论都带授权决策号（IDN-04）。 */
 export function verifyServiceCall(input: ServiceCallInput): ServiceCallDecision {
+  const decisionId = serviceCallDecisionIdOf(input);
   const decision = verifyServicePresentation({
     presentation: input.presentation,
     trust: input.trust,
     request: input.request,
   });
-  if (!decision.accepted) return { accepted: false, code: decision.code };
+  if (!decision.accepted) return { accepted: false, code: decision.code, decisionId };
   const delegation = decision.delegation;
-  if (delegation === null) return { accepted: false, code: 'SERVICE_DELEGATION_SUBJECT_MISSING' };
+  if (delegation === null) return { accepted: false, code: 'SERVICE_DELEGATION_SUBJECT_MISSING', decisionId };
   const constraints = input.constraints ?? {};
   if (
     constraints.requiredRegion !== undefined &&
     constraints.region !== constraints.requiredRegion
   ) {
-    return { accepted: false, code: 'SERVICE_REGION_MISMATCH' };
+    return { accepted: false, code: 'SERVICE_REGION_MISMATCH', decisionId };
   }
   const projectId = delegation.projectId;
   if (
@@ -68,16 +87,16 @@ export function verifyServiceCall(input: ServiceCallInput): ServiceCallDecision 
     constraints.visibleProjectIds !== undefined &&
     !constraints.visibleProjectIds.includes(projectId)
   ) {
-    return { accepted: false, code: 'SERVICE_PROJECT_NOT_VISIBLE' };
+    return { accepted: false, code: 'SERVICE_PROJECT_NOT_VISIBLE', decisionId };
   }
   const revoked = constraints.revokedSubjects ?? [];
   if (
     revoked.includes(decision.subjectService) ||
     (delegation.subject.length > 0 && revoked.includes(delegation.subject))
   ) {
-    return { accepted: false, code: 'SERVICE_DELEGATION_REVOKED' };
+    return { accepted: false, code: 'SERVICE_DELEGATION_REVOKED', decisionId };
   }
-  return { accepted: true, subjectService: decision.subjectService, delegation };
+  return { accepted: true, subjectService: decision.subjectService, delegation, decisionId };
 }
 
 /** 失败关闭入口：未通过即抛 `SERVICE_PRESENTATION_ACCESS_DENIED`（HTTP 403），detail 带拒绝码。 */

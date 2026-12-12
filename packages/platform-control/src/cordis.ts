@@ -105,6 +105,15 @@ export function apply(ctx: Context, config: Config = {}): void {
       ...(validated.worker?.osDomainPolicy !== undefined
         ? { osDomainPolicy: validated.worker.osDomainPolicy }
         : {}),
+      // DLV-02：部署级放行档位入参（环境/数据类别/监管/租户上限/签署规则）进入批准发布准入。
+      ...(validated.releaseTier !== undefined ? { releaseTier: validated.releaseTier } : {}),
+      // REL-02：开发合成部署按 ADR-0010 已批准默认受众范围，批准成功即自动置默认指针（A2）；
+      // 真实项目/受监管部署不给自动置指针，保持 A1 人工设置。
+      ...(validated.releaseTier !== undefined
+        && validated.releaseTier.environment === 'development'
+        && validated.releaseTier.dataClass === 'synthetic'
+        ? { releasePointerPolicy: { autoPromote: true, approvedScopes: ['default'] } }
+        : {}),
     },
   );
   // WP4: shared assembly — executor, knowledge scope and read-only snapshot source are wired by

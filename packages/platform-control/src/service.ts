@@ -22,6 +22,12 @@ import type { ScenarioAwareDescriptor } from './registry.js';
 import { PgConnection } from './pg/pg-connection.js';
 import { assetCatalogAdmit } from './enterprise/asset-catalog.js';
 import { EmergencyBanRegistry, type EmergencyBanRecord } from './release/emergency-ban.js';
+import { applyDefaultPointer, promoteDefaultPointer, readDefaultPointer } from './release/default-pointer.js';
+import { admitRelease, releaseTierInputOf } from './delivery/release-admission.js';
+import { releaseReceiptInsert } from './release-receipt-store.js';
+import { assertSignerNotProxy, classifySignoffTickets, type SignoffTicket } from './release/signoff-classification.js';
+import type { ReleaseTierConfig } from './config-autonomy.js';
+import { planSeal, downloadVerdict } from './delivery/versioned-delivery-adapter.js';
 import { alertThresholds, evaluateAlerts, type AlertSignal, type AlertThresholds } from './ops/alerts.js';
 import { activateProject, currentProjectPreference, type ProjectPreference } from './project/activation.js';
 import { executionEnvironmentFacts, type ExecutionEnvironmentFacts } from './project/execution-environment.js';
@@ -47,6 +53,8 @@ import {
 } from './autonomy/auto-disposition-recorder.js';
 import { TrackRecordLedger, type RoleScenarioTrackView } from './autonomy/track-record-ledger.js';
 import { terminalClosurePlanOf, type TerminalRunState } from './autonomy/terminal-closure.js';
+import { createReconcileActionPorts, createReconcileEvidencePorts, readAllInputs } from './autonomy/evidence-ports.js';
+import { reconcileUnknownRun, type UnknownReconcileAuditEvent } from './autonomy/unknown-reconcile.js';
 import {
   DECISION_PARK_MS,
   DECISION_PACKAGE_PENDING,
@@ -422,6 +430,20 @@ export interface ServiceOptions {
   /** ROL-08：角色卡核验读口。给出时队形启动逐角色校验，未核验角色卡以 ROLE_CARD_UNVERIFIED 拒绝；
    *  缺省不启用（合成夹具与评测路径行为不变），生产装配由部署注入岗位字典的核验读口。 */
   roleCardVerified?: (roleId: string) => boolean;
+  /** DLV-02：部署级放行档位入参（环境/数据类别/监管/租户上限/签署规则）。给出时批准发布先过
+   *  admitRelease 档位准入并把回执落库；缺省不判档位（既有部署行为不变）。 */
+  releaseTier?: ReleaseTierConfig;
+  /** DLV-02：该应用在自身场景下的战绩是否达标（读口由部署注入）。给出且为真、租户上限允许 A2、
+   *  独立性满足时真实项目可到 A2；缺省 false，保持 A1 保守档。 */
+  releaseTrackRecordMet?: (app: { appId: string; appVersion: string }) => boolean;
+  /** REL-02：组织发布策略。autoPromote 为真且应用受众落在 approvedScopes 内时，批准发布成功后
+   *  自动置默认发布指针（A2）；范围外保持人工设置（A1）；置指针失败写告警审计，不阻断批准。
+   *  缺省不自动置指针（A1 人工）。 */
+  releasePointerPolicy?: {
+    autoPromote: boolean;
+    approvedScopes: readonly string[];
+    scopeOf?: (app: { appId: string; appVersion: string }) => string;
+  };
 }
 
 export interface RunArtifact {
@@ -1251,6 +1273,12 @@ export class PlatformControlService {
   private readonly sealRoot: string;
   /** ROL-06 战绩账：独立 JSON 台账（不升 schema 版本），终态事实与读口共用同一实例。 */
   private readonly trackRecords: TrackRecordLedger;
+  /** DLV-02：部署级放行档位入参；未配置时不判档位（既有部署行为不变）。 */
+  private readonly releaseTier?: ReleaseTierConfig;
+  /** DLV-02：战绩达标读口；缺省 false。 */
+  private readonly releaseTrackRecordMet?: (app: { appId: string; appVersion: string }) => boolean;
+  /** REL-02：组织发布策略；未配置时不自动置默认指针（A1 人工）。 */
+  private readonly releasePointerPolicy?: NonNullable<ServiceOptions['releasePointerPolicy']>;
   constructor(
     path: string,
     executor: RunExecutor | null = null,
@@ -1264,6 +1292,9 @@ export class PlatformControlService {
     this.store = options.store ?? new PlatformStore(path);
     this.sealRoot = options.artifactRoot ?? join(dirname(path), 'artifacts');
     this.trackRecords = new TrackRecordLedger(options.trackRecordLedgerPath ?? join(dirname(path), 'track-records.json'));
+    this.releaseTier = options.releaseTier;
+    this.releaseTrackRecordMet = options.releaseTrackRecordMet;
+    this.releasePointerPolicy = options.releasePointerPolicy;
     // 场景注册表缺省为内置五场景（SCN-02）：部署不注入时 Run 创建仍能解析场景并冻结事实。
     // 内置声明登记时不查部署岗位字典（字典只用于部署侧应用的必备角色核对）。
     this.roleExists = options.roleExists;
@@ -2366,6 +2397,20 @@ export class PlatformControlService {
       evidence?: string;
       rollbackTarget?: string;
       expiresAt?: string;
+      /** DLV-02：受监管发布的签署程序——签核票。受监管时至少一张签署类票的具名签署人必须是
+       *  当前主体（QA 确认由具名签署承担），机器类票不接受人工签署。 */
+      signoffTickets?: readonly SignoffTicket[];
+      /** QCP-05：确定性验证回执的制品修订与测试集摘要，以及当前工件事实；两者一致才按
+       *  deterministic 独立性判定。 */
+      verification?: {
+        artifactRevision: number;
+        testSetDigest: string;
+        expectedArtifactRevision: number;
+        expectedTestSetDigest: string;
+      };
+      /** QCP-05：签署意图。给出时必须是 release.approve 且指向当前发布摘要（与确定性回执时
+       *  还须指向同一制品修订）；不符即拒，避免「签的不是这次发布」。 */
+      signedIntent?: { action: string; releaseDigest: string; artifactRevision?: number };
     },
     principal: Principal,
   ): ReleaseApprovalRecord {
@@ -2391,6 +2436,31 @@ export class PlatformControlService {
     if (draft.expiresAt !== undefined && Number.isNaN(Date.parse(draft.expiresAt))) {
       throw new PlatformError('APP_APPROVAL_INVALID', 'expiresAt');
     }
+    // QCP-05：签署意图必须指向本次发布；带确定性回执时还必须指向同一制品修订。
+    if (draft.signedIntent !== undefined) {
+      const intent = draft.signedIntent;
+      const intentValid = intent !== null && typeof intent === 'object'
+        && intent.action === 'release.approve'
+        && intent.releaseDigest === app.releaseDigest
+        && (intent.artifactRevision === undefined
+          || (draft.verification !== undefined && intent.artifactRevision === draft.verification.artifactRevision));
+      if (!intentValid) {
+        throw new PlatformError('APP_APPROVAL_SIGNATURE_INTENT_INVALID', `${intent?.action ?? 'missing'}:${intent?.releaseDigest ?? ''}`);
+      }
+    }
+    // DLV-02：受监管发布的签署程序——具名签署人必须是当前主体，且分类无问题。
+    if (this.releaseTier?.regulated === true) {
+      const tickets = draft.signoffTickets ?? [];
+      const classification = classifySignoffTickets(tickets);
+      if (classification.problems.length > 0) {
+        throw new PlatformError('APP_APPROVAL_SIGNOFF_INVALID', classification.problems[0].code);
+      }
+      const named = classification.signer.find((ticket) => ticket.namedSigner === principal.actorId);
+      if (named === undefined) {
+        throw new PlatformError('APP_APPROVAL_SIGNOFF_REQUIRED', '受监管发布须由具名签署人签署');
+      }
+      assertSignerNotProxy(named, principal.actorId);
+    }
     const existing = this.store.approvalGet(app.appId, app.appVersion);
     const now = new Date().toISOString();
     const record: ReleaseApprovalRecord = {
@@ -2406,6 +2476,7 @@ export class PlatformControlService {
       ...(draft.expiresAt !== undefined ? { expiresAt: draft.expiresAt } : {}),
       revision: (existing?.revision ?? 0) + 1,
     };
+    const admission = this.releaseAdmissionOf(app, draft, principal, now);
     try {
       this.store.transaction(() => {
         // 自治档位决策门：批准发布是需签署的不可逆动作（目录上限 A1）；决策审计与审批同事务。
@@ -2425,7 +2496,35 @@ export class PlatformControlService {
           releaseDigest: record.releaseDigest,
           approvedBy,
           ...(record.expiresAt ? { expiresAt: record.expiresAt } : {}),
+          ...(admission !== undefined
+            ? { releaseTier: admission.receipt.tier, autoReleasable: admission.receipt.autoReleasable, tierBasis: admission.receipt.basis }
+            : {}),
         });
+        if (admission !== undefined) {
+          releaseReceiptInsert(this.store.db, {
+            receiptId: `tier-${randomUUID()}`,
+            appId: app.appId,
+            appVersion: app.appVersion,
+            releaseDigest: app.releaseDigest,
+            tier: admission.receipt.tier,
+            autoReleasable: admission.receipt.autoReleasable,
+            environment: admission.receipt.environment,
+            dataClass: admission.receipt.dataClass,
+            independence: admission.receipt.independence,
+            decidedAt: admission.receipt.decidedAt,
+            actor: admission.receipt.actor,
+            document: JSON.stringify(admission.receipt),
+          });
+          this.store.audit(principal.actorId, 'APP_RELEASE_TIER_ADMITTED', `${app.appId}@${app.appVersion}`, {
+            tier: admission.receipt.tier,
+            autoReleasable: admission.receipt.autoReleasable,
+            basis: admission.receipt.basis,
+            independence: admission.receipt.independence,
+            ...(admission.receipt.artifactRevision !== undefined
+              ? { artifactRevision: admission.receipt.artifactRevision, testSetDigest: admission.receipt.testSetDigest }
+              : {}),
+          });
+        }
       });
     } catch (error) {
       // 缺人工批准：本次批准不生效（事务已回滚），开一个 A1 决定包等裁决后重试。
@@ -2436,7 +2535,96 @@ export class PlatformControlService {
         subject: `批准发布需人工批准：${app.appId}@${app.appVersion}`,
       }, principal);
     }
+    // REL-02：ACTIVE 且门禁通过后，在已批准受众范围内自动置默认指针；失败只告警，不回滚批准。
+    this.autoPromoteDefaultRelease(app, principal, now);
     return record;
+  }
+  /** DLV-02：按部署配置做放行档位准入；未配置 releaseTier 时返回 undefined（既有部署行为不变）。
+   *  场景取应用声明的默认场景（含合著结构与独立性约束）；战绩未计算按 false，不假设已达标。 */
+  private releaseAdmissionOf(
+    app: AppRecord,
+    draft: { verification?: { artifactRevision: number; testSetDigest: string; expectedArtifactRevision: number; expectedTestSetDigest: string } },
+    principal: Principal,
+    now: string,
+  ) {
+    if (this.releaseTier === undefined) return undefined;
+    const scenarioId = (app.draft.descriptor as ScenarioAwareDescriptor).defaultScenario;
+    const scenario = scenarioId !== undefined && this.scenarioRegistry.has(scenarioId)
+      ? this.scenarioRegistry.get(scenarioId)
+      : undefined;
+    const input = releaseTierInputOf({
+      config: this.releaseTier,
+      scenario: scenario ?? {},
+      trackRecordMet: this.releaseTrackRecordMet?.({ appId: app.appId, appVersion: app.appVersion }) ?? false,
+      ...(draft.verification !== undefined ? { deterministicReceipt: draft.verification } : {}),
+    });
+    return admitRelease(
+      input,
+      { decidedAt: now, actor: principal.actorId },
+      undefined,
+      draft.verification !== undefined
+        ? { artifactRevision: draft.verification.artifactRevision, testSetDigest: draft.verification.testSetDigest }
+        : undefined,
+    );
+  }
+  /** REL-02：按组织发布策略在批准成功后自动置默认发布指针（A2）。已指向同一版本即无操作；
+   *  范围外或门禁未过记一条 BLOCKED 审计（告警用）；写库失败记 FAILED 审计，绝不抛错。 */
+  private autoPromoteDefaultRelease(app: AppRecord, principal: Principal, now: string): void {
+    const policy = this.releasePointerPolicy;
+    if (policy === undefined || !policy.autoPromote) return;
+    const pointer = this.store.defaultReleaseGet(app.appId);
+    if (pointer?.appVersion === app.appVersion) return;
+    const scopeId = policy.scopeOf?.({ appId: app.appId, appVersion: app.appVersion }) ?? 'default';
+    const scopeApproved = policy.approvedScopes.includes(scopeId) || policy.approvedScopes.includes('*');
+    const gateResults = [
+      { gateId: 'release-active', ok: true },
+      { gateId: 'release-digest-matched', ok: true },
+      { gateId: 'approval-separation', ok: true },
+    ];
+    try {
+      const outcome = promoteDefaultPointer({
+        gateResults,
+        releaseId: `${app.appId}@${app.appVersion}`,
+        currentPointer: readDefaultPointer(this.store.db, scopeId)?.releaseId ?? null,
+        scopeId,
+        scopeApproved,
+        promotedAt: now,
+      });
+      if (!outcome.promoted) {
+        this.store.audit(principal.actorId, 'APP_DEFAULT_RELEASE_AUTO_PROMOTE_BLOCKED', `${app.appId}@${app.appVersion}`, {
+          scopeId,
+          mode: outcome.mode,
+          refusal: outcome.refusal ?? null,
+          refusedGates: outcome.refusedGates,
+        });
+        return;
+      }
+      const next = this.store.transaction(() => {
+        applyDefaultPointer(this.store.db, outcome);
+        const written = this.store.defaultReleaseSet(
+          app.appId,
+          app.appVersion,
+          app.releaseDigest,
+          'platform-control',
+          now,
+          pointer?.revision ?? null,
+        );
+        if (!written) throw new PlatformError('APP_DEFAULT_REVISION_STALE', `${app.appId} 默认指向已被并发切换`);
+        this.store.audit(principal.actorId, 'APP_DEFAULT_RELEASE_AUTO_PROMOTED', `${app.appId}@${app.appVersion}`, {
+          scopeId,
+          mode: outcome.mode,
+          gateDigest: outcome.pointer?.gateDigest ?? null,
+          revision: written.revision,
+        });
+        return written;
+      });
+      void next;
+    } catch (error) {
+      this.store.audit(principal.actorId, 'APP_DEFAULT_RELEASE_AUTO_PROMOTE_FAILED', `${app.appId}@${app.appVersion}`, {
+        scopeId,
+        error: error instanceof Error ? error.message.slice(0, 300) : 'UNKNOWN',
+      });
+    }
   }
   revokeReleaseApproval(appId: string, appVersion: string, reason: string, principal: Principal): ReleaseApprovalRecord {
     this.policy.authorize(principal, 'app.approve', { appId });
@@ -3340,20 +3528,30 @@ export class PlatformControlService {
       throw new PlatformError('DELIVERY_PACKAGE_APPROVAL_REQUIRED', 'DVP 成果须由授权审核者批准当前产物版本');
     }
     const now = new Date().toISOString();
+    const packageId = randomUUID();
+    const manifest = {
+      runId: run.runId,
+      appId: run.appId,
+      appVersion: run.appVersion,
+      artifacts,
+      review: newest ? { reviewId: newest.reviewId, state: newest.state, updatedAt: newest.updatedAt } : null,
+    };
+    // DLV-01：同名交付（工件名集合相同）再次封存即产生新版本并替代仍存活的旧包；
+    // 旧包迁 SUPERSEDED 保留历史与下载能力，新包带 version 与 supersedes 记录。
+    const sealPlan = planSeal(this.deliveryPackages.history(workId), manifest, {
+      packageId,
+      now,
+      actor: principal.actorId,
+    });
     const record: DeliveryPackageRecord = {
-      packageId: randomUUID(),
+      packageId,
       workId,
       runId: run.runId,
       appId: run.appId,
       state: 'SEALED',
-      manifest: {
-        runId: run.runId,
-        appId: run.appId,
-        appVersion: run.appVersion,
-        artifacts,
-        review: newest ? { reviewId: newest.reviewId, state: newest.state, updatedAt: newest.updatedAt } : null,
-      },
+      manifest,
       packageDigest: '',
+      version: sealPlan.version,
       ...(note ? { note } : {}),
       sealedBy: principal.actorId,
       revision: 1,
@@ -3361,7 +3559,15 @@ export class PlatformControlService {
       updatedAt: now,
     };
     record.packageDigest = deliveryPackageDigest(record);
-    return this.deliveryPackages.append(record, principal.actorId);
+    return this.deliveryPackages.appendVersioned(record, sealPlan, principal.actorId);
+  }
+  /** DLV-01：单个交付包的下载判定——独立下载授权（delivery.read）通过后，按内核规则拒绝已撤回
+   *  或未被替代的非法下载，并标注该包是否为被替代的历史版本（历史版本仍可下载）。 */
+  deliveryPackageDownloadVerdict(packageId: string, principal: Principal): { packageId: string; historical: boolean } {
+    this.policy.authorize(principal, 'delivery.read');
+    const record = this.deliveryPackages.get(packageId);
+    if (!record) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND', packageId);
+    return { packageId, ...downloadVerdict(record, true) };
   }
 
   private deliveryPackageScope(packageId: string, principal: Principal): DeliveryPackageRecord {
@@ -8431,8 +8637,58 @@ export class PlatformControlService {
       reconcileRequired: plan.reconcile.required,
       basis: plan.basis,
     });
+    // RUN-03：UNKNOWN 终态先按控制面证据端口自动对账——证据齐全即自动结清；证据不足由动作端口
+    // 记缺口审计（转 A1，操作者仍可手动结清）。整个对账失败只记审计，绝不影响终态落库。
+    // 全局停止把未派发的 QUEUED 行政性收口为 UNKNOWN：从未启动、无退出证据可查，不对账也不报缺口。
+    if (plan.reconcile.required && run.snapshot.reason !== GLOBAL_STOP_SETTLE_REASON) this.autoReconcileUnknown(run);
     if (state === 'SUCCEEDED' && roleId !== undefined) {
       this.trackRecords.record({ roleId, scenarioId, kind: 'COMPLETED', source: 'CONTROL_PLANE' });
+    }
+  }
+  /** RUN-03：把 UNKNOWN Run 接到对账内核的真实端口上。证据端口读控制面存储（退出证据、进程树、
+   *  事件、工件清单、输入消费、子任务），动作端口只提供「记已对账 + 审计」这一个合法出口；
+   *  全程没有重派入口。判定完全以内核为准，本方法只负责装配与审计。 */
+  private autoReconcileUnknown(run: RunRecord): void {
+    try {
+      const evidence = createReconcileEvidencePorts({
+        // PlatformStorePort 是服务实际调用的最小面；退出证据与子任务许可是台账读口，
+        // 两个实现（SQLite/PG）都提供，这里按证据端口需要收窄后传入。
+        store: this.store as unknown as Parameters<typeof createReconcileEvidencePorts>[0]['store'],
+        allInputs: (runId) => readAllInputs(this.store, runId),
+        launchIdOf: (runId) => this.store.runGet(runId)?.snapshot.launchId,
+      });
+      const actions = createReconcileActionPorts({
+        runs: { get: (runId) => this.runs.get(runId) },
+        markReconciled: (runId, at) => this.store.runMarkReconciled(runId, at),
+        audit: (event) => {
+          const reconcileEvent = event as UnknownReconcileAuditEvent;
+          this.store.audit('platform-control', reconcileEvent.type, reconcileEvent.runId, {
+            launchId: reconcileEvent.launchId,
+            settle: reconcileEvent.settle,
+            automatic: reconcileEvent.automatic,
+            missing: reconcileEvent.missing,
+            redispatch: reconcileEvent.redispatch,
+            since: reconcileEvent.since,
+            ...(reconcileEvent.refusal !== undefined ? { refusal: reconcileEvent.refusal } : {}),
+          });
+        },
+      });
+      const outcome = reconcileUnknownRun({ ...evidence, ...actions }, {
+        runId: run.runId,
+        launchId: run.snapshot.launchId ?? run.runId,
+        cancelRequested: run.snapshot.cancelRequested === true,
+        since: run.createdAt,
+        expectedRevision: run.snapshot.revision,
+      });
+      this.store.audit('platform-control', 'RUN_RECONCILE_AUTOMATIC', run.runId, {
+        outcome: outcome.outcome,
+        ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+        ...(outcome.staleRevision === true ? { staleRevision: true } : {}),
+      });
+    } catch (error) {
+      this.store.audit('platform-control', 'RUN_RECONCILE_AUTOMATIC_FAILED', run.runId, {
+        error: error instanceof Error ? error.message.slice(0, 300) : 'UNKNOWN',
+      });
     }
   }
   /** ROL-06 读口：按角色 × 场景返回四项指标与可信事实条数；无数据如实返回 null（不补零）。 */

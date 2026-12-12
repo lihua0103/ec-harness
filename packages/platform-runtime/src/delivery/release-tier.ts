@@ -64,13 +64,19 @@ export interface ReleaseReceipt {
   independence: IndependenceMethod;
   decidedAt: string;
   actor: string;
+  /** QCP-05：确定性验证回执绑定的制品修订；只有 deterministic 独立性要求。 */
+  artifactRevision?: number;
+  /** QCP-05：确定性验证回执绑定的测试集摘要；只有 deterministic 独立性要求。 */
+  testSetDigest?: string;
 }
 
-/** 构造放行回执：把判定结论与当时的输入快照合为一份新回执对象，basis 复制副本供审计留存。 */
+/** 构造放行回执：把判定结论与当时的输入快照合为一份新回执对象，basis 复制副本供审计留存。
+ *  binding 给出时把确定性回执的制品修订与测试集摘要一并写入（QCP-05）。 */
 export function buildReleaseReceipt(
   verdict: ReleaseTierVerdict,
   input: ReleaseTierInput,
   meta: { decidedAt: string; actor: string },
+  binding?: { artifactRevision: number; testSetDigest: string },
 ): ReleaseReceipt {
   return {
     tier: verdict.tier,
@@ -84,5 +90,8 @@ export function buildReleaseReceipt(
     independence: input.independence,
     decidedAt: meta.decidedAt,
     actor: meta.actor,
+    ...(binding !== undefined
+      ? { artifactRevision: binding.artifactRevision, testSetDigest: binding.testSetDigest }
+      : {}),
   };
 }

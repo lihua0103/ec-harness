@@ -57,11 +57,14 @@ export {
   createKnowledgeServiceServer,
   headerIdentityAuthenticator,
   credentialAuthenticator,
+  knowledgeServiceDecisionIdOf,
+  servicePresentationDenial,
   SERVICE_ROUTES,
   knowledgeErrorStatus,
 } from './http.js';
 export type {
   KnowledgeAuthenticator,
+  KnowledgeServiceDecisionRecord,
   KnowledgeServiceServerOptions,
   KnowledgeServiceCredential,
 } from './http.js';

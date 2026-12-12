@@ -56,6 +56,8 @@ export interface Config {
      *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
      *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
     reviewTools?: boolean;
+    /** KNW-08：强制套件批准目录（默认 false；开启后未入目录的套件不登记也不参与验证）。 */
+    requireApprovedValidators?: boolean;
     /** 可信授权范围（按插件）。未列出的插件不可通过工具访问知识服务。 */
     scopes?: KnowledgeScopeDeclaration[];
     /** 语料入口默认前缀；每个 scope 可覆盖。未声明则语料检索整体拒绝。 */

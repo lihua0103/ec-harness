@@ -77,6 +77,8 @@ export interface Config {
    *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
    *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
   reviewTools?: boolean;
+  /** KNW-08：强制套件批准目录（默认 false；开启后未入目录的套件不登记也不参与验证）。 */
+  requireApprovedValidators?: boolean;
   /** 可信授权范围（按插件）。未列出的插件不可通过工具访问知识服务。 */
   scopes?: KnowledgeScopeDeclaration[];
   /** 语料入口默认前缀；每个 scope 可覆盖。未声明则语料检索整体拒绝。 */
@@ -212,15 +214,20 @@ const validateConfig = (
   auditAnchorFile?: string;
   /** 复盘工具面开关（默认 false）。 */
   reviewTools?: boolean;
+  /** KNW-08：强制套件批准目录（默认 false；开启后未入目录的套件不登记也不参与验证）。 */
+  requireApprovedValidators?: boolean;
 } => {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('KNOWLEDGE_CONFIG_INVALID');
   for (const key of Object.keys(config))
     if (key !== 'storePath' && key !== 'scopes' && key !== 'corpusDocPrefixes' && key !== 'http' && key !== 'consume'
       && key !== 'runBindingFile' && key !== 'releasePolicy' && key !== 'enforceReleasePolicy' && key !== 'templateTenant'
-      && key !== 'auditAnchorFile' && key !== 'reviewTools' && key !== 'lensViewerDirectoryFile')
+      && key !== 'auditAnchorFile' && key !== 'reviewTools' && key !== 'lensViewerDirectoryFile'
+      && key !== 'requireApprovedValidators')
       throw new Error(`KNOWLEDGE_CONFIG_INVALID:${key}`);
   if (config.reviewTools !== undefined && typeof config.reviewTools !== 'boolean')
     throw new Error('KNOWLEDGE_CONFIG_INVALID:reviewTools');
+  if (config.requireApprovedValidators !== undefined && typeof config.requireApprovedValidators !== 'boolean')
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:requireApprovedValidators');
   if (config.storePath !== undefined && (typeof config.storePath !== 'string' || !config.storePath.trim())) {
     throw new Error('KNOWLEDGE_CONFIG_INVALID:storePath');
   }
@@ -304,6 +311,7 @@ const validateConfig = (
     // REG-07：锚点文件与知识库分离；相对路径按 DSH_HOME 解析，不按进程 cwd 误读。
     ...(config.auditAnchorFile !== undefined ? { auditAnchorFile: resolve(home, config.auditAnchorFile) } : {}),
     reviewTools: config.reviewTools === true,
+    requireApprovedValidators: config.requireApprovedValidators === true,
   };
 };
 
@@ -440,6 +448,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     ...(validated.auditAnchorFile !== undefined
       ? { auditAnchorSink: new FileAuditAnchorSink(validated.auditAnchorFile) }
       : {}),
+    // KNW-08：部署显式开启后，未经具名独立批准入目录的套件不登记、不参与验证。
+    requireApprovedValidators: validated.requireApprovedValidators === true,
   });
   // REG-07：锚点文件不可读 / 损坏 / 不属于本库 = 审计链失去独立见证。装配期拒绝启动（失败关闭优于带病运行）：
   // 先关掉已打开的库再抛，不留游离句柄。运维须先修复锚点位置或恢复正确的库。
