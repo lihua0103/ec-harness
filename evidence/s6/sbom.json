@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:1797050816059",
+  "serialNumber": "urn:uuid:1797065433711",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-12T04:46:56.059Z",
+    "timestamp": "2026-12-12T08:50:33.711Z",
     "tools": [
       {
         "vendor": "ec-clinical-dsh",

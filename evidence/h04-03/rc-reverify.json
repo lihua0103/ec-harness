@@ -1,12 +1,12 @@
 {
   "schema": "dsh.h04-03.rc-reverify/2",
-  "generatedAt": "2026-12-05T15:23:16.839Z",
+  "generatedAt": "2026-12-12T08:50:50.994Z",
   "environment": {
-    "node": "v24.9.0",
+    "node": "v24.23.0",
     "platform": "win32",
     "arch": "x64",
-    "head": "c251a2bec5887e09daaa570e4a519abac3942a2e",
-    "treeEntries": 258
+    "head": "00815e297cc8684638846044c7de8b2c5a65ba18",
+    "treeEntries": 4
   },
   "lock": {
     "rootLock": {
@@ -17,11 +17,11 @@
         "package": "packages/platform-control",
         "present": true,
         "lockfileVersion": "9.0",
-        "declaredDependencies": 11,
+        "declaredDependencies": 12,
         "missingFromLock": [],
         "matchesPackageJson": true,
-        "bytes": 11063,
-        "sha256": "a70bb497f7fe039bbe595f6c2bb53b3c35ab6487894c796c1c4e9940707e0be4"
+        "bytes": 14428,
+        "sha256": "9f64644b54e0982828a17ab02b7f2673ac7d2e3b38da048f8c8ad39f5d08706d"
       },
       {
         "package": "packages/platform-identity",
@@ -50,8 +50,8 @@
         "declaredDependencies": 18,
         "missingFromLock": [],
         "matchesPackageJson": true,
-        "bytes": 13779,
-        "sha256": "f1006ee38a9a7fb6beb2a138b0aeeeb8295f9eb81cad3a9475c2216ecaa5190a"
+        "bytes": 13112,
+        "sha256": "9a6bdad77e54cf38d59decf34c6a33f33a45d02447a447181c19d31bf5140e8f"
       },
       {
         "package": "packages/platform-runtime",
@@ -90,8 +90,8 @@
         "declaredDependencies": 20,
         "missingFromLock": [],
         "matchesPackageJson": true,
-        "bytes": 15985,
-        "sha256": "bfe616eda4edfad793b2c919645d7fbce56ea36773f73139992cee328cd303e7"
+        "bytes": 15322,
+        "sha256": "f115b0e18c722937e64b2f2a84ef43e885d911426c4be7146ead32e24622ce32"
       },
       {
         "package": "plugins/dm-listing",
@@ -100,8 +100,8 @@
         "declaredDependencies": 23,
         "missingFromLock": [],
         "matchesPackageJson": true,
-        "bytes": 16749,
-        "sha256": "e00ae33db8256f72954f3240f19d33195ecd11c7e2a9d4fd97e99d47522e5510"
+        "bytes": 16086,
+        "sha256": "4a2d304172f5b22533f352b988a67332a2c49e6f6fe81d7b49394558063da9a3"
       },
       {
         "package": "plugins/dm-participants",
@@ -131,8 +131,8 @@
     {
       "package": "packages/platform-control",
       "version": "0.1.0",
-      "dependencyCount": 11,
-      "closureDigest": "ec29fef22ace9aa38f0496696e90c67a8ef7fb4f25c02d02f3df432f83247f4c"
+      "dependencyCount": 12,
+      "closureDigest": "6364940d1d7813abf6ba7e8b46a05abfa33f34ce072992ddd5e9ef482db0ee31"
     },
     {
       "package": "packages/platform-identity",
@@ -144,13 +144,13 @@
       "package": "packages/platform-knowledge",
       "version": "0.1.0",
       "dependencyCount": 6,
-      "closureDigest": "c2920399a115b273b3cb7988f150c449c7084ae7b68773f23d3edc888b1f5394"
+      "closureDigest": "43c84c41c08b193f9bd0e981d584301c9979e65b4b4e61b534a62cbdaaeec781"
     },
     {
       "package": "packages/platform-workbench",
       "version": "0.1.0",
       "dependencyCount": 18,
-      "closureDigest": "1b15c8d6d1ed58dabac9cac1045e221614c906ced367feb0636ac9cfa82dddde"
+      "closureDigest": "6d15d421f56382d382fabdc0dc9c98a45dfef6a02b4213941686e2adcca7cf08"
     },
     {
       "package": "packages/platform-runtime",
@@ -172,27 +172,27 @@
     },
     {
       "package": "plugins/dm-dvp",
-      "version": "0.3.21",
+      "version": "0.3.31",
       "dependencyCount": 20,
-      "closureDigest": "bb2d93cffc6e8980c9c0748fac88ac256c2d6ba69dce1841b7ce2034667f9b7f"
+      "closureDigest": "1f6bb86ea7803eb82d4586e36dc37f980c9748b4468f7a7be44011993a549048"
     },
     {
       "package": "plugins/dm-listing",
-      "version": "0.2.11",
+      "version": "0.2.12",
       "dependencyCount": 23,
-      "closureDigest": "cd629055175fbc4dfc4988e56005817a5180c4fa31d2eb61b10437bbf3b3f653"
+      "closureDigest": "156fac037d03907e69d9f6d1e68d7d54b8461dadb4f82f5d168a767166941ea7"
     },
     {
       "package": "plugins/dm-participants",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "dependencyCount": 12,
-      "closureDigest": "e4814ce390df28544223bb615bfd033295c1d593c0dd3b7c950357e173b5f345"
+      "closureDigest": "3f54b674f78dfbc4cd0b85f23b7592ef0814cca48ee93f12996d66864aeb71c7"
     },
     {
       "package": "plugins/dm-viz",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "dependencyCount": 11,
-      "closureDigest": "ecbfb176b1ec56b14d1a3b44e917587eaf689475c16ab4cdc4f4fe462d547f14"
+      "closureDigest": "ec00b339c21f507b08614d37f51076520f4fc0a04ea8b5b97dfb61bb9915093c"
     }
   ],
   "items": [
@@ -201,19 +201,19 @@
       "name": "冻结制品与摘要复算",
       "kind": "engineering",
       "status": "ENGINEERING_PASS",
-      "note": "冻结清单摘要一致（2026-12-05T15:22:31.990Z）；11 个包/插件锁文件齐备且与 package.json 一致",
+      "note": "冻结清单摘要一致（2026-12-12T08:50:10.602Z）；11 个包/插件锁文件齐备且与 package.json 一致",
       "detail": {
         "freeze": {
           "status": "ENGINEERING_PASS",
           "command": "node scripts/freeze-rc-manifest.cjs --verify-digests",
           "exitCode": 0,
           "countsReexecuted": false,
-          "stored": "2026-12-05T15:22:31.990Z",
-          "storedHead": "c251a2bec5887e09daaa570e4a519abac3942a2e",
+          "stored": "2026-12-12T08:50:10.602Z",
+          "storedHead": "00815e297cc8684638846044c7de8b2c5a65ba18",
           "recorded": {
             "verifyAll": {
-              "passed": 26,
-              "total": 26,
+              "passed": 46,
+              "total": 46,
               "exit": 0
             },
             "freezeCountsGreen": true
@@ -225,7 +225,7 @@
             "package": "packages/platform-control",
             "present": true,
             "matchesPackageJson": true,
-            "sha256": "a70bb497f7fe039bbe595f6c2bb53b3c35ab6487894c796c1c4e9940707e0be4"
+            "sha256": "9f64644b54e0982828a17ab02b7f2673ac7d2e3b38da048f8c8ad39f5d08706d"
           },
           {
             "package": "packages/platform-identity",
@@ -243,7 +243,7 @@
             "package": "packages/platform-workbench",
             "present": true,
             "matchesPackageJson": true,
-            "sha256": "f1006ee38a9a7fb6beb2a138b0aeeeb8295f9eb81cad3a9475c2216ecaa5190a"
+            "sha256": "9a6bdad77e54cf38d59decf34c6a33f33a45d02447a447181c19d31bf5140e8f"
           },
           {
             "package": "packages/platform-runtime",
@@ -267,13 +267,13 @@
             "package": "plugins/dm-dvp",
             "present": true,
             "matchesPackageJson": true,
-            "sha256": "bfe616eda4edfad793b2c919645d7fbce56ea36773f73139992cee328cd303e7"
+            "sha256": "f115b0e18c722937e64b2f2a84ef43e885d911426c4be7146ead32e24622ce32"
           },
           {
             "package": "plugins/dm-listing",
             "present": true,
             "matchesPackageJson": true,
-            "sha256": "e00ae33db8256f72954f3240f19d33195ecd11c7e2a9d4fd97e99d47522e5510"
+            "sha256": "4a2d304172f5b22533f352b988a67332a2c49e6f6fe81d7b49394558063da9a3"
           },
           {
             "package": "plugins/dm-participants",
@@ -414,12 +414,12 @@
       "name": "全仓门禁聚合",
       "kind": "engineering",
       "status": "ENGINEERING_PASS",
-      "note": "由冻结清单绑定：verify-all 26/26、四包/夹具/回滚套件全绿，且摘要与当前源码一致（计数未重新执行）",
+      "note": "由冻结清单绑定：verify-all 46/46、四包/夹具/回滚套件全绿，且摘要与当前源码一致（计数未重新执行）",
       "detail": {
         "freezeDigests": "ENGINEERING_PASS",
         "recorded": {
-          "passed": 26,
-          "total": 26,
+          "passed": 46,
+          "total": 46,
           "exit": 0
         },
         "countsReexecuted": false
