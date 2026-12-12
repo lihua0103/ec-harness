@@ -473,9 +473,14 @@ function tenantFields(value, result) {
     result.i18n = { primaryLocale: i18n.primaryLocale, locales: [...new Set(i18n.locales)], aliases };
     if (i18n.translation !== void 0) {
       const translation = i18n.translation;
-      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state))
+      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state) || translation.sourceDigest !== void 0 && !/^[a-f0-9]{64}$/.test(translation.sourceDigest))
         throw new Error("KNOWLEDGE_I18N_INVALID");
-      result.i18n.translation = { ...translation };
+      result.i18n.translation = {
+        fromLocale: translation.fromLocale,
+        fromRevision: translation.fromRevision,
+        state: translation.state,
+        ...translation.sourceDigest !== void 0 ? { sourceDigest: translation.sourceDigest } : {}
+      };
     }
   }
   if (value.eventRef !== void 0) {
@@ -1451,6 +1456,11 @@ function buildUsageFact(input) {
   if (isBlank(input.factId) || isBlank(input.runId) || isBlank(input.roleId)) return null;
   const knowledge = input.knowledge === void 0 ? void 0 : { knowledgeId: input.knowledge.knowledgeId, revision: input.knowledge.revision };
   const artifact = input.artifact === void 0 ? void 0 : { artifactId: input.artifact.artifactId, revision: input.artifact.revision };
+  const scope = input.scope === void 0 ? void 0 : {
+    ...input.scope.scenarioId !== void 0 && !isBlank(input.scope.scenarioId) ? { scenarioId: input.scope.scenarioId } : {},
+    ...input.scope.edcFamily !== void 0 && !isBlank(input.scope.edcFamily) ? { edcFamily: input.scope.edcFamily } : {},
+    ...input.scope.purpose !== void 0 && !isBlank(input.scope.purpose) ? { purpose: input.scope.purpose } : {}
+  };
   const observation = input.observation.observed ? { observed: true, at: input.observation.at, evidenceRef: input.observation.evidenceRef } : { observed: false };
   return deepFreeze({
     factId: input.factId,
@@ -1459,6 +1469,7 @@ function buildUsageFact(input) {
     roleId: input.roleId,
     knowledge,
     artifact,
+    ...scope === void 0 || Object.keys(scope).length === 0 ? {} : { scope },
     observation
   });
 }
@@ -1497,7 +1508,14 @@ function applyUsageFactLedgerSchema(db) {
   ) STRICT;
   CREATE UNIQUE INDEX IF NOT EXISTS kuf_natural
     ON knowledge_usage_facts(run_id,kind,role_id,knowledge_id,knowledge_revision,artifact_id,artifact_revision);
-  CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);`);
+  CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);
+  -- KNW-13\uFF1A\u8FD0\u884C\u8303\u56F4\u7EF4\u5EA6\u72EC\u7ACB\u6210\u8868\uFF08\u573A\u666F/EDC \u65CF/\u7528\u9014\uFF09\uFF1B\u7F3A\u89C2\u6D4B\u843D\u7A7A\u4E32\uFF0C\u8BFB\u56DE\u4E0D\u8865\u503C\u3002
+  CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(
+    fact_id TEXT PRIMARY KEY,
+    scenario_id TEXT NOT NULL DEFAULT '',
+    edc_family TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT ''
+  );`);
 }
 function isBlank2(value) {
   return value.trim() === "";
@@ -1525,14 +1543,33 @@ function createUsageFactLedger(db, options = {}) {
         fact.observation.observed ? fact.observation.evidenceRef : null,
         now()
       );
+      db.prepare(
+        "INSERT OR IGNORE INTO knowledge_usage_fact_scope(fact_id,scenario_id,edc_family,purpose) VALUES(?,?,?,?)"
+      ).run(
+        fact.factId,
+        fact.scope?.scenarioId ?? "",
+        fact.scope?.edcFamily ?? "",
+        fact.scope?.purpose ?? ""
+      );
       return Number(result.changes) === 1;
     },
     list(runId) {
       if (isBlank2(runId)) throw new Error("USAGE_FACT_INVALID");
-      const rows = db.prepare("SELECT * FROM knowledge_usage_facts WHERE run_id=? ORDER BY created_at,fact_id").all(runId);
+      const rows = db.prepare(
+        `SELECT f.*, s.scenario_id AS scope_scenario_id, s.edc_family AS scope_edc_family,
+             s.purpose AS scope_purpose
+           FROM knowledge_usage_facts f
+           LEFT JOIN knowledge_usage_fact_scope s ON s.fact_id = f.fact_id
+           WHERE f.run_id=? ORDER BY f.created_at, f.fact_id`
+      ).all(runId);
       const facts = [];
       for (const row of rows) {
         const observed = Number(row.observed) === 1;
+        const scope = {
+          ...String(row.scope_scenario_id ?? "") !== "" ? { scenarioId: String(row.scope_scenario_id) } : {},
+          ...String(row.scope_edc_family ?? "") !== "" ? { edcFamily: String(row.scope_edc_family) } : {},
+          ...String(row.scope_purpose ?? "") !== "" ? { purpose: String(row.scope_purpose) } : {}
+        };
         const fact = buildUsageFact({
           factId: String(row.fact_id),
           kind: String(row.kind),
@@ -1540,6 +1577,7 @@ function createUsageFactLedger(db, options = {}) {
           roleId: String(row.role_id),
           ...String(row.knowledge_id) !== "" ? { knowledge: { knowledgeId: String(row.knowledge_id), revision: Number(row.knowledge_revision) } } : {},
           ...String(row.artifact_id) !== "" ? { artifact: { artifactId: String(row.artifact_id), revision: Number(row.artifact_revision) } } : {},
+          ...Object.keys(scope).length === 0 ? {} : { scope },
           observation: observed ? { observed: true, at: String(row.observed_at), evidenceRef: String(row.evidence_ref) } : { observed: false }
         });
         if (fact) facts.push(fact);
@@ -1547,6 +1585,297 @@ function createUsageFactLedger(db, options = {}) {
       return facts;
     }
   };
+}
+
+// src/role-cards/role-dictionary.v1.ts
+var ROLE_DICTIONARY_V1 = {
+  schema: "dsh.role-dictionary/1",
+  version: "1.0.0",
+  owner: "platform.knowledge-curator",
+  approval: { business: "clinical.pm", qa: "clinical.qa", status: "pending" },
+  requiredRoleIds: ["clinical.dbd", "clinical.dm", "clinical.stats", "clinical.medical", "clinical.pm"],
+  roles: [
+    {
+      id: "clinical.pm",
+      names: { zh: "\u4E34\u5E8A\u9879\u76EE\u7ECF\u7406", en: "Clinical Project Manager" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u7531\u7F16\u6392\u8005\u517C\u4EFB"
+    },
+    {
+      id: "clinical.dm-lead",
+      names: { zh: "\u6570\u636E\u7BA1\u7406\u8D1F\u8D23\u4EBA", en: "Data Management Lead" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u65B0\u589E"
+    },
+    {
+      id: "clinical.dm",
+      names: { zh: "\u6570\u636E\u7BA1\u7406\u5458", en: "Clinical Data Manager" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528"
+    },
+    {
+      id: "clinical.dm-programmer",
+      names: { zh: "\u6570\u636E\u7F16\u7A0B\u5458", en: "DM Applications Programmer" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u65B0\u589E\uFF0C\u751F\u4EA7\u8005"
+    },
+    {
+      id: "clinical.dbd",
+      names: { zh: "\u6570\u636E\u5E93\u8BBE\u8BA1\u5E08", en: "Database Designer" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528\uFF1B\u516C\u53F8\u5168\u79F0\u5F85\u786E\u8BA4\uFF08eCRF/CRF\uFF09\uFF0C\u4E0D\u5F97\u6309\u7F29\u5199\u5206\u914D\u6743\u9650"
+    },
+    {
+      id: "clinical.qc",
+      names: { zh: "\u72EC\u7ACB QC", en: "Independent QC Programmer" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u65B0\u589E"
+    },
+    {
+      id: "clinical.stats",
+      names: { zh: "\u751F\u7269\u7EDF\u8BA1\u5E08", en: "Biostatistician" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528\uFF0C\u4F1A\u8BCA"
+    },
+    {
+      id: "clinical.medical",
+      names: { zh: "\u533B\u5B66\u5BA1\u6838\u5458", en: "Medical Monitor" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528\uFF1B\u4EBA\u7684\u88C1\u5B9A\u4FDD\u7559"
+    },
+    {
+      id: "clinical.edc-builder",
+      names: { zh: "EDC \u6784\u5EFA\u5E08", en: "EDC Build Programmer" },
+      phase: "R2",
+      digitization: "digital",
+      note: "\u4E8C\u671F\uFF0C\u968F EDC \u9002\u914D\u5668"
+    },
+    {
+      id: "clinical.stat-programmer",
+      names: { zh: "\u7EDF\u8BA1\u7F16\u7A0B\u5458", en: "Statistical Programmer" },
+      phase: "R2",
+      digitization: "digital",
+      note: "\u4E8C\u671F"
+    },
+    {
+      id: "clinical.coder",
+      names: { zh: "\u533B\u5B66\u7F16\u7801\u5458", en: "Medical Coder" },
+      phase: "R3",
+      digitization: "digital",
+      note: "\u4E09\u671F"
+    },
+    {
+      id: "clinical.medical-writer",
+      names: { zh: "\u533B\u5B66\u64B0\u5199", en: "Medical Writer" },
+      phase: "R3",
+      digitization: "digital",
+      note: "\u4E09\u671F"
+    },
+    {
+      id: "clinical.qa",
+      names: { zh: "\u8D28\u91CF\u4FDD\u8BC1", en: "QA" },
+      phase: "R1",
+      digitization: "human",
+      note: "\u4EBA\uFF1B\u6570\u5B57\u4FA7\u53EA\u505A\u53EF\u8FFD\u6EAF\u6027\u9884\u68C0"
+    },
+    {
+      id: "clinical.pv",
+      names: { zh: "\u836F\u7269\u8B66\u6212", en: "Pharmacovigilance" },
+      phase: "excluded",
+      digitization: "excluded",
+      note: "\u4E0D\u7EB3\u5165\uFF08\u72EC\u7ACB\u6743\u9650\uFF0C\u89C1\u89D2\u8272\u57FA\u7EBF\uFF09"
+    },
+    {
+      id: "platform.orchestrator",
+      names: { zh: "\u7F16\u6392\u8005", en: "Orchestrator" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u8BFB\u76EE\u6807\u4E0E\u8F93\u5165\uFF0C\u51FA\u7F16\u6392\u8BA1\u5212\uFF1B\u5BF9\u7528\u6237\u662F\u552F\u4E00\u7684\u58F0\u97F3\uFF0C\u8BA1\u5212\u4EA4\u63A7\u5236\u9762\u6821\u9A8C\u5E76\u6267\u884C"
+    },
+    {
+      id: "platform.knowledge-curator",
+      names: { zh: "\u77E5\u8BC6\u5DE5\u7A0B\u5E08", en: "Knowledge Curator" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u8D77\u8349\u89D2\u8272\u7ECF\u9A8C\u3001\u5206\u8BCA\u5019\u9009\u3001\u63D0\u51FA\u8986\u76D6\u7F3A\u53E3\uFF1B\u7528\u4F8B\u767B\u8BB0\u987B\u5177\u540D\u4EBA\u5DE5\u6279\u51C6\u5E76\u7B7E\u7248\u672C"
+    },
+    {
+      id: "platform.validator",
+      names: { zh: "\u72EC\u7ACB\u9A8C\u8BC1\u6267\u884C\u4F53", en: "Validator" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u8DD1\u5957\u4EF6\u3001\u51FA\u56DE\u6267"
+    },
+    {
+      id: "platform.release-manager",
+      names: { zh: "\u53D1\u5E03\u7BA1\u7406", en: "Release Manager" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u5E94\u7528\u6FC0\u6D3B\u540E\u5728\u5DF2\u6279\u51C6\u8303\u56F4\u5185\u7F6E\u9ED8\u8BA4\u6307\u9488\u3001\u7070\u5EA6\u3001\u56DE\u6EDA"
+    }
+  ]
+};
+
+// src/retrieval/retrieval-call-ledger.ts
+var RETRIEVAL_DICTIONARY_VERSION = ROLE_DICTIONARY_V1.schema;
+var RETRIEVAL_PIPELINE_VERSION = "dsh.retrieval/1";
+var RETRIEVAL_CALL_INVALID = "RETRIEVAL_CALL_INVALID";
+var isBlank3 = (value) => value.trim() === "";
+var canonical3 = (value) => JSON.stringify(value, (_key, item) => {
+  if (item && typeof item === "object" && !Array.isArray(item)) {
+    return Object.fromEntries(
+      Object.keys(item).sort().map((key) => [key, item[key]])
+    );
+  }
+  return item;
+});
+function normalizeRefs(refs) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const ref of refs) {
+    if (!ref || isBlank3(ref.knowledgeId) || !Number.isSafeInteger(ref.revision) || ref.revision < 1) {
+      throw new Error(RETRIEVAL_CALL_INVALID);
+    }
+    const key = `${ref.knowledgeId}@${ref.revision}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ knowledgeId: ref.knowledgeId, revision: ref.revision });
+  }
+  return out;
+}
+function buildRetrievalCall(input) {
+  if (isBlank3(input.callId) || isBlank3(input.runId) || isBlank3(input.roleId)) throw new Error(RETRIEVAL_CALL_INVALID);
+  if (isBlank3(input.snapshotDigest) || isBlank3(input.resultDigest)) throw new Error(RETRIEVAL_CALL_INVALID);
+  if (isBlank3(input.at)) throw new Error(RETRIEVAL_CALL_INVALID);
+  return Object.freeze({
+    callId: input.callId,
+    runId: input.runId,
+    roleId: input.roleId,
+    ...input.bindId !== void 0 && !isBlank3(input.bindId) ? { bindId: input.bindId } : {},
+    snapshotDigest: input.snapshotDigest,
+    query: input.query ?? "",
+    filters: canonical3(input.filters ?? {}),
+    resultDigest: input.resultDigest,
+    hits: normalizeRefs(input.hits),
+    loaded: normalizeRefs(input.loaded),
+    at: input.at,
+    dictionaryVersion: RETRIEVAL_DICTIONARY_VERSION,
+    retrievalVersion: RETRIEVAL_PIPELINE_VERSION
+  });
+}
+function applyRetrievalCallSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    bind_id TEXT NOT NULL DEFAULT '',
+    snapshot_digest TEXT NOT NULL,
+    query TEXT NOT NULL DEFAULT '',
+    filters TEXT NOT NULL DEFAULT '{}',
+    dictionary_version TEXT NOT NULL,
+    retrieval_version TEXT NOT NULL,
+    result_digest TEXT NOT NULL,
+    hits TEXT NOT NULL DEFAULT '[]',
+    loaded TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);`);
+}
+function createRetrievalCallLedger(db) {
+  applyRetrievalCallSchema(db);
+  return {
+    record(call) {
+      if (!call || isBlank3(call.callId) || isBlank3(call.runId) || isBlank3(call.roleId)) {
+        throw new Error(RETRIEVAL_CALL_INVALID);
+      }
+      const result = db.prepare(
+        "INSERT OR IGNORE INTO knowledge_retrieval_calls(call_id,run_id,role_id,bind_id,snapshot_digest,query,filters,dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+      ).run(
+        call.callId,
+        call.runId,
+        call.roleId,
+        call.bindId ?? "",
+        call.snapshotDigest,
+        call.query ?? "",
+        call.filters,
+        call.dictionaryVersion,
+        call.retrievalVersion,
+        call.resultDigest,
+        JSON.stringify(call.hits),
+        JSON.stringify(call.loaded),
+        call.at
+      );
+      return Number(result.changes) === 1;
+    },
+    list(runId) {
+      if (isBlank3(runId)) throw new Error(RETRIEVAL_CALL_INVALID);
+      const rows = db.prepare("SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id").all(runId);
+      return rows.map((row) => ({
+        callId: String(row.call_id),
+        runId: String(row.run_id),
+        roleId: String(row.role_id),
+        ...String(row.bind_id) !== "" ? { bindId: String(row.bind_id) } : {},
+        snapshotDigest: String(row.snapshot_digest),
+        query: String(row.query),
+        filters: String(row.filters),
+        dictionaryVersion: String(row.dictionary_version),
+        retrievalVersion: String(row.retrieval_version),
+        resultDigest: String(row.result_digest),
+        hits: JSON.parse(String(row.hits)),
+        loaded: JSON.parse(String(row.loaded)),
+        at: String(row.created_at)
+      }));
+    }
+  };
+}
+
+// src/revocation/watermark.ts
+var REGION_WATERMARK_UNTRUSTED = "KNOWLEDGE_REGION_WATERMARK_UNTRUSTED";
+function regionWatermarkVerdict(state) {
+  if (state.revocations <= 0) return { status: "OPEN" };
+  if (!state.enrolled) return { status: "OPEN" };
+  if (state.watermark === void 0) return { status: "CLOSED", code: REGION_WATERMARK_UNTRUSTED, detail: "MISSING" };
+  if (state.watermark < state.floor) return { status: "CLOSED", code: REGION_WATERMARK_UNTRUSTED, detail: "STALE" };
+  return { status: "OPEN" };
+}
+function applyRegionWatermarkSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_region_watermarks(
+    org_id TEXT NOT NULL,
+    region TEXT NOT NULL,
+    watermark INTEGER NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY(org_id, region)
+  ) STRICT;`);
+}
+function regionWatermarkState(db, orgId, region) {
+  applyRegionWatermarkSchema(db);
+  const row = db.prepare(
+    "SELECT COUNT(*) AS revocations, COALESCE(MAX(watermark),0) AS floor FROM knowledge_release_tombstones WHERE org_id=? AND region=?"
+  ).get(orgId, region);
+  const recorded = db.prepare("SELECT watermark FROM knowledge_region_watermarks WHERE org_id=? AND region=?").get(orgId, region);
+  return {
+    revocations: Number(row?.revocations ?? 0),
+    floor: Number(row?.floor ?? 0),
+    ...recorded !== void 0 ? { watermark: Number(recorded.watermark) } : {},
+    enrolled: recorded !== void 0
+  };
+}
+function regionWatermarkRecord(db, orgId, region, watermark, recordedAt) {
+  if (!Number.isSafeInteger(watermark) || watermark < 0) throw new Error("KNOWLEDGE_WATERMARK_INVALID");
+  applyRegionWatermarkSchema(db);
+  const result = db.prepare(
+    "INSERT INTO knowledge_region_watermarks(org_id,region,watermark,recorded_at) VALUES(?,?,?,?) ON CONFLICT(org_id,region) DO UPDATE SET watermark=excluded.watermark, recorded_at=excluded.recorded_at WHERE excluded.watermark > knowledge_region_watermarks.watermark"
+  ).run(orgId, region, watermark, recordedAt);
+  const current = db.prepare("SELECT watermark FROM knowledge_region_watermarks WHERE org_id=? AND region=?").get(orgId, region);
+  return { watermark: Number(current?.watermark ?? watermark), raised: Number(result.changes) === 1 };
 }
 
 // src/learning/learning-budget-schema.ts
@@ -3658,6 +3987,14 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
   usageFactsFor(runId) {
     return createUsageFactLedger(this.db).list(runId);
   }
+  /** KNW-23：检索调用事实入账（幂等：同 call_id 重复写返回 false）。 */
+  retrievalCallRecord(call) {
+    return createRetrievalCallLedger(this.db).record(call);
+  }
+  /** KNW-23：按 Run 读回检索调用账（query/filters/版本/绑定/命中/装入）。 */
+  retrievalCallsFor(runId) {
+    return createRetrievalCallLedger(this.db).list(runId);
+  }
   /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
   runRuleUsageUpsert(rows) {
     const stmt = this.db.prepare(
@@ -4450,6 +4787,14 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       }
     });
   }
+  /** FAL-10：区域撤回台账与可信水位现状（读侧守卫用；只读）。 */
+  regionRevocationState(orgId, region) {
+    return regionWatermarkState(this.db, orgId, region);
+  }
+  /** FAL-10：登记区域可信撤回水位（只升不降）。 */
+  regionWatermarkRecord(orgId, region, watermark, recordedAt) {
+    return regionWatermarkRecord(this.db, orgId, region, watermark, recordedAt);
+  }
   /** KNW-28：撤回墓碑查询；不传 releaseId 时返回全部（按撤回时间倒序）。 */
   releaseTombstones(releaseId) {
     const rows = releaseId === void 0 ? this.db.prepare("SELECT * FROM knowledge_release_tombstones ORDER BY created_at DESC,tombstone_id").all() : this.db.prepare("SELECT * FROM knowledge_release_tombstones WHERE release_id=? ORDER BY tombstone_id").all(releaseId);
@@ -5041,11 +5386,11 @@ function zeroMatchReason(total, excluded) {
 }
 
 // src/triage/learning-triage.ts
-function isBlank3(value) {
+function isBlank4(value) {
   return value.trim() === "";
 }
 function validateTriageDecision(input) {
-  if (isBlank3(input.decision.caseId)) return "TRIAGE_CASE_ID_INVALID";
+  if (isBlank4(input.decision.caseId)) return "TRIAGE_CASE_ID_INVALID";
   if (!input.authorizedSubjects.includes(input.decision.decidedBy.subject)) return "TRIAGE_NOT_AUTHORIZED";
   if (input.decision.decidedBy.independent !== true) return "TRIAGE_NOT_INDEPENDENT";
   if (!input.approvedPlanIds.includes(input.decision.planId)) return "TRIAGE_PLAN_NOT_APPROVED";
@@ -5764,8 +6109,8 @@ function normalizeCardV2(value) {
 }
 
 // src/role-cards/snapshot-v2.ts
-var canonical3 = (value) => JSON.stringify(value);
-var digest2 = (value) => createHash7("sha256").update(canonical3(value)).digest("hex");
+var canonical4 = (value) => JSON.stringify(value);
+var digest2 = (value) => createHash7("sha256").update(canonical4(value)).digest("hex");
 var ROLE_DIGEST_HEX = /^[a-f0-9]{64}$/;
 function fail3(code) {
   throw new Error(code);
@@ -5816,8 +6161,8 @@ function parseClinicalRoleSnapshotV2(value) {
 }
 
 // src/clinicalRoles.ts
-var canonical4 = (value) => JSON.stringify(value);
-var digest3 = (value) => createHash8("sha256").update(canonical4(value)).digest("hex");
+var canonical5 = (value) => JSON.stringify(value);
+var digest3 = (value) => createHash8("sha256").update(canonical5(value)).digest("hex");
 function createClinicalRoleSnapshot(manifests) {
   const sources = manifests.map(({ manifest, pluginVersion }) => ({
     manifest,
@@ -7871,6 +8216,43 @@ function dispatchLearningSignal(input) {
   return { opened: true, caseId: record.caseId, duplicate: false, outcome: hypothesisKey };
 }
 
+// src/i18n/translation-freshness.ts
+function translationFreshness(record) {
+  const translation = record.i18n?.translation;
+  if (translation === void 0) return { state: "NOT_TRANSLATED", conclusion: { status: "USABLE" } };
+  const original = {
+    locale: translation.fromLocale,
+    revision: translation.fromRevision,
+    ...translation.sourceDigest !== void 0 ? { digest: translation.sourceDigest } : {}
+  };
+  if (translation.state === "stale") {
+    return {
+      state: "STALE",
+      reason: "TRANSLATION_MARKED_STALE",
+      conclusion: { status: "STOPPED", action: "PENDING_CONFIRMATION", original }
+    };
+  }
+  if (translation.fromRevision !== record.revision) {
+    return {
+      state: "STALE",
+      reason: "SOURCE_REVISION_DRIFT",
+      conclusion: { status: "STOPPED", action: "ORIGINAL_LOCATOR", original }
+    };
+  }
+  if (translation.sourceDigest === void 0) {
+    return {
+      state: "STALE",
+      reason: "SOURCE_DIGEST_MISSING",
+      conclusion: { status: "STOPPED", action: "PENDING_CONFIRMATION", original }
+    };
+  }
+  return {
+    state: "FRESH",
+    source: { locale: translation.fromLocale, revision: translation.fromRevision, digest: translation.sourceDigest },
+    conclusion: { status: "USABLE" }
+  };
+}
+
 // src/validation.ts
 import { randomUUID as randomUUID8 } from "node:crypto";
 function suiteFor(deps, pluginId, validatorId, record) {
@@ -8890,7 +9272,7 @@ function promoteScope(ports, principal, input) {
 }
 
 // src/consumption/activation.ts
-function isBlank4(value) {
+function isBlank5(value) {
   return value.trim() === "";
 }
 function decideActivation(request) {
@@ -8900,7 +9282,7 @@ function decideActivation(request) {
   const decidedBy = request.decidedBy.trim();
   if (decidedBy === "") return { ok: false, code: "ACTIVATION_OWNER_MISSING" };
   if (request.autonomyLevel !== "A1") return { ok: false, code: "ACTIVATION_REQUIRES_A1" };
-  if (isBlank4(request.purpose) || request.objectScope.length === 0 || request.basis.length === 0 || isBlank4(request.reevaluateWhen)) {
+  if (isBlank5(request.purpose) || request.objectScope.length === 0 || request.basis.length === 0 || isBlank5(request.reevaluateWhen)) {
     return { ok: false, code: "ACTIVATION_SCOPE_INCOMPLETE" };
   }
   if (request.audience.length === 0) return { ok: false, code: "ACTIVATION_AUDIENCE_MISSING" };
@@ -9902,6 +10284,33 @@ var KnowledgeService = class {
   rejectLegacyExperienceWrite() {
     throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
   }
+  /** FAL-10：登记区域可信撤回水位（operator/service 治理动作）。只升不降；
+   *  区域有撤回台账而水位缺失或落后时，相关读取一律关闭。 */
+  recordRevocationWatermark(principal, input) {
+    if (principal.kind !== "operator" && principal.kind !== "service") {
+      throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
+    }
+    if (typeof input?.orgId !== "string" || !input.orgId.trim()) throw new Error("KNOWLEDGE_WATERMARK_INVALID");
+    if (typeof input?.region !== "string" || !input.region.trim()) throw new Error("KNOWLEDGE_WATERMARK_INVALID");
+    if (!Number.isSafeInteger(input.watermark) || input.watermark < 0) throw new Error("KNOWLEDGE_WATERMARK_INVALID");
+    if (principal.orgId !== void 0 && principal.orgId !== input.orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
+    if (principal.region !== void 0 && principal.region !== input.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
+    const recorded = this.store.regionWatermarkRecord(input.orgId, input.region, input.watermark, (/* @__PURE__ */ new Date()).toISOString());
+    return { orgId: input.orgId, region: input.region, ...recorded };
+  }
+  /** FAL-10：读侧守卫——区域撤回台账存在而可信水位缺失/落后即关闭读取（fail-closed）。 */
+  assertRegionWatermarkOpen(context) {
+    const verdict = regionWatermarkVerdict(
+      this.store.regionRevocationState(context.orgId ?? "", context.region ?? "")
+    );
+    if (verdict.status === "CLOSED") throw new Error(REGION_WATERMARK_UNTRUSTED);
+  }
+  /** KNW-24：可读版本（译文/可读摘要）判定——可读文本的来源修订或摘要版本对不上时，
+   *  该可读版本生成的结论必须停止（回获准原文定位或等人确认）。不存在/无权仍按不存在掩蔽。 */
+  readableFreshness(context, id, revision) {
+    const record = this.get(context, id, revision);
+    return { knowledgeId: record.knowledgeId, revision: record.revision, readable: translationFreshness(record) };
+  }
   capture(context, value, expectedRevision = 0) {
     this.ensureLearningEnabled(context);
     const seed2 = parseSafeSeed(value);
@@ -10334,6 +10743,7 @@ var KnowledgeService = class {
   searchPinned(context, snapshot, options = {}, retrieval = {}) {
     validateContext(context);
     this.boundSnapshot(context, snapshot);
+    this.assertRegionWatermarkOpen(context);
     assertNoProjectSimilarity(options);
     const { offset = 0, limit = 20 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
@@ -10536,6 +10946,7 @@ var KnowledgeService = class {
       resolved.inputManifest ? { inputManifest: resolved.inputManifest } : {}
     );
     this.recordRetrievalUsageFacts(runId, result, options);
+    this.recordRetrievalCall(runId, options, result, { snapshotDigest: resolved.snapshot.snapshotDigest });
     return result;
   }
   frameReadPinned(meta, result) {
@@ -10588,6 +10999,10 @@ var KnowledgeService = class {
       );
       const guarded2 = this.applyConsumptionGuard(boundContext, input, result2, context);
       this.recordRetrievalUsageFacts(input.runId, guarded2, options);
+      this.recordRetrievalCall(input.runId, merged, guarded2, {
+        bindId: bind.bindId,
+        snapshotDigest: bind.snapshot.snapshotDigest
+      });
       return this.frameReadPinned(
         {
           bindId: bind.bindId,
@@ -10609,6 +11024,7 @@ var KnowledgeService = class {
     );
     const guarded = this.applyConsumptionGuard(bound, input, result, context);
     this.recordRetrievalUsageFacts(input.runId, guarded, options);
+    this.recordRetrievalCall(input.runId, merged, guarded, { snapshotDigest: resolved.snapshot.snapshotDigest });
     return this.frameReadPinned(
       { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
       guarded
@@ -11385,10 +11801,48 @@ var KnowledgeService = class {
       roleId: input.roleId,
       ...input.knowledge !== void 0 ? { knowledge: input.knowledge } : {},
       ...input.artifact !== void 0 ? { artifact: input.artifact } : {},
+      ...input.scope !== void 0 ? { scope: input.scope } : {},
       observation
     });
     if (!fact) throw new Error("USAGE_FACT_INVALID");
     this.store.usageFactRecord(fact);
+  }
+  /** KNW-23：一次检索调用的账（query/filters、绑定、命中与装入清单）。
+   *  只记标识与选项：知识正文不落账；未声明的维度留空，不按默认值补齐。 */
+  recordRetrievalCall(runId, options, result, meta) {
+    this.store.retrievalCallRecord(
+      buildRetrievalCall({
+        callId: randomUUID10(),
+        runId,
+        roleId: options.viewerKind ?? "agent",
+        ...meta.bindId !== void 0 ? { bindId: meta.bindId } : {},
+        snapshotDigest: meta.snapshotDigest,
+        ...options.query !== void 0 ? { query: options.query } : {},
+        filters: {
+          ...options.topics !== void 0 ? { topics: [...options.topics] } : {},
+          ...options.states !== void 0 ? { states: [...options.states] } : {},
+          ...options.scenarioFamilies !== void 0 ? { scenarioFamilies: [...options.scenarioFamilies] } : {},
+          ...options.viewerKind !== void 0 ? { viewerKind: options.viewerKind } : {},
+          ...options.jurisdiction !== void 0 ? { jurisdiction: options.jurisdiction } : {},
+          ...options.offset !== void 0 ? { offset: options.offset } : {},
+          ...options.limit !== void 0 ? { limit: options.limit } : {},
+          ...options.budget !== void 0 ? { budget: options.budget } : {},
+          ...options.scope !== void 0 ? { scope: options.scope } : {}
+        },
+        resultDigest: result.resultDigest,
+        hits: result.items.map((item) => ({ knowledgeId: item.knowledgeId, revision: item.revision })),
+        loaded: (result.contextAssembly?.loaded ?? []).map((item) => ({
+          knowledgeId: item.knowledgeId,
+          revision: item.revision
+        })),
+        at: (/* @__PURE__ */ new Date()).toISOString()
+      })
+    );
+  }
+  /** KNW-23：按 Run 读回检索调用账（只读）。 */
+  retrievalCalls(runId) {
+    identifier(runId);
+    return this.store.retrievalCallsFor(runId);
   }
   /** KNW-13：固定读命中/装入事实——被检索与装入上下文分开记，命中未使用可从账本拆分。 */
   recordRetrievalUsageFacts(runId, result, options) {
@@ -11400,6 +11854,7 @@ var KnowledgeService = class {
         runId,
         roleId,
         knowledge: { knowledgeId: item.knowledgeId, revision: item.revision },
+        ...options.scope !== void 0 ? { scope: options.scope } : {},
         observedAt: at,
         evidenceRef: `retrieval:${result.resultDigest}`
       });
@@ -11410,6 +11865,7 @@ var KnowledgeService = class {
         runId,
         roleId,
         knowledge: { knowledgeId: entry.knowledgeId, revision: entry.revision },
+        ...options.scope !== void 0 ? { scope: options.scope } : {},
         observedAt: at,
         evidenceRef: `context-assembly:${result.resultDigest}`
       });
@@ -11486,6 +11942,7 @@ var KnowledgeService = class {
         runId: row.runId,
         roleId: "service",
         knowledge: { knowledgeId: row.knowledgeId, revision: row.revision },
+        ...input.scope !== void 0 ? { scope: input.scope } : {},
         observedAt: row.recordedAt,
         evidenceRef: `run-usage:${row.runId}:${row.outcome}`
       });
@@ -12349,7 +12806,9 @@ var CONFLICT_CODES = /* @__PURE__ */ new Set([
   // D05 V（D23 实现；此处先按合同登记状态，避免被 knowledgeErrorStatus 静默降级为 400）
   "KNOWLEDGE_RECEIPT_EPOCH_MISMATCH",
   "KNOWLEDGE_RECEIPT_COVERAGE_EMPTY",
-  "KNOWLEDGE_RECEIPT_REVISION_DRIFT"
+  "KNOWLEDGE_RECEIPT_REVISION_DRIFT",
+  // FAL-10：区域无可信撤回水位/水位落后——读取已关闭，调用方必须按失败处理。
+  "KNOWLEDGE_REGION_WATERMARK_UNTRUSTED"
 ]);
 var FORBIDDEN_CODES = /* @__PURE__ */ new Set([
   // H04-01：发布/撤回/回滚/阶段推进是 operator 治理动作（无权限 = 403）。
@@ -12407,7 +12866,9 @@ var ROUTE_FORBIDDEN_CODES = /* @__PURE__ */ new Map([
   // KNW-19：taxonomy 登记是 operator/service 治理动作——主体种类不足按治理面语义回 403。
   ["/taxonomy/terms", /* @__PURE__ */ new Set(["KNOWLEDGE_TAXONOMY_NOT_ALLOWED"])],
   // PRJ-05：项目档案更正是 operator 治理动作——主体种类不足按治理面语义回 403。
-  ["/project-profile/corrections", /* @__PURE__ */ new Set(["KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED"])]
+  ["/project-profile/corrections", /* @__PURE__ */ new Set(["KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED"])],
+  // FAL-10：区域可信撤回水位是 operator/service 治理动作——主体种类不足按治理面语义回 403。
+  ["/revocation/watermark", /* @__PURE__ */ new Set(["KNOWLEDGE_VALIDATION_FORBIDDEN"])]
 ]);
 var ROUTE_CREATED_CODES = /* @__PURE__ */ new Set(["/scope/promote"]);
 function contextFrom(principal, body) {
@@ -12430,6 +12891,20 @@ function readPinnedConsumer(value) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof raw.subject !== "string" || !raw.subject.trim() || typeof raw.role !== "string" || !raw.role.trim() || typeof raw.purpose !== "string" || !raw.purpose.trim())
     throw new Error("KNOWLEDGE_CONSUMER_INVALID");
   return { subject: raw.subject, role: raw.role, purpose: raw.purpose };
+}
+function usageScopeFrom(value) {
+  if (value === void 0 || value === null || typeof value !== "object" || Array.isArray(value)) return void 0;
+  const raw = value;
+  const text3 = (key) => typeof raw[key] === "string" && raw[key].trim() !== "" ? raw[key] : void 0;
+  const scenarioId = text3("scenarioId");
+  const edcFamily = text3("edcFamily");
+  const purpose = text3("purpose");
+  if (scenarioId === void 0 && edcFamily === void 0 && purpose === void 0) return void 0;
+  return {
+    ...scenarioId !== void 0 ? { scenarioId } : {},
+    ...edcFamily !== void 0 ? { edcFamily } : {},
+    ...purpose !== void 0 ? { purpose } : {}
+  };
 }
 var ROUTES = {
   "/learning/capture-safe": (service, principal, body) => {
@@ -12481,10 +12956,14 @@ var ROUTES = {
     idempotencyKey: String(body.idempotencyKey ?? ""),
     draft: body.draft ?? {}
   }),
-  "/usage/run": (service, principal, body) => service.recordRunKnowledgeUsage(principal, {
-    runId: String(body.runId ?? ""),
-    usages: Array.isArray(body.usages) ? body.usages : []
-  }),
+  "/usage/run": (service, principal, body) => {
+    const scope = usageScopeFrom(body.scope);
+    return service.recordRunKnowledgeUsage(principal, {
+      runId: String(body.runId ?? ""),
+      usages: Array.isArray(body.usages) ? body.usages : [],
+      ...scope !== void 0 ? { scope } : {}
+    });
+  },
   // v11 DVP 母本模板注册表（缺陷 c）。register/pin=操作者/控制面动作（员工通道，走普通 authenticator）；
   // latest/list=生成端只读取值。租户一律来自连接身份，请求体不参与。
   "/templates/register": (service, principal, body) => service.templateRegister(principal, {
@@ -12793,7 +13272,13 @@ var ROUTES = {
       evidence: body.evidence,
       reason: body.reason
     });
-  }
+  },
+  // FAL-10：区域可信撤回水位登记——operator/service 治理动作；主体来自连接身份，不入请求体。
+  "/revocation/watermark": (service, principal, body) => service.recordRevocationWatermark(principal, {
+    orgId: String(body.orgId ?? ""),
+    region: String(body.region ?? ""),
+    watermark: Number(body.watermark)
+  })
 };
 function parseServicePresentation(request) {
   const raw = request.headers["x-dsh-service-presentation"];
@@ -13120,7 +13605,11 @@ var InProcessKnowledgeAccess = class {
     return Promise.resolve(
       this.service.recordRunKnowledgeUsage(
         { actorId: "service:platform-control", kind: "service" },
-        { runId: input.runId, usages: input.usages }
+        {
+          runId: input.runId,
+          usages: input.usages,
+          ...input.scope !== void 0 ? { scope: input.scope } : {}
+        }
       )
     );
   }
@@ -13725,6 +14214,9 @@ export {
   LEARNING_SIGNAL_HYPOTHESIS,
   PREFERENCE_KEYS,
   PinnedKnowledgeConsumer,
+  REGION_WATERMARK_UNTRUSTED,
+  RETRIEVAL_DICTIONARY_VERSION,
+  RETRIEVAL_PIPELINE_VERSION,
   RETRIEVAL_RANKINGS,
   REVOCATION_CODES,
   RUN_INPUT_MANIFEST_INVALID,
@@ -13737,6 +14229,8 @@ export {
   abstractionText,
   activationEvidence,
   adoptionGate,
+  applyRegionWatermarkSchema,
+  applyRetrievalCallSchema,
   assembleContext,
   assertSnapshotInScope,
   auditEventHash,
@@ -13745,6 +14239,7 @@ export {
   bindingEpochFor,
   buildAcceptanceSuite,
   buildBind,
+  buildRetrievalCall,
   buildRunInputManifest,
   buildUsageFact,
   canonical,
@@ -13761,6 +14256,7 @@ export {
   createApprovedAbstractionChecker,
   createClinicalRoleSnapshot,
   createKnowledgeServiceServer,
+  createRetrievalCallLedger,
   createSensitiveContentHygieneChecker,
   createSqliteAuthoritativeBindingRegistry,
   createValidationReceipt,
@@ -13818,6 +14314,9 @@ export {
   receiptDigest,
   reconcileCitations,
   recordWorkBaseline,
+  regionWatermarkRecord,
+  regionWatermarkState,
+  regionWatermarkVerdict,
   requestDigest,
   resolveEdcAuthority,
   resolveRoleBinding,
@@ -13827,6 +14326,7 @@ export {
   searchText,
   selectClinicalRoles,
   servicePresentationDenial,
+  translationFreshness,
   unknownFacts,
   usageRatio,
   validPreferenceOwner,

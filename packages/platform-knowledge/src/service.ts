@@ -115,6 +115,9 @@ import * as learningCasesModule from './learning-cases.js';
 import { dispatchLearningSignal, knowledgeStoreLearningCasePort, type LearningSignalKind } from './learning/learning-signal-dispatch.js';
 import type { LearningBudgetGate } from './learning/learning-budget-schema.js';
 import { buildUsageFact, type UsageFactKind } from './usage/usage-facts.js';
+import { buildRetrievalCall, type RetrievalCallRow } from './retrieval/retrieval-call-ledger.js';
+import { translationFreshness, type ReadableVerdict } from './i18n/translation-freshness.js';
+import { REGION_WATERMARK_UNTRUSTED, regionWatermarkVerdict } from './revocation/watermark.js';
 import * as feedbackLedgerModule from './feedback-ledger.js';
 import * as validationModule from './validation.js';
 import * as validationTaskModule from './validation-task.js';
@@ -160,6 +163,9 @@ export interface SearchOptions {
   /** KNW-23：固定读的上下文预算（只在 searchPinned / searchPinnedForRun / readPinned 生效）；
    *  缺省不装配预算清单，保持既有返回形状。 */
   budget?: ContextBudget;
+  /** KNW-13：运行范围维度（场景/EDC 族/用途）。给出即随检索与装入事实入账；缺省按 UNKNOWN，
+   *  不由服务按默认值补齐。 */
+  scope?: { scenarioId?: string; edcFamily?: string; purpose?: string };
 }
 /** Freeze copied JSON metadata recursively; execution receives its own mutable clone. */
 function freezeMetadata<T>(value: T): T {
@@ -789,6 +795,41 @@ export class KnowledgeService {
   private rejectLegacyExperienceWrite(): void {
     throw new Error('KNOWLEDGE_SAFE_ABSTRACT_REQUIRED');
   }
+  /** FAL-10：登记区域可信撤回水位（operator/service 治理动作）。只升不降；
+   *  区域有撤回台账而水位缺失或落后时，相关读取一律关闭。 */
+  recordRevocationWatermark(
+    principal: KnowledgePrincipal,
+    input: { orgId: string; region: string; watermark: number },
+  ): { orgId: string; region: string; watermark: number; raised: boolean } {
+    if (principal.kind !== 'operator' && principal.kind !== 'service') {
+      throw new Error('KNOWLEDGE_VALIDATION_FORBIDDEN');
+    }
+    if (typeof input?.orgId !== 'string' || !input.orgId.trim()) throw new Error('KNOWLEDGE_WATERMARK_INVALID');
+    if (typeof input?.region !== 'string' || !input.region.trim()) throw new Error('KNOWLEDGE_WATERMARK_INVALID');
+    if (!Number.isSafeInteger(input.watermark) || input.watermark < 0) throw new Error('KNOWLEDGE_WATERMARK_INVALID');
+    // 跨租户不能替别人登记水位：主体带 orgId/region 时必须与入参一致。
+    if (principal.orgId !== undefined && principal.orgId !== input.orgId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    if (principal.region !== undefined && principal.region !== input.region) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    const recorded = this.store.regionWatermarkRecord(input.orgId, input.region, input.watermark, new Date().toISOString());
+    return { orgId: input.orgId, region: input.region, ...recorded };
+  }
+  /** FAL-10：读侧守卫——区域撤回台账存在而可信水位缺失/落后即关闭读取（fail-closed）。 */
+  private assertRegionWatermarkOpen(context: KnowledgeContext): void {
+    const verdict = regionWatermarkVerdict(
+      this.store.regionRevocationState(context.orgId ?? '', context.region ?? ''),
+    );
+    if (verdict.status === 'CLOSED') throw new Error(REGION_WATERMARK_UNTRUSTED);
+  }
+  /** KNW-24：可读版本（译文/可读摘要）判定——可读文本的来源修订或摘要版本对不上时，
+   *  该可读版本生成的结论必须停止（回获准原文定位或等人确认）。不存在/无权仍按不存在掩蔽。 */
+  readableFreshness(context: KnowledgeContext, id: string, revision?: number): {
+    knowledgeId: string;
+    revision: number;
+    readable: ReadableVerdict;
+  } {
+    const record = this.get(context, id, revision);
+    return { knowledgeId: record.knowledgeId, revision: record.revision, readable: translationFreshness(record) };
+  }
   capture(context: KnowledgeContext & RunBindingEdcSource, value: KnowledgeDraft | SafeSeed, expectedRevision = 0): KnowledgeRecord {
     // L01-C：学习闭环可被运行时停用；停用只关经验写入，插件种子导入（importSeeds 自有路径）
     // 与普通检索/验证/消费不受影响。
@@ -1329,6 +1370,8 @@ export class KnowledgeService {
   ) {
     validateContext(context);
     this.boundSnapshot(context, snapshot);
+    // FAL-10：区域没有可信撤回水位时关闭有关读取——缓存/内嵌快照命中同样不豁免。
+    this.assertRegionWatermarkOpen(context);
     // PRJ-06：档案不做项目相似度检索——检索选项出现相似度键（similarProject/projectCluster/projectSimilarity）即拒绝。
     assertNoProjectSimilarity(options);
     const { offset = 0, limit = 20 } = options;
@@ -1563,6 +1606,8 @@ export class KnowledgeService {
     );
     // KNW-13：Run 绑定内检索的命中/装入事实入账。
     this.recordRetrievalUsageFacts(runId, result, options);
+    // KNW-23：检索调用账（legacy 内嵌快照没有中心绑定，bindId 留空）。
+    this.recordRetrievalCall(runId, options, result, { snapshotDigest: resolved.snapshot.snapshotDigest });
     return result;
   }
   private frameReadPinned(
@@ -1622,6 +1667,11 @@ export class KnowledgeService {
       const guarded = this.applyConsumptionGuard(boundContext, input, result, context);
       // KNW-13：命中/装入事实按 Run 入账（消费许可拒绝的条目不进结果，也不记命中）。
       this.recordRetrievalUsageFacts(input.runId, guarded, options);
+      // KNW-23：检索调用账按绑定记录（query/filters 取合并后的实际入参）。
+      this.recordRetrievalCall(input.runId, merged, guarded, {
+        bindId: bind.bindId,
+        snapshotDigest: bind.snapshot.snapshotDigest,
+      });
       return this.frameReadPinned(
         {
           bindId: bind.bindId,
@@ -1644,6 +1694,8 @@ export class KnowledgeService {
     );
     const guarded = this.applyConsumptionGuard(bound, input, result, context);
     this.recordRetrievalUsageFacts(input.runId, guarded, options);
+    // KNW-23：legacy 内嵌快照的检索调用账（无中心绑定）。
+    this.recordRetrievalCall(input.runId, merged, guarded, { snapshotDigest: resolved.snapshot.snapshotDigest });
     return this.frameReadPinned(
       { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
       guarded,
@@ -2629,6 +2681,7 @@ export class KnowledgeService {
     roleId: string;
     knowledge?: { knowledgeId: string; revision: number };
     artifact?: { artifactId: string; revision: number };
+    scope?: { scenarioId?: string; edcFamily?: string; purpose?: string };
     observedAt?: string;
     evidenceRef?: string;
   }): void {
@@ -2643,10 +2696,57 @@ export class KnowledgeService {
       roleId: input.roleId,
       ...(input.knowledge !== undefined ? { knowledge: input.knowledge } : {}),
       ...(input.artifact !== undefined ? { artifact: input.artifact } : {}),
+      ...(input.scope !== undefined ? { scope: input.scope } : {}),
       observation,
     });
     if (!fact) throw new Error('USAGE_FACT_INVALID');
     this.store.usageFactRecord(fact);
+  }
+  /** KNW-23：一次检索调用的账（query/filters、绑定、命中与装入清单）。
+   *  只记标识与选项：知识正文不落账；未声明的维度留空，不按默认值补齐。 */
+  private recordRetrievalCall(
+    runId: string,
+    options: SearchOptions,
+    result: {
+      items: ReadonlyArray<{ knowledgeId: string; revision: number }>;
+      resultDigest: string;
+      contextAssembly?: { loaded: ReadonlyArray<{ knowledgeId: string; revision: number }> };
+    },
+    meta: { bindId?: string; snapshotDigest: string },
+  ): void {
+    this.store.retrievalCallRecord(
+      buildRetrievalCall({
+        callId: randomUUID(),
+        runId,
+        roleId: options.viewerKind ?? 'agent',
+        ...(meta.bindId !== undefined ? { bindId: meta.bindId } : {}),
+        snapshotDigest: meta.snapshotDigest,
+        ...(options.query !== undefined ? { query: options.query } : {}),
+        filters: {
+          ...(options.topics !== undefined ? { topics: [...options.topics] } : {}),
+          ...(options.states !== undefined ? { states: [...options.states] } : {}),
+          ...(options.scenarioFamilies !== undefined ? { scenarioFamilies: [...options.scenarioFamilies] } : {}),
+          ...(options.viewerKind !== undefined ? { viewerKind: options.viewerKind } : {}),
+          ...(options.jurisdiction !== undefined ? { jurisdiction: options.jurisdiction } : {}),
+          ...(options.offset !== undefined ? { offset: options.offset } : {}),
+          ...(options.limit !== undefined ? { limit: options.limit } : {}),
+          ...(options.budget !== undefined ? { budget: options.budget } : {}),
+          ...(options.scope !== undefined ? { scope: options.scope } : {}),
+        },
+        resultDigest: result.resultDigest,
+        hits: result.items.map((item) => ({ knowledgeId: item.knowledgeId, revision: item.revision })),
+        loaded: (result.contextAssembly?.loaded ?? []).map((item) => ({
+          knowledgeId: item.knowledgeId,
+          revision: item.revision,
+        })),
+        at: new Date().toISOString(),
+      }),
+    );
+  }
+  /** KNW-23：按 Run 读回检索调用账（只读）。 */
+  retrievalCalls(runId: string): RetrievalCallRow[] {
+    identifier(runId);
+    return this.store.retrievalCallsFor(runId);
   }
   /** KNW-13：固定读命中/装入事实——被检索与装入上下文分开记，命中未使用可从账本拆分。 */
   private recordRetrievalUsageFacts(
@@ -2666,6 +2766,7 @@ export class KnowledgeService {
         runId,
         roleId,
         knowledge: { knowledgeId: item.knowledgeId, revision: item.revision },
+        ...(options.scope !== undefined ? { scope: options.scope } : {}),
         observedAt: at,
         evidenceRef: `retrieval:${result.resultDigest}`,
       });
@@ -2676,6 +2777,7 @@ export class KnowledgeService {
         runId,
         roleId,
         knowledge: { knowledgeId: entry.knowledgeId, revision: entry.revision },
+        ...(options.scope !== undefined ? { scope: options.scope } : {}),
         observedAt: at,
         evidenceRef: `context-assembly:${result.resultDigest}`,
       });
@@ -2742,7 +2844,12 @@ export class KnowledgeService {
    *  这是评估“失败率/纠后使用”所需的跨服务读取通道（L01-C §7.3），以 L01 允许的审计关系形式存在。 */
   recordRunKnowledgeUsage(
     principal: KnowledgePrincipal,
-    input: { runId: string; usages: Array<{ knowledgeId: string; revision: number; outcome: RunKnowledgeOutcome }> },
+    input: {
+      runId: string;
+      usages: Array<{ knowledgeId: string; revision: number; outcome: RunKnowledgeOutcome }>;
+      /** KNW-13：运行范围维度（场景/EDC 族/用途）；缺省按 UNKNOWN，不由服务补默认值。 */
+      scope?: { scenarioId?: string; edcFamily?: string; purpose?: string };
+    },
   ): { recorded: number } {
     identifier(principal.actorId);
     if (principal.kind !== 'service') throw new Error('KNOWLEDGE_RUN_USAGE_NOT_ALLOWED');
@@ -2773,6 +2880,7 @@ export class KnowledgeService {
         runId: row.runId,
         roleId: 'service',
         knowledge: { knowledgeId: row.knowledgeId, revision: row.revision },
+        ...(input.scope !== undefined ? { scope: input.scope } : {}),
         observedAt: row.recordedAt,
         evidenceRef: `run-usage:${row.runId}:${row.outcome}`,
       });

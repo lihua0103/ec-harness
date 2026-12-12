@@ -11,6 +11,49 @@ const CODE_SHAPE = /^[A-Z][A-Z0-9]+(_[A-Z0-9]+)+$/;
 const ERROR_FIRST_ARGUMENT = /\bnew\s+([A-Za-z_$][\w$]*)\s*\(\s*(['"])([A-Z][A-Z0-9_]*)\2/g;
 // 对象字面量 code 属性：code: '…' 或 code: "…"；异常目录用 faultCode: '…' 登记同一个码。
 const CODE_PROPERTY = /\b(?:faultCode|code)\s*:\s*(['"])([A-Z][A-Z0-9_]*)\1/g;
+// Run 失败/未知事件：{ type: 'fail' | 'unknown', reason: '…' }（runs.apply 的原因码字面量）。
+const FAIL_EVENT = /\btype\s*:\s*(['"])(?:fail|unknown)\1/;
+const REASON_KEY = /\breason\s*:/;
+const CODE_QUOTED = /(['"])([A-Z][A-Z0-9_]+)\1/g;
+/** 取 reason 的值表达式原文：从 reason: 之后走到同层的 , 或 }（引号内的分隔符不算）。
+ *  模板串里的三元/拼接也算同一个值，因此其中出现的码全部收进清单。 */
+function reasonSegment(text, start) {
+  let quote = '';
+  let depth = 0;
+  let out = '';
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote !== '') {
+      out += ch;
+      if (ch === '\\') {
+        out += text[i + 1] ?? '';
+        i += 1;
+      } else if (ch === quote) {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+      out += ch;
+      continue;
+    }
+    if (ch === '}') {
+      if (depth === 0) break;
+      depth -= 1;
+      out += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) break;
+    out += ch;
+  }
+  return out;
+}
 
 /** 构造名以 Error 结尾才视为错误构造（排除 new URL/new Date 等非错误类型）。 */
 function isErrorConstructor(name) {
@@ -43,6 +86,22 @@ function collectFromFile(file, relativeFile, out) {
       if (!CODE_SHAPE.test(code)) continue;
       out.push({ code, file: relativeFile, line: index + 1, form: 'code-property' });
     }
+    // FAL-14：Run 失败/未知事件的 reason 值（含跨行对象与模板串里的三元分支）。
+    const event = FAIL_EVENT.exec(line);
+    if (event !== null) {
+      const window = lines.slice(index, index + 4).join('\n');
+      const at = window.search(REASON_KEY);
+      if (at >= 0) {
+        const keyLength = REASON_KEY.exec(window.slice(at))[0].length;
+        const segment = reasonSegment(window, at + keyLength);
+        for (const match of segment.matchAll(CODE_QUOTED)) {
+          const code = match[2];
+          if (!CODE_SHAPE.test(code)) continue;
+          const lineOffset = window.slice(0, at + match.index).split('\n').length - 1;
+          out.push({ code, file: relativeFile, line: index + 1 + lineOffset, form: 'run-failure-reason' });
+        }
+      }
+    }
   });
 }
 
@@ -66,5 +125,12 @@ export function scanReasonCodes(root, dirs) {
     }
   }
   results.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.code.localeCompare(b.code));
-  return results;
+  // 同一位置可能被多种写法命中（同一字面量既是 code 属性又是失败原因），按位置去重。
+  const seen = new Set();
+  return results.filter((item) => {
+    const key = `${item.code}\u0000${item.file}\u0000${item.line}\u0000${item.form}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

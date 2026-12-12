@@ -22,6 +22,13 @@ export type FactObservation =
   | { observed: true; at: string; evidenceRef: string }
   | { observed: false };
 
+/** 事实的运行范围维度（KNW-13）：场景、EDC 族与用途；任一缺观测即不写该键（按 UNKNOWN 读）。 */
+export interface UsageFactScope {
+  scenarioId?: string;
+  edcFamily?: string;
+  purpose?: string;
+}
+
 /** 知识使用事实：绑定 Run、角色与可选的知识/工件修订。 */
 export interface UsageFact {
   factId: string;
@@ -30,6 +37,7 @@ export interface UsageFact {
   roleId: string;
   knowledge?: { knowledgeId: string; revision: number };
   artifact?: { artifactId: string; revision: number };
+  scope?: UsageFactScope;
   observation: FactObservation;
 }
 
@@ -76,6 +84,7 @@ export function buildUsageFact(input: {
   roleId: string;
   knowledge?: { knowledgeId: string; revision: number };
   artifact?: { artifactId: string; revision: number };
+  scope?: UsageFactScope;
   observation: FactObservation;
 }): UsageFact | null {
   if (!USAGE_FACT_KINDS.has(input.kind)) return null;
@@ -86,6 +95,17 @@ export function buildUsageFact(input: {
   const artifact = input.artifact === undefined
     ? undefined
     : { artifactId: input.artifact.artifactId, revision: input.artifact.revision };
+  // KNW-13：三个范围维度缺观测即不写键——不补默认值，读回按 UNKNOWN 处理。
+  const scope: UsageFactScope | undefined = input.scope === undefined
+    ? undefined
+    : {
+      ...(input.scope.scenarioId !== undefined && !isBlank(input.scope.scenarioId)
+        ? { scenarioId: input.scope.scenarioId } : {}),
+      ...(input.scope.edcFamily !== undefined && !isBlank(input.scope.edcFamily)
+        ? { edcFamily: input.scope.edcFamily } : {}),
+      ...(input.scope.purpose !== undefined && !isBlank(input.scope.purpose)
+        ? { purpose: input.scope.purpose } : {}),
+    };
   const observation: FactObservation = input.observation.observed
     ? { observed: true, at: input.observation.at, evidenceRef: input.observation.evidenceRef }
     : { observed: false };
@@ -96,6 +116,7 @@ export function buildUsageFact(input: {
     roleId: input.roleId,
     knowledge,
     artifact,
+    ...(scope === undefined || Object.keys(scope).length === 0 ? {} : { scope }),
     observation,
   });
 }

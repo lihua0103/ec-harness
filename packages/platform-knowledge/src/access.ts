@@ -52,6 +52,8 @@ export interface ValidationOutcomeReport {
 export interface KnowledgeRunUsageInput {
   runId: string;
   usages: Array<{ knowledgeId: string; revision: number; outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' }>;
+  /** KNW-13：运行范围维度（场景/EDC 族/用途）；缺省即缺观测，不由服务补默认值。 */
+  scope?: { scenarioId?: string; edcFamily?: string; purpose?: string };
 }
 
 /** KT-3：规则级采用账入参——规则 → 知识目标（含内容摘要）+ 产物 locator + 矩阵摘要。
@@ -406,7 +408,11 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     return Promise.resolve(
       this.service.recordRunKnowledgeUsage(
         { actorId: 'service:platform-control', kind: 'service' },
-        { runId: input.runId, usages: input.usages },
+        {
+          runId: input.runId,
+          usages: input.usages,
+          ...(input.scope !== undefined ? { scope: input.scope } : {}),
+        },
       ),
     );
   }

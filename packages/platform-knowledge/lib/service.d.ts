@@ -30,6 +30,8 @@ import { type DraftedSuite } from './validation/suite-drafting.js';
 import { type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord, type PluginContribution, type State, type ValidationSuite } from './schema.js';
 import * as releaseModule from './release.js';
 import * as reviewModule from './review.js';
+import { type RetrievalCallRow } from './retrieval/retrieval-call-ledger.js';
+import { type ReadableVerdict } from './i18n/translation-freshness.js';
 import * as validationTaskModule from './validation-task.js';
 import * as scopePromotionModule from './scope-promotion/promote.js';
 import * as businessDecisionModule from './consumption/business-decision.js';
@@ -62,6 +64,13 @@ export interface SearchOptions {
     /** KNW-23：固定读的上下文预算（只在 searchPinned / searchPinnedForRun / readPinned 生效）；
      *  缺省不装配预算清单，保持既有返回形状。 */
     budget?: ContextBudget;
+    /** KNW-13：运行范围维度（场景/EDC 族/用途）。给出即随检索与装入事实入账；缺省按 UNKNOWN，
+     *  不由服务按默认值补齐。 */
+    scope?: {
+        scenarioId?: string;
+        edcFamily?: string;
+        purpose?: string;
+    };
 }
 /** V-02 结构核验失败 → D05 登记码；未登记的形态错误统一以 KNOWLEDGE_RECEIPT_REJECTED:<reason> 拒绝（400）。 */
 export declare class KnowledgeService {
@@ -194,6 +203,27 @@ export declare class KnowledgeService {
     private visible;
     get(context: KnowledgeContext, id: string, revision?: number): KnowledgeRecord;
     private rejectLegacyExperienceWrite;
+    /** FAL-10：登记区域可信撤回水位（operator/service 治理动作）。只升不降；
+     *  区域有撤回台账而水位缺失或落后时，相关读取一律关闭。 */
+    recordRevocationWatermark(principal: KnowledgePrincipal, input: {
+        orgId: string;
+        region: string;
+        watermark: number;
+    }): {
+        orgId: string;
+        region: string;
+        watermark: number;
+        raised: boolean;
+    };
+    /** FAL-10：读侧守卫——区域撤回台账存在而可信水位缺失/落后即关闭读取（fail-closed）。 */
+    private assertRegionWatermarkOpen;
+    /** KNW-24：可读版本（译文/可读摘要）判定——可读文本的来源修订或摘要版本对不上时，
+     *  该可读版本生成的结论必须停止（回获准原文定位或等人确认）。不存在/无权仍按不存在掩蔽。 */
+    readableFreshness(context: KnowledgeContext, id: string, revision?: number): {
+        knowledgeId: string;
+        revision: number;
+        readable: ReadableVerdict;
+    };
     capture(context: KnowledgeContext & RunBindingEdcSource, value: KnowledgeDraft | SafeSeed, expectedRevision?: number): KnowledgeRecord;
     /** KA12：从可信运行事件自动提炼候选。事件由平台/Worker 提供，模型只可补充方法语义；
      *  runId 与摘要不可由模型自报为“已验证”。候选仍为 CANDIDATE，激活仍走 claims/coverage。 */
@@ -908,6 +938,11 @@ export declare class KnowledgeService {
     private learningBudgetGate;
     /** KNW-13：一条知识使用事实入账。给出时间与回执引用才算可观测，否则按未知落库。 */
     private recordUsageFact;
+    /** KNW-23：一次检索调用的账（query/filters、绑定、命中与装入清单）。
+     *  只记标识与选项：知识正文不落账；未声明的维度留空，不按默认值补齐。 */
+    private recordRetrievalCall;
+    /** KNW-23：按 Run 读回检索调用账（只读）。 */
+    retrievalCalls(runId: string): RetrievalCallRow[];
     /** KNW-13：固定读命中/装入事实——被检索与装入上下文分开记，命中未使用可从账本拆分。 */
     private recordRetrievalUsageFacts;
     private feedbackDeps;
@@ -951,6 +986,12 @@ export declare class KnowledgeService {
             revision: number;
             outcome: RunKnowledgeOutcome;
         }>;
+        /** KNW-13：运行范围维度（场景/EDC 族/用途）；缺省按 UNKNOWN，不由服务补默认值。 */
+        scope?: {
+            scenarioId?: string;
+            edcFamily?: string;
+            purpose?: string;
+        };
     }): {
         recorded: number;
     };

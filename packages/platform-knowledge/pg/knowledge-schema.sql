@@ -512,6 +512,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS kuf_natural
 
 CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);
 
+-- KNW-13：使用事实的运行范围维度（场景/EDC 族/用途）；缺观测落空串，读回不补值。
+CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(
+    fact_id TEXT PRIMARY KEY,
+    scenario_id TEXT NOT NULL DEFAULT '',
+    edc_family TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT ''
+  );
+
 CREATE TABLE IF NOT EXISTS learning_budget(
     scope_id TEXT PRIMARY KEY,
     total_cases BIGINT NOT NULL CHECK(total_cases >= 0),

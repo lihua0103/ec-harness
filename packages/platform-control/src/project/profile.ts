@@ -55,12 +55,16 @@ export interface SourceRevision {
 
 export type ProfileStatus = 'draft' | 'confirmed';
 
-/** PRJ-08：版本适用分片与业务生效时点；缺省＝全部中心、无生效限制。 */
+/** PRJ-08：版本适用分片与业务生效时点。未声明适用范围＝UNKNOWN，不按「全中心全时点」
+ *  自动采用；要显式声明全部中心须写通配 `'*'`。 */
 export interface ProfileApplicability {
   readonly centerIds?: readonly string[];
   readonly effectiveFrom?: string;
   readonly effectiveTo?: string;
 }
+
+/** PRJ-08：适用范围判定三态。 */
+export type ProfileApplicabilityVerdict = 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN';
 
 /** 一个档案版本。旧版本永不改写：重抽只追加 version + 1 的新对象。 */
 export interface ProjectProfileVersion {
@@ -190,14 +194,26 @@ export function detectSourceRevisionChange(
   return { reExtractRequired: changedSources.length > 0, changedSources };
 }
 
-/** PRJ-08：按中心与业务时点判定版本适用性；缺省全中心、无时限。 */
-export function profileAppliesToCenter(version: ProjectProfileVersion, centerId: string, at: string): boolean {
+/** PRJ-08：按中心与业务时点判定版本适用性。未声明适用范围返回 UNKNOWN（不自动采用）；
+ *  显式 `'*'` 表示全部中心；生效时点为闭区间。 */
+export function centerApplicabilityOf(
+  version: Pick<ProjectProfileVersion, 'applicability'>,
+  centerId: string,
+  at: string,
+): ProfileApplicabilityVerdict {
   const scope = version.applicability;
-  if (!scope) return true;
-  if (scope.centerIds && !scope.centerIds.includes(centerId)) return false;
-  if (scope.effectiveFrom && at < scope.effectiveFrom) return false;
-  if (scope.effectiveTo && at > scope.effectiveTo) return false;
-  return true;
+  if (scope === undefined) return 'UNKNOWN';
+  if (scope.centerIds !== undefined && !scope.centerIds.includes('*') && !scope.centerIds.includes(centerId)) {
+    return 'NOT_APPLICABLE';
+  }
+  if (scope.effectiveFrom && at < scope.effectiveFrom) return 'NOT_APPLICABLE';
+  if (scope.effectiveTo && at > scope.effectiveTo) return 'NOT_APPLICABLE';
+  return 'APPLICABLE';
+}
+
+/** PRJ-08：按中心与业务时点判定版本适用性；只有明确适用才返回 true，未声明按不适用处理。 */
+export function profileAppliesToCenter(version: ProjectProfileVersion, centerId: string, at: string): boolean {
+  return centerApplicabilityOf(version, centerId, at) === 'APPLICABLE';
 }
 
 /** 抽取器：给定新来源修订，返回十字段（形状由 validateProfileFields 校验）。 */
@@ -245,6 +261,7 @@ interface ProjectProfileRow {
   confidence: string;
   status: ProfileStatus;
   created_at: string;
+  applicability: string | null;
 }
 
 /** 档案版本的持久化入口：只追加新版本，旧版本保持只读；不触碰控制面 store.ts。 */
@@ -256,14 +273,14 @@ export class ProjectProfileStore {
   /** 取某项目的最新版本；没有档案返回 undefined。 */
   latest(projectId: string): ProjectProfileVersion | undefined {
     const row = this.db
-      .prepare('SELECT project_id, version, profile, confidence, status, created_at FROM project_profile WHERE project_id = ? ORDER BY version DESC LIMIT 1')
+      .prepare('SELECT project_id, version, profile, confidence, status, created_at, applicability FROM project_profile WHERE project_id = ? ORDER BY version DESC LIMIT 1')
       .get(projectId) as ProjectProfileRow | undefined;
     return row === undefined ? undefined : this.decode(row);
   }
 
   get(projectId: string, version: number): ProjectProfileVersion | undefined {
     const row = this.db
-      .prepare('SELECT project_id, version, profile, confidence, status, created_at FROM project_profile WHERE project_id = ? AND version = ?')
+      .prepare('SELECT project_id, version, profile, confidence, status, created_at, applicability FROM project_profile WHERE project_id = ? AND version = ?')
       .get(projectId, version) as ProjectProfileRow | undefined;
     return row === undefined ? undefined : this.decode(row);
   }
@@ -276,22 +293,60 @@ export class ProjectProfileStore {
     return rows.map((row) => row.version);
   }
 
+  /** PRJ-08：把某中心钉到某档案版本（版本必须已登记）；同中心重复绑定覆盖旧绑定。
+   *  不同中心可以各钉不同版本。 */
+  bindCenter(projectId: string, centerId: string, version: number, boundBy: string, boundAt: string): void {
+    if (typeof centerId !== 'string' || !centerId.trim()) throw invalid('centerId');
+    if (typeof boundBy !== 'string' || !boundBy.trim()) throw invalid('boundBy');
+    if (this.get(projectId, version) === undefined) {
+      throw new PlatformError('PROJECT_PROFILE_VERSION_NOT_FOUND', `${projectId}@${version}`);
+    }
+    this.db.prepare(
+      `INSERT INTO project_profile_center_bindings(project_id,center_id,version,bound_by,bound_at)
+       VALUES(?,?,?,?,?)
+       ON CONFLICT(project_id,center_id) DO UPDATE SET version=excluded.version,
+         bound_by=excluded.bound_by, bound_at=excluded.bound_at`,
+    ).run(projectId, centerId.trim(), version, boundBy.trim(), boundAt);
+  }
+
+  /** PRJ-08：某中心当前钉住的版本号；未绑定返回 undefined（不回落最新版本）。 */
+  centerVersion(projectId: string, centerId: string): number | undefined {
+    const row = this.db.prepare(
+      'SELECT version FROM project_profile_center_bindings WHERE project_id=? AND center_id=?',
+    ).get(projectId, centerId) as { version: number } | undefined;
+    return row === undefined ? undefined : Number(row.version);
+  }
+
+  /** PRJ-08：某中心当前钉住的档案版本；未绑定或版本缺失返回 undefined，绝不代用最新版本。 */
+  forCenter(projectId: string, centerId: string): ProjectProfileVersion | undefined {
+    const version = this.centerVersion(projectId, centerId);
+    return version === undefined ? undefined : this.get(projectId, version);
+  }
+
   /** 追加一个档案版本；同项目同版本号重复登记拒绝（版本只增不改）。 */
-  append(profile: ProjectProfileVersion): void {
-    if (!Number.isInteger(profile.version) || profile.version < 1) throw invalid('version');
+  append(profile: ProjectProfileVersion): void {    if (!Number.isInteger(profile.version) || profile.version < 1) throw invalid('version');
     const fields = validateProfileFields(profile.fields);
     const confidence: Record<string, number> = {};
     for (const key of PROFILE_FIELD_KEYS) confidence[key] = fields[key].confidence;
     try {
       this.db
-        .prepare('INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(profile.projectId, profile.version, JSON.stringify(fields), JSON.stringify(confidence), profile.status, profile.createdAt);
+        .prepare('INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(
+          profile.projectId,
+          profile.version,
+          JSON.stringify(fields),
+          JSON.stringify(confidence),
+          profile.status,
+          profile.createdAt,
+          profile.applicability === undefined ? null : JSON.stringify(profile.applicability),
+        );
     } catch (error) {
       throw new PlatformError('PROJECT_PROFILE_VERSION_EXISTS', `${profile.projectId}@${profile.version}`);
     }
   }
 
-  /** 来源修订由十字段里的 protocolVersion / alsVersion 还原（与抽取字段同源）。 */
+  /** 来源修订由十字段里的 protocolVersion / alsVersion 还原（与抽取字段同源）。
+   *  PRJ-08：适用范围随版本一起读回；历史行没有该列值时为 undefined（按 UNKNOWN 判定）。 */
   private decode(row: ProjectProfileRow): ProjectProfileVersion {
     const fields = validateProfileFields(JSON.parse(row.profile));
     return {
@@ -303,6 +358,9 @@ export class ProjectProfileStore {
         protocolVersion: fields.protocolVersion.value ?? '',
         alsVersion: fields.alsVersion.value ?? '',
       },
+      ...(row.applicability === null || row.applicability === undefined
+        ? {}
+        : { applicability: JSON.parse(row.applicability) as ProfileApplicability }),
       createdAt: row.created_at,
     };
   }

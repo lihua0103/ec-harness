@@ -589,6 +589,14 @@ begin
 
   CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);
 
+  -- KNW-13：使用事实的运行范围维度（场景/EDC 族/用途）；缺观测落空串，读回不补值。
+        CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(
+          fact_id TEXT PRIMARY KEY,
+          scenario_id TEXT NOT NULL DEFAULT '',
+          edc_family TEXT NOT NULL DEFAULT '',
+          purpose TEXT NOT NULL DEFAULT ''
+        );
+
   -- KNW-05：学习预算表（手工补入，与 SQLite learning-budget-schema.ts 列/约束对齐）。
         -- scope_id 为预算作用域；成功轮占比上限 cap_pct 默认 20，只能调低。
         CREATE TABLE IF NOT EXISTS learning_budget(

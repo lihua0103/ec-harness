@@ -5,6 +5,8 @@ import { type ListTermsQuery, type ResolveTermQuery, type TaxonomyTermInput, typ
 import { type ProfileAuditRow, type ProfileCorrectionInput, type ProfileCorrectionResult } from './profile/correction.js';
 import { type ConsumptionStore } from './consumption/consumption-store.js';
 import { type BusinessOwnerBindingStore } from './consumption/business-owners.js';
+import { type RetrievalCallRow } from './retrieval/retrieval-call-ledger.js';
+import { type RegionWatermarkState } from './revocation/watermark.js';
 import type { UsageFact } from './usage/usage-facts.js';
 import { type LearningBudgetGate } from './learning/learning-budget-schema.js';
 import { type ProfileConfirmInput, type RetrievalProfile } from './profile/confirm.js';
@@ -648,6 +650,10 @@ export declare class KnowledgeStore {
     usageFactRecord(fact: UsageFact): boolean;
     /** KNW-13：按 Run 读回使用事实（只读，含缺观测的未知事实）。 */
     usageFactsFor(runId: string): UsageFact[];
+    /** KNW-23：检索调用事实入账（幂等：同 call_id 重复写返回 false）。 */
+    retrievalCallRecord(call: RetrievalCallRow): boolean;
+    /** KNW-23：按 Run 读回检索调用账（query/filters/版本/绑定/命中/装入）。 */
+    retrievalCallsFor(runId: string): RetrievalCallRow[];
     /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
     runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void;
     /** KT-3：某 Run 的规则级采用账（评审者从规则行回查"用了哪版知识、落在哪个文件哪一格"）。 */
@@ -877,6 +883,13 @@ export declare class KnowledgeStore {
     /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）；
      *  同一事务内写 KNW-28 墓碑，记录水位、在途阻断（发布条目清单）与接收者。 */
     releaseWithdraw(releaseId: string, entries: KnowledgeReleaseEntry[], reason: string, code?: RevocationCode): void;
+    /** FAL-10：区域撤回台账与可信水位现状（读侧守卫用；只读）。 */
+    regionRevocationState(orgId: string, region: string): RegionWatermarkState;
+    /** FAL-10：登记区域可信撤回水位（只升不降）。 */
+    regionWatermarkRecord(orgId: string, region: string, watermark: number, recordedAt: string): {
+        watermark: number;
+        raised: boolean;
+    };
     /** KNW-28：撤回墓碑查询；不传 releaseId 时返回全部（按撤回时间倒序）。 */
     releaseTombstones(releaseId?: string): ReleaseTombstoneRow[];
     /** KNW-30：分诊决定登记（UPSERT）——同一 caseId 重复登记覆盖为最新决定；created_at 保留首次落库时刻。 */

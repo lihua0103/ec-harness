@@ -27,10 +27,15 @@ const profile = (): ProjectProfile => ({
   alsVersion: high('als-1'),
 });
 
-test('PRJ-08: 未声明适用范围时对全部中心与任意时点适用', () => {
-  assert.equal(profileAppliesToCenter(undefined, 'center-a', '2026-06-01'), true);
+test('PRJ-08: 未声明适用范围按 UNKNOWN 拒绝，不按全中心全时点自动采用', () => {
+  assert.equal(profileAppliesToCenter(undefined, 'center-a', '2026-06-01'), false);
   assert.deepEqual(gateOnProfile(profile(), 'applicability', { centerId: 'center-b', at: '2030-01-01' }),
-    { allowed: true, pending: [] });
+    { allowed: false, pending: [], applicability: 'UNKNOWN' });
+  // 显式声明全部中心才放行。
+  assert.equal(profileAppliesToCenter({ centerIds: ['*'] }, 'center-a', '2026-06-01'), true);
+  assert.deepEqual(gateOnProfile(profile(), 'applicability', {
+    applicability: { centerIds: ['*'] }, centerId: 'center-b', at: '2030-01-01',
+  }), { allowed: true, pending: [], applicability: 'APPLICABLE' });
 });
 
 test('PRJ-08: 限定 centerIds 后非匹配中心被拒', () => {
@@ -38,7 +43,7 @@ test('PRJ-08: 限定 centerIds 后非匹配中心被拒', () => {
   assert.equal(profileAppliesToCenter(scope, 'center-a', '2026-06-01'), true);
   assert.equal(profileAppliesToCenter(scope, 'center-b', '2026-06-01'), false);
   assert.deepEqual(gateOnProfile(profile(), 'applicability', { applicability: scope, centerId: 'center-b', at: '2026-06-01' }),
-    { allowed: false, pending: [] });
+    { allowed: false, pending: [], applicability: 'NOT_APPLICABLE' });
 });
 
 test('PRJ-08: 业务生效时点之前/之内/之后判定正确', () => {

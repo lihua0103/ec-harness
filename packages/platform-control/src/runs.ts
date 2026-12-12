@@ -226,6 +226,10 @@ export class RunRepository {
       const ledger = RunLedger.fromSnapshot(current.snapshot);
       const snapshot = ledger.apply(event, expectedRevision);
       const next = this.store.runUpdate(snapshot, expectedRevision, event, actor);
+      // FAL-12：退避重派前先给旧 launch 落失败回执（retry 会清掉 launchId，不能事后补）。
+      if (event.type === 'retry' && current.snapshot.launchId !== undefined) {
+        this.store.attemptUpdate(current.snapshot.launchId, 'FAILED', event.reason);
+      }
       // Launch intent is persisted by the supervisor before spawn; here we only advance its state.
       if (snapshot.launchId && event.type !== 'dispatch') {
         if (event.type === 'started') this.store.attemptUpdate(snapshot.launchId, 'RUNNING');

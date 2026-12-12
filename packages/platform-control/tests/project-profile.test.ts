@@ -10,8 +10,10 @@ import {
   PROFILE_FIELD_KEYS,
   ProjectProfileStore,
   assertArchiveUsage,
+  centerApplicabilityOf,
   detectSourceRevisionChange,
   markLowConfidenceDraft,
+  profileAppliesToCenter,
   reExtract,
   validateProfileFields,
   type ProfileFields,
@@ -136,6 +138,41 @@ test('PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留'
   assert.equal(store.get('prj-1', 1)?.fields.protocolVersion.value, 'protocolVersion-v1');
   // 同项目同版本号重复登记拒绝（版本只增不改）。
   assert.throws(() => store.append(previous), isPlatformError('PROJECT_PROFILE_VERSION_EXISTS'));
+  db.close();
+});
+
+test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同版本', () => {
+  // 未声明适用范围 = UNKNOWN，不再按「全中心全时点」自动采用。
+  assert.equal(centerApplicabilityOf(profileV1(), 'center-a', '2026-06-01'), 'UNKNOWN');
+  assert.equal(profileAppliesToCenter(profileV1(), 'center-a', '2026-06-01'), false);
+  // 显式声明全部中心才放行。
+  const allCenters = profileV1({ applicability: { centerIds: ['*'] } });
+  assert.equal(centerApplicabilityOf(allCenters, 'center-b', '2030-01-01'), 'APPLICABLE');
+  // 生效时点按闭区间判定。
+  const dated = profileV1({ applicability: { effectiveFrom: '2026-06-01', effectiveTo: '2026-12-31' } });
+  assert.equal(centerApplicabilityOf(dated, 'center-a', '2026-05-31'), 'NOT_APPLICABLE');
+  assert.equal(centerApplicabilityOf(dated, 'center-a', '2026-12-31'), 'APPLICABLE');
+
+  const db = new DatabaseSync(':memory:');
+  const store = new ProjectProfileStore(db);
+  const v1 = profileV1({ applicability: { centerIds: ['center-a'] } });
+  const v2 = profileV1({ version: 2, applicability: { centerIds: ['center-b'] } });
+  store.append(v1);
+  store.append(v2);
+  store.bindCenter('prj-1', 'center-a', 1, 'session:prj08', '2026-01-02T00:00:00.000Z');
+  store.bindCenter('prj-1', 'center-b', 2, 'session:prj08', '2026-01-02T00:00:00.000Z');
+  // 同一项目两个中心各引用不同方案版本，且都按各自版本判适用。
+  assert.equal(store.forCenter('prj-1', 'center-a')?.version, 1);
+  assert.equal(store.forCenter('prj-1', 'center-b')?.version, 2);
+  assert.equal(centerApplicabilityOf(store.forCenter('prj-1', 'center-a')!, 'center-a', '2026-06-01'), 'APPLICABLE');
+  assert.equal(centerApplicabilityOf(store.forCenter('prj-1', 'center-b')!, 'center-a', '2026-06-01'), 'NOT_APPLICABLE');
+  // 未绑定的中心不回落最新版本。
+  assert.equal(store.forCenter('prj-1', 'center-c'), undefined);
+  // 绑定不存在的版本被拒。
+  assert.throws(
+    () => store.bindCenter('prj-1', 'center-c', 9, 'session:prj08', '2026-01-02T00:00:00.000Z'),
+    isPlatformError('PROJECT_PROFILE_VERSION_NOT_FOUND'),
+  );
   db.close();
 });
 

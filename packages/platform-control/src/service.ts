@@ -406,8 +406,8 @@ const quarantineInputValue = (value: unknown): {
   return { value, hits: 0, rules: [] };
 };
 
-/** 网关失败的退避上限：控制面不在同一进程里空等重试，交给新 Run 重建（FAL-12 允许的可重试语义）。 */
-const GATEWAY_RETRY_POLICY = { maxRetries: 0, baseDelayMs: 1_000, maxDelayMs: 30_000 } as const;
+/** 网关失败的退避策略：最多重派 2 次（1s → 2s，封顶 30s），次数用完才记 FAILED（可重试，走新 Run）。 */
+const GATEWAY_RETRY_POLICY = { maxRetries: 2, baseDelayMs: 1_000, maxDelayMs: 30_000 } as const;
 
 /** 模型网关错误类别识别：只按错误文本分类，供审计与失败码使用（不猜测供应商）。 */
 const gatewayErrorKindOf = (error: string | undefined): string | undefined => {
@@ -4909,10 +4909,17 @@ export class PlatformControlService {
     if (!access?.recordRunUsage) return;
     // A2：入队而非 fire-and-forget。后台 replayKnowledgeUsage 周期重放；失败不丢、不阻塞终态。
     const now = new Date().toISOString();
+    // KNW-13：范围维度随使用账一同入队——场景取 Run 冻结的场景事实，用途标为运行终态；
+    // EDC 族在控制面没有可信观测，缺省不补值（知识侧读回按 UNKNOWN）。
+    const scenarioId = runScenarioOf(record)?.id;
+    const scope = {
+      ...(typeof scenarioId === 'string' && scenarioId !== '' ? { scenarioId } : {}),
+      purpose: 'RUN_FINAL_OUTCOME',
+    };
     this.store.knowledgeUsageEnqueue({
       messageId: `ku-${record.runId}-${now}`,
       runId: record.runId,
-      payload: { runId: record.runId, usages },
+      payload: { runId: record.runId, usages, scope },
       at: now,
     });
   }
@@ -4960,6 +4967,8 @@ export class PlatformControlService {
           kind?: string;
           runId: string;
           usages?: Array<{ knowledgeId: string; revision: number; outcome: 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN' }>;
+          /** KNW-13：场景/EDC 族/用途——缺观测即无此键，重放时不补值。 */
+          scope?: { scenarioId?: string; edcFamily?: string; purpose?: string };
           matrixDigest?: string;
           rules?: Array<{
             ruleId: string;
@@ -4975,7 +4984,11 @@ export class PlatformControlService {
             rules: Array.isArray(payload.rules) ? payload.rules : [],
           });
         } else {
-          await access.recordRunUsage({ runId: payload.runId, usages: payload.usages ?? [] });
+          await access.recordRunUsage({
+            runId: payload.runId,
+            usages: payload.usages ?? [],
+            ...(payload.scope !== undefined ? { scope: payload.scope } : {}),
+          });
         }
         this.store.knowledgeUsageComplete(msg.messageId, nowIso);
         done++;
@@ -9611,6 +9624,26 @@ export class PlatformControlService {
   knowledgeCaptureOutboxStatus(): Record<string, number> {
     return this.store.knowledgeOutboxCounts();
   }
+  /** FAL-12：退避重派的实际执行——Run 复位为 QUEUED（新代次围栏旧 launch，输入与 dispatchedThrough
+   *  保留），派发消息改到 dueAt 才可再认领；状态已变或已请求取消时不写任何东西。 */
+  private rescheduleGatewayRetry(
+    runId: string,
+    detail: { errorKind: string; attempt: number; dueAt: string; actor: string },
+  ): boolean {
+    const current = this.runs.get(runId);
+    if (current.snapshot.state !== 'STARTING' && current.snapshot.state !== 'RUNNING') return false;
+    if (current.snapshot.cancelRequested) return false;
+    this.runs.apply(runId, { type: 'retry', reason: 'MODEL_GATEWAY_RETRY' }, current.snapshot.revision, detail.actor);
+    const existing = this.store.outboxForRun(runId);
+    if (existing === undefined) this.store.outboxEnqueue(runId, detail.dueAt);
+    else this.store.outboxRetry(existing.messageId, 'MODEL_GATEWAY_RETRY', detail.dueAt);
+    this.store.audit(detail.actor, 'RUN_GATEWAY_RETRY_SCHEDULED', runId, {
+      errorKind: detail.errorKind,
+      attempt: detail.attempt,
+      dueAt: detail.dueAt,
+    });
+    return true;
+  }
   private async observeOutcomeInternal(runId: string, launchId: string, fencingToken: number, promise: Promise<RunOutcome>): Promise<void> {
     let outcome: RunOutcome;
     try {
@@ -9749,19 +9782,41 @@ export class PlatformControlService {
       return;
     }
     if (outcome.status === 'failed') {
-      // FAL-12：网关错误按退避策略处置；控制面不在同一进程空等重试，超过上限记
-      // MODEL_GATEWAY_UNAVAILABLE（可重试，走新 Run），并留审计。
+      // FAL-12：网关错误先按退避真重派（复位 QUEUED + 派发消息延后到期）；次数用完才记
+      // MODEL_GATEWAY_UNAVAILABLE（可重试，走新 Run）。不静默换模型。
       const errorKind = gatewayErrorKindOf(outcome.error);
       if (errorKind !== undefined) {
-        const action = nextGatewayAction({ retriesSoFar: 0, errorKind }, GATEWAY_RETRY_POLICY);
+        const retriesSoFar = this.store.runRetryCount(runId);
+        const action = nextGatewayAction({ retriesSoFar, errorKind }, GATEWAY_RETRY_POLICY);
+        if (action.action === 'retry') {
+          const dueAt = new Date(Date.now() + action.delayMs).toISOString();
+          const scheduled = this.rescheduleGatewayRetry(runId, {
+            errorKind,
+            attempt: retriesSoFar + 1,
+            dueAt,
+            actor,
+          });
+          if (scheduled) {
+            this.store.audit(actor, 'RUN_GATEWAY_FAILURE', runId, {
+              errorKind,
+              action: 'retry',
+              delayMs: action.delayMs,
+              attempt: retriesSoFar + 1,
+              dueAt,
+            });
+            return;
+          }
+        }
         this.store.audit(actor, 'RUN_GATEWAY_FAILURE', runId, {
           errorKind,
-          action: action.action,
-          ...(action.action === 'retry' ? { delayMs: action.delayMs } : { code: action.code, retryable: action.retryable }),
+          action: 'fail',
+          code: 'MODEL_GATEWAY_UNAVAILABLE',
+          retryable: true,
+          attempts: retriesSoFar,
         });
         this.runs.apply(
           runId,
-          { type: 'fail', reason: action.action === 'fail' ? action.code : 'MODEL_GATEWAY_RETRY' },
+          { type: 'fail', reason: 'MODEL_GATEWAY_UNAVAILABLE' },
           current.snapshot.revision,
           actor,
         );

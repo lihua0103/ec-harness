@@ -110,6 +110,8 @@ declare
     'knowledge_release_withdrawals', 'knowledge_run_rule_usage', 'knowledge_run_usage',
     'knowledge_runtime_flag_events', 'knowledge_snapshots', 'profile_audit',
     'knowledge_usage_facts',
+    -- KNW-13 使用事实的运行范围维度：按 fact_id 随事实同笔写入，无 org_id 列
+    'knowledge_usage_fact_scope',
     -- KNW-11 业务负责人绑定：org_id 可空（未限定租户的全局登记），不做行级租户隔离
     'business_owner_bindings',
     -- KNW-28 撤回墓碑：只追加审计事实，org_id 随发布受众标识、读取按发布台账全局失效，不做行级租户隔离

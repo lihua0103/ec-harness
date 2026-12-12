@@ -37,7 +37,14 @@ export function applyUsageFactLedgerSchema(db: DatabaseSync): void {
   ) STRICT;
   CREATE UNIQUE INDEX IF NOT EXISTS kuf_natural
     ON knowledge_usage_facts(run_id,kind,role_id,knowledge_id,knowledge_revision,artifact_id,artifact_revision);
-  CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);`);
+  CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);
+  -- KNW-13：运行范围维度独立成表（场景/EDC 族/用途）；缺观测落空串，读回不补值。
+  CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(
+    fact_id TEXT PRIMARY KEY,
+    scenario_id TEXT NOT NULL DEFAULT '',
+    edc_family TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT ''
+  );`);
 }
 
 /** 账本读写端口：record 返回是否新增（重复写返回 false），list 按 Run 读回事实。 */
@@ -76,16 +83,38 @@ export function createUsageFactLedger(db: DatabaseSync, options: { now?: () => s
           fact.observation.observed ? fact.observation.evidenceRef : null,
           now(),
         );
+      // KNW-13：维度行与事实同一笔写入；重复写同样幂等。
+      db.prepare(
+        'INSERT OR IGNORE INTO knowledge_usage_fact_scope(fact_id,scenario_id,edc_family,purpose) VALUES(?,?,?,?)',
+      ).run(
+        fact.factId,
+        fact.scope?.scenarioId ?? '',
+        fact.scope?.edcFamily ?? '',
+        fact.scope?.purpose ?? '',
+      );
       return Number(result.changes) === 1;
     },
     list(runId: string): UsageFact[] {
       if (isBlank(runId)) throw new Error('USAGE_FACT_INVALID');
       const rows = db
-        .prepare('SELECT * FROM knowledge_usage_facts WHERE run_id=? ORDER BY created_at,fact_id')
+        .prepare(
+          `SELECT f.*, s.scenario_id AS scope_scenario_id, s.edc_family AS scope_edc_family,
+             s.purpose AS scope_purpose
+           FROM knowledge_usage_facts f
+           LEFT JOIN knowledge_usage_fact_scope s ON s.fact_id = f.fact_id
+           WHERE f.run_id=? ORDER BY f.created_at, f.fact_id`,
+        )
         .all(runId) as Array<Record<string, unknown>>;
       const facts: UsageFact[] = [];
       for (const row of rows) {
         const observed = Number(row.observed) === 1;
+        const scope = {
+          ...(String(row.scope_scenario_id ?? '') !== ''
+            ? { scenarioId: String(row.scope_scenario_id) } : {}),
+          ...(String(row.scope_edc_family ?? '') !== ''
+            ? { edcFamily: String(row.scope_edc_family) } : {}),
+          ...(String(row.scope_purpose ?? '') !== '' ? { purpose: String(row.scope_purpose) } : {}),
+        };
         const fact = buildUsageFact({
           factId: String(row.fact_id),
           kind: String(row.kind) as UsageFact['kind'],
@@ -97,6 +126,7 @@ export function createUsageFactLedger(db: DatabaseSync, options: { now?: () => s
           ...(String(row.artifact_id) !== ''
             ? { artifact: { artifactId: String(row.artifact_id), revision: Number(row.artifact_revision) } }
             : {}),
+          ...(Object.keys(scope).length === 0 ? {} : { scope }),
           observation: observed
             ? { observed: true, at: String(row.observed_at), evidenceRef: String(row.evidence_ref) }
             : { observed: false },

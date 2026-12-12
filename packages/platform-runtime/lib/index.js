@@ -258,6 +258,18 @@ function transition(current, event) {
       next.state = "UNKNOWN";
       next.reason = event.reason;
       break;
+    // FAL-12：网关错误退避重派——只在运行中（STARTING/RUNNING）复位为 QUEUED，由调用方按退避到期
+    // 重新派发；同一 Work 的失败收口（FAILED/UNKNOWN）不走这里，重试必须建新 Run。
+    case "retry":
+      if (current.state !== "STARTING" && current.state !== "RUNNING") {
+        throw new RunError("RUN_RETRY_STATE_INVALID", current.state);
+      }
+      if (current.cancelRequested) throw new RunError("RUN_CANCEL_PENDING");
+      if (!event.reason.trim()) throw new RunError("RUN_RETRY_REASON_REQUIRED");
+      next.state = "QUEUED";
+      next.barrier = emptyBarrier();
+      delete next.launchId;
+      break;
     case "cancel-settled":
       if (!current.cancelRequested) throw new RunError("RUN_CANCEL_NOT_REQUESTED");
       if (current.state !== "STARTING" && current.state !== "RUNNING") {

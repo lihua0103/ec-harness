@@ -319,9 +319,14 @@ function tenantFields(value, result) {
     result.i18n = { primaryLocale: i18n.primaryLocale, locales: [...new Set(i18n.locales)], aliases };
     if (i18n.translation !== void 0) {
       const translation = i18n.translation;
-      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state))
+      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state) || translation.sourceDigest !== void 0 && !/^[a-f0-9]{64}$/.test(translation.sourceDigest))
         throw new Error("KNOWLEDGE_I18N_INVALID");
-      result.i18n.translation = { ...translation };
+      result.i18n.translation = {
+        fromLocale: translation.fromLocale,
+        fromRevision: translation.fromRevision,
+        state: translation.state,
+        ...translation.sourceDigest !== void 0 ? { sourceDigest: translation.sourceDigest } : {}
+      };
     }
   }
   if (value.eventRef !== void 0) {
@@ -1237,6 +1242,11 @@ function buildUsageFact(input) {
   if (isBlank(input.factId) || isBlank(input.runId) || isBlank(input.roleId)) return null;
   const knowledge = input.knowledge === void 0 ? void 0 : { knowledgeId: input.knowledge.knowledgeId, revision: input.knowledge.revision };
   const artifact = input.artifact === void 0 ? void 0 : { artifactId: input.artifact.artifactId, revision: input.artifact.revision };
+  const scope = input.scope === void 0 ? void 0 : {
+    ...input.scope.scenarioId !== void 0 && !isBlank(input.scope.scenarioId) ? { scenarioId: input.scope.scenarioId } : {},
+    ...input.scope.edcFamily !== void 0 && !isBlank(input.scope.edcFamily) ? { edcFamily: input.scope.edcFamily } : {},
+    ...input.scope.purpose !== void 0 && !isBlank(input.scope.purpose) ? { purpose: input.scope.purpose } : {}
+  };
   const observation = input.observation.observed ? { observed: true, at: input.observation.at, evidenceRef: input.observation.evidenceRef } : { observed: false };
   return deepFreeze({
     factId: input.factId,
@@ -1245,6 +1255,7 @@ function buildUsageFact(input) {
     roleId: input.roleId,
     knowledge,
     artifact,
+    ...scope === void 0 || Object.keys(scope).length === 0 ? {} : { scope },
     observation
   });
 }
@@ -1276,7 +1287,14 @@ function applyUsageFactLedgerSchema(db) {
   ) STRICT;
   CREATE UNIQUE INDEX IF NOT EXISTS kuf_natural
     ON knowledge_usage_facts(run_id,kind,role_id,knowledge_id,knowledge_revision,artifact_id,artifact_revision);
-  CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);`);
+  CREATE INDEX IF NOT EXISTS kuf_run ON knowledge_usage_facts(run_id);
+  -- KNW-13\uFF1A\u8FD0\u884C\u8303\u56F4\u7EF4\u5EA6\u72EC\u7ACB\u6210\u8868\uFF08\u573A\u666F/EDC \u65CF/\u7528\u9014\uFF09\uFF1B\u7F3A\u89C2\u6D4B\u843D\u7A7A\u4E32\uFF0C\u8BFB\u56DE\u4E0D\u8865\u503C\u3002
+  CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(
+    fact_id TEXT PRIMARY KEY,
+    scenario_id TEXT NOT NULL DEFAULT '',
+    edc_family TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT ''
+  );`);
 }
 function isBlank2(value) {
   return value.trim() === "";
@@ -1304,14 +1322,33 @@ function createUsageFactLedger(db, options = {}) {
         fact.observation.observed ? fact.observation.evidenceRef : null,
         now()
       );
+      db.prepare(
+        "INSERT OR IGNORE INTO knowledge_usage_fact_scope(fact_id,scenario_id,edc_family,purpose) VALUES(?,?,?,?)"
+      ).run(
+        fact.factId,
+        fact.scope?.scenarioId ?? "",
+        fact.scope?.edcFamily ?? "",
+        fact.scope?.purpose ?? ""
+      );
       return Number(result.changes) === 1;
     },
     list(runId) {
       if (isBlank2(runId)) throw new Error("USAGE_FACT_INVALID");
-      const rows = db.prepare("SELECT * FROM knowledge_usage_facts WHERE run_id=? ORDER BY created_at,fact_id").all(runId);
+      const rows = db.prepare(
+        `SELECT f.*, s.scenario_id AS scope_scenario_id, s.edc_family AS scope_edc_family,
+             s.purpose AS scope_purpose
+           FROM knowledge_usage_facts f
+           LEFT JOIN knowledge_usage_fact_scope s ON s.fact_id = f.fact_id
+           WHERE f.run_id=? ORDER BY f.created_at, f.fact_id`
+      ).all(runId);
       const facts = [];
       for (const row of rows) {
         const observed = Number(row.observed) === 1;
+        const scope = {
+          ...String(row.scope_scenario_id ?? "") !== "" ? { scenarioId: String(row.scope_scenario_id) } : {},
+          ...String(row.scope_edc_family ?? "") !== "" ? { edcFamily: String(row.scope_edc_family) } : {},
+          ...String(row.scope_purpose ?? "") !== "" ? { purpose: String(row.scope_purpose) } : {}
+        };
         const fact = buildUsageFact({
           factId: String(row.fact_id),
           kind: String(row.kind),
@@ -1319,6 +1356,7 @@ function createUsageFactLedger(db, options = {}) {
           roleId: String(row.role_id),
           ...String(row.knowledge_id) !== "" ? { knowledge: { knowledgeId: String(row.knowledge_id), revision: Number(row.knowledge_revision) } } : {},
           ...String(row.artifact_id) !== "" ? { artifact: { artifactId: String(row.artifact_id), revision: Number(row.artifact_revision) } } : {},
+          ...Object.keys(scope).length === 0 ? {} : { scope },
           observation: observed ? { observed: true, at: String(row.observed_at), evidenceRef: String(row.evidence_ref) } : { observed: false }
         });
         if (fact) facts.push(fact);
@@ -1326,6 +1364,246 @@ function createUsageFactLedger(db, options = {}) {
       return facts;
     }
   };
+}
+
+// src/role-cards/role-dictionary.v1.ts
+var ROLE_DICTIONARY_V1 = {
+  schema: "dsh.role-dictionary/1",
+  version: "1.0.0",
+  owner: "platform.knowledge-curator",
+  approval: { business: "clinical.pm", qa: "clinical.qa", status: "pending" },
+  requiredRoleIds: ["clinical.dbd", "clinical.dm", "clinical.stats", "clinical.medical", "clinical.pm"],
+  roles: [
+    {
+      id: "clinical.pm",
+      names: { zh: "\u4E34\u5E8A\u9879\u76EE\u7ECF\u7406", en: "Clinical Project Manager" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u7531\u7F16\u6392\u8005\u517C\u4EFB"
+    },
+    {
+      id: "clinical.dm-lead",
+      names: { zh: "\u6570\u636E\u7BA1\u7406\u8D1F\u8D23\u4EBA", en: "Data Management Lead" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u65B0\u589E"
+    },
+    {
+      id: "clinical.dm",
+      names: { zh: "\u6570\u636E\u7BA1\u7406\u5458", en: "Clinical Data Manager" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528"
+    },
+    {
+      id: "clinical.dm-programmer",
+      names: { zh: "\u6570\u636E\u7F16\u7A0B\u5458", en: "DM Applications Programmer" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u65B0\u589E\uFF0C\u751F\u4EA7\u8005"
+    },
+    {
+      id: "clinical.dbd",
+      names: { zh: "\u6570\u636E\u5E93\u8BBE\u8BA1\u5E08", en: "Database Designer" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528\uFF1B\u516C\u53F8\u5168\u79F0\u5F85\u786E\u8BA4\uFF08eCRF/CRF\uFF09\uFF0C\u4E0D\u5F97\u6309\u7F29\u5199\u5206\u914D\u6743\u9650"
+    },
+    {
+      id: "clinical.qc",
+      names: { zh: "\u72EC\u7ACB QC", en: "Independent QC Programmer" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u65B0\u589E"
+    },
+    {
+      id: "clinical.stats",
+      names: { zh: "\u751F\u7269\u7EDF\u8BA1\u5E08", en: "Biostatistician" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528\uFF0C\u4F1A\u8BCA"
+    },
+    {
+      id: "clinical.medical",
+      names: { zh: "\u533B\u5B66\u5BA1\u6838\u5458", en: "Medical Monitor" },
+      phase: "R1",
+      digitization: "digital",
+      note: "\u9996\u671F\u6CBF\u7528\uFF1B\u4EBA\u7684\u88C1\u5B9A\u4FDD\u7559"
+    },
+    {
+      id: "clinical.edc-builder",
+      names: { zh: "EDC \u6784\u5EFA\u5E08", en: "EDC Build Programmer" },
+      phase: "R2",
+      digitization: "digital",
+      note: "\u4E8C\u671F\uFF0C\u968F EDC \u9002\u914D\u5668"
+    },
+    {
+      id: "clinical.stat-programmer",
+      names: { zh: "\u7EDF\u8BA1\u7F16\u7A0B\u5458", en: "Statistical Programmer" },
+      phase: "R2",
+      digitization: "digital",
+      note: "\u4E8C\u671F"
+    },
+    {
+      id: "clinical.coder",
+      names: { zh: "\u533B\u5B66\u7F16\u7801\u5458", en: "Medical Coder" },
+      phase: "R3",
+      digitization: "digital",
+      note: "\u4E09\u671F"
+    },
+    {
+      id: "clinical.medical-writer",
+      names: { zh: "\u533B\u5B66\u64B0\u5199", en: "Medical Writer" },
+      phase: "R3",
+      digitization: "digital",
+      note: "\u4E09\u671F"
+    },
+    {
+      id: "clinical.qa",
+      names: { zh: "\u8D28\u91CF\u4FDD\u8BC1", en: "QA" },
+      phase: "R1",
+      digitization: "human",
+      note: "\u4EBA\uFF1B\u6570\u5B57\u4FA7\u53EA\u505A\u53EF\u8FFD\u6EAF\u6027\u9884\u68C0"
+    },
+    {
+      id: "clinical.pv",
+      names: { zh: "\u836F\u7269\u8B66\u6212", en: "Pharmacovigilance" },
+      phase: "excluded",
+      digitization: "excluded",
+      note: "\u4E0D\u7EB3\u5165\uFF08\u72EC\u7ACB\u6743\u9650\uFF0C\u89C1\u89D2\u8272\u57FA\u7EBF\uFF09"
+    },
+    {
+      id: "platform.orchestrator",
+      names: { zh: "\u7F16\u6392\u8005", en: "Orchestrator" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u8BFB\u76EE\u6807\u4E0E\u8F93\u5165\uFF0C\u51FA\u7F16\u6392\u8BA1\u5212\uFF1B\u5BF9\u7528\u6237\u662F\u552F\u4E00\u7684\u58F0\u97F3\uFF0C\u8BA1\u5212\u4EA4\u63A7\u5236\u9762\u6821\u9A8C\u5E76\u6267\u884C"
+    },
+    {
+      id: "platform.knowledge-curator",
+      names: { zh: "\u77E5\u8BC6\u5DE5\u7A0B\u5E08", en: "Knowledge Curator" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u8D77\u8349\u89D2\u8272\u7ECF\u9A8C\u3001\u5206\u8BCA\u5019\u9009\u3001\u63D0\u51FA\u8986\u76D6\u7F3A\u53E3\uFF1B\u7528\u4F8B\u767B\u8BB0\u987B\u5177\u540D\u4EBA\u5DE5\u6279\u51C6\u5E76\u7B7E\u7248\u672C"
+    },
+    {
+      id: "platform.validator",
+      names: { zh: "\u72EC\u7ACB\u9A8C\u8BC1\u6267\u884C\u4F53", en: "Validator" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u8DD1\u5957\u4EF6\u3001\u51FA\u56DE\u6267"
+    },
+    {
+      id: "platform.release-manager",
+      names: { zh: "\u53D1\u5E03\u7BA1\u7406", en: "Release Manager" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u5E94\u7528\u6FC0\u6D3B\u540E\u5728\u5DF2\u6279\u51C6\u8303\u56F4\u5185\u7F6E\u9ED8\u8BA4\u6307\u9488\u3001\u7070\u5EA6\u3001\u56DE\u6EDA"
+    }
+  ]
+};
+
+// src/retrieval/retrieval-call-ledger.ts
+var RETRIEVAL_DICTIONARY_VERSION = ROLE_DICTIONARY_V1.schema;
+var RETRIEVAL_CALL_INVALID = "RETRIEVAL_CALL_INVALID";
+var isBlank3 = (value) => value.trim() === "";
+function applyRetrievalCallSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    bind_id TEXT NOT NULL DEFAULT '',
+    snapshot_digest TEXT NOT NULL,
+    query TEXT NOT NULL DEFAULT '',
+    filters TEXT NOT NULL DEFAULT '{}',
+    dictionary_version TEXT NOT NULL,
+    retrieval_version TEXT NOT NULL,
+    result_digest TEXT NOT NULL,
+    hits TEXT NOT NULL DEFAULT '[]',
+    loaded TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);`);
+}
+function createRetrievalCallLedger(db) {
+  applyRetrievalCallSchema(db);
+  return {
+    record(call) {
+      if (!call || isBlank3(call.callId) || isBlank3(call.runId) || isBlank3(call.roleId)) {
+        throw new Error(RETRIEVAL_CALL_INVALID);
+      }
+      const result = db.prepare(
+        "INSERT OR IGNORE INTO knowledge_retrieval_calls(call_id,run_id,role_id,bind_id,snapshot_digest,query,filters,dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+      ).run(
+        call.callId,
+        call.runId,
+        call.roleId,
+        call.bindId ?? "",
+        call.snapshotDigest,
+        call.query ?? "",
+        call.filters,
+        call.dictionaryVersion,
+        call.retrievalVersion,
+        call.resultDigest,
+        JSON.stringify(call.hits),
+        JSON.stringify(call.loaded),
+        call.at
+      );
+      return Number(result.changes) === 1;
+    },
+    list(runId) {
+      if (isBlank3(runId)) throw new Error(RETRIEVAL_CALL_INVALID);
+      const rows = db.prepare("SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id").all(runId);
+      return rows.map((row) => ({
+        callId: String(row.call_id),
+        runId: String(row.run_id),
+        roleId: String(row.role_id),
+        ...String(row.bind_id) !== "" ? { bindId: String(row.bind_id) } : {},
+        snapshotDigest: String(row.snapshot_digest),
+        query: String(row.query),
+        filters: String(row.filters),
+        dictionaryVersion: String(row.dictionary_version),
+        retrievalVersion: String(row.retrieval_version),
+        resultDigest: String(row.result_digest),
+        hits: JSON.parse(String(row.hits)),
+        loaded: JSON.parse(String(row.loaded)),
+        at: String(row.created_at)
+      }));
+    }
+  };
+}
+
+// src/revocation/watermark.ts
+function applyRegionWatermarkSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_region_watermarks(
+    org_id TEXT NOT NULL,
+    region TEXT NOT NULL,
+    watermark INTEGER NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY(org_id, region)
+  ) STRICT;`);
+}
+function regionWatermarkState(db, orgId, region) {
+  applyRegionWatermarkSchema(db);
+  const row = db.prepare(
+    "SELECT COUNT(*) AS revocations, COALESCE(MAX(watermark),0) AS floor FROM knowledge_release_tombstones WHERE org_id=? AND region=?"
+  ).get(orgId, region);
+  const recorded = db.prepare("SELECT watermark FROM knowledge_region_watermarks WHERE org_id=? AND region=?").get(orgId, region);
+  return {
+    revocations: Number(row?.revocations ?? 0),
+    floor: Number(row?.floor ?? 0),
+    ...recorded !== void 0 ? { watermark: Number(recorded.watermark) } : {},
+    enrolled: recorded !== void 0
+  };
+}
+function regionWatermarkRecord(db, orgId, region, watermark, recordedAt) {
+  if (!Number.isSafeInteger(watermark) || watermark < 0) throw new Error("KNOWLEDGE_WATERMARK_INVALID");
+  applyRegionWatermarkSchema(db);
+  const result = db.prepare(
+    "INSERT INTO knowledge_region_watermarks(org_id,region,watermark,recorded_at) VALUES(?,?,?,?) ON CONFLICT(org_id,region) DO UPDATE SET watermark=excluded.watermark, recorded_at=excluded.recorded_at WHERE excluded.watermark > knowledge_region_watermarks.watermark"
+  ).run(orgId, region, watermark, recordedAt);
+  const current = db.prepare("SELECT watermark FROM knowledge_region_watermarks WHERE org_id=? AND region=?").get(orgId, region);
+  return { watermark: Number(current?.watermark ?? watermark), raised: Number(result.changes) === 1 };
 }
 
 // src/learning/learning-budget-schema.ts
@@ -3437,6 +3715,14 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
   usageFactsFor(runId) {
     return createUsageFactLedger(this.db).list(runId);
   }
+  /** KNW-23：检索调用事实入账（幂等：同 call_id 重复写返回 false）。 */
+  retrievalCallRecord(call) {
+    return createRetrievalCallLedger(this.db).record(call);
+  }
+  /** KNW-23：按 Run 读回检索调用账（query/filters/版本/绑定/命中/装入）。 */
+  retrievalCallsFor(runId) {
+    return createRetrievalCallLedger(this.db).list(runId);
+  }
   /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
   runRuleUsageUpsert(rows) {
     const stmt = this.db.prepare(
@@ -4228,6 +4514,14 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
         );
       }
     });
+  }
+  /** FAL-10：区域撤回台账与可信水位现状（读侧守卫用；只读）。 */
+  regionRevocationState(orgId, region) {
+    return regionWatermarkState(this.db, orgId, region);
+  }
+  /** FAL-10：登记区域可信撤回水位（只升不降）。 */
+  regionWatermarkRecord(orgId, region, watermark, recordedAt) {
+    return regionWatermarkRecord(this.db, orgId, region, watermark, recordedAt);
   }
   /** KNW-28：撤回墓碑查询；不传 releaseId 时返回全部（按撤回时间倒序）。 */
   releaseTombstones(releaseId) {

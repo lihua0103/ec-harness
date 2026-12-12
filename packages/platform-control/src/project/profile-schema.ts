@@ -8,7 +8,8 @@
 import { DatabaseSync } from 'node:sqlite';
 
 /** project_profile 的 DDL 原文，由 applyProjectProfileSchema 执行。profile 存十字段 JSON，
- *  confidence 存逐字段置信度 JSON，二者都按档案版本整体落盘，不做逐字段拆表。 */
+ *  confidence 存逐字段置信度 JSON，二者都按档案版本整体落盘，不做逐字段拆表。
+ *  PRJ-08：另加 center→version 绑定表，同一项目不同中心可钉不同方案版本。 */
 export const PROJECT_PROFILE_SCHEMA_DDL = `
     CREATE TABLE IF NOT EXISTS project_profile(
       project_id TEXT NOT NULL,
@@ -20,9 +21,24 @@ export const PROJECT_PROFILE_SCHEMA_DDL = `
       PRIMARY KEY(project_id, version)
     );
     CREATE INDEX IF NOT EXISTS project_profile_latest ON project_profile(project_id, version DESC);
+    CREATE TABLE IF NOT EXISTS project_profile_center_bindings(
+      project_id TEXT NOT NULL,
+      center_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version >= 1),
+      bound_by TEXT NOT NULL,
+      bound_at TEXT NOT NULL,
+      PRIMARY KEY(project_id, center_id)
+    );
 `;
 
-/** 在事务内执行项目档案建表与索引。已建过的库重复执行无副作用。 */
+/** 在事务内执行项目档案建表与索引。已建过的库重复执行无副作用。
+ *  PRJ-08：旧库补 applicability 列（探测列是否存在；SQLite/PG 都支持 ADD COLUMN），
+ *  不重建表、不动既有行。 */
 export function applyProjectProfileSchema(db: DatabaseSync): void {
   db.exec(PROJECT_PROFILE_SCHEMA_DDL);
+  try {
+    db.prepare('SELECT applicability FROM project_profile LIMIT 1').get();
+  } catch {
+    db.exec('ALTER TABLE project_profile ADD COLUMN applicability TEXT');
+  }
 }

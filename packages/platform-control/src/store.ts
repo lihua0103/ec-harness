@@ -2189,6 +2189,13 @@ export class PlatformStore {
       })),
     };
   }
+  /** FAL-12：该 Run 已用掉的网关退避重派次数（只数 retry 事件，别的迁移不混算）。 */
+  runRetryCount(runId: string): number {
+    const row = this.connection
+      .prepare("SELECT COUNT(*) AS count FROM run_events WHERE run_id=? AND event LIKE '%\"type\":\"retry\"%'")
+      .get(runId) as { count: number } | undefined;
+    return Number(row?.count ?? 0);
+  }
   private decodeApp(row: Record<string, unknown>): AppRecord {
     const body = JSON.parse(String(row.body)) as StoredAppBody;
     const record: AppRecord = {
@@ -3961,6 +3968,7 @@ export class PlatformStore {
  *  类（该类带私有字段，结构子类型不能替身）。 */
 export interface PlatformStorePort {
   activeRunCountForProject: PlatformStore['activeRunCountForProject'];
+  runRetryCount: PlatformStore['runRetryCount'];
   activeRunForDirectory: PlatformStore['activeRunForDirectory'];
   activeRunForWork: PlatformStore['activeRunForWork'];
   appGet: PlatformStore['appGet'];

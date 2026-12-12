@@ -20,10 +20,12 @@ export interface KnowledgeI18n {
     primaryLocale: string;
     locales: string[];
     aliases: Record<string, string[]>;
+    /** KNW-24：可读版本（译文/可读摘要）自带来源与摘要版本——fromRevision+sourceDigest 缺一即无法核对。 */
     translation?: {
         fromLocale: string;
         fromRevision: number;
         state: 'authored' | 'translated' | 'stale';
+        sourceDigest?: string;
     };
 }
 /** 运行事件绑定（KA12）：候选必须带真实 runId 与输入/产物摘要，模型不能自报事件。 */

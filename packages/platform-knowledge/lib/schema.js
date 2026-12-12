@@ -323,9 +323,14 @@ function tenantFields(value, result) {
     result.i18n = { primaryLocale: i18n.primaryLocale, locales: [...new Set(i18n.locales)], aliases };
     if (i18n.translation !== void 0) {
       const translation = i18n.translation;
-      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state))
+      if (!translation || typeof translation !== "object" || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? "") || !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 || !["authored", "translated", "stale"].includes(translation.state) || translation.sourceDigest !== void 0 && !/^[a-f0-9]{64}$/.test(translation.sourceDigest))
         throw new Error("KNOWLEDGE_I18N_INVALID");
-      result.i18n.translation = { ...translation };
+      result.i18n.translation = {
+        fromLocale: translation.fromLocale,
+        fromRevision: translation.fromRevision,
+        state: translation.state,
+        ...translation.sourceDigest !== void 0 ? { sourceDigest: translation.sourceDigest } : {}
+      };
     }
   }
   if (value.eventRef !== void 0) {

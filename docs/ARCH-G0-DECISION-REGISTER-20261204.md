@@ -96,6 +96,9 @@
 | `REVISION_UNCHANGED_FINDING` | 发现指向的行区间实际未改（ORC-05） | 422 |
 | `REVISION_RECEIPT_MISMATCH` | 复核回执未通过或未绑定新修订的引用与摘要（ORC-05） | 409 |
 | `REVIEW_RECORD_INVALID` | 仲裁/修订留痕字段不合法（ORC-05） | 400 |
+| `PROJECT_PROFILE_VERSION_NOT_FOUND` | 按中心绑定方案版本时该版本未登记（PRJ-08） | 404 |
+| `RETRIEVAL_CALL_INVALID` | 检索调用账字段不合法：标识/摘要空白或修订非正整数（KNW-23） | 400 |
+| `KNOWLEDGE_REGION_WATERMARK_UNTRUSTED` | 区域撤回台账存在但可信撤回水位缺失/落后，有关读取已关闭（FAL-10） | 409 |
 
 ## 4. 签署与生效
 

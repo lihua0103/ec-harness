@@ -31,6 +31,19 @@ function isBlank(value: string): boolean {
   return value.trim() === '';
 }
 
+/** KNW-13：范围维度表的建表只需每连接一次（幂等 DDL）。 */
+const scopeTableReady = new WeakSet<PgKnowledgeConn>();
+
+function ensureScopeTable(conn: PgKnowledgeConn): void {
+  if (scopeTableReady.has(conn)) return;
+  conn.execute(
+    'CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(fact_id TEXT PRIMARY KEY,' +
+      ' scenario_id TEXT NOT NULL DEFAULT \'\', edc_family TEXT NOT NULL DEFAULT \'\',' +
+      ' purpose TEXT NOT NULL DEFAULT \'\')',
+  );
+  scopeTableReady.add(conn);
+}
+
 /** 一条知识使用事实入账（幂等：主键或自然键冲突都不追加，重复写返回 false）。 */
 export function usageFactRecord(conn: PgKnowledgeConn, fact: UsageFact): boolean {
   if (!fact || !USAGE_FACT_KINDS.has(fact.kind)) throw new Error('USAGE_FACT_INVALID');
@@ -53,15 +66,33 @@ export function usageFactRecord(conn: PgKnowledgeConn, fact: UsageFact): boolean
       new Date().toISOString(),
     ],
   );
+  // KNW-13：场景/EDC/用途维度与事实同一笔写入（缺观测落空串，读回不补值）。
+  ensureScopeTable(conn);
+  conn.execute(
+    'INSERT INTO knowledge_usage_fact_scope(fact_id,scenario_id,edc_family,purpose) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',
+    [fact.factId, fact.scope?.scenarioId ?? '', fact.scope?.edcFamily ?? '', fact.scope?.purpose ?? ''],
+  );
   return changes === 1;
 }
 
 /** 按 Run 读回使用事实（只读，含缺观测的未知事实；按 created_at,fact_id 升序）。 */
 export function usageFactsFor(conn: PgKnowledgeConn, runId: string): UsageFact[] {
   if (isBlank(runId)) throw new Error('USAGE_FACT_INVALID');
+  ensureScopeTable(conn);
   const facts: UsageFact[] = [];
-  for (const row of conn.query('SELECT * FROM knowledge_usage_facts WHERE run_id=? ORDER BY created_at,fact_id', [runId])) {
+  for (const row of conn.query(
+    'SELECT f.*, s.scenario_id AS scope_scenario_id, s.edc_family AS scope_edc_family,' +
+      ' s.purpose AS scope_purpose FROM knowledge_usage_facts f' +
+      ' LEFT JOIN knowledge_usage_fact_scope s ON s.fact_id = f.fact_id' +
+      ' WHERE f.run_id=? ORDER BY f.created_at,f.fact_id',
+    [runId],
+  )) {
     const observed = Number(row.observed) === 1;
+    const scope = {
+      ...(String(row.scope_scenario_id ?? '') !== '' ? { scenarioId: String(row.scope_scenario_id) } : {}),
+      ...(String(row.scope_edc_family ?? '') !== '' ? { edcFamily: String(row.scope_edc_family) } : {}),
+      ...(String(row.scope_purpose ?? '') !== '' ? { purpose: String(row.scope_purpose) } : {}),
+    };
     const fact = buildUsageFact({
       factId: String(row.fact_id),
       kind: String(row.kind) as UsageFact['kind'],
@@ -73,6 +104,7 @@ export function usageFactsFor(conn: PgKnowledgeConn, runId: string): UsageFact[]
       ...(String(row.artifact_id) !== ''
         ? { artifact: { artifactId: String(row.artifact_id), revision: Number(row.artifact_revision) } }
         : {}),
+      ...(Object.keys(scope).length === 0 ? {} : { scope }),
       observation: observed
         ? { observed: true, at: String(row.observed_at), evidenceRef: String(row.evidence_ref) }
         : { observed: false },

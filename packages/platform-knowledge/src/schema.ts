@@ -21,7 +21,13 @@ export interface KnowledgeI18n {
   primaryLocale: string;
   locales: string[];
   aliases: Record<string, string[]>;
-  translation?: { fromLocale: string; fromRevision: number; state: 'authored' | 'translated' | 'stale' };
+  /** KNW-24：可读版本（译文/可读摘要）自带来源与摘要版本——fromRevision+sourceDigest 缺一即无法核对。 */
+  translation?: {
+    fromLocale: string;
+    fromRevision: number;
+    state: 'authored' | 'translated' | 'stale';
+    sourceDigest?: string;
+  };
 }
 /** 运行事件绑定（KA12）：候选必须带真实 runId 与输入/产物摘要，模型不能自报事件。 */
 export interface KnowledgeEventRef {
@@ -184,9 +190,15 @@ function tenantFields(value: KnowledgeDraft, result: Record<string, unknown>): v
       const translation = i18n.translation;
       if (!translation || typeof translation !== 'object' || !/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(translation.fromLocale ?? '') ||
         !Number.isSafeInteger(translation.fromRevision) || translation.fromRevision < 1 ||
-        !['authored', 'translated', 'stale'].includes(translation.state))
+        !['authored', 'translated', 'stale'].includes(translation.state) ||
+        (translation.sourceDigest !== undefined && !/^[a-f0-9]{64}$/.test(translation.sourceDigest)))
         throw new Error('KNOWLEDGE_I18N_INVALID');
-      (result.i18n as KnowledgeI18n).translation = { ...translation };
+      (result.i18n as KnowledgeI18n).translation = {
+        fromLocale: translation.fromLocale,
+        fromRevision: translation.fromRevision,
+        state: translation.state,
+        ...(translation.sourceDigest !== undefined ? { sourceDigest: translation.sourceDigest } : {}),
+      };
     }
   }
   if (value.eventRef !== undefined) {

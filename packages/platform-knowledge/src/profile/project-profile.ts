@@ -51,10 +51,12 @@ export interface ProjectProfile {
   alsVersion: ProfileField;
 }
 
-/** 正式判定门控结果（PRJ-03）：allowed=false 时 pending 列出阻断该判定的低置信字段。 */
+/** 正式判定门控结果（PRJ-03）：allowed=false 时 pending 列出阻断该判定的低置信字段；
+ *  PRJ-08：带中心判定时附适用范围三态（UNKNOWN 表示版本未声明适用范围，不自动采用）。 */
 export interface ProfileGateResult {
   allowed: boolean;
   pending: ProfileFieldKey[];
+  applicability?: ApplicabilityVerdict;
 }
 
 /** 各正式判定依赖的档案字段（PRJ-03）：放行看版本基线，适用性看 EDC 族与版本，执行看设计与访视结构。 */
@@ -141,32 +143,56 @@ export function toEdcProjectContext(profile: ProjectProfile): { edcFamily: strin
   return { edcFamily: field.confidence === 'high' && field.value !== null ? field.value : null };
 }
 
-/** PRJ-08：中心级适用范围与业务生效时点；缺省＝全部中心、无生效限制。 */
+/** PRJ-08：中心级适用范围与业务生效时点。未声明适用范围＝UNKNOWN，不得按「全中心全时点」
+ *  自动采用；要声明适用于全部中心须显式写通配 `'*'`。 */
 export interface CenterApplicability {
   centerIds?: string[];
   effectiveFrom?: string;
   effectiveTo?: string;
 }
 
-/** PRJ-08：按中心与业务时点判定适用性；scope 缺省即全中心适用。 */
+/** PRJ-08：适用范围判定三态——适用 / 不适用 / 未声明（未知）。 */
+export type ApplicabilityVerdict = 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN';
+
+/** PRJ-08：按中心与业务时点判定适用性。未声明适用范围返回 UNKNOWN（不自动采用）；
+ *  显式 `'*'` 表示全部中心；dated 边界按业务时点闭区间。 */
+export function centerApplicabilityOf(
+  scope: CenterApplicability | undefined,
+  centerId: string,
+  at: string,
+): ApplicabilityVerdict {
+  if (!scope) return 'UNKNOWN';
+  if (scope.centerIds !== undefined && !scope.centerIds.includes('*') && !scope.centerIds.includes(centerId)) {
+    return 'NOT_APPLICABLE';
+  }
+  if (scope.effectiveFrom && at < scope.effectiveFrom) return 'NOT_APPLICABLE';
+  if (scope.effectiveTo && at > scope.effectiveTo) return 'NOT_APPLICABLE';
+  return 'APPLICABLE';
+}
+
+/** PRJ-08：按中心与业务时点判定适用性；只有明确适用才返回 true，未声明按不适用处理。 */
 export function profileAppliesToCenter(scope: CenterApplicability | undefined, centerId: string, at: string): boolean {
-  if (!scope) return true;
-  if (scope.centerIds && !scope.centerIds.includes(centerId)) return false;
-  if (scope.effectiveFrom && at < scope.effectiveFrom) return false;
-  if (scope.effectiveTo && at > scope.effectiveTo) return false;
-  return true;
+  return centerApplicabilityOf(scope, centerId, at) === 'APPLICABLE';
 }
 
 /** 正式判定门控（PRJ-03）：该判定依赖的档案字段为低置信→ 停该动作并给出待确认清单。
- *  PRJ-08：提供中心与业务时点时先判版本适用范围，不适用按拒绝形态返回。 */
+ *  PRJ-08：提供中心与业务时点时先判版本适用范围；未声明适用范围按 UNKNOWN 拒绝并标明，
+ *  不按「全中心全时点」放行。 */
 export function gateOnProfile(
   profile: ProjectProfile,
   decision: 'release' | 'applicability' | 'execution',
   center?: { applicability?: CenterApplicability; centerId: string; at: string },
 ): ProfileGateResult {
-  if (center && !profileAppliesToCenter(center.applicability, center.centerId, center.at)) {
-    return { allowed: false, pending: [] };
+  const verdict = center === undefined
+    ? undefined
+    : centerApplicabilityOf(center.applicability, center.centerId, center.at);
+  if (verdict !== undefined && verdict !== 'APPLICABLE') {
+    return { allowed: false, pending: [], applicability: verdict };
   }
   const pending = DECISION_FIELDS[decision].filter((key) => profile[key].confidence === 'low');
-  return pending.length ? { allowed: false, pending } : { allowed: true, pending: [] };
+  return {
+    allowed: pending.length === 0,
+    pending,
+    ...(verdict === undefined ? {} : { applicability: verdict }),
+  };
 }

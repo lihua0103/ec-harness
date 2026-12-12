@@ -1701,6 +1701,14 @@ export class PgPlatformStore {
     return runArtifacts.runEvents(this.connection, runId, offset, limit);
   }
 
+  /** FAL-12：该 Run 已用掉的网关退避重派次数（只数 retry 事件）；合同与 SQLite 侧一致。 */
+  runRetryCount(runId: string): number {
+    const row = this.connection
+      .prepare("SELECT COUNT(*) AS count FROM run_events WHERE run_id=? AND event LIKE '%\"type\":\"retry\"%'")
+      .get(runId) as { count: number | string } | undefined;
+    return Number(row?.count ?? 0);
+  }
+
   /** 转发到 runCommand.runCommandDue；合同说明见该文件同名函数。 */
   runCommandDue(now: string, limit: number): RunCommandMessage[] {
     return runCommand.runCommandDue(this.connection, now, limit);

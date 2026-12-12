@@ -114,6 +114,8 @@ const CONFLICT_CODES = new Set([
   'KNOWLEDGE_RECEIPT_EPOCH_MISMATCH',
   'KNOWLEDGE_RECEIPT_COVERAGE_EMPTY',
   'KNOWLEDGE_RECEIPT_REVISION_DRIFT',
+  // FAL-10：区域无可信撤回水位/水位落后——读取已关闭，调用方必须按失败处理。
+  'KNOWLEDGE_REGION_WATERMARK_UNTRUSTED',
 ]);
 /** 403：跨 scope / 回执权限主体不符（D05：KNOWLEDGE_BIND_SCOPE_MISMATCH 等）。 */
 const FORBIDDEN_CODES = new Set([
@@ -181,6 +183,8 @@ const ROUTE_FORBIDDEN_CODES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   ['/taxonomy/terms', new Set(['KNOWLEDGE_TAXONOMY_NOT_ALLOWED'])],
   // PRJ-05：项目档案更正是 operator 治理动作——主体种类不足按治理面语义回 403。
   ['/project-profile/corrections', new Set(['KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED'])],
+  // FAL-10：区域可信撤回水位是 operator/service 治理动作——主体种类不足按治理面语义回 403。
+  ['/revocation/watermark', new Set(['KNOWLEDGE_VALIDATION_FORBIDDEN'])],
 ]);
 
 /** 201：受控创建类路由（KNW-16 作用域提升另建新记录）。其余路由保持既有 200 合同。 */
@@ -219,6 +223,24 @@ function readPinnedConsumer(value: unknown): { subject: string; role: string; pu
   )
     throw new Error('KNOWLEDGE_CONSUMER_INVALID');
   return { subject: raw.subject, role: raw.role, purpose: raw.purpose };
+}
+
+/** KNW-13：运行使用账的范围维度（场景/EDC 族/用途）——只采信非空字符串，
+ *  缺观测就不写该键（读回按 UNKNOWN），服务不按默认值补齐。 */
+function usageScopeFrom(value: unknown): { scenarioId?: string; edcFamily?: string; purpose?: string } | undefined {
+  if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const text = (key: string): string | undefined =>
+    typeof raw[key] === 'string' && (raw[key] as string).trim() !== '' ? (raw[key] as string) : undefined;
+  const scenarioId = text('scenarioId');
+  const edcFamily = text('edcFamily');
+  const purpose = text('purpose');
+  if (scenarioId === undefined && edcFamily === undefined && purpose === undefined) return undefined;
+  return {
+    ...(scenarioId !== undefined ? { scenarioId } : {}),
+    ...(edcFamily !== undefined ? { edcFamily } : {}),
+    ...(purpose !== undefined ? { purpose } : {}),
+  };
 }
 
 const ROUTES: Record<string, RouteCall> = {
@@ -283,13 +305,16 @@ const ROUTES: Record<string, RouteCall> = {
       idempotencyKey: String(body.idempotencyKey ?? ''),
       draft: (body.draft ?? {}) as Parameters<KnowledgeService['proposeFromCase']>[2]['draft'],
     }),
-  '/usage/run': (service, principal, body) =>
-    service.recordRunKnowledgeUsage(principal, {
+  '/usage/run': (service, principal, body) => {
+    const scope = usageScopeFrom(body.scope);
+    return service.recordRunKnowledgeUsage(principal, {
       runId: String(body.runId ?? ''),
       usages: Array.isArray(body.usages)
         ? (body.usages as Parameters<KnowledgeService['recordRunKnowledgeUsage']>[1]['usages'])
         : [],
-    }),
+      ...(scope !== undefined ? { scope } : {}),
+    });
+  },
   // v11 DVP 母本模板注册表（缺陷 c）。register/pin=操作者/控制面动作（员工通道，走普通 authenticator）；
   // latest/list=生成端只读取值。租户一律来自连接身份，请求体不参与。
   '/templates/register': (service, principal, body) =>
@@ -665,6 +690,13 @@ const ROUTES: Record<string, RouteCall> = {
       reason: body.reason,
     });
   },
+  // FAL-10：区域可信撤回水位登记——operator/service 治理动作；主体来自连接身份，不入请求体。
+  '/revocation/watermark': (service, principal, body) =>
+    service.recordRevocationWatermark(principal, {
+      orgId: String(body.orgId ?? ''),
+      region: String(body.region ?? ''),
+      watermark: Number(body.watermark),
+    }),
 };
 
 export interface KnowledgeServiceServerOptions {

@@ -74,6 +74,31 @@ test('无 src 的包目录与缺失的组目录不报错', (t) => {
   assert.equal(scanReasonCodes(root, ['plugins', 'packages', 'apps']).length, 1);
 });
 
+test('Run 失败/未知事件的 reason 字面量纳入清单（含跨行与模板串分支）', (t) => {
+  const root = scanFixture(t, {
+    'packages/example/src/run.ts': [
+      "runs.apply(runId, { type: 'fail', reason: 'WORKER_EXIT_UNPROVEN' }, rev, actor);",
+      'runs.apply(',
+      '  runId,',
+      '  {',
+      "    type: 'unknown',",
+      "    reason: `${flag ? 'EXIT_SCOPE_INSUFFICIENT' : 'WORKER_CLEANUP_UNPROVEN'}:${detail}`,",
+      '  },',
+      '  rev,',
+      '  actor,',
+      ');',
+      "const unrelated = { reason: 'NOT_A_FAILURE_REASON' };",
+    ].join('\n'),
+  });
+  const found = scanReasonCodes(root, ['packages']);
+  assert.deepEqual(found.map((item) => `${item.code}@${item.line}`), [
+    'WORKER_EXIT_UNPROVEN@1',
+    'EXIT_SCOPE_INSUFFICIENT@6',
+    'WORKER_CLEANUP_UNPROVEN@6',
+  ]);
+  assert.ok(found.every((item) => item.form === 'run-failure-reason'));
+});
+
 test('parseFailureCodeTable 解析 §3 表并按位拆分并列码', () => {
   const markdown = [
     '## 1. 其他裁决',

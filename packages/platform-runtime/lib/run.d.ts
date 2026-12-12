@@ -38,6 +38,9 @@ export type RunEvent = {
     type: 'unknown';
     reason: string;
 } | {
+    type: 'retry';
+    reason: string;
+} | {
     type: 'cancel-settled';
 };
 export declare class RunError extends Error {

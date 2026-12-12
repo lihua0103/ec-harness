@@ -25,6 +25,7 @@ export type RunEvent =
   | { type: 'finish'; exitProven?: boolean }
   | { type: 'fail'; reason: string }
   | { type: 'unknown'; reason: string }
+  | { type: 'retry'; reason: string }
   | { type: 'cancel-settled' };
 export class RunError extends Error {
   constructor(readonly code: string, message?: string) {
@@ -114,6 +115,19 @@ export function transition(current: RunSnapshot, event: RunEvent): RunSnapshot {
       if (!event.reason.trim()) throw new RunError('RUN_UNKNOWN_REASON_REQUIRED');
       next.state = 'UNKNOWN';
       next.reason = event.reason;
+      break;
+    // FAL-12：网关错误退避重派——只在运行中（STARTING/RUNNING）复位为 QUEUED，由调用方按退避到期
+    // 重新派发；同一 Work 的失败收口（FAILED/UNKNOWN）不走这里，重试必须建新 Run。
+    case 'retry':
+      if (current.state !== 'STARTING' && current.state !== 'RUNNING') {
+        throw new RunError('RUN_RETRY_STATE_INVALID', current.state);
+      }
+      if (current.cancelRequested) throw new RunError('RUN_CANCEL_PENDING');
+      if (!event.reason.trim()) throw new RunError('RUN_RETRY_REASON_REQUIRED');
+      next.state = 'QUEUED';
+      next.barrier = emptyBarrier();
+      // QUEUED 不携带 launchId：旧 launch 由 fencingToken 授权，新代次在派发时再写。
+      delete next.launchId;
       break;
     case 'cancel-settled':
       if (!current.cancelRequested) throw new RunError('RUN_CANCEL_NOT_REQUESTED');
