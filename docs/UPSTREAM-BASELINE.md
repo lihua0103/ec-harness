@@ -55,7 +55,7 @@
 本节是只读复核，不替代上文 2026-11-08 的取得记录。
 
 - 实际参与构建与联调的 checkout 是 `upstream/deepseek-harness-git`，`git rev-parse HEAD` = `9c2670d3bce5275e0d1610272958121af87787bb`，根 `package.json` 版本 `0.2.2-rc.5`。上文记录的 `fcc0ad46…`（rc.1）已不是当前基线。
-- `upstream/deepseek-harness` 是坏检出（只有 `.git`，`git rev-parse HEAD` 失败、残留 `shallow.lock`），**不得**作为基线或构建输入；删除/重建属需用户确认的破坏性动作，本轮未处理。
+- `upstream/deepseek-harness` 是坏检出（只有 `.git`，`git rev-parse HEAD` 失败、残留 `shallow.lock`），**不得**作为基线或构建输入。**2026-12-12 已按用户确认删除**；删除后 `scripts/assert-clean-upstream.cjs` 与 `scripts/check-upstream-readonly.mjs` 均通过（`upstream/` 现只剩 `deepseek-harness-git`）。
 - 本仓库插件 `engines.dsh` 统一声明 `0.2.2-rc.5`，与上述 checkout 一致（当时状态；现行声明见下一节）。
 - 结论：rc.5（`9c2670d3…`）是上一版基线；现行基线见下文「2026-12-09 升级到 0.2.3-alpha.4」一节；`fcc0ad46…`（rc.1）仅保留为历史记录。
 

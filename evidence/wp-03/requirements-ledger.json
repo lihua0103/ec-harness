@@ -7,7 +7,7 @@
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "16f992da4529f3463b563f0001ac9b7a9082f501cb8092a5a75429bb66409c3c"
+      "sha256": "c05121f049f0615b2ac8a21b855961bc83096fd86c9b73ac2d6be219c2313e03"
     }
   },
   "workPackages": [
@@ -5310,7 +5310,7 @@
       "text": "冻结基线并提交当前工作树",
       "priority": "P0",
       "batch": "B0",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "基线提交后 verify-all 全绿",
       "wp": "WP-01",
       "wpOwner": "平台架构师",
@@ -5427,7 +5427,7 @@
       "text": "上游基线冲突修正：rc.1 与 rc.5 口径统一，坏 upstream 目录删除",
       "priority": "P1",
       "batch": "B0",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "基线文档与实际一致",
       "wp": "WP-01",
       "wpOwner": "平台架构师",
@@ -6597,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-12T11:30:11.746Z",
-  "gitHead": "f26c83e510d71efeb6bdfe4a1a9621e3da52f492"
+  "generatedAt": "2026-12-12T12:31:31.528Z",
+  "gitHead": "2e6f297862a5647a4280977884d8167ca285b04e"
 }
