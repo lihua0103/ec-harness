@@ -53,6 +53,34 @@ import {
 } from './autonomy/auto-disposition-recorder.js';
 import { TrackRecordLedger, type RoleScenarioTrackView } from './autonomy/track-record-ledger.js';
 import { terminalClosurePlanOf, type TerminalRunState } from './autonomy/terminal-closure.js';
+import {
+  BUDGET_EXTENSION_FIELDS,
+  mergeBudgetExtension,
+  workBudgetExtensionInsert,
+  workBudgetExtensionOf,
+  type BudgetExtensionField,
+  type WorkBudgetExtensionRecord,
+} from './autonomy/budget-extension.js';
+import {
+  relaxationDecide,
+  relaxationOf,
+  relaxationOpen,
+  relaxationPackageOf,
+} from './autonomy/relax-confirmation.js';
+import {
+  workCancellationOf,
+  workCancellationPut,
+  workCancellationUpdateRuns,
+} from './autonomy/work-cancel.js';
+import { resolvePolicyAdjustment, resolvePolicyRule } from './autonomy/decision-policy.js';
+import type {
+  AutonomyLevel,
+  AutonomyThresholds,
+  ExperienceLevel,
+  TrackAction,
+} from '@ec-clinical/platform-runtime';
+import { EXPERIENCE_THRESHOLDS, experienceLevelOf } from '@ec-clinical/platform-runtime';
+import { guardContextSummary, type ContextSummarySections } from './orchestration/summary-guard.js';
 import { createReconcileActionPorts, createReconcileEvidencePorts, readAllInputs } from './autonomy/evidence-ports.js';
 import { reconcileUnknownRun, type UnknownReconcileAuditEvent } from './autonomy/unknown-reconcile.js';
 import {
@@ -97,6 +125,29 @@ import { classifyFindingKind, issueTierOf, isTodoEligible } from './api-data/iss
 import type { IssueRouteDeps } from './api-data/issue-answer-routes.js';
 import type { RoutingSourceContext } from './autonomy/routing-source.js';
 import { createBuiltinScenarioRegistry, type ScenarioRegistry } from './scenarios/scenario-registry.js';
+import { loadRelayDirectorySource } from './scenarios/relay-directory.js';
+import type { RelayRegistration } from './scenarios/relay-open.js';
+import { relayHandoffInsert, relayHandoffsOf, type RelayHandoffRecord } from './scenarios/relay-wiring.js';
+import {
+  defectPatternDecide,
+  defectPatternOf,
+  defectPatternPropose,
+  defectPrecheckForRole,
+  type DefectPatternRow,
+} from './review/defect-pattern-store.js';
+import type { PrecheckItem } from './review/defect-pattern.js';
+import { arbitrateOneFinding, type DeadlockArbitrationResult } from './review/arbitration-scope.js';
+import {
+  bindRevisionReceipt,
+  verifyRevisionScope,
+  type RevisionFindingChange,
+} from './review/revision-scope.js';
+import {
+  deadlockArbitrationInsert,
+  deadlockArbitrationsOf,
+  revisionVerificationInsert,
+  type DeadlockArbitrationRecord,
+} from './review/review-records.js';
 import { assertRoleBounds } from './scenarios/formations.js';
 // KT-0h / 架构 §15：读取边界=部署层受控文件清单；插件工具零判定，控制面只声明可读面并留审计。
 import {
@@ -153,7 +204,15 @@ import type { FormationView } from './formation-executor/formation-view.js';
 import { ruleOf, type FindingLevel } from './formation-executor/escalation-ladder.js';
 import { applyStepFailureDisposition, type StepFailureTarget } from './fault/step-failure-wiring.js';
 import { subjectDataDpoAlertOf } from './fault/subject-data-alert.js';
-import { formationScenarioInput } from './scenarios/plan-from-scenario.js';
+import { formationScenarioInput, DEFAULT_PLAN_BUDGET } from './scenarios/plan-from-scenario.js';
+import {
+  CONSULT_CONCLUSION_FIELD,
+  consultConclusionOf,
+  consultConclusionPut,
+  parseConsultConclusion,
+  type ConsultConclusion,
+  type ConsultConclusionRecord,
+} from './scenarios/consult-conclusion.js';
 import { parseProposal, OrchestratorProposalError, type OrchestratorProposal } from '@ec-clinical/platform-runtime';
 import { validateProposal, type ProposalUsage } from '@ec-clinical/platform-runtime';
 import { createPeerReviewRunSpec, type PeerReviewRunSpec } from './review/peer-review-run.js';
@@ -413,6 +472,10 @@ export interface ServiceOptions {
   /** 场景注册表（架构 §4.6）：注入后 Run 创建解析场景并把事实记到 run.scenario，应用登记校验
    *  defaultScenario 与必备角色；未注入时这两处行为与未接线完全一致。 */
   scenarios?: ScenarioRegistry;
+  /** SCN-05：跨应用接力登记（部署配置）。给出 relayRegistrations 时直接使用；
+   *  只给 relayDirectory 时按 DSH_HOME 口径加载该文件；都没给时视为零登记（跨应用接力拒绝）。 */
+  relayRegistrations?: readonly RelayRegistration[];
+  relayDirectory?: { file: string };
   /** 岗位字典查询（场景侧配套）：应用登记校验必备角色是否在字典内。 */
   roleExists?: (roleId: string) => boolean;
   /** BASE-02 存储注入点：装配方给出已打开的 store 时直接使用（path 仅用于 artifacts 目录）；
@@ -1279,6 +1342,8 @@ export class PlatformControlService {
   private readonly releaseTrackRecordMet?: (app: { appId: string; appVersion: string }) => boolean;
   /** REL-02：组织发布策略；未配置时不自动置默认指针（A1 人工）。 */
   private readonly releasePointerPolicy?: NonNullable<ServiceOptions['releasePointerPolicy']>;
+  /** SCN-05：部署配置里的跨应用接力登记（只读，运行期不加通道）。 */
+  private readonly relayRegistrations: readonly RelayRegistration[];
   constructor(
     path: string,
     executor: RunExecutor | null = null,
@@ -1295,6 +1360,12 @@ export class PlatformControlService {
     this.releaseTier = options.releaseTier;
     this.releaseTrackRecordMet = options.releaseTrackRecordMet;
     this.releasePointerPolicy = options.releasePointerPolicy;
+    // SCN-05：接力登记只来自部署配置——直接注入优先，其次按 DSH_HOME 口径加载指定文件；
+    // 加载失败即启动失败（不静默退化成零登记）。
+    this.relayRegistrations = options.relayRegistrations
+      ?? (options.relayDirectory === undefined
+        ? []
+        : loadRelayDirectorySource(options.relayDirectory).registrations);
     // 场景注册表缺省为内置五场景（SCN-02）：部署不注入时 Run 创建仍能解析场景并冻结事实。
     // 内置声明登记时不查部署岗位字典（字典只用于部署侧应用的必备角色核对）。
     this.roleExists = options.roleExists;
@@ -1316,6 +1387,16 @@ export class PlatformControlService {
         this.captureTerminalLearning(record);
       } catch (error) {
         this.log.warn('run.terminal_learning_closure_failed', {
+          runId: record.runId,
+          code: error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN',
+        });
+      }
+      // SCN-09：会诊队形的终态产出必须是结构化结论与证据引用；缺项或引用为空即拒绝登记并留审计，
+      // 异常不得影响 Run 终态落库。
+      try {
+        this.captureConsultConclusion(record);
+      } catch (error) {
+        this.log.warn('consult.conclusion_capture_failed', {
           runId: record.runId,
           code: error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN',
         });
@@ -1466,6 +1547,30 @@ export class PlatformControlService {
       orchestrationPlanList: (workId) => this.store.orchestrationPlanList(workId),
       orchestrationPlanStatusSet: (planId, version, status, expected) =>
         this.store.orchestrationPlanStatusSet(planId, version, status, expected),
+      // ORC-06：预算扩限只读登记；判定端与审计取同一份合并结果。
+      budgetExtensionForWork: (workId) => workBudgetExtensionOf(this.store.db, workId),
+      // ORC-11 / KNW-23：片段来源固定在本 Work 最新的冻结输入基线（文档标识 + 修订 + 摘要）。
+      contextSourceForWork: (workId) => {
+        const latest = this.inputBaselines.latest(workId);
+        return latest === undefined
+          ? undefined
+          : { documentId: latest.sourceRef, revision: latest.revision, digest: latest.digest };
+      },
+      // SCN-05：跨应用接力按部署登记逐对开放；交接留痕落库供「跑通一次交接」核对。
+      relayRegistrations: () => this.relayRegistrations,      workAppOf: (workId) => this.works.get(workId).appId,
+      relayHandoff: (handoff) => relayHandoffInsert(this.store.db, {
+        handoffId: `handoff-${randomUUID()}`,
+        formationId: handoff.formationId,
+        scenarioId: handoff.scenarioId,
+        fromAppId: handoff.fromAppId,
+        toAppId: handoff.toAppId,
+        stepId: handoff.stepId,
+        registrationKey: handoff.registrationKey,
+        accepted: true,
+        at: handoff.at,
+      }),
+      // ORC-07：责任岗位的预检清单只含已验证缺陷模式。
+      defectPrecheckFor: (roleId) => defectPrecheckForRole(this.store.db, roleId),
       enabled: () => this.formationEnabled,
       now: () => new Date().toISOString(),
     });
@@ -1495,6 +1600,25 @@ export class PlatformControlService {
       // 裁决 / 到期回写：钩子只拿到内核包，runId/workId/level 从决定包记录补上再交回写内核。
       // 回写失败不许让裁决接口失败：记一条操作审计后继续。
       onDecided: (pkg, outcome, principal) => {
+        // AUT-05：首次放宽的确认回写——approve → CONFIRMED、reject → REJECTED；失败只记审计，
+        // 不推翻已落库的裁决。
+        try {
+          if (relaxationPackageOf(this.store.db, pkg.packageId) !== undefined) {
+            const state = outcome === 'approve' ? 'CONFIRMED' : 'REJECTED';
+            if (relaxationDecide(this.store.db, pkg.packageId, state, principal.actorId, new Date().toISOString())) {
+              this.store.audit(
+                principal.actorId,
+                state === 'CONFIRMED' ? 'AUTONOMY_RELAX_CONFIRMED' : 'AUTONOMY_RELAX_REJECTED',
+                pkg.packageId,
+                { packageId: pkg.packageId },
+              );
+            }
+          }
+        } catch (error) {
+          this.store.audit(principal.actorId, 'AUTONOMY_RELAX_DECIDE_FAILED', pkg.packageId, {
+            code: codeOfError(error) ?? (error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN'),
+          });
+        }
         this.writeBackDecision(pkg.packageId, principal, (record) => onPackageDecided(this.decisionOutcomePorts(), {
           package: {
             packageId: record.packageId,
@@ -1999,8 +2123,8 @@ export class PlatformControlService {
   projectProfile(principal: Principal, projectId: string) {
     return this.runData().projectProfile(principal, projectId);
   }
-  /** E7 GET /api/issues?workId=&runId=：按工作/运行过滤的问题清单。 */
-  issues(principal: Principal, filter: { workId?: string; runId?: string }) {
+  /** E7 GET /api/issues?workId=&runId=&roleId=&scenarioId=：按工作/运行/角色/场景过滤的问题清单。 */
+  issues(principal: Principal, filter: { workId?: string; runId?: string; roleId?: string; scenarioId?: string }) {
     return this.runData().issues(principal, filter);
   }
   /** E8 GET /api/runs/:id/knowledge-citations：运行的知识引用输入列表。 */
@@ -5695,6 +5819,11 @@ export class PlatformControlService {
     // app, or cannot see the Work's project, is refused without opening a transaction or touching
     // the ledger. The Work row is the authoritative project (R2/R3) — never a request parameter.
     const work = this.works.get(workId);
+    // ORC-02：Work 级持久取消后不再派发新活（普通 Run 与队形步骤 Run 都走这一处）；取消标记
+    // 落库，重启后同样生效，不靠内存开关。
+    if (workCancellationOf(this.store.db, work.workId) !== undefined) {
+      throw new PlatformError('WORK_CANCELLED', work.workId);
+    }
     this.policy.authorize(principal, 'run.create', {
       appId: work.appId, projectId: work.projectId, workId: work.workId,
     });
@@ -6071,6 +6200,460 @@ export class PlatformControlService {
   getWorkFormation(workId: string, principal: Principal): FormationView {
     this.getWork(workId, principal);
     return this.formations.get(workId);
+  }
+  /** SCN-05：读跨应用接力交接留痕（可按队形过滤）；只读，不新增任何接力通道。 */
+  relayHandoffs(formationId: string | undefined, principal: Principal): RelayHandoffRecord[] {
+    this.policy.authorize(principal, 'work.read');
+    return relayHandoffsOf(this.store.db, formationId);
+  }
+  /** ORC-07：把某次 QC Run 的阻塞发现归为缺陷模式候选（同类候选累加发生次数）。
+   *  责任岗位缺省取被复核步骤（QC 步骤的第一个依赖）的岗位，取不到退回本步骤岗位。
+   *  只提名不验证——验证走 verifyDefectPattern，且必须由独立岗位做出。 */
+  proposeDefectPatterns(
+    runId: string,
+    input: { ownerRoleId?: string; findingKeys?: readonly string[] },
+    principal: Principal,
+  ): { items: DefectPatternRow[] } {
+    this.policy.authorize(principal, 'run.review');
+    const run = this.getRun(runId, principal);
+    const findings = this.store.findings(run.runId)
+      .filter((finding) => (input.findingKeys === undefined
+        ? finding.severity === 'error'
+        : input.findingKeys.includes(finding.key)));
+    if (findings.length === 0) return { items: [] };
+    const attempt = this.store.formationAttemptByRun(run.runId);
+    const snapshot = attempt === undefined ? undefined : this.store.formationGet(attempt.formationId);
+    const step = snapshot?.steps.find((row) => row.stepId === attempt?.stepId);
+    const reviewedStep = snapshot?.steps.find((row) => row.stepId === step?.dependsOn[0]);
+    const ownerRoleId = input.ownerRoleId ?? reviewedStep?.roleId ?? step?.roleId ?? run.clinicalRoleSelection?.roles?.[0]?.id;
+    if (ownerRoleId === undefined) throw new PlatformError('DEFECT_PATTERN_INVALID', 'ownerRoleId');
+    const items = this.store.transaction(() => findings.map((finding) => defectPatternPropose(this.store.db, {
+      findingKey: finding.key,
+      kind: finding.kind,
+      summary: finding.summary ?? finding.key,
+      ownerRoleId,
+      sourceRunId: run.runId,
+      proposedBy: principal.actorId,
+    })));
+    this.auditWithRedaction(principal.actorId, 'DEFECT_PATTERN_PROPOSED', run.runId, {
+      ownerRoleId,
+      patterns: items.map((item) => ({ patternId: item.patternId, occurrences: item.occurrences })),
+    });
+    return { items };
+  }
+  /** ORC-07：独立验证一条缺陷模式候选。验证岗位不得与责任岗位相同；同类反复出现（发生次数达到
+   *  阈值）才允许接受，否则按 DEFECT_PATTERN_NOT_RECURRING 拒绝；决定落的行与审计一并返回。 */
+  verifyDefectPattern(
+    patternId: string,
+    input: { verifierRoleId: string; accepted: boolean; note: string },
+    principal: Principal,
+  ): DefectPatternRow {
+    this.policy.authorize(principal, 'run.review');
+    const record = defectPatternDecide(this.store.db, {
+      patternId,
+      verifierRoleId: input.verifierRoleId,
+      accepted: input.accepted,
+      note: input.note,
+      at: new Date().toISOString(),
+    });
+    this.auditWithRedaction(
+      principal.actorId,
+      record.state === 'VERIFIED' ? 'DEFECT_PATTERN_VERIFIED' : 'DEFECT_PATTERN_REJECTED',
+      patternId,
+      {
+        ownerRoleId: record.ownerRoleId,
+        verifierRoleId: record.verifiedBy,
+        occurrences: record.occurrences,
+      },
+    );
+    return record;
+  }
+  /** ORC-07：某责任岗位的预检清单（只含已验证模式）。 */
+  defectPrecheck(roleId: string, principal: Principal): PrecheckItem[] {
+    this.policy.authorize(principal, 'work.read');
+    return defectPrecheckForRole(this.store.db, roleId);
+  }
+  /** ORC-07：按编号读一条缺陷模式；没有返回 undefined。 */
+  defectPattern(patternId: string, principal: Principal): DefectPatternRow | undefined {
+    this.policy.authorize(principal, 'work.read');
+    return defectPatternOf(this.store.db, patternId);
+  }
+  /** ORC-05：死锁仲裁一次只裁一条发现——被裁键必须在本 Run 的待裁死锁发现里，其余待裁原样保留。
+   *  多裁、裁不在清单里的、无证据引用都由内核拒绝（ARBITRATION_*），决定落库并留审计。 */
+  arbitrateDeadlockFinding(
+    runId: string,
+    input: { findingKey: string; verdict: 'producer' | 'reviewer'; evidenceRefs: readonly string[] },
+    principal: Principal,
+  ): DeadlockArbitrationRecord {
+    this.policy.authorize(principal, 'run.review');
+    const run = this.getRun(runId, principal);
+    // 已裁过的发现不再进待裁清单：一条发现只能被裁一次，后续仲裁不能翻旧账。
+    const ruledKeys = new Set(deadlockArbitrationsOf(this.store.db, run.runId).map((item) => item.ruledKey));
+    const pending = this.store.findings(run.runId)
+      .filter((finding) => finding.escalationLevel === 'producer-reviewer-deadlock')
+      .filter((finding) => !ruledKeys.has(finding.key))
+      .map((finding) => finding.key);
+    const result: DeadlockArbitrationResult = arbitrateOneFinding({
+      pending,
+      arbitrated: [{ findingKey: input.findingKey, verdict: input.verdict, evidenceRefs: input.evidenceRefs }],
+    });
+    const record: DeadlockArbitrationRecord = {
+      arbitrationId: `arb-${randomUUID()}`,
+      runId: run.runId,
+      ruledKey: result.ruledKey,
+      verdict: result.verdict,
+      evidenceRefs: result.evidenceRefs,
+      remaining: result.remaining,
+      ruledBy: principal.actorId,
+      ruledAt: new Date().toISOString(),
+    };
+    this.store.transaction(() => deadlockArbitrationInsert(this.store.db, record));
+    this.auditWithRedaction(principal.actorId, 'DEADLOCK_ARBITRATION_RULED', run.runId, {
+      arbitrationId: record.arbitrationId,
+      ruledKey: record.ruledKey,
+      verdict: record.verdict,
+      remaining: record.remaining,
+    });
+    return record;
+  }
+  /** ORC-05：候选修订的差异校验——只允许改发现指向的行区间，未涉部分必须与原版本逐行一致；
+   *  独立复核回执必须通过且引用/摘要都绑定新修订。通过后落一条校验留痕并留审计。 */
+  verifyRevision(
+    runId: string,
+    input: {
+      findingKeys: readonly string[];
+      original: { ref: string; digest: string; lines: readonly string[] };
+      revised: { ref: string; digest: string; lines: readonly string[] };
+      changes: readonly RevisionFindingChange[];
+      changeNote: string;
+      receipt: { artifactRef: string; artifactDigest: string; verdict: string };
+    },
+    principal: Principal,
+  ): { verificationId: string; changedLines: number } {
+    this.policy.authorize(principal, 'run.review');
+    const run = this.getRun(runId, principal);
+    const scope = verifyRevisionScope({
+      originalLines: input.original.lines,
+      revisedLines: input.revised.lines,
+      changes: input.changes,
+      changeNote: input.changeNote,
+    });
+    bindRevisionReceipt({
+      revisedRef: input.revised.ref,
+      revisedDigest: input.revised.digest,
+      receipt: input.receipt,
+    });
+    if (input.findingKeys.length === 0) throw new PlatformError('REVISION_FINDINGS_REQUIRED');
+    const verificationId = `rev-${randomUUID()}`;
+    this.store.transaction(() => revisionVerificationInsert(this.store.db, {
+      verificationId,
+      workId: run.workId ?? '',
+      runId: run.runId,
+      findingKeys: [...input.findingKeys],
+      originalRef: input.original.ref,
+      originalDigest: input.original.digest,
+      revisedRef: input.revised.ref,
+      revisedDigest: input.revised.digest,
+      changeNote: input.changeNote,
+      changedLines: scope.changedLines,
+      verifiedBy: principal.actorId,
+      verifiedAt: new Date().toISOString(),
+    }));
+    this.auditWithRedaction(principal.actorId, 'REVISION_VERIFIED', run.runId, {
+      verificationId,
+      findingKeys: [...input.findingKeys],
+      revisedRef: input.revised.ref,
+      revisedDigest: input.revised.digest,
+      changedLines: scope.changedLines,
+    });
+    return { verificationId, changedLines: scope.changedLines };
+  }
+  /** ORC-05：读某 Run 的死锁仲裁留痕。 */
+  deadlockArbitrations(runId: string, principal: Principal): DeadlockArbitrationRecord[] {
+    this.policy.authorize(principal, 'run.read');
+    this.getRun(runId, principal);
+    return deadlockArbitrationsOf(this.store.db, runId);
+  }
+  /** ORC-06：受审计的预算扩限入口。只允许上调（每维 next > 当前值），必须带原因；
+   *  写入一条扩限登记并落审计，判定端（队形泵）只按登记值抬高上限，从不静默放宽。
+   *  没有任何维度或原因为空即拒绝（BUDGET_EXTENSION_INVALID，零写入）。 */
+  extendWorkBudget(
+    workId: string,
+    request: Partial<Record<BudgetExtensionField, number>>,
+    reason: string,
+    principal: Principal,
+  ): { workId: string; extension: Partial<Record<BudgetExtensionField, number>>; records: WorkBudgetExtensionRecord[] } {
+    this.policy.authorize(principal, 'formation.start');
+    this.getWork(workId, principal);
+    if (typeof reason !== 'string' || !reason.trim()) {
+      throw new PlatformError('BUDGET_EXTENSION_INVALID', 'reason');
+    }
+    const fields = BUDGET_EXTENSION_FIELDS.filter((field) => request[field] !== undefined);
+    if (fields.length === 0) throw new PlatformError('BUDGET_EXTENSION_INVALID', 'fields');
+    const planRecord = this.store.orchestrationPlanActive(workId);
+    const declared = planRecord === undefined
+      ? DEFAULT_PLAN_BUDGET
+      : parseOrchestrationPlan(JSON.parse(planRecord.document)).budget;
+    const current = mergeBudgetExtension(declared, workBudgetExtensionOf(this.store.db, workId));
+    const at = new Date().toISOString();
+    const records = this.store.transaction(() => fields.map((field) => {
+      const next = request[field] as number;
+      const record: WorkBudgetExtensionRecord = {
+        extensionId: `ext-${randomUUID()}`,
+        workId,
+        field,
+        previous: current[field],
+        next,
+        reason: reason.trim(),
+        grantedBy: principal.actorId,
+        grantedAt: at,
+      };
+      workBudgetExtensionInsert(this.store.db, record);
+      return record;
+    }));
+    this.auditWithRedaction(principal.actorId, 'WORK_BUDGET_EXTENDED', workId, {
+      reason: reason.trim(),
+      fields: records.map((record) => ({
+        field: record.field, previous: record.previous, next: record.next,
+      })),
+    });
+    return { workId, extension: workBudgetExtensionOf(this.store.db, workId), records };
+  }
+  /** ORC-11：记录预算压缩后的上下文摘要。五项强制内容（禁用条件、反例、许可、缺证动作、
+   *  可续读定位）缺任一即拒绝并留审计——摘要不落库、不驱动判定；通过时按 Run 落一行并留审计。 */
+  recordRunContextSummary(
+    runId: string,
+    sections: Partial<ContextSummarySections>,
+    principal: Principal,
+  ): { accepted: true; sections: ContextSummarySections } {
+    this.policy.authorize(principal, 'run.input');
+    this.getRun(runId, principal);
+    const verdict = guardContextSummary(sections);
+    if (!verdict.accepts) {
+      this.auditWithRedaction(principal.actorId, 'RUN_CONTEXT_SUMMARY_REJECTED', runId, {
+        missing: verdict.missing,
+        display: verdict.display,
+        drivesJudgement: verdict.drivesJudgement,
+      });
+      throw new PlatformError('CONTEXT_SUMMARY_INCOMPLETE', verdict.missing.join(','));
+    }
+    const at = new Date().toISOString();
+    this.store.db.prepare(
+      `INSERT INTO run_context_summaries(run_id,body,recorded_by,recorded_at) VALUES(?,?,?,?)
+       ON CONFLICT(run_id) DO UPDATE SET body=excluded.body, recorded_by=excluded.recorded_by,
+         recorded_at=excluded.recorded_at`,
+    ).run(runId, JSON.stringify(verdict.sections), principal.actorId, at);
+    this.auditWithRedaction(principal.actorId, 'RUN_CONTEXT_SUMMARY_ACCEPTED', runId, {
+      resumeFrom: verdict.sections.resumeFrom,
+    });
+    return { accepted: true, sections: verdict.sections };
+  }
+  /** AUT-05：战绩驱动的首次放宽必须先经人确认。给定岗位×场景×动作与租户上限/阈值，按现有策略
+   *  命中档算调整结论：只有 RELAXED 才开待确认决定包（同一对岗位×场景×动作幂等复用），
+   *  已确认的返回 CONFIRMED；未命中策略、无战绩、非放宽方向都不开包。确认回写走
+   *  onDecided 钩子（approve → CONFIRMED、reject → REJECTED），并留审计。 */
+  requestAutonomyRelaxation(
+    input: {
+      roleId: string;
+      scenarioId: string;
+      action: TrackAction;
+      tenantCap: AutonomyLevel;
+      thresholds: AutonomyThresholds;
+      environmentChanged?: boolean;
+      tier?: ExperienceLevel | null;
+    },
+    principal: Principal,
+  ): {
+    state: 'NO_POLICY' | 'NO_TRACK_RECORD' | 'NOT_RELAXABLE' | 'PENDING' | 'CONFIRMED' | 'REJECTED';
+    level?: AutonomyLevel;
+    direction?: string;
+    basis: readonly string[];
+    packageId?: string;
+  } {
+    this.policy.authorize(principal, 'decision.open');
+    const roleId = input?.roleId;
+    const scenarioId = input?.scenarioId;
+    if (typeof roleId !== 'string' || !roleId.trim()) throw new PlatformError('AUTONOMY_RELAX_INVALID', 'roleId');
+    if (typeof scenarioId !== 'string' || !scenarioId.trim()) throw new PlatformError('AUTONOMY_RELAX_INVALID', 'scenarioId');
+    if (input.action !== 'release' && input.action !== 'other') throw new PlatformError('AUTONOMY_RELAX_INVALID', 'action');
+    if (!['A0', 'A1', 'A2', 'A3'].includes(input.tenantCap)) throw new PlatformError('AUTONOMY_RELAX_INVALID', 'tenantCap');
+    for (const key of ['relaxCompleted', 'relaxCorrectedRate', 'tightenCorrectedRate'] as const) {
+      const value = input.thresholds?.[key];
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        throw new PlatformError('AUTONOMY_RELAX_INVALID', `thresholds.${key}`);
+      }
+    }
+    const view = this.trackRecords.viewOf(roleId, scenarioId);
+    const adjustmentOf = (record: NonNullable<typeof view>['record']) => resolvePolicyAdjustment(
+      this.store.db,
+      scenarioId,
+      roleId,
+      input.action,
+      undefined,
+      {
+        record,
+        action: input.action,
+        tenantCap: input.tenantCap,
+        thresholds: input.thresholds,
+        environmentChanged: input.environmentChanged ?? false,
+        tier: input.tier ?? experienceLevelOf(record, EXPERIENCE_THRESHOLDS),
+      },
+    );
+    if (view === null) {
+      // 没有战绩就无从放宽：如实返回无数据，不开包也不补零；档位仍按策略命中值给出。
+      const base = resolvePolicyRule(this.store.db, { scenarioId, roleId, action: input.action });
+      if (base === undefined) return { state: 'NO_POLICY', basis: [] };
+      return { state: 'NO_TRACK_RECORD', level: base.level, direction: 'UNCHANGED', basis: [] };
+    }
+    const decision = adjustmentOf(view.record);
+    if (decision === undefined) return { state: 'NO_POLICY', basis: [] };
+    if (decision.direction !== 'RELAXED') {
+      return { state: 'NOT_RELAXABLE', level: decision.level, direction: decision.direction, basis: decision.basis };
+    }
+    const existing = relaxationOf(this.store.db, { roleId, scenarioId, action: input.action });
+    if (existing?.state === 'CONFIRMED') {
+      return { state: 'CONFIRMED', level: decision.level, direction: decision.direction, basis: decision.basis, packageId: existing.packageId };
+    }
+    if (existing?.state === 'PENDING') {
+      return { state: 'PENDING', level: decision.level, direction: decision.direction, basis: decision.basis, packageId: existing.packageId };
+    }
+    if (existing?.state === 'REJECTED') {
+      // 人已拒绝过放宽：不自动重开，如实返回已驳回。
+      return { state: 'REJECTED', level: decision.level, direction: decision.direction, basis: decision.basis, packageId: existing.packageId };
+    }
+    const subjectId = `autonomy-relax-${createHash('sha256')
+      .update(`${roleId}\n${scenarioId}\n${input.action}`)
+      .digest('hex')
+      .slice(0, 24)}`;
+    const opened = this.decisionPackages.openForDecision({
+      runId: subjectId,
+      scenarioId,
+      subject: `自治档位首次放宽待确认：${roleId} × ${scenarioId}（${input.action}）`,
+      action: 'autonomy.relax',
+      reason: `战绩达到放宽阈值，档位将由策略档位放宽一档至 ${decision.level}`,
+      basis: `${decision.basis.join(',')};tenantCap=${input.tenantCap};action=${input.action}`,
+    }, principal);
+    this.store.transaction(() => relaxationOpen(this.store.db, {
+      packageId: opened.package.packageId,
+      roleId,
+      scenarioId,
+      action: input.action,
+      createdAt: new Date().toISOString(),
+    }));
+    this.auditWithRedaction(principal.actorId, 'AUTONOMY_RELAX_PACKAGE_OPENED', roleId, {
+      packageId: opened.package.packageId,
+      scenarioId,
+      action: input.action,
+      level: decision.level,
+      direction: decision.direction,
+      basis: decision.basis,
+    });
+    return {
+      state: 'PENDING',
+      level: decision.level,
+      direction: decision.direction,
+      basis: decision.basis,
+      packageId: opened.package.packageId,
+    };
+  }
+  /** SCN-09：登记某次会诊 Run 的结构化结论。会诊队形的 Run 必须带「总述 + 议题结论 + 异议清单」，
+   *  每条至少一条证据引用；缺项或引用为空整条拒绝（CONSULT_CONCLUSION_INVALID，不落库）。
+   *  若该 Run 属于某个队形且队形不是会诊，按 CONSULT_CONCLUSION_NOT_CONSULT 拒绝。 */
+  recordConsultConclusion(
+    runId: string,
+    payload: unknown,
+    principal: Principal,
+  ): { runId: string; conclusion: ConsultConclusion } {
+    this.policy.authorize(principal, 'run.review');
+    const record = this.getRun(runId, principal);
+    const attempt = this.store.formationAttemptByRun(record.runId);
+    const snapshot = attempt === undefined ? undefined : this.store.formationGet(attempt.formationId);
+    if (snapshot !== undefined && snapshot.formation.formationKind !== 'consult') {
+      throw new PlatformError('CONSULT_CONCLUSION_NOT_CONSULT', record.runId);
+    }
+    const conclusion = parseConsultConclusion(payload);
+    consultConclusionPut(this.store.db, {
+      runId: record.runId,
+      ...(attempt === undefined ? {} : { formationId: attempt.formationId, stepId: attempt.stepId }),
+      conclusion,
+      recordedBy: principal.actorId,
+      recordedAt: new Date().toISOString(),
+    });
+    this.auditWithRedaction(principal.actorId, 'CONSULT_CONCLUSION_RECORDED', record.runId, {
+      ...(attempt === undefined ? {} : { formationId: attempt.formationId, stepId: attempt.stepId }),
+      conclusions: conclusion.conclusions.length,
+      dissents: conclusion.dissents.length,
+    });
+    return { runId: record.runId, conclusion };
+  }
+  /** SCN-09：读某次会诊 Run 的结构化结论；未登记返回 undefined。 */
+  consultConclusion(runId: string, principal: Principal): ConsultConclusionRecord | undefined {
+    this.policy.authorize(principal, 'run.read');
+    this.getRun(runId, principal);
+    return consultConclusionOf(this.store.db, runId);
+  }
+  /** SCN-09：会诊队形终态自动登记结论；产出缺结构或引用为空时留拒绝审计（不落库）。 */
+  private captureConsultConclusion(record: RunRecord): void {
+    if (record.snapshot.state !== 'SUCCEEDED') return;
+    const attempt = this.store.formationAttemptByRun(record.runId);
+    if (attempt === undefined) return;
+    const snapshot = this.store.formationGet(attempt.formationId);
+    if (snapshot === undefined || snapshot.formation.formationKind !== 'consult') return;
+    const finalResponse = record.result?.finalResponse;
+    const captureActor = 'system:consult-conclusion';
+    if (typeof finalResponse !== 'string' || !finalResponse.trim()) {
+      this.store.audit(captureActor, 'CONSULT_CONCLUSION_REJECTED', attempt.formationId, {
+        runId: record.runId,
+        stepId: attempt.stepId,
+        reason: 'EMPTY_RESULT',
+      });
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(finalResponse);
+    } catch {
+      this.store.audit(captureActor, 'CONSULT_CONCLUSION_REJECTED', attempt.formationId, {
+        runId: record.runId,
+        stepId: attempt.stepId,
+        reason: 'NOT_JSON',
+      });
+      return;
+    }
+    const body = parsed !== null && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)[CONSULT_CONCLUSION_FIELD]
+      : undefined;
+    if (body === undefined) {
+      this.store.audit(captureActor, 'CONSULT_CONCLUSION_REJECTED', attempt.formationId, {
+        runId: record.runId,
+        stepId: attempt.stepId,
+        reason: 'MISSING_FIELD',
+      });
+      return;
+    }
+    try {
+      const conclusion = parseConsultConclusion(body);
+      consultConclusionPut(this.store.db, {
+        runId: record.runId,
+        formationId: attempt.formationId,
+        stepId: attempt.stepId,
+        conclusion,
+        recordedBy: record.runId,
+        recordedAt: new Date().toISOString(),
+      });
+      this.store.audit(captureActor, 'CONSULT_CONCLUSION_RECORDED', attempt.formationId, {
+        runId: record.runId,
+        stepId: attempt.stepId,
+        conclusions: conclusion.conclusions.length,
+        dissents: conclusion.dissents.length,
+      });
+    } catch (error) {
+      this.store.audit(captureActor, 'CONSULT_CONCLUSION_REJECTED', attempt.formationId, {
+        runId: record.runId,
+        stepId: attempt.stepId,
+        code: codeOfError(error) ?? 'CONSULT_CONCLUSION_INVALID',
+      });
+    }
   }
   /** 队形泵（调度器每拍调用）：放行就绪步骤并派发；绑定未决的步骤推迟只计数。开关关闭返回全 0。
    *  全局停止激活期间不派新步（已有步骤不动）。 */
@@ -7416,6 +7999,96 @@ export class PlatformControlService {
     return {
       record: this.runs.apply(runId, { type: 'cancel-settled' }, latest.snapshot.revision, whichService(principal)),
       cancelSettled: true,
+    };
+  }
+
+  /** ORC-02：Work 级持久取消。先落隔离标记（此后任何派发都按 WORK_CANCELLED 拒绝，重启仍有效），
+   *  再级联取消全部未终态 Run（按其修订逐个持久取消），把未派发的排队步骤置 CANCELLED；
+   *  执行器未确认停止的 Run 记入未收口清单并留对账审计。重复叫停幂等返回既有登记，不重复级联。 */
+  async cancelWork(
+    workId: string,
+    input: { reason?: string } = {},
+    principal: Principal,
+  ): Promise<{
+    workId: string;
+    alreadyCancelled: boolean;
+    reason: string;
+    cancelledRunIds: string[];
+    unsettledRunIds: string[];
+    formationStepsCancelled: number;
+  }> {
+    this.policy.authorize(principal, 'run.cancel');
+    const work = this.getWork(workId, principal);
+    const existing = workCancellationOf(this.store.db, work.workId);
+    if (existing !== undefined) {
+      return {
+        workId: work.workId,
+        alreadyCancelled: true,
+        reason: existing.reason,
+        cancelledRunIds: existing.runIds,
+        unsettledRunIds: existing.unsettled,
+        formationStepsCancelled: 0,
+      };
+    }
+    const reason = typeof input.reason === 'string' && input.reason.trim()
+      ? input.reason.trim()
+      : 'WORK_CANCEL_REQUESTED';
+    const at = new Date().toISOString();
+    this.store.transaction(() => workCancellationPut(this.store.db, {
+      workId: work.workId,
+      reason,
+      cancelledBy: principal.actorId,
+      cancelledAt: at,
+      runIds: [],
+      unsettled: [],
+    }));
+    this.auditWithRedaction(principal.actorId, 'WORK_CANCEL_ISOLATED', work.workId, { reason });
+    const active = this.store.runsForWork(work.workId, 0, 1000).items
+      .filter((run) => ['QUEUED', 'STARTING', 'RUNNING', 'UNKNOWN'].includes(run.snapshot.state));
+    const cancelledRunIds: string[] = [];
+    const unsettledRunIds: string[] = [];
+    for (const run of active) {
+      const result = await this.cancelRun(run.runId, run.snapshot.revision, principal);
+      cancelledRunIds.push(run.runId);
+      if (!result.cancelSettled) unsettledRunIds.push(run.runId);
+    }
+    // 已派发的步骤由其 Run 的取消带动结算；只有未派发的 PENDING 步骤在这里直接置 CANCELLED。
+    const snapshot = this.store.formationLatestByWork(work.workId);
+    let formationStepsCancelled = 0;
+    if (snapshot !== undefined) {
+      for (const step of snapshot.steps) {
+        if (step.state !== 'PENDING') continue;
+        this.store.formationStepUpdate(snapshot.formation.formationId, step.stepId, {
+          state: 'CANCELLED',
+          updatedAt: at,
+        });
+        formationStepsCancelled += 1;
+      }
+    }
+    this.store.transaction(() => workCancellationUpdateRuns(
+      this.store.db,
+      work.workId,
+      cancelledRunIds,
+      unsettledRunIds,
+    ));
+    this.auditWithRedaction(principal.actorId, 'WORK_CANCELLED', work.workId, {
+      reason,
+      cancelledRuns: cancelledRunIds.length,
+      formationStepsCancelled,
+      unsettledRuns: unsettledRunIds.length,
+    });
+    if (unsettledRunIds.length > 0) {
+      this.auditWithRedaction(principal.actorId, 'WORK_CANCEL_RECONCILE_REQUIRED', work.workId, {
+        unsettledRunIds,
+      });
+    }
+    return {
+      workId: work.workId,
+      alreadyCancelled: false,
+      reason,
+      cancelledRunIds,
+      unsettledRunIds,
+      formationStepsCancelled,
     };
   }
 

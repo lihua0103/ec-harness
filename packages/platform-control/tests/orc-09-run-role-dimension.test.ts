@@ -91,6 +91,53 @@ test('issues：Run 没有队形身份时退回冻结的临床角色选角', () =
   assert.deepEqual(service.issues(operator, { workId: 'work-1', roleId: 'clinical.pm' }).items, []);
 });
 
+const scenarioRun = (runId: string, scenarioId: string | null): RunRecord =>
+  runRecord({
+    runId,
+    scenario: {
+      id: scenarioId,
+      formation: 'single-direct',
+      match: 'declared',
+    },
+  } as unknown as RunRecord);
+
+test('issues：按 scenarioId 过滤只返回该场景的运行事实，不传时返回全部', () => {
+  const runs = [scenarioRun('run-dvp', 'dvp.build'), scenarioRun('run-qc', 'dvp.qc')];
+  const deps = depsBase({
+    runsForWork: () => ({ items: runs }),
+    findings: (runId) => [{ key: 'k', kind: 'clarification' }],
+  });
+  const service = createRunDataService(deps);
+
+  assert.deepEqual(
+    service.issues(operator, { workId: 'work-1', scenarioId: 'dvp.build' }).items.map((item) => item.runId),
+    ['run-dvp'],
+  );
+  assert.deepEqual(service.issues(operator, { workId: 'work-1' }).items.map((item) => item.runId), ['run-dvp', 'run-qc']);
+});
+
+test('issues：场景未冻结的运行在按场景过滤时被排除，角色与场景可同时过滤', () => {
+  const runs = [
+    formationRun('run-pm', 'clinical.pm'),
+    { ...scenarioRun('run-qc', 'dvp.qc'), context: { formation: { roleId: 'clinical.dm' } } } as unknown as RunRecord,
+  ];
+  const deps = depsBase({
+    runsForWork: () => ({ items: runs }),
+    findings: () => [{ key: 'k', kind: 'clarification' }],
+  });
+  const service = createRunDataService(deps);
+
+  assert.deepEqual(service.issues(operator, { workId: 'work-1', scenarioId: 'dvp.qc' }).items.map((i) => i.runId), ['run-qc']);
+  assert.deepEqual(
+    service.issues(operator, { workId: 'work-1', roleId: 'clinical.pm', scenarioId: 'dvp.qc' }).items,
+    [],
+  );
+  assert.deepEqual(
+    service.issues(operator, { runId: 'run-pm', scenarioId: 'dvp.qc' }).items,
+    [],
+  );
+});
+
 test('issues：runId 路径下角色不匹配返回空，匹配时返回问题项', () => {
   const deps = depsBase({
     getRun: (runId) => formationRun(runId, 'clinical.dm'),

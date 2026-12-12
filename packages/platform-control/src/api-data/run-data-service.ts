@@ -15,6 +15,7 @@ import { projectProfileInputOf, type RetrievalProfile } from './project-profile-
 import { issuesOfRun, type IssueAnswerRecord, type WorkbenchIssue } from './issues.js';
 import { knowledgeCitationsResponse, type RunCitationFact } from './knowledge-citation-input.js';
 import { modelRouteFactsOf } from './model-route-facts.js';
+import { runScenarioOf } from '../scenarios/scenario-match.js';
 
 /** 运行数据服务的最小依赖：鉴权、运行/工作读口、知识访问面与主体转换、模型目录/健康读口。 */
 export interface RunDataDeps {
@@ -113,17 +114,24 @@ export class RunDataService {
     return projectProfileInputOf(projectId, profile);
   }
 
-  /** E7 GET /api/issues?workId=&runId=&roleId=：runId 优先，authorize run.read → getRun → findings → 问题项；
+  /** E7 GET /api/issues?workId=&runId=&roleId=&scenarioId=：runId 优先，authorize run.read → getRun → findings → 问题项；
    *  workId → authorize work.read → getWork → 该工作全部运行逐个映射；两者缺省抛 ISSUE_FILTER_REQUIRED。
    *  roleId 可选：按运行事实的角色（队形步骤身份，其次 Run 冻结的临床角色）过滤，不传时返回全部；
-   *  角色不匹配的运行不产出问题项。
+   *  scenarioId 可选：按 Run 冻结的场景事实（ORC-09，run.scenario.id）过滤；未冻结场景的运行不匹
+   *  配任何具体场景，按场景过滤时被排除。角色或场景不匹配的运行不产出问题项。
    *  回答、类别声明与工作创建人由三个可选提供方补入，端口缺失时退回无回答、全部未声明。
    *  返回 { items }。 */
-  issues(principal: Principal, filter: { workId?: string; runId?: string; roleId?: string }): { items: WorkbenchIssue[] } {
+  issues(
+    principal: Principal,
+    filter: { workId?: string; runId?: string; roleId?: string; scenarioId?: string },
+  ): { items: WorkbenchIssue[] } {
+    const matches = (run: RunRecord): boolean =>
+      (filter.roleId === undefined || roleIdOfRun(run) === filter.roleId)
+      && (filter.scenarioId === undefined || runScenarioOf(run)?.id === filter.scenarioId);
     if (filter.runId !== undefined) {
       this.deps.authorize(principal, 'run.read');
       const run = this.deps.getRun(filter.runId, principal);
-      if (filter.roleId !== undefined && roleIdOfRun(run) !== filter.roleId) return { items: [] };
+      if (!matches(run)) return { items: [] };
       const findings = this.deps.findings(run.runId);
       return {
         items: issueItemsOfRun(this.deps, run, findings),
@@ -134,7 +142,7 @@ export class RunDataService {
       const work = this.deps.getWork(filter.workId, principal);
       const items: WorkbenchIssue[] = [];
       for (const run of this.deps.runsForWork(work.workId).items) {
-        if (filter.roleId !== undefined && roleIdOfRun(run) !== filter.roleId) continue;
+        if (!matches(run)) continue;
         items.push(...issueItemsOfRun(this.deps, run, this.deps.findings(run.runId), work.createdBy));
       }
       return { items };

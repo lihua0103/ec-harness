@@ -47,6 +47,13 @@ import { applyDefaultPointerSchema } from './release/default-pointer-schema.js';
 import { applyScenarioCatalogSchema } from './scenario-catalog-schema.js';
 import { applyDecisionPolicySchema } from './autonomy/decision-policy-schema.js';
 import { applyTaskStateSchema } from './task-state/task-state-schema.js';
+import { applyWorkBudgetExtensionSchema } from './autonomy/budget-extension.js';
+import { applyAutonomyRelaxSchema } from './autonomy/relax-confirmation.js';
+import { applyConsultConclusionSchema } from './scenarios/consult-conclusion.js';
+import { applyWorkCancellationSchema } from './autonomy/work-cancel.js';
+import { applyRelayHandoffSchema } from './scenarios/relay-wiring.js';
+import { applyDefectPatternSchema } from './review/defect-pattern-store.js';
+import { applyReviewRecordsSchema } from './review/review-records.js';
 import type { PgConnection } from './pg/pg-connection.js';
 import { applyTenantDirectorySchema } from './enterprise/tenant-directory.js';
 import { applyAssetCatalogSchema } from './enterprise/asset-catalog.js';
@@ -1042,8 +1049,8 @@ function applyLevel10(db: DatabaseSync): void {
   applyLazyCreatedTables(db);
 }
 
-/** 第 11 级整体入口：原生会话治理（ADR-0014 §5）的平台侧主体撤权登记。一行一主体，
- *  CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
+/** 第 11 级整体入口：原生会话治理（ADR-0014 §5）的平台侧主体撤权登记，以及 ORC-06 的计划预算
+ *  扩限登记表。各表 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
 function applyLevel11(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS governed_session_subjects(
     subject_id TEXT PRIMARY KEY,
@@ -1054,6 +1061,26 @@ function applyLevel11(db: DatabaseSync): void {
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     CHECK(state IN ('ACTIVE','REVOKED'))
+  )`);
+  applyWorkBudgetExtensionSchema(db);
+  // AUT-05：首次放宽的待确认决定包登记（包号 ↔ 岗位×场景×动作）。
+  applyAutonomyRelaxSchema(db);
+  // SCN-09：会诊结论（结构化结论 + 证据引用）按 Run 一行。
+  applyConsultConclusionSchema(db);
+  // ORC-02：Work 级持久取消登记（叫停后不再派发新活，重启保持）。
+  applyWorkCancellationSchema(db);
+  // SCN-05：跨应用接力交接留痕（注册键由登记三元组冻结）。
+  applyRelayHandoffSchema(db);
+  // ORC-07：缺陷模式候选/验证/预检（同类反复出现方得验证）。
+  applyDefectPatternSchema(db);
+  // ORC-05：死锁仲裁（范围限一条发现）与候选修订差异校验留痕。
+  applyReviewRecordsSchema(db);
+  // ORC-11：压缩后的上下文摘要按 Run 落一行（五项强制内容校验通过的才写入）。
+  db.exec(`CREATE TABLE IF NOT EXISTS run_context_summaries(
+    run_id TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    recorded_by TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
   )`);
 }
 

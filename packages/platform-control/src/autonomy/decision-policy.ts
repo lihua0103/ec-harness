@@ -9,6 +9,7 @@ import {
   tierAdjustmentOf,
   type AutonomyLevel,
   type AutonomyThresholds,
+  type AdjustedLevel,
   type ExperienceLevel,
   type RoleScenarioRecord,
   type TrackAction,
@@ -128,6 +129,30 @@ export interface PolicyTrackAdjustment {
   tier?: ExperienceLevel | null;
 }
 
+/** 解析场景 × 角色 × 动作的档位并套战绩调整，返回完整调整结论（档位 + 方向 + 依据）。
+ *  给了 adjustment 时在命中档位上按战绩收紧/放宽；未命中策略返回 undefined。
+ *  方向供调用方判定「首次放宽」是否要人确认（AUT-05），本函数只算不写。 */
+export function resolvePolicyAdjustment(
+  db: DatabaseSync,
+  scenarioId: string,
+  roleId: string,
+  action: string,
+  at: string | undefined,
+  adjustment: PolicyTrackAdjustment,
+): AdjustedLevel | undefined {
+  const level = resolvePolicyRule(db, { scenarioId, roleId, action, ...(at === undefined ? {} : { at }) })?.level;
+  if (level === undefined) return undefined;
+  const tiered = shiftAutonomyByTier(level, tierAdjustmentOf(adjustment.tier ?? null).autonomyDelta);
+  return adjustedAutonomyLevel({
+    base: tiered,
+    action: adjustment.action,
+    tenantCap: adjustment.tenantCap,
+    record: adjustment.record,
+    thresholds: adjustment.thresholds,
+    environmentChanged: adjustment.environmentChanged,
+  });
+}
+
 /** 解析场景 × 角色 × 动作的档位；未命中返回 undefined，调用方按 CONSERVATIVE_LEVEL（A0）处理。
  *  给了 adjustment 时在命中档位上按战绩收紧/放宽（区间沿用 runtime 的 ACTION_RANGES）：
  *  tier 先平移一档，再由 adjustedAutonomyLevel 按被纠正率与完成数调整。只读。 */
@@ -139,17 +164,10 @@ export function resolvePolicy(
   at?: string,
   adjustment?: PolicyTrackAdjustment,
 ): AutonomyLevel | undefined {
-  const level = resolvePolicyRule(db, { scenarioId, roleId, action, ...(at === undefined ? {} : { at }) })?.level;
-  if (level === undefined || adjustment === undefined) return level;
-  const tiered = shiftAutonomyByTier(level, tierAdjustmentOf(adjustment.tier ?? null).autonomyDelta);
-  return adjustedAutonomyLevel({
-    base: tiered,
-    action: adjustment.action,
-    tenantCap: adjustment.tenantCap,
-    record: adjustment.record,
-    thresholds: adjustment.thresholds,
-    environmentChanged: adjustment.environmentChanged,
-  }).level;
+  if (adjustment === undefined) {
+    return resolvePolicyRule(db, { scenarioId, roleId, action, ...(at === undefined ? {} : { at }) })?.level;
+  }
+  return resolvePolicyAdjustment(db, scenarioId, roleId, action, at, adjustment)?.level;
 }
 
 /** 全局停止生效时的档位校正（AUT-09）：激活时 A2/A3 降为 A1，A0/A1 不变；

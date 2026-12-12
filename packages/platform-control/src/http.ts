@@ -1343,6 +1343,49 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, { item: service.trackRecord(roleId, scenarioId, principal) });
       return;
     }
+    // ORC-07：缺陷模式验证与责任岗位预检清单。
+    if (segments[1] === 'defect-patterns' && segments.length === 4 && segments[3] === 'verify' && method === 'POST') {
+      const body = objectBody(await readBody(req));
+      json(res, 200, {
+        item: service.verifyDefectPattern(segments[2], {
+          verifierRoleId: identifier(body.verifierRoleId),
+          accepted: body.accepted === true,
+          note: typeof body.note === 'string' ? body.note : '',
+        }, principal),
+      });
+      return;
+    }
+    if (segments[1] === 'defect-patterns' && segments.length === 3 && method === 'GET') {
+      json(res, 200, { item: service.defectPattern(segments[2], principal) ?? null });
+      return;
+    }
+    if (segments[1] === 'defect-patterns' && segments.length === 2 && method === 'GET') {
+      json(res, 200, { items: service.defectPrecheck(identifier(url.searchParams.get('roleId')), principal) });
+      return;
+    }
+    // SCN-05：跨应用接力交接留痕读口（只读；登记只来自部署配置）。
+    if (segments[1] === 'relays' && segments[2] === 'handoffs' && segments.length === 3 && method === 'GET') {
+      json(res, 200, {
+        items: service.relayHandoffs(url.searchParams.get('formationId') ?? undefined, principal),
+      });
+      return;
+    }
+    // AUT-05：战绩驱动的首次放宽申请（只开待确认决定包；确认走 /api/decisions/:id/decide）。
+    if (segments[1] === 'autonomy' && segments[2] === 'relaxation-requests'
+      && segments.length === 3 && method === 'POST') {
+      const body = objectBody(await readBody(req));
+      json(res, 200, service.requestAutonomyRelaxation({
+        roleId: identifier(body.roleId),
+        scenarioId: identifier(body.scenarioId),
+        action: body.action === 'release' ? 'release' : 'other',
+        tenantCap: body.tenantCap as 'A0' | 'A1' | 'A2' | 'A3',
+        thresholds: body.thresholds as { relaxCompleted: number; relaxCorrectedRate: number; tightenCorrectedRate: number },
+        ...(typeof body.environmentChanged === 'boolean' ? { environmentChanged: body.environmentChanged } : {}),
+        ...(body.tier === 'junior' || body.tier === 'senior' || body.tier === 'expert' || body.tier === null
+          ? { tier: body.tier } : {}),
+      }, principal));
+      return;
+    }
     if (segments[1] === 'quotas' && segments.length === 2 && method === 'GET') {
       json(res, 200, service.quotaFacts(principal));
       return;
@@ -1500,6 +1543,9 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, service.issues(principal, {
         ...(url.searchParams.get('workId') !== null ? { workId: url.searchParams.get('workId') as string } : {}),
         ...(url.searchParams.get('runId') !== null ? { runId: url.searchParams.get('runId') as string } : {}),
+        // ORC-09：运行事实带角色与场景两个标签，两个过滤都从这里进入服务。
+        ...(url.searchParams.get('roleId') ? { roleId: url.searchParams.get('roleId') as string } : {}),
+        ...(url.searchParams.get('scenarioId') ? { scenarioId: url.searchParams.get('scenarioId') as string } : {}),
       }));
       return;
     }
@@ -1653,6 +1699,24 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
       if (segments.length === 4 && segments[3] === 'archive' && method === 'POST') {
         json(res, 200, service.archiveWork(segments[2], principal));
+        return;
+      }
+      // ORC-02：Work 级持久取消（隔离 + 级联停止 + 未收口对账；幂等）。
+      if (segments.length === 4 && segments[3] === 'cancel' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, await service.cancelWork(segments[2], {
+          ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+        }, principal));
+        return;
+      }
+      // ORC-06：受审计的预算扩限（只上调、必须带原因；鉴权与校验在 service 方法内）。
+      if (segments.length === 4 && segments[3] === 'budget-extension' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, service.extendWorkBudget(segments[2], {
+          ...(body.maxSteps !== undefined ? { maxSteps: body.maxSteps as number } : {}),
+          ...(body.maxTokens !== undefined ? { maxTokens: body.maxTokens as number } : {}),
+          ...(body.maxDurationMs !== undefined ? { maxDurationMs: body.maxDurationMs as number } : {}),
+        }, String(body.reason ?? ''), principal));
         return;
       }
       // ── E2/E3/E4 计划数据端点（鉴权与工作可见性在 service 方法内） ──
@@ -2140,6 +2204,90 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         }
         const result = await service.cancelRun(segments[2], body.expectedRevision as number, principal);
         json(res, 200, { record: publicRun(result.record), cancelSettled: result.cancelSettled });
+        return;
+      }
+      // SCN-09：会诊结论登记与读取（结构化结论 + 证据引用；校验在 service 内）。
+      if (segments.length === 4 && segments[3] === 'consult-conclusion' && method === 'POST') {
+        json(res, 200, service.recordConsultConclusion(segments[2], await readBody(req), principal));
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'consult-conclusion' && method === 'GET') {
+        json(res, 200, { item: service.consultConclusion(segments[2], principal) ?? null });
+        return;
+      }
+      // ORC-05：死锁仲裁（范围限一条发现）与候选修订差异校验。
+      if (segments.length === 4 && segments[3] === 'arbitration' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, {
+          item: service.arbitrateDeadlockFinding(segments[2], {
+            findingKey: identifier(body.findingKey),
+            verdict: body.verdict === 'reviewer' ? 'reviewer' : 'producer',
+            evidenceRefs: Array.isArray(body.evidenceRefs) ? body.evidenceRefs.map((ref) => String(ref)) : [],
+          }, principal),
+        });
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'arbitration' && method === 'GET') {
+        json(res, 200, { items: service.deadlockArbitrations(segments[2], principal) });
+        return;
+      }
+      if (segments.length === 4 && segments[3] === 'revision-verification' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, service.verifyRevision(segments[2], {
+          findingKeys: Array.isArray(body.findingKeys) ? body.findingKeys.map((key) => String(key)) : [],
+          original: {
+            ref: String((body.original as Record<string, unknown> | undefined)?.ref ?? ''),
+            digest: String((body.original as Record<string, unknown> | undefined)?.digest ?? ''),
+            lines: Array.isArray((body.original as Record<string, unknown> | undefined)?.lines)
+              ? ((body.original as Record<string, unknown>).lines as unknown[]).map((line) => String(line))
+              : [],
+          },
+          revised: {
+            ref: String((body.revised as Record<string, unknown> | undefined)?.ref ?? ''),
+            digest: String((body.revised as Record<string, unknown> | undefined)?.digest ?? ''),
+            lines: Array.isArray((body.revised as Record<string, unknown> | undefined)?.lines)
+              ? ((body.revised as Record<string, unknown>).lines as unknown[]).map((line) => String(line))
+              : [],
+          },
+          changes: Array.isArray(body.changes)
+            ? (body.changes as Array<Record<string, unknown>>).map((change) => ({
+              findingKey: String(change.findingKey ?? ''),
+              originalRange: change.originalRange as { from: number; to: number },
+              revisedRange: change.revisedRange as { from: number; to: number },
+            }))
+            : [],
+          changeNote: typeof body.changeNote === 'string' ? body.changeNote : '',
+          receipt: {
+            artifactRef: String((body.receipt as Record<string, unknown> | undefined)?.artifactRef ?? ''),
+            artifactDigest: String((body.receipt as Record<string, unknown> | undefined)?.artifactDigest ?? ''),
+            verdict: String((body.receipt as Record<string, unknown> | undefined)?.verdict ?? ''),
+          },
+        }, principal));
+        return;
+      }
+      // ORC-07：把本 Run 的阻塞发现归为缺陷模式候选。
+      if (segments.length === 4 && segments[3] === 'defect-patterns' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, service.proposeDefectPatterns(segments[2], {
+          ...(typeof body.ownerRoleId === 'string' ? { ownerRoleId: body.ownerRoleId } : {}),
+          ...(Array.isArray(body.findingKeys)
+            ? { findingKeys: body.findingKeys.map((key) => String(key)) } : {}),
+        }, principal));
+        return;
+      }
+      // ORC-11：预算压缩后的摘要登记（五项强制内容缺一即拒；鉴权与校验在 service 方法内）。
+      if (segments.length === 4 && segments[3] === 'context-summary' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, service.recordRunContextSummary(segments[2], {
+          ...(body.forbiddenConditions !== undefined
+            ? { forbiddenConditions: body.forbiddenConditions as readonly string[] } : {}),
+          ...(body.counterexamples !== undefined
+            ? { counterexamples: body.counterexamples as readonly string[] } : {}),
+          ...(typeof body.license === 'string' ? { license: body.license } : {}),
+          ...(typeof body.missingEvidenceAction === 'string'
+            ? { missingEvidenceAction: body.missingEvidenceAction } : {}),
+          ...(typeof body.resumeFrom === 'string' ? { resumeFrom: body.resumeFrom } : {}),
+        }, principal));
         return;
       }
       // FAL-08：来源新版 / 显式替换 / 改范围 / 强制失效——写放行依据失效行与操作审计。

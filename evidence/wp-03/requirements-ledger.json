@@ -7,7 +7,7 @@
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "9a033f7271e64cf8a4892092a71c8930631c098e3bd3659afec7d1b950770411"
+      "sha256": "066b843a930931935f4a39e5f69a2390546a8e83f3db14cc179d180932a0df9e"
     }
   },
   "workPackages": [
@@ -1034,7 +1034,7 @@
       "text": "自治档位在租户策略设定的上限内随战绩放宽或收紧：交付放行在 A1 与 A2 之间、其余动作在 A2 与 A3 之间各放宽一档；规则与阈值只能由具名管理员修改；放宽只采信控制面记录的结局、验证域签发的回执、人的纠正记录三类事实；验证器或模型路由变更后回到初始档",
       "priority": "P1",
       "batch": "B3",
-      "historicalStatus": "部分",
+      "historicalStatus": "已实现",
       "acceptance": "构造战绩触发放宽、收回各一例；模型自报的检索与采用记录不改变档位；非管理员修改阈值被拒；首次放宽生成待确认的决定包（反馈账本、纠正阈值自动召回、评测表已有，升降规则未实现，架构 §4.10）",
       "wp": "WP-19",
       "wpOwner": "临床试点负责人",
@@ -1583,7 +1583,7 @@
       "text": "接力队形跨应用执行，按场景注册逐个开放",
       "priority": "P1",
       "batch": "B2",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "未注册的跨应用接力被拒；已注册的跑通一次交接",
       "wp": "WP-18",
       "wpOwner": "平台发布负责人",
@@ -1701,7 +1701,7 @@
       "text": "单人直达、生产—QC 与会诊三种队形落地（其余四种已由 SCN-05、SCN-06、ORC-10 覆盖：接力、评审会、对练、合著）",
       "priority": "P1",
       "batch": "B3",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "各有一条 Run 记录；生产—QC 有生产 Run 与复核 Run 两条；会诊意见带结构化结论与证据引用",
       "wp": "WP-19",
       "wpOwner": "临床试点负责人",
@@ -1762,7 +1762,7 @@
       "text": "计划随首条回复可见；改派仅影响待启动步骤。叫停按 Work 级持久取消、级联停止、隔离及对账执行",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "运行及排队步骤并存时验证取消前后两种定序、外发和晚到结果（见第 7 章 R11）",
       "wp": "WP-05",
       "wpOwner": "智能体负责人",
@@ -1843,7 +1843,7 @@
       "text": "分歧裁决五级：阻断、重要、供稿岗位意见对立、生产者与复核者僵局、业务裁定；轮次上限与兜底见架构 §4.7；每轮自修是一个新 Run。结构化发现按候选修订回流责任角色。模型针对发现引用位置调整对应产物，生成新修订和修改说明；独立复核者重新验证差异与未修项",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "部分",
+      "historicalStatus": "已实现",
       "acceptance": "五级各有一例；超轮次走兜底并留痕；僵局的仲裁只裁指定的一条发现；自修 Run 的编号与被修 Run 不同。植入一条错误引用，复核给出位置/证据/预期。新 Run 仅修相关部分，校验未涉部分与原版本一致，并将新回执绑到新工件；超限转裁决或保留未通过；五级与轮次上限（2/2/1/1/无上限）内核已落盘、结构化发现已带五级级别字段并落库、队形步骤尝试数已能随认领递增；启动时可按步骤注入级别并落库、超轮次步骤转 DEGRADED 并在放行前写 FORMATION_STEP_EXHAUSTED 审计（tests/escalation-ladder.test.ts、tests/run-findings-escalation-level.test.ts、tests/attempts-persistence.test.ts、tests/escalation-injection.test.ts、tests/escalation-degrade.test.ts）",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
@@ -1873,7 +1873,7 @@
       "text": "每个场景签预算：最大深度、重试、并发、费用；原子预留、硬停止、不可静默扩限；预算耗尽按降级顺序收口",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "部分",
+      "historicalStatus": "已实现",
       "acceptance": "超预算 Run 被硬停止；扩限操作有审计；预算耗尽时确定性校验、来源清单与独立复核不被省略；前置输入：预算上限数值（第 8 章）（并发闸门、项目配额、worker 超时已有；步数、费用、深度硬停未实现）",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
@@ -1900,7 +1900,7 @@
       "text": "角色间经验回流：QC 发现归为缺陷模式候选，验证后进入责任岗位的预检清单",
       "priority": "P1",
       "batch": "B3",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "一条 QC 发现能在后续 Run 的责任岗位预检清单中出现",
       "wp": "WP-19",
       "wpOwner": "临床试点负责人",
@@ -1961,7 +1961,7 @@
       "text": "角色运行事实带角色、场景标签",
       "priority": "P1",
       "batch": "B3",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "运行事实可按角色、场景检索（运行事实现不带角色维度，架构 §4.1）",
       "wp": "WP-19",
       "wpOwner": "临床试点负责人",
@@ -2022,7 +2022,7 @@
       "text": "上下文预算按角色设定：每个角色 Run 有输入规模上限与分段策略；超过上限强制分段或改用抽取工具，不读全文。每个装入片段须按 KNW-23 固定来源；摘要保留禁用条件、反例、许可、缺证动作与可续读定位",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "超大单行文件与超大文档各有一例被分段处理；角色卡与任务约束在压缩后仍在（上下文压缩由上游提供，平台侧的预算与分段未实现）。预算压缩后缺失强制条件时拒绝该摘要，仅展示获准索引或标明缺证，不驱动判定",
       "wp": "WP-05",
       "wpOwner": "智能体负责人",
@@ -6597,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-12T12:53:04.785Z",
-  "gitHead": "0ecc56cda882a13c6b8a8b429bfc9551782e565e"
+  "generatedAt": "2026-12-12T13:41:19.112Z",
+  "gitHead": "95586982cdbdd364e3471d96dec4610516b22647"
 }

@@ -70,6 +70,32 @@
 | `ROLE_CARD_UNVERIFIED` | 未核验角色卡发起生产队形（ROL-08，部署注入核验读口后生效） | 403 |
 | `ORCHESTRATION_PLAN_REPAIR_REQUIRED` | 计划未过派发前校验，须按问题清单重出（ORC-12，前两次为可修复拒绝） | 422 |
 | `FORMATION_PLAN_ATTEMPT_INVALID` | 计划重出次数越界（ORC-12，只接受 0–2 的整数） | 400 |
+| `PLAN_DEPTH_INVALID` | 计划依赖链指向未知步骤或成环，深度不可计算（ORC-06） | 422 |
+| `ORCHESTRATION_PLAN_DEPTH_EXCEEDED` | 依赖链深度超过场景声明的最大深度（ORC-06） | 422 |
+| `BUDGET_EXTENSION_INVALID` | 预算扩限维度为空、原因为空或新值未上调（ORC-06，只允许上调） | 400 |
+| `CONTEXT_SUMMARY_INCOMPLETE` | 压缩摘要缺强制内容（禁用条件/反例/许可/缺证动作/续读定位，ORC-11） | 422 |
+| `CONTEXT_SEGMENT_SOURCE_MISSING` | 装入片段无法固定来源（缺文档标识/修订/摘要，ORC-11，KNW-23） | 409 |
+| `AUTONOMY_RELAX_INVALID` | 放宽申请的角色/场景/动作/上限/阈值字段不合法（AUT-05） | 400 |
+| `CONSULT_CONCLUSION_INVALID` | 会诊结论缺总述、议题、异议清单或证据引用（SCN-09） | 422 |
+| `CONSULT_CONCLUSION_NOT_CONSULT` | 非会诊队形的 Run 登记会诊结论（SCN-09） | 409 |
+| `WORK_CANCELLED` | Work 级持久取消后仍派发新活（ORC-02） | 409 |
+| `WORK_CANCEL_INVALID` | 取消登记字段不合法（ORC-02） | 400 |
+| `RELAY_NOT_REGISTERED` | 跨应用接力未在部署登记表按场景开放（SCN-05） | 403 |
+| `RELAY_HANDOFF_INVALID` | 接力交接留痕字段不合法（SCN-05） | 400 |
+| `DEFECT_PATTERN_INVALID` | 缺陷模式候选字段不合法（ORC-07） | 400 |
+| `DEFECT_PATTERN_NOT_FOUND` | 缺陷模式候选未登记（ORC-07） | 404 |
+| `DEFECT_PATTERN_ALREADY_DECIDED` | 缺陷模式已决，不再重复验证/驳回（ORC-07） | 409 |
+| `DEFECT_PATTERN_NOT_RECURRING` | 同类缺陷发生次数未达阈值，不得验证为模式（ORC-07） | 422 |
+| `ARBITRATION_NO_PENDING` | 没有待裁的死锁发现（ORC-05） | 409 |
+| `ARBITRATION_SCOPE_VIOLATION` | 仲裁越过范围：多裁、裁不在待裁清单或方向非法（ORC-05） | 422 |
+| `ARBITRATION_EVIDENCE_REQUIRED` | 仲裁未附证据引用（ORC-05） | 422 |
+| `REVISION_CHANGE_NOTE_REQUIRED` | 候选修订缺修改说明（ORC-05） | 400 |
+| `REVISION_FINDINGS_REQUIRED` | 候选修订未绑定任何发现（ORC-05） | 400 |
+| `REVISION_RANGE_INVALID` | 修订行区间越界或起止颠倒（ORC-05） | 400 |
+| `REVISION_SCOPE_VIOLATION` | 修订动了发现位置以外的内容（ORC-05） | 422 |
+| `REVISION_UNCHANGED_FINDING` | 发现指向的行区间实际未改（ORC-05） | 422 |
+| `REVISION_RECEIPT_MISMATCH` | 复核回执未通过或未绑定新修订的引用与摘要（ORC-05） | 409 |
+| `REVIEW_RECORD_INVALID` | 仲裁/修订留痕字段不合法（ORC-05） | 400 |
 
 ## 4. 签署与生效
 

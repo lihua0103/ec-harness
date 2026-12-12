@@ -1,7 +1,7 @@
 {
   "schema": "dsh.reason-code-registry/1",
-  "generatedAt": "2026-12-12T13:09:45.666Z",
-  "gitHead": "0ecc56cda882a13c6b8a8b429bfc9551782e565e",
+  "generatedAt": "2026-12-12T13:35:32.257Z",
+  "gitHead": "95586982cdbdd364e3471d96dec4610516b22647",
   "scope": [
     "packages/*/src",
     "plugins/*/src"
@@ -549,7 +549,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2363,
+          "line": 2511,
           "form": "code-property"
         }
       ]
@@ -590,12 +590,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2421,
+          "line": 2545,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3190,
+          "line": 3314,
           "form": "error-arg"
         }
       ]
@@ -608,22 +608,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2425,
+          "line": 2549,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2433,
+          "line": 2557,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2437,
+          "line": 2561,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2635,
+          "line": 2759,
           "form": "error-arg"
         }
       ]
@@ -636,7 +636,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2632,
+          "line": 2756,
           "form": "error-arg"
         }
       ]
@@ -649,7 +649,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2428,
+          "line": 2552,
           "form": "error-arg"
         }
       ]
@@ -662,7 +662,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2448,
+          "line": 2572,
           "form": "error-arg"
         }
       ]
@@ -675,7 +675,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2456,
+          "line": 2580,
           "form": "error-arg"
         }
       ]
@@ -688,7 +688,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2460,
+          "line": 2584,
           "form": "error-arg"
         }
       ]
@@ -701,17 +701,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3357,
+          "line": 3481,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4683,
+          "line": 4807,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4933,
+          "line": 5057,
           "form": "error-arg"
         }
       ]
@@ -724,7 +724,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4426,
+          "line": 4550,
           "form": "error-arg"
         }
       ]
@@ -737,22 +737,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2612,
+          "line": 2736,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3360,
+          "line": 3484,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3370,
+          "line": 3494,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4454,
+          "line": 4578,
           "form": "error-arg"
         }
       ]
@@ -1019,7 +1019,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3730,
+          "line": 3854,
           "form": "error-arg"
         }
       ]
@@ -1075,7 +1075,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 2177,
+          "line": 2204,
           "form": "error-arg"
         }
       ]
@@ -1093,7 +1093,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3193,
+          "line": 3317,
           "form": "error-arg"
         }
       ]
@@ -1106,12 +1106,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7689,
+          "line": 8362,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9680,
+          "line": 10353,
           "form": "error-arg"
         }
       ]
@@ -1168,27 +1168,27 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2419,
+          "line": 2543,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3353,
+          "line": 3477,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4429,
+          "line": 4553,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5385,
+          "line": 5509,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7716,
+          "line": 8389,
           "form": "error-arg"
         }
       ]
@@ -1201,7 +1201,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3187,
+          "line": 3311,
           "form": "error-arg"
         }
       ]
@@ -1245,7 +1245,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9691,
+          "line": 10364,
           "form": "error-arg"
         }
       ]
@@ -1307,12 +1307,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3349,
+          "line": 3473,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3351,
+          "line": 3475,
           "form": "error-arg"
         }
       ]
@@ -1352,6 +1352,60 @@
         {
           "file": "packages/platform-control/src/release/upgrade-gate.ts",
           "line": 130,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "ARBITRATION_EVIDENCE_REQUIRED",
+      "inG0Table": true,
+      "semantics": "仲裁未附证据引用（ORC-05）",
+      "http": "422",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/arbitration-scope.ts",
+          "line": 46,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "ARBITRATION_NO_PENDING",
+      "inG0Table": true,
+      "semantics": "没有待裁的死锁发现（ORC-05）",
+      "http": "409",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/arbitration-scope.ts",
+          "line": 30,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "ARBITRATION_SCOPE_VIOLATION",
+      "inG0Table": true,
+      "semantics": "仲裁越过范围：多裁、裁不在待裁清单或方向非法（ORC-05）",
+      "http": "422",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/arbitration-scope.ts",
+          "line": 33,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/review/arbitration-scope.ts",
+          "line": 36,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/review/arbitration-scope.ts",
+          "line": 39,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/review/arbitration-scope.ts",
+          "line": 42,
           "form": "error-arg"
         }
       ]
@@ -1977,7 +2031,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1469,
+          "line": 1512,
           "form": "error-arg"
         }
       ]
@@ -1995,7 +2049,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7294,
+          "line": 7877,
           "form": "error-arg"
         }
       ]
@@ -2123,6 +2177,44 @@
           "file": "packages/platform-control/src/fault/fault-catalog.ts",
           "line": 118,
           "form": "code-property"
+        }
+      ]
+    },
+    {
+      "code": "AUTONOMY_RELAX_INVALID",
+      "inG0Table": true,
+      "semantics": "放宽申请的角色/场景/动作/上限/阈值字段不合法（AUT-05）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/autonomy/relax-confirmation.ts",
+          "line": 38,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6476,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6477,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6478,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6479,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6483,
+          "form": "error-arg"
         }
       ]
     },
@@ -2432,7 +2524,50 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9931,
+          "line": 10604,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "BUDGET_EXTENSION_INVALID",
+      "inG0Table": true,
+      "semantics": "预算扩限维度为空、原因为空或新值未上调（ORC-06，只允许上调）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/autonomy/budget-extension.ts",
+          "line": 49,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/autonomy/budget-extension.ts",
+          "line": 52,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/autonomy/budget-extension.ts",
+          "line": 55,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/autonomy/budget-extension.ts",
+          "line": 58,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/autonomy/budget-extension.ts",
+          "line": 61,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6389,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6392,
           "form": "error-arg"
         }
       ]
@@ -2592,7 +2727,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1290,
+          "line": 1355,
           "form": "error-arg"
         }
       ]
@@ -2761,12 +2896,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4630,
+          "line": 4754,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4632,
+          "line": 4756,
           "form": "error-arg"
         }
       ]
@@ -3197,6 +3332,52 @@
       ]
     },
     {
+      "code": "CONSULT_CONCLUSION_INVALID",
+      "inG0Table": true,
+      "semantics": "会诊结论缺总述、议题、异议清单或证据引用（SCN-09）",
+      "http": "422",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/scenarios/consult-conclusion.ts",
+          "line": 46,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/scenarios/consult-conclusion.ts",
+          "line": 53,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/scenarios/consult-conclusion.ts",
+          "line": 60,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/scenarios/consult-conclusion.ts",
+          "line": 71,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/scenarios/consult-conclusion.ts",
+          "line": 82,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "CONSULT_CONCLUSION_NOT_CONSULT",
+      "inG0Table": true,
+      "semantics": "非会诊队形的 Run 登记会诊结论（SCN-09）",
+      "http": "409",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6572,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
       "code": "CONTEXT_BUDGET_INVALID",
       "inG0Table": false,
       "semantics": null,
@@ -3215,15 +3396,53 @@
       ]
     },
     {
+      "code": "CONTEXT_SEGMENT_SOURCE_MISSING",
+      "inG0Table": true,
+      "semantics": "装入片段无法固定来源（缺文档标识/修订/摘要，ORC-11，KNW-23）",
+      "http": "409",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/orchestration/context-source.ts",
+          "line": 16,
+          "form": "code-property"
+        },
+        {
+          "file": "packages/platform-control/src/orchestration/context-source.ts",
+          "line": 24,
+          "form": "code-property"
+        },
+        {
+          "file": "packages/platform-control/src/orchestration/context-source.ts",
+          "line": 26,
+          "form": "code-property"
+        },
+        {
+          "file": "packages/platform-control/src/orchestration/context-source.ts",
+          "line": 29,
+          "form": "code-property"
+        },
+        {
+          "file": "packages/platform-control/src/orchestration/context-source.ts",
+          "line": 32,
+          "form": "code-property"
+        }
+      ]
+    },
+    {
       "code": "CONTEXT_SUMMARY_INCOMPLETE",
-      "inG0Table": false,
-      "semantics": null,
-      "http": null,
+      "inG0Table": true,
+      "semantics": "压缩摘要缺强制内容（禁用条件/反例/许可/缺证动作/续读定位，ORC-11）",
+      "http": "422",
       "sources": [
         {
           "file": "packages/platform-control/src/fault/fault-catalog.ts",
           "line": 85,
           "form": "code-property"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6438,
+          "form": "error-arg"
         },
         {
           "file": "packages/platform-runtime/src/orchestration/context-budget.ts",
@@ -3954,7 +4173,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 51,
+          "line": 52,
           "form": "error-arg"
         },
         {
@@ -3969,12 +4188,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3009,
+          "line": 3133,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 3577,
+          "line": 3604,
           "form": "error-arg"
         },
         {
@@ -3992,7 +4211,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3013,
+          "line": 3137,
           "form": "error-arg"
         }
       ]
@@ -4011,6 +4230,19 @@
       ]
     },
     {
+      "code": "DEFECT_PATTERN_ALREADY_DECIDED",
+      "inG0Table": true,
+      "semantics": "缺陷模式已决，不再重复验证/驳回（ORC-07）",
+      "http": "409",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/defect-pattern-store.ts",
+          "line": 135,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
       "code": "DEFECT_PATTERN_INPUT_INVALID",
       "inG0Table": false,
       "semantics": null,
@@ -4024,6 +4256,37 @@
         {
           "file": "packages/platform-control/src/review/defect-pattern.ts",
           "line": 74,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "DEFECT_PATTERN_INVALID",
+      "inG0Table": true,
+      "semantics": "缺陷模式候选字段不合法（ORC-07）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/defect-pattern-store.ts",
+          "line": 98,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6229,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "DEFECT_PATTERN_NOT_FOUND",
+      "inG0Table": true,
+      "semantics": "缺陷模式候选未登记（ORC-07）",
+      "http": "404",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/defect-pattern-store.ts",
+          "line": 134,
           "form": "error-arg"
         }
       ]
@@ -4345,7 +4608,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3528,
+          "line": 3652,
           "form": "error-arg"
         }
       ]
@@ -4373,22 +4636,22 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3510,
+          "line": 3634,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3513,
+          "line": 3637,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3515,
+          "line": 3639,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3520,
+          "line": 3644,
           "form": "error-arg"
         }
       ]
@@ -4421,12 +4684,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3569,
+          "line": 3693,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3575,
+          "line": 3699,
           "form": "error-arg"
         }
       ]
@@ -4439,7 +4702,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3516,
+          "line": 3640,
           "form": "error-arg"
         }
       ]
@@ -4511,7 +4774,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3667,
+          "line": 3791,
           "form": "error-arg"
         }
       ]
@@ -5122,7 +5385,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7946,
+          "line": 8619,
           "form": "error-arg"
         }
       ]
@@ -5140,7 +5403,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4084,
+          "line": 4208,
           "form": "code-property"
         }
       ]
@@ -5179,7 +5442,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1819,
+          "line": 1883,
           "form": "error-arg"
         },
         {
@@ -5222,7 +5485,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 215,
+          "line": 233,
           "form": "code-property"
         }
       ]
@@ -5461,22 +5724,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9921,
+          "line": 10594,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9953,
+          "line": 10626,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9978,
+          "line": 10651,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 10019,
+          "line": 10692,
           "form": "error-arg"
         }
       ]
@@ -5489,7 +5752,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9888,
+          "line": 10561,
           "form": "error-arg"
         }
       ]
@@ -5502,7 +5765,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9874,
+          "line": 10547,
           "form": "error-arg"
         }
       ]
@@ -5515,12 +5778,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9879,
+          "line": 10552,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9882,
+          "line": 10555,
           "form": "error-arg"
         }
       ]
@@ -5577,7 +5840,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3858,
+          "line": 3982,
           "form": "error-arg"
         }
       ]
@@ -5590,7 +5853,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3795,
+          "line": 3919,
           "form": "error-arg"
         }
       ]
@@ -5655,62 +5918,62 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3694,
+          "line": 3818,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3698,
+          "line": 3822,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3706,
+          "line": 3830,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3712,
+          "line": 3836,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3719,
+          "line": 3843,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3726,
+          "line": 3850,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3733,
+          "line": 3857,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3735,
+          "line": 3859,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3737,
+          "line": 3861,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3742,
+          "line": 3866,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3744,
+          "line": 3868,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3796,
+          "line": 3920,
           "form": "error-arg"
         }
       ]
@@ -5736,17 +5999,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3773,
+          "line": 3897,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3782,
+          "line": 3906,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3793,
+          "line": 3917,
           "form": "error-arg"
         }
       ]
@@ -5914,12 +6177,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4027,
+          "line": 4151,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7970,
+          "line": 8643,
           "form": "error-arg"
         }
       ]
@@ -5932,7 +6195,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7721,
+          "line": 8394,
           "form": "error-arg"
         }
       ]
@@ -6194,7 +6457,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 232,
+          "line": 256,
           "form": "error-arg"
         }
       ]
@@ -6220,7 +6483,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 218,
+          "line": 242,
           "form": "error-arg"
         }
       ]
@@ -6243,7 +6506,7 @@
         },
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 144,
+          "line": 168,
           "form": "error-arg"
         }
       ]
@@ -6256,17 +6519,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 348,
+          "line": 439,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 355,
+          "line": 446,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 357,
+          "line": 448,
           "form": "error-arg"
         }
       ]
@@ -6279,7 +6542,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 222,
+          "line": 246,
           "form": "error-arg"
         }
       ]
@@ -6382,12 +6645,12 @@
         },
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 238,
+          "line": 262,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 240,
+          "line": 264,
           "form": "error-arg"
         }
       ]
@@ -6400,12 +6663,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5990,
+          "line": 6119,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6010,
+          "line": 6139,
           "form": "error-arg"
         }
       ]
@@ -6498,7 +6761,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1449,
+          "line": 1492,
           "form": "error-arg"
         },
         {
@@ -6516,12 +6779,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1877,
+          "line": 1941,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1888,
+          "line": 1952,
           "form": "error-arg"
         },
         {
@@ -6554,7 +6817,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5322,
+          "line": 5446,
           "form": "error-arg"
         },
         {
@@ -6967,12 +7230,12 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 3245,
+          "line": 3272,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 3390,
+          "line": 3417,
           "form": "error-arg"
         },
         {
@@ -8051,42 +8314,42 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9440,
+          "line": 10113,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9445,
+          "line": 10118,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9450,
+          "line": 10123,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9454,
+          "line": 10127,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9457,
+          "line": 10130,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9461,
+          "line": 10134,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9464,
+          "line": 10137,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9465,
+          "line": 10138,
           "form": "error-arg"
         }
       ]
@@ -8099,7 +8362,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7191,
+          "line": 7774,
           "form": "error-arg"
         }
       ]
@@ -8112,7 +8375,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7198,
+          "line": 7781,
           "form": "error-arg"
         }
       ]
@@ -8464,7 +8727,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/api-data/run-data-service.ts",
-          "line": 142,
+          "line": 150,
           "form": "error-arg"
         }
       ]
@@ -8603,7 +8866,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 199,
+          "line": 217,
           "form": "code-property"
         }
       ]
@@ -8981,7 +9244,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 198,
+          "line": 216,
           "form": "code-property"
         }
       ]
@@ -9242,7 +9505,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1615,
+          "line": 1739,
           "form": "error-arg"
         }
       ]
@@ -9255,7 +9518,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 203,
+          "line": 221,
           "form": "code-property"
         }
       ]
@@ -9392,7 +9655,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2146,
+          "line": 2270,
           "form": "code-property"
         },
         {
@@ -9474,7 +9737,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 2670,
+          "line": 2697,
           "form": "error-arg"
         }
       ]
@@ -9932,7 +10195,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8893,
+          "line": 9566,
           "form": "code-property"
         }
       ]
@@ -10326,7 +10589,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2321,
+          "line": 2445,
           "form": "error-arg"
         },
         {
@@ -10744,7 +11007,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8880,
+          "line": 9553,
           "form": "error-arg"
         }
       ]
@@ -11437,7 +11700,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1009,
+          "line": 1072,
           "form": "error-arg"
         },
         {
@@ -11590,7 +11853,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2133,
+          "line": 2257,
           "form": "code-property"
         },
         {
@@ -11733,7 +11996,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2130,
+          "line": 2254,
           "form": "code-property"
         },
         {
@@ -11771,7 +12034,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2134,
+          "line": 2258,
           "form": "code-property"
         },
         {
@@ -11824,12 +12087,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1920,
+          "line": 2044,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1923,
+          "line": 2047,
           "form": "error-arg"
         },
         {
@@ -11933,7 +12196,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1928,
+          "line": 2052,
           "form": "error-arg"
         },
         {
@@ -12010,12 +12273,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1968,
+          "line": 2092,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2323,
+          "line": 2447,
           "form": "error-arg"
         }
       ]
@@ -12636,7 +12899,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1854,
+          "line": 1881,
           "form": "error-arg"
         }
       ]
@@ -13051,7 +13314,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2143,
+          "line": 2267,
           "form": "code-property"
         },
         {
@@ -13237,7 +13500,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9933,
+          "line": 10606,
           "form": "error-arg"
         }
       ]
@@ -13250,17 +13513,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9813,
+          "line": 10486,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9836,
+          "line": 10509,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 10005,
+          "line": 10678,
           "form": "error-arg"
         }
       ]
@@ -13273,7 +13536,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9770,
+          "line": 10443,
           "form": "error-arg"
         }
       ]
@@ -13286,12 +13549,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9822,
+          "line": 10495,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9849,
+          "line": 10522,
           "form": "error-arg"
         }
       ]
@@ -13304,7 +13567,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9766,
+          "line": 10439,
           "form": "error-arg"
         }
       ]
@@ -13317,7 +13580,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9773,
+          "line": 10446,
           "form": "error-arg"
         }
       ]
@@ -13330,7 +13593,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9842,
+          "line": 10515,
           "form": "error-arg"
         }
       ]
@@ -13343,12 +13606,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9815,
+          "line": 10488,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9838,
+          "line": 10511,
           "form": "error-arg"
         }
       ]
@@ -13554,7 +13817,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3288,
+          "line": 3412,
           "form": "error-arg"
         }
       ]
@@ -13567,27 +13830,27 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3207,
+          "line": 3331,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3210,
+          "line": 3334,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3214,
+          "line": 3338,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3218,
+          "line": 3342,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3252,
+          "line": 3376,
           "form": "error-arg"
         }
       ]
@@ -13600,7 +13863,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3249,
+          "line": 3373,
           "form": "error-arg"
         }
       ]
@@ -13613,7 +13876,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3285,
+          "line": 3409,
           "form": "error-arg"
         }
       ]
@@ -13626,7 +13889,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3223,
+          "line": 3347,
           "form": "error-arg"
         }
       ]
@@ -13657,17 +13920,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6820,
+          "line": 7403,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7744,
+          "line": 8417,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8382,
+          "line": 9055,
           "form": "error-arg"
         }
       ]
@@ -13680,37 +13943,37 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3221,
+          "line": 3345,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6462,
+          "line": 7045,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6487,
+          "line": 7070,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6537,
+          "line": 7120,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6818,
+          "line": 7401,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7742,
+          "line": 8415,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8380,
+          "line": 9053,
           "form": "error-arg"
         }
       ]
@@ -13736,7 +13999,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6492,
+          "line": 7075,
           "form": "error-arg"
         }
       ]
@@ -13780,7 +14043,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9091,
+          "line": 9764,
           "form": "code-property"
         }
       ]
@@ -13816,22 +14079,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6525,
+          "line": 7108,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6528,
+          "line": 7111,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6531,
+          "line": 7114,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6534,
+          "line": 7117,
           "form": "error-arg"
         }
       ]
@@ -13844,7 +14107,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6569,
+          "line": 7152,
           "form": "error-arg"
         }
       ]
@@ -13888,7 +14151,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8390,
+          "line": 9063,
           "form": "error-arg"
         }
       ]
@@ -13927,7 +14190,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6157,
+          "line": 6740,
           "form": "error-arg"
         }
       ]
@@ -13953,12 +14216,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5793,
+          "line": 5922,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8377,
+          "line": 9050,
           "form": "error-arg"
         }
       ]
@@ -14004,17 +14267,17 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6418,
+          "line": 7001,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6539,
+          "line": 7122,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8361,
+          "line": 9034,
           "form": "error-arg"
         }
       ]
@@ -14040,7 +14303,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 207,
+          "line": 225,
           "form": "code-property"
         }
       ]
@@ -14205,12 +14468,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6109,
+          "line": 6692,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6111,
+          "line": 6694,
           "form": "error-arg"
         }
       ]
@@ -14223,7 +14486,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 275,
+          "line": 299,
           "form": "error-arg"
         }
       ]
@@ -14913,7 +15176,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6223,
+          "line": 6806,
           "form": "error-arg"
         }
       ]
@@ -15131,6 +15394,29 @@
         {
           "file": "packages/platform-runtime/src/plan.ts",
           "line": 143,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "PLAN_DEPTH_INVALID",
+      "inG0Table": true,
+      "semantics": "计划依赖链指向未知步骤或成环，深度不可计算（ORC-06）",
+      "http": "422",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/orchestration/plan-depth.ts",
+          "line": 17,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/orchestration/plan-depth.ts",
+          "line": 19,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/orchestration/plan-depth.ts",
+          "line": 23,
           "form": "error-arg"
         }
       ]
@@ -16063,17 +16349,17 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4892,
+          "line": 5016,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5703,
+          "line": 5832,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 10012,
+          "line": 10685,
           "form": "error-arg"
         }
       ]
@@ -16091,7 +16377,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1090,
+          "line": 1117,
           "form": "error-arg"
         }
       ]
@@ -16104,7 +16390,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1120,
+          "line": 1147,
           "form": "error-arg"
         }
       ]
@@ -16117,7 +16403,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 225,
+          "line": 243,
           "form": "code-property"
         }
       ]
@@ -16130,7 +16416,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 223,
+          "line": 241,
           "form": "code-property"
         }
       ]
@@ -16594,12 +16880,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4629,
+          "line": 4753,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4680,
+          "line": 4804,
           "form": "error-arg"
         }
       ]
@@ -17941,6 +18227,19 @@
       ]
     },
     {
+      "code": "RELAY_HANDOFF_INVALID",
+      "inG0Table": true,
+      "semantics": "接力交接留痕字段不合法（SCN-05）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/scenarios/relay-wiring.ts",
+          "line": 38,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
       "code": "RELAY_INPUT_INVALID",
       "inG0Table": false,
       "semantics": null,
@@ -17978,10 +18277,25 @@
     },
     {
       "code": "RELAY_NOT_REGISTERED",
-      "inG0Table": false,
-      "semantics": null,
-      "http": null,
+      "inG0Table": true,
+      "semantics": "跨应用接力未在部署登记表按场景开放（SCN-05）",
+      "http": "403",
       "sources": [
+        {
+          "file": "packages/platform-control/src/formation-executor/formation-service.ts",
+          "line": 339,
+          "form": "code-property"
+        },
+        {
+          "file": "packages/platform-control/src/formation-executor/formation-service.ts",
+          "line": 341,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/formation-executor/formation-service.ts",
+          "line": 355,
+          "form": "error-arg"
+        },
         {
           "file": "packages/platform-control/src/scenarios/relay-open.ts",
           "line": 94,
@@ -18683,57 +18997,57 @@
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1403,
+          "line": 1446,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1421,
+          "line": 1464,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1440,
+          "line": 1483,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1670,
+          "line": 1734,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1686,
+          "line": 1750,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1992,
+          "line": 2056,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2131,
+          "line": 2195,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2148,
+          "line": 2296,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2153,
+          "line": 2301,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4711,
+          "line": 4835,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8809,
+          "line": 9482,
           "form": "error-arg"
         }
       ]
@@ -18993,6 +19307,19 @@
       ]
     },
     {
+      "code": "REVIEW_RECORD_INVALID",
+      "inG0Table": true,
+      "semantics": "仲裁/修订留痕字段不合法（ORC-05）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/review-records.ts",
+          "line": 64,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
       "code": "REVIEW_RUN_ID_COLLISION",
       "inG0Table": false,
       "semantics": null,
@@ -19032,6 +19359,89 @@
         {
           "file": "packages/platform-runtime/src/review/review-run.ts",
           "line": 101,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "REVISION_CHANGE_NOTE_REQUIRED",
+      "inG0Table": true,
+      "semantics": "候选修订缺修改说明（ORC-05）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/revision-scope.ts",
+          "line": 54,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "REVISION_FINDINGS_REQUIRED",
+      "inG0Table": true,
+      "semantics": "候选修订未绑定任何发现（ORC-05）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/revision-scope.ts",
+          "line": 57,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 6346,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "REVISION_RANGE_INVALID",
+      "inG0Table": true,
+      "semantics": "修订行区间越界或起止颠倒（ORC-05）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/revision-scope.ts",
+          "line": 61,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "REVISION_RECEIPT_MISMATCH",
+      "inG0Table": true,
+      "semantics": "复核回执未通过或未绑定新修订的引用与摘要（ORC-05）",
+      "http": "409",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/revision-scope.ts",
+          "line": 100,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "REVISION_SCOPE_VIOLATION",
+      "inG0Table": true,
+      "semantics": "修订动了发现位置以外的内容（ORC-05）",
+      "http": "422",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/revision-scope.ts",
+          "line": 79,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "REVISION_UNCHANGED_FINDING",
+      "inG0Table": true,
+      "semantics": "发现指向的行区间实际未改（ORC-05）",
+      "http": "422",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/review/revision-scope.ts",
+          "line": 66,
           "form": "error-arg"
         }
       ]
@@ -19080,7 +19490,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 256,
+          "line": 280,
           "form": "error-arg"
         }
       ]
@@ -19347,7 +19757,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8718,
+          "line": 9391,
           "form": "error-arg"
         }
       ]
@@ -19487,7 +19897,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4847,
+          "line": 4971,
           "form": "error-arg"
         }
       ]
@@ -19526,17 +19936,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9567,
+          "line": 10240,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9646,
+          "line": 10319,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9662,
+          "line": 10335,
           "form": "error-arg"
         }
       ]
@@ -19549,17 +19959,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9625,
+          "line": 10298,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9628,
+          "line": 10301,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9630,
+          "line": 10303,
           "form": "error-arg"
         }
       ]
@@ -19572,12 +19982,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2236,
+          "line": 2384,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9694,
+          "line": 10367,
           "form": "error-arg"
         }
       ]
@@ -19590,7 +20000,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9695,
+          "line": 10368,
           "form": "error-arg"
         }
       ]
@@ -19608,12 +20018,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9648,
+          "line": 10321,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9663,
+          "line": 10336,
           "form": "error-arg"
         }
       ]
@@ -19626,12 +20036,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9613,
+          "line": 10286,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9623,
+          "line": 10296,
           "form": "error-arg"
         }
       ]
@@ -19644,7 +20054,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9619,
+          "line": 10292,
           "form": "error-arg"
         }
       ]
@@ -19657,7 +20067,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9700,
+          "line": 10373,
           "form": "error-arg"
         }
       ]
@@ -19670,12 +20080,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9708,
+          "line": 10381,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9718,
+          "line": 10391,
           "form": "error-arg"
         }
       ]
@@ -19688,47 +20098,47 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9488,
+          "line": 10161,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9499,
+          "line": 10172,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9502,
+          "line": 10175,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9505,
+          "line": 10178,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9511,
+          "line": 10184,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9514,
+          "line": 10187,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9518,
+          "line": 10191,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9588,
+          "line": 10261,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9600,
+          "line": 10273,
           "form": "error-arg"
         }
       ]
@@ -19785,7 +20195,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7971,
+          "line": 8644,
           "form": "error-arg"
         }
       ]
@@ -19847,7 +20257,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7693,
+          "line": 8366,
           "form": "error-arg"
         },
         {
@@ -19878,12 +20288,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5635,
+          "line": 5759,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5640,
+          "line": 5764,
           "form": "error-arg"
         }
       ]
@@ -19927,7 +20337,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4092,
+          "line": 4216,
           "form": "code-property"
         }
       ]
@@ -19945,7 +20355,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 2903,
+          "line": 3027,
           "form": "code-property"
         }
       ]
@@ -19963,7 +20373,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4140,
+          "line": 4264,
           "form": "code-property"
         }
       ]
@@ -19981,7 +20391,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7712,
+          "line": 8385,
           "form": "error-arg"
         }
       ]
@@ -19994,7 +20404,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7771,
+          "line": 8444,
           "form": "error-arg"
         }
       ]
@@ -20007,7 +20417,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7697,
+          "line": 8370,
           "form": "error-arg"
         },
         {
@@ -20025,7 +20435,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8235,
+          "line": 8908,
           "form": "code-property"
         }
       ]
@@ -20038,7 +20448,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8209,
+          "line": 8882,
           "form": "code-property"
         }
       ]
@@ -20051,7 +20461,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7489,
+          "line": 8162,
           "form": "error-arg"
         }
       ]
@@ -20064,7 +20474,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7475,
+          "line": 8148,
           "form": "error-arg"
         }
       ]
@@ -20077,12 +20487,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2034,
+          "line": 2098,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2080,
+          "line": 2144,
           "form": "error-arg"
         }
       ]
@@ -20139,7 +20549,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8115,
+          "line": 8788,
           "form": "code-property"
         }
       ]
@@ -20191,87 +20601,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2222,
+          "line": 2370,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 486,
+          "line": 549,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 491,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 495,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 498,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 501,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 504,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 507,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 512,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 515,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 519,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 522,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 530,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 537,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 541,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 543,
-          "form": "error-arg"
-        },
-        {
-          "file": "packages/platform-control/src/service.ts",
-          "line": 551,
+          "line": 554,
           "form": "error-arg"
         },
         {
@@ -20281,22 +20621,92 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 565,
+          "line": 561,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 569,
+          "line": 564,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9231,
+          "line": 567,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9248,
+          "line": 570,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 575,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 578,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 582,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 585,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 593,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 600,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 604,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 606,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 614,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 621,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 628,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 632,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 9904,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 9921,
           "form": "error-arg"
         }
       ]
@@ -20353,22 +20763,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5503,
+          "line": 5627,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5783,
+          "line": 5912,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6619,
+          "line": 7202,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6772,
+          "line": 7355,
           "form": "error-arg"
         }
       ]
@@ -20381,7 +20791,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5451,
+          "line": 5575,
           "form": "error-arg"
         }
       ]
@@ -20394,7 +20804,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5860,
+          "line": 5989,
           "form": "error-arg"
         }
       ]
@@ -20425,7 +20835,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1958,
+          "line": 1985,
           "form": "error-arg"
         }
       ]
@@ -20466,7 +20876,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1883,
+          "line": 2007,
           "form": "error-arg"
         }
       ]
@@ -20484,42 +20894,42 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1852,
+          "line": 1976,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1855,
+          "line": 1979,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1858,
+          "line": 1982,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1861,
+          "line": 1985,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1879,
+          "line": 2003,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1886,
+          "line": 2010,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1889,
+          "line": 2013,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7596,
+          "line": 8269,
           "form": "error-arg"
         }
       ]
@@ -20532,17 +20942,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3934,
+          "line": 4058,
           "form": "code-property"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3937,
+          "line": 4061,
           "form": "code-property"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7585,
+          "line": 8258,
           "form": "error-arg"
         }
       ]
@@ -20560,7 +20970,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7646,
+          "line": 8319,
           "form": "error-arg"
         }
       ]
@@ -20631,47 +21041,47 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8715,
+          "line": 9388,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8811,
+          "line": 9484,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1536,
+          "line": 1563,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1541,
+          "line": 1568,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1693,
+          "line": 1720,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1697,
+          "line": 1724,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1711,
+          "line": 1738,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1730,
+          "line": 1757,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1737,
+          "line": 1764,
           "form": "error-arg"
         },
         {
@@ -20689,7 +21099,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7519,
+          "line": 8192,
           "form": "error-arg"
         }
       ]
@@ -20702,7 +21112,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8266,
+          "line": 8939,
           "form": "code-property"
         }
       ]
@@ -20740,17 +21150,17 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5068,
+          "line": 5192,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5070,
+          "line": 5194,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1652,
+          "line": 1679,
           "form": "error-arg"
         }
       ]
@@ -20763,7 +21173,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9368,
+          "line": 10041,
           "form": "error-arg"
         }
       ]
@@ -20776,32 +21186,32 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9330,
+          "line": 10003,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9401,
+          "line": 10074,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9406,
+          "line": 10079,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9408,
+          "line": 10081,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9411,
+          "line": 10084,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9417,
+          "line": 10090,
           "form": "error-arg"
         }
       ]
@@ -20834,7 +21244,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 2184,
+          "line": 2211,
           "form": "error-arg"
         }
       ]
@@ -20852,7 +21262,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6716,
+          "line": 7299,
           "form": "error-arg"
         }
       ]
@@ -20865,7 +21275,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3405,
+          "line": 3529,
           "form": "error-arg"
         }
       ]
@@ -20878,27 +21288,27 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3391,
+          "line": 3515,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3442,
+          "line": 3566,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3445,
+          "line": 3569,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3465,
+          "line": 3589,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3466,
+          "line": 3590,
           "form": "error-arg"
         }
       ]
@@ -20911,7 +21321,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3448,
+          "line": 3572,
           "form": "error-arg"
         }
       ]
@@ -20924,7 +21334,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3463,
+          "line": 3587,
           "form": "error-arg"
         }
       ]
@@ -20937,7 +21347,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3396,
+          "line": 3520,
           "form": "error-arg"
         }
       ]
@@ -20950,7 +21360,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3389,
+          "line": 3513,
           "form": "error-arg"
         }
       ]
@@ -20963,7 +21373,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3478,
+          "line": 3602,
           "form": "error-arg"
         }
       ]
@@ -20976,7 +21386,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3461,
+          "line": 3585,
           "form": "error-arg"
         }
       ]
@@ -20989,7 +21399,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3457,
+          "line": 3581,
           "form": "error-arg"
         }
       ]
@@ -21002,7 +21412,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3454,
+          "line": 3578,
           "form": "error-arg"
         }
       ]
@@ -21015,7 +21425,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2139,
+          "line": 2203,
           "form": "error-arg"
         },
         {
@@ -21056,17 +21466,17 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7691,
+          "line": 8364,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1712,
+          "line": 1739,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1718,
+          "line": 1745,
           "form": "error-arg"
         },
         {
@@ -21084,17 +21494,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5776,
+          "line": 5905,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6612,
+          "line": 7195,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6766,
+          "line": 7349,
           "form": "error-arg"
         }
       ]
@@ -21107,7 +21517,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5425,
+          "line": 5549,
           "form": "error-arg"
         }
       ]
@@ -21198,7 +21608,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8035,
+          "line": 8708,
           "form": "code-property"
         }
       ]
@@ -21211,7 +21621,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7879,
+          "line": 8552,
           "form": "error-arg"
         }
       ]
@@ -21255,12 +21665,12 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7352,
+          "line": 7935,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7471,
+          "line": 8144,
           "form": "error-arg"
         },
         {
@@ -21402,7 +21812,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/scenarios/scenario-schema.ts",
-          "line": 124,
+          "line": 126,
           "form": "error-arg"
         }
       ]
@@ -21519,12 +21929,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5089,
+          "line": 5213,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5091,
+          "line": 5215,
           "form": "error-arg"
         }
       ]
@@ -22176,22 +22586,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9956,
+          "line": 10629,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9965,
+          "line": 10638,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9980,
+          "line": 10653,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9987,
+          "line": 10660,
           "form": "error-arg"
         }
       ]
@@ -22276,7 +22686,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 219,
+          "line": 237,
           "form": "code-property"
         }
       ]
@@ -22348,7 +22758,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 9178,
+          "line": 9851,
           "form": "error-arg"
         }
       ]
@@ -22394,17 +22804,17 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5269,
+          "line": 5393,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5280,
+          "line": 5404,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5291,
+          "line": 5415,
           "form": "error-arg"
         },
         {
@@ -22435,7 +22845,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5261,
+          "line": 5385,
           "form": "error-arg"
         }
       ]
@@ -22466,7 +22876,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5250,
+          "line": 5374,
           "form": "error-arg"
         }
       ]
@@ -23302,7 +23712,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/autonomy/decision-policy.ts",
-          "line": 211,
+          "line": 229,
           "form": "code-property"
         }
       ]
@@ -23420,7 +23830,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 8698,
+          "line": 9371,
           "form": "error-arg"
         }
       ]
@@ -23446,12 +23856,12 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5589,
+          "line": 5713,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5593,
+          "line": 5717,
           "form": "error-arg"
         }
       ]
@@ -23552,22 +23962,22 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5598,
+          "line": 5722,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5601,
+          "line": 5725,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5602,
+          "line": 5726,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5603,
+          "line": 5727,
           "form": "error-arg"
         }
       ]
@@ -23787,7 +24197,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 2356,
+          "line": 2504,
           "form": "error-arg"
         }
       ]
@@ -24251,7 +24661,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/formation-executor/formation-service.ts",
-          "line": 227,
+          "line": 251,
           "form": "error-arg"
         },
         {
@@ -24274,27 +24684,27 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 3508,
+          "line": 3632,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5139,
+          "line": 5263,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5355,
+          "line": 5479,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5759,
+          "line": 5888,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 6725,
+          "line": 7308,
           "form": "error-arg"
         }
       ]
@@ -24373,12 +24783,48 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4919,
+          "line": 5043,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4923,
+          "line": 5047,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "WORK_CANCEL_INVALID",
+      "inG0Table": true,
+      "semantics": "取消登记字段不合法（ORC-02）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/autonomy/work-cancel.ts",
+          "line": 32,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/autonomy/work-cancel.ts",
+          "line": 34,
+          "form": "error-arg"
+        },
+        {
+          "file": "packages/platform-control/src/autonomy/work-cancel.ts",
+          "line": 40,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
+      "code": "WORK_CANCELLED",
+      "inG0Table": true,
+      "semantics": "Work 级持久取消后仍派发新活（ORC-02）",
+      "http": "409",
+      "sources": [
+        {
+          "file": "packages/platform-control/src/service.ts",
+          "line": 5825,
           "form": "error-arg"
         }
       ]
@@ -24516,7 +24962,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5391,
+          "line": 5515,
           "form": "error-arg"
         }
       ]
@@ -24529,7 +24975,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4905,
+          "line": 5029,
           "form": "error-arg"
         }
       ]
@@ -24542,7 +24988,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 4908,
+          "line": 5032,
           "form": "error-arg"
         }
       ]
@@ -24628,12 +25074,12 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 2320,
+          "line": 2347,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 2332,
+          "line": 2359,
           "form": "error-arg"
         },
         {
@@ -24656,17 +25102,17 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5039,
+          "line": 5163,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5044,
+          "line": 5168,
           "form": "error-arg"
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1605,
+          "line": 1632,
           "form": "error-arg"
         },
         {
@@ -24697,7 +25143,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5041,
+          "line": 5165,
           "form": "error-arg"
         },
         {
@@ -24943,7 +25389,7 @@
         },
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 1564,
+          "line": 1688,
           "form": "error-arg"
         },
         {
@@ -25279,7 +25725,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 7902,
+          "line": 8575,
           "form": "code-property"
         }
       ]
@@ -25738,7 +26184,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/service.ts",
-          "line": 5138,
+          "line": 5262,
           "form": "error-arg"
         },
         {
@@ -25774,7 +26220,7 @@
       "sources": [
         {
           "file": "packages/platform-control/src/http.ts",
-          "line": 1635,
+          "line": 1681,
           "form": "error-arg"
         }
       ]
@@ -25828,7 +26274,7 @@
         },
         {
           "file": "packages/platform-control/src/store.ts",
-          "line": 1244,
+          "line": 1271,
           "form": "error-arg"
         }
       ]
@@ -25969,10 +26415,12 @@
     "CANDIDATE_REVISION_CONFLICT",
     "COMPLETION_FACTS_INCOMPLETE",
     "COMPLETION_PROOF_MISSING",
+    "DEFECT_PATTERN_NOT_RECURRING",
     "EXIT_SCOPE_INSUFFICIENT",
     "FINALIZATION_CONFLICT",
     "KNOWLEDGE_RELEASE_UNAVAILABLE",
     "LEDGER_SCOPE_DENIED",
+    "ORCHESTRATION_PLAN_DEPTH_EXCEEDED",
     "POINTER_CONFLICT",
     "RECEIPT_CONFLICT",
     "RECOVERY_NOT_PROVEN",

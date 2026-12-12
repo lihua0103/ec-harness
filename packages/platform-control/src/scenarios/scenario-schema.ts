@@ -100,11 +100,13 @@ export interface Scenario {
   verification: ScenarioVerification;
 }
 
-/** 场景预算声明：单步 token 上限、场景总 token 上限、墙钟总时长上限（均为正整数）。 */
+/** 场景预算声明：单步 token 上限、场景总 token 上限、墙钟总时长上限（均为正整数），
+ *  以及 ORC-06 的最大深度限额（依赖链步数上限，声明时为正整数）。 */
 export interface ScenarioBudget {
   maxTokensPerStep: number;
   maxTotalTokens: number;
   maxWallMs: number;
+  maxDepth?: number;
 }
 
 const SCENARIO_KEYS = [
@@ -303,20 +305,23 @@ const parseKnowledgePolicy = (value: unknown): ScenarioKnowledgePolicy => {
   };
 };
 
-const BUDGET_KEYS = ['maxTokensPerStep', 'maxTotalTokens', 'maxWallMs'] as const;
+const BUDGET_KEYS = ['maxTokensPerStep', 'maxTotalTokens', 'maxWallMs', 'maxDepth'] as const;
 
-/** 预算声明解析：封闭键 + 三个正整数；畸形声明按 SCENARIO_INVALID 拒绝。 */
+/** 预算声明解析：封闭键 + 正整数；畸形声明按 SCENARIO_INVALID 拒绝。
+ *  ORC-06：maxDepth 为可选的最大深度限额，声明时同样必须是正整数。 */
 const parseBudget = (value: unknown): ScenarioBudget => {
   if (!isPlainObject(value)) fail('budget');
   closedKeys(value, BUDGET_KEYS, 'budget');
-  const positive = (field: 'maxTokensPerStep' | 'maxTotalTokens' | 'maxWallMs'): number => {
+  const positive = (field: 'maxTokensPerStep' | 'maxTotalTokens' | 'maxWallMs' | 'maxDepth'): number => {
     const fieldValue = value[field];
     if (typeof fieldValue !== 'number' || !Number.isSafeInteger(fieldValue) || fieldValue < 1) fail(`budget.${field}`);
     return fieldValue;
   };
-  return {
+  const parsed: ScenarioBudget = {
     maxTokensPerStep: positive('maxTokensPerStep'),
     maxTotalTokens: positive('maxTotalTokens'),
     maxWallMs: positive('maxWallMs'),
   };
+  if (value.maxDepth !== undefined) parsed.maxDepth = positive('maxDepth');
+  return parsed;
 };

@@ -12,6 +12,7 @@ import type { FormationSnapshot } from '../formation-store.js';
 import type { OrchestrationPlanRecord } from '../orchestration-plan-store.js';
 import { planCanonicalJson, planDigestOf } from '../orchestration-plan-digest.js';
 import { formationForScenario, assertRoleBounds } from '../scenarios/formations.js';
+import { decideRelay, relayRegistrationKey, type RelayRegistration } from '../scenarios/relay-open.js';
 import { planFromScenario } from '../scenarios/plan-from-scenario.js';
 import type { Scenario } from '../scenarios/scenario-schema.js';
 import { optionalGapContinuation, optionalScenarioGaps } from '../autonomy/decision-gap.js';
@@ -22,6 +23,9 @@ import {
   planBudgetDegradation,
 } from '../autonomy/budget-degrade-wiring.js';
 import { contextBudgetFor, segment, type ContextBudgetConfig } from '../orchestration/context-budget.js';
+import { pinSegmentSource, type SegmentSourceRef } from '../orchestration/context-source.js';
+import { depthLimitViolation } from '../orchestration/plan-depth.js';
+import { mergeBudgetExtension, type BudgetExtensionField } from '../autonomy/budget-extension.js';
 import { evaluatePlan } from '../orchestration/plan-evaluation.js';
 import { validatePlan } from '../orchestration/plan-validator.js';
 import {
@@ -108,6 +112,26 @@ export interface FormationServiceDeps extends FormationPortsDeps {
   roleCardVerified?(roleId: string): boolean;
   /** 按角色的上下文预算覆盖（ORC-11）；未注入时用文档化默认值。 */
   contextBudgetOverrides?: Readonly<Record<string, ContextBudgetConfig>>;
+  /** ORC-06：该 Work 已登记的预算扩限（只读）；未注入时按计划声明预算判定，不隐式放宽。 */
+  budgetExtensionForWork?(workId: string): Partial<Record<BudgetExtensionField, number>> | undefined;
+  /** ORC-11 / KNW-23：该 Work 冻结的输入来源（文档标识 + 修订 + 摘要）；未注入或取不到时
+   *  片段来源不可固定，泵只发分段信号、不装入全文。 */
+  contextSourceForWork?(workId: string): SegmentSourceRef | undefined;
+  /** SCN-05：跨应用接力登记（部署配置注入）与交接留痕端口；未注入时按未登记处理，
+   *  跨应用接力一律拒绝，应用内接力不受影响。 */
+  relayRegistrations?(): readonly RelayRegistration[];
+  workAppOf?(workId: string): string | undefined;
+  relayHandoff?(input: {
+    formationId: string;
+    scenarioId: string;
+    fromAppId: string;
+    toAppId: string;
+    stepId: string;
+    registrationKey: string;
+    at: string;
+  }): void;
+  /** ORC-07：责任岗位的预检清单（只含已验证缺陷模式）；未注入时无预检项。 */
+  defectPrecheckFor?(roleId: string): ReadonlyArray<{ patternId: string; kind: string; summary: string }>;
   /** 队形执行开关（部署配置 formation.enabled）；关闭时所有入口零操作。 */
   enabled(): boolean;
 }
@@ -287,6 +311,56 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
         workId, scenarioId, rejectedProblems: rejected, planId: plan.planId, planVersion: plan.version,
       });
     }
+    // ORC-06：场景签发最大深度时，依赖链超过限额即拒绝——不静默删步骤、也不换成更浅的计划。
+    const depthViolation = depthLimitViolation(plan, scenario.budget?.maxDepth);
+    if (depthViolation !== null) {
+      deps.audit(principal.actorId, 'FORMATION_PLAN_DEPTH_EXCEEDED', formationId, {
+        workId,
+        scenarioId,
+        planId: plan.planId,
+        planVersion: plan.version,
+        depth: depthViolation.depth,
+        maxDepth: depthViolation.maxDepth,
+      });
+      throw new PlatformError(
+        'ORCHESTRATION_PLAN_DEPTH_EXCEEDED',
+        `${depthViolation.depth}/${depthViolation.maxDepth}`,
+      );
+    }
+    // SCN-05：接力队形按「场景×源应用×目标应用」逐个开放；跨应用未登记即拒绝，应用内不设卡。
+    // 登记来自部署配置（服务侧注入），运行期不新增通道；放行后交接留痕供「跑通一次交接」核对。
+    const relayPairs: Array<{ fromAppId: string; toAppId: string; registrationKey: string }> = [];
+    const relayStepId = plan.steps[0]?.stepId ?? 'relay-1';
+    if (formationKind === 'relay') {
+      const fromAppId = deps.workAppOf?.(workId);
+      const targets = fromAppId === undefined ? [] : scenario.apps.filter((appId) => appId !== fromAppId);
+      if (fromAppId === undefined && scenario.apps.length > 0) {
+        deps.audit(principal.actorId, 'FORMATION_RELAY_DENIED', formationId, {
+          workId, scenarioId, code: 'RELAY_NOT_REGISTERED', reason: 'source-app-unknown',
+        });
+        throw new PlatformError('RELAY_NOT_REGISTERED', `${scenarioId}:unknown-source-app`);
+      }
+      for (const toAppId of targets) {
+        const decision = decideRelay(deps.relayRegistrations?.() ?? [], {
+          scenarioId,
+          fromAppId: fromAppId as string,
+          toAppId,
+          stepId: relayStepId,
+        });
+        if (!decision.ok || decision.registration === undefined) {
+          const code = decision.ok ? 'RELAY_NOT_REGISTERED' : decision.code;
+          deps.audit(principal.actorId, 'FORMATION_RELAY_DENIED', formationId, {
+            workId, scenarioId, fromAppId, toAppId, code,
+          });
+          throw new PlatformError('RELAY_NOT_REGISTERED', `${scenarioId}:${fromAppId}->${toAppId}`);
+        }
+        relayPairs.push({
+          fromAppId: fromAppId as string,
+          toAppId,
+          registrationKey: relayRegistrationKey(decision.registration),
+        });
+      }
+    }
     // ORC-01：场景声明了输入工件但计划没有任何步骤消费它们时，如实标注证据缺口（不阻断草拟，
     // 也不虚构映射），供编排者补证或提交待确认。
     const declaredInputs = new Set(scenario.inputArtifacts);
@@ -342,6 +416,23 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
         conclusion: optionalGaps.conclusion,
         gaps: optionalGaps.codes,
         annotations: optionalGaps.annotations,
+      });
+    }
+    // SCN-05：放行的跨应用接力逐条落交接留痕（注册键已由登记冻结），再留一条审计。
+    for (const pair of relayPairs) {
+      deps.relayHandoff?.({
+        formationId,
+        scenarioId,
+        fromAppId: pair.fromAppId,
+        toAppId: pair.toAppId,
+        stepId: relayStepId,
+        registrationKey: pair.registrationKey,
+        at: deps.now(),
+      });
+    }
+    if (relayPairs.length > 0) {
+      deps.audit(principal.actorId, 'FORMATION_RELAY_HANDOFF_RECORDED', formationId, {
+        workId, scenarioId, stepId: relayStepId, pairs: relayPairs,
       });
     }
     const view = formationStepView(ports, formationId);
@@ -409,7 +500,12 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
               : deps.usageTokensForWork?.(snapshot.formation.workId) ?? 0;
             used.tokens = measuredTokens;
             const multiplierCap = multiplierCapOf(baseline, scenario?.budget);
-            const input = { formation, planBudget: plan.budget, used, baseline, multiplierCap };
+            // ORC-06：已登记的扩限只抬高上限（不静默放宽，也不下调）；合并结果同时进判定与审计。
+            const planBudget = mergeBudgetExtension(
+              plan.budget,
+              deps.budgetExtensionForWork?.(snapshot.formation.workId),
+            );
+            const input = { formation, planBudget, used, baseline, multiplierCap };
             const overStepCap = roleStepFacts.overStepCap;
             if (budgetExhausted(input) || overStepCap) {
               const outcome = planBudgetDegradation(input);
@@ -425,11 +521,11 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
                   ? 'STEP_ROLE_CAP'
                   : budgetExhaustionReason(input),
                 usedSteps: used.steps,
-                maxSteps: plan.budget.maxSteps,
+                maxSteps: planBudget.maxSteps,
                 usedTokens: used.tokens,
-                maxTokens: plan.budget.maxTokens,
+                maxTokens: planBudget.maxTokens,
                 usedDurationMs: used.durationMs,
-                maxDurationMs: plan.budget.maxDurationMs,
+                maxDurationMs: planBudget.maxDurationMs,
                 baselineTokens: baseline.tokens,
                 baselineDurationMs: baseline.durationMs,
                 // SCN-08：按角色+步骤的计量与场景单步上限一并留证，未知角色不填 0。
@@ -484,6 +580,9 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
             // 分段结果另按步骤号收进 Run 输入（contextSegments），不改表结构。
             const contextSegments: Array<Record<string, unknown>> = [];
             contextSegmentsByStep = {};
+            // ORC-11 / KNW-23：本拍固定一次来源，所有分段共用同一冻结身份；取不到时如实标 null，
+            // 分段只作「改用抽取工具」的信号，不装入全文、也不回落到实时检索。
+            const sourcePin = pinSegmentSource(deps.contextSourceForWork?.(snapshot.formation.workId));
             for (const step of plan.steps) {
               const row = snapshot.steps.find((item) => item.stepId === step.stepId);
               if (row === undefined || row.state !== 'PENDING') continue;
@@ -497,6 +596,9 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
                 segmentPolicy: budget.segmentPolicy,
                 budgetSource: budget.source,
                 segments: segmentation.segments,
+                // 每个装入片段按同一冻结来源固定；null 表示来源不可固定，片段不得直接装入。
+                source: sourcePin.ok ? sourcePin.source : null,
+                loadable: sourcePin.ok,
               };
               contextSegments.push(entry);
               contextSegmentsByStep[step.stepId] = [entry];
@@ -507,10 +609,43 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
                 formationId,
                 planId: plan.planId,
                 planVersion: plan.version,
+                source: sourcePin.ok ? sourcePin.source : null,
+                sourceMissing: !sourcePin.ok,
                 steps: contextSegments,
               });
+              // 来源不可固定的分段单独留一条缺口审计：只发信号、不装入全文。
+              if (!sourcePin.ok) {
+                deps.audit(principal.actorId, 'FORMATION_CONTEXT_SOURCE_MISSING', formationId, {
+                  formationId,
+                  workId: snapshot.formation.workId,
+                  code: sourcePin.code,
+                  steps: contextSegments.map((entry) => entry.stepId),
+                  loadFullText: false,
+                });
+              }
             }
           }
+        }
+        // ORC-07：验证后的缺陷模式进入责任岗位的预检清单，随步骤 Run 输入冻结（只提醒复核，
+        // 不改变档位、不驱动判定）；与分段同走 contextSegments 这一条通道。
+        const precheckFacts: Array<{ stepId: string; roleId: string; patterns: number }> = [];
+        for (const row of snapshot.steps) {
+          if (row.state !== 'PENDING') continue;
+          const items = deps.defectPrecheckFor?.(row.roleId) ?? [];
+          if (items.length === 0) continue;
+          const entry = { kind: 'precheck', roleId: row.roleId, items };
+          contextSegmentsByStep = {
+            ...(contextSegmentsByStep ?? {}),
+            [row.stepId]: [...(contextSegmentsByStep?.[row.stepId] ?? []), entry],
+          };
+          precheckFacts.push({ stepId: row.stepId, roleId: row.roleId, patterns: items.length });
+        }
+        if (precheckFacts.length > 0) {
+          deps.audit(principal.actorId, 'FORMATION_PRECHECK_INJECTED', formationId, {
+            formationId,
+            workId: snapshot.formation.workId,
+            steps: precheckFacts,
+          });
         }
         // 先转降级再放行：超轮次步骤落 DEGRADED（终态，视同 DONE 解锁下游）并留审计，随后放行不再认领它。
         const exhausted = degradeExhaustedSteps(ports, formationId);
