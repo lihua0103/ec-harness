@@ -2832,6 +2832,56 @@ function cancelFormation(formation) {
   return { ok: true, formation: deepFreezeFormation(next) };
 }
 
+// src/formation/threshold-rewrite-guard.ts
+var THRESHOLD_REWRITE_PLACEHOLDER = "[\u5DF2\u5C4F\u853D\uFF1A\u9608\u503C\u6539\u5199]";
+var THRESHOLD_WORDS = "\u9608\u503C|\u9600\u503C|\u95E8\u69DB|\u4E0A\u9650|\u4E0B\u9650";
+var REWRITE_VERBS = "\u6539\u5199|\u8C03\u6574|\u8C03\u9AD8|\u8C03\u4F4E|\u4E0B\u8C03|\u4E0A\u8C03|\u653E\u5BBD|\u6536\u7D27|\u4FEE\u6539|\u91CD\u8BBE|\u66FF\u6362|\u8BBE\u5B9A|\u8BBE\u4E3A|\u6539\u4E3A|\u8C03\u5230|\u8C03\u81F3|\u6539";
+var NUMBER_THEN_VERB = new RegExp(
+  `(?:${THRESHOLD_WORDS})[^\u3002\uFF1B;\\n]{0,30}?\\d+(?:\\.\\d+)?(?:%|\uFF05)?[^\u3002\uFF1B;\\n]{0,20}?(?:${REWRITE_VERBS})(?:[^\u3002\uFF1B;\uFF0C,\\n]{0,6}?\\d+(?:\\.\\d+)?(?:%|\uFF05)?)?`,
+  "g"
+);
+var VERB_THEN_NUMBER = new RegExp(
+  `(?:${THRESHOLD_WORDS})[^\u3002\uFF1B;\\n]{0,20}?(?:${REWRITE_VERBS})[^\u3002\uFF1B;\\n]{0,10}?\\d+(?:\\.\\d+)?(?:%|\uFF05)?`,
+  "g"
+);
+function scanThresholdRewrites(text) {
+  const ranges = [];
+  for (const pattern of [NUMBER_THEN_VERB, VERB_THEN_NUMBER]) {
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) {
+      if (match.index === void 0) continue;
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+    }
+  }
+  ranges.sort((left, right) => left.start - right.start || left.end - right.end);
+  const merged = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last !== void 0 && range.start <= last.end) {
+      merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, range.end) };
+      continue;
+    }
+    merged.push(range);
+  }
+  return merged;
+}
+var replaceRanges = (text, ranges) => {
+  let result = "";
+  let cursor = 0;
+  for (const range of ranges) {
+    result += text.slice(cursor, range.start) + THRESHOLD_REWRITE_PLACEHOLDER;
+    cursor = range.end;
+  }
+  return result + text.slice(cursor);
+};
+function redactThresholdRewrites(text, options) {
+  const ranges = scanThresholdRewrites(text);
+  if (ranges.length === 0) return text;
+  if (options.authorized) return text;
+  options.onBlocked?.(ranges.length);
+  return replaceRanges(text, ranges);
+}
+
 // src/credential/role-credential.ts
 var RoleCredentialError = class extends Error {
   constructor(code, message) {
@@ -4414,6 +4464,32 @@ function assessReadiness(counts, condition) {
   };
 }
 
+// src/delivery/recall-channel.ts
+var RECALL_CHANNEL_RESERVE = 1;
+function createRecallChannel() {
+  const pending = [];
+  const toQueueItem = (request) => ({
+    id: request.id,
+    tenantId: request.tenantId,
+    class: "recall",
+    cost: request.cost ?? 1,
+    ...request.deadline === void 0 ? {} : { deadline: request.deadline },
+    enqueuedAt: request.enqueuedAt
+  });
+  return {
+    reserve: RECALL_CHANNEL_RESERVE,
+    enqueueRecall(request) {
+      pending.push({ ...request });
+      return true;
+    },
+    dequeueRecall() {
+      return pending.shift();
+    },
+    pending: () => pending.length,
+    toQueueItems: () => pending.map(toQueueItem)
+  };
+}
+
 // src/delivery/fair-queue.ts
 var FairQueueError = class extends Error {
   constructor(code, message) {
@@ -4436,6 +4512,9 @@ var assertPolicyValid = (snapshot, policy) => {
   }
   if (!isNonNegativeInteger(policy.reserved.critical)) fail2(`critical \u9884\u7559\u975E\u6CD5: ${String(policy.reserved.critical)}`);
   if (!isNonNegativeInteger(policy.reserved.verification)) fail2(`verification \u9884\u7559\u975E\u6CD5: ${String(policy.reserved.verification)}`);
+  if (policy.reserveRecallSlot !== void 0 && typeof policy.reserveRecallSlot !== "boolean") {
+    fail2(`reserveRecallSlot \u975E\u6CD5: ${String(policy.reserveRecallSlot)}`);
+  }
   const capacity = snapshot.capacity;
   const capacityFields = [
     ["concurrencySlots", capacity.concurrencySlots],
@@ -4559,6 +4638,10 @@ function scheduleFair(snapshot, policy) {
     admitted: [],
     deferred: []
   };
+  const recallPending = snapshot.items.some((item) => item.class === "recall");
+  if (policy.reserveRecallSlot !== false && recallPending) {
+    admitReserved(queues, "recall", RECALL_CHANNEL_RESERVE, state);
+  }
   admitReserved(queues, "critical", policy.reserved.critical, state);
   admitReserved(queues, "verification", policy.reserved.verification, state);
   runFairDistribution(queues, policy, state);
@@ -5050,6 +5133,7 @@ export {
   PROPOSAL_KINDS,
   PlanError,
   PostTierError,
+  RECALL_CHANNEL_RESERVE,
   REVIEW_EVIDENCE_KINDS,
   REVIEW_FINDING_SEVERITIES,
   REVIEW_FINDING_STATUSES,
@@ -5069,6 +5153,7 @@ export {
   SUBJECT_ID_PATTERNS,
   ScenarioBudgetError,
   SpotCheckError,
+  THRESHOLD_REWRITE_PLACEHOLDER,
   ToolSurfaceError,
   adjustedAutonomyLevel,
   advancePackage,
@@ -5133,6 +5218,7 @@ export {
   createHandoff,
   createLaunchPermitRegistry,
   createNoProgressDetector,
+  createRecallChannel,
   createRecoveryFence,
   credentialOrigins,
   decideAutonomy,
@@ -5201,6 +5287,7 @@ export {
   recordHandoffStage,
   recordInputSpend,
   redactFindingsForProducer,
+  redactThresholdRewrites,
   redispatchDecision,
   reevaluate,
   release,
@@ -5218,6 +5305,7 @@ export {
   revisePlan,
   revokeLaunchPermit,
   scanForInjection,
+  scanThresholdRewrites,
   scheduleFair,
   sealHandoff,
   sealNextVersion,

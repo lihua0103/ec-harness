@@ -14,7 +14,7 @@
         "name": "knowledge.auto-adoption",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:196-200）"
       }
     },
     {
@@ -31,7 +31,7 @@
         "name": "knowledge.binding-service-mode",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:201-204）"
       }
     },
     {
@@ -48,7 +48,7 @@
         "name": "run.multi-step-mode",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:205-208）"
       }
     },
     {
@@ -65,7 +65,7 @@
         "name": "tenant.region-keys",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:209-212）"
       }
     },
     {
@@ -82,7 +82,7 @@
         "name": "domain.namespace-dictionary",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:213-216）"
       }
     },
     {
@@ -99,7 +99,7 @@
         "name": "release.stop-propagation",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:217-220）"
       }
     },
     {
@@ -116,7 +116,7 @@
         "name": "plugin.shared-controlled-channel",
         "default": "off",
         "enforcedBy": null,
-        "enforcementNote": "本批只登记，未在代码中强制"
+        "enforcementNote": "已强制（packages/platform-control/src/autonomy/decision-policy.ts:221-227）"
       }
     }
   ]

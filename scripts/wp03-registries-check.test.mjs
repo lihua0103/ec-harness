@@ -42,7 +42,7 @@ function switchEntry(id, latestDecisionPoint, relatedRequirements, otherSourceId
     relatedRequirements,
     otherSourceIds,
     latestDecisionPoint,
-    switch: { name: `${id.toLowerCase()}.toggle`, default: 'off', enforcedBy: null, enforcementNote: '本批只登记，未在代码中强制' },
+    switch: { name: `${id.toLowerCase()}.toggle`, default: 'off', enforcedBy: null, enforcementNote: '已强制（packages/platform-control/src/autonomy/decision-policy.ts:196-200）' },
   };
 }
 
@@ -126,6 +126,16 @@ test('反例：relatedRequirements 含台账不存在的编号被指出，otherS
 
 test('不提供 slotWpById 时只查最晚决定点是否为合法工作包', () => {
   assert.deepEqual(validateDecisionSwitches(validSwitches(), { workPackageIds: WORK_PACKAGE_IDS }), []);
+});
+
+test('反例：enforcementNote 仍写「只登记」或没写代码位置被指出', () => {
+  const broken = validSwitches();
+  broken[2].switch.enforcementNote = '本批只登记，未在代码中强制';
+  broken[3].switch.enforcementNote = '已强制';
+  const problems = validateDecisionSwitches(broken, SWITCH_CONTEXT);
+  assert.ok(problems.some((problem) => problem.includes('P-O') && problem.includes('enforcementNote')), problems.join('；'));
+  assert.ok(problems.some((problem) => problem.includes('P-T') && problem.includes('enforcementNote')), problems.join('；'));
+  assert.ok(!problems.some((problem) => problem.includes('P-K')), problems.join('；'));
 });
 
 test('样例判定：退出码 0 且命中期望输出才 PASS', () => {

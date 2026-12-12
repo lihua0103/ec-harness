@@ -11,6 +11,34 @@ import { validateReleaseTierConfig, validateSpotCheckConfig, validateUsageConfig
 import { validateDataSecurityConfig, type DataSecurityConfig } from './security/data-security.js';
 import type { SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 
+/** WP-03 决策开关的封闭清单：七个部署级开关，缺省全部 off（与
+ *  `evidence/wp-03/decision-switches.json` 的 default 一致）。开关值由决策门
+ *  （`decision-gate.ts`）按动作与部署事实执行；未配置按关闭语义处理。 */
+export const DECISION_SWITCH_NAMES = [
+  'knowledge.auto-adoption',
+  'knowledge.binding-service-mode',
+  'run.multi-step-mode',
+  'tenant.region-keys',
+  'domain.namespace-dictionary',
+  'release.stop-propagation',
+  'plugin.shared-controlled-channel',
+] as const;
+
+export type DecisionSwitchName = (typeof DECISION_SWITCH_NAMES)[number];
+
+export type DecisionSwitches = Record<DecisionSwitchName, boolean>;
+
+/** 缺省开关状态：七个全 off；配置只写需要打开的那几项，其余沿用此处。 */
+export const DEFAULT_DECISION_SWITCHES: DecisionSwitches = {
+  'knowledge.auto-adoption': false,
+  'knowledge.binding-service-mode': false,
+  'run.multi-step-mode': false,
+  'tenant.region-keys': false,
+  'domain.namespace-dictionary': false,
+  'release.stop-propagation': false,
+  'plugin.shared-controlled-channel': false,
+};
+
 export interface Config {
   /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/control.sqlite`. */
   storePath?: string;
@@ -108,6 +136,9 @@ export interface Config {
   /** ENG-04 / REG-15：出口侧脱敏开关（日志、审计、导出）。缺省关闭；只作用于出口，
    *  业务数据本身不脱敏。开关形态与替换规则见 `security/data-security.ts`。 */
   dataSecurity?: DataSecurityConfig;
+  /** WP-03 决策开关（部署级，键封闭）；缺省不配置时按 `DEFAULT_DECISION_SWITCHES`
+   *  （全部 off）执行。只允许声明清单内的七个键，值必须是布尔。 */
+  decisionSwitches?: DecisionSwitches;
 }
 
 const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
@@ -430,6 +461,27 @@ const validateFormation = (value: unknown): { enabled?: boolean } => {
   };
 };
 
+/** WP-03 决策开关解析：键必须落在封闭清单内、值必须是布尔；未声明的开关补缺省 off。
+ *  未知键与坏值都以 PLATFORM_CONFIG_INVALID 指明 `decisionSwitches.<键>`，零静默放行。 */
+const validateDecisionSwitches = (value: unknown): DecisionSwitches => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'decisionSwitches');
+  }
+  const switches = value as Record<string, unknown>;
+  for (const key of Object.keys(switches)) {
+    if (!(DECISION_SWITCH_NAMES as readonly string[]).includes(key)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `decisionSwitches.${key}`);
+    }
+    if (typeof switches[key] !== 'boolean') {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `decisionSwitches.${key}`);
+    }
+  }
+  return {
+    ...DEFAULT_DECISION_SWITCHES,
+    ...(switches as Partial<DecisionSwitches>),
+  };
+};
+
 const validateKnowledgeScope = (value: unknown): KnowledgeDeploymentScope => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeScope');
@@ -603,6 +655,7 @@ export function validateConfig(value: unknown): Config {
         'usage',
         'spotCheck',
         'dataSecurity',
+        'decisionSwitches',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
@@ -840,6 +893,9 @@ export function validateConfig(value: unknown): Config {
     ...(config.spotCheck !== undefined ? { spotCheck: validateSpotCheckConfig(config.spotCheck) } : {}),
     ...(config.dataSecurity !== undefined
       ? { dataSecurity: validateDataSecurityConfig(config.dataSecurity) }
+      : {}),
+    ...(config.decisionSwitches !== undefined
+      ? { decisionSwitches: validateDecisionSwitches(config.decisionSwitches) }
       : {}),
     ...(config.formation !== undefined ? { formation: validateFormation(config.formation) } : {}),
     ...(config.reconcileOnStartup !== undefined ? { reconcileOnStartup: config.reconcileOnStartup } : {}),

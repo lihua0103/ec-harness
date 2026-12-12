@@ -1,0 +1,17 @@
+{
+  "format": "pg-dump-backup/v1",
+  "database": "dsh_control",
+  "createdAt": "2026-12-12T06:16:51.962Z",
+  "serverVersion": "18.3",
+  "pgDumpVersion": "pg_dump (PostgreSQL) 18.3",
+  "dump": {
+    "file": "dsh_control.pgdump",
+    "bytes": 168360,
+    "sha256": "d33af298bfb7a61ed55b8639248241a8f8a04e413d45ce4f131a1083e89ae1a4"
+  },
+  "content": {
+    "file": "dsh_control.pgdump.content.sha256",
+    "sha256": "20140f272c4439cbb7a743b15c80011032fcad0aa067f00ce3a975d13cd17f1d",
+    "algorithm": "sha256(pg_restore SQL, \\restrict/\\unrestrict lines removed)"
+  }
+}

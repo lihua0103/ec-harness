@@ -18,6 +18,8 @@ import { PlatformError } from './registry.js';
 import { builtinScenarioDefaultAutonomy } from './scenarios/scenarios.v1.js';
 import type { DecisionAuditRecord } from './decision-store.js';
 import type { Principal } from './policy.js';
+import { DEFAULT_DECISION_SWITCHES, type DecisionSwitches } from './config.js';
+import { decisionSwitchViolation, type DecisionSwitchFacts } from './autonomy/decision-policy.js';
 
 /** 决策门看守的四个控制面写入口；动作名即目录清单与策略规则里的 action 键。 */
 export type DecisionGateAction = 'run.create' | 'run.dispatch' | 'release.approve' | 'release.default.set';
@@ -47,6 +49,10 @@ export interface DecisionGateRequest {
   correlationId?: string;
   now: string;
   catalog?: AutonomyCatalog;
+  /** WP-03 七个决策开关的部署取值；缺省全部 off（与 decision-switches.json 的 default 一致）。 */
+  switches?: DecisionSwitches;
+  /** WP-03 开关判定所需的部署事实；缺省字段按对应开关的关闭语义处理。 */
+  switchFacts?: DecisionSwitchFacts;
 }
 
 /** 决策门端口：策略按场景加载与审计追加由调用方注入；策略解析失败抛 DECISION_POLICY_INVALID。
@@ -160,6 +166,16 @@ export function runDecisionGate(request: DecisionGateRequest, ports: DecisionGat
   } catch (error) {
     rejectWithAudit(request, ports, 'DECISION_POLICY_INVALID', 'DECISION_POLICY_INVALID', 'A0',
       ['DECISION_POLICY_INVALID'], undefined);
+  }
+  // WP-03：七个决策开关在自治内核之前先执行，越界即按 A0 拒绝并写 rejected 审计；
+  // 关闭的开关不改变既有放行路径（缺省与 decision-switches.json 的 default=off 一致）。
+  const switchViolation = decisionSwitchViolation(
+    request.switches ?? DEFAULT_DECISION_SWITCHES,
+    { ...request.switchFacts, humanApproved: request.humanApproved },
+  );
+  if (switchViolation !== undefined) {
+    rejectWithAudit(request, ports, 'AUTONOMY_DECISION_REJECTED', switchViolation.code, 'A0',
+      [switchViolation.code], undefined);
   }
   // 场景声明的默认档位（AUT-07）随场景事实传入内核：优先取部署注入的场景清单（含自定义场景），
   // 未装配或查不到时回退内置声明；都没有时内核回退保守默认 A1。

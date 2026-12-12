@@ -7,7 +7,10 @@ export const REQUIRED_INVARIANT_IDS = ['PLT-03', 'PLT-04', 'PLT-05', 'PLT-06', '
 export const REQUIRED_SWITCH_IDS = ['P-K', 'P-B', 'P-O', 'P-T', 'P-X', 'P-R', 'P-G'];
 
 const SAMPLE_KINDS = new Set(['test', 'gate', 'not-run']);
-const ENFORCEMENT_NOTE = '本批只登记，未在代码中强制';
+// 开关已进入代码强制阶段：enforcementNote 必须以「已强制」开头并写明代码位置（文件:行号）；
+// 仍写「本批只登记，未在代码中强制」的按缺登记处理。
+const ENFORCEMENT_NOTE_PREFIX = '已强制';
+const ENFORCEMENT_NOTE_REFERENCE = /[\w./@-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md):\d+(?:-\d+)?/;
 
 function isBlankText(value) {
   return typeof value !== 'string' || value.trim() === '';
@@ -132,7 +135,13 @@ function switchProblems(entry, index, knownWorkPackages, registered, slotWpById)
   if (isBlankText(name)) problems.push(`${id} 缺 switch.name`);
   if (entry.switch.default !== 'off') problems.push(`${id} 开关默认必须是 off：${String(entry.switch.default)}`);
   if (enforcedBy !== null) problems.push(`${id} enforcedBy 现阶段必须为 null：${String(enforcedBy)}`);
-  if (enforcementNote !== ENFORCEMENT_NOTE) problems.push(`${id} 缺 enforcementNote：「${ENFORCEMENT_NOTE}」`);
+  if (
+    isBlankText(enforcementNote)
+    || !enforcementNote.startsWith(ENFORCEMENT_NOTE_PREFIX)
+    || !ENFORCEMENT_NOTE_REFERENCE.test(enforcementNote)
+  ) {
+    problems.push(`${id} 缺 enforcementNote：须以「${ENFORCEMENT_NOTE_PREFIX}」开头并写明代码位置（文件:行号）`);
+  }
   return problems;
 }
 

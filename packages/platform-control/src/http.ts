@@ -432,6 +432,12 @@ async function pickLocalDirectory(): Promise<string | null> {
   return selected || null;
 }
 
+/** R03：交接阶段备注的整合岗授权判定。生产 HTTP 只认平台操作员/管理员——策略里唯一持有
+ *  work.delivery 的角色集合（policy.ts 的 operatorActions）；其余角色一律按未授权处理，
+ *  阈值改写备注被屏蔽并落一条审计。判定留在挂接层，路由与接线只透传。 */
+export const isIntegrationAuthorized = (principal: Principal): boolean =>
+  principal.kind === 'operator' && (principal.role === undefined || principal.role === 'admin');
+
 export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
   const { service, authenticate, appDir, workspace, training } = options;
 
@@ -448,6 +454,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       reviewsForRun(runId: string): ReviewRecord[];
       inputs(runId: string, offset: number, limit: number): { items: InputCommit[]; total: number };
       findings(runId: string): RunFinding[];
+      audit(actor: string, action: string, target: string, details: unknown): void;
     };
     policy?: PlatformPolicy;
   };
@@ -500,6 +507,9 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           service.getWork(workId, principal);
         },
         dataSecurity: service.dataSecurityConfigOf(),
+        isIntegrationAuthorized,
+        // R03：阈值改写被屏蔽时落控制面审计（入口与屏蔽条数由路由给出，不含原文）。
+        audit: (actorId, event, subject, detail) => store.audit(actorId, event, subject, detail),
       }),
       roleEvaluation: createRoleEvaluationWiring({ db: store.db, authorize, now }),
       spotCheck: createSpotCheckWiring({

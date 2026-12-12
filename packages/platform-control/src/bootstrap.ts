@@ -20,7 +20,7 @@ import { HttpKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
 import { dirname, join } from 'node:path';
-import { resolveControlPgUrl, resolveKnowledgeStorePath, resolveStorePath, validateConfig, type Config } from './config.js';
+import { DEFAULT_DECISION_SWITCHES, resolveControlPgUrl, resolveKnowledgeStorePath, resolveStorePath, validateConfig, type Config } from './config.js';
 import { PlatformError } from './registry.js';
 import { claimKnowledgeStoreOwnership } from './knowledge-ownership.js';
 import { regionReplicaAdmit } from './enterprise/region-topology.js';
@@ -315,6 +315,8 @@ export function configureControlService(service: PlatformControlService, config:
   }
   // 队形执行（首批、显式入口、默认关闭）：开关只随部署配置装配一次。
   service.setFormationEnabled(config.formation?.enabled === true);
+  // WP-03 决策开关：部署级取值只装配一次；未配置时沿用缺省（七个全 off，关闭语义）。
+  service.setDecisionSwitches(config.decisionSwitches ?? DEFAULT_DECISION_SWITCHES);
   if (config.worker) {
     // Persist exit evidence in launch_attempts so it survives control-process restarts.
     const evidence = {

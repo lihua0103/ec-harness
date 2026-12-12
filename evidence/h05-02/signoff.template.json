@@ -1,13 +1,13 @@
 {
-  "_instructions": "这是签署模板，不构成签署。只有具名人类签署人填写并把文件名改为 signoff.json 后，accept-enterprise-harness.mjs 才会放行；decision 必须为 ACCEPTED，signer 不得为 agent:/bot:/model: 等自动化主体。",
-  "ticket": "H05-02",
   "decision": "PENDING",
-  "scope": "",
-  "signer": "",
+  "ticket": "H05-02",
+  "stage": "enterprise",
   "role": "AUDIENCE_APPROVER",
-  "evidenceLevel": "E|T|QB|PA",
-  "targetLevel": "PA",
-  "date": "",
-  "evidence_ref": "",
-  "conditions": []
+  "scope": "组织受众审批与观测窗口（T 级）：发布分档、观测窗口与受众审批的受控环境实测",
+  "date": null,
+  "signer": null,
+  "evidence_ref": "evidence/h05-02/staging-drill.json",
+  "levels": [
+    "T"
+  ]
 }

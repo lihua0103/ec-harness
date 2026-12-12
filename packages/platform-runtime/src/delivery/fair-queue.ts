@@ -1,9 +1,10 @@
-/** 租户公平调度与背压（ENT-03）：critical 与必需复核先占各自预留槽，其余按租户批准权重与
- *  资源成本加权公平分发；同租户按截止时间与队列驻留时长排序，避免小任务饥饿；
+/** 租户公平调度与背压（ENT-03）：撤回先占其独立预留槽，critical 与必需复核再占各自预留槽，
+ *  其余按租户批准权重与资源成本加权公平分发；同租户按截止时间与队列驻留时长排序，避免小任务饥饿；
  *  超出租户配额标 OVER_QUOTA，容量不足给背压。纯函数、确定性，不改入参。 */
+import { RECALL_CHANNEL_RESERVE } from './recall-channel.js';
 
-/** 工作负载类别：紧急控制、交互、验证复核、批量摄取、学习，可分别排队。 */
-export type QueueItemClass = 'critical' | 'interactive' | 'verification' | 'ingest' | 'learning';
+/** 工作负载类别：紧急撤回、紧急控制、交互、验证复核、批量摄取、学习，可分别排队。 */
+export type QueueItemClass = 'recall' | 'critical' | 'interactive' | 'verification' | 'ingest' | 'learning';
 
 /** 队列条目：cost 为该条目消耗的 token 预算量；deadline 缺省表示无截止时间。 */
 export interface QueueItem {
@@ -35,10 +36,12 @@ export interface TenantFairQuota {
   quota: number;
 }
 
-/** 公平策略：各租户权重与配额，加 critical 与必需复核各自的预留槽。 */
+/** 公平策略：各租户权重与配额，加 critical 与必需复核各自的预留槽；
+ *  reserveRecallSlot 缺省开：撤回待办先占独立预留位，头部租户突发与降额时仍能通过。 */
 export interface FairPolicy {
   tenants: ReadonlyMap<string, TenantFairQuota>;
   reserved: { critical: number; verification: number };
+  reserveRecallSlot?: boolean;
 }
 
 /** 派发延迟原因：OVER_QUOTA 超出租户配额；NO_CAPACITY 该条目超出剩余容量；BACKPRESSURE 容量耗尽仍未排上。 */
@@ -82,6 +85,9 @@ const assertPolicyValid = (snapshot: QueueSnapshot, policy: FairPolicy): void =>
   }
   if (!isNonNegativeInteger(policy.reserved.critical)) fail(`critical 预留非法: ${String(policy.reserved.critical)}`);
   if (!isNonNegativeInteger(policy.reserved.verification)) fail(`verification 预留非法: ${String(policy.reserved.verification)}`);
+  if (policy.reserveRecallSlot !== undefined && typeof policy.reserveRecallSlot !== 'boolean') {
+    fail(`reserveRecallSlot 非法: ${String(policy.reserveRecallSlot)}`);
+  }
   const capacity = snapshot.capacity;
   const capacityFields: Array<[string, number]> = [
     ['concurrencySlots', capacity.concurrencySlots],
@@ -235,7 +241,8 @@ const runFairDistribution = (
 };
 
 /** 公平调度：输入队列快照与策略，输出 ScheduleResult；同样输入必得同样输出。
- *  顺序：critical 先占其预留 → verification 占其预留 → 其余条目按租户权重与资源成本加权公平分发。
+ *  顺序：recall 待办先占其独立预留（reserveRecallSlot 缺省开；无撤回待办不占位）
+ *  → critical 占其预留 → verification 占其预留 → 其余条目按租户权重与资源成本加权公平分发。
  *  容量消耗：每条占 1 并发槽、扣 cost 个 token；verification/learning 各占 1 工具槽；ingest 占 1 存储槽。
  *  策略里没有的租户按权重 0、配额 0 处理（条目标 OVER_QUOTA）；
  *  输入不合法（权重非正、容量为负等）抛 FairQueueError 码 FAIR_QUEUE_POLICY_INVALID。 */
@@ -249,6 +256,11 @@ export function scheduleFair(snapshot: QueueSnapshot, policy: FairPolicy): Sched
     admitted: [],
     deferred: [],
   };
+  // 撤回优先：有撤回待办且预留开启时先占独立预留位；无撤回待办不占位，普通调度不受影响。
+  const recallPending = snapshot.items.some((item) => item.class === 'recall');
+  if (policy.reserveRecallSlot !== false && recallPending) {
+    admitReserved(queues, 'recall', RECALL_CHANNEL_RESERVE, state);
+  }
   admitReserved(queues, 'critical', policy.reserved.critical, state);
   admitReserved(queues, 'verification', policy.reserved.verification, state);
   runFairDistribution(queues, policy, state);

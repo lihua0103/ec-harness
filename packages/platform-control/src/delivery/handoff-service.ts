@@ -6,6 +6,7 @@ import {
   HANDOFF_STAGES,
   createHandoff,
   recordHandoffStage,
+  redactThresholdRewrites,
   verifyReturn,
   type HandoffRecord,
   type HandoffStage,
@@ -53,6 +54,8 @@ export interface HandoffStageEvidence {
   currentRevision?: unknown;
   /** FAL-06：复核结论所绑定的修订；与 sourceRevision 同时给出时漂移即作废重跑。 */
   reviewRevision?: unknown;
+  /** R03：调用方声明的整合岗授权；缺省按未授权处理，阈值改写摘要不可见。 */
+  authorized?: boolean;
 }
 
 /** 回流核验结论：verdict 为内核判定，record 为当前（通过时已推进的）记录。 */
@@ -82,7 +85,13 @@ export interface HandoffCreateResult {
 /** 交接台账服务：创建、推进阶段、回流核验与按 Work 列表。 */
 export interface HandoffService {
   create(init: HandoffInit): HandoffCreateResult;
-  recordStage(handoffId: string, stage: HandoffStage, evidence: HandoffStageEvidence): HandoffRecord;
+  /** onThresholdBlocked：阶段备注的阈值改写被屏蔽时回调一次，入参为屏蔽区间数，供调用方记审计。 */
+  recordStage(
+    handoffId: string,
+    stage: HandoffStage,
+    evidence: HandoffStageEvidence,
+    onThresholdBlocked?: (hitCount: number) => void,
+  ): HandoffRecord;
   verifyReturn(handoffId: string, input: HandoffVerifyInput): HandoffVerification;
   listForWork(workId: string): HandoffRecord[];
 }
@@ -223,7 +232,7 @@ export function createHandoffService(deps: HandoffServiceDeps): HandoffService {
       return { record, reused: false };
     },
 
-    recordStage(handoffId, stage, evidence) {
+    recordStage(handoffId, stage, evidence, onThresholdBlocked) {
       if (stage === 'RETURN_VERIFIED') {
         throw new PlatformError('HANDOFF_STAGE_OUT_OF_ORDER', 'RETURN_VERIFIED 只能经回流核验得到');
       }
@@ -239,7 +248,17 @@ export function createHandoffService(deps: HandoffServiceDeps): HandoffService {
       }
       const safeEvidence = evidence.note === undefined
         ? evidence
-        : { ...evidence, note: scanAndQuarantine('handoff', evidence.note).quarantinedText };
+        : {
+            ...evidence,
+            // R03：阶段备注是交接摘要的自由文本，隔离注入后仍要按整合岗授权屏蔽阈值改写。
+            note: redactThresholdRewrites(
+              scanAndQuarantine('handoff', evidence.note).quarantinedText,
+              {
+                authorized: evidence.authorized === true,
+                ...(onThresholdBlocked === undefined ? {} : { onBlocked: onThresholdBlocked }),
+              },
+            ),
+          };
       const next = invoke(() => recordHandoffStage(record, stage, safeEvidence));
       if (next !== record) deps.upsert(toRow(next, row.revision + 1, row.createdAt, deps.now()), row.revision);
       return next;

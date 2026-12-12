@@ -1,0 +1,123 @@
+{
+  "rows": 30000,
+  "repeat": 200,
+  "seed": 1,
+  "concurrency": 1,
+  "warmup": 20,
+  "environment": {
+    "node": "v24.23.0",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "logicalCores": 8
+  },
+  "knowledge": {
+    "name": "@ec-clinical/platform-knowledge",
+    "version": "0.1.0",
+    "searchMode": "FTS5_TRIGRAM"
+  },
+  "distribution": {
+    "pluginCount": 1,
+    "projectCount": 8,
+    "segmentsPerRecord": 3,
+    "vocabularySize": 512,
+    "scopeMix": {
+      "plugin": 24103,
+      "project": 5897
+    },
+    "queryLimit": 10
+  },
+  "firstQueryMs": 30.749,
+  "hit": {
+    "p50Ms": 28.136,
+    "p95Ms": 57.116,
+    "samples": 200,
+    "recallTopK": [
+      {
+        "query": "玄丙甲甲",
+        "ids": [
+          "kb-bench-000880",
+          "kb-bench-004480",
+          "kb-bench-006360",
+          "kb-bench-007320",
+          "kb-bench-007360",
+          "kb-bench-009920",
+          "kb-bench-012600",
+          "kb-bench-014200",
+          "kb-bench-015480",
+          "kb-bench-016480"
+        ]
+      },
+      {
+        "query": "戌辛甲甲",
+        "ids": [
+          "kb-bench-004560",
+          "kb-bench-009120",
+          "kb-bench-013360",
+          "kb-bench-017680",
+          "kb-bench-020040",
+          "kb-bench-021840",
+          "kb-bench-022440",
+          "kb-bench-023120",
+          "kb-bench-025800",
+          "kb-bench-026920"
+        ]
+      },
+      {
+        "query": "寒辛甲甲",
+        "ids": [
+          "kb-bench-002400",
+          "kb-bench-004960",
+          "kb-bench-007520",
+          "kb-bench-010080",
+          "kb-bench-012640",
+          "kb-bench-015200",
+          "kb-bench-017760",
+          "kb-bench-020320",
+          "kb-bench-022880",
+          "kb-bench-025440"
+        ]
+      },
+      {
+        "query": "丁丑甲甲",
+        "ids": [
+          "kb-bench-000720",
+          "kb-bench-002680",
+          "kb-bench-005360",
+          "kb-bench-005440",
+          "kb-bench-008480",
+          "kb-bench-012880",
+          "kb-bench-018760",
+          "kb-bench-021240",
+          "kb-bench-021760",
+          "kb-bench-022040"
+        ]
+      },
+      {
+        "query": "申乙甲甲",
+        "ids": [
+          "kb-bench-004120",
+          "kb-bench-004360",
+          "kb-bench-004400",
+          "kb-bench-005800",
+          "kb-bench-006880",
+          "kb-bench-007800",
+          "kb-bench-009040",
+          "kb-bench-011440",
+          "kb-bench-012720",
+          "kb-bench-012840"
+        ]
+      }
+    ]
+  },
+  "miss": {
+    "p50Ms": 0.295,
+    "p95Ms": 0.648,
+    "samples": 200
+  },
+  "targets": {
+    "p50Ms": 30,
+    "p95Ms": 120
+  },
+  "pass": true
+}

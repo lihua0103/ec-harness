@@ -3,6 +3,8 @@ node_modules/
 lib/
 # Source-only shared helpers for repository scripts (not a build output)
 !scripts/lib/
+!scripts/storage-contract/lib/
+!scripts/storage-contract/lib/**
 
 # Local runtime evidence, caches and downloaded artifacts
 .runtime/

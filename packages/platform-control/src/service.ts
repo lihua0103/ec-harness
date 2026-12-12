@@ -3,7 +3,7 @@
 import type { ExecutionPlan, OrchestrationPlan, PlanStep } from '@ec-clinical/platform-runtime';
 import type { OutcomeFact, RunEvent, RunSnapshot } from '@ec-clinical/platform-runtime';
 import type { GlobalStopState, RoutingInput } from '@ec-clinical/platform-runtime';
-import { RunError, SUBJECT_ID_PATTERNS, detectSubjectLevelData, parseDecisionPolicy, parseOrchestrationPlan, classifyModelFinish, failureHandoffContent, readableFailureMessage, nextGatewayAction, assertModelSwitchAuthorized, GatewayFailureError } from '@ec-clinical/platform-runtime';
+import { RunError, SUBJECT_ID_PATTERNS, detectSubjectLevelData, parseDecisionPolicy, parseOrchestrationPlan, classifyModelFinish, failureHandoffContent, readableFailureMessage, nextGatewayAction, assertModelSwitchAuthorized, GatewayFailureError, redactThresholdRewrites } from '@ec-clinical/platform-runtime';
 import { randomUUID, createHash } from 'node:crypto';
 import { link, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
@@ -29,6 +29,7 @@ import { resumableRuns, type ExecutionPosition } from './recovery/run-resume.js'
 import { isolationEvidenceList } from './isolation/isolation-evidence.js';
 import { matchScenario, runScenarioOf, toRunScenarioFact, type RunScenarioFact } from './scenarios/scenario-match.js';
 import { auditBasisCodes, runDecisionGate } from './decision-gate.js';
+import { DEFAULT_DECISION_SWITCHES, type DecisionSwitches } from './config.js';
 import type { DecisionAuditRecord, DecisionPolicyRecord, DecisionPolicyScope } from './decision-store.js';
 import type { DecisionPackageQuery, DecisionPackageRecord } from './decision-package-store.js';
 import { assertDispatchAllowed, toGlobalStopState } from './autonomy/global-stop-guard.js';
@@ -1093,6 +1094,23 @@ const stepFailureTargetOf = (record: RunRecord): StepFailureTarget | undefined =
   return { formationId, stepId, roleId: typeof roleId === 'string' ? roleId : '', attempt, reason: record.snapshot.reason };
 };
 
+/** R03：本次 Run 是否为授权整合岗——队形步骤身份指向的步骤 kind 为 integration。
+ *  普通 Run、无队形身份或队形已不可读时一律按未授权处理（失败关闭）。 */
+const isIntegrationStepRun = (
+  record: RunRecord,
+  formationGet: (formationId: string) => { steps: readonly { stepId: string; kind: string }[] } | undefined,
+): boolean => {
+  const context = record.context as (RunRecord['context'] & {
+    formation?: { formationId?: unknown; stepId?: unknown };
+  }) | undefined;
+  const identity = context?.formation;
+  if (identity === undefined || identity === null || typeof identity !== 'object') return false;
+  if (typeof identity.formationId !== 'string' || typeof identity.stepId !== 'string') return false;
+  const snapshot = formationGet(identity.formationId);
+  if (snapshot === undefined) return false;
+  return snapshot.steps.some((step) => step.stepId === identity.stepId && step.kind === 'integration');
+};
+
 export class PlatformControlService {
   private readonly store: PlatformStorePort;
   private readonly registry: ApplicationRegistry;
@@ -1133,6 +1151,8 @@ export class PlatformControlService {
   private readonly formations: FormationControlService;
   /** 队形执行开关（配置 formation.enabled 装配一次）；关闭时旧路径零改动。 */
   private formationEnabled = false;
+  /** WP-03 决策开关（部署装配一次性设置）：四个决策门调用点都传它；缺省全 off，与配置缺省一致。 */
+  private decisionSwitches: DecisionSwitches = DEFAULT_DECISION_SWITCHES;
   /** Only launches admitted by this live service may receive automatic lease renewal. */
   private readonly supervisedLaunches = new Map<string, { owner: string; executor: RunExecutor }>();
   private executor: RunExecutor | null;
@@ -2357,6 +2377,7 @@ export class PlatformControlService {
           principal,
           humanApproved: principal.kind === 'operator',
           independentEvidence: true,
+          switches: this.decisionSwitches,
           now: new Date().toISOString(),
         }, this.decisionGatePorts());
         this.store.approvalPut(record);
@@ -2451,6 +2472,7 @@ export class PlatformControlService {
         independentEvidence: subject.admissionJudgment !== null && subject.admissionJudgment.denied === undefined,
         runId: subject.runId,
         ...(subject.workId !== undefined ? { workId: subject.workId } : {}),
+        switches: this.decisionSwitches,
         now: new Date().toISOString(),
       }, {
         ...this.decisionGatePorts(),
@@ -4173,6 +4195,7 @@ export class PlatformControlService {
           principal,
           humanApproved: principal.kind === 'operator',
           independentEvidence: currentApproval !== undefined && currentApproval.approvedBy !== principal.actorId,
+          switches: this.decisionSwitches,
           now: new Date().toISOString(),
         }, this.decisionGatePorts());
         const next = this.store.defaultReleaseSet(
@@ -5750,6 +5773,10 @@ export class PlatformControlService {
   /** 队形执行开关（部署装配一次性设置；运行期不翻动）。 */
   setFormationEnabled(enabled: boolean): void {
     this.formationEnabled = enabled;
+  }
+  /** WP-03 决策开关（部署装配一次性设置；运行期不翻动）。 */
+  setDecisionSwitches(switches: DecisionSwitches): void {
+    this.decisionSwitches = switches;
   }
   /** 启动队形（显式入口）：授权与 Work 可见性先于任何写入；计划与队形由 formation-service 落库。 */
   startWorkFormation(workId: string, input: FormationStartInput, principal: Principal): FormationView {
@@ -7412,6 +7439,7 @@ export class PlatformControlService {
             independentEvidence: false,
             runId,
             ...(record.workId !== null ? { workId: record.workId } : {}),
+            switches: this.decisionSwitches,
             now: new Date().toISOString(),
           }, this.decisionGatePorts());
           this.runs.apply(runId, { type: 'dispatch', launchId, fencingToken }, expectedRevision, whichService(principal));
@@ -8522,6 +8550,19 @@ export class PlatformControlService {
       return;
     }
     if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(current.snapshot.state)) return;
+    // R03：阈值改写只对授权整合岗原样可见；正文、标题/摘要、交接摘要三处收口共用同一判定，
+    //  同一 Run 首次命中即记一条审计（只记入口与屏蔽条数，不落原文片段）。
+    const integrationAuthorized = isIntegrationStepRun(current, (formationId) => this.store.formationGet(formationId));
+    let thresholdRewriteAudited = false;
+    const guardThresholdText = (text: string, entry: 'body' | 'title-summary' | 'handoff-summary'): string =>
+      redactThresholdRewrites(text, {
+        authorized: integrationAuthorized,
+        onBlocked: (hitCount) => {
+          if (thresholdRewriteAudited) return;
+          thresholdRewriteAudited = true;
+          this.store.audit(actor, 'THRESHOLD_REWRITE_BLOCKED', runId, { entry, hitCount });
+        },
+      });
     // R10：应用结果前复核回执代次。旧代次回执（RECONCILE_ONLY）只落对账证据、不改写 Run 状态；
     // 其余拒绝（REJECT）同样不应用结果——Run 保持原状态，交给启动/租约对账处置，不在这里猜。
     const receiptEpochRow = this.store.db
@@ -8557,7 +8598,7 @@ export class PlatformControlService {
       if (outcome.closeError && outcome.finalResponse) {
         try {
           this.store.runSetResult(runId, {
-            finalResponse: `${outcome.closeError}\n${outcome.finalResponse}`.slice(0, 20_000),
+            finalResponse: `${outcome.closeError}\n${guardThresholdText(outcome.finalResponse, 'body')}`.slice(0, 20_000),
             ...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}),
             at: new Date().toISOString(),
           });
@@ -8677,14 +8718,18 @@ export class PlatformControlService {
         incomplete: [],
         segmentedArtifactPaths: [],
       });
+      // R03：失败交接摘要与正文同样按整合岗授权收口，未授权时阈值改写不可见。
+      const guardedHandoff = { ...handoff, summary: guardThresholdText(handoff.summary, 'handoff-summary') };
       this.store.audit(actor, 'RUN_MODEL_FINISH_FAILED', runId, {
         finishReason: outcome.finishReason ?? null,
         code: finishVerdict.code,
         retryable: finishVerdict.retryable,
-        handoff: { reasonCode: handoff.reasonCode, summary: handoff.summary },
+        handoff: { reasonCode: guardedHandoff.reasonCode, summary: guardedHandoff.summary },
       });
-      const readable = readableFailureMessage(finishVerdict.code, handoff, 'zh');
-      const prior = outcome.finalResponse?.trim();
+      const readable = readableFailureMessage(finishVerdict.code, guardedHandoff, 'zh');
+      const prior = outcome.finalResponse?.trim()
+        ? guardThresholdText(outcome.finalResponse.trim(), 'body')
+        : undefined;
       try {
         this.store.runSetResult(runId, {
           finalResponse: (prior ? `${readable}\n\n${prior}` : readable).slice(0, 20_000),
@@ -8738,7 +8783,7 @@ export class PlatformControlService {
     }
     if (outcome.finalResponse) {
       this.store.runSetResult(runId, {
-        finalResponse: outcome.finalResponse.slice(0, 20_000),
+        finalResponse: guardThresholdText(outcome.finalResponse, 'body').slice(0, 20_000),
         ...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}),
         at: new Date().toISOString(),
       });
@@ -8799,7 +8844,11 @@ export class PlatformControlService {
       if (referenceCheck.violations.length > 0) {
         throw new PlatformError('RUN_FINDING_INVALID', 'evidenceRefs');
       }
-      this.store.findingsReplace(runId, findings);
+      // R03：发现的 summary 会作为问题标题/摘要展示，未授权整合岗同样看不到阈值改写。
+      const visibleFindings = findings.map((finding) => finding.summary === undefined
+        ? finding
+        : { ...finding, summary: guardThresholdText(finding.summary, 'title-summary') });
+      this.store.findingsReplace(runId, visibleFindings);
     } catch (error) {
       const detail = error instanceof PlatformError
         ? `${error.code}:${error.message}`

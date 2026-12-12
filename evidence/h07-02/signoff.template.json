@@ -1,13 +1,14 @@
 {
-  "_instructions": "这是签署模板，不构成签署。只有具名人类签署人填写并把文件名改为 signoff.json 后，accept-enterprise-harness.mjs 才会放行；decision 必须为 ACCEPTED，signer 不得为 agent:/bot:/model: 等自动化主体。H07-02 不得早于 H07-01。",
-  "ticket": "H07-02",
   "decision": "PENDING",
-  "scope": "",
-  "signer": "",
+  "ticket": "H07-02",
+  "stage": "pilot",
   "role": "PILOT_OWNER",
-  "evidenceLevel": "E|T|QB|PA",
-  "targetLevel": "PA",
-  "date": "",
-  "evidence_ref": "",
-  "conditions": []
+  "scope": "试点审批与撤权灾备演练（T 级）：限定试点、撤权与灾备演练实测，须晚于 H07-01 的 Qᴮ 签署",
+  "date": null,
+  "signer": null,
+  "evidence_ref": "evidence/h07-02/revoke-drill.json",
+  "levels": [
+    "T",
+    "Pᴬ"
+  ]
 }

@@ -274,6 +274,43 @@ test('real subprocesses execute synthetic tooling and prototype checks without r
   assert.equal(result.targets.length, 33);
 });
 
+test('storage-contract adapter retries once when the result file is missing, but not on a real crash', async () => {
+  const { readAdapterResult } = await import('./storage-contract/lib/run-adapter.mjs');
+  const spawns = [];
+  const reads = [];
+  const retried = await readAdapterResult({
+    name: 'knowledge-sqlite',
+    args: ['fake-adapter', 'result.json'],
+    cwd: process.cwd(),
+    outputFile: 'result.json',
+    spawn: (command, args) => { spawns.push(args); return { status: 0, stderr: '' }; },
+    read: (file) => {
+      reads.push(file);
+      if (reads.length === 1) throw Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: 'ENOENT' });
+      return JSON.stringify({ results: [{ id: 'KNW-CON-01', status: 'PASS' }] });
+    },
+    remove() {},
+    log() {},
+  });
+  assert.equal(spawns.length, 2, '退出码 0 但结果文件缺失时必须重试一次');
+  assert.equal(retried.kind, 'ok');
+  assert.deepEqual(retried.rows, [{ id: 'KNW-CON-01', status: 'PASS' }]);
+
+  let crashSpawns = 0;
+  const crash = await readAdapterResult({
+    name: 'knowledge-sqlite',
+    args: ['fake-adapter', 'result.json'],
+    cwd: process.cwd(),
+    outputFile: 'result.json',
+    spawn: () => { crashSpawns += 1; return { status: 1, stderr: 'boom' }; },
+    read: () => { assert.fail('适配器崩溃时不得去读结果文件'); },
+    remove() {},
+    log() {},
+  });
+  assert.equal(crashSpawns, 1, '真崩溃不重试');
+  assert.equal(crash.kind, 'crash');
+});
+
 test('supported Node versions preserve minimum 24.9 gate', () => {
   for (const version of ['22.20.0', '24.8.9']) assert.equal(supportedNode(version), false);
   for (const version of ['24.9.0', '24.10.0', '25.0.0']) assert.equal(supportedNode(version), true);

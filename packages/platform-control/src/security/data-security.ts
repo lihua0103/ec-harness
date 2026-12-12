@@ -90,14 +90,20 @@ const keystream = (key: Buffer, value: string): ((index: number) => number) => {
 const CJK_FIRST = 0x4e00;
 const CJK_LAST = 0x9fa5;
 
-/** 同类字符替换：数字/大小写字母/基本汉字区各自成类，返回 undefined 表示该类不覆盖。 */
+/** 同类字符替换：数字/大小写字母/基本汉字区各自成类，返回 undefined 表示该类不覆盖。
+ *  派生值恰好等于原字符时在同类内顺移一位：否则短标识（如 `S-9`）会有约 1/260 的概率
+ *  整串原样返回，等于开关打开却没脱敏。顺移仍等长、同类、对同一 (key, value) 稳定。 */
 const sameClassChar = (code: number, byte: number, second: number): string | undefined => {
-  if (code >= 0x30 && code <= 0x39) return String.fromCharCode(0x30 + (byte % 10));
-  if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(0x61 + (byte % 26));
-  if (code >= 0x41 && code <= 0x5a) return String.fromCharCode(0x41 + (byte % 26));
+  const sameClass = (base: number, span: number, raw: number): string => {
+    let offset = raw % span;
+    if (base + offset === code) offset = (offset + 1) % span;
+    return String.fromCharCode(base + offset);
+  };
+  if (code >= 0x30 && code <= 0x39) return sameClass(0x30, 10, byte);
+  if (code >= 0x61 && code <= 0x7a) return sameClass(0x61, 26, byte);
+  if (code >= 0x41 && code <= 0x5a) return sameClass(0x41, 26, byte);
   if (code >= CJK_FIRST && code <= CJK_LAST) {
-    const span = CJK_LAST - CJK_FIRST + 1;
-    return String.fromCharCode(CJK_FIRST + (((byte << 8) | second) % span));
+    return sameClass(CJK_FIRST, CJK_LAST - CJK_FIRST + 1, (byte << 8) | second);
   }
   return undefined;
 };

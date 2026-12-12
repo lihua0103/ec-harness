@@ -14,6 +14,7 @@ import {
   type TrackAction,
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
+import type { DecisionSwitches } from '../config.js';
 
 /** 四档封闭清单（与 runtime 的 AutonomyLevel 同口径）。 */
 export const DECISION_LEVELS: readonly AutonomyLevel[] = ['A0', 'A1', 'A2', 'A3'];
@@ -157,6 +158,74 @@ export function resolveEffectiveLevel(policyLevel: AutonomyLevel | undefined, gl
   if (policyLevel === undefined) return CONSERVATIVE_LEVEL;
   if (globalStopActive && (policyLevel === 'A2' || policyLevel === 'A3')) return 'A1';
   return policyLevel;
+}
+
+/** WP-03 开关判定所需的部署事实：缺省字段按该开关的关闭语义处理（无多步、无租户键、
+ *  未命名空间化、无 shared 插件受众等）。 */
+export interface DecisionSwitchFacts {
+  /** run.multi-step-mode：本次 Run 计划的步骤数；>1 视为多步模式。 */
+  stepCount?: number;
+  /** tenant.region-keys：业务键的租户/区域归属；缺失或空值视为不可唯一归属。 */
+  tenant?: { orgId?: string; region?: string };
+  /** domain.namespace-dictionary：领域键的命名空间版本；缺失或空白视为未命名空间化。 */
+  domainNamespace?: string;
+  /** plugin.shared-controlled-channel：shared 插件的显式受众；undefined 表示不是 shared 请求。 */
+  pluginAudience?: readonly string[];
+  /** knowledge.binding-service-mode：本次 Run 是否经知识绑定服务完成绑定。 */
+  knowledgeBindingViaService?: boolean;
+  /** knowledge.auto-adoption：本次动作是否要求自动采纳知识。 */
+  knowledgeAutoAdoption?: boolean;
+  /** release.stop-propagation：是否存在撤权/紧急封禁的待传播停止意图。 */
+  pendingStopIntent?: boolean;
+  /** knowledge.auto-adoption：业务采纳是否已获独立人工授权。 */
+  humanApproved?: boolean;
+}
+
+/** 一条开关违反：错误码同时作为审计 reason 与依据码。 */
+export interface DecisionSwitchViolation {
+  code: string;
+}
+
+/** WP-03 决策开关执行点：按开关值与部署事实判定本次动作是否越界，返回第一条违反或 undefined。
+ *  关闭的开关按 fail-closed 处理能力类开关（自动采纳、shared 通道、多步模式）；打开的能力类
+ *  开关附条件（独立授权、显式受众、绑定服务）。纯函数，不改入参。 */
+export function decisionSwitchViolation(
+  switches: DecisionSwitches,
+  facts: DecisionSwitchFacts,
+): DecisionSwitchViolation | undefined {
+  // P-K：自动触发与自动采纳拆开。开关关闭时不得自动采纳；打开时采纳仍需独立业务授权。
+  if (facts.knowledgeAutoAdoption === true) {
+    if (!switches['knowledge.auto-adoption']) return { code: 'KNOWLEDGE_AUTO_ADOPTION_DISABLED' };
+    if (facts.humanApproved !== true) return { code: 'KNOWLEDGE_ADOPTION_AUTHORIZATION_REQUIRED' };
+  }
+  // P-B：绑定必须经服务完成；关闭时保留旧文件通道，打开时缺服务绑定即拒绝。
+  if (switches['knowledge.binding-service-mode'] && facts.knowledgeBindingViaService !== true) {
+    return { code: 'KNOWLEDGE_BINDING_SERVICE_REQUIRED' };
+  }
+  // P-O：默认单步兼容模式；打开多步模式后 stepCount>1 才允许。
+  if (!switches['run.multi-step-mode'] && (facts.stepCount ?? 0) > 1) {
+    return { code: 'MULTI_STEP_MODE_DISABLED' };
+  }
+  // P-T：打开后业务键必须带租户与区域；关闭时维持单租户隔离试验。
+  if (switches['tenant.region-keys'] && (!facts.tenant?.orgId || !facts.tenant?.region)) {
+    return { code: 'TENANT_REGION_REQUIRED' };
+  }
+  // P-X：打开后领域键必须带命名空间版本；关闭时不校验旧字典形状。
+  if (switches['domain.namespace-dictionary'] && !facts.domainNamespace?.trim()) {
+    return { code: 'DOMAIN_NAMESPACE_REQUIRED' };
+  }
+  // P-R：打开后撤权/紧急封禁立即拒绝新增访问；关闭时普通更新只影响新基线。
+  if (switches['release.stop-propagation'] && facts.pendingStopIntent === true) {
+    return { code: 'STOP_PROPAGATION_ACTIVE' };
+  }
+  // P-G：shared 插件只走受控通道与显式受众。开关关闭时 shared 请求一律拒绝；打开时缺受众拒绝。
+  if (facts.pluginAudience !== undefined) {
+    if (!switches['plugin.shared-controlled-channel']) return { code: 'PLUGIN_SHARED_CHANNEL_DISABLED' };
+    if (!facts.pluginAudience.length || facts.pluginAudience.some((audience) => !audience.trim())) {
+      return { code: 'PLUGIN_AUDIENCE_REQUIRED' };
+    }
+  }
+  return undefined;
 }
 
 /** 列出某场景的全部规则版本（按版本倒序），供策略变更审计与导出使用。只读。 */

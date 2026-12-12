@@ -31,6 +31,10 @@ export interface HandoffWiringDeps {
   canAccessWork(principal: Principal, workId: string): void;
   /** 出口脱敏开关（ENG-04）：原样透传给路由，缺省等同关闭。 */
   dataSecurity?: DataSecurityConfig;
+  /** R03：调用者是否为授权整合岗；原样透传给路由，缺省按未授权处理（失败关闭）。 */
+  isIntegrationAuthorized?(principal: Principal, workId: string): boolean;
+  /** R03：交接摘要的阈值改写被屏蔽时记一条审计；原样透传给路由，缺省不记。 */
+  audit?(actorId: string, event: string, subject: string, detail: Record<string, unknown>): void;
 }
 
 /** 接线结果：handle 与路由入口同形，未命中返回 null，错误原样抛给挂接方。 */
@@ -69,6 +73,10 @@ export function createHandoffWiring(deps: HandoffWiringDeps): HandoffWiring {
         authorize: deps.authorize,
         canAccessWork: deps.canAccessWork,
         ...(deps.dataSecurity === undefined ? {} : { dataSecurity: deps.dataSecurity }),
+        ...(deps.isIntegrationAuthorized === undefined
+          ? {}
+          : { isIntegrationAuthorized: deps.isIntegrationAuthorized }),
+        ...(deps.audit === undefined ? {} : { audit: deps.audit }),
       }, { method, segments, query, readJsonBody, principal }),
   };
 }

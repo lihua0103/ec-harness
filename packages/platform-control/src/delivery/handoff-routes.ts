@@ -101,6 +101,11 @@ export interface HandoffRouteDeps {
   authorize(principal: Principal, action: HandoffRouteAction): void;
   /** 主体能否访问该 Work：无权时抛错；路由随后按 HANDOFF_NOT_FOUND 拒绝，不泄露存在性。 */
   canAccessWork(principal: Principal, workId: string): void;
+  /** R03：调用者是否为授权整合岗——由接线方复用既有判定（队形 integration 步骤或角色）给出；
+   *  未注入或判定抛错一律按未授权处理（失败关闭），交接摘要的阈值改写不可见。 */
+  isIntegrationAuthorized?(principal: Principal, workId: string): boolean;
+  /** R03：交接摘要的阈值改写被屏蔽时记一条审计（只记入口与屏蔽条数，不落原文）；缺省不记。 */
+  audit?(actorId: string, event: string, subject: string, detail: Record<string, unknown>): void;
   /** 出口脱敏开关（ENG-04）：缺省等同关闭，导出文档原样返回。 */
   dataSecurity?: DataSecurityConfig;
 }
@@ -219,6 +224,28 @@ const assertWorkAccess = (deps: HandoffRouteDeps, principal: Principal, workId: 
   } catch {
     throw new PlatformError('HANDOFF_NOT_FOUND', handoffId);
   }
+};
+
+/** R03：调用者是否为授权整合岗。判定由接线方注入（复用既有队形/角色判定）；未注入或判定抛错
+ *  一律按未授权处理（失败关闭），与 handoff-service 的缺省口径一致。 */
+const integrationAuthorizedOf = (deps: HandoffRouteDeps, principal: Principal, workId: string): boolean => {
+  try {
+    return deps.isIntegrationAuthorized?.(principal, workId) === true;
+  } catch {
+    return false;
+  }
+};
+
+/** R03：交接摘要的阈值改写被屏蔽时的审计回调；同一请求最多回调一次，只记入口与屏蔽条数。 */
+const thresholdAuditOf = (
+  deps: HandoffRouteDeps,
+  principal: Principal,
+  handoffId: string,
+): ((hitCount: number) => void) => (hitCount) => {
+  deps.audit?.(principal.actorId, 'THRESHOLD_REWRITE_BLOCKED', handoffId, {
+    entry: 'handoff-summary',
+    hitCount,
+  });
 };
 
 /** 记录 → 对外视图：原样带出全部字段，对账只按这一条记录算。 */
@@ -366,7 +393,13 @@ const ROUTE_HANDLERS: Readonly<Record<HandoffRouteOp, RouteHandler>> = {
       throw invalid(`stage=${String(body.stage)}`);
     }
     const evidence = stageEvidenceOf(body.evidence);
-    return ok(viewOf(deps.service.recordStage(handoffId, body.stage as HandoffStage, evidence)));
+    const authorized = integrationAuthorizedOf(deps, request.principal, record.workId);
+    return ok(viewOf(deps.service.recordStage(
+      handoffId,
+      body.stage as HandoffStage,
+      { ...evidence, authorized },
+      thresholdAuditOf(deps, request.principal, handoffId),
+    )));
   },
 
   /** POST /api/handoffs/:id/return-verification：入参 { artifactDigest, evidenceRef }（两者必填）；
@@ -432,12 +465,13 @@ const ROUTE_HANDLERS: Readonly<Record<HandoffRouteOp, RouteHandler>> = {
     const advanced = deps.service.recordStage(handoffId, receipt.stage, {
       at: receipt.at,
       evidenceRef: 'manual-import',
+      authorized: integrationAuthorizedOf(deps, request.principal, record.workId),
       ...(receipt.note === undefined ? {} : { note: receipt.note }),
       ...(receipt.schemaVersion === undefined ? {} : { schemaVersion: receipt.schemaVersion }),
       ...(receipt.sourceRevision === undefined ? {} : { sourceRevision: receipt.sourceRevision }),
       ...(receipt.currentRevision === undefined ? {} : { currentRevision: receipt.currentRevision }),
       ...(receipt.reviewRevision === undefined ? {} : { reviewRevision: receipt.reviewRevision }),
-    });
+    }, thresholdAuditOf(deps, request.principal, handoffId));
     return ok(viewOf(advanced));
   },
 };

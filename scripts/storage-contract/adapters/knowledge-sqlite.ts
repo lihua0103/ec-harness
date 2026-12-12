@@ -3,7 +3,7 @@
  *  流程：建总临时目录 → 按类别调探针（每条合同独立临时库）→ 按 contracts 清单排序补缺 → 写输出文件 → 清理。
  *  结果状态只有 PASS/GAP/ERROR；日志只走 stderr；探针看到什么报什么，不放宽判断。 */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONTRACTS } from '../contracts/knowledge.mjs';
@@ -32,6 +32,20 @@ function missingResult(id: string): ProbeResult {
   return { id, status: 'ERROR', observed: '探针异常: 适配器没有产出该合同的探针结果', evidence: '类别运行函数未覆盖该合同' };
 }
 
+/** 原子落盘：先写同目录临时文件再改名，读侧不会读到半截 JSON。 */
+function writeResults(outputPath: string, results: ProbeResult[]): void {
+  const payload = `${JSON.stringify({ adapter: 'knowledge-sqlite', engine: 'sqlite', results }, null, 2)}\n`;
+  const staged = `${outputPath}.staging-${process.pid}`;
+  writeFileSync(staged, payload);
+  try {
+    renameSync(staged, outputPath);
+  } catch {
+    // 改名被占用时退回直接写：宁可少一层原子性，也不能让整轮合同因落盘方式失败。
+    writeFileSync(outputPath, payload);
+    rmSync(staged, { force: true });
+  }
+}
+
 async function main(): Promise<void> {
   const outputPath = process.argv[2];
   if (!outputPath) {
@@ -56,12 +70,13 @@ async function main(): Promise<void> {
     console.error(`[knowledge-sqlite] ${contract.id} ${found.status} (${contract.category})`);
     return found;
   });
-  writeFileSync(outputPath, `${JSON.stringify({ adapter: 'knowledge-sqlite', engine: 'sqlite', results }, null, 2)}\n`);
+  writeResults(outputPath, results);
 }
 
 main().then(
   () => {
-    process.exit(0);
+    // 缺输出路径时 main 只设了 exitCode：这里必须沿用，不能强制 0 把「没产出结果」伪装成成功。
+    process.exit(process.exitCode ?? 0);
   },
   (error) => {
     console.error('[knowledge-sqlite] adapter crashed:', error);
