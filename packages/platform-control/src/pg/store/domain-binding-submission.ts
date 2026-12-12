@@ -10,6 +10,7 @@ import { PgConnection } from '../pg-connection.js';
 import {
   canonical,
   type ExecutionDomainRecord,
+  type GovernedSessionSubjectRecord,
   type SubmissionRecord,
   type SubmissionState,
   type WorkSessionBindingRecord,
@@ -177,4 +178,60 @@ export function submissionsForWork(conn: PgConnection, workId: string): Submissi
     .prepare('SELECT body FROM submissions WHERE work_id=? ORDER BY created_at')
     .all(workId)
     .map((row) => JSON.parse(String((row as { body: string }).body)) as SubmissionRecord);
+}
+
+/** 治理在途处置用：按提交主体列出其全部意图（含各状态），供撤权联动判定影响面。 */
+export function submissionsForSubject(conn: PgConnection, submittedBy: string): SubmissionRecord[] {
+  return conn
+    .prepare('SELECT body FROM submissions WHERE submitted_by=? ORDER BY created_at')
+    .all(submittedBy)
+    .map((row) => JSON.parse(String((row as { body: string }).body)) as SubmissionRecord);
+}
+
+// ── 治理登记（ADR-0014 §5 平台侧主体撤权）────────────────────────────────────
+
+const decodeGovernedSubject = (row: Record<string, unknown> | undefined): GovernedSessionSubjectRecord | undefined =>
+  row
+    ? {
+        subjectId: String(row.subject_id),
+        state: String(row.state) as GovernedSessionSubjectRecord['state'],
+        reason: String(row.reason),
+        revision: Number(row.revision),
+        createdBy: String(row.created_by),
+        createdAt: String(row.created_at),
+        updatedAt: String(row.updated_at),
+      }
+    : undefined;
+
+export function governedSubjectGet(conn: PgConnection, subjectId: string): GovernedSessionSubjectRecord | undefined {
+  return decodeGovernedSubject(
+    conn.prepare('SELECT * FROM governed_session_subjects WHERE subject_id=?').get(subjectId) as
+      | Record<string, unknown>
+      | undefined,
+  );
+}
+
+export function governedSubjectList(conn: PgConnection): GovernedSessionSubjectRecord[] {
+  return (conn.prepare('SELECT * FROM governed_session_subjects ORDER BY created_at, subject_id').all() as Array<Record<string, unknown>>)
+    .map((row) => decodeGovernedSubject(row)!);
+}
+
+export function governedSubjectInsert(conn: PgConnection, record: GovernedSessionSubjectRecord): void {
+  conn
+    .prepare(
+      'INSERT INTO governed_session_subjects(subject_id,state,reason,revision,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+    )
+    .run(record.subjectId, record.state, record.reason, record.revision, record.createdBy, record.createdAt, record.updatedAt);
+}
+
+/** 按修订号做 CAS；撤权/恢复的过期写不能暗中获胜，与 SQLite 版一致。 */
+export function governedSubjectUpdate(
+  conn: PgConnection,
+  record: GovernedSessionSubjectRecord,
+  expectedRevision: number,
+): boolean {
+  const result = conn
+    .prepare('UPDATE governed_session_subjects SET state=?, reason=?, revision=?, updated_at=? WHERE subject_id=? AND revision=?')
+    .run(record.state, record.reason, record.revision, record.updatedAt, record.subjectId, expectedRevision);
+  return Number(result.changes) === 1;
 }

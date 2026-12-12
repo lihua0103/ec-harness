@@ -20,7 +20,7 @@ import {
   type ContractResult,
 } from './support.ts';
 
-const CONTROL_SCHEMA_VERSION = 10;
+const CONTROL_SCHEMA_VERSION = 11;
 const IDENTITY_SQL = join(PACKAGE_ROOT, 'pg', 'identity.sql');
 const LADDER_SQL = join(PACKAGE_ROOT, 'pg', 'schema-ladder.sql');
 const CONTROL_SCHEMA_SQL = join(PACKAGE_ROOT, 'pg', 'control-schema.sql');

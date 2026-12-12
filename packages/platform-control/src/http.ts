@@ -252,6 +252,8 @@ const errorStatus = (error: unknown): number => {
   if (error instanceof PlatformError) {
     // Historical capture records remain readable, but the unsafe replay protocol is retired.
     if (error.code === 'KNOWLEDGE_LEGACY_CAPTURE_DISABLED') return 410;
+    // ADR-0014 §5：治理拒绝是权限不足（403），后缀规则会把它误判成冲突（409）。
+    if (error.code === 'SESSION_SUBJECT_REVOKED') return 403;
     if (/_NOT_FOUND$|_NOT_BOUND$/.test(error.code)) return 404;
     if (/_ACCESS_DENIED$|_AUTHORIZATION_DENIED$/.test(error.code)) return 403;
     if (/_TOO_LARGE$/.test(error.code)) return 413;
@@ -808,6 +810,21 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (segments.length === 3 && segments[2] === 'authorization' && method === 'GET') {
         service.authorizeModelRouteWrite(principal);
         json(res, 200, { authorized: true, actorId: principal.actorId });
+        return;
+      }
+      // MDL-02：角色级模型路由（复核异族校验的事实来源）。读要 model.read，写要 model.default.set；
+      //  给的是「角色 → 模型 + 族」，不给协议/端点/凭据。
+      if (segments.length === 3 && segments[2] === 'role-routing' && method === 'GET') {
+        json(res, 200, { items: service.listRoleModelRouting(principal) });
+        return;
+      }
+      if (segments.length === 4 && segments[2] === 'role-routing' && method === 'PUT') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, service.setRoleModelRouting({
+          roleId: segments[3],
+          modelId: String(body.modelId ?? ''),
+          family: String(body.family ?? ''),
+        }, principal));
         return;
       }
       // 平台设置页维护模型目录：写一份完整草稿，服务端按部署规则校验（摘要、必填、默认项可用）。
@@ -1844,6 +1861,39 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           default:
             break;
         }
+      }
+    }
+    if (segments[1] === 'session-governance') {
+      // ADR-0014 §5：平台侧主体撤权登记。读清单与撤销/恢复都走 session.governance 动作，
+      // 治理门拒绝（SESSION_SUBJECT_REVOKED）映射 403，让工作台能按码分支。
+      if (segments.length === 3 && segments[2] === 'revocations' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        assertNoIdentityInBody(body);
+        if (body.expectedRevision !== undefined && !Number.isSafeInteger(body.expectedRevision)) {
+          throw new PlatformError('GOVERNED_SUBJECT_INVALID', 'expectedRevision');
+        }
+        json(res, 201, service.revokeSessionSubject(
+          String(body.subjectId ?? ''), String(body.reason ?? ''),
+          body.expectedRevision === undefined ? undefined : body.expectedRevision as number, principal,
+        ));
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'reinstate' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        assertNoIdentityInBody(body);
+        if (!Number.isSafeInteger(body.expectedRevision)) throw new PlatformError('GOVERNED_SUBJECT_INVALID', 'expectedRevision');
+        json(res, 200, service.reinstateSessionSubject(
+          String(body.subjectId ?? ''), body.expectedRevision as number, principal,
+        ));
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'subjects' && method === 'GET') {
+        json(res, 200, { items: service.sessionGovernanceSubjects(principal) });
+        return;
+      }
+      if (segments.length === 4 && segments[2] === 'subjects' && method === 'GET') {
+        json(res, 200, { subject: service.sessionGovernanceSubject(decodeURIComponent(segments[3]), principal) });
+        return;
       }
     }
     if (segments[1] === 'interactions') {

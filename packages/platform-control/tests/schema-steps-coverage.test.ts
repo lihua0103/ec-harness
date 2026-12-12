@@ -57,6 +57,11 @@ const LEVEL10_TABLES = [
   'integration_write_ledger',       // pg-write-ledger
 ];
 
+/** 第 11 级负责的表：原生会话治理（ADR-0014 §5）的平台侧主体撤权登记。 */
+const LEVEL11_TABLES = [
+  'governed_session_subjects',      // store.ts applyLevel11
+];
+
 const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
 const userVersion = (db: DatabaseSync): number => Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
 const tableExists = (db: DatabaseSync, name: string): boolean =>
@@ -95,17 +100,17 @@ function withFreshStore(run: (db: DatabaseSync, path: string) => void): void {
   }
 }
 
-test('空库建到第 10 级：各级 apply 的 30 张表全部存在', () => {
+test('空库建到第 11 级：各级 apply 的表全部存在', () => {
   withFreshStore((db) => {
-    for (const table of [...LEVEL8_TABLES, ...LEVEL9_TABLES, ...LEVEL10_TABLES]) {
+    for (const table of [...LEVEL8_TABLES, ...LEVEL9_TABLES, ...LEVEL10_TABLES, ...LEVEL11_TABLES]) {
       assert.equal(tableExists(db, table), true, `阶梯未建表 ${table}`);
     }
-    assert.equal(userVersion(db), 10);
+    assert.equal(userVersion(db), 11);
     assert.equal(userVersion(db), CONTROL_SCHEMA_VERSION);
   });
 });
 
-test('重复打开同一库不报错，user_version 仍为 10（幂等）', () => {
+test('重复打开同一库不报错，user_version 仍为 11（幂等）', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-schema-steps-'));
   const path = join(dir, 'control.sqlite');
   try {
@@ -113,8 +118,8 @@ test('重复打开同一库不报错，user_version 仍为 10（幂等）', () =
     new PlatformStore(path).close();
     const db = readonly(path);
     try {
-      assert.equal(userVersion(db), 10);
-      for (const table of [...LEVEL8_TABLES, ...LEVEL9_TABLES, ...LEVEL10_TABLES]) {
+      assert.equal(userVersion(db), 11);
+      for (const table of [...LEVEL8_TABLES, ...LEVEL9_TABLES, ...LEVEL10_TABLES, ...LEVEL11_TABLES]) {
         assert.equal(tableExists(db, table), true, `重开后缺表 ${table}`);
       }
     } finally {

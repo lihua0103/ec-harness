@@ -94,6 +94,9 @@ const COMPLETED_IDS = new Set([
   'WB-01', 'WB-06', 'WB-08', 'NFR-10', 'I18-02',
   'PLT-01', 'PLT-02', 'PLT-10', 'PLT-12', 'PLT-13',
   'STG-07', 'STG-10', 'STG-11', 'STG-12', 'OPS-01', 'REL-01', 'PRJ-07',
+  // 2026-12-12 第三轮：A-01 原生会话治理三缺口收口（平台侧撤权登记、撤权联动在途处置、
+  // 治理拒绝专项审计，见 ADR-0014 §5 与 packages/platform-control/tests/session-governance.test.ts 6 例）
+  'RUN-07',
 ]);
 
 const TOTAL_REQ = LEDGER.slots.length;

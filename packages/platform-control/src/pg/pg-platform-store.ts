@@ -31,7 +31,7 @@ import { canonical, type AppDefaultReleaseRecord, type AppRecord, type ArtifactR
   type ProjectLedgerRecord, type ProjectLedgerState, type ProjectRecord, type ReleaseApprovalRecord,
   type ReviewRecord, type ReleaseWithdrawalRecord, type RunRecord, type SpawnPermit, type WorkDraftRecord, type WorkFacets,
   type WorkRecord, type WorkState, type WorkspaceRecord,
-  type AppState, type ExecutionDomainRecord, type InputState, type LearningEpisodeState,
+  type AppState, type ExecutionDomainRecord, type GovernedSessionSubjectRecord, type InputState, type LearningEpisodeState,
   type SubmissionRecord, type SubmissionState, type WorkFilter, type WorkSessionBindingRecord } from '../store.js';
 import type {
   FormationHandoffRecord, FormationRecord, FormationSnapshot, FormationStepPatch, FormationStepRecord,
@@ -1527,6 +1527,26 @@ export class PgPlatformStore {
   /** 转发到 domainBindingSubmission.submissionsForWork；合同说明见该文件同名函数。 */
   submissionsForWork(workId: string): SubmissionRecord[] {
     return domainBindingSubmission.submissionsForWork(this.connection, workId);
+  }
+  /** 转发到 domainBindingSubmission.submissionsForSubject；合同说明见该文件同名函数。 */
+  submissionsForSubject(submittedBy: string): SubmissionRecord[] {
+    return domainBindingSubmission.submissionsForSubject(this.connection, submittedBy);
+  }
+  /** 转发到 domainBindingSubmission.governedSubjectGet；合同说明见该文件同名函数。 */
+  governedSubjectGet(subjectId: string): GovernedSessionSubjectRecord | undefined {
+    return domainBindingSubmission.governedSubjectGet(this.connection, subjectId);
+  }
+  /** 转发到 domainBindingSubmission.governedSubjectList；合同说明见该文件同名函数。 */
+  governedSubjectList(): GovernedSessionSubjectRecord[] {
+    return domainBindingSubmission.governedSubjectList(this.connection);
+  }
+  /** 转发到 domainBindingSubmission.governedSubjectInsert；合同说明见该文件同名函数。 */
+  governedSubjectInsert(record: GovernedSessionSubjectRecord): void {
+    return domainBindingSubmission.governedSubjectInsert(this.connection, record);
+  }
+  /** 转发到 domainBindingSubmission.governedSubjectUpdate；合同说明见该文件同名函数。 */
+  governedSubjectUpdate(record: GovernedSessionSubjectRecord, expectedRevision: number): boolean {
+    return domainBindingSubmission.governedSubjectUpdate(this.connection, record, expectedRevision);
   }
 
   /** 转发到 formationDecision.decisionPackageInsert；合同说明见该文件同名函数。 */

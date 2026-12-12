@@ -824,6 +824,20 @@ export interface SubmissionRecord {
   createdAt: string;
   updatedAt: string;
 }
+/** 治理登记（ADR-0014 §5）的主体状态：登记缺省即 ACTIVE，只有显式撤权写入 REVOKED。 */
+export type GovernedSubjectState = 'ACTIVE' | 'REVOKED';
+/** 平台侧主体撤权登记：一行 = 该主体在原生会话面的治理状态。登记不存在视同 ACTIVE（默认信任），
+ *  撤权/恢复都必须显式写行并留审计；修订号做并发 CAS。 */
+export interface GovernedSessionSubjectRecord {
+  subjectId: string;
+  state: GovernedSubjectState;
+  /** 撤权/恢复的企业理由；审计与行内各留一份，行内为最近一次动作的理由。 */
+  reason: string;
+  revision: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 /** An immutable input batch for a Work; a new batch appends, it never rewrites an old one. */
 export interface InputBaselineRecord {
@@ -956,7 +970,7 @@ export interface PlatformStoreOptions {
   /** Opt-in single-writer lease. Off by default: writes stay guarded only by SQLite's file lock. */
   writerLease?: boolean | WriterLeaseOptions;
 }
-export const CONTROL_SCHEMA_VERSION = 10;
+export const CONTROL_SCHEMA_VERSION = 11;
 
 /** 第 7 级整体入口：先装恢复代次栅栏，再建用量报告、外部交接、问题台账、角色评测集、工作评论、
  *  发现项回答、交付四轴事实、抽检样本各表。各 apply 自身幂等，重复执行无副作用。 */
@@ -1028,6 +1042,21 @@ function applyLevel10(db: DatabaseSync): void {
   applyLazyCreatedTables(db);
 }
 
+/** 第 11 级整体入口：原生会话治理（ADR-0014 §5）的平台侧主体撤权登记。一行一主体，
+ *  CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
+function applyLevel11(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS governed_session_subjects(
+    subject_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK(state IN ('ACTIVE','REVOKED'))
+  )`);
+}
+
 export const CONTROL_SCHEMA_STEPS: SchemaStep[] = [
   { version: 1, name: 'base', convergent: true, apply: applyBaseSchema },
   { version: 2, name: 'writer-lease', convergent: false, apply: applyWriterLeaseSchema },
@@ -1047,6 +1076,7 @@ export const CONTROL_SCHEMA_STEPS: SchemaStep[] = [
   { version: 8, name: 'delivery-and-catalog', convergent: false, apply: applyLevel8 },
   { version: 9, name: 'region-and-quota', convergent: false, apply: applyLevel9 },
   { version: 10, name: 'level-10-schema-hygiene', convergent: false, apply: applyLevel10 },
+  { version: 11, name: 'session-governance', convergent: false, apply: applyLevel11 },
 ];
 
 /** 身份校验：两条 PRAGMA 必须读在同一个快照里。写入侧把 application_id 与 user_version 放在同一事务
@@ -1122,6 +1152,9 @@ export class PlatformStore {
       // 第 10 级同样不是收敛步：已宣称第 10 级却缺该级表的损坏库在此补跑一次。applyLevel10 全为
       // CREATE TABLE IF NOT EXISTS，结构齐备时无写入。
       if (readSchemaVersion(this.connection) >= 10) applyLevel10(this.connection);
+      // 第 11 级同样不是收敛步：已宣称第 11 级却缺治理登记表的损坏库在此补跑一次。applyLevel11
+      // 为 CREATE TABLE IF NOT EXISTS，结构齐备时无写入。
+      if (readSchemaVersion(this.connection) >= 11) applyLevel11(this.connection);
       // 第 4 级同样不是收敛步：已建 formation_steps 却缺级别列的老库在此补列（幂等，表不存在时跳过）。
       addFormationStepColumns(this.connection);
       if (options.writerLease) {
@@ -2419,6 +2452,49 @@ export class PlatformStore {
     return this.connection.prepare('SELECT body FROM submissions WHERE work_id=? ORDER BY created_at')
       .all(workId)
       .map((row) => JSON.parse(String((row as { body: string }).body)) as SubmissionRecord);
+  }
+  /** 治理在途处置用：按提交主体列出其全部意图（含各状态），供撤权联动判定影响面。 */
+  submissionsForSubject(submittedBy: string): SubmissionRecord[] {
+    return this.connection.prepare('SELECT body FROM submissions WHERE submitted_by=? ORDER BY created_at')
+      .all(submittedBy)
+      .map((row) => JSON.parse(String((row as { body: string }).body)) as SubmissionRecord);
+  }
+
+  // ── Governed session subjects（ADR-0014 §5 平台侧撤权登记）───────────────────
+  governedSubjectGet(subjectId: string): GovernedSessionSubjectRecord | undefined {
+    const row = this.connection.prepare('SELECT * FROM governed_session_subjects WHERE subject_id=?').get(subjectId) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.decodeGovernedSubject(row) : undefined;
+  }
+  governedSubjectList(): GovernedSessionSubjectRecord[] {
+    return (this.connection.prepare('SELECT * FROM governed_session_subjects ORDER BY created_at, subject_id')
+      .all() as Array<Record<string, unknown>>).map((row) => this.decodeGovernedSubject(row));
+  }
+  governedSubjectInsert(record: GovernedSessionSubjectRecord): void {
+    this.connection
+      .prepare(
+        'INSERT INTO governed_session_subjects(subject_id,state,reason,revision,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+      )
+      .run(record.subjectId, record.state, record.reason, record.revision, record.createdBy, record.createdAt, record.updatedAt);
+  }
+  /** CAS on revision; a stale revocation or reinstatement cannot silently win. */
+  governedSubjectUpdate(record: GovernedSessionSubjectRecord, expectedRevision: number): boolean {
+    const result = this.connection
+      .prepare('UPDATE governed_session_subjects SET state=?, reason=?, revision=?, updated_at=? WHERE subject_id=? AND revision=?')
+      .run(record.state, record.reason, record.revision, record.updatedAt, record.subjectId, expectedRevision);
+    return Number(result.changes) === 1;
+  }
+  private decodeGovernedSubject(row: Record<string, unknown>): GovernedSessionSubjectRecord {
+    return {
+      subjectId: String(row.subject_id),
+      state: String(row.state) as GovernedSubjectState,
+      reason: String(row.reason),
+      revision: Number(row.revision),
+      createdBy: String(row.created_by),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
   }
 
   // ── Input baselines ────────────────────────────────────────────────────────
@@ -3944,6 +4020,10 @@ export interface PlatformStorePort {
   formationStepUpdate: PlatformStore['formationStepUpdate'];
   globalStopGet: PlatformStore['globalStopGet'];
   globalStopSet: PlatformStore['globalStopSet'];
+  governedSubjectGet: PlatformStore['governedSubjectGet'];
+  governedSubjectInsert: PlatformStore['governedSubjectInsert'];
+  governedSubjectList: PlatformStore['governedSubjectList'];
+  governedSubjectUpdate: PlatformStore['governedSubjectUpdate'];
   inputInsert: PlatformStore['inputInsert'];
   inputMark: PlatformStore['inputMark'];
   inputNextSequence: PlatformStore['inputNextSequence'];
@@ -4062,6 +4142,7 @@ export interface PlatformStorePort {
   submissionGet: PlatformStore['submissionGet'];
   submissionInsert: PlatformStore['submissionInsert'];
   submissionUpdate: PlatformStore['submissionUpdate'];
+  submissionsForSubject: PlatformStore['submissionsForSubject'];
   submissionsForWork: PlatformStore['submissionsForWork'];
   transaction: PlatformStore['transaction'];
   usageReportInsert: PlatformStore['usageReportInsert'];

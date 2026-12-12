@@ -27,6 +27,8 @@ export const RLS_REGISTRY = {
     entry('decision_policies', REASON_GLOBAL),
     entry('execution_domains', REASON_GLOBAL),
     entry('global_stop', REASON_GLOBAL),
+    // 2026-12-12 补登记：原生会话治理主体撤权登记（ADR-0014 §5），subject_id 为主键、无 org_id 列
+    entry('governed_session_subjects', REASON_GLOBAL),
     entry('model_catalog', REASON_GLOBAL),
     entry('model_health', REASON_GLOBAL),
     entry('model_preferences', REASON_GLOBAL),

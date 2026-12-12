@@ -1,6 +1,6 @@
 /** ENT-02/ENT-03 合同测试：连真实 PostgreSQL，只用临时库 entrq_<随机>。
  *
- *  用例前建库并应用 pg/identity.sql + pg/schema-ladder.sql（顺带验证第 10 级阶梯可重放），测完删除。
+ *  用例前建库并应用 pg/identity.sql + pg/schema-ladder.sql（顺带验证第 11 级阶梯可重放），测完删除。
  *  ENT-02 覆盖唯一权威写者冲突拒绝、备用节点切换、跨区副本无权利拒绝；
  *  ENT-03 覆盖多维配额扣减/超限背压、关键调用保留、公平调度顺序，并核对两套 PG schema 的列集合一致。 */
 import test, { after, before } from 'node:test';
@@ -56,10 +56,10 @@ after(() => {
   try { admin(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`); } catch { /* 清理失败不掩盖测试结论 */ }
 });
 
-test('第 10 级阶梯可重放：第二遍应用不报错，账本 10 级', () => {
+test('第 11 级阶梯可重放：第二遍应用不报错，账本 11 级', () => {
   conn.exec(stripMeta(join(PG_DIR, 'schema-ladder.sql')));
   const row = conn.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: string };
-  assert.equal(Number(row.n), 10);
+  assert.equal(Number(row.n), 11);
 });
 
 test('ENT-02/03 五张表由阶梯建出，模块 DDL 重复执行无副作用', () => {

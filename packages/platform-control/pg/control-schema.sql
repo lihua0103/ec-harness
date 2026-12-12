@@ -1,5 +1,5 @@
--- 由 scripts/pg-schema/emit-pg-ddl.ts 生成，勿手改，源=SQLite 建表链（CONTROL_SCHEMA_VERSION=10）
--- 生成时读到的 user_version=10；SQLite STRICT/INTEGER 已转译为 PostgreSQL 类型，FTS5 虚拟表未转译。
+-- 由 scripts/pg-schema/emit-pg-ddl.ts 生成，勿手改，源=SQLite 建表链（CONTROL_SCHEMA_VERSION=11）
+-- 生成时读到的 user_version=11；SQLite STRICT/INTEGER 已转译为 PostgreSQL 类型，FTS5 虚拟表未转译。
 -- 部分索引里的 SQLite json_extract(CASE WHEN json_valid(...)...) 改写为下列兼容函数调用。
 CREATE OR REPLACE FUNCTION sqlite_json_extract(json_text TEXT, json_path TEXT) RETURNS TEXT
   LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
@@ -1388,3 +1388,14 @@ CREATE TABLE IF NOT EXISTS user_project_preferences(
       project_id TEXT NOT NULL,
       activated_at TEXT NOT NULL
     );
+
+CREATE TABLE IF NOT EXISTS governed_session_subjects(
+    subject_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    revision BIGINT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK(state IN ('ACTIVE','REVOKED'))
+  );

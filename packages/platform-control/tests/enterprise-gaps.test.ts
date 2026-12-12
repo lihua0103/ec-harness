@@ -62,10 +62,10 @@ after(() => {
   try { admin(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`); } catch { /* 清理失败不掩盖测试结论 */ }
 });
 
-test('阶梯可重放：第二遍应用不报错，账本仍是 10 级', () => {
+test('阶梯可重放：第二遍应用不报错，账本仍是 11 级', () => {
   conn.exec(stripMeta(join(PG_DIR, 'schema-ladder.sql')));
   const row = conn.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: string };
-  assert.equal(Number(row.n), 10);
+  assert.equal(Number(row.n), 11);
 });
 
 test('四张登记表由阶梯建出，且模块 DDL 重复执行无副作用', () => {

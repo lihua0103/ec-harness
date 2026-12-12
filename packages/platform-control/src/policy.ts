@@ -60,6 +60,8 @@ export type PlatformAction =
   | 'binding.read'
   | 'submission.record'
   | 'submission.read'
+  // ADR-0014 §5 原生会话治理：平台侧主体撤权登记/恢复/清单（仅 operator；治理门本身在 service 内部，不经动作）。
+  | 'session.governance'
   | 'evaluation.manage'
   | 'evaluation.read'
   // 学习平台（开发设计 §5）：个人偏好读写、学习个案/提案、知识发布清单治理。
@@ -166,6 +168,8 @@ const operatorActions = new Set<PlatformAction>([
   'binding.read',
   'submission.record',
   'submission.read',
+  // 原生会话治理（ADR-0014 §5）：撤权登记/恢复/清单与业务绑定读写分离，平台负责人（admin）承担。
+  'session.governance',
   'evaluation.manage',
   'evaluation.read',
   'preference.read',

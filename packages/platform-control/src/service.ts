@@ -149,6 +149,12 @@ import { formationScenarioInput } from './scenarios/plan-from-scenario.js';
 import { parseProposal, OrchestratorProposalError, type OrchestratorProposal } from '@ec-clinical/platform-runtime';
 import { validateProposal, type ProposalUsage } from '@ec-clinical/platform-runtime';
 import { createPeerReviewRunSpec, type PeerReviewRunSpec } from './review/peer-review-run.js';
+import {
+  roleModelRoutingList,
+  roleModelRoutingUpsert,
+  routeForReviewer,
+  type RoleModelCatalogue,
+} from './model/role-model-routing.js';
 import type { Scenario } from './scenarios/scenario-schema.js';
 import { WorkRepository, type WorkDraft } from './works.js';
 import { ProjectRepository, type ProjectDraft, type WorkspaceDraft } from './projects.js';
@@ -160,6 +166,8 @@ import {
   type ExecutionDomainDraft,
 } from './session-bindings.js';
 import { SubmissionRepository, type SubmissionDraft } from './submissions.js';
+import { SessionGovernanceRepository } from './session-governance.js';
+import type { GovernedSessionSubjectRecord } from './store.js';
 import { InputBaselineRepository, type InputBaselineDraft } from './input-baselines.js';
 import { DeliveryPackageRepository, deliveryPackageDigest } from './delivery.js';
 import { checkCandidateRevisions, type KnownCandidateRevisions } from './delivery/candidate-revision-check.js';
@@ -1111,6 +1119,28 @@ const isIntegrationStepRun = (
   return snapshot.steps.some((step) => step.stepId === identity.stepId && step.kind === 'integration');
 };
 
+/** MDL-02：角色级模型路由的一行（管理面写一行、派发面只读；事实来源是 role_model_routing 表）。 */
+export interface RoleModelRoutingRecord {
+  roleId: string;
+  modelId: string;
+  family: string;
+  updatedAt: string;
+}
+
+/** MDL-02：复核派发时的模型路由事实。写作角色未配模型时 routed=false——无法确认异族就如实记
+ *  未路由，不拿别的角色的模型顶替，也不把「无法确认」伪装成异族。 */
+type ReviewModelRouting =
+  | {
+      routed: true;
+      writerRoleId: string;
+      writerModelId: string;
+      writerFamily: string;
+      reviewerModelId: string;
+      reviewerFamily: string;
+      sameFamilyReview: boolean;
+    }
+  | { routed: false; writerRoleId: string; reason: 'WRITER_MODEL_UNCONFIGURED' };
+
 export class PlatformControlService {
   private readonly store: PlatformStorePort;
   private readonly registry: ApplicationRegistry;
@@ -1120,6 +1150,7 @@ export class PlatformControlService {
   private readonly domains: ExecutionDomainRepository;
   private readonly bindings: WorkSessionBindingRepository;
   private readonly submissions: SubmissionRepository;
+  private readonly governance: SessionGovernanceRepository;
   private readonly inputBaselines: InputBaselineRepository;
   private readonly deliveryPackages: DeliveryPackageRepository;
   /** REL-05：紧急封禁登记（内存态；重启后由发布台账重建）。 */
@@ -1300,6 +1331,7 @@ export class PlatformControlService {
     this.domains = new ExecutionDomainRepository(this.store);
     this.bindings = new WorkSessionBindingRepository(this.store);
     this.submissions = new SubmissionRepository(this.store);
+    this.governance = new SessionGovernanceRepository(this.store);
     this.inputBaselines = new InputBaselineRepository(this.store);
     this.deliveryPackages = new DeliveryPackageRepository(this.store);
     this.emergencyBans = new EmergencyBanRegistry((record) => {
@@ -4941,6 +4973,8 @@ export class PlatformControlService {
     });
     const domain = this.domains.get(draft.domainId);
     this.policy.authorize(principal, 'binding.bind', { orgId: domain.owner });
+    // ADR-0014 §5 治理门：被平台撤权的主体不得建立新的 Work↔Session 绑定。
+    this.governance.requireActive(principal.actorId, principal.actorId, 'binding.bind');
     return this.bindings.bind(draft, principal.actorId);
   }
   workBinding(workId: string, principal: Principal): WorkSessionBindingRecord | undefined {
@@ -5013,6 +5047,8 @@ export class PlatformControlService {
     if (!binding || binding.domainId !== draft.domainId || binding.sessionId !== draft.sessionId) {
       throw new PlatformError('SUBMISSION_SESSION_NOT_BOUND', `${draft.domainId}:${draft.sessionId}`);
     }
+    // ADR-0014 §5 治理门：被平台撤权的主体不得记录新的提交意图。
+    this.governance.requireActive(principal.actorId, principal.actorId, 'submission.record');
     return this.submissions.record(draft, principal.actorId);
   }
   acknowledgeSubmission(submissionId: string, admission: string, principal: Principal) {
@@ -5022,6 +5058,8 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'submission.record', {
       appId: work.appId, projectId: work.projectId, workId: work.workId,
     });
+    // ADR-0014 §5 治理门：被平台撤权的主体不得推进任何在途提交的准入证据。
+    this.governance.requireActive(principal.actorId, principal.actorId, 'submission.acknowledge');
     return this.submissions.markAccepted(submissionId, admission, principal.actorId);
   }
   consumeSubmission(submissionId: string, principal: Principal) {
@@ -5031,6 +5069,8 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'submission.record', {
       appId: work.appId, projectId: work.projectId, workId: work.workId,
     });
+    // ADR-0014 §5 治理门：被平台撤权的主体不得把提交推进为已消费。
+    this.governance.requireActive(principal.actorId, principal.actorId, 'submission.consume');
     return this.submissions.markConsumed(submissionId, principal.actorId);
   }
   markSubmissionUnknown(submissionId: string, note: string, principal: Principal) {
@@ -5048,6 +5088,26 @@ export class PlatformControlService {
       appId: work.appId, projectId: work.projectId, workId: work.workId,
     });
     return this.submissions.forWork(workId);
+  }
+
+  // ── Session governance（ADR-0014 §5 平台侧撤权登记）──────────────────────────
+  revokeSessionSubject(subjectId: string, reason: string, expectedRevision: number | undefined, principal: Principal): GovernedSessionSubjectRecord {
+    this.policy.authorize(principal, 'session.governance');
+    return this.governance.revoke(subjectId, reason, expectedRevision, principal.actorId);
+  }
+  reinstateSessionSubject(subjectId: string, expectedRevision: number, principal: Principal): GovernedSessionSubjectRecord {
+    this.policy.authorize(principal, 'session.governance');
+    return this.governance.reinstate(subjectId, expectedRevision, principal.actorId);
+  }
+  sessionGovernanceSubjects(principal: Principal): GovernedSessionSubjectRecord[] {
+    this.policy.authorize(principal, 'session.governance');
+    return this.governance.list();
+  }
+  sessionGovernanceSubject(subjectId: string, principal: Principal): GovernedSessionSubjectRecord {
+    this.policy.authorize(principal, 'session.governance');
+    const record = this.governance.get(subjectId);
+    if (!record) throw new PlatformError('GOVERNED_SUBJECT_NOT_FOUND', subjectId);
+    return record;
   }
 
   /**
@@ -5861,6 +5921,67 @@ export class PlatformControlService {
     if (!verdict.accepted) throw new PlatformError(verdict.code, verdict.detail);
     return { accepted: true, proposal };
   }
+  /** MDL-02：写一行角色级模型路由（管理员配路由，model.default.set）；同一角色覆盖同一行。
+   *  family 是复核异族校验的事实来源，缺它是「无法确认异族」，所以两个字段都不许空。 */
+  setRoleModelRouting(
+    draft: { roleId: string; modelId: string; family: string },
+    principal: Principal,
+  ): RoleModelRoutingRecord {
+    this.policy.authorize(principal, 'model.default.set');
+    for (const key of ['roleId', 'modelId', 'family'] as const) {
+      const value = draft?.[key];
+      if (typeof value !== 'string' || !value.trim() || value.length > 200) {
+        throw new PlatformError('MODEL_ROUTE_INVALID', key);
+      }
+    }
+    const record: RoleModelRoutingRecord = {
+      roleId: draft.roleId.trim(),
+      modelId: draft.modelId.trim(),
+      family: draft.family.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.transaction(() => {
+      roleModelRoutingUpsert(this.store.db, record);
+      this.store.audit(principal.actorId, 'MODEL_ROLE_ROUTING_SET', record.roleId, {
+        modelId: record.modelId,
+        family: record.family,
+      });
+    });
+    return record;
+  }
+  /** MDL-02：读全部角色级模型路由（按 role_id 排序）；未配置的角色不出现，不以空串占位。 */
+  listRoleModelRouting(principal: Principal): RoleModelRoutingRecord[] {
+    this.policy.authorize(principal, 'model.read');
+    return roleModelRoutingList(this.store.db);
+  }
+  /** MDL-02：复核派发的模型路由事实——写作角色取路由表第一候选，复核角色走 routeForReviewer
+   *  （显式异族即断言，未配复核模型则退回写作族并标 sameFamilyReview=true）。写作角色未配模型时
+   *  返回 routed=false，由调用方如实记「未路由」，不中断复核（异族是口径约束，不伪造证据）。 */
+  private reviewModelRoutingOf(writerRoleIds: readonly string[], reviewerRoleId: string): ReviewModelRouting {
+    const byRole: RoleModelCatalogue['byRole'] = {};
+    for (const row of roleModelRoutingList(this.store.db)) {
+      (byRole[row.roleId] ??= []).push({ modelId: row.modelId, family: row.family });
+    }
+    const writerRoleId = writerRoleIds.at(0) ?? '';
+    const writerEntry = byRole[writerRoleId]?.[0];
+    if (writerEntry === undefined) {
+      return { routed: false, writerRoleId, reason: 'WRITER_MODEL_UNCONFIGURED' };
+    }
+    const route = routeForReviewer(
+      reviewerRoleId,
+      { modelId: writerEntry.modelId, family: writerEntry.family, explicit: true },
+      { byRole },
+    );
+    return {
+      routed: true,
+      writerRoleId,
+      writerModelId: writerEntry.modelId,
+      writerFamily: writerEntry.family,
+      reviewerModelId: route.modelId,
+      reviewerFamily: route.family,
+      sameFamilyReview: route.sameFamilyReview,
+    };
+  }
   /** 平级复核 Run 创建入口（QCP-01）：校验源 Run 归属 Work → 生成独立规格 → 台账 + Run 行
    *  同一事务落库 → 派发。复核岗位落回编写岗位即拒绝（禁止自提自批）。 */
   async createPeerReviewRun(
@@ -5891,8 +6012,17 @@ export class PlatformControlService {
       writingRoleIds,
       visibleInputs,
     });
+    // MDL-02：复核模型按「角色 → 模型」路由取，异族断言在屏障之前执行（同族即 MODEL_REVIEW_SAME_FAMILY，
+    // 一条复核 Run 都不建）；写作角色未配模型时如实记未路由，不猜族、也不静默当异族。
+    const reviewRouting = this.reviewModelRoutingOf(writingRoleIds, spec.roleBinding.roleId);
     // QCP-01：台账、Run 行与创建审计同一事务；任一步失败整体回滚，不留下只有台账没有 Run 的复核。
     const created = this.store.transaction(() => {
+      this.store.audit(principal.actorId, 'PEER_REVIEW_ROUTED', spec.runId, {
+        workId,
+        sourceRunId: input.sourceRunId,
+        reviewerRoleId: spec.roleBinding.roleId,
+        ...reviewRouting,
+      });
       this.store.db.prepare(
         `INSERT INTO peer_review_runs(
           run_id, work_id, source_run_id, reviewer_role_id, principal_id, session_id,

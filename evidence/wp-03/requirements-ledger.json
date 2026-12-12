@@ -7,7 +7,7 @@
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "24a5b1d387808d6c46e7d45a149519cc74366299696a462d9f152b8279484293"
+      "sha256": "16f992da4529f3463b563f0001ac9b7a9082f501cb8092a5a75429bb66409c3c"
     }
   },
   "workPackages": [
@@ -980,7 +980,7 @@
       "text": "仅需人的 A1 事项进入等待决定状态。A0 或权威服务不可用时拒绝受限动作，记录原因并按故障合同处置；缺可选信息可带标注继续草拟",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "部分",
+      "historicalStatus": "已实现",
       "acceptance": "用可选缺口、禁止动作、缺授权、必要业务判断四项样例验对应继续、拒绝、关闭、等待，不能以等待超时默认通过",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -3047,8 +3047,8 @@
       "text": "受管 Run 与原生会话两个执行域的治理边界明确（对应未关闭问题 Q06）",
       "priority": "P1",
       "batch": "B2",
-      "historicalStatus": "未实现",
-      "acceptance": "原生会话的治理归属有书面结论并落库（A-01 未关闭）",
+      "historicalStatus": "已实现",
+      "acceptance": "原生会话的治理归属有书面结论并落库：ADR-0014 §5 三缺口（创建权限门、平台侧撤权登记、治理拒绝专项审计）2026-12-12 落地，撤权时在途 RECORDED 提交当场转 REJECTED，用例 `packages/platform-control/tests/session-governance.test.ts`（6 例）",
       "wp": "WP-15",
       "wpOwner": "IT 安全负责人",
       "signoff": {
@@ -4729,7 +4729,7 @@
       "text": "角色级模型路由：场景可为复核角色指定与生产者不同的模型族，复核角色默认异族",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "复核 Run 的路由与生产者不同族；未指定时记录标「同族审阅」（FR-24）",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
@@ -6461,7 +6461,7 @@
       "text": "每条需求有可复现的验收规程、负责方与证据状态",
       "priority": "P0",
       "batch": "B0",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "可自动化的正反例须运行并保留回执；真实身份、隔离、恢复、性能、授权与人工复核须另见目标环境或具名证据。NOT_RUN、UNKNOWN 都不计通过",
       "wp": "WP-03",
       "wpOwner": "QA 负责人",
@@ -6597,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-11T12:52:25.756Z",
-  "gitHead": "1623aa4c62b4b27642f3c6980deb54e268356863"
+  "generatedAt": "2026-12-12T11:30:11.746Z",
+  "gitHead": "f26c83e510d71efeb6bdfe4a1a9621e3da52f492"
 }

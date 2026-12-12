@@ -1,9 +1,9 @@
--- PostgreSQL 版 schema 迁移阶梯（v1..v10）：可重放、幂等，替代 SQLite 的 user_version + 阶梯引擎。
+-- PostgreSQL 版 schema 迁移阶梯（v1..v11）：可重放、幂等，替代 SQLite 的 user_version + 阶梯引擎。
 -- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f schema-ladder.sql
--- 生成来源：packages/platform-control/pg/control-schema.sql（103 表 / 48 索引），仅把 14 条
+-- 生成来源：packages/platform-control/pg/control-schema.sql，仅把 14 条
 --   `ALTER TABLE ... ADD COLUMN` 改写为 `ADD COLUMN IF NOT EXISTS`，使其可重放；其余 DDL 本身幂等。
--- 版本号与 packages/platform-control/src/store.ts 的 CONTROL_SCHEMA_VERSION=10、
---   CONTROL_SCHEMA_STEPS 的 v1..v10 对齐。版本标记写在 schema_migrations 与
+-- 版本号与 packages/platform-control/src/store.ts 的 CONTROL_SCHEMA_VERSION=11、
+--   CONTROL_SCHEMA_STEPS 的 v1..v11 对齐。版本标记写在 schema_migrations 与
 --   store_identity.schema_version（见 identity.sql），不再使用 user_version。
 begin;
 
@@ -1414,6 +1414,19 @@ CREATE TABLE IF NOT EXISTS retention_policies(
   updated_at TEXT NOT NULL
 );
 
+-- 第 11 级 / 原生会话治理（ADR-0014 §5）：平台侧主体撤权登记。一行一主体，
+-- 登记缺省即 ACTIVE（默认信任）；撤权/恢复按修订号 CAS。可重放：CREATE TABLE IF NOT EXISTS。
+CREATE TABLE IF NOT EXISTS governed_session_subjects(
+    subject_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    revision BIGINT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK(state IN ('ACTIVE','REVOKED'))
+  );
+
 insert into schema_migrations(version, name, applied_at) values
   (1, 'base', now()::text),
   (2, 'writer-lease', now()::text),
@@ -1424,10 +1437,11 @@ insert into schema_migrations(version, name, applied_at) values
   (7, 'recovery-fence', now()::text),
   (8, 'delivery-and-catalog', now()::text),
   (9, 'region-and-quota', now()::text),
-  (10, 'level-10-schema-hygiene', now()::text)
+  (10, 'level-10-schema-hygiene', now()::text),
+  (11, 'session-governance', now()::text)
 on conflict (version) do nothing;
 
--- 版本高于当前代码的库拒绝打开：应用层在连接后调用 assert_schema_version(10)，
+-- 版本高于当前代码的库拒绝打开：应用层在连接后调用 assert_schema_version(11)，
 -- 与 SQLite assertStoreIdentity 的「version > CONTROL_SCHEMA_VERSION 即拒开」同语义。
 create or replace function assert_schema_version(supported integer) returns void
   language plpgsql as $$

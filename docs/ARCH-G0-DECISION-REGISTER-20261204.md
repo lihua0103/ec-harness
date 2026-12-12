@@ -62,6 +62,11 @@
 | `KNOWLEDGE_RELEASE_UNAVAILABLE` | 发布不可用（撤回后无健康旧版） | 503 |
 | `TEMPLATE_FORBIDDEN` | 模板注册/固定无操作者角色或越项目（新增，H01-02） | 403 |
 | `TEMPLATE_ASSET_TOO_LARGE` | 模板资产超冻结上限（新增统一，H01-02） | 413 |
+| `GOVERNED_SUBJECT_INVALID` | 治理主体登记字段不合法或状态域越界（会话治理，ADR-0014 §5） | 400 |
+| `GOVERNED_SUBJECT_NOT_FOUND` | 治理主体未登记（撤权/恢复指向不存在的登记） | 404 |
+| `GOVERNED_SUBJECT_REVISION_STALE` | 治理主体修订 CAS 冲突（并发撤权/恢复） | 409 |
+| `SESSION_SUBJECT_REVOKED` | 治理主体已撤权：创建、派发、提交一律拒绝（ADR-0014 §5） | 403 |
+| `MODEL_ROUTE_INVALID` | 角色级模型路由缺角色/模型/模型族字段（MDL-02） | 400 |
 
 ## 4. 签署与生效
 

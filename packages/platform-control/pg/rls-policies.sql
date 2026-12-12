@@ -99,7 +99,10 @@ declare
   -- 全局登记数据（不按租户分行，访问受发布受众与授权策略约束）
   global_tables text[] := array[
     'app_default_releases', 'app_releases', 'decision_policies', 'execution_domains',
-    'global_stop', 'model_catalog', 'model_health', 'model_preferences',
+    'global_stop',
+    -- 原生会话治理主体撤权登记（ADR-0014 §5）：subject_id 为主键、无 org_id 列，全局登记
+    'governed_session_subjects',
+    'model_catalog', 'model_health', 'model_preferences',
     -- 2026-12-11 补登记：控制面全局目录与部署级配置，无租户语义（不按 org_id 分行）
     'context_budgets', 'decision_policy', 'fault_catalog', 'scenario_catalog',
     'formation_declaration', 'identity_blocker_state', 'isolation_evidence',

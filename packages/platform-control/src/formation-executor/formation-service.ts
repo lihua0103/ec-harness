@@ -14,6 +14,7 @@ import { planCanonicalJson, planDigestOf } from '../orchestration-plan-digest.js
 import { formationForScenario, assertRoleBounds } from '../scenarios/formations.js';
 import { planFromScenario } from '../scenarios/plan-from-scenario.js';
 import type { Scenario } from '../scenarios/scenario-schema.js';
+import { optionalGapContinuation, optionalScenarioGaps } from '../autonomy/decision-gap.js';
 import {
   budgetExhausted,
   budgetExhaustionReason,
@@ -221,6 +222,9 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     if (scenarioId === undefined) throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', workId);
     const scenario = deps.scenarioById(scenarioId);
     if (scenario === undefined) throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', scenarioId);
+    // AUT-03：场景未声明的可选信息不阻断草拟——按标注继续（不转等待、也不据此拒绝），
+    // 标注随队形审计留存；缺可选信息与「会改变放行结论的缺口」分属不同处置，后者仍由决策门拒绝。
+    const optionalGaps = optionalGapContinuation(optionalScenarioGaps(scenario));
     const formationId = input.formationId ?? `form-${randomUUID()}`;
     const plan = input.plan ?? planFromScenario({ scenario, planId: `plan-${formationId}`, version: 1 });
     const formationKind = formationForScenario(scenario);
@@ -277,6 +281,16 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
       initiatorKind: principal.kind,
       ...(input.escalationLevels === undefined ? {} : { escalationLevels: input.escalationLevels }),
     });
+    // AUT-03：可选缺口带标注继续草拟的证据行；无缺口时不写，避免审计里出现空标注。
+    if (optionalGaps.codes.length > 0) {
+      deps.audit(principal.actorId, 'FORMATION_STARTED_WITH_OPTIONAL_GAPS', formationId, {
+        workId,
+        scenarioId,
+        conclusion: optionalGaps.conclusion,
+        gaps: optionalGaps.codes,
+        annotations: optionalGaps.annotations,
+      });
+    }
     const view = formationStepView(ports, formationId);
     if (view === undefined) throw new PlatformError('FORMATION_NOT_FOUND', formationId);
     return view;
