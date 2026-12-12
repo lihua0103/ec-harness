@@ -1,7 +1,7 @@
 {
   "schema": "dsh.reason-code-registry/1",
-  "generatedAt": "2026-12-12T15:17:05.065Z",
-  "gitHead": "2be8c2ee6c488c12b84bcf9a4d852b9d65c3e602",
+  "generatedAt": "2026-12-12T15:36:42.389Z",
+  "gitHead": "cbb8019df09125af2bcb962eff6e5886dcb6b133",
   "scope": [
     "packages/*/src",
     "plugins/*/src"
