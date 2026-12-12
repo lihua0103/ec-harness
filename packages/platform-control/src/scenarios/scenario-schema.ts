@@ -1,7 +1,11 @@
 /** Scenario 对象（架构 §4.6）的封闭合同：封闭键 + 必备字段 + 枚举校验。
  *  一切畸形声明在登记前以 SCENARIO_INVALID 拒绝，不在使用处兜底。 */
 import { PlatformError } from '../registry.js';
+import type { AutonomyLevel } from '@ec-clinical/platform-runtime';
 import { isFormationId, type FormationId } from './formations.js';
+
+/** 场景可声明的默认自治档位（SCN-01 / AUT-07）：A0–A3 封闭清单。 */
+export const SCENARIO_AUTONOMY_LEVELS: readonly AutonomyLevel[] = ['A0', 'A1', 'A2', 'A3'];
 
 /** 场景 ID 与应用/工件/岗位标识共用平台标识形状。 */
 const SCENARIO_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
@@ -63,14 +67,25 @@ export interface Scenario {
   allowedRoles?: string[];
   /** 风险等级（D20 准入标签口径）。 */
   riskLevel: string;
+  /** 默认自治档位（SCN-01 / AUT-07）：缺省时回退全局保守默认 A1 并带标注。 */
+  defaultAutonomy?: AutonomyLevel;
+  /** 场景预算声明（ORC-06 / NFR-13）：未声明时计划与降级判定沿用固定缺省倍数。 */
+  budget?: ScenarioBudget;
   /** 待核验事项等说明；不编造未核验的事实。 */
   notes?: string;
   verification: ScenarioVerification;
 }
 
+/** 场景预算声明：单步 token 上限、场景总 token 上限、墙钟总时长上限（均为正整数）。 */
+export interface ScenarioBudget {
+  maxTokensPerStep: number;
+  maxTotalTokens: number;
+  maxWallMs: number;
+}
+
 const SCENARIO_KEYS = [
   'id', 'apps', 'inputArtifacts', 'deliverables', 'coauthorStructure', 'defaultFormation',
-  'requiredRoles', 'allowedRoles', 'riskLevel', 'notes', 'verification',
+  'requiredRoles', 'allowedRoles', 'riskLevel', 'defaultAutonomy', 'budget', 'notes', 'verification',
 ] as const;
 const COAUTHOR_KEYS = ['leadAuthor', 'contributions', 'independentReview'] as const;
 const LEAD_KEYS = ['roleId', 'section', 'experience'] as const;
@@ -213,6 +228,32 @@ export function parseScenario(value: unknown): Scenario {
   };
   if (value.coauthorStructure !== undefined) scenario.coauthorStructure = parseCoauthorStructure(value.coauthorStructure);
   if (value.allowedRoles !== undefined) scenario.allowedRoles = labelList(value.allowedRoles, 'allowedRoles', 0);
+  if (value.defaultAutonomy !== undefined) {
+    if (typeof value.defaultAutonomy !== 'string'
+      || !SCENARIO_AUTONOMY_LEVELS.includes(value.defaultAutonomy as AutonomyLevel)) {
+      fail('defaultAutonomy');
+    }
+    scenario.defaultAutonomy = value.defaultAutonomy as AutonomyLevel;
+  }
+  if (value.budget !== undefined) scenario.budget = parseBudget(value.budget);
   if (value.notes !== undefined) scenario.notes = optionalText(value.notes, 'notes');
   return scenario;
 }
+
+const BUDGET_KEYS = ['maxTokensPerStep', 'maxTotalTokens', 'maxWallMs'] as const;
+
+/** 预算声明解析：封闭键 + 三个正整数；畸形声明按 SCENARIO_INVALID 拒绝。 */
+const parseBudget = (value: unknown): ScenarioBudget => {
+  if (!isPlainObject(value)) fail('budget');
+  closedKeys(value, BUDGET_KEYS, 'budget');
+  const positive = (field: 'maxTokensPerStep' | 'maxTotalTokens' | 'maxWallMs'): number => {
+    const fieldValue = value[field];
+    if (typeof fieldValue !== 'number' || !Number.isSafeInteger(fieldValue) || fieldValue < 1) fail(`budget.${field}`);
+    return fieldValue;
+  };
+  return {
+    maxTokensPerStep: positive('maxTokensPerStep'),
+    maxTotalTokens: positive('maxTotalTokens'),
+    maxWallMs: positive('maxWallMs'),
+  };
+};

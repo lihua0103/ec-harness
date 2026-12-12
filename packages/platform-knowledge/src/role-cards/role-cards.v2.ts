@@ -4,6 +4,8 @@
 // （checklists、decisionRights、dataVisibility 等）一律留空数组，保持结构完整，不编造内容。
 // 核验事实：业务与 QA 核验尚未发生，verification 一律 pending。
 import type { ClinicalRoleCardV2 } from './card-v2.js';
+import { ROLE_CARD_EDC_BUILDER_V2 } from './role-card-edc-builder.v2.js';
+import { ROLE_CARD_STAT_PROGRAMMER_V2 } from './role-card-stat-programmer.v2.js';
 
 const PLATFORM_PROVIDER = {
   pluginId: 'ec-platform-knowledge',
@@ -173,4 +175,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
   },
+  // ROL-09 二期角色：统计编程员与 EDC 构建师随 EDC 适配器入册（卡片内容见各自文件）。
+  ROLE_CARD_STAT_PROGRAMMER_V2,
+  ROLE_CARD_EDC_BUILDER_V2,
 ];

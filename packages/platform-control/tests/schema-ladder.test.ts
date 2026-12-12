@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applySchemaLadder, computeSchemaFingerprint, readSchemaVersion, SchemaStepFailure, type SchemaStep } from '../src/schema-ladder.js';
 import { applyBaseSchema } from '../src/schema-tables.js';
-import { CONTROL_APPLICATION_ID, CONTROL_SCHEMA_STEPS, PlatformStore } from '../src/store.js';
+import { CONTROL_APPLICATION_ID, CONTROL_SCHEMA_STEPS, CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 
 const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
 const pragmaNumber = (db: DatabaseSync, pragma: string): number =>
@@ -66,7 +66,7 @@ test('an empty store builds to the latest version with the lease tables and a st
     const store = new PlatformStore(path);
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(pragmaNumber(ro, 'application_id'), 1162038092);
       assert.equal(tableExists(ro, 'writer_lease'), true);
       assert.equal(tableExists(ro, 'writer_handoffs'), true);
@@ -92,10 +92,10 @@ test('reopening an up-to-date store runs no ladder step again', () => {
     reopened.close();
     const ro = readonly(path);
     try {
-      assert.equal(readSchemaVersion(ro), 7);
+      assert.equal(readSchemaVersion(ro), CONTROL_SCHEMA_VERSION);
       const result = applySchemaLadder(ro, CONTROL_SCHEMA_STEPS, { applicationId: CONTROL_APPLICATION_ID });
       assert.deepEqual(result.applied, []);
-      assert.equal(result.version, 7);
+      assert.equal(result.version, CONTROL_SCHEMA_VERSION);
     } finally {
       ro.close();
     }
@@ -116,7 +116,7 @@ test('a regressed v1 store converges back to the latest version without losing d
     const reopened = new PlatformStore(path);
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(tableExists(ro, 'run_findings'), true);
       assert.equal(indexExists(ro, 'runs_idempotency'), true);
       assert.equal(columnExists(ro, 'runs', 'idempotency_key'), true);
@@ -215,7 +215,7 @@ test('four processes opening the same fresh store concurrently all succeed', asy
     }
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
     } finally {
       ro.close();
     }

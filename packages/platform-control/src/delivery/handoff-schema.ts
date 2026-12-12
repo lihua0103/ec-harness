@@ -1,4 +1,5 @@
-/** 外部系统交接台账（DLV-08）的持久化 schema：external_handoffs 一张表，全部 STRICT，
+/** 外部系统交接台账（DLV-08）的持久化 schema：external_handoffs 一张表（STRICT 已去掉：SQLite 专有，
+ *  PG 不支持），
  *  一行存一条 HandoffRecord 的规范 JSON；stage 列冗余当前阶段供按阶段查询。
  *  DDL 风格与 autonomy-schema 一致，由 applyExternalHandoffSchema 执行；老库缺 revision 列时按
  *  PRAGMA table_info 判断后补 ALTER，升级与新库建表走同一入口。 */
@@ -18,7 +19,7 @@ export const EXTERNAL_HANDOFF_SCHEMA_DDL = `
       revision INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS external_handoffs_work ON external_handoffs(work_id);
 `;
 

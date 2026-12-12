@@ -41,6 +41,12 @@ async function main() {
     printSummary(name, summary[name]);
     adapters[name] = judged.rows;
     if (summary[name].FAIL > 0) anyFail = true;
+    // 未覆盖：适配器在白名单里（本应可执行）却未真正启动，合成的 NOT_RUN 不会被判 FAIL，
+    // 若不显式置红，未接线/崩溃会静默变绿。占位名不在白名单，不受影响。
+    if (outcome.uncovered) {
+      console.log(`storage-contract ${name}: NOT_COVERED 适配器未执行（${outcome.crashNote ?? '未接线或文件缺失'}）`);
+      anyFail = true;
+    }
 
     if (options.updateReference && outcome.executed) {
       const file = writeReferenceFile(referenceDir, name, outcome.rows, collectGitInfo(REPO_ROOT));

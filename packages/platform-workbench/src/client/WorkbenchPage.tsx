@@ -122,6 +122,9 @@ import { KnowledgeBasisCard } from './run-insights.js'
 import { KnowledgeCitationsCard } from './knowledge-citations-card.js'
 import { ModelRouteCard } from './model-route-card.js'
 import { ExecutionEnvironmentPanel } from './execution-environment-panel.js'
+import { ExecutionEnvironmentFactsCard } from './execution-environment-facts-card.js'
+import { RegionResidencyCard } from './residency-card.js'
+import { RunOverviewPanel } from './run-overview-panel.js'
 import { ProjectProfilePanel } from './project-profile-panel.js'
 import { CoverageMatrixPage } from './coverage-matrix-page.js'
 import { TrainingPage } from './training-panel.js'
@@ -3825,6 +3828,9 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             换绑）。两个分支共用同一个 thread 容器与同一份几何，交换只换内容不换布局；任何时刻
             只挂载一个 SessionProvider，抄本/事件/知识依据仍然只在右栏。 */}
         <div className="ec-wb-console-center">
+          {/* WB-01：选中运行后，中心会话流上方给出六段只读总览（目标/计划/决策理由/工具证据/
+              缺口/停止原因）；它不替代原生会话，只把已记录事实聚合到同一屏。 */}
+          {selectedRun ? <RunOverviewPanel api={api} workId={workId} token={token} /> : null}
           {runUnavailable && !runViewLive
             ? (
               <div className="ec-wb-run-unavailable" role="alert" data-reason={runUnavailable.code}>
@@ -4760,6 +4766,9 @@ function SettingsPage({ api, data, onReload }: {
             </dl>
             <p className="ec-wb-muted">{t('settings.identityBadge')}</p>
           </section>
+          {/* WB-08 / I18-02：执行环境与区域驻留均为只读事实；控制面未提供对应端点时如实降级。 */}
+          <ExecutionEnvironmentFactsCard api={api} />
+          <RegionResidencyCard api={api} pluginId={data.apps[0]?.appId} />
           <PreferencesCard />
           <MyHabitsCard api={api} />
           {/* H03-04 审核面（W 泳道）：知识候选 / 回执 / 运行证据只读评审。候选存在性计数只在本

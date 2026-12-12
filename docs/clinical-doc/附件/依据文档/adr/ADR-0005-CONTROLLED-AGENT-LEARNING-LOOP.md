@@ -1,5 +1,7 @@
 # ADR-0005：受控智能体学习闭环（L01-C 实施决策）
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-12-01 · 状态：**设计决策（用户裁定"学习闭环按智能体学习决定"后由平台设计定稿）**；实施分批进行，各批以本文 §6 的验收事实为准。依据：[L01-A/B/C 任务定义](../DSH-AUDIT-REMEDIATION-DEVELOPMENT-PLAN-2026-11-27.md)、[企业智能体持续学习平台开发设计](../DSH-AGENT-LEARNING-DEVELOPMENT.md)、[ADR-0004](ADR-0004-KNOWLEDGE-LEARNING-DATA-PLANE.md)、[知识库架构](../ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md)、[知识智能体合同](../KNOWLEDGE-AGENT-CONTRACT.md)。
 修订：2026-12-08（[ADR-0006](ADR-0006-LEARNING-LOOP-AMENDMENT.md)）：D2 增加成功轮个案与预算上限；D5 增加已安装套件候选的自动激活触发，只到 TOOL_REGRESSION_ONLY。其余条款不变。
 

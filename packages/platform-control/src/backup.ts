@@ -1,8 +1,13 @@
 /** Consistent backup and verified restore for the control-plane store.
  *
- *  SQLite is backed up with `VACUUM INTO`, which produces a transactionally consistent copy even
- *  while WAL is active. Sealed artifacts are copied byte-for-byte and every file is digested in a
- *  manifest, so a restore can prove it restored exactly what was backed up.
+ *  Two engines share one manifest contract:
+ *    - SQLite is backed up with `VACUUM INTO`, which produces a transactionally consistent copy
+ *      even while WAL is active.
+ *    - PostgreSQL is backed up logically with `pg_dump --format=custom` (see `backup-pg.ts`).
+ *
+ *  Sealed artifacts are copied byte-for-byte and every file is digested in a manifest, so a restore
+ *  can prove it restored exactly what was backed up. The engine is chosen by the source: a
+ *  `postgres://`/`postgresql://` URL means PostgreSQL, anything else is a SQLite file path.
  *
  *  This is a deployment capability, not a high-availability story: it does not stream, replicate
  *  or schedule itself, and it does not claim an RPO/RTO.
@@ -16,6 +21,12 @@ import { PlatformError } from './registry.js';
 import { isManifestFacts, readFactWatermarks, type FactWatermarks } from './recovery/fact-watermarks.js';
 import { readRecoveryEpoch } from './recovery/recovery-epoch.js';
 import { CONTROL_APPLICATION_ID } from './store.js';
+import type { PgBackupMetadata } from './backup-pg.js';
+
+const PG_URL_PATTERN = /^postgres(ql)?:\/\//i;
+
+/** True when `target` is a PostgreSQL connection string rather than a SQLite file path. */
+export const isPostgresTarget = (target: string): boolean => PG_URL_PATTERN.test(target.trim());
 
 /** 知识库的 SQLite application_id（与 platform-knowledge/src/store.ts 的常量保持一致）。
  *  两侧必须相等才能把知识库当作知识库备份/恢复——「非零」不足以区分两个库。 */
@@ -31,15 +42,21 @@ export interface BackupManifest {
   /** REG-12/REG-03③：知识库旁的库外资产库（模板等不可变资产），与知识库同一份清单覆盖。 */
   knowledgeAssets?: { dir: string; files: number; bytes: number; digest: string };
   artifacts?: { files: number; bytes: number; digest: string };
+  /** STG-07：库外审计锚点文件随备份复制；恢复前重算 sha256 比对，缺失或改动都拒绝。 */
+  auditAnchor?: { file: string; digest: string };
   /** NFR-04：备份时点的事实水位（取自快照副本，与备份字节严格一致）与恢复代次（取自活库旁的
    *  recovery-epoch sidecar）。受守卫恢复据此拒绝「旧备份覆盖新事实」；旧清单没有该段照常通过。 */
   facts?: { control: FactWatermarks; recoveryEpoch: number };
+  /** 存储引擎。缺省（旧清单）= sqlite；`postgresql` 时 `store.file` 是 pg_dump 归档，`pg` 段必填。 */
+  engine?: 'sqlite' | 'postgresql';
+  /** PostgreSQL 引擎专属元数据（仅 engine === 'postgresql' 时出现）。 */
+  pg?: PgBackupMetadata;
 }
 
-const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
+export const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
 
 /** Relative-path + content digest tree, stable across platforms (forward slashes, sorted). */
-async function treeDigest(root: string): Promise<{ files: number; bytes: number; digest: string }> {
+export async function treeDigest(root: string): Promise<{ files: number; bytes: number; digest: string }> {
   const entries: Array<{ path: string; digest: string; bytes: number }> = [];
   const walk = async (directory: string): Promise<void> => {
     const items = await readdir(directory, { withFileTypes: true });
@@ -120,19 +137,34 @@ function readSnapshotWatermarks(snapshotPath: string): FactWatermarks {
   }
 }
 
-/**
- * Copy the control store, the knowledge store (when provided) and the sealed-artifact root
- * (when provided) into a new directory. The target must be empty or absent; an existing backup
- * is never silently overwritten, and a failed backup never leaves a half-written directory.
- */
-export async function backupControlStore(options: {
+export interface BackupOptions {
   storePath: string;
   /** P0-4：知识库与主库同一份备份清单，避免恢复后 Run 的 knowledge 引用悬空。 */
   knowledgeStorePath?: string;
   artifactsRoot?: string;
+  /** STG-07：库外审计锚点文件；给出时其 sha256 进入备份清单。 */
+  auditAnchorPath?: string;
   outDir: string;
   now?: Date;
-}): Promise<BackupResult> {
+}
+
+/**
+ * Copy the control store, the knowledge store (when provided) and the sealed-artifact root
+ * (when provided) into a new directory. The target must be empty or absent; an existing backup
+ * is never silently overwritten, and a failed backup never leaves a half-written directory.
+ *
+ * Engine dispatch: `storePath` is a PostgreSQL URL (`postgres://`/`postgresql://`) → logical
+ * `pg_dump` backup (`backup-pg.ts`); otherwise it is a SQLite file path → `VACUUM INTO`.
+ */
+export async function backupControlStore(options: BackupOptions): Promise<BackupResult> {
+  if (isPostgresTarget(options.storePath)) {
+    const { pgBackupControlStore } = await import('./backup-pg.js');
+    return pgBackupControlStore(options);
+  }
+  return sqliteBackupControlStore(options);
+}
+
+async function sqliteBackupControlStore(options: BackupOptions): Promise<BackupResult> {
   const outDir = resolve(options.outDir);
   // P0-1/P0-A：源库存在性 + 平台身份（必须等于控制面 application_id，而不是「非零即可」，
   // 否则 knowledge.sqlite 也会被当控制面库备份并通过验收）。
@@ -201,6 +233,18 @@ export async function backupControlStore(options: {
       await cp(resolve(options.artifactsRoot), artifactsTarget, { recursive: true, force: false, errorOnExist: false });
       manifest.artifacts = await treeDigest(artifactsTarget);
     }
+    // STG-07：审计锚点文件纳入清单并复制进备份目录；读不到就拒绝备份。
+    if (options.auditAnchorPath !== undefined) {
+      let anchor: Buffer;
+      try {
+        anchor = await readFile(options.auditAnchorPath);
+      } catch {
+        throw new PlatformError('BACKUP_AUDIT_ANCHOR_MISSING', options.auditAnchorPath);
+      }
+      const anchorFile = 'audit-anchor.jsonl';
+      await writeFile(join(outDir, anchorFile), anchor);
+      manifest.auditAnchor = { file: anchorFile, digest: sha256(anchor) };
+    }
     const manifestPath = join(outDir, 'manifest.json');
     await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     return { outDir, manifestPath, manifest };
@@ -227,8 +271,9 @@ export interface BackupVerification {
 }
 
 /** Recompute every digest a backup claims; any mismatch is reported, never repaired in place.
- *  P0-11：字节相同不等于「能用的库」——额外做 quick_check、身份 pragma 与关键表存在性校验，
- *  否则一个哈希自洽的空库/损坏库可以通过验收。 */
+ *  P0-11：字节相同不等于「能用的库」——SQLite 额外做 quick_check、身份 pragma 与关键表存在性校验，
+ *  PostgreSQL 额外做 `pg_restore --list` 归档完整性校验，否则一个哈希自洽的空库/损坏库可以通过验收。
+ *  引擎按清单的 `engine` 段（缺省 sqlite）分派。 */
 export async function verifyBackup(outDir: string): Promise<BackupVerification> {
   const root = resolve(outDir);
   const problems: string[] = [];
@@ -241,6 +286,39 @@ export async function verifyBackup(outDir: string): Promise<BackupVerification> 
   if (manifest.format !== 'platform-control-backup/v1') problems.push('FORMAT_UNSUPPORTED');
   // NFR-04：清单带 facts 段时必须形状完整；旧清单没有该段照常通过。
   if (manifest.facts !== undefined && !isManifestFacts(manifest.facts)) problems.push('FACTS_SHAPE_INVALID');
+  if (manifest.engine === 'postgresql' || manifest.pg !== undefined) {
+    const { verifyPgStore, verifyPgKnowledge } = await import('./backup-pg.js');
+    problems.push(...(await verifyPgStore(root, manifest)));
+    problems.push(...(await verifyPgKnowledge(root, manifest)));
+  } else {
+    await verifySqliteStores(root, manifest, problems);
+  }
+  if (manifest.artifacts) {
+    const actual = await treeDigest(join(root, 'artifacts'));
+    if (actual.files !== manifest.artifacts.files) problems.push('ARTIFACT_FILE_COUNT_MISMATCH');
+    if (actual.bytes !== manifest.artifacts.bytes) problems.push('ARTIFACT_BYTES_MISMATCH');
+    if (actual.digest !== manifest.artifacts.digest) problems.push('ARTIFACT_DIGEST_MISMATCH');
+  }
+  if (manifest.knowledgeAssets) {
+    // REG-12：资产目录同样按相对路径+内容摘要校验；缺失/多/改都算验收失败。
+    const actual = await treeDigest(join(root, manifest.knowledgeAssets.dir)).catch(() => ({ files: -1, bytes: -1, digest: '' }));
+    if (actual.files !== manifest.knowledgeAssets.files) problems.push('KNOWLEDGE_ASSET_FILE_COUNT_MISMATCH');
+    if (actual.bytes !== manifest.knowledgeAssets.bytes) problems.push('KNOWLEDGE_ASSET_BYTES_MISMATCH');
+    if (actual.digest !== manifest.knowledgeAssets.digest) problems.push('KNOWLEDGE_ASSET_DIGEST_MISMATCH');
+  }
+  return { ok: problems.length === 0, manifest, problems };
+}
+
+/** SQLite store/knowledge verification: byte digest + quick_check + application_id + table count. */
+async function verifySqliteStores(root: string, manifest: BackupManifest, problems: string[]): Promise<void> {
+  if (manifest.auditAnchor !== undefined) {
+    try {
+      const data = await readFile(resolve(root, manifest.auditAnchor.file));
+      if (sha256(data) !== manifest.auditAnchor.digest) problems.push('AUDIT_ANCHOR_DIGEST_MISMATCH');
+    } catch {
+      problems.push('AUDIT_ANCHOR_MISSING');
+    }
+  }
   let storePath: string | undefined;
   try {
     // P2-1：manifest 里的 file 不得逃出备份目录。
@@ -274,12 +352,6 @@ export async function verifyBackup(outDir: string): Promise<BackupVerification> 
     } catch {
       problems.push('STORE_UNREADABLE');
     }
-  }
-  if (manifest.artifacts) {
-    const actual = await treeDigest(join(root, 'artifacts'));
-    if (actual.files !== manifest.artifacts.files) problems.push('ARTIFACT_FILE_COUNT_MISMATCH');
-    if (actual.bytes !== manifest.artifacts.bytes) problems.push('ARTIFACT_BYTES_MISMATCH');
-    if (actual.digest !== manifest.artifacts.digest) problems.push('ARTIFACT_DIGEST_MISMATCH');
   }
   // P0-4：知识库段与主库同一套验收——字节/摘要、quick_check、身份 pragma、表存在性。
   if (manifest.knowledge) {
@@ -324,14 +396,6 @@ export async function verifyBackup(outDir: string): Promise<BackupVerification> 
       }
     }
   }
-  if (manifest.knowledgeAssets) {
-    // REG-12：资产目录同样按相对路径+内容摘要校验；缺失/多/改都算验收失败。
-    const actual = await treeDigest(join(root, manifest.knowledgeAssets.dir)).catch(() => ({ files: -1, bytes: -1, digest: '' }));
-    if (actual.files !== manifest.knowledgeAssets.files) problems.push('KNOWLEDGE_ASSET_FILE_COUNT_MISMATCH');
-    if (actual.bytes !== manifest.knowledgeAssets.bytes) problems.push('KNOWLEDGE_ASSET_BYTES_MISMATCH');
-    if (actual.digest !== manifest.knowledgeAssets.digest) problems.push('KNOWLEDGE_ASSET_DIGEST_MISMATCH');
-  }
-  return { ok: problems.length === 0, manifest, problems };
 }
 
 /** True when `path` exists as a file or directory (any stat error means "not there"). */
@@ -431,6 +495,12 @@ export async function restoreBackup(options: {
   const verification = await verifyBackup(options.backupDir);
   if (!verification.ok) throw new PlatformError('BACKUP_VERIFY_FAILED', verification.problems.join(','));
   const manifest = verification.manifest;
+  if (manifest.engine === 'postgresql' || manifest.pg !== undefined) {
+    // PostgreSQL：目标是连接串（不是文件路径），不能走下面的 resolve/rename 流程；由 PG 实现
+    // 用 `pg_restore --clean --single-transaction` 重放，再按内容摘要核对。
+    const { restorePgBackup } = await import('./backup-pg.js');
+    return restorePgBackup(options, verification);
+  }
   const backupRoot = resolve(options.backupDir);
 
   const target = resolve(options.targetStorePath);

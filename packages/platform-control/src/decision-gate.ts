@@ -15,6 +15,7 @@ import {
   type GlobalStopState,
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from './registry.js';
+import { builtinScenarioDefaultAutonomy } from './scenarios/scenarios.v1.js';
 import type { DecisionAuditRecord } from './decision-store.js';
 import type { Principal } from './policy.js';
 
@@ -62,6 +63,9 @@ export interface DecisionGatePorts {
   /** 可选：角色×场景的档位上限覆盖来源；查到且比当前档位更严格时把档位压到覆盖值。
    *  未装配或查不到记录时不影响判定。 */
   autonomyOverrideOf?(roleId: string, scenarioId: string): { maxLevel: string } | undefined;
+  /** 可选：场景声明的默认档位来源（含部署注入的自定义场景）；未装配或查不到时回退内置声明，
+   *  再没有则由内核回退保守默认 A1。 */
+  scenarioDefaultAutonomy?(scenarioId: string): AutonomyLevel | undefined;
 }
 
 /** 决策门放行结果：档位、内核依据、是否保守默认、策略版本与本次审计行序号。 */
@@ -157,12 +161,19 @@ export function runDecisionGate(request: DecisionGateRequest, ports: DecisionGat
     rejectWithAudit(request, ports, 'DECISION_POLICY_INVALID', 'DECISION_POLICY_INVALID', 'A0',
       ['DECISION_POLICY_INVALID'], undefined);
   }
+  // 场景声明的默认档位（AUT-07）随场景事实传入内核：优先取部署注入的场景清单（含自定义场景），
+  // 未装配或查不到时回退内置声明；都没有时内核回退保守默认 A1。
+  const scenarioDefaultAutonomy = ports.scenarioDefaultAutonomy?.(request.scenarioId)
+    ?? builtinScenarioDefaultAutonomy(request.scenarioId);
   const kernelRecord: DecisionRecord = decideAutonomy({
     action: request.action,
     humanApproved: request.humanApproved,
     ...(request.principal.role !== undefined ? { roleId: request.principal.role } : {}),
     ...(policy !== undefined ? { policy } : {}),
-    scenario: { id: request.scenarioId },
+    scenario: {
+      id: request.scenarioId,
+      ...(scenarioDefaultAutonomy !== undefined ? { defaultAutonomy: scenarioDefaultAutonomy } : {}),
+    },
     catalog: request.catalog ?? DEFAULT_AUTONOMY_CATALOG,
     independentEvidence: request.independentEvidence,
     uncertainSituations: request.uncertainSituations ?? [],

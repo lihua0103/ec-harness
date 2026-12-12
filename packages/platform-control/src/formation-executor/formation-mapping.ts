@@ -140,14 +140,31 @@ const dependenciesOf = (value: readonly string[]): string[] => {
   return [...value];
 };
 
-/** 步骤行上的升级级别不属于 runtime 内核的步骤字段：映射层以交叉类型携带，读侧按它窄化。 */
-export type FormationStepWithLevel = FormationStep & { readonly escalationLevel?: string };
+/** 步骤行上的升级级别、预算与凭据不属于 runtime 内核的步骤字段：映射层以交叉类型携带，
+ *  读侧按它窄化。budgetJson 在建队形时由计划步骤预算序列化写入，credentialRef 预留给派发侧。 */
+export type FormationStepWithLevel = FormationStep & {
+  readonly escalationLevel?: string;
+  readonly budgetJson?: string;
+  readonly credentialRef?: string;
+};
 
 /** 用途：取步骤携带的升级级别。
  *  参数：step 为 runtime 步骤（可能带映射层附加的级别）。
  *  返回：级别文本；未定级返回 undefined。 */
 export const escalationLevelOf = (step: FormationStep): string | undefined =>
   (step as FormationStepWithLevel).escalationLevel;
+
+/** 用途：取步骤携带的计划预算 JSON 文本。
+ *  参数：step 为 runtime 步骤（可能带映射层附加的预算）。
+ *  返回：JSON 文本；未携带返回 undefined。 */
+export const budgetJsonOf = (step: FormationStep): string | undefined =>
+  (step as FormationStepWithLevel).budgetJson;
+
+/** 用途：取步骤携带的角色级凭据引用。
+ *  参数：step 为 runtime 步骤（可能带映射层附加的凭据引用）。
+ *  返回：凭据引用；未携带返回 undefined。 */
+export const credentialRefOf = (step: FormationStep): string | undefined =>
+  (step as FormationStepWithLevel).credentialRef;
 
 /** 用途：把一条 formation_steps 行还原成 runtime 步骤；缺省可选字段不写键。
  *  参数：record 为步骤行。
@@ -217,6 +234,8 @@ const stepRecordOf = (
   ...(step.inputRevision !== undefined ? { inputRevision: step.inputRevision } : {}),
   ...(step.degradedTo !== undefined ? { degradedTo: step.degradedTo } : {}),
   ...(escalationLevelOf(step) !== undefined ? { escalationLevel: escalationLevelOf(step) } : {}),
+  ...(budgetJsonOf(step) !== undefined ? { budgetJson: budgetJsonOf(step) } : {}),
+  ...(credentialRefOf(step) !== undefined ? { credentialRef: credentialRefOf(step) } : {}),
   updatedAt,
 });
 

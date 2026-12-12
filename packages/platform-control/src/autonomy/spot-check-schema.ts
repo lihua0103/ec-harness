@@ -1,5 +1,6 @@
 /** 控制面 schema（抽检）：抽检样本、误判挂起与档位上限覆盖三张表。DDL 风格与 store.ts 现有建表一致
- *  （STRICT + CHECK 封闭状态域）；同一来源只允许一条样本由 UNIQUE(source_kind, source_ref) 在库内强制。
+ *  （CHECK 封闭状态域；STRICT 已去掉：SQLite 专有，PG 不支持）；同一来源只允许一条样本由
+ *  UNIQUE(source_kind, source_ref) 在库内强制。
  *  本文件只建表，读写口在 spot-check-store.ts。 */
 import { DatabaseSync } from 'node:sqlite';
 
@@ -27,7 +28,7 @@ export const SPOT_CHECK_SCHEMA_DDL = `
       applied_at TEXT,
       applied_summary_json TEXT,
       UNIQUE(source_kind, source_ref)
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS spot_checks_status ON spot_checks(status, sampled_at);
     -- 误判处置的下游挂起：处置流程按计划写入，A1 包裁决后按样本整体解除。
     CREATE TABLE IF NOT EXISTS spot_check_holds(
@@ -38,7 +39,7 @@ export const SPOT_CHECK_SCHEMA_DDL = `
       status TEXT NOT NULL CHECK(status IN ('ACTIVE','RELEASED')),
       created_at TEXT NOT NULL,
       released_at TEXT
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS spot_check_holds_active ON spot_check_holds(status, object_kind, object_id);
     CREATE INDEX IF NOT EXISTS spot_check_holds_sample ON spot_check_holds(sample_id);
     -- 档位上限覆盖：误判降档后按角色×场景封顶；决策门查这里取上限，没有记录时按原档位。
@@ -50,7 +51,7 @@ export const SPOT_CHECK_SCHEMA_DDL = `
       reason TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY(role_id, scenario_id)
-    ) STRICT;
+    );
 `;
 
 /** 在事务内执行三张抽检表的 CREATE TABLE IF NOT EXISTS 与三条索引；已建到第 7 级的存量库

@@ -1,7 +1,7 @@
 /** Persistent Work records: the employee's continuous task, with Runs as attempts under it. */
 import { randomUUID } from 'node:crypto';
 import { PlatformError } from './registry.js';
-import { PlatformStore, type RunRecord, type WorkFilter, type WorkRecord, type WorkState } from './store.js';
+import { PlatformStorePort, type RunRecord, type WorkFilter, type WorkRecord, type WorkState } from './store.js';
 import {
   digestOf, findIdempotent, idempotencyScope, recordIdempotent, type IdempotencyContext,
 } from './api-data/idempotency-store.js';
@@ -27,7 +27,7 @@ const text = (value: unknown, max: number, field: string): string => {
 };
 
 export class WorkRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   create(draft: WorkDraft, actor: string, idempotency?: IdempotencyContext): WorkRecord {
     if (!draft || typeof draft !== 'object') throw new PlatformError('WORK_INVALID');

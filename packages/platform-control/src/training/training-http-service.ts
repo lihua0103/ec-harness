@@ -7,14 +7,27 @@
  *  http.ts 与 service.ts 的接线由后续任务完成。 */
 import { createHash } from 'node:crypto';
 import { PlatformError } from '../registry.js';
-import { TrainingError } from '../training.js';
+import {
+  ALS_EXEMPTION_STATUSES,
+  CLASSIFICATION_CATEGORIES,
+  CLASSIFICATION_DISPOSITIONS,
+  SCORE_COLUMNS,
+  TrainingError,
+  roundGateReasons,
+  scoreReportOf,
+} from '../training.js';
 import type { Principal, ResourceScope } from '../policy.js';
 import type {
+  AlsExemptionStatus,
   ArmMode,
   ArmState,
   BaselineItem,
+  ClassificationItem,
+  ClassificationItemInput,
   RoundKind,
   RunArm,
+  ScoreColumn,
+  ScoreReport,
   TrainingInput,
   TrainingProject,
   TrainingProjectState,
@@ -29,8 +42,10 @@ export type TrainingServiceAction = 'training.read' | 'training.manage';
 export interface TrainingLedgerPort {
   projectRegister(input: {
     codeName: string; controlledDir: string; inputs: TrainingInput[];
-    masterDigest?: string; now?: string;
+    masterDigest?: string; alsExemption?: { status: AlsExemptionStatus; reason?: string }; now?: string;
   }): TrainingProject;
+  /** U-01 项目级 ALS 豁免裁定（PENDING 起 R1 禁跑）。 */
+  projectAlsExemptionSet(projectId: string, input: { status: AlsExemptionStatus; reason?: string; decidedBy?: string }, options?: { now?: string }): TrainingProject;
   baselineFreeze(projectId: string, baseline: Record<string, BaselineItem>, options?: { now?: string }): TrainingProject;
   baselineRecompute(projectId: string, baseline: Record<string, BaselineItem>, options?: { now?: string }): TrainingProject;
   projectTransition(projectId: string, to: TrainingProjectState): TrainingProject;
@@ -42,6 +57,8 @@ export interface TrainingLedgerPort {
   acceptanceSet(roundId: string, key: string, verdict: string): TrainingRound;
   processAuditMark(roundId: string, done: boolean): TrainingRound;
   classificationCoverageSet(roundId: string, coverage: number): TrainingRound;
+  /** U-04 差异复盘录入：按 itemId 覆盖写，返回更新后的轮次。 */
+  classificationItemRecord(roundId: string, input: ClassificationItemInput): TrainingRound;
   roundStopEvent(roundId: string, event: string): TrainingRound;
   roundGet(roundId: string): TrainingRound;
   roundList(projectId?: string): TrainingRound[];
@@ -49,7 +66,7 @@ export interface TrainingLedgerPort {
   armPlan(roundId: string, knowledgeMode: ArmMode, spec: ArmPlanSpec): RunArm;
   armBind(armId: string, binding: ArmBinding): RunArm;
   armTransition(armId: string, to: ArmState): RunArm;
-  armScore(armId: string, score: Record<string, number | null>): RunArm;
+  armScore(armId: string, score: Record<string, number | null>, options?: { column?: ScoreColumn }): RunArm;
   armDelta(roundId: string, metric: string): ArmDelta | undefined;
 }
 
@@ -70,6 +87,8 @@ export interface ArmBinding {
   modelSelectionId: string;
   modelRuntimeBundleDigest: string;
   scorerVersion: string;
+  /** U-06：评分列（baseline/regression/blind）；缺省按回归列计。 */
+  column?: ScoreColumn;
 }
 
 /** R5 双臂差值：两臂同一指标分开出数，delta = on - off。 */
@@ -79,12 +98,13 @@ export interface ArmDelta {
   delta: number | null;
 }
 
-/** 登记入参：母本摘要只在登记时给出，此后仅以存在性外发。 */
+/** 登记入参：母本摘要只在登记时给出，此后仅以存在性外发；ALS 豁免口径缺省 PENDING。 */
 export interface RegisterProjectInput {
   codeName: string;
   controlledDir: string;
   inputs: TrainingInput[];
   masterDigest?: string;
+  alsExemption?: { status: AlsExemptionStatus; reason?: string };
 }
 
 /** 项目对外视图：母本摘要本身不外发，只报是否存在；revision 用于写操作的乐观并发。 */
@@ -96,11 +116,13 @@ export type ProjectView = Omit<TrainingProject, 'masterDigest'> & {
 /** 臂对外视图：臂记录本身没有修订号字段，对外补一个（口径同 trainingRevisionOf）。 */
 export type ArmView = RunArm & { revision: string };
 
-/** 轮次对外视图：带修订号与当前缺失的前置闸（空数组即可推进）；每个臂也带自己的修订号。 */
+/** 轮次对外视图：带修订号与当前缺失的前置闸（空数组即可推进）；每个臂也带自己的修订号。
+ *  gateReasons 是缺失闸的人读原因（U-01：ALS 未定夺时 H-12 带原因），前端在编号旁显示。 */
 export type RoundView = Omit<TrainingRound, 'arms'> & {
   arms: ArmView[];
   revision: string;
   missingGates: string[];
+  gateReasons?: Record<string, string>;
 };
 
 /** 服务依赖：台账端口、鉴权口与可选时钟（登记/冻结的时间戳走它）。 */
@@ -170,12 +192,14 @@ const projectViewOf = (project: TrainingProject): ProjectView => {
 /** 臂视图转换：附上按臂记录内容算出的修订号，写臂时用它做乐观并发。 */
 const armViewOf = (arm: RunArm): ArmView => ({ ...arm, revision: revisionOf(arm) });
 
-/** 轮次视图转换：附上修订号与缺失闸清单（缺失闸由台账按项目内其他轮次现算）。 */
-const roundViewOf = (round: TrainingRound, missingGates: string[]): RoundView => ({
+/** 轮次视图转换：附上修订号与缺失闸清单（缺失闸由台账按项目内其他轮次现算），
+ *  gateReasons 由项目 ALS 豁免口径现算（PENDING 时 R1 的 H-12 带原因）。 */
+const roundViewOf = (round: TrainingRound, missingGates: string[], gateReasons: Record<string, string>): RoundView => ({
   ...round,
   arms: round.arms.map(armViewOf),
   revision: revisionOf(round),
   missingGates: [...missingGates],
+  gateReasons: { ...gateReasons },
 });
 
 /** 台账缺失记录的错误码归一到本服务的 TRAINING_NOT_FOUND，其余 TrainingError 原样透传。 */
@@ -213,9 +237,20 @@ const requireScore = (score: unknown, field: string): Record<string, number | nu
   return score as Record<string, number | null>;
 };
 
+/** 差异复盘入参归一：分类/处置必须落在白名单，itemId 非空；依据可选（给了就必须非空）。 */
+const classificationItemOf = (input: unknown, recordedBy: string): ClassificationItemInput => {
+  if (!isRecord(input)) throw invalid('input 必须是对象');
+  const itemId = requireText(input.itemId, 'itemId');
+  const category = requireOneOf(input.category, CLASSIFICATION_CATEGORIES, 'category');
+  const disposition = requireOneOf(input.disposition, CLASSIFICATION_DISPOSITIONS, 'disposition');
+  const evidenceRef = input.evidenceRef === undefined ? undefined : requireText(input.evidenceRef, 'evidenceRef');
+  return { itemId, category, disposition, ...(evidenceRef === undefined ? {} : { evidenceRef }), recordedBy };
+};
+
 /** 登记入参归一：文本、输入清单与摘要先在服务面校验，形状不对不惊动台账。 */
 const registerInputOf = (input: unknown): {
   codeName: string; controlledDir: string; inputs: TrainingInput[]; masterDigest?: string;
+  alsExemption?: { status: AlsExemptionStatus; reason?: string };
 } => {
   if (!isRecord(input)) throw invalid('input 必须是对象');
   const codeName = requireText(input.codeName, 'codeName');
@@ -233,7 +268,22 @@ const registerInputOf = (input: unknown): {
     };
   });
   const masterDigest = input.masterDigest === undefined ? undefined : requireText(input.masterDigest, 'masterDigest');
-  return { codeName, controlledDir, inputs, ...(masterDigest === undefined ? {} : { masterDigest }) };
+  const alsExemption = input.alsExemption === undefined ? undefined : alsExemptionOf(input.alsExemption);
+  return {
+    codeName,
+    controlledDir,
+    inputs,
+    ...(masterDigest === undefined ? {} : { masterDigest }),
+    ...(alsExemption === undefined ? {} : { alsExemption }),
+  };
+};
+
+/** ALS 豁免裁定入参归一：状态必须在三档白名单内，理由可选（给了就必须非空）。 */
+const alsExemptionOf = (input: unknown): { status: AlsExemptionStatus; reason?: string } => {
+  if (!isRecord(input)) throw invalid('alsExemption 必须是对象');
+  const status = requireOneOf(input.status, ALS_EXEMPTION_STATUSES, 'status');
+  const reason = input.reason === undefined ? undefined : requireText(input.reason, 'reason');
+  return { status, ...(reason === undefined ? {} : { reason }) };
 };
 
 /** 双臂计划规格归一：四个冻结项都是可选文本，缺省即不记录。 */
@@ -259,6 +309,7 @@ const armBindingOf = (binding: unknown): ArmBinding => {
     scorerVersion: requireText(binding.scorerVersion, 'binding.scorerVersion'),
   };
   if (binding.snapshotDigest !== undefined) bound.snapshotDigest = requireText(binding.snapshotDigest, 'binding.snapshotDigest');
+  if (binding.column !== undefined) bound.column = requireOneOf(binding.column, SCORE_COLUMNS, 'binding.column');
   return bound;
 };
 
@@ -298,7 +349,11 @@ const contextOf = (deps: TrainingServiceDeps): TrainingContext => {
       this.assertRevisionMatches(revisionOf(mustRound(id)), expectedRevision);
       return id;
     },
-    roundView: (roundId) => roundViewOf(mustRound(roundId), viaLedger(() => deps.ledger.roundMissingGates(roundId))),
+    roundView: (roundId) => {
+      const round = mustRound(roundId);
+      const project = viaLedger(() => deps.ledger.projectGet(round.projectId));
+      return roundViewOf(round, viaLedger(() => deps.ledger.roundMissingGates(roundId)), roundGateReasons(project, round));
+    },
   };
 };
 
@@ -349,6 +404,18 @@ const projectMethodsOf = (ctx: TrainingContext) => {
       ctx.assertRevisionMatches(revisionOf(ctx.mustProject(id)), expectedRevision);
       return projectViewOf(viaLedger(() => deps.ledger.projectTransition(id, target)));
     },
+
+    /** ALS 豁免裁定（training.manage，U-01/H-12）：三档白名单，裁定人取当前操作者。 */
+    setAlsExemption(projectId: string, input: unknown, principal: Principal): ProjectView {
+      deps.authorize(principal, 'training.manage', { projectId });
+      const id = requireText(projectId, 'projectId');
+      const exemption = alsExemptionOf(input);
+      return projectViewOf(viaLedger(() => deps.ledger.projectAlsExemptionSet(
+        id,
+        { ...exemption, decidedBy: principal.actorId },
+        ctx.nowOption(),
+      )));
+    },
   };
 };
 
@@ -356,17 +423,35 @@ const projectMethodsOf = (ctx: TrainingContext) => {
 const roundReadMethodsOf = (ctx: TrainingContext) => {
   const { deps } = ctx;
   return {
-    /** 轮次清单（training.read）：projectId 省略即全部，逐条带缺失闸。 */
+    /** 轮次清单（training.read）：projectId 省略即全部，逐条带缺失闸与闸原因。 */
     listRounds(projectId: string | undefined, principal: Principal): RoundView[] {
       deps.authorize(principal, 'training.read', projectId === undefined ? undefined : { projectId });
       return viaLedger(() => deps.ledger.roundList(projectId))
-        .map((round) => roundViewOf(round, viaLedger(() => deps.ledger.roundMissingGates(round.roundId))));
+        .map((round) => roundViewOf(
+          round,
+          viaLedger(() => deps.ledger.roundMissingGates(round.roundId)),
+          roundGateReasons(ctx.mustProject(round.projectId), round),
+        ));
     },
 
     /** 轮次详情（training.read）：缺失即 TRAINING_NOT_FOUND。 */
     getRound(roundId: string, principal: Principal): RoundView {
       deps.authorize(principal, 'training.read');
       return ctx.roundView(requireText(roundId, 'roundId'));
+    },
+
+    /** 差异复盘清单（training.read，U-04）：逐条副本，缺失轮次即 TRAINING_NOT_FOUND。 */
+    listClassificationItems(roundId: string, principal: Principal): ClassificationItem[] {
+      deps.authorize(principal, 'training.read');
+      const round = viaLedger(() => deps.ledger.roundGet(requireText(roundId, 'roundId')));
+      return (round.classificationItems ?? []).map((item) => ({ ...item }));
+    },
+
+    /** 评分报告（training.read，U-06）：三列分层指标 + 三类误报 + 阶段门/泛化门，缺数如实列 missing。 */
+    getScoreReport(roundId: string, principal: Principal): ScoreReport {
+      deps.authorize(principal, 'training.read');
+      const round = viaLedger(() => deps.ledger.roundGet(requireText(roundId, 'roundId')));
+      return scoreReportOf(round);
     },
 
   };
@@ -431,6 +516,15 @@ const roundWriteMethodsOf = (ctx: TrainingContext) => {
       viaLedger(() => deps.ledger.classificationCoverageSet(id, coverage));
       return ctx.roundView(id);
     },
+
+    /** 差异复盘录入（training.manage，U-04）：六分类与四处置按白名单校验，itemId 重复即覆盖。 */
+    recordClassificationItem(roundId: string, input: unknown, principal: Principal): RoundView {
+      deps.authorize(principal, 'training.manage');
+      const id = requireText(roundId, 'roundId');
+      const item = classificationItemOf(input, principal.actorId);
+      viaLedger(() => deps.ledger.classificationItemRecord(id, item));
+      return ctx.roundView(id);
+    },
   };
 };
 
@@ -462,11 +556,12 @@ const armMethodsOf = (ctx: TrainingContext) => {
       return armViewOf(viaLedger(() => deps.ledger.armTransition(id, target)));
     },
 
-    /** 臂评分（training.manage）：仅 TERMINATED 可打分，指标值可留 null。 */
-    scoreArm(armId: string, score: Record<string, number | null>, principal: Principal): ArmView {
+    /** 臂评分（training.manage）：仅 TERMINATED 可打分，指标值可留 null；column 可在此归列（U-06）。 */
+    scoreArm(armId: string, score: Record<string, number | null>, principal: Principal, options: { column?: ScoreColumn } = {}): ArmView {
       deps.authorize(principal, 'training.manage');
       const id = requireText(armId, 'armId');
-      return armViewOf(viaLedger(() => deps.ledger.armScore(id, requireScore(score, 'score'))));
+      const column = options.column === undefined ? undefined : requireOneOf(options.column, SCORE_COLUMNS, 'column');
+      return armViewOf(viaLedger(() => deps.ledger.armScore(id, requireScore(score, 'score'), column === undefined ? {} : { column })));
     },
 
     /** 双臂差值（training.read）：两臂都出分才给数，否则 undefined。 */
@@ -486,6 +581,7 @@ export interface TrainingService {
   freezeBaseline(projectId: string, baseline: Record<string, BaselineItem>, principal: Principal): ProjectView;
   recomputeBaseline(projectId: string, baseline: Record<string, BaselineItem>, principal: Principal): ProjectView;
   transitionProject(projectId: string, to: TrainingProjectState, expectedRevision: string, principal: Principal): ProjectView;
+  setAlsExemption(projectId: string, input: unknown, principal: Principal): ProjectView;
   listRounds(projectId: string | undefined, principal: Principal): RoundView[];
   getRound(roundId: string, principal: Principal): RoundView;
   createRound(projectId: string, kind: RoundKind, principal: Principal): RoundView;
@@ -494,10 +590,13 @@ export interface TrainingService {
   setAcceptance(roundId: string, key: string, verdict: string, expectedRevision: string, principal: Principal): RoundView;
   markProcessAudit(roundId: string, done: boolean, expectedRevision: string, principal: Principal): RoundView;
   setClassificationCoverage(roundId: string, coverage: number, expectedRevision: string, principal: Principal): RoundView;
+  listClassificationItems(roundId: string, principal: Principal): ClassificationItem[];
+  recordClassificationItem(roundId: string, input: unknown, principal: Principal): RoundView;
+  getScoreReport(roundId: string, principal: Principal): ScoreReport;
   planArms(roundId: string, knowledgeMode: ArmMode, spec: ArmPlanSpec, principal: Principal): ArmView;
   bindArm(armId: string, binding: ArmBinding, principal: Principal): ArmView;
   transitionArm(armId: string, to: ArmState, expectedRevision: string, principal: Principal): ArmView;
-  scoreArm(armId: string, score: Record<string, number | null>, principal: Principal): ArmView;
+  scoreArm(armId: string, score: Record<string, number | null>, principal: Principal, options?: { column?: ScoreColumn }): ArmView;
   armDelta(roundId: string, metric: string, principal: Principal): ArmDelta | undefined;
 }
 

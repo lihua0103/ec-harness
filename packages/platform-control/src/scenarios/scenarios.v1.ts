@@ -1,6 +1,7 @@
 /** 首批五个场景（架构 §4.6）。数据声明：dvp.produce 的合著结构照架构定稿逐行写；
  *  其余四个场景按各应用已声明的职责做最小声明。业务与 QA 核验尚未发生，
  *  verification 一律 pending，未核验的事实写进 notes，不编造。 */
+import type { AutonomyLevel } from '@ec-clinical/platform-runtime';
 import type { Scenario } from './scenario-schema.js';
 
 /** dvp.produce 的合著结构：主笔、四个供稿岗位（数据管理员/数据库设计师/生物统计师/医学审核员）、
@@ -66,6 +67,7 @@ export const SCENARIOS_V1: readonly Scenario[] = [
       'clinical.stats', 'clinical.medical', 'clinical.qc',
     ],
     riskLevel: 'standard',
+    defaultAutonomy: 'A1',
     notes: '合著结构照架构 §4.6 定稿逐行声明；岗位口径沿用角色基线，业务与 QA 核验后可调整。EDC 构建师（二期接 EDC 实现写法行）尚无岗位 ID，未列入允许角色。',
     verification: { status: 'pending' },
   },
@@ -78,6 +80,7 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     requiredRoles: ['clinical.dm', 'clinical.dbd', 'clinical.stats'],
     allowedRoles: ['clinical.dm', 'clinical.dbd', 'clinical.stats', 'clinical.qc'],
     riskLevel: 'standard',
+    defaultAutonomy: 'A1',
     notes: '最小声明：修订是否走评审会队形待核验，暂按生产—QC（生产者出候选、独立复核、负责人裁决）。',
     verification: { status: 'pending' },
   },
@@ -90,6 +93,7 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     requiredRoles: ['clinical.dm', 'clinical.dbd', 'clinical.medical', 'clinical.stats'],
     allowedRoles: ['clinical.dm', 'clinical.dbd', 'clinical.medical', 'clinical.stats', 'clinical.qc'],
     riskLevel: 'standard',
+    defaultAutonomy: 'A1',
     notes: '最小声明：requiredRoles 取 dm-listing 已声明的 clinicalRoleRequirements。',
     verification: { status: 'pending' },
   },
@@ -102,6 +106,7 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     requiredRoles: ['clinical.dm', 'clinical.dbd', 'clinical.medical', 'clinical.stats'],
     allowedRoles: ['clinical.dm', 'clinical.dbd', 'clinical.medical', 'clinical.stats'],
     riskLevel: 'standard',
+    defaultAutonomy: 'A2',
     notes: '最小声明：换批复跑沿用同一项工作，判定确定时按单人直达；必备角色与 listing.produce 相同，复核口径待核验。',
     verification: { status: 'pending' },
   },
@@ -114,7 +119,68 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     requiredRoles: ['clinical.pm', 'clinical.dm', 'clinical.stats'],
     allowedRoles: ['clinical.pm', 'clinical.dm', 'clinical.stats', 'clinical.qc'],
     riskLevel: 'standard',
+    defaultAutonomy: 'A1',
     notes: '最小声明：requiredRoles 取 ec-clinical-dm-participants 已声明的 clinicalRoleRequirements。',
     verification: { status: 'pending' },
   },
 ];
+
+/** 队形落地场景（SCN-06 / SCN-09）：评审会、会诊、对练三种队形各补一条场景声明。
+ *  默认队形直接取 formations.ts 的封闭队形 ID；业务与 QA 核验未发生，verification 一律 pending。
+ *  这三个场景随首批五场景一并进内置注册表，仍按 evaluation 用途登记（核验未发生）。 */
+export const SCENARIOS_FORMATION_V1: readonly Scenario[] = [
+  {
+    id: 'dvp.review-board',
+    apps: ['ec.dvp'],
+    inputArtifacts: ['dvp_check_sheet'],
+    deliverables: ['评审结论', '裁决记录'],
+    defaultFormation: 'review-board',
+    requiredRoles: ['clinical.dm-lead', 'clinical.qc'],
+    allowedRoles: ['clinical.dm-lead', 'clinical.dm-programmer', 'clinical.qc'],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    notes: '评审会队形（SCN-06）：多角色评议同一候选，结论与裁决分开记录；与会岗位与议程待业务核验。',
+    verification: { status: 'pending' },
+  },
+  {
+    id: 'dvp.consult',
+    apps: ['ec.dvp'],
+    inputArtifacts: ['dvp_check_sheet'],
+    deliverables: ['会诊意见（结构化结论 + 证据引用）'],
+    defaultFormation: 'consult',
+    requiredRoles: ['clinical.medical', 'clinical.qc'],
+    allowedRoles: ['clinical.medical', 'clinical.qc', 'clinical.dm-programmer'],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    notes: '会诊队形（SCN-09）：请求方提问、顾问给出结构化结论与证据引用；提问与答复口径待业务核验。',
+    verification: { status: 'pending' },
+  },
+  {
+    id: 'dvp.sparring',
+    apps: ['ec.dvp'],
+    inputArtifacts: ['dvp_check_sheet'],
+    deliverables: ['专家出件', '点评记录'],
+    defaultFormation: 'sparring',
+    requiredRoles: ['clinical.dm-programmer', 'clinical.qc'],
+    allowedRoles: ['clinical.dm-programmer', 'clinical.qc', 'clinical.dm-lead'],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    notes: '对练队形（SCN-06 / TRN-02）：专家出件与被训者点评分开两类记录；轮次上限待业务核验。',
+    verification: { status: 'pending' },
+  },
+];
+
+/** 队形 → 代表性场景 ID 映射（SCN-06 / SCN-09）：三种新增队形各指向 SCENARIOS_FORMATION_V1 的声明。 */
+export const FORMATION_SCENARIO_MAP: Readonly<Record<string, string>> = {
+  'review-board': 'dvp.review-board',
+  consult: 'dvp.consult',
+  sparring: 'dvp.sparring',
+};
+
+/** 按队形取代表性场景 ID；没有映射返回 undefined（不猜）。 */
+export const scenarioIdForFormation = (formation: string): string | undefined => FORMATION_SCENARIO_MAP[formation];
+
+/** 按场景 ID 取内置声明里的默认自治档位（AUT-07）：未登记或未声明返回 undefined，
+ *  由决策内核回退全局保守默认 A1 并带标注。 */
+export const builtinScenarioDefaultAutonomy = (scenarioId: string): AutonomyLevel | undefined =>
+  [...SCENARIOS_V1, ...SCENARIOS_FORMATION_V1].find((scenario) => scenario.id === scenarioId)?.defaultAutonomy;

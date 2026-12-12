@@ -114,3 +114,93 @@ export function mappingDaysRemaining(mapping: TransitionalPostMapping, now: numb
   if (remainingMs <= 0) return 0;
   return Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
 }
+
+/** The A1 decision package produced once a transitional mapping expires (IDN-01). The package
+ *  does not route automatically: its route is `human-dispatch`, and each post lists the former
+ *  holders as assignee candidates. `idempotencyKey` is derived from the mapping identity so a
+ *  replay of the expiry tick creates exactly one package. */
+export interface PostMappingExpiryDecisionPackage {
+  packageId: string;
+  tier: 'A1';
+  kind: 'POST_MAPPING_EXPIRED_HUMAN_DISPATCH';
+  route: 'human-dispatch';
+  source: string;
+  expiresAt: string;
+  createdAt: string;
+  idempotencyKey: string;
+  posts: ReadonlyArray<{ postId: string; formerHolders: readonly string[] }>;
+}
+
+/** Audit event emitted together with the expiry package; consumers persist it verbatim. */
+export interface PostMappingExpiryAuditEvent {
+  event: 'POST_MAPPING_EXPIRED_HUMAN_DISPATCH';
+  packageId: string;
+  source: string;
+  expiresAt: string;
+  createdAt: string;
+  idempotencyKey: string;
+  postCount: number;
+}
+
+/** Outcome of one expiry evaluation: null while the mapping is still live. */
+export interface PostMappingExpiryOutcome {
+  package: PostMappingExpiryDecisionPackage;
+  audit: PostMappingExpiryAuditEvent;
+  /** False when the same package id was already produced (idempotent replay). */
+  created: boolean;
+}
+
+/** Stable package id for a mapping: source and expiry identify the document, without hashing. */
+export function postMappingExpiryPackageId(mapping: TransitionalPostMapping): string {
+  return `post-mapping-expired:${mapping.source}:${mapping.expiresAt}`;
+}
+
+/** Build the A1 expiry decision package for `now`, or null while the mapping is still live.
+ *  Pure: no clock, no storage, no audit side effect. The caller records the returned audit event
+ *  and de-duplicates on `idempotencyKey`. */
+export function postMappingExpiryDecision(
+  mapping: TransitionalPostMapping,
+  now: number,
+): PostMappingExpiryDecisionPackage | null {
+  if (Date.parse(mapping.expiresAt) > now) return null;
+  const packageId = postMappingExpiryPackageId(mapping);
+  return {
+    packageId,
+    tier: 'A1',
+    kind: 'POST_MAPPING_EXPIRED_HUMAN_DISPATCH',
+    route: 'human-dispatch',
+    source: mapping.source,
+    expiresAt: mapping.expiresAt,
+    createdAt: new Date(now).toISOString(),
+    idempotencyKey: packageId,
+    posts: mapping.posts.map((post) => ({ postId: post.postId, formerHolders: [...post.holders] })),
+  };
+}
+
+/** Idempotent expiry evaluation: the first call at/after expiry returns `created: true` with the
+ *  package and audit event; a replay (key already in `seen`) returns the same package with
+ *  `created: false` and no second audit. `seen` is mutated only on creation. */
+export function generatePostMappingExpiryDecision(
+  mapping: TransitionalPostMapping,
+  now: number,
+  seen: Set<string>,
+): PostMappingExpiryOutcome | null {
+  const decisionPackage = postMappingExpiryDecision(mapping, now);
+  if (decisionPackage === null) return null;
+  const key = decisionPackage.idempotencyKey;
+  const created = !seen.has(key);
+  if (created) seen.add(key);
+  return {
+    package: decisionPackage,
+    created,
+    audit: {
+      event: 'POST_MAPPING_EXPIRED_HUMAN_DISPATCH',
+      packageId: decisionPackage.packageId,
+      source: decisionPackage.source,
+      expiresAt: decisionPackage.expiresAt,
+      createdAt: decisionPackage.createdAt,
+      idempotencyKey: key,
+      postCount: decisionPackage.posts.length,
+    },
+  };
+}

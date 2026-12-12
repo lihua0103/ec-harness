@@ -7,7 +7,7 @@
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "ec274618e1cbeea01bffc751aba4f925649780988c21e5a0e594fccee504b639"
+      "sha256": "24a5b1d387808d6c46e7d45a149519cc74366299696a462d9f152b8279484293"
     }
   },
   "workPackages": [
@@ -29,7 +29,7 @@
       ],
       "declaredCount": 7,
       "closeCondition": null,
-      "status": "NOT_RUN"
+      "status": "FAIL"
     },
     {
       "id": "WP-02",
@@ -953,7 +953,7 @@
       "text": "控制面于创建、派发与放行前执行四问，按权威场景、风险、目的地和不可逆动作清单得出 A0–A3。禁止事项 A0 直接拒绝，合规且需人担责的事项 A1",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "覆盖四档正反例；禁止事项即使有人点击批准仍拒，需签署的不可逆事项不得走 A2/A3。缺策略采用保守档，记录决策依据",
       "wp": "WP-05",
       "wpOwner": "智能体负责人",
@@ -1007,7 +1007,7 @@
       "text": "A1 决定包包含事项、证据引用、可选方案、推荐、反方证据、被否方案、有效期；路由到对应岗位现任 ∩ 项目目录成员，没有合格对象时逐级升级到项目负责人、平台负责人；默认动作是查看证据",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "包内每个证据引用可定位；缺反方证据的包不能提交；没有合格路由对象时逐级升级各有一例；到期按等待策略处置（FAL-07）；前置输入：企业岗位目录（第 8 章）",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -1098,7 +1098,7 @@
       "text": "拿不准时的保守默认集：每个场景声明默认值与标注文案，文案走多语言；不得使用保守默认的情形单列（会改变放行结论的缺口、低置信项目档案值、对外发送、写受监管记录）",
       "priority": "P1",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "每个场景的默认值与标注文案可查；缺省场景回退到全局保守默认并标注；四种禁止情形各有一例被拦下",
       "wp": "WP-05",
       "wpOwner": "智能体负责人",
@@ -1128,7 +1128,7 @@
       "text": "抽检与误判回溯：A2、A3 决定按风险比例强制抽检；发现误判时自动生成 A1 决定包、挂起下游、回滚该决定、该组合降一档",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "抽检比例是租户策略；构造一例误判，挂起、回滚、降档三步都发生并留审计；受影响的 Run 与交付物可列出",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -1290,7 +1290,7 @@
       "text": "首批新增三个数字角色卡：数据管理负责人、数据编程员、独立 QC；现有五个角色升级到 2.0",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "三张新卡经注册边界入册；既有五卡升版后旧 Run 记录可读",
       "wp": "WP-04",
       "wpOwner": "临床产品负责人",
@@ -1674,7 +1674,7 @@
       "text": "队形成本可见：按角色步骤计量 token 与耗时，按场景汇总；成本倍数超过场景声明的上限时停止派发新步骤",
       "priority": "P1",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "一次队形的成本报告能按角色拆分；超上限后不再创建新 Run；上游未声明用量时如实显示未知，不填 0",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
@@ -1816,7 +1816,7 @@
       "text": "角色交接是封存的结构化工件（交接件）：带 schema、来源修订号与摘要；接收方校验后才使用；不是对话文本",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "交接件可独立校验；schema 不符或来源修订过期的交接件被拒收；纯对话交接判定为缺陷（见第 7 章 R03）",
       "wp": "WP-06",
       "wpOwner": "控制面负责人",
@@ -1843,8 +1843,8 @@
       "text": "分歧裁决五级：阻断、重要、供稿岗位意见对立、生产者与复核者僵局、业务裁定；轮次上限与兜底见架构 §4.7；每轮自修是一个新 Run。结构化发现按候选修订回流责任角色。模型针对发现引用位置调整对应产物，生成新修订和修改说明；独立复核者重新验证差异与未修项",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
-      "acceptance": "五级各有一例；超轮次走兜底并留痕；僵局的仲裁只裁指定的一条发现；自修 Run 的编号与被修 Run 不同。植入一条错误引用，复核给出位置/证据/预期。新 Run 仅修相关部分，校验未涉部分与原版本一致，并将新回执绑到新工件；超限转裁决或保留未通过",
+      "historicalStatus": "部分",
+      "acceptance": "五级各有一例；超轮次走兜底并留痕；僵局的仲裁只裁指定的一条发现；自修 Run 的编号与被修 Run 不同。植入一条错误引用，复核给出位置/证据/预期。新 Run 仅修相关部分，校验未涉部分与原版本一致，并将新回执绑到新工件；超限转裁决或保留未通过；五级与轮次上限（2/2/1/1/无上限）内核已落盘、结构化发现已带五级级别字段并落库、队形步骤尝试数已能随认领递增；启动时可按步骤注入级别并落库、超轮次步骤转 DEGRADED 并在放行前写 FORMATION_STEP_EXHAUSTED 审计（tests/escalation-ladder.test.ts、tests/run-findings-escalation-level.test.ts、tests/attempts-persistence.test.ts、tests/escalation-injection.test.ts、tests/escalation-degrade.test.ts）",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
       "signoff": {
@@ -2103,7 +2103,7 @@
       "text": "复核者看不到生产者的推理过程，只看输入与候选；复核可见基准件，生产者不可见；复核发现回流生产者时只带缺陷描述与定位，不带基准件内容",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "复核会话中无生产者推理内容；生产者会话中无基准件；回流记录里无基准件内容",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
@@ -2130,8 +2130,8 @@
       "text": "QC 发现结构化：级别、位置、证据引用、建议，并绑定候选工件修订。数字复核角色独立比较输入、适用方法与候选修订，输出可复现定位、反证或未覆盖项，注明模型审阅类别；只对给定证据作结论",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
-      "acceptance": "每条发现的证据引用可定位到输入或候选。合成稿含一处错误引用、另一处缺证，须分别记录缺陷与未决，绑定该修订；生产者只收到获准发现，无法从回流获取评分母本",
+      "historicalStatus": "部分",
+      "acceptance": "每条发现的证据引用可定位到输入或候选。合成稿含一处错误引用、另一处缺证，须分别记录缺陷与未决，绑定该修订；生产者只收到获准发现，无法从回流获取评分母本；结构化四字段（位置/证据引用/建议/候选修订）全链路落盘，修订存在性校验未做（tests/run-findings-structured.test.ts）",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
       "signoff": {
@@ -2247,8 +2247,8 @@
       "text": "引用确定性校验：角色输出里引用的输入标识符与知识标识符必须真实存在于输入清单与知识绑定，引用摘要与原文相符；不合格直接退回自修。对知识引用复查 Work 基线、角色可见性、修订及完整正文摘要、获准段落/claim 与当前可用状态",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
-      "acceptance": "编造的标识符各有一例被校验拦下；两轮自修仍不合格的候选标「未通过校验」、不交付（工件与摘要校验已有，引用校验未实现）。存在但不在绑定内、摘要过期、将方法引为业务裁定或缺前提均拒；复核者按相同快照可定位原句",
+      "historicalStatus": "部分",
+      "acceptance": "编造的标识符各有一例被校验拦下；两轮自修仍不合格的候选标「未通过校验」、不交付（引用校验内核与收口接线已落盘，仅校验知识标识符；输入侧因清单只含工件类型 token 暂不校验，摘要相符未做；tests/reference-existence-check.test.ts、tests/reference-existence-wiring.test.ts）。存在但不在绑定内、摘要过期、将方法引为业务裁定或缺前提均拒；复核者按相同快照可定位原句",
       "wp": "WP-07",
       "wpOwner": "独立 QA 负责人",
       "signoff": {
@@ -2277,7 +2277,7 @@
       "text": "人岗分离：人的岗位来自企业权威系统；接口未接前用部署配置的受控映射并标「过渡」，映射带失效日期，到期未接权威系统则 A1 决定包不再自动路由而转人工分派；平台不自建人员岗位表",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "映射表带「过渡」标注与失效日期；过期后不再自动路由；平台库无自建岗位表",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -2483,8 +2483,8 @@
       "text": "执行域插件提取方案与 ALS 候选字段，控制面校验来源和置信度后登记项目档案。已确认的范围/权限仍由权威目录提供",
       "priority": "P0",
       "batch": "B1b",
-      "historicalStatus": "未实现",
-      "acceptance": "同一输入重复抽取幂等，不要求逐项手填；缺档案或低置信项依 PRJ-03 走通配/待确认，未知项不补造",
+      "historicalStatus": "部分",
+      "acceptance": "同一输入重复抽取幂等，不要求逐项手填；缺档案或低置信项依 PRJ-03 走通配/待确认，未知项不补造 置信度分级与形状拒收已实现，抽取幂等未证实。",
       "wp": "WP-08",
       "wpOwner": "知识建模负责人",
       "signoff": {
@@ -2879,7 +2879,7 @@
       "text": "旧 Work 或未启用队形的 Work 限一个活动 Run；启用队形的 Work 按（Work、队形版本、step）限一个活动 attempt。不同步骤在场景与租户配额内并行。控制面统一创建平级 Run、排依赖、级联取消与收尾",
       "priority": "P0",
       "batch": "B1a",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "并发创建旧 Work 两 Run 只成功一个；同一步并领只准一个，两个独立供稿可并发。必需输入同一版本到齐才整合；全部步骤终态、复核对应当前候选及来源清单齐全才收尾。失败降级按场景登记",
       "wp": "WP-06",
       "wpOwner": "控制面负责人",
@@ -2990,8 +2990,8 @@
       "text": "持久工作与运行、会话续接、失败重试（承接 FR-06、FR-07、SC-04）",
       "priority": "P1",
       "batch": "B1c",
-      "historicalStatus": "部分",
-      "acceptance": "三者可区分且各有用例（控制面 Work、Run 生命周期为工程交付态，架构 §3.1；工作台承接项待核实）",
+      "historicalStatus": "已实现",
+      "acceptance": "三者可区分且各有用例（控制面 Work、Run 生命周期为工程交付态，架构 §3.1；工作台承接项待核实）；三要素专项用例已落盘（tests/run-05-persistence-resume-retry.test.ts）",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
       "signoff": {
@@ -3193,7 +3193,7 @@
       "text": "按 [ADR-0012](附件/依据文档/adr/ADR-0012-DELIVERY-RELEASE-TIERS.md)，隔离合成开发环境 A2 只准经独立确定性技术验证、证据齐全的范围；真实项目默认为 A1，仅在租户政策明确允许、战绩达标且满足该用途必要 QC 后可 A2。受监管交付恒为 A1",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "开发件放行留回执与知会；仅模型审阅或缺独立 QC 时按用途阻断；真实项目默认需具名，受监管须完成 QA 确认的签署程序，签署规则未知保持阻断；轨迹可按当前工件修订复核",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -3223,7 +3223,7 @@
       "text": "知识 ACTIVE、受众发布、QC/UAT、临床批准四种状态分开存储与展示（承接 FR-09、FR-18）。关联展示知识修订、验证类别、受众及消费用途的独立记录",
       "priority": "P1",
       "batch": "B1c",
-      "historicalStatus": "待核实",
+      "historicalStatus": "已实现",
       "acceptance": "同一工件四轴状态可分别查询且不互相推导。技术验证通过、无业务批准且工件未放行的组合可以表示，界面不给绿色业务结论",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -3314,7 +3314,7 @@
       "text": "差异与影响分析：区分输入、结构、规则、代码、结果、环境六类变化；展示不可比较项；不以哈希相同等同业务等价（承接 FR-12）",
       "priority": "P1",
       "batch": "B2",
-      "historicalStatus": "待核实",
+      "historicalStatus": "已实现",
       "acceptance": "六类变化各有一例被正确归类；不可比较项有标注",
       "wp": "WP-18",
       "wpOwner": "平台发布负责人",
@@ -3344,8 +3344,8 @@
       "text": "完整性分母与就绪条件：应收、已收、已查、未覆盖原因分开，分母来自目标与来源合同；交付就绪基于有版本的条件与获准例外（承接 FR-20、FR-25）",
       "priority": "P1",
       "batch": "B2",
-      "historicalStatus": "待核实",
-      "acceptance": "分母未知时不显示百分比；就绪条件带版本",
+      "historicalStatus": "已实现",
+      "acceptance": "分母未知时不显示百分比；就绪条件带版本；完整性分母与就绪条件内核与 HTTP 服务接线均已落盘（tests/completeness-denominator.test.ts、tests/readiness-completeness.test.ts）",
       "wp": "WP-18",
       "wpOwner": "平台发布负责人",
       "signoff": {
@@ -3435,7 +3435,7 @@
       "text": "EDC 族注册表与别名归一；any 为通配",
       "priority": "P0",
       "batch": "B1b",
-      "historicalStatus": "未实现",
+      "historicalStatus": "部分",
       "acceptance": "同族不同写法归一到同一 ID；未知族写入被拒",
       "wp": "WP-08",
       "wpOwner": "知识建模负责人",
@@ -3821,8 +3821,8 @@
       "text": "shared 与 project 范围的受控写入口。跨 project/plugin 至 shared 另建 ID，去项目化、重新验证及授权后单独发布；跨区开放须先过 PLT-12 与 KNW-25",
       "priority": "P1",
       "batch": "B2",
-      "historicalStatus": "未实现",
-      "acceptance": "两条路径各写一例；越权写被拒（现所有写路径都写 plugin 范围，架构 §5.8）。原地扩大 scope 被拒，历史版本和受众保留；一方 Sponsor 的受限方法不能随标签或发布指针变更而跨域",
+      "historicalStatus": "部分",
+      "acceptance": "两条路径各写一例；越权写被拒（现所有写路径都写 plugin 范围，架构 §5.8）。原地扩大 scope 被拒，历史版本和受众保留；一方 Sponsor 的受限方法不能随标签或发布指针变更而跨域 共享知识范围模块与 6 例单测已落盘，台账写入接线进行中。",
       "wp": "WP-18",
       "wpOwner": "平台发布负责人",
       "signoff": {
@@ -5322,13 +5322,19 @@
         "roles": []
       },
       "evidence": {
-        "status": "NOT_RUN",
-        "machineStatus": "NOT_RUN",
-        "obtainedLevels": [],
+        "status": "PASS",
+        "machineStatus": "PASS",
+        "obtainedLevels": [
+          "E"
+        ],
         "declaredSignoffLevels": [],
-        "receipts": [],
-        "cases": [],
-        "reason": "NOT_RUN:no-receipt"
+        "receipts": [
+          "evidence/wp-01/receipts/eng-01.json"
+        ],
+        "cases": [
+          "eng-01"
+        ],
+        "reason": null
       }
     },
     {
@@ -5519,13 +5525,17 @@
         "roles": []
       },
       "evidence": {
-        "status": "NOT_RUN",
-        "machineStatus": "NOT_RUN",
+        "status": "FAIL",
+        "machineStatus": "FAIL",
         "obtainedLevels": [],
         "declaredSignoffLevels": [],
-        "receipts": [],
-        "cases": [],
-        "reason": "NOT_RUN:no-receipt"
+        "receipts": [
+          "evidence/wp-01/receipts/eng-08-upgrade-alpha4.json"
+        ],
+        "cases": [
+          "eng-08-upgrade-alpha4"
+        ],
+        "reason": null
       }
     },
     {
@@ -5858,7 +5868,7 @@
       "text": "异常处置的审计与抽检：harness 的自动处置全部留审计，并进入抽检范围",
       "priority": "P0",
       "batch": "B1c",
-      "historicalStatus": "未实现",
+      "historicalStatus": "已实现",
       "acceptance": "每类自动处置可检索；抽检样本含异常处置记录",
       "wp": "WP-13",
       "wpOwner": "工作流负责人",
@@ -6548,23 +6558,23 @@
       "P2": 8
     },
     "byStatus": {
-      "PASS": 0,
-      "FAIL": 0,
+      "PASS": 1,
+      "FAIL": 1,
       "PARTIAL": 0,
-      "NOT_RUN": 208,
+      "NOT_RUN": 206,
       "UNKNOWN": 0
     },
     "byMachineStatus": {
-      "PASS": 0,
-      "FAIL": 0,
+      "PASS": 1,
+      "FAIL": 1,
       "PARTIAL": 0,
-      "NOT_RUN": 208,
+      "NOT_RUN": 206,
       "UNKNOWN": 0
     },
     "machineClass": 123,
     "signedClass": 85,
     "workPackageStatus": {
-      "WP-01": "NOT_RUN",
+      "WP-01": "FAIL",
       "WP-02": "NOT_RUN",
       "WP-03": "NOT_RUN",
       "WP-04": "NOT_RUN",
@@ -6587,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-09T03:28:32.162Z",
-  "gitHead": "c251a2bec5887e09daaa570e4a519abac3942a2e"
+  "generatedAt": "2026-12-11T12:52:25.756Z",
+  "gitHead": "1623aa4c62b4b27642f3c6980deb54e268356863"
 }

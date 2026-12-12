@@ -39,6 +39,8 @@ export interface CandidateProvenanceServiceDeps {
   sourceOf(runId: string): ProvenanceSource | null | undefined;
   authorize(principal: Principal, action: PlatformAction): void;
   now(): string;
+  /** 登记成功后的出口：宿主可据此发 knowledge 信号；不传即不发（默认 no-op）。 */
+  onRegistered?(input: { runId: string; artifactName: string; actor: string }): void;
 }
 
 /** 候选工件来源登记服务：登记、按候选重建来源链、按要求的段判定放行。 */
@@ -105,7 +107,9 @@ export function createCandidateProvenanceService(
       }
       const record = buildProvenance(source, artifactName);
       const row = store.register(runId, artifactName, record, actor, deps.now());
-      return viewOf(row.record, row.revision, row.registeredBy, row.registeredAt);
+      const view = viewOf(row.record, row.revision, row.registeredBy, row.registeredAt);
+      deps.onRegistered?.({ runId, artifactName, actor });
+      return view;
     },
 
     authorizeRead(principal) {

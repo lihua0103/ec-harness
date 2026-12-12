@@ -1,4 +1,6 @@
-/** 租约的两张表与写者围栏触发器（writer-lease-schema）。DDL 风格与 store.ts 现有建表一致。 */
+/** 租约的两张表与写者围栏触发器（writer-lease-schema）。DDL 风格与 store.ts 现有建表一致；
+ *  STRICT 已去掉（SQLite 专有，PG 不支持）；writer_handoffs.sequence 去掉 AUTOINCREMENT，
+ *  PG 侧自增由 pg/control-schema.sql 的 IDENTITY 提供。 */
 import { DatabaseSync } from 'node:sqlite';
 
 export const WRITER_LEASE_DDL = `
@@ -10,15 +12,15 @@ export const WRITER_LEASE_DDL = `
       heartbeat_at TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
       released_at TEXT
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS writer_handoffs(
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      sequence INTEGER PRIMARY KEY,
       from_owner TEXT,
       to_owner TEXT NOT NULL,
       epoch INTEGER NOT NULL,
       reason TEXT NOT NULL CHECK (reason IN ('acquired','released','expired','owner_dead')),
       at TEXT NOT NULL
-    ) STRICT;
+    );
 `;
 
 /** 在事务内执行两张租约表的 CREATE TABLE IF NOT EXISTS。副作用：可能建表。 */

@@ -20,6 +20,32 @@ var AUDIT_GENESIS = createHash("sha256").update("knowledge-audit-genesis-v12").d
 // src/snapshot-readonly.ts
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
+// src/consumption/form-promotion.ts
+var FORM_RANK = Object.freeze({
+  card: 0,
+  "decision-card": 1,
+  checklist: 1,
+  skill: 2
+});
+var KNOWLEDGE_FORMS = Object.freeze(["card", "decision-card", "checklist", "skill"]);
+
+// src/learning/learning-signal-dispatch.ts
+var LEARNING_SIGNAL_HYPOTHESIS = Object.freeze({
+  "run.failed": "FAILED",
+  "run.unknown": "UNKNOWN",
+  "qc.completed": "QC",
+  "business.clarified": "CORRECTION",
+  "run.succeeded": "SUCCEEDED"
+});
+
+// src/service.ts
+var PROJECTION_LEARNING_SIGNAL = Object.freeze({
+  "run.failed": "run.failed",
+  "run.succeeded": "run.succeeded",
+  "qc.completed": "qc.completed",
+  "business.clarified": "business.clarified"
+});
+
 // src/http.ts
 var SERVICE_ROUTES = /* @__PURE__ */ new Set([
   "/learning/capture-safe",

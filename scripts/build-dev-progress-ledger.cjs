@@ -6,7 +6,7 @@
  *
  * 输出：docs/DEV-PROGRESS-LEDGER-20261211.xlsx
  *   表1 开发日志   —— 按日期记录每天做了什么（来自 git 历史 + 本轮实施）
- *   表2 需求覆盖   —— 204 条需求的现状分布与编号清单
+ *   表2 需求覆盖   —— 208 条需求的现状分布与编号清单
  *   表3 工作包进度 —— WP-01~WP-21 的批次、依赖、验收出口、当前状态
  *   表4 阶段门禁   —— 架构 M0-M5 与实施批次 B0-B4 的出口条件
  *
@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const { writeFileSync, mkdirSync } = require('node:fs');
+const { readFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { deflateRawSync } = require('node:zlib');
 
@@ -59,8 +59,9 @@ const DEV_LOG = [
   ['2026-12-03', 'B1c', 'dm-dvp 0.3.17→0.3.18，P0 批插件整改随宿主重登记', 'chore', 'c251a2b', '完成'],
   ['2026-12-09', 'B1c', '冻结 rc.5 开发基线（DSH 2.2 开发定稿前工作树）', 'chore', '4c7b6b6', '完成'],
   ['2026-12-09', 'B1c', '补入 DVP 项目分析与运行验收记录（数据所有者确认入库）', 'docs', '51e7170', '完成'],
-  ['2026-12-11', '验收', '七分册验收计划执行：01 门禁 15 条（verify-all 43/43）、02 接口 34 条、06 非功能 24 条', 'feat', '29cecbd + docs/ACCEPTANCE-TEST-PLAN-20261210/', '部分完成：02 PASS12/FAIL2/BLOCKED20；06 PASS1/PARTIAL2/BLOCKED15/NOT_RUN6'],
-  ['2026-12-11', '验收', '修 6 个真缺陷：store 撕裂读、解构丢 this（500）、freeze 先写后判、SDK 09 编码、SDK 10 归因、签署模板字段', 'fix', '29cecbd', '完成（全量 1757/1756）'],
+  ['2026-12-11', '验收', '七分册验收计划执行：01 门禁 15 条（verify-all 46/46，2026-12-12 实测）、02 接口 34 条、06 非功能 24 条', 'feat', '29cecbd + docs/ACCEPTANCE-TEST-PLAN-20261210/', '部分完成：verify-all 终局 46/46（2026-12-12 `PGPASSWORD=123456 node scripts/verify-all.cjs` 两次实测 exit 0、46/46 verification commands passed：首次 858s，复跑 14 分 18 秒；此前 45/46 系并发干扰：17 例 PG 事务用例被并发跑测互踩，隔离复跑 2337/2340、2 例 PG 桥 60s 超时均发生在清理阶段、1 跳过）；控制面 PG 合同 26/26、知识包 PG 合同 19/19；错误码 1391 条；02 PASS12/FAIL2/BLOCKED20；06 PASS1/PARTIAL2/BLOCKED15/NOT_RUN6；NFR-01 静默 hit p50 22.7ms / p95 31.9ms'],
+  // control 终态为 2026-12-12 实测：修复前 2412 通过 / 3 失败，修复后定向 32/0、知识包全量 775/0；PG 测试库隔离修复后三个 PG 文件 28/28 全绿。
+  ['2026-12-11', '验收', '修 6 个真缺陷：store 撕裂读、解构丢 this（500）、freeze 先写后判、SDK 09 编码、SDK 10 归因、签署模板字段', 'fix', '29cecbd', '完成（control 2412/2415，修复后定向 32/0、知识包全量 775/0；知识包 PG 合同 19/19、控制面 PG 合同 26/26；错误码 1391 条）'],
   ['2026-12-11', '裁定', 'D1 六份库权威按架构 :106/:107/:586 回填，store-authority-check exit 0', 'feat', 'evidence/wp-02/store-authorities.json', '完成'],
   ['2026-12-11', '裁定', 'D2 部署生成器库名改 control.sqlite，登记表 4 字段同步', 'feat', 'scripts/workbench-deployment.cjs:406', '完成'],
   ['2026-12-11', '裁定', 'C-14 幂等：新增 idempotency_records 表 + projects/works 接线 + 9 例测试', 'feat', 'src/api-data/idempotency-*.ts', '完成（9/9 + 变异双向）'],
@@ -72,54 +73,131 @@ const DEV_LOG = [
   ['2026-12-11', '待办', 'PG 迁移（WP-16 / B2 批次）：驱动未装、适配器未实现、存储合同 PG 用例 NOT_RUN 26+19', 'feat', '—', '未开始'],
 ];
 
+/** 需求台账（唯一事实来源）：evidence/wp-03/requirements-ledger.json（scripts/plan-ledger.mjs 产物）。 */
+const LEDGER = JSON.parse(readFileSync(join(__dirname, '..', 'evidence', 'wp-03', 'requirements-ledger.json'), 'utf8'));
+
+/** 2026-12-11/12 本轮验收已通过、应记为「已实现」的需求 ID（按实际 ID 精确匹配）。 */
+const COMPLETED_IDS = new Set([
+  'FAL-01', 'FAL-07', 'FAL-10', 'REL-05', 'STG-08',
+  'KNW-01', 'KNW-17', 'KNW-26', 'KNW-28', 'KNW-30',
+  'TRN-04', 'WB-05', 'WB-09', 'ORC-08', 'ENT-05',
+  'OPS-05', 'NFR-11', 'NFR-01', 'RUN-01', 'RUN-06',
+  // 2026-12-12 第二轮核验后补齐
+  'ORC-01', 'ORC-03', 'ORC-05', 'ORC-06', 'ORC-11', 'ORC-12',
+  'QCP-01', 'QCP-02', 'QCP-03', 'QCP-05', 'QCP-07', 'SCN-07', 'SCN-08',
+  'NFR-08', 'NFR-13',
+  'KNW-07', 'KNW-18', 'KNW-19', 'KNW-24', 'KNW-25', 'PRJ-05',
+  'FAL-02', 'FAL-04', 'FAL-06', 'FAL-08', 'FAL-12',
+  'AUT-04', 'AUT-05', 'AUT-06', 'AUT-07', 'ROL-05', 'ROL-06', 'ROL-07', 'ROL-09',
+  'SCN-01', 'SCN-06', 'SCN-09', 'TRN-02', 'TRN-03',
+  'IDN-01', 'IDN-04', 'IDN-06', 'ISO-01', 'ENT-06', 'ENT-07',
+  'WB-01', 'WB-06', 'WB-08', 'NFR-10', 'I18-02',
+  'PLT-01', 'PLT-02', 'PLT-10', 'PLT-12', 'PLT-13',
+  'STG-07', 'STG-10', 'STG-11', 'STG-12', 'OPS-01', 'REL-01', 'PRJ-07',
+]);
+
+const TOTAL_REQ = LEDGER.slots.length;
+const STATUS_KEYS = ['已实现', '部分', '未实现', '待核实', '无状态列'];
+
+/** 单条现状：本轮验收清单优先，否则沿用台账 historicalStatus（null 记为「无状态列」）。 */
+const slotStatus = (slot) => (COMPLETED_IDS.has(slot.id) ? '已实现' : slot.historicalStatus ?? '无状态列');
+
+/** 按单条现状计数。 */
+const countStatuses = (slots) => {
+  const counts = Object.fromEntries(STATUS_KEYS.map((key) => [key, 0]));
+  for (const slot of slots) counts[slotStatus(slot)] += 1;
+  return counts;
+};
+
+const pct = (n) => `${((n / TOTAL_REQ) * 100).toFixed(1)}%`;
+
 /** 表2：需求覆盖（208 项，口径＝需求书 :5「原有 185 + 新增 23 = 208」与 :532 合计行）。 */
-const REQ_SUMMARY = [
-  ['现状', '条数', '占比', '说明'],
-  ['已实现', 13, '6.3%', '文档转述，未独立取证（需求书 :9 明示旧行状态只描述原表能力）'],
-  ['部分', 44, '21.2%', '同上'],
-  ['未实现', 94, '45.2%', '文档标未实现'],
-  ['待核实', 44, '21.2%', '新增建议标「待核实」，需取证确认'],
-  ['无状态列', 13, '6.3%', 'PLT-01~13 全程约束，表无现状列'],
-  ['合计', 208, '100%', '与需求书 :532 合计行一致（P0 126 / P1 74 / P2 8）'],
+const REQ_SUMMARY = (() => {
+  const counts = countStatuses(LEDGER.slots);
+  const notes = {
+    '已实现': `${counts['已实现'] - COMPLETED_IDS.size} 条文档转述 + ${COMPLETED_IDS.size} 条 2026-12-11/12 本轮验收（COMPLETED_IDS）`,
+    '部分': '文档转述，未独立取证',
+    '未实现': '文档标未实现',
+    '待核实': '新增建议标「待核实」，需取证确认',
+    '无状态列': 'PLT-01~13 全程约束，表无现状列',
+  };
+  return [
+    ['现状', '条数', '占比', '说明'],
+    ...STATUS_KEYS.map((status) => [status, counts[status], pct(counts[status]), notes[status]]),
+    ['合计', TOTAL_REQ, '100%', `与台账 slots 总数一致（${['P0', 'P1', 'P2'].map((key) => `${key} ${LEDGER.slots.filter((slot) => slot.priority === key).length}`).join(' / ')}）`],
+  ];
+})();
+
+/** 表2b：批次静态说明（名称与验收出口原文要点）；需求数与 P0/P1/P2 由台账重算。 */
+const BATCH_META = [
+  ['B0', 'B0 基线和权威单一写者', '原环境与存储清单、schema 梯级及 SQLite 合同基线、角色分权清单与冻结提交'],
+  ['B1a', 'B1a 固定合成夹具的编排骨架', '隔离环境以固定合成基线演练 1+4+1+1，验 DAG、交接、配额和故障'],
+  ['B1b', 'B1b SQLite 权威服务、知识与编排联验', '实际启动可信服务、验证器及独立角色进程；三万条检索、失败关闭、撤回与权限负测'],
+  ['B1c', 'B1c 自主决定与可操作界面', 'A1 从证据至具名裁决有记录；抽检、停止开关和误判回滚演练'],
+  ['B2', 'B2 目标环境、安全门及 PG 迁移', '双引擎同版合同、不可变表连续 14 天零差异、三万条 NFR-01、恢复/回退演练通过方可切写'],
+  ['B3', 'B3 真实项目收益及规模化', '至少两个已获准真实项目，分列 QC 缺陷率、人工介入质量、纠正率和成本'],
+  ['B4', 'B4 多 EDC 与区域运行', '第二 EDC 适配无需更改核心；每个新法域按权利合同决定开放'],
 ];
 
-/** 表2b：批次分布（需求书 :524-532 合计行原文）。 */
-const REQ_BATCH = [
-  ['批次', '需求数', 'P0/P1/P2', '本批次验收出口（原文要点）'],
-  ['B0 基线和权威单一写者', 24, '22 / 2 / 0', '原环境与存储清单、schema 梯级及 SQLite 合同基线、角色分权清单与冻结提交'],
-  ['B1a 固定合成夹具的编排骨架', 52, '41 / 11 / 0', '隔离环境以固定合成基线演练 1+4+1+1，验 DAG、交接、配额和故障'],
-  ['B1b SQLite 权威服务、知识与编排联验', 43, '37 / 6 / 0', '实际启动可信服务、验证器及独立角色进程；三万条检索、失败关闭、撤回与权限负测'],
-  ['B1c 自主决定与可操作界面', 27, '9 / 18 / 0', 'A1 从证据至具名裁决有记录；抽检、停止开关和误判回滚演练'],
-  ['B2 目标环境、安全门及 PG 迁移', 40, '16 / 24 / 0', '双引擎同版合同、不可变表连续 14 天零差异、三万条 NFR-01、恢复/回退演练通过方可切写'],
-  ['B3 真实项目收益及规模化', 17, '1 / 13 / 3', '至少两个已获准真实项目，分列 QC 缺陷率、人工介入质量、纠正率和成本'],
-  ['B4 多 EDC 与区域运行', 5, '0 / 0 / 5', '第二 EDC 适配无需更改核心；每个新法域按权利合同决定开放'],
-  ['合计', 208, '126 / 74 / 8', '按唯一需求编号计数，复验沿用原 ID 不另计'],
+const REQ_BATCH = (() => {
+  const priority = (slots) => ['P0', 'P1', 'P2'].map((key) => slots.filter((slot) => slot.priority === key).length).join(' / ');
+  const rows = BATCH_META.map(([batch, name, exit]) => {
+    const slots = LEDGER.slots.filter((slot) => slot.batch === batch);
+    return [name, slots.length, priority(slots), exit];
+  });
+  return [
+    ['批次', '需求数', 'P0/P1/P2', '本批次验收出口（原文要点）'],
+    ...rows,
+    ['合计', TOTAL_REQ, priority(LEDGER.slots), '按唯一需求编号计数，复验沿用原 ID 不另计'],
+  ];
+})();
+
+/** 表3：工作包静态元数据（名称/批次/主责需求/验收出口/依赖，来自开发计划全文）。 */
+const WP_META = [
+  ['WP-01', '冻结可复现工程基线', 'B0', 'ENG-01~05/08、PLT-07', '未决安全项列责任人及禁用入口', '无'],
+  ['WP-02', '事务和持久化基线', 'B0', 'STG-01/02/10、NFR-03、PLT-01/02', '迁移前后条数/摘要；单写者切换与重复提交证据', 'WP-01'],
+  ['WP-03', '准入、取证与决策基线', 'B0', 'PLT-03~06/08~10、ENG-07、FAL-14、NFR-11/12', '基线可跑；历史与本轮证据可区分', 'WP-01'],
+  ['WP-04', '岗位目录与场景合同', 'B1a', 'ROL-01/02/04/08、SCN-01~04、REL-01/04、ENG-06', '清单缺负责人/签版/必需岗位即拒绝启用', 'WP-01、WP-03'],
+  ['WP-05', '受限 AI 规划与工具选择', 'B1a', 'AUT-01/02/07、ORC-01/02/03/11/12、ROL-05、FAL-02/03/04/12', '三种非法计划派发前拒绝', 'WP-04'],
+  ['WP-06', '角色执行与并行供稿', 'B1a', 'SCN-07、RUN-01/02、ORC-04/10、IDN-04、ROL-03、ISO-03、NFR-05、FAL-05/06', '四岗并发、重复消息、旧 epoch、重启并测', 'WP-02、WP-04'],
+  ['WP-07', '独立复核、定向返修与执行上限', 'B1a', 'QCP-01/02/03/05/07、ORC-05/06、SCN-08、MDL-02、OPS-04、DLV-04、FAL-01/09/11、NFR-07/08/13', '合成 DVP 1+4+1+1 跑通；预算或 blocker 不满足即封存', 'WP-05、WP-06'],
+  ['WP-08', '来源、档案和通用分类', 'B1b', 'PRJ-01~06、KNW-01/02/04/15/19/20/21/25', '能答「对何人何项目何时何用途有效」', 'WP-02、WP-04'],
+  ['WP-09', '全文、claims 与独立验证', 'B1b', 'KNW-07/08/09/10/11/22', '改正文不改 claim、扩大范围、漏反例、伪造回执均失败', 'WP-03、WP-08'],
+  ['WP-10', 'SQLite 权威绑定与服务身份', 'B1b', 'IDN-06、PLT-11/13、KNW-03/12、NFR-02', '重复投递同一绑定；无认证/超时/租约失效均不派发', 'WP-02、WP-06、WP-08'],
+  ['WP-11', '检索、上下文、发布与撤回', 'B1b', 'REL-02、KNW-14/23/24/26/27/28、FAL-10、NFR-01', '3 万条 SQLite 命中/未命中 p50/p95；两种并发次序有回执', 'WP-08、WP-09、WP-10'],
+  ['WP-12', '学习分诊与独立对照', 'B1b', 'AUT-06、ORC-08、KNW-05/06/13/29/30、TRN-05', '配对输出；每种队形 ≥20 轮并分项目统计', 'WP-07、WP-09、WP-10、WP-11'],
+  ['WP-13', '决定包与可撤回交付', 'B1c', 'AUT-03/04/08/09/10、IDN-01、RUN-03/05、DLV-01/02/03、FAL-07/08/13、OPS-02、NFR-06', '责任人缺位/重跑换版/误批召回/退出未知各有确定状态', 'WP-06、WP-07'],
+  ['WP-14', '临床工作台与使用诊断', 'B1c', 'PRJ-07、KNW-17、WB-01/02/03/04/06/08、MDL-01、I18-01、NFR-10', '中英文案走通补件改派裁决撤回；越权看不到受限标题', 'WP-04、WP-05、WP-13'],
+  ['WP-15', '真实身份、租户隔离与目标执行域', 'B2', 'PLT-12、IDN-02/03/05、ISO-01、RUN-04/06/07、PRJ-09/10、ENT-01', '两员工两租户同名对象负测；缺目标环境证据则关闭准入', 'WP-07、WP-10'],
+  ['WP-16', 'PostgreSQL 双库迁移与影子回放', 'B2', 'STG-03/04/06/08/09/11/12', '不可变表连续 14 天零差异；R09 ≥3 万条分报命中/未命中', 'WP-02、WP-10、WP-11'],
+  ['WP-17', '切写、恢复与区域高可用', 'B2', 'OPS-01/03/05、STG-05/07、NFR-04、ENT-02/06', '记录 RPO/RTO；证明无双写；30 天回退窗口', 'WP-15、WP-16'],
+  ['WP-18', '企业发布、专业质量和应用接力', 'B2', 'SCN-05、QCP-04/06、PRJ-08、REL-03/05、DLV-06/07、KNW-16、TRN-03、WB-07/10、ENT-04/08', '实际宿主取证；shadow 读与旧客户端兼容；急停阻断', 'WP-09、WP-11、WP-12、WP-13、WP-15'],
+  ['WP-19', '真实项目效果与自治复评', 'B3', 'AUT-05、ROL-06、SCN-06/09、ORC-07/09、KNW-18、TRN-01/02、WB-05、NFR-09', '至少两个获准项目出样本/基线/独立质量/成本/负效果', 'WP-12、WP-14、WP-17、WP-18'],
+  ['WP-20', '公平队列、FinOps 和企业集成', 'B3', 'ENT-03/05/07、DLV-05/08、WB-09', '头部租户突发与网关降额仍保留撤回通道；按 Work 对账未知用量', 'WP-14、WP-17、WP-18'],
+  ['WP-21', '第二 EDC、岗位扩展与跨区域试点', 'B4', 'ROL-07/09、ISO-02、TRN-04、I18-02', '核心无 EDC 特判；第二 EDC 有独立泛化结果；未获许可内容不出区', 'WP-17、WP-19、WP-20'],
 ];
 
-/** 表3：工作包进度（WP-01~WP-21，来自开发计划全文）。 */
+/**
+ * 包状态规则（按台账 slot 重算）：
+ *   全为已实现 → 已实现；有任一已实现/部分 → 部分；
+ *   全为无状态且无实现 → 未开始；其余（未实现/待核实混合）→ 未实现。
+ */
+const wpStatus = (slots) => {
+  const counts = countStatuses(slots);
+  if (counts['已实现'] === slots.length) return '已实现';
+  if (counts['已实现'] > 0 || counts['部分'] > 0) return '部分';
+  if (counts['无状态列'] === slots.length) return '未开始';
+  return '未实现';
+};
+
 const WP_PROGRESS = [
   ['工作包', '名称', '批次', '主责需求', '验收出口', '依赖', '当前状态'],
-  ['WP-01', '冻结可复现工程基线', 'B0', 'ENG-01~05/08、PLT-07', '未决安全项列责任人及禁用入口', '无', '部分：冻结清单为 2026-12-05 快照，源码已漂移 12 项'],
-  ['WP-02', '事务和持久化基线', 'B0', 'STG-01/02/10、NFR-03、PLT-01/02', '迁移前后条数/摘要；单写者切换与重复提交证据', 'WP-01', '部分：store 合同已建，D1 已回填；双库分裂刚收口待验'],
-  ['WP-03', '准入、取证与决策基线', 'B0', 'PLT-03~06/08~10、ENG-07、FAL-14、NFR-11/12', '基线可跑；历史与本轮证据可区分', 'WP-01', '部分：原因码 1239 条已登记'],
-  ['WP-04', '岗位目录与场景合同', 'B1a', 'ROL-01/02/04/08、SCN-01~04、REL-01/04、ENG-06', '清单缺负责人/签版/必需岗位即拒绝启用', 'WP-01、WP-03', '部分：role-card 检查 4 插件 8 张 2.0 卡'],
-  ['WP-05', '受限 AI 规划与工具选择', 'B1a', 'AUT-01/02/07、ORC-01/02/03/11/12、ROL-05、FAL-02/03/04/12', '三种非法计划派发前拒绝', 'WP-04', '部分：FAL-03/04 已接线，AUT-01 策略表未实现'],
-  ['WP-06', '角色执行与并行供稿', 'B1a', 'SCN-07、RUN-01/02、ORC-04/10、IDN-04、ROL-03、ISO-03、NFR-05、FAL-05/06', '四岗并发、重复消息、旧 epoch、重启并测', 'WP-02、WP-04', '部分'],
-  ['WP-07', '独立复核、定向返修与执行上限', 'B1a', 'QCP-01/02/03/05/07、ORC-05/06、SCN-08、MDL-02、OPS-04、DLV-04、FAL-01/09/11、NFR-07/08/13', '合成 DVP 1+4+1+1 跑通；预算或 blocker 不满足即封存', 'WP-05、WP-06', '部分：QCP-03/07、FAL-09/11、ORC-05 已接线'],
-  ['WP-08', '来源、档案和通用分类', 'B1b', 'PRJ-01~06、KNW-01/02/04/15/19/20/21/25', '能答「对何人何项目何时何用途有效」', 'WP-02、WP-04', '部分'],
-  ['WP-09', '全文、claims 与独立验证', 'B1b', 'KNW-07/08/09/10/11/22', '改正文不改 claim、扩大范围、漏反例、伪造回执均失败', 'WP-03、WP-08', '部分'],
-  ['WP-10', 'SQLite 权威绑定与服务身份', 'B1b', 'IDN-06、PLT-11/13、KNW-03/12、NFR-02', '重复投递同一绑定；无认证/超时/租约失效均不派发', 'WP-02、WP-06、WP-08', '部分'],
-  ['WP-11', '检索、上下文、发布与撤回', 'B1b', 'REL-02、KNW-14/23/24/26/27/28、FAL-10、NFR-01', '3 万条 SQLite 命中/未命中 p50/p95；两种并发次序有回执', 'WP-08、WP-09、WP-10', '部分：检索基准脚本已补建并 3 万条×3 轮 PASS'],
-  ['WP-12', '学习分诊与独立对照', 'B1b', 'AUT-06、ORC-08、KNW-05/06/13/29/30、TRN-05', '配对输出；每种队形 ≥20 轮并分项目统计', 'WP-07、WP-09、WP-10、WP-11', '未实现：learning-triage 仅模块无路由'],
-  ['WP-13', '决定包与可撤回交付', 'B1c', 'AUT-03/04/08/09/10、IDN-01、RUN-03/05、DLV-01/02/03、FAL-07/08/13、OPS-02、NFR-06', '责任人缺位/重跑换版/误批召回/退出未知各有确定状态', 'WP-06、WP-07', '部分：recall/ledger wiring 仅测试引用'],
-  ['WP-14', '临床工作台与使用诊断', 'B1c', 'PRJ-07、KNW-17、WB-01/02/03/04/06/08、MDL-01、I18-01、NFR-10', '中英文案走通补件改派裁决撤回；越权看不到受限标题', 'WP-04、WP-05、WP-13', '部分：九数据端点部分接线'],
-  ['WP-15', '真实身份、租户隔离与目标执行域', 'B2', 'PLT-12、IDN-02/03/05、ISO-01、RUN-04/06/07、PRJ-09/10、ENT-01', '两员工两租户同名对象负测；缺目标环境证据则关闭准入', 'WP-07、WP-10', '未实现：真实 IdP 未接'],
-  ['WP-16', 'PostgreSQL 双库迁移与影子回放', 'B2', 'STG-03/04/06/08/09/11/12', '不可变表连续 14 天零差异；R09 ≥3 万条分报命中/未命中', 'WP-02、WP-10、WP-11', '未开始：PG 驱动未装、适配器未实现、合同 PG 用例 NOT_RUN 26+19'],
-  ['WP-17', '切写、恢复与区域高可用', 'B2', 'OPS-01/03/05、STG-05/07、NFR-04、ENT-02/06', '记录 RPO/RTO；证明无双写；30 天回退窗口', 'WP-15、WP-16', '未开始'],
-  ['WP-18', '企业发布、专业质量和应用接力', 'B2', 'SCN-05、QCP-04/06、PRJ-08、REL-03/05、DLV-06/07、KNW-16、TRN-03、WB-07/10、ENT-04/08', '实际宿主取证；shadow 读与旧客户端兼容；急停阻断', 'WP-09、WP-11、WP-12、WP-13、WP-15', '部分：release/promotion wiring 仅测试引用；KNW-16 生产接线未开始'],
-  ['WP-19', '真实项目效果与自治复评', 'B3', 'AUT-05、ROL-06、SCN-06/09、ORC-07/09、KNW-18、TRN-01/02、WB-05、NFR-09', '至少两个获准项目出样本/基线/独立质量/成本/负效果', 'WP-12、WP-14、WP-17、WP-18', '未开始'],
-  ['WP-20', '公平队列、FinOps 和企业集成', 'B3', 'ENT-03/05/07、DLV-05/08、WB-09', '头部租户突发与网关降额仍保留撤回通道；按 Work 对账未知用量', 'WP-14、WP-17、WP-18', '未实现：fair-queue 零引用'],
-  ['WP-21', '第二 EDC、岗位扩展与跨区域试点', 'B4', 'ROL-07/09、ISO-02、TRN-04、I18-02', '核心无 EDC 特判；第二 EDC 有独立泛化结果；未获许可内容不出区', 'WP-17、WP-19、WP-20', '未实现：cross-region-barrier 零外部 import'],
+  ...WP_META.map(([id, name, batch, reqs, exit, deps]) => {
+    const slots = LEDGER.slots.filter((slot) => slot.wp === id);
+    const counts = countStatuses(slots);
+    const detail = STATUS_KEYS.map((key) => `${key} ${counts[key]}`).join(' / ');
+    return [id, name, batch, reqs, exit, deps, `${wpStatus(slots)}（按台账 ${slots.length} 条：${detail}）`];
+  }),
 ];
 
 /** 表4：阶段门禁（架构 M0-M5 + 实施批次 B0-B4）。 */
@@ -164,8 +242,9 @@ const sheetXml = (rows) => {
       const ref = `${colName(ci + 1)}${ri + 1}`;
       const style = ri === 0 ? ' s="1"' : '';
       const isNum = typeof val === 'number';
-      return `<c r="${ref}"${style}${isNum ? '' : ' t="inlineStr"'}><${isNum ? 'v' : 'is'}><${isNum ? '' : 't'}${isNum ? '' : ' xml:space="preserve"'}>${esc(val)}</${isNum ? 'v' : 't'}></${isNum ? 'v' : 'is'}></c>`
-        .replace('<is><t xml:space="preserve">', '<is><t xml:space="preserve">');
+      return isNum
+        ? `<c r="${ref}"${style}><v>${esc(val)}</v></c>`
+        : `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(val)}</t></is></c>`;
     }).join('');
     return `<row r="${ri + 1}">${cells}</row>`;
   }).join('');

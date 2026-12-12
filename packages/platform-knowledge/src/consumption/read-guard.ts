@@ -5,6 +5,7 @@
  */
 import { decideConsumption } from './license.js';
 import type { ConsumptionDenyCode, ConsumptionLicense } from './license.js';
+import { decideCrossRegionConsumption, type CrossRegionConsumptionRequest } from '../residency/cross-region-barrier.js';
 import type { RevisionLifecycleRecord } from './consumption-store.js';
 import type { KnowledgeRecord, State } from '../schema.js';
 
@@ -19,7 +20,9 @@ export interface ConsumptionConsumer {
 export interface ConsumptionDenial {
   knowledgeId: string;
   revision: number;
-  code: ConsumptionDenyCode | 'KNOWLEDGE_CONSUMER_REQUIRED';
+  code: ConsumptionDenyCode | 'KNOWLEDGE_CONSUMER_REQUIRED' | 'KNOWLEDGE_CROSS_REGION_DENIED';
+  /** KNW-25：跨区屏障拒绝时的屏障原因码（LOG_INVALID / NOT_APPROVED / …）。 */
+  reason?: string;
 }
 
 /** 记录状态 → 生命周期值（KNW-22 口径）：ACTIVE → ACTIVE、REVOKED → WITHDRAWN、其余 → CANDIDATE。 */
@@ -45,10 +48,21 @@ export function consumableRecords<T extends { knowledgeId: string; revision: num
   lifecycleOf(knowledgeId: string, revision: number): RevisionLifecycleRecord | undefined;
   licensesOf(knowledgeId: string, revision: number): readonly ConsumptionLicense[];
   audiencePublishedOf(knowledgeId: string, revision: number): boolean;
+  /** KNW-25：跨区屏障端口——对获准跨区副本返回条目/台账/策略/权威水位；未接线或非跨区条目不返回。 */
+  barrierOf?(knowledgeId: string, revision: number): Omit<CrossRegionConsumptionRequest, 'at'> | undefined;
 }): { allowed: readonly T[]; denied: readonly ConsumptionDenial[] } {
   const allowed: T[] = [];
   const denied: ConsumptionDenial[] = [];
   for (const entry of input.records) {
+    // KNW-25：放行前先过跨区屏障；未获准副本直接拒绝并记录屏障原因（失败关闭）。
+    const barrier = input.barrierOf?.(entry.knowledgeId, entry.revision);
+    if (barrier) {
+      const verdict = decideCrossRegionConsumption({ ...barrier, at: input.at });
+      if (!verdict.ok) {
+        denied.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, code: 'KNOWLEDGE_CROSS_REGION_DENIED', reason: verdict.code });
+        continue;
+      }
+    }
     const licenses = input.licensesOf(entry.knowledgeId, entry.revision);
     // 无许可记录：不在消费许可约束范围内。
     if (licenses.length === 0) {

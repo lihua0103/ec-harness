@@ -1,5 +1,7 @@
 # 安全、数据与临床治理
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 日期：2026-11-25 · 对应交付 5 · 状态：目标治理设计，不是安全审计结论、临床批准或 GxP/Part 11 合规声明。
 
 依据：总体架构（仓库原位 `DSH-PLATFORM-TARGET-ARCHITECTURE.md`）、能力生命周期（仓库原位 `DSH-PLATFORM-CAPABILITY-LIFECYCLE.md`）、[身份与数据契约](ENTERPRISE-IDENTITY-AND-DATA-CONTRACT.md)、[运行合同](PLATFORM-RUN-LIFECYCLE-CONTRACT.md)、[发布合同](PLATFORM-APPLICATION-RELEASE-CONTRACT.md)、ADR-0001/0003/0004。证据缺口见上下文清单（仓库原位 `DSH-PLATFORM-CONTEXT-AND-OPEN-QUESTIONS.md`）；历史工程测试不替代目标环境验收。

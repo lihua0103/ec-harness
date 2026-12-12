@@ -1,5 +1,5 @@
-// FAL-14 失败原因码扫描：只识别两种登记过的写法（Error 构造第一参数、对象字面量 code 属性），
-// 不把普通大写单词、枚举常量或无下划线短串算作码。
+// FAL-14 失败原因码扫描：只识别两种登记过的写法（Error 构造第一参数、对象字面量 code/faultCode
+// 属性），不把普通大写单词、枚举常量或无下划线短串算作码。
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -9,8 +9,8 @@ const SKIPPED_DIRECTORIES = new Set(['lib', 'node_modules', 'tests']);
 const CODE_SHAPE = /^[A-Z][A-Z0-9]+(_[A-Z0-9]+)+$/;
 // Error 构造第一参数：new XxxError('…')，含裸 new Error('…')；构造名单独校验。
 const ERROR_FIRST_ARGUMENT = /\bnew\s+([A-Za-z_$][\w$]*)\s*\(\s*(['"])([A-Z][A-Z0-9_]*)\2/g;
-// 对象字面量 code 属性：code: '…' 或 code: "…"。
-const CODE_PROPERTY = /\bcode\s*:\s*(['"])([A-Z][A-Z0-9_]*)\1/g;
+// 对象字面量 code 属性：code: '…' 或 code: "…"；异常目录用 faultCode: '…' 登记同一个码。
+const CODE_PROPERTY = /\b(?:faultCode|code)\s*:\s*(['"])([A-Z][A-Z0-9_]*)\1/g;
 
 /** 构造名以 Error 结尾才视为错误构造（排除 new URL/new Date 等非错误类型）。 */
 function isErrorConstructor(name) {

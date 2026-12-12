@@ -18,6 +18,7 @@ export * from './identity-scope.js';
 export * from './evidence.js';
 export * from './preferences.js';
 export * from './learning.js';
+export * from './learning/learning-signal-dispatch.js';
 export * from './feedback.js';
 export { KnowledgeStore, searchText, AUDIT_GENESIS, auditEventHash, AUDIT_ANCHOR_INTERVAL } from './store.js';
 export type {
@@ -50,6 +51,7 @@ export * from './knowledge-seeds.js';
 export * from './access.js';
 export * from './binding.js';
 export * from './retrieval.js';
+export * from './context-assembly.js';
 export * from './consume.js';
 export {
   createKnowledgeServiceServer,

@@ -29,6 +29,15 @@ export const SCENARIO_PLAN_REVIEWER_MISSING = 'SCENARIO_PLAN_REVIEWER_MISSING';
 export const SCENARIO_PLAN_EXPERT_MISSING = 'SCENARIO_PLAN_EXPERT_MISSING';
 export const SCENARIO_PLAN_FORMATION_UNSUPPORTED = 'SCENARIO_PLAN_FORMATION_UNSUPPORTED';
 
+/** 场景成本上限判定结果：用量或上限未声明时 UNKNOWN，不以 0 顶替。 */
+export type ScenarioCostVerdict = 'WITHIN' | 'EXCEEDED' | 'UNKNOWN';
+
+/** 场景成本上限判定：成本或上限未知时给 UNKNOWN；超过上限给 EXCEEDED，恰好等于上限仍算 WITHIN。 */
+export function scenarioCostVerdict(cost: number | null, costCap: number | undefined): ScenarioCostVerdict {
+  if (cost === null || costCap === undefined) return 'UNKNOWN';
+  return cost > costCap ? 'EXCEEDED' : 'WITHIN';
+}
+
 /** 非合著队形的岗位由调用方指定；producer/learner 缺省回落到 scenario.requiredRoles[0]。 */
 export interface PlanRoleAssignment {
   producerRoleId?: string;
@@ -216,13 +225,25 @@ const planBudget = (overrides: Partial<PlanBudget> | undefined, stepCount: numbe
   return { ...merged, maxSteps: Math.max(merged.maxSteps, stepCount) };
 };
 
-/** 入口：按场景队形生成计划；计划字段与步骤全部取本模块的固定口径。 */
+/** 入口：按场景队形生成计划；计划字段与步骤全部取本模块的固定口径。
+ *  ORC-06：场景声明了预算时，单步预算与计划总量上限取场景声明；显式入参仍优先。 */
 export function planFromScenario(input: PlanFromScenarioInput): OrchestrationPlan {
+  const scenarioBudget = input.scenario.budget;
+  const stepBudget = input.stepBudget
+    ?? (scenarioBudget === undefined
+      ? DEFAULT_STEP_BUDGET
+      : { tokens: scenarioBudget.maxTokensPerStep, durationMs: scenarioBudget.maxWallMs });
   const steps = stepsForFormation(
     formationForScenario(input.scenario),
     input,
-    input.stepBudget ?? DEFAULT_STEP_BUDGET,
+    stepBudget,
   );
+  const budgetOverrides: Partial<PlanBudget> = {
+    ...(scenarioBudget === undefined
+      ? {}
+      : { maxTokens: scenarioBudget.maxTotalTokens, maxDurationMs: scenarioBudget.maxWallMs }),
+    ...(input.budget ?? {}),
+  };
   return {
     schema: 'dsh.orchestration-plan/1',
     planId: input.planId,
@@ -232,7 +253,7 @@ export function planFromScenario(input: PlanFromScenarioInput): OrchestrationPla
     ...(input.changeReason === undefined ? {} : { changeReason: input.changeReason }),
     predicateRegistryRevision: PLAN_FROM_SCENARIO_PREDICATES,
     steps,
-    budget: planBudget(input.budget, steps.length),
+    budget: planBudget(budgetOverrides, steps.length),
   };
 }
 

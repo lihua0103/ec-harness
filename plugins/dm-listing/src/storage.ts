@@ -1,12 +1,15 @@
-/** Durable, owner-scoped synthetic task state with optimistic transactions. Not a data sandbox. */
+/** Owner-scoped synthetic task state with optimistic transactions. Not a data sandbox.
+ *  ADR-0007 D2 / STG-09：权威状态是 outbox 工件 task-outbox.jsonl，`tasks.sqlite` 只是可重建缓存。 */
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { ListingError } from './workbook.js';
+import { TaskStateOutbox, TASK_STATE_KIND } from './task-outbox.js';
 
 export interface Snapshot { id: string; revision: number; payload: string; }
 export class TaskStore {
   private readonly db: DatabaseSync;
+  private readonly outbox: TaskStateOutbox;
   private closed = false;
   private closing = false;
   private operations = 0;
@@ -23,6 +26,7 @@ export class TaskStore {
     if (lstatSync(root).isSymbolicLink()) throw new ListingError('STORE_PATH_CHANGED');
     let db: DatabaseSync | undefined;
     try {
+      this.outbox = new TaskStateOutbox(root);
       const path = join(root, 'tasks.sqlite');
       try { if (lstatSync(path).isSymbolicLink()) throw new ListingError('STORE_PATH_CHANGED'); }
       catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
@@ -34,6 +38,8 @@ export class TaskStore {
         CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, owner TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0), payload TEXT NOT NULL) STRICT;
         CREATE TABLE IF NOT EXISTS task_events (sequence INTEGER PRIMARY KEY, task_id TEXT NOT NULL, owner TEXT NOT NULL, revision INTEGER NOT NULL, operation TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
         PRAGMA user_version=1; COMMIT;`);
+      // 缓存丢失或落后时从 outbox 工件重建；缓存里有而工件缺失的行保持原样。
+      this.outbox.hydrate(db);
       this.db = db;
     } catch (error) {
       try { db?.close(); } finally { }
@@ -60,6 +66,9 @@ export class TaskStore {
         if (Number(result.changes) !== 1) throw new ListingError('TASK_VERSION_STALE');
       }
       this.db.prepare('INSERT INTO task_events(task_id,owner,revision,operation,created_at) VALUES(?,?,?,?,?)').run(id, this.owner, revision, operation, new Date().toISOString());
+      // 先落权威 outbox 工件再提交缓存：工件写失败则缓存回滚；缓存提交失败可由下次 hydrate 补回。
+      this.outbox.append({ messageId: `${TASK_STATE_KIND}:${this.owner}:${id}:${revision}`, kind: TASK_STATE_KIND,
+        taskId: id, owner: this.owner, revision, operation, payload, createdAt: new Date().toISOString() });
       this.db.exec('COMMIT');
       return revision;
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }

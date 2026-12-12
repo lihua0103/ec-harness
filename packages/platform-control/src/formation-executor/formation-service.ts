@@ -11,10 +11,18 @@ import type { RunRecord } from '../store.js';
 import type { FormationSnapshot } from '../formation-store.js';
 import type { OrchestrationPlanRecord } from '../orchestration-plan-store.js';
 import { planCanonicalJson, planDigestOf } from '../orchestration-plan-digest.js';
-import { formationForScenario } from '../scenarios/formations.js';
+import { formationForScenario, assertRoleBounds } from '../scenarios/formations.js';
 import { planFromScenario } from '../scenarios/plan-from-scenario.js';
 import type { Scenario } from '../scenarios/scenario-schema.js';
-import { budgetExhausted, planBudgetDegradation } from '../autonomy/budget-degrade-wiring.js';
+import {
+  budgetExhausted,
+  budgetExhaustionReason,
+  multiplierCapOf,
+  planBudgetDegradation,
+} from '../autonomy/budget-degrade-wiring.js';
+import { contextBudgetFor, segment, type ContextBudgetConfig } from '../orchestration/context-budget.js';
+import { evaluatePlan } from '../orchestration/plan-evaluation.js';
+import { validatePlan } from '../orchestration/plan-validator.js';
 import {
   degradeExhaustedSteps,
   dispatchStepRuns,
@@ -68,6 +76,26 @@ export interface FormationServiceDeps extends FormationPortsDeps {
   defaultScenarioIdOf(workId: string): string | undefined;
   /** 落一条控制面审计（主体/动作/对象/详情）。 */
   audit(actorId: string, action: string, target: string, details: Record<string, unknown>): void;
+  /** 该 Work 已上报用量的 token 合计（input+output）；无报告或非全部 COMPLETE 返回 undefined，
+   *  不填 0（NFR-13 token 账本读口）。 */
+  usageTokensForWork?(workId: string): number | undefined;
+  /** SCN-08：该 Work 按角色聚合的 token（input+output）；某角色用量未知时不写该键，缺省视为未知。 */
+  usageTokensByRoleForWork?(workId: string): Readonly<Record<string, number>> | undefined;
+  /** ORC-12：该 Work 当前参与调度的计划版本；未注入时不做评估后重规划（只写审计）。 */
+  orchestrationPlanActive?(workId: string): OrchestrationPlanRecord | undefined;
+  /** ORC-12：该 Work 的全部计划版本（升序）；重规划查重用。 */
+  orchestrationPlanList?(workId: string): OrchestrationPlanRecord[];
+  /** ORC-12：计划状态 CAS（把旧版置 SUPERSEDED）；未注入时不做评估后重规划。 */
+  orchestrationPlanStatusSet?(
+    planId: string,
+    version: number,
+    status: OrchestrationPlanRecord['status'],
+    expected: OrchestrationPlanRecord['status'],
+  ): boolean;
+  /** 岗位字典查询（ORC-01 派发前校验）；未注入时按“岗位存在”放行。 */
+  roleExists?(roleId: string): boolean;
+  /** 按角色的上下文预算覆盖（ORC-11）；未注入时用文档化默认值。 */
+  contextBudgetOverrides?: Readonly<Record<string, ContextBudgetConfig>>;
   /** 队形执行开关（部署配置 formation.enabled）；关闭时所有入口零操作。 */
   enabled(): boolean;
 }
@@ -116,6 +144,59 @@ const errorCodeOf = (error: unknown): string => {
   return 'UNKNOWN';
 };
 
+/** SCN-08 的按角色+步骤 token 事实：只承载纯计算，泵据此判断场景声明上限。
+ *  declared 表示场景是否声明了预算；overStepCap 只在声明 maxTokensPerStep 且某角色用量超限时为真；
+ *  某角色用量未知（undefined）时该步 tokens 不写键、totalTokens 为 undefined，不以 0 冒充。 */
+export interface RoleStepBudgetFacts {
+  declared: boolean;
+  byStep: Array<{ stepId: string; roleId: string; tokens?: number }>;
+  totalTokens?: number;
+  overStepCap: boolean;
+}
+
+/** 用途：按「角色+步骤」归集 token 并对照场景声明的单步上限。纯函数，不改入参、不读时钟。
+ *  参数：plan 取步骤号与角色；usageByRole 为角色到 token 的映射；scenarioBudget 为场景声明。
+ *  返回：每步用量、合计（全已知时）与是否越过单步上限。 */
+export function roleStepBudgetFacts(
+  plan: { steps: ReadonlyArray<{ stepId: string; roleId: string }> },
+  usageByRole: Readonly<Record<string, number>> | undefined,
+  scenarioBudget: Scenario['budget'] | undefined,
+): RoleStepBudgetFacts {
+  const byStep = plan.steps.map((step) => {
+    const tokens = usageByRole?.[step.roleId];
+    return { stepId: step.stepId, roleId: step.roleId, ...(tokens === undefined ? {} : { tokens }) };
+  });
+  const allKnown = byStep.every((entry) => entry.tokens !== undefined);
+  const totalTokens = allKnown ? byStep.reduce((sum, entry) => sum + (entry.tokens ?? 0), 0) : undefined;
+  const limit = scenarioBudget?.maxTokensPerStep;
+  const overStepCap = limit !== undefined
+    && byStep.some((entry) => entry.tokens !== undefined && entry.tokens > limit);
+  return { declared: scenarioBudget !== undefined, byStep, ...(totalTokens === undefined ? {} : { totalTokens }), overStepCap };
+}
+
+/** ORC-12 的重规划判定：评估结果非 PENDING 且尚无记录该结果的新修订时，给出下一版本。
+ *  marker 带评估状态；shouldRevise 为假时不写库。纯函数，不改入参。 */
+export interface PlanRevisionDecision {
+  shouldRevise: boolean;
+  marker: string;
+  nextVersion: number;
+}
+
+/** 用途：评估结果变化时是否生成新计划修订。
+ *  参数：plan 为当前计划；records 为该 Work 已有计划版本；state 为本次评估状态。
+ *  返回：marker、下一版本号与是否应生成。 */
+export function planRevisionDecision(
+  plan: { planId: string; version: number },
+  records: ReadonlyArray<{ planId: string; version: number; changeReason: string | null }>,
+  state: 'ACHIEVED' | 'NEEDS_MORE' | 'PENDING' | 'STOP',
+): PlanRevisionDecision {
+  const marker = `plan-evaluation:${state}`;
+  const samePlan = records.filter((record) => record.planId === plan.planId);
+  const nextVersion = samePlan.reduce((max, record) => Math.max(max, record.version), plan.version) + 1;
+  const alreadyRecorded = records.some((record) => record.planId === plan.planId && record.changeReason === marker);
+  return { shouldRevise: state !== 'PENDING' && !alreadyRecorded, marker, nextVersion };
+}
+
 /** 用途：装配队形服务；全部落库与建 Run 都经 deps，模块自身不接触存储。
  *  参数：deps 为服务依赖。
  *  返回：start / get / pump / onRunTerminal 四个入口。 */
@@ -143,6 +224,23 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     const formationId = input.formationId ?? `form-${randomUUID()}`;
     const plan = input.plan ?? planFromScenario({ scenario, planId: `plan-${formationId}`, version: 1 });
     const formationKind = formationForScenario(scenario);
+    // 角色上下限沿用场景侧稳定码（SCENARIO_ROLE_*），先于计划校验执行；计划校验只兜非角色问题。
+    assertRoleBounds(
+      scenario,
+      [...new Set(plan.steps.map((step) => step.roleId))],
+      deps.roleExists ?? (() => true),
+    );
+    // ORC-01：派发前重新校验计划（版本/步骤号/依赖/角色范围）；不通过即稳定码拒绝，不建队形。
+    const planCheck = validatePlan(plan, {
+      roleExists: deps.roleExists ?? (() => true),
+      ...(scenario.allowedRoles === undefined ? {} : { allowedRoles: scenario.allowedRoles }),
+    });
+    if (!planCheck.ok) {
+      throw new PlatformError(
+        'ORCHESTRATION_PLAN_INVALID',
+        planCheck.problems.map((problem) => `${problem.code}:${problem.stepId ?? '-'}`).join(','),
+      );
+    }
     // 计划按 (planId, version) 不可变入库：已存在就复用，否则以本次摘要与规范文档落一版。
     if (deps.orchestrationPlanGet(plan.planId, plan.version) === undefined) {
       deps.orchestrationPlanInsert({
@@ -205,23 +303,48 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
       const formationId = snapshot.formation.formationId;
       try {
         const ports = createFormationPorts(deps, { initiator: initiatorOf(snapshot), principal });
+        /** ORC-11：本次泵为待派发步骤算出的强制分段，随步骤 Run 输入冻结。 */
+        let contextSegmentsByStep: Record<string, readonly unknown[]> | undefined;
         // FAL-09：预算耗尽即按内核顺序降级（先停会诊、再停第二轮自修、再停可降级供稿）。
         // used.steps 取已到终态的步骤数（不按 attempts 求和，重试不重复计数）；
-        // token 用量账本尚未接入控制面，tokens 传 0，该维度判据当前不生效；
+        // token 取该 Work 的用量报告合计，未上报（UNKNOWN/PARTIAL）时记 0，该维度不判；
         // 时长按队形创建时刻到本次泵的墙钟差计。
+        // NFR-13：主路径基线取计划各步骤声明预算之和（控制面无主路径实测用量存储），
+        // 实际用量相对基线超过 token 5 倍或耗时 3 倍即超限。
         const planRecord = deps.orchestrationPlanGet(snapshot.formation.planId, snapshot.formation.planVersion);
         if (planRecord !== undefined) {
           const formation = formationOf(ports, formationId);
           if (formation !== undefined) {
             const plan = parseOrchestrationPlan(JSON.parse(planRecord.document));
             const terminal = new Set(['DONE', 'FAILED', 'CANCELLED', 'SKIPPED', 'DEGRADED']);
+            const baseline = plan.steps.reduce(
+              (sum, step) => ({
+                tokens: sum.tokens + step.budget.tokens,
+                durationMs: sum.durationMs + step.budget.durationMs,
+              }),
+              { tokens: 0, durationMs: 0 },
+            );
             const used = {
               steps: snapshot.steps.filter((step) => terminal.has(step.state)).length,
-              tokens: 0,
+              tokens: deps.usageTokensForWork?.(snapshot.formation.workId) ?? 0,
               durationMs: Math.max(0, Date.parse(deps.now()) - Date.parse(snapshot.formation.createdAt)),
             };
-            const input = { formation, planBudget: plan.budget, used };
-            if (budgetExhausted(input)) {
+            // NFR-13：场景声明预算时按「场景上限 / 主路径基线」换算倍数上限；未声明回退固定 5 倍/3 倍。
+            const scenario = deps.scenarioById(plan.scenarioId);
+            // SCN-08：按「角色+步骤」归集 token；场景声明单步上限时据此判定，否则回退现有倍数。
+            const roleStepFacts = roleStepBudgetFacts(
+              plan,
+              deps.usageTokensByRoleForWork?.(snapshot.formation.workId),
+              scenario?.budget,
+            );
+            const measuredTokens = roleStepFacts.declared && roleStepFacts.totalTokens !== undefined
+              ? roleStepFacts.totalTokens
+              : deps.usageTokensForWork?.(snapshot.formation.workId) ?? 0;
+            used.tokens = measuredTokens;
+            const multiplierCap = multiplierCapOf(baseline, scenario?.budget);
+            const input = { formation, planBudget: plan.budget, used, baseline, multiplierCap };
+            const overStepCap = roleStepFacts.overStepCap;
+            if (budgetExhausted(input) || overStepCap) {
               const outcome = planBudgetDegradation(input);
               // 停止清单里的步骤落 SKIPPED（既有终态）：下游依赖不再满足，本次泵也不会再认领它们；
               // 只停内核列出的步骤，确定性校验、来源清单与独立复核不在其中。
@@ -231,11 +354,93 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
               }
               deps.audit(principal.actorId, 'FORMATION_BUDGET_EXHAUSTED', formationId, {
                 formationId,
+                reason: overStepCap && budgetExhaustionReason(input) === 'NONE'
+                  ? 'STEP_ROLE_CAP'
+                  : budgetExhaustionReason(input),
                 usedSteps: used.steps,
                 maxSteps: plan.budget.maxSteps,
+                usedTokens: used.tokens,
+                maxTokens: plan.budget.maxTokens,
+                usedDurationMs: used.durationMs,
+                maxDurationMs: plan.budget.maxDurationMs,
+                baselineTokens: baseline.tokens,
+                baselineDurationMs: baseline.durationMs,
+                // SCN-08：按角色+步骤的计量与场景单步上限一并留证，未知角色不填 0。
+                roleStepTokens: roleStepFacts.byStep,
+                stepTokenLimit: scenario?.budget?.maxTokensPerStep ?? null,
+                overStepCap,
                 releaseAllowed: outcome.releaseAllowed,
                 stopped: outcome.plan.stopOrder.map((stop) => ({ stepId: stop.stepId, tier: stop.tier })),
                 notDone: outcome.plan.notDone.map((item) => item.stepId),
+              });
+            }
+            // ORC-12：计划达成评估——按步骤终态与预算事实判定四态，结论落审计（不改步骤、不派发）。
+            const evaluation = evaluatePlan(plan, {
+              stepStates: Object.fromEntries(snapshot.steps.map((step) => [step.stepId, step.state])),
+              ...(budgetExhausted(input) || overStepCap ? { budgetExhausted: true } : {}),
+            });
+            if (evaluation.state !== 'PENDING') {
+              deps.audit(principal.actorId, 'FORMATION_PLAN_EVALUATED', formationId, {
+                formationId,
+                planId: plan.planId,
+                planVersion: plan.version,
+                state: evaluation.state,
+                reasons: evaluation.reasons,
+              });
+              // ORC-12：评估结果变化时生成新计划修订（同一 planId 的下一版），旧版 CAS 置 SUPERSEDED；
+              // 同一评估结果已记录过就不再重复出修订，避免每拍都写入。
+              const activePlan = deps.orchestrationPlanActive?.(snapshot.formation.workId) ?? planRecord;
+              const records = deps.orchestrationPlanList?.(snapshot.formation.workId) ?? [activePlan];
+              const decision = planRevisionDecision(activePlan, records, evaluation.state);
+              if (decision.shouldRevise && deps.orchestrationPlanList !== undefined
+                && deps.orchestrationPlanInsert !== undefined && deps.orchestrationPlanStatusSet !== undefined) {
+                deps.orchestrationPlanStatusSet(activePlan.planId, activePlan.version, 'SUPERSEDED', 'ACTIVE');
+                deps.orchestrationPlanInsert({
+                  ...activePlan,
+                  version: decision.nextVersion,
+                  parentVersion: activePlan.version,
+                  changeReason: decision.marker,
+                  status: 'ACTIVE',
+                  createdAt: deps.now(),
+                });
+                deps.audit(principal.actorId, 'FORMATION_PLAN_REVISED', formationId, {
+                  formationId,
+                  planId: activePlan.planId,
+                  parentVersion: activePlan.version,
+                  version: decision.nextVersion,
+                  changeReason: decision.marker,
+                  state: evaluation.state,
+                });
+              }
+            }
+            // ORC-11：派发前按角色上下文预算切分步骤输入；超限强制分段并留审计，不整篇装入。
+            // 分段结果另按步骤号收进 Run 输入（contextSegments），不改表结构。
+            const contextSegments: Array<Record<string, unknown>> = [];
+            contextSegmentsByStep = {};
+            for (const step of plan.steps) {
+              const row = snapshot.steps.find((item) => item.stepId === step.stepId);
+              if (row === undefined || row.state !== 'PENDING') continue;
+              const budget = contextBudgetFor(step.roleId, deps.contextBudgetOverrides);
+              const segmentation = segment(step.budget.tokens, budget);
+              if (!segmentation.forced) continue;
+              const entry = {
+                stepId: step.stepId,
+                roleId: step.roleId,
+                maxTokens: budget.maxTokens,
+                segmentPolicy: budget.segmentPolicy,
+                budgetSource: budget.source,
+                segments: segmentation.segments,
+              };
+              contextSegments.push(entry);
+              contextSegmentsByStep[step.stepId] = [entry];
+            }
+            if (contextSegments.length === 0) contextSegmentsByStep = undefined;
+            if (contextSegments.length > 0) {
+              deps.audit(principal.actorId, 'FORMATION_CONTEXT_SEGMENTED', formationId, {
+                formationId,
+                planId: plan.planId,
+                planVersion: plan.version,
+                steps: contextSegments,
               });
             }
           }
@@ -251,7 +456,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
             fallback: item.fallback,
           });
         }
-        const runIds = launchReadySteps(ports, formationId);
+        const runIds = launchReadySteps(ports, formationId, contextSegmentsByStep);
         launched += runIds.length;
         // 绑定未决的步骤 Run 先不派发：run.bind-knowledge 命令写回绑定、补入派发消息后，
         // 下一次泵按 runBindingPending=false 放行；推迟的只计数，不算失败。

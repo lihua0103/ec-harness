@@ -9,26 +9,53 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   errorText,
+  type TrainingAlsExemptionStatus,
   type TrainingBaselineItem,
+  type TrainingProjectState,
   type TrainingProjectView,
   type WorkbenchApi,
 } from '../api.js'
 import { baselineFreezeReadiness, projectRegistrationReadiness } from './training-states.js'
 import { RoundConsole } from './training-rounds-panel.js'
+import { TrainingClassificationSection } from './training-classification-panel.js'
+import { TrainingScoreReportSection } from './training-score-report-panel.js'
 import { TrainingWriteLines, useTrainingWrite } from './training-write.js'
 import { t, usePreferences, type CopyKey, type Locale } from './i18n.js'
 
 /** 九项基线键：与 `training-states.ts` 的 BASELINE_KEYS 同序（C-1..C-9）。 */
 const BASELINE_KEYS = ['C-1', 'C-2', 'C-3', 'C-4', 'C-5', 'C-6', 'C-7', 'C-8', 'C-9'] as const
 
-/** 一行输入工件草稿：逻辑名、sha256 与类型；sha256 由 readiness 逐条校验。 */
+/** 已冻结的项目状态：与 `training.ts` 放行 recompute 的状态同集，登记态（REGISTERED）不在其中。 */
+const FROZEN_STATES: readonly TrainingProjectState[] = ['BASELINE_FROZEN', 'ACTIVE', 'SUSPENDED']
+
+/** 一行输入工件草稿：逻辑名、sha256、类型与脱敏残留状态；sha256 由 readiness 逐条校验。 */
 interface InputDraftRow {
   logicalName: string
   sha256: string
   type: string
+  desensStatus: string
 }
 
-const EMPTY_INPUT: InputDraftRow = { logicalName: '', sha256: '', type: '' }
+const EMPTY_INPUT: InputDraftRow = { logicalName: '', sha256: '', type: '', desensStatus: '' }
+
+/** 脱敏残留状态三档（U-01）：CLEAN 无残留 / PENDING 待查 / RESIDUAL 有残留。 */
+const DESENS_STATUSES = ['CLEAN', 'PENDING', 'RESIDUAL'] as const
+
+/** ALS 豁免口径三档（U-01 / H-12）：PENDING 未定夺（R1 禁跑）/ EXEMPT 已豁免 / REQUIRED 必须执行。 */
+const ALS_STATUSES = ['PENDING', 'EXEMPT', 'REQUIRED'] as const
+
+/** 脱敏残留状态与 ALS 口径的展示文案键：选项值仍是台账枚举，只有标签走 i18n。 */
+const DESENS_LABEL_KEYS: Record<string, CopyKey> = {
+  CLEAN: 'panel.training.desens.CLEAN',
+  PENDING: 'panel.training.desens.PENDING',
+  RESIDUAL: 'panel.training.desens.RESIDUAL',
+}
+
+const ALS_LABEL_KEYS: Record<string, CopyKey> = {
+  PENDING: 'panel.training.als.PENDING',
+  EXEMPT: 'panel.training.als.EXEMPT',
+  REQUIRED: 'panel.training.als.REQUIRED',
+}
 
 /** 输入工件编辑区：逐行编辑，可增可删；删到零行时 readiness 报 inputs 缺失。 */
 function InputRows({ rows, disabled, locale, onChange }: {
@@ -57,6 +84,12 @@ function InputRows({ rows, disabled, locale, onChange }: {
               aria-label={t('panel.training.inputType', locale)}
               placeholder={t('panel.training.inputType', locale)}
               onChange={(event) => patch(index, 'type', event.target.value)} />
+            <select className="ec-wb-select" value={row.desensStatus} disabled={disabled}
+              aria-label={t('panel.training.desensStatus', locale)} data-testid="training-input-desens"
+              onChange={(event) => patch(index, 'desensStatus', event.target.value)}>
+              <option value="">—</option>
+              {DESENS_STATUSES.map((status) => <option key={status} value={status}>{t(DESENS_LABEL_KEYS[status], locale)}</option>)}
+            </select>
           </span>
           <span className="ec-wb-row-actions">
             <button type="button" className="ec-wb-button" disabled={disabled}
@@ -77,18 +110,22 @@ function InputRows({ rows, disabled, locale, onChange }: {
   )
 }
 
-/** 登记表单字段：三个文本输入与输入工件区，纯展示 + 回调。 */
-function ProjectFields({ locale, busy, codeName, controlledDir, masterDigest, inputs, onCodeName, onControlledDir, onMasterDigest, onInputs }: {
+/** 登记表单字段：三个文本输入、输入工件区与 ALS 豁免口径，纯展示 + 回调。 */
+function ProjectFields({ locale, busy, codeName, controlledDir, masterDigest, inputs, alsStatus, alsReason, onCodeName, onControlledDir, onMasterDigest, onInputs, onAlsStatus, onAlsReason }: {
   locale: Locale
   busy: boolean
   codeName: string
   controlledDir: string
   masterDigest: string
   inputs: readonly InputDraftRow[]
+  alsStatus: string
+  alsReason: string
   onCodeName(value: string): void
   onControlledDir(value: string): void
   onMasterDigest(value: string): void
   onInputs(next: InputDraftRow[]): void
+  onAlsStatus(value: string): void
+  onAlsReason(value: string): void
 }) {
   return (
     <>
@@ -105,6 +142,15 @@ function ProjectFields({ locale, busy, codeName, controlledDir, masterDigest, in
       <input className="ec-wb-input" value={masterDigest} disabled={busy}
         aria-label={t('panel.training.masterDigest', locale)} placeholder={t('panel.training.masterDigestHint', locale)}
         data-testid="training-master-digest" onChange={(event) => onMasterDigest(event.target.value)} />
+      <p className="ec-wb-field-label">{t('panel.training.als.title', locale)}</p>
+      <select className="ec-wb-select" value={alsStatus} disabled={busy}
+        aria-label={t('panel.training.als.title', locale)} data-testid="training-als-status"
+        onChange={(event) => onAlsStatus(event.target.value)}>
+        {ALS_STATUSES.map((status) => <option key={status} value={status}>{t(ALS_LABEL_KEYS[status], locale)}</option>)}
+      </select>
+      <input className="ec-wb-input" value={alsReason} disabled={busy}
+        aria-label={t('panel.training.als.reason', locale)} placeholder={t('panel.training.als.reason', locale)}
+        data-testid="training-als-reason" onChange={(event) => onAlsReason(event.target.value)} />
     </>
   )
 }
@@ -121,6 +167,8 @@ export function TrainingProjectSection({ api, locale, onProject, onStale }: {
   const [controlledDir, setControlledDir] = useState('')
   const [masterDigest, setMasterDigest] = useState('')
   const [inputs, setInputs] = useState<InputDraftRow[]>([{ ...EMPTY_INPUT }])
+  const [alsStatus, setAlsStatus] = useState<string>('PENDING')
+  const [alsReason, setAlsReason] = useState('')
   const readiness = projectRegistrationReadiness({ codeName, controlledDir, inputs })
   const busy = write.busy !== ''
 
@@ -133,8 +181,13 @@ export function TrainingProjectSection({ api, locale, onProject, onStale }: {
         logicalName: row.logicalName.trim(),
         sha256: row.sha256.trim(),
         type: row.type.trim(),
+        ...(row.desensStatus.trim() === '' ? {} : { desensStatus: row.desensStatus.trim() }),
       })),
       ...(masterDigest.trim() === '' ? {} : { masterDigest: masterDigest.trim() }),
+      alsExemption: {
+        status: alsStatus as TrainingAlsExemptionStatus,
+        ...(alsReason.trim() === '' ? {} : { reason: alsReason.trim() }),
+      },
     }
     void write.run('register', () => api.createTrainingProject(body), onProject, t('panel.training.registered', locale))
   }
@@ -145,8 +198,9 @@ export function TrainingProjectSection({ api, locale, onProject, onStale }: {
         <h2 id="ec-wb-training-project">{t('panel.training.u01.title', locale)}</h2>
       </div>
       <ProjectFields locale={locale} busy={busy} codeName={codeName} controlledDir={controlledDir}
-        masterDigest={masterDigest} inputs={inputs}
-        onCodeName={setCodeName} onControlledDir={setControlledDir} onMasterDigest={setMasterDigest} onInputs={setInputs} />
+        masterDigest={masterDigest} inputs={inputs} alsStatus={alsStatus} alsReason={alsReason}
+        onCodeName={setCodeName} onControlledDir={setControlledDir} onMasterDigest={setMasterDigest}
+        onInputs={setInputs} onAlsStatus={setAlsStatus} onAlsReason={setAlsReason} />
       {readiness.canSubmit
         ? null
         : (
@@ -173,9 +227,10 @@ const baselineDraftOf = (project: TrainingProjectView | null): Record<string, Tr
   return draft
 }
 
-/** 已冻结判定：有冻结时刻或基线版本已推进，都按「只能重算另起新列」处理。 */
-const frozenOf = (project: TrainingProjectView | null): boolean =>
-  project !== null && (Boolean(project.baselineFrozenAt) || project.baselineVersion > 0)
+/** 已冻结判定：看冻结时刻或项目状态，都按「只能重算另起新列」处理。
+ *  不能用 baselineVersion > 0：登记时版本就是 1（state=REGISTERED），否则首冻入口永远不可达。 */
+export const frozenOf = (project: TrainingProjectView | null): boolean =>
+  project !== null && (Boolean(project.baselineFrozenAt) || FROZEN_STATES.includes(project.state))
 
 /** 九项基线行：逐项「值 + hash」两个输入；键名固定为 C-1..C-9。 */
 function BaselineRows({ locale, busy, baseline, onChange }: {
@@ -301,13 +356,14 @@ export function TrainingBaselineSection({ api, project, locale, onProject, onSta
   )
 }
 
-/** 项目清单一行：代号、状态与母本摘要存在性；选中即把该项目的各面板切过去。 */
+/** 项目清单一行：代号、状态、母本摘要存在性、ALS 豁免口径与已提交 inputs 的 sha256/脱敏状态。 */
 function ProjectRow({ project, active, locale, onSelect }: {
   project: TrainingProjectView
   active: boolean
   locale: Locale
   onSelect(): void
 }) {
+  const exemption = project.alsExemption
   return (
     <button type="button" className="ec-wb-row-button" aria-current={active ? 'true' : undefined}
       data-testid="training-project-row" onClick={onSelect}>
@@ -323,20 +379,86 @@ function ProjectRow({ project, active, locale, onSelect }: {
             ? t('panel.training.masterDigestPresent', locale)
             : t('panel.training.masterDigestAbsent', locale)}
         </small>
+        <small className="ec-wb-muted" data-testid="training-project-als">
+          {`ALS ${exemption?.status ?? 'PENDING'}${exemption?.reason ? ` · ${exemption.reason}` : ''}`}
+        </small>
+        {project.inputs.map((input) => (
+          <small key={`${input.logicalName}-${input.sha256}`} className="ec-wb-muted" data-testid="training-project-input">
+            {t('panel.training.projectInputLine', locale)
+              .replace('{name}', input.logicalName)
+              .replace('{sha256}', input.sha256)
+              .replace('{desens}', input.desensStatus ?? '—')}
+          </small>
+        ))}
       </span>
       <span className="ec-wb-row-actions"><span className="ec-wb-badge">{project.state}</span></span>
     </button>
   )
 }
 
+/** 项目卡 ALS 改档：三档选择 + 可选理由，保存后把服务端回读的项目交回页面刷新。 */
+function ProjectAlsEditor({ api, project, locale, onProject, onStale }: {
+  api: WorkbenchApi
+  project: TrainingProjectView
+  locale: Locale
+  onProject(project: TrainingProjectView): void
+  onStale(): Promise<void>
+}) {
+  const write = useTrainingWrite({ locale, onStale })
+  const [status, setStatus] = useState<string>(project.alsExemption?.status ?? 'PENDING')
+  const [reason, setReason] = useState(project.alsExemption?.reason ?? '')
+  useEffect(() => {
+    setStatus(project.alsExemption?.status ?? 'PENDING')
+    setReason(project.alsExemption?.reason ?? '')
+  }, [project.projectId, project.revision, project.alsExemption?.status, project.alsExemption?.reason])
+  const busy = write.busy !== ''
+
+  const save = () => {
+    if (busy) return
+    const body = {
+      status: status as TrainingAlsExemptionStatus,
+      ...(reason.trim() === '' ? {} : { reason: reason.trim() }),
+    }
+    void write.run(
+      'alsExemption',
+      () => api.setTrainingProjectAlsExemption(project.projectId, body),
+      onProject,
+      t('panel.training.als.saved', locale),
+    )
+  }
+
+  return (
+    <div className="ec-wb-row" data-testid="training-project-als-editor">
+      <span className="ec-wb-row-main">
+        <select className="ec-wb-select" value={status} disabled={busy}
+          aria-label={t('panel.training.als.title', locale)} data-testid="training-project-als-status"
+          onChange={(event) => setStatus(event.target.value)}>
+          {ALS_STATUSES.map((option) => <option key={option} value={option}>{t(ALS_LABEL_KEYS[option], locale)}</option>)}
+        </select>
+        <input className="ec-wb-input" value={reason} disabled={busy}
+          aria-label={t('panel.training.als.reason', locale)} placeholder={t('panel.training.als.reason', locale)}
+          data-testid="training-project-als-reason" onChange={(event) => setReason(event.target.value)} />
+        <button type="button" className="ec-wb-button" disabled={busy}
+          data-testid="training-project-als-save" onClick={save}>
+          {busy ? t('panel.training.saving', locale) : t('panel.training.als.save', locale)}
+        </button>
+      </span>
+      <TrainingWriteLines notice={write.notice} error={write.error} locale={locale} />
+    </div>
+  )
+}
+
 /** 项目清单卡片：读取失败、未就绪、空清单与逐行四种态，另带刷新按钮。 */
-function ProjectListCard({ locale, projects, error, selectedId, onSelect, onReload }: {
+function ProjectListCard({ api, locale, projects, error, selectedId, onSelect, onReload, onProject, onStale }: {
+  api: WorkbenchApi
   locale: Locale
   projects: TrainingProjectView[] | null
   error: string
   selectedId: string
   onSelect(projectId: string): void
   onReload(): void
+  onProject(project: TrainingProjectView): void
+  onStale(): Promise<void>
 }) {
   return (
     <section className="ec-wb-card" aria-labelledby="ec-wb-training-projects" data-testid="training-projects">
@@ -353,8 +475,12 @@ function ProjectListCard({ locale, projects, error, selectedId, onSelect, onRelo
           : projects.length === 0
             ? <p className="ec-wb-empty">{t('panel.training.projectEmpty', locale)}</p>
             : projects.map((project) => (
-              <ProjectRow key={project.projectId} project={project} active={project.projectId === selectedId}
-                locale={locale} onSelect={() => onSelect(project.projectId)} />
+              <div key={project.projectId} className="ec-wb-project-card" data-testid="training-project-card">
+                <ProjectRow project={project} active={project.projectId === selectedId}
+                  locale={locale} onSelect={() => onSelect(project.projectId)} />
+                <ProjectAlsEditor api={api} project={project} locale={locale}
+                  onProject={onProject} onStale={onStale} />
+              </div>
             ))}
     </section>
   )
@@ -397,11 +523,13 @@ export function TrainingPage({ api, token }: { api: WorkbenchApi; token?: number
           <p className="ec-wb-muted">{t('page.training.subtitle', locale)}</p>
         </div>
       </header>
-      <ProjectListCard locale={locale} projects={projects} error={error} selectedId={selectedId}
-        onSelect={setSelectedId} onReload={() => void load()} />
+      <ProjectListCard api={api} locale={locale} projects={projects} error={error} selectedId={selectedId}
+        onSelect={setSelectedId} onReload={() => void load()} onProject={upsert} onStale={load} />
       <TrainingProjectSection api={api} locale={locale} onProject={upsert} onStale={load} />
       <TrainingBaselineSection api={api} project={selected} locale={locale} onProject={upsert} onStale={load} />
       <RoundConsole api={api} project={selected} locale={locale} onProjectChanged={load} />
+      <TrainingClassificationSection api={api} project={selected} />
+      <TrainingScoreReportSection api={api} project={selected} />
     </div>
   )
 }
@@ -516,4 +644,21 @@ export const TRAINING_COPY_KEYS: readonly CopyKey[] = [
   'panel.training.deltaError',
   'panel.training.stale',
   'panel.training.writeError',
+  'panel.training.desensStatus',
+  'panel.training.desens.CLEAN',
+  'panel.training.desens.PENDING',
+  'panel.training.desens.RESIDUAL',
+  'panel.training.als.title',
+  'panel.training.als.reason',
+  'panel.training.als.save',
+  'panel.training.als.saved',
+  'panel.training.als.PENDING',
+  'panel.training.als.EXEMPT',
+  'panel.training.als.REQUIRED',
+  'panel.training.projectInputLine',
+  'panel.training.scoreColumn',
+  'panel.training.column.baseline',
+  'panel.training.column.regression',
+  'panel.training.column.blind',
+  'panel.training.gateReasonsLine',
 ]

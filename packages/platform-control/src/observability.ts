@@ -11,6 +11,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { redactForLog, type DataSecurityConfig } from './security/data-security.js';
 
 export interface CorrelationContext {
   /** Id of the inbound request (honoured from `x-request-id` when it is a safe token). */
@@ -78,7 +79,10 @@ export interface Logger {
   error(event: string, fields?: Record<string, unknown>): void;
 }
 
-export function createLogger(sink: (line: string) => void = (line) => process.stderr.write(`${line}\n`)): Logger {
+export function createLogger(
+  sink: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
+  dataSecurity?: DataSecurityConfig,
+): Logger {
   const emit = (level: LogLevel, event: string, fields?: Record<string, unknown>): void => {
     if (LEVELS[level] < LEVELS[logLevel()]) return;
     const correlation = currentCorrelation();
@@ -87,7 +91,9 @@ export function createLogger(sink: (line: string) => void = (line) => process.st
       event,
       at: new Date().toISOString(),
       ...(correlation ? { requestId: correlation.requestId, correlationId: correlation.correlationId } : {}),
-      ...(fields ? (redact(fields) as Record<string, unknown>) : {}),
+      // ENG-04：日志出口。开关关闭时 redactForLog 原引用返回，字段与改动前完全一致；
+      // 打开时再对受保护字段做等长原位替换（结构截断仍由上面的 redact 负责）。
+      ...(fields ? (redactForLog(redact(fields), dataSecurity) as Record<string, unknown>) : {}),
     };
     try {
       sink(JSON.stringify(entry));

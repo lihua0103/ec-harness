@@ -3,7 +3,8 @@
  *  已安装代次比对，旧代次的晚到回执只作对账、旧代次的外发物一律作废（R10）。
  *  两张新表：recovery_fence 是库内已安装代次的单行状态（fence_id 恒为 1）；recovery_fence_events
  *  是栅栏安装的追加事件账（from/to 代次与各项计数），仅作审计证据、不参与判定。
- *  第 7 级已挂进 CONTROL_SCHEMA_STEPS，user_version 由阶梯统一推进；本文件只动库侧结构、可重复执行。 */
+ *  第 7 级已挂进 CONTROL_SCHEMA_STEPS，user_version 由阶梯统一推进；本文件只动库侧结构、可重复执行。
+ *  recovery_fence_events.sequence 去掉 AUTOINCREMENT（SQLite 专有），PG 侧自增由 pg/control-schema.sql 的 IDENTITY 提供。 */
 import { DatabaseSync } from 'node:sqlite';
 
 /** 一条存量表补列：column 是目标列名，statement 是列缺失时执行的 ALTER 原文。 */
@@ -37,7 +38,7 @@ const RECOVERY_FENCE_COLUMNS: ColumnAddition[] = [
  *  recovery_fence.phase 的 CHECK 由本数组拼出，库侧接受的相位不多不少。 */
 export const RECOVERY_FENCE_PHASES = ['SERVING', 'DRAINING', 'FENCED', 'RECOVERING'] as const;
 
-/** 栅栏两张新表的 DDL 原文：单行状态表 + 追加事件表，均 STRICT。 */
+/** 栅栏两张新表的 DDL 原文：单行状态表 + 追加事件表；STRICT 已去掉（SQLite 专有，PG 不支持）。 */
 export const RECOVERY_FENCE_SCHEMA_DDL = `
     -- 库内已安装代次的单行状态：fence_id 恒为 1，全库至多一行。
     CREATE TABLE IF NOT EXISTS recovery_fence(
@@ -48,17 +49,17 @@ export const RECOVERY_FENCE_SCHEMA_DDL = `
       actor TEXT NOT NULL,
       reason TEXT,
       CHECK(phase IN (${RECOVERY_FENCE_PHASES.map((phase) => `'${phase}'`).join(',')}))
-    ) STRICT;
+    );
     -- 栅栏安装事件的追加账：每次安装一行，from_epoch 为安装前的代次（首装为 0）。
     CREATE TABLE IF NOT EXISTS recovery_fence_events(
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      sequence INTEGER PRIMARY KEY,
       at TEXT NOT NULL,
       actor TEXT NOT NULL,
       action TEXT NOT NULL,
       from_epoch INTEGER NOT NULL,
       to_epoch INTEGER NOT NULL,
       detail TEXT
-    ) STRICT;
+    );
 `;
 
 /** 列不存在才执行 ALTER；table_info 顺序即列序，存在与否只看列名。副作用：可能执行一条 ALTER TABLE。 */

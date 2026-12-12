@@ -8,8 +8,11 @@
 import { build } from 'esbuild';
 import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import { assertCleanUpstream } from '../../scripts/assert-clean-upstream.cjs';
 
 const PACKAGE_ID = '@ec-clinical/platform-workbench';
+// ENG-05：坏检出（upstream/download-*、upstream/commit-response.json）不得参与构建。
+assertCleanUpstream({ allowMissing: true });
 await mkdir(new URL('./lib', import.meta.url), { recursive: true });
 
 await build({

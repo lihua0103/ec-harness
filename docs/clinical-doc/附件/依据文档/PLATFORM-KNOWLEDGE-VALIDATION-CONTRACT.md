@@ -1,5 +1,7 @@
 # 平台跨进程知识验证合同
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 设计版本：0.2 · 2026-11-10。类型：架构参考。状态：目标合同，未实现或验证。覆盖架构评审 3。上层：多插件总架构（仓库原位 `ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE.md`）；执行环境沿用[应用发布合同](PLATFORM-APPLICATION-RELEASE-CONTRACT.md)。
 
 > **2026-11-11 局部实现**：单进程 `KnowledgeService` 已加入 `claims`/`coverage` 语义：固定用例通过只写

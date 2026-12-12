@@ -1,0 +1,132 @@
+/** 其他域：nextBindingEpoch / revalidationOpenTargets / releaseSetStage / path / consumption。
+ *
+ *  从 store.ts 的同名方法搬移（store.ts:1049 path、1254/1256 consumption、2094-2106、
+ *  2220-2226、2918-2924），SQL 未改语义；PG 侧差异：
+ *  - nextBindingEpoch：TEXT body 在 JS 里解析（不依赖 jsonb，保持 ADR-0007 D7 的原字节口径）。
+ *  - path：SQLite 返回库文件路径；PG 没有文件路径，返回脱敏后的连接标识（host:port/db，不含口令）。
+ *  - consumption：SQLite 的 ATTACH 子库在 PG 里就是同库的 revision_lifecycles / consumption_licenses
+ *    两张表，按 ConsumptionStore 的四个方法返回等价对象。
+ */
+import { createHash } from 'node:crypto';
+import type { ConsumptionLicense } from '../../consumption/license.js';
+import type { ConsumptionLicenseRecord, ConsumptionStore, RevisionLifecycleRecord } from '../../consumption/consumption-store.js';
+import { canonical } from '../../schema.js';
+import type { PgKnowledgeConn } from './connection.js';
+
+/** 绑定纪元：已落库的最大 bindingEpoch 与 releaseVersion*100000 取大，再 +1；非安全整数报错。 */
+export function nextBindingEpoch(conn: PgKnowledgeConn, releaseVersion: number): number {
+  let max = 0;
+  for (const row of conn.query("SELECT body FROM knowledge_snapshots WHERE id LIKE 'binding:%'")) {
+    const parsed = JSON.parse(String(row.body)) as { bindingEpoch?: unknown };
+    if (parsed.bindingEpoch === undefined || parsed.bindingEpoch === null) continue;
+    max = Math.max(max, Number(parsed.bindingEpoch));
+  }
+  const epoch = Math.max(max + 1, releaseVersion * 100000 + 1);
+  if (!Number.isSafeInteger(epoch)) throw new Error('KNOWLEDGE_BIND_REQUEST_INVALID');
+  return epoch;
+}
+
+/** 已处于 OPEN 的重验目标集合，键为 `${knowledgeId}@${revision}`。 */
+export function revalidationOpenTargets(
+  conn: PgKnowledgeConn,
+  keys: ReadonlyArray<{ knowledgeId: string; revision: number }>,
+): Set<string> {
+  const open = new Set<string>();
+  for (const key of keys) {
+    const row = conn.query(
+      "SELECT 1 AS open FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN' LIMIT 1",
+      [key.knowledgeId, key.revision],
+    )[0];
+    if (row) open.add(`${key.knowledgeId}@${key.revision}`);
+  }
+  return open;
+}
+
+/** 阶段推进持久化：只有库内当前阶段等于 from 才更新，返回是否命中一行。 */
+export function releaseSetStage(conn: PgKnowledgeConn, releaseId: string, from: string, to: string): boolean {
+  return conn.execute('UPDATE knowledge_releases SET stage=? WHERE release_id=? AND stage=?', [to, releaseId, from]) === 1;
+}
+
+/** PG 侧没有库文件路径：返回不含凭据的连接标识（host:port/db），供日志与快照公式定位实例。 */
+export function path(conn: PgKnowledgeConn): string {
+  const row = conn.query("SELECT COALESCE(host(inet_server_addr()),'local') AS host, inet_server_port() AS port, current_database() AS db")[0];
+  if (!row) return 'postgresql://';
+  return `postgresql://${String(row.host)}:${String(row.port)}/${String(row.db)}`;
+}
+
+function toLifecycleRecord(row: Record<string, unknown>): RevisionLifecycleRecord {
+  return {
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    lifecycle: String(row.lifecycle) as RevisionLifecycleRecord['lifecycle'],
+    activation: row.activation === null ? null : (JSON.parse(String(row.activation)) as RevisionLifecycleRecord['activation']),
+    decidedBy: String(row.decided_by),
+    decisionRef: String(row.decision_ref),
+    decidedAt: String(row.decided_at),
+  };
+}
+
+function toLicenseRecord(row: Record<string, unknown>): ConsumptionLicenseRecord {
+  return {
+    licenseId: String(row.license_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    license: JSON.parse(String(row.document)) as ConsumptionLicense,
+    createdAt: String(row.created_at),
+  };
+}
+
+/** licenseId = 许可规范 JSON 的 sha256 十六进制：字段与取值完全一致的许可得到同一个 id。 */
+function licenseIdOf(document: string): string {
+  return createHash('sha256').update(document).digest('hex');
+}
+
+/** 消费数据面读写面：生命周期按主键覆盖写，许可按内容摘要幂等登记（与 SQLite consumption 同接口）。 */
+export function consumption(conn: PgKnowledgeConn): ConsumptionStore {
+  return {
+    lifecyclePut(record: RevisionLifecycleRecord): void {
+      conn.execute(
+        `INSERT INTO revision_lifecycles(knowledge_id,revision,lifecycle,activation,decided_by,decision_ref,decided_at)
+         VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(knowledge_id,revision) DO UPDATE SET
+           lifecycle=excluded.lifecycle,activation=excluded.activation,
+           decided_by=excluded.decided_by,decision_ref=excluded.decision_ref,decided_at=excluded.decided_at`,
+        [
+          record.knowledgeId,
+          record.revision,
+          record.lifecycle,
+          record.activation === null ? null : canonical(record.activation),
+          record.decidedBy,
+          record.decisionRef,
+          record.decidedAt,
+        ],
+      );
+    },
+    lifecycleGet(knowledgeId: string, revision: number): RevisionLifecycleRecord | undefined {
+      const row = conn.query('SELECT * FROM revision_lifecycles WHERE knowledge_id=? AND revision=?', [knowledgeId, revision])[0];
+      return row === undefined ? undefined : toLifecycleRecord(row);
+    },
+    licenseInsert(knowledgeId: string, license: ConsumptionLicense, createdAt: string): { licenseId: string; inserted: boolean } {
+      const document = canonical(license);
+      const licenseId = licenseIdOf(document);
+      const present = conn.query('SELECT 1 AS present FROM consumption_licenses WHERE license_id=?', [licenseId])[0];
+      if (present !== undefined) return { licenseId, inserted: false };
+      conn.execute(
+        `INSERT INTO consumption_licenses(license_id,knowledge_id,revision,subject,role,purpose,region,project_id,not_before,not_after,document,created_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+          licenseId, knowledgeId, license.revision, license.subject, license.role, license.purpose,
+          license.region, license.projectId ?? null, license.notBefore, license.notAfter, document, createdAt,
+        ],
+      );
+      return { licenseId, inserted: true };
+    },
+    licenseList(knowledgeId: string, revision: number): ConsumptionLicenseRecord[] {
+      return conn
+        .query('SELECT * FROM consumption_licenses WHERE knowledge_id=? AND revision=? ORDER BY created_at, license_id', [
+          knowledgeId, revision,
+        ])
+        .map(toLicenseRecord);
+    },
+  };
+}

@@ -49,7 +49,7 @@ export interface SourceRegistryError extends Error {
 const SOURCE_FIELDS = new Set(['sourceId', 'revision', 'category', 'authority', 'locator', 'owner', 'rights', 'bodyClass', 'shared', 'supersedes', 'derivedFrom']);
 const LINK_FIELDS = new Set(['chunkId', 'sourceId', 'revision']);
 
-function sourceError(code: string, message: string): SourceRegistryError {
+export function sourceError(code: string, message: string): SourceRegistryError {
   return Object.assign(new Error(message), { code });
 }
 
@@ -87,7 +87,7 @@ function validateRights(rights: SourceRights): void {
   if (missing) throw sourceError('SOURCE_RIGHTS_MISSING', '来源权利必须包含用途、受众与许可证');
 }
 
-function validateRegistration(source: SourceRegistration, actor: string): void {
+export function validateRegistration(source: SourceRegistration, actor: string): void {
   assertClosedKeys(source, SOURCE_FIELDS, 'SOURCE_FIELD_UNKNOWN');
   requireTexts(
     [
@@ -151,8 +151,41 @@ function registerAutoSource(db: DatabaseSync, source: SourceRegistration, actor:
   return insertSourceRow(db, source, actor, sourceId, 1, locatorDigest);
 }
 
+/** KNW-26：来源换版的影响上报口——由 KnowledgeStore 实现（linkKnowledgeSource/knowledgeLinkedToSource）。
+ *  登记路径只依赖该结构，不 import store，避免与 registry 形成循环引用；未装配时只登记、不记影响。 */
+export interface SourceChangeImpactSink {
+  knowledgeLinkedToSource(sourceId: string): Array<{ knowledgeId: string; revision: number }>;
+  recordChangeImpact(input: {
+    knowledgeId: string;
+    revision: number;
+    changeKind: 'SOURCE_CHANGED';
+    actor: string;
+  }): boolean;
+}
+
+/** 换版后把影响逐条交给 sink：同一 knowledge@revision 的影响索引幂等键去重，重复换版不追加事实。 */
+export function notifySourceChanged(impact: SourceChangeImpactSink | undefined, sourceId: string, actor: string): void {
+  if (impact === undefined) return;
+  for (const link of impact.knowledgeLinkedToSource(sourceId)) {
+    impact.recordChangeImpact({
+      knowledgeId: link.knowledgeId,
+      revision: link.revision,
+      changeKind: 'SOURCE_CHANGED',
+      actor,
+    });
+  }
+}
+
 /** 显式给出来源 ID：省略修订且来源已存在视为重复导入（不新建行）；给修订则必须递增，旧行保留。 */
-function registerPinnedSource(db: DatabaseSync, source: SourceRegistration, actor: string, locatorDigest: string, sourceId: string, revision?: number): SourceRegistrationResult {
+function registerPinnedSource(
+  db: DatabaseSync,
+  source: SourceRegistration,
+  actor: string,
+  locatorDigest: string,
+  sourceId: string,
+  revision: number | undefined,
+  impact: SourceChangeImpactSink | undefined,
+): SourceRegistrationResult {
   const highest = maxRevision(db, sourceId);
   if (revision === undefined) {
     if (highest > 0) return { sourceId, revision: highest, created: false };
@@ -161,15 +194,24 @@ function registerPinnedSource(db: DatabaseSync, source: SourceRegistration, acto
   const existing = db.prepare('SELECT 1 FROM knowledge_sources WHERE source_id=? AND revision=?').get(sourceId, revision);
   if (existing !== undefined) throw sourceError('SOURCE_REVISION_EXISTS', `修订已登记: ${sourceId}@${revision}`);
   if (highest > 0 && revision <= highest) throw sourceError('SOURCE_REVISION_BACKWARD', `修订号必须递增: ${revision} <= ${highest}`);
-  return insertSourceRow(db, source, actor, sourceId, revision, locatorDigest);
+  const result = insertSourceRow(db, source, actor, sourceId, revision, locatorDigest);
+  // 首次登记不是变更事件；已有历史修订后的新修订才触发影响索引与重评。
+  if (highest > 0) notifySourceChanged(impact, sourceId, actor);
+  return result;
 }
 
-/** 登记来源（KNW-20）：权利校验、项目正文共享写入拒绝、按同一性去重；返回 source_id 与是否新建。 */
-export function registerSource(db: DatabaseSync, source: SourceRegistration, actor: string): SourceRegistrationResult {
+/** 登记来源（KNW-20）：权利校验、项目正文共享写入拒绝、按同一性去重；返回 source_id 与是否新建。
+ *  KNW-26：显式给修订且来源已有历史修订 = 换版，登记后对引用该来源的知识记 SOURCE_CHANGED 影响。 */
+export function registerSource(
+  db: DatabaseSync,
+  source: SourceRegistration,
+  actor: string,
+  impact?: SourceChangeImpactSink,
+): SourceRegistrationResult {
   validateRegistration(source, actor);
   const locatorDigest = digest(source.locator);
   if (source.sourceId === undefined) return registerAutoSource(db, source, actor, locatorDigest);
-  return registerPinnedSource(db, source, actor, locatorDigest, source.sourceId, source.revision);
+  return registerPinnedSource(db, source, actor, locatorDigest, source.sourceId, source.revision, impact);
 }
 
 /** 分片连回来源与具体修订（幂等）；目标修订必须已登记，否则 SOURCE_REVISION_UNKNOWN。 */

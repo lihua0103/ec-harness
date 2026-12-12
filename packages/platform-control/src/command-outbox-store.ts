@@ -2,6 +2,7 @@
  *  idempotency_key 幂等入队，PENDING → CLAIMED → DONE/DEAD 推进；claim_epoch 做领取围栏，
  *  过期未确认的认领可回收再派。全部函数收 db 参数，供 PlatformStore 一行委托；不自带事务。 */
 import { DatabaseSync } from 'node:sqlite';
+import { COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL } from './schema-tables.js';
 
 /** 消息状态的封闭枚举：PENDING 待派、CLAIMED 已认领、DONE 已确认、DEAD 死信。 */
 export type RunCommandState = 'PENDING' | 'CLAIMED' | 'DONE' | 'DEAD';
@@ -214,4 +215,54 @@ export function runCommandList(db: DatabaseSync, runId: string): RunCommandMessa
     .prepare('SELECT * FROM run_command_outbox WHERE run_id=? ORDER BY created_at, message_id')
     .all(runId);
   return rows.map((row) => decodeRunCommandRow(row));
+}
+
+/** PLT-13：不可证幂等的命令不留待重放。幂等键缺失或与既有行摘要不符时落 UNKNOWN 并写审计行；
+ *  UNKNOWN 行不进入 PENDING/CLAIMED，执行器永远不会重放它。 */
+export type IdempotencyVerdict =
+  | { status: 'ENQUEUED' }
+  | { status: 'DUPLICATE' }
+  | { status: 'UNKNOWN'; reason: 'IDEMPOTENCY_KEY_MISSING' | 'IDEMPOTENCY_DIGEST_MISMATCH' };
+
+function recordUnknown(db: DatabaseSync, record: RunCommandRecord, reason: string): void {
+  db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
+  db.prepare(
+    'INSERT OR REPLACE INTO command_outbox_idempotency_unknowns(message_id, idempotency_key, reason, recorded_at) VALUES(?,?,?,?)',
+  ).run(record.messageId, record.idempotencyKey, reason, record.createdAt);
+}
+
+/** 带幂等证明的入队：空幂等键、或同键既有行的 payload_version/payload_digest 不一致 → UNKNOWN
+ *  并审计（零入队）；同键同摘要 → DUPLICATE；否则正常入队。不自带事务。 */
+export function runCommandEnqueueChecked(db: DatabaseSync, record: RunCommandRecord): IdempotencyVerdict {
+  if (typeof record.idempotencyKey !== 'string' || record.idempotencyKey.trim() === '') {
+    recordUnknown(db, record, 'IDEMPOTENCY_KEY_MISSING');
+    return { status: 'UNKNOWN', reason: 'IDEMPOTENCY_KEY_MISSING' };
+  }
+  const existing = db
+    .prepare('SELECT payload_version, payload_digest FROM run_command_outbox WHERE idempotency_key=?')
+    .get(record.idempotencyKey) as { payload_version?: unknown; payload_digest?: unknown } | undefined;
+  if (existing !== undefined) {
+    if (Number(existing.payload_version) === record.payloadVersion && String(existing.payload_digest) === record.payloadDigest) {
+      return { status: 'DUPLICATE' };
+    }
+    recordUnknown(db, record, 'IDEMPOTENCY_DIGEST_MISMATCH');
+    return { status: 'UNKNOWN', reason: 'IDEMPOTENCY_DIGEST_MISMATCH' };
+  }
+  return runCommandEnqueue(db, record) === 'ENQUEUED' ? { status: 'ENQUEUED' } : { status: 'DUPLICATE' };
+}
+
+/** 某幂等键下记录过 UNKNOWN 的审计行；没有返回空数组。只读。 */
+export function runCommandUnknowns(db: DatabaseSync, idempotencyKey: string): Array<{
+  messageId: string; idempotencyKey: string; reason: string; recordedAt: string;
+}> {
+  db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
+  const rows = db
+    .prepare('SELECT * FROM command_outbox_idempotency_unknowns WHERE idempotency_key=? ORDER BY recorded_at')
+    .all(idempotencyKey);
+  return rows.map((row) => ({
+    messageId: String((row as Record<string, unknown>).message_id),
+    idempotencyKey: String((row as Record<string, unknown>).idempotency_key),
+    reason: String((row as Record<string, unknown>).reason),
+    recordedAt: String((row as Record<string, unknown>).recorded_at),
+  }));
 }

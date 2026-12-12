@@ -112,3 +112,58 @@ M4 之前随时可回到 SQLite 单写者。M4 之后有 30 天回退窗口：�
 | 选型报告含三个候选的两字词召回对照与排序一致性；延迟达 NFR-01 |
 | 行级安全的越权负测全部通过 |
 | 跨租户主键冲突用例被拒 |
+
+## 7. STG-11 持久执行评估结论（修订）
+
+日期：2026-12-11 · 状态：**已裁定，未实施**；对应需求 STG-11；为 §2 D13「持久执行引擎在 M1 评估」的评估结论。
+
+### 7.1 评估对象与现状
+
+STG-11 要求比较「现有状态机加续跑点」与引入持久执行引擎，并把结论以修订补进本 ADR。现状证据（只列与跨进程重启续跑直接相关的部分）：
+
+- 重启入口：`packages/platform-control/src/recovery/startup-fence.ts:2` 规定「需要时装一次栅栏，并把被超代的在途 Run 记成 UNKNOWN（原因 RECOVERY_EPOCH_SUPERSEDED）」；入口 `:134 ensureStartupFence`，由 `bootstrap.ts:301` 调用，随后 `:323` 执行 `service.reconcileOrphans(...)`。
+- 状态留存：`packages/platform-control/src/task-state/task-state-schema.ts:10` 的 `task_state_events` 逐条留事件，`:21` 的 `task_state_latest` 只保最大 revision；可判定当前状态与终态，但没有「从哪一步接着跑」的续跑点。
+- 队形认领：`packages/platform-control/src/formation-store.ts:268 formationStepClaim`、`:275 INSERT OR IGNORE INTO formation_step_claims`、`:287 formationStepRelease`；认领**没有租约与过期字段**，`:3` 注明「RUNNING 与 UNKNOWN 都算占用」。
+- 解除路径：`packages/platform-control/src/formation-executor.ts:378`「UNKNOWN 步骤按证据解除」；队形在途口径见 `orchestration/plan-evaluation.ts:22` `OPEN_STEP_STATES = ['PENDING','RUNNING','UNKNOWN']`。
+- 调度器：`bootstrap.ts:273` 停止调度器；`scheduler.ts:52 start()` 与 `:60 stop()` 不等待在途任务。
+
+### 7.2 裁定
+
+选择「不自动续跑」：进程重启后由 startup fence 把被超代的在途 Run 记为 UNKNOWN（RECOVERY_EPOCH_SUPERSEDED），队形步骤按 UNKNOWN 证据解除占用，再由操作者手动 reconcile。跨进程重启不自动恢复执行，也不引入持久执行引擎。
+
+### 7.3 理由
+
+`formation_step_claims` 没有租约与过期字段，重启侧无法区分「真死进程」与「慢执行」：按认领记录自动续跑，会把仍在执行的任务再跑一遍，重复外部副作用。先标 UNKNOWN、由操作者按证据 reconcile，代价是人工介入，但不会重复副作用。
+
+### 7.4 后续条件
+
+若将来要改为自动续跑，须先给 claims 加 `lease_expires_at`（或等价租约字段），使重启侧能凭租约过期判定可接管；在此之前维持 7.2 的裁定。
+
+### 7.5 验收对应
+
+STG-11 验收允许「队形在控制面重启后能续跑，或如实标 UNKNOWN（现有状态机、outbox、租约已有）」。本节取后一支：重启后 `reconcileOrphans` 把在途 Run 记 UNKNOWN，队形 UNKNOWN 步骤按证据解除，即为验收事实；§2 D13 的评估由本节收口。
+
+## 8. STG-04 影子回放与 14 天零差异观察窗（修订）
+
+日期：2026-12-11 · 状态：**已裁定不适用**；对应需求 STG-04；为 §2 D4 的 M2 影子写、M3 读切换、M4 写切换与 D5 影子写规则、§6「不可变数据的对账零差异连续 14 天」一行的收口结论。
+
+### 8.1 需求原意
+
+STG-04 的原设计是：源事务写 outbox，影子 PG 按 SQLite 提交序列回放；不可变事实逐行核对，可变状态表列入排除清单，排除清单纳入本 ADR 修订（需求原文见 `docs/clinical-doc/02-详细需求说明书.md:296`）。
+
+### 8.2 裁定
+
+用户 2026-12-11 裁定（不翻案）：SQLite 直接退役到 M5，不走 ADR-0007 的 M2 影子写、M3 读切换、M4 写切换，**无 14 天零差异观察窗**，PostgreSQL 成为唯一存储。因此影子 PG 回放与双写对账在本项目**不适用**；§6 中「不可变数据的对账零差异连续 14 天」一行由本节替代。
+
+### 8.3 替代证据
+
+观察窗取消后，迁移正确性由以下已登记事实承接：
+
+- 一次性迁移：SQLite 冻结后整库导入 PostgreSQL，导完立刻逐行对账（`scripts/pg-migrate/reconcile.mjs:5` 自述「一次性迁移不再有『连续 14 天零差异观察窗』……不再有双写漂移」）。
+- `pg_dump` 双摘要：迁移前后各取一次摘要比对，作为库级一致性证据。
+- 恢复演练：20 步合成库备份→校验→篡改拒绝→恢复→恢复守卫→审计锚点重设基线演练，三次实跑 steps=20／passed=20（`docs/ACCEPTANCE-TEST-PLAN-20261210/EXECUTION-RESULT-20261210.md:409`；`docs/ACCEPTANCE-TEST-PLAN-20261210/TEST-REPORT-20261211.md:365`；证据 `evidence/acceptance-20261210/TC-NFR-19-anchor/run1/summary.json`）。该演练基于 SQLite 合成库，非 `pg_dump`／PostgreSQL。
+- 存储合同测试：控制面 PostgreSQL 适配器用例 26/26 通过（`storage-contract control-pg: PASS=26 GAP=0 NOT_RUN=0 FAIL=0`，exit 0；2026-12-12T02:40:05.952Z，gitHead `1623aa4c`，upstreamHead `da0d9842`，证据 `evidence/wp-01/logs/ctl-contract-verify-20261212.json`）；知识包 PostgreSQL 适配器用例 19/19 通过（`storage-contract knowledge-pg: PASS=19 GAP=0 NOT_RUN=0 FAIL=0`，exit 0；2026-12-12T02:43:39.955Z，gitHead `1623aa4c`，upstreamHead `da0d9842`，证据 `evidence/wp-01/logs/knw-contract-verify-20261212-r8.json`）。原先记的控制面 NOT_RUN（`evidence/wp-01/logs/eng-08-upgrade-alpha4.log:2719` 记 `storage-contract control-pg: PASS=0 GAP=0 NOT_RUN=25 FAIL=0`）由本轮实测替代。
+
+### 8.4 排除清单状态
+
+排除清单作废。理由：没有影子观察窗，就没有需要排除在对账之外的可变状态表对象，D5「随时间变化的状态表排除在对账之外」的前提不再成立。`scripts/pg-migrate/exclusions.json:2` 已同步自述「原先的『可变表排除清单』作废」，该文件此后只记录迁移顺序依赖，不再承担排除清单职责。

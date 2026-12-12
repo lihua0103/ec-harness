@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 import type { FormationRecord, FormationStepRecord } from '../src/formation-store.js';
 
 const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
@@ -108,7 +108,7 @@ test('an empty store builds to v5 with every new table, column and index', () =>
     new PlatformStore(path).close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       for (const name of NEW_TABLES) assert.equal(tableExists(ro, name), true, `${name} 缺失`);
       const formationColumns = columnsOf(ro, 'formations');
       for (const name of NEW_FORMATION_COLUMNS) assert.equal(formationColumns.includes(name), true, `formations.${name} 缺失`);
@@ -141,7 +141,7 @@ test('a v4 store upgrades to v5 without losing formation rows and gets the new c
     reopened.close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(tableExists(ro, 'orchestration_plans'), true);
       assert.equal(snapshot?.steps.length, 2);
       const row = ro.prepare(
@@ -172,7 +172,7 @@ test('reopening an up-to-date v5 store applies nothing and stays at v5', () => {
     new PlatformStore(path).close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
     } finally {
       ro.close();
     }
@@ -196,7 +196,7 @@ const upgradeFrom = (target: number): void => {
     new PlatformStore(path).close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7, `从 v${target} 升级后版本不对`);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION, `从 v${target} 升级后版本不对`);
       for (const name of NEW_TABLES) assert.equal(tableExists(ro, name), true, `从 v${target} 升级后 ${name} 缺失`);
     } finally {
       ro.close();

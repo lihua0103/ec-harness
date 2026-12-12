@@ -1,0 +1,190 @@
+{
+  "schema": "dsh.storage-contract-results/1",
+  "generatedAt": "2026-12-12T02:46:36.904Z",
+  "gitHead": "1623aa4c62b4b27642f3c6980deb54e268356863",
+  "upstreamHead": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+  "adapters": {
+    "knowledge-sqlite": [
+      {
+        "id": "KNW-CON-01",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "反馈按幂等键唯一：同一反馈事实重复提交在库里只落一行。",
+        "status": "PASS",
+        "observed": "同一幂等键两次 feedbackInsert：第一次 duplicate=false，第二次 duplicate=true（返回原行 feedbackId=fb.first），knowledge_feedback 行数=1（kfb_idempotency 唯一索引生效）",
+        "evidence": "store.feedbackInsert 两次写入 + 只读连接数 knowledge_feedback 行数"
+      },
+      {
+        "id": "KNW-CON-02",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "审计链不分叉：prev_hash 唯一，基于旧链头的第二个事件被拒绝。",
+        "status": "PASS",
+        "observed": "唯一索引 knowledge_events_prev_hash 存在；3 条事件首条 prev_hash=GENESIS、逐条承接计算 hash、prev_hash 复用=0；裸连接插入 prev_hash=旧链头 H2 的伪造分叉行被拒（错误：UNIQUE constraint failed: knowledge_events.prev_hash）；伪造尝试后链长=3（应仍为 3）、verifyAuditChain 通过=true",
+        "evidence": "分叉攻击由裸连接伪造（只读核对之外唯一一次裸连接写，测试代码）：INSERT prev_hash=第 2 条计算 hash、其余字段照抄真实事件行并换 id，写法参考 tests/audit-chain-hardening.test.mjs 的伪造事件行；常规核对用 store.auditExport/verifyAuditChain + 只读连接查 sqlite_schema 唯一索引"
+      },
+      {
+        "id": "KNW-IDEM-01",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "验证任务按幂等键唯一：重复捕获不产生第二个任务。",
+        "status": "PASS",
+        "observed": "同一 idempotency_key 两次 validationTaskInsert：第一次=true，第二次（不同 taskId）=false，knowledge_validation_tasks 行数=1（保留 task.first）",
+        "evidence": "store.validationTaskInsert（INSERT OR IGNORE + idempotency_key UNIQUE）两次写入 + store.validationTasks 读回"
+      },
+      {
+        "id": "KNW-IDEM-02",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "验证结局追加幂等：同一结局幂等键重复追加只落一行。",
+        "status": "PASS",
+        "observed": "同一 idempotency_key 两次 validationOutcomeAppend（第二次 detail 不同也不覆盖）：第一次=true，第二次=false，knowledge_validation_outcomes 行数=1",
+        "evidence": "store.validationOutcomeAppend（INSERT OR IGNORE 幂等键唯一）两次写入 + store.validationOutcomes 读回"
+      },
+      {
+        "id": "KNW-IDEM-03",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "快照不可变：同 id 同内容重复保存幂等，同 id 不同内容被拒。",
+        "status": "PASS",
+        "observed": "同 id 同内容两次 saveSnapshot 不报错（幂等）；同 id 不同内容被拒，错误码=KNOWLEDGE_SNAPSHOT_IMMUTABLE；knowledge_snapshots 中该 id 行数=1，正文仍是第一次内容=true",
+        "evidence": "store.saveSnapshot 三次调用 + 只读连接读 knowledge_snapshots 行数与正文"
+      },
+      {
+        "id": "KNW-IDEM-04",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "撤回幂等：对同一发布撤回两次结果一致，撤回台账不重复。",
+        "status": "PASS",
+        "observed": "第一次撤回成功、第二次撤回不报错（幂等空操作）；knowledge_release_withdrawals 行数=1（不重复），两次台账查询一致=true，发布状态=WITHDRAWN",
+        "evidence": "store.releaseInsert/releaseWithdraw 两次撤回 + store.releaseWithdrawal/releaseGet + 只读连接数台账行数"
+      },
+      {
+        "id": "KNW-TXN-01",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "外层事务里追加的审计事件随事务一起回滚，不留半条事实。",
+        "status": "PASS",
+        "observed": "外层事务内先 event('txn.outer') 再抛错：错误上抛=probe-boom，该 id 事件数 0→0（应保持 0），verifyAuditChain 通过=true",
+        "evidence": "store.transaction 包裹 event() 后抛错 + store.countEvents 前后对比 + verifyAuditChain"
+      },
+      {
+        "id": "KNW-TXN-02",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "嵌套事务只回滚到保存点：内层追加的事件消失，外层前后追加的都保留。",
+        "status": "PASS",
+        "observed": "嵌套事务内层抛错被外层捕获=true；事件数 txn.outer-a=1（应 1）、txn.inner=0（应 0）、txn.outer-c=1（应 1）；链校验通过=true",
+        "evidence": "store.transaction 嵌套 + countEvents 逐 id 对比 + verifyAuditChain"
+      },
+      {
+        "id": "KNW-TXN-03",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "旧库原地升级保行：打开旧版本库后版本升到当前值，原有数据行数不变。",
+        "status": "PASS",
+        "observed": "v1 库（1 条 CANDIDATE 修订，造库用裸连接仅建 fixture）打开后 user_version=20（当前 schema 版本 20）；knowledge_revisions 行数=1（升级前 1），knowledge_events=0（迁移不伪造事件）；store.get 读回原修订=true",
+        "evidence": "tests/fixtures/legacy-store.mjs 的 withLegacyStore 原地打开 + 只读连接读 PRAGMA user_version 与两表行数；v1 表结构照抄 tests/store.test.mjs 的 v1 迁移用例"
+      },
+      {
+        "id": "KNW-SNAP-01",
+        "category": "快照隔离",
+        "requirement": "STG-02",
+        "target": "只读快照摘要在库未变化时两次计算一致，库变化后摘要随之改变。",
+        "status": "PASS",
+        "observed": "两次 computeSnapshotDigest 一致=true（digest 前 16 位 ecd39c072ff2bacb…），verifySnapshotDigest=true，绑定条数 first=1/third=2；激活第二条后摘要改变=true",
+        "evidence": "store.insert+setState 造 ACTIVE 记录 + snapshot-readonly.computeSnapshotDigest 三次计算 + verifySnapshotDigest 重算校验"
+      },
+      {
+        "id": "KNW-SNAP-02",
+        "category": "快照隔离",
+        "requirement": "STG-02",
+        "target": "未提交的写入对只读连接不可见，提交后才可见。",
+        "status": "PASS",
+        "observed": "事务内 setState('snap.c', ACTIVE) 后、提交前只读连接看到的 ACTIVE 行数=0（应 0，未提交不可见），提交后=1（应 1）；事务前=0",
+        "evidence": "store.transaction 包裹 setState + 独立只读连接在事务内/后各数一次 ACTIVE 行"
+      },
+      {
+        "id": "KNW-OOO-01",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "事件按来源+逻辑序号去重：同一事件重复到达不新增审计行（附录 F §4.2 末段）。",
+        "status": "PASS",
+        "observed": "对同一 (id,revision,operation,details) 调两次 event()，knowledge_events 落了 1 行（目标 1 行），链上两条 sequence=1；event() 没有来源+逻辑序号去重键，第二次调用照常追加并推进链头",
+        "evidence": "store.event 两次相同参数写入 + store.countEvents/auditExport 实测；目标原文：架构附录 F §4.2 末段「事件按来源+逻辑序号去重」",
+        "note": "参考结果需更新（参考为 GAP，现为 PASS）"
+      },
+      {
+        "id": "KNW-OOO-02",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "审计链对被篡改或重放（尾部截断回退）失败关闭：verifyAuditChain 必须报断链。",
+        "status": "PASS",
+        "observed": "篡改中段行（sequence=2 改 details）后 chainValid=false，断链 1 处（第 3 行承接不上）；锚点后截尾（5→3 行）后 chainValid=false，问题码=[TRUNCATED_BELOW_ANCHOR,TRUNCATED_BELOW_HIGH_WATER]；两种形态均失败关闭",
+        "evidence": "两种旧链形态由测试用裸连接直接构造（UPDATE/DELETE——行篡改与锚点后截尾都无法经 store 写入口产生），随后重开新 store 实例调 verifyAuditChain"
+      },
+      {
+        "id": "KNW-CONC-01",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "多进程并发追加审计链不分叉：链长等于各进程写入数之和且校验通过。",
+        "status": "PASS",
+        "observed": "4 进程各写 25 条：链长=100（期望 100），chainValid=true（问题码=[]，断链=0 处），prev_hash 复用=0，未正常完成的子进程=0",
+        "evidence": "workers/knowledge-audit-race-worker.ts 经 stdin 门同时放行 + 重开 store 调 verifyAuditChain/auditExport 逐条核对"
+      },
+      {
+        "id": "KNW-CONC-02",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "验证任务认领互斥且 epoch 栅栏有效：两个认领者恰一个拿到任务；任务被重新认领后旧执行者的完成操作被拒。",
+        "status": "PASS",
+        "observed": "两进程同时认领：恰 1 个拿到（exec=exec.a，epoch=2），另 1 个空手；租约过期后 exec.c 重新认领=true（epoch=3）；旧执行者 validationTaskComplete=false、validationTaskUpdateLease=false（均被 execution_epoch 栅栏拒绝）；新执行者完成=true",
+        "evidence": "store.validationTaskClaim/Complete/UpdateLease 实测 + 子进程 stdout JSON（support.readClaimValue 收窄）"
+      },
+      {
+        "id": "KNW-CONC-03",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "发布指针 CAS：同一 expectedVersion 的两次切换恰一个成功。",
+        "status": "PASS",
+        "observed": "两进程同 expectedVersion=1 切换：成功=1，RELEASE_VERSION_STALE=1（另一进程报错=[RELEASE_VERSION_STALE | 无]）；指针终值 releaseId=rel.cas.b version=2（应指向赢家、version=2）",
+        "evidence": "workers/knowledge-release-cas-worker.ts 两进程事务内 releasePointerSwitch + store.releasePointer 读终值"
+      },
+      {
+        "id": "KNW-WR-01",
+        "category": "单一写者",
+        "requirement": "PLT-02、NFR-03",
+        "target": "同一时刻至多一个写事务：后来的写者被引擎文件锁拒绝或阻塞，不能与在写者交错。",
+        "status": "PASS",
+        "observed": "甲以裸连接 BEGIN IMMEDIATE 持锁 1500ms 期间，乙进程 store.transaction 写入等待 1599ms 后成功；乙提交后链长=1（期望 1，甲的空事务不留行），chainValid=true",
+        "evidence": "workers/knowledge-writer-block-worker.ts 单进程在甲持锁后被放行；甲的锁由裸连接 BEGIN IMMEDIATE/COMMIT 持有（裸连接仅用于探测引擎文件锁本身，不经 store 事务；测试代码）；时序由 support.startWorkers 的 ready/gate 两阶段保证（乙开库完成→甲拿锁→乙才动手）"
+      },
+      {
+        "id": "KNW-WR-02",
+        "category": "单一写者",
+        "requirement": "PLT-02、NFR-03",
+        "target": "写者更替时留有交接记录。",
+        "status": "GAP",
+        "observed": "未执行探针；知识库现状靠 SQLite 文件锁保证同一时刻只有一个写事务，没有写者更替的记录",
+        "evidence": "packages/platform-knowledge/src/store.ts 构造函数与 transaction()，架构 §6.3「SQLite 下靠文件锁物理强制」"
+      },
+      {
+        "id": "KNW-RLS-01",
+        "category": "行级安全",
+        "requirement": "STG-12",
+        "target": "每张用户表都登记行级安全状态；启用者有跨租户读写被拒的负测，未启用者写明原因。",
+        "status": "PASS",
+        "observed": "登记 50 条与新建空库 50 张用户表一一对应，无违例",
+        "evidence": "登记数 50 / 实际表数 50 / 启用行级安全 0；对账规则见 rls/registry-check.mjs"
+      }
+    ]
+  },
+  "summary": {
+    "knowledge-sqlite": {
+      "PASS": 18,
+      "GAP": 1,
+      "NOT_RUN": 0,
+      "FAIL": 0
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parseCardMeta, type CardMeta } from './safety.js';
 import { parseKnowledgeAuthority, type KnowledgeAuthority } from './authority/authority-meta.js';
+import { parseEvidenceAttributes, type EvidenceAttributes } from './applicability/evidence-tags.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -24,7 +25,8 @@ export interface KnowledgeI18n {
 }
 /** 运行事件绑定（KA12）：候选必须带真实 runId 与输入/产物摘要，模型不能自报事件。 */
 export interface KnowledgeEventRef {
-  kind: 'run.failed' | 'program.revised' | 'qc.completed' | 'business.clarified';
+  kind: 'run.failed' | 'run.unknown' | 'program.revised' | 'qc.completed' | 'business.clarified'
+    | 'run.succeeded' | 'decision.approved' | 'revision.manual_edited' | 'review.commented';
   runId: string;
   inputDigest?: string;
   artifactDigest?: string;
@@ -61,6 +63,10 @@ export interface KnowledgeDraft {
   /** 权威元数据（KNW-21，封闭键，由 authority/authority-meta.parseKnowledgeAuthority 单点校验）：
    *  只做检索适用性元数据，不参与排序或加权；显式 null 与缺省同义，不写入记录体。 */
   authority?: KnowledgeAuthority;
+  /** KNW-15：修订侧去项目化属性组合（EDC 族、分期、研究类型）；不记项目名与编号。 */
+  evidenceAttributes?: EvidenceAttributes;
+  /** 由 evidenceAttributes 派生的 edc-family/phase/study-type 标签；写入时重算，调用方提供值被忽略。 */
+  evidenceTags?: readonly string[];
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
   revision: number;
@@ -186,7 +192,8 @@ function tenantFields(value: KnowledgeDraft, result: Record<string, unknown>): v
   if (value.eventRef !== undefined) {
     const ref = value.eventRef;
     if (!ref || typeof ref !== 'object' ||
-      !['run.failed', 'program.revised', 'qc.completed', 'business.clarified'].includes(ref.kind) ||
+      !['run.failed', 'run.unknown', 'program.revised', 'qc.completed', 'business.clarified', 'run.succeeded',
+        'decision.approved', 'revision.manual_edited', 'review.commented'].includes(ref.kind) ||
       typeof ref.runId !== 'string' || !ref.runId || ref.runId.length > 160 ||
       (ref.inputDigest !== undefined && !/^[a-f0-9]{64}$/.test(ref.inputDigest)) ||
       (ref.artifactDigest !== undefined && !/^[a-f0-9]{64}$/.test(ref.artifactDigest)) ||
@@ -267,6 +274,15 @@ export function normalizeDraft(value: KnowledgeDraft): KnowledgeDraft {
   // 避免给全部存量种子制造无意义的修订哈希漂移（与 cardMeta 同一口径）。
   if (value.authority !== undefined && value.authority !== null) {
     result.authority = parseKnowledgeAuthority(value.authority);
+  }
+  // 去项目化属性（KNW-15）：封闭键校验只有 applicability.parseEvidenceAttributes 一处；空属性不落键，
+  // 标签由属性派生后一并写入记录体（读取路径据此还原，不依赖调用方传入的 evidenceTags）。
+  if (value.evidenceAttributes !== undefined && value.evidenceAttributes !== null) {
+    const parsed = parseEvidenceAttributes(value.evidenceAttributes);
+    if (Object.keys(parsed.attributes).length) {
+      result.evidenceAttributes = parsed.attributes;
+      result.evidenceTags = parsed.tags;
+    }
   }
   if (canonical(result).length > 200000) throw new Error('KNOWLEDGE_DRAFT_TOO_LARGE');
   return result as unknown as KnowledgeDraft;

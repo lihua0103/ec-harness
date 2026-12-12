@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 
 interface CliResult { status: number; stdout: string; stderr: string }
 
@@ -56,7 +56,7 @@ test('dry-run on a missing store prints a plan and creates no file', () => {
     const result = runCli(['--store', path, '--dry-run']);
     assert.equal(result.status, 0);
     assert.match(result.stdout, /库不存在，将按阶梯创建/);
-    assert.match(result.stdout, /目标版本：7/);
+    assert.match(result.stdout, new RegExp('目标版本：' + CONTROL_SCHEMA_VERSION));
     assert.equal(existsSync(path), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -71,7 +71,7 @@ test('dry-run on a regressed v1 store reports current and target versions', () =
     const result = runCli(['--store', path, '--dry-run']);
     assert.equal(result.status, 0);
     assert.match(result.stdout, /当前版本：1/);
-    assert.match(result.stdout, /目标版本：7/);
+    assert.match(result.stdout, new RegExp('目标版本：' + CONTROL_SCHEMA_VERSION));
     assert.match(result.stdout, /1 base/);
     assert.match(result.stdout, /2 writer-lease/);
     const ro = new DatabaseSync(path, { readOnly: true });
@@ -96,7 +96,7 @@ test('a real migration upgrades, preserves row counts and writes the report', ()
     const report = readReport(reportPath);
     assert.equal(report.rowsPreserved, true);
     assert.equal(report.appliedSteps.includes(2), true);
-    assert.equal(report.target, 7);
+    assert.equal(report.target, CONTROL_SCHEMA_VERSION);
     // 迁移前已有的表，迁移后条数一致。
     for (const entry of report.before.tables ?? []) {
       const afterEntry = (report.after.tables ?? []).find((candidate) => candidate.table === entry.table);

@@ -1,5 +1,7 @@
 # ADR-0012：交付放行分三层
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-12-08 · 状态：**已接受，未实施**（平台负责人 2026-12-08 授权架构师决定，记录见架构核心设计 §11.4 第 2 项）；依据：[平台安全、数据与临床治理](../DSH-PLATFORM-SECURITY-DATA-AND-CLINICAL-GOVERNANCE.md)（R2 行）、[工作台需求 v0.1](../CLINICAL-WORKBENCH-REQUIREMENTS.md)（FR-24）、[架构核心设计](../DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md) §3.5、§3.7、§4.8、§4.10、[详细需求说明书](../DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md) DLV-02、AUT-04、AUT-05、QCP-05。
 
 ## 1. 背景

@@ -13,20 +13,35 @@ import type { ReleaseTierConfig } from '../config-autonomy.js';
 import { PlatformError } from '../registry.js';
 import type { Scenario } from '../scenarios/scenario-schema.js';
 
+/** QCP-05：模型审阅记录。与确定性验证、独立人工复核并列留存，不替代任何既有门禁；
+ *  family 为模型族，evidenceRefs 为审阅依据的引用，verdict 由调用方按其审阅合同给出
+ *  （本模块只记录，不解释 verdict 语义）。 */
+export interface ModelReview {
+  modelId: string;
+  family: string;
+  verdict: string;
+  evidenceRefs: readonly string[];
+  at: string;
+}
+
 /** 拼装放行档位输入的入参：部署配置给环境、数据类别、监管、租户上限与签署规则；
- *  场景声明给独立性（声明了独立评审才算独立 QC）；战绩由运行时计算后传入。 */
+ *  场景声明给独立性（声明了独立评审才算独立 QC）；战绩由运行时计算后传入。
+ *  modelReview 为可选模型审阅记录：给出时随回执留存；缺省时按既有门禁判定，不新增硬门。 */
 export interface ReleaseAdmissionInput {
   config: ReleaseTierConfig;
   /** 只看合著结构里的独立评审声明，其余场景字段与本判定无关。 */
   scenario: Pick<Scenario, 'coauthorStructure'>;
   /** 运行时战绩是否达标；缺省按 false 处理，不假设未计算出的战绩已达标。 */
   trackRecordMet?: boolean;
+  /** QCP-05：可选模型审阅记录；只为留存与并列，不改变独立性判定。 */
+  modelReview?: ModelReview;
 }
 
-/** 一次放行准入的结果：内核判定结论与按当时输入快照生成的回执，两者共用同一份 basis。 */
+/** 一次放行准入的结果：判定结论与按当时输入快照生成的回执；回执在运行时既有字段之上
+ *  附带可选的模型审阅记录（QCP-05）。 */
 export interface ReleaseAdmission {
   verdict: ReleaseTierVerdict;
-  receipt: ReleaseReceipt;
+  receipt: ReleaseReceipt & { modelReview?: ModelReview };
 }
 
 /** 内核错误按 code 映射成控制面 PlatformError（码不变，消息保留）；没有字符串 code 的原样抛出。
@@ -69,15 +84,21 @@ export function releaseTierInputOf(input: ReleaseAdmissionInput): ReleaseTierInp
 }
 
 /** 放行准入：调内核 decideReleaseTier 判定档位，再按同一输入与 meta 生成回执。入参是拼好的
- *  完整 ReleaseTierInput；返回 { verdict, receipt }，两者都不含未在输入里出现的字段。
+ *  完整 ReleaseTierInput；返回 { verdict, receipt }。modelReview 给出时只并进回执留存
+ *  （QCP-05），不参与档位判定，缺省时回执与既有形态一致。
  *  内核以带 code 的错误拒绝时抛控制面 PlatformError（码不变）；本函数不写库、无副作用。 */
 export function admitRelease(
   input: ReleaseTierInput,
   meta: { decidedAt: string; actor: string },
+  modelReview?: ModelReview,
 ): ReleaseAdmission {
   try {
     const verdict = decideReleaseTier(input);
-    return { verdict, receipt: buildReleaseReceipt(verdict, input, meta) };
+    const receipt = buildReleaseReceipt(verdict, input, meta);
+    return {
+      verdict,
+      receipt: modelReview === undefined ? receipt : { ...receipt, modelReview },
+    };
   } catch (error) {
     throw platformErrorOf(error);
   }

@@ -41,11 +41,11 @@ const activation = {
   validUntil: '2026-12-31',
 };
 
-test('v18: 全新库 user_version=18 且消费两张表齐备', () => {
+test('v20: 全新库 user_version=20 且消费两张表齐备', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-consumption-fresh-'));
   const db = new DatabaseSync(createKnowledgeDb(root));
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 18);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 20);
     const names = db
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('revision_lifecycles','consumption_licenses') ORDER BY name")
       .all()
@@ -57,7 +57,7 @@ test('v18: 全新库 user_version=18 且消费两张表齐备', () => {
   }
 });
 
-test('v18: v17 旧库（无消费两表）重开自动升到 18 且既有数据原样保留', () => {
+test('v20: v17 旧库（无消费两表）重开自动升到 20 且既有数据原样保留', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-consumption-upgrade-'));
   const dbPath = createKnowledgeDb(root);
   // 先放一行既有修订作对账样本，再退回 v17 形态：DROP 消费两表、user_version=17。
@@ -80,7 +80,7 @@ test('v18: v17 旧库（无消费两表）重开自动升到 18 且既有数据�
   try {
     const reader = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 18);
+      assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 20);
       const names = reader
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('revision_lifecycles','consumption_licenses') ORDER BY name")
         .all()

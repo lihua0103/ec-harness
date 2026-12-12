@@ -50,6 +50,14 @@ export interface UsageTotals {
   recalls: number;
 }
 
+/** 按角色的用量：tokens 或成本任一来源未声明时为 null（未知），不以 0 冒充。 */
+export interface RoleUsage {
+  roleId: string;
+  reportCount: number;
+  tokens: { input: number; output: number } | null;
+  cost: number | null;
+}
+
 /** 按 Work 或项目的用量汇总；UNKNOWN / PARTIAL 时 totals 为 null。 */
 export interface UsageSummary {
   status: 'REPORTED' | 'PARTIAL' | 'UNKNOWN';
@@ -191,6 +199,37 @@ function aggregate(
   return { status: 'REPORTED', reportCount: records.length, totals, byRole, byModel };
 }
 
+/** 按角色聚合 token 与成本：某角色任一报告缺 tokens 或 validationCost 时该口径为 null（未知），
+ *  不以 0 冒充；成本口径取上游声明的 validationCost。 */
+function costByRole(records: readonly UsageReportRecord[]): RoleUsage[] {
+  const buckets = new Map<string, {
+    reportCount: number; input: number; output: number; cost: number; tokensKnown: boolean; costKnown: boolean;
+  }>();
+  for (const record of records) {
+    if (record.roleId === null) continue;
+    const bucket = buckets.get(record.roleId)
+      ?? { reportCount: 0, input: 0, output: 0, cost: 0, tokensKnown: true, costKnown: true };
+    const metrics = (JSON.parse(record.payload) as { metrics?: Record<string, unknown> }).metrics ?? {};
+    const tokens = (metrics.tokens ?? {}) as Record<string, unknown>;
+    bucket.reportCount += 1;
+    if (record.completeness === 'COMPLETE' && isCount(tokens.input) && isCount(tokens.output)) {
+      bucket.input += tokens.input;
+      bucket.output += tokens.output;
+    } else bucket.tokensKnown = false;
+    if (isCount(metrics.validationCost)) bucket.cost += metrics.validationCost;
+    else bucket.costKnown = false;
+    buckets.set(record.roleId, bucket);
+  }
+  return [...buckets.entries()]
+    .map(([roleId, bucket]) => ({
+      roleId,
+      reportCount: bucket.reportCount,
+      tokens: bucket.tokensKnown ? { input: bucket.input, output: bucket.output } : null,
+      cost: bucket.costKnown ? bucket.cost : null,
+    }))
+    .sort((left, right) => left.roleId.localeCompare(right.roleId));
+}
+
 /** 摘要口径：齐全度、Run、角色、模型与 payload 一起规范化后取 sha256。
  *  任何一个字段变了都判为不同报告（幂等冲突），不只是 payload 变了。 */
 const digestOf = (input: UsageReportInput): string => createHash('sha256').update(canonical({
@@ -204,6 +243,26 @@ const digestOf = (input: UsageReportInput): string => createHash('sha256').updat
 
 /** 用量报告服务：report 校验并幂等写入；workUsage / projectUsage 汇总。 */
 export function createUsageReportService(deps: UsageReportServiceDeps) {
+  /** 项目用量记录按页读全，不被单页上限截断；某一页没带来任何新报告
+   *  （读口未按 offset 翻页）时也停止，避免死循环。 */
+  const projectRecords = (projectId: string): UsageReportRecord[] => {
+    const records: UsageReportRecord[] = [];
+    const seen = new Set<string>();
+    for (let offset = 0; ; offset += USAGE_REPORT_PAGE_SIZE) {
+      const page = deps.forProject(projectId, USAGE_REPORT_PAGE_SIZE, offset);
+      let added = 0;
+      for (const record of page) {
+        const key = `${record.workId}\u0000${record.source}\u0000${record.reportId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        records.push(record);
+        added += 1;
+      }
+      if (page.length < USAGE_REPORT_PAGE_SIZE || added === 0) break;
+    }
+    return records;
+  };
+
   return {
     /** 校验一次上报并写入；幂等冲突抛 PlatformError('USAGE_REPORT_IDEMPOTENCY_CONFLICT')。 */
     report(input: UsageReportInput): 'INSERTED' | 'SAME' {
@@ -235,24 +294,19 @@ export function createUsageReportService(deps: UsageReportServiceDeps) {
       return aggregate(deps.forWork(workId));
     },
 
-    /** 某项目的用量汇总，规则同 workUsage；按页读全，不被单页上限截断。
-     *  某一页没带来任何新报告（读口未按 offset 翻页）时也停止，避免死循环。 */
+    /** 某项目的用量汇总，规则同 workUsage；按页读全，不被单页上限截断。 */
     projectUsage(projectId: string): UsageSummary {
-      const records: UsageReportRecord[] = [];
-      const seen = new Set<string>();
-      for (let offset = 0; ; offset += USAGE_REPORT_PAGE_SIZE) {
-        const page = deps.forProject(projectId, USAGE_REPORT_PAGE_SIZE, offset);
-        let added = 0;
-        for (const record of page) {
-          const key = `${record.workId}\u0000${record.source}\u0000${record.reportId}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          records.push(record);
-          added += 1;
-        }
-        if (page.length < USAGE_REPORT_PAGE_SIZE || added === 0) break;
-      }
-      return aggregate(records);
+      return aggregate(projectRecords(projectId));
+    },
+
+    /** 某 Work 的按角色 token 与成本；某角色未声明口径时给 null（未知），不给 0。 */
+    workCostByRole(workId: string): RoleUsage[] {
+      return costByRole(deps.forWork(workId));
+    },
+
+    /** 某项目的按角色 token 与成本，翻页规则同 projectUsage。 */
+    projectCostByRole(projectId: string): RoleUsage[] {
+      return costByRole(projectRecords(projectId));
     },
   };
 }

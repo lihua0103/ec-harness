@@ -16,7 +16,7 @@ import { statSync } from 'node:fs';
 import { mkdir, readFile, rename } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join, resolve } from 'node:path';
-import { restoreBackup, type BackupManifest, type BackupVerification } from '../backup.js';
+import { restoreBackup, isPostgresTarget, type BackupManifest, type BackupVerification } from '../backup.js';
 import { PlatformError } from '../registry.js';
 import { FACT_WATERMARK_FIELDS, factWatermarksOf, isManifestFacts, type FactWatermarks } from './fact-watermarks.js';
 import { advanceRecoveryEpoch } from './recovery-epoch.js';
@@ -24,12 +24,16 @@ import { assessRestore, type RestoreAssessment } from './restore-guard.js';
 
 export interface GuardedRestoreReport {
   assessment: RestoreAssessment;
-  /** Previous store moved aside; absent when the target did not exist. */
+  /** Previous store moved aside; absent when the target did not exist (SQLite only). */
   asidePath?: string;
   /** Recovery epoch after the mandatory advance. */
   epoch: number;
   verification: BackupVerification;
   restoredWatermarks: FactWatermarks;
+  /** PostgreSQL only: content digest the restore proved against the backup. */
+  contentDigest?: string;
+  /** PostgreSQL only: writer lease taken over during the restore (`owner_dead` handoff). */
+  leaseTakeover?: { fromOwner: string; epoch: number; reason: 'owner_dead' };
 }
 
 /** Read-only manifest for the guard decision; content integrity is still verified by
@@ -99,7 +103,15 @@ export async function guardedRestore(options: {
   at?: string;
   /** Explicit operator attestation that no writer is alive; skips the lease probe only. */
   assumeWriterStopped?: boolean;
+  /** PostgreSQL only: take over a still-held writer lease instead of refusing (records an
+   *  `owner_dead` handoff). Without it a live lease is a refusal. */
+  takeoverWriterLease?: boolean;
 }): Promise<GuardedRestoreReport> {
+  // 引擎分派：PG 目标没有库文件可挪，水位/租约/代次都落在库内，守卫实现在 guarded-restore-pg.ts。
+  if (isPostgresTarget(options.targetStorePath)) {
+    const { guardedRestorePg } = await import('./guarded-restore-pg.js');
+    return guardedRestorePg(options);
+  }
   const target = resolve(options.targetStorePath);
   // ① 水位守卫：旧备份不得覆盖新事实。不允许就抛错，此时一个文件都还没动。
   const manifest = await readManifestForGuard(options.backupDir);

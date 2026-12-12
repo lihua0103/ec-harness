@@ -21,12 +21,15 @@
 //    with a concrete reason (KNOWLEDGE-ARCHITECTURE §7). Management of the knowledge service
 //    itself stays in packages/platform-knowledge; plugins only contribute.
 // The normative document itself must exist.
+//  - ENG-05 upstream hygiene: the gate also rejects bad upstream checkouts
+//    (upstream/download-*, upstream/commit-response.json) via scripts/assert-clean-upstream.cjs.
 // Self-test: `node scripts/check-development-standard.mjs --self-test` builds synthetic
 // fixtures and asserts all violation classes plus the ratchet mechanics are detected.
 import { readdirSync, readFileSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname, relative, extname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { findDirtyUpstream } from './assert-clean-upstream.cjs';
 
 const SRC_EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.cjs'];
 const IMPORT_PATTERN = /(?:import\s+[^'"]*?from\s*|import\s*|require\s*\(\s*|export\s+[^'"]*?from\s*|import\s*\(\s*)['"]([^'"]+)['"]/g;
@@ -528,6 +531,8 @@ else if (invokedDirectly) {
   } else {
     const verdict = evaluateBoundary(violations, baseline.entries);
     const failures = [...verdict.unexpected, ...violations.filter((violation) => !BOUNDARY_RULES.has(violation.rule))];
+    for (const problem of findDirtyUpstream(root))
+      failures.push({ rule: 'UPSTREAM_HYGIENE', file: problem.path, detail: problem.detail });
     if (baseline.status === 'missing')
       failures.push({ rule: 'BOUNDARY_BASELINE', file: BASELINE_RELATIVE, detail: 'ratchet 基线文件缺失；先用 --update-baseline 登记存量违规' });
     else if (baseline.status === 'invalid')

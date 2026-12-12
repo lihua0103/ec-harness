@@ -1,6 +1,11 @@
 import { build } from 'esbuild';
 import { mkdir } from 'node:fs/promises';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { assertCleanUpstream } from '../../scripts/assert-clean-upstream.cjs';
+const fromHere = (path) => fileURLToPath(new URL(path, import.meta.url));
+// ENG-05：坏检出（upstream/download-*、upstream/commit-response.json）不得参与构建。
+assertCleanUpstream({ allowMissing: true });
 await mkdir(new URL('./lib', import.meta.url), { recursive: true });
 for (const [entry, outfile] of [
   ['src/index.ts', 'lib/index.js'],
@@ -21,6 +26,7 @@ for (const [entry, outfile] of [
   ['src/preferences.ts', 'lib/preferences.js'],
   ['src/safety.ts', 'lib/safety.js'],
   ['src/retrieval.ts', 'lib/retrieval.js'],
+  ['src/binding.ts', 'lib/binding.js'],
   ['src/run-binding-file.ts', 'lib/run-binding-file.js'],
   ['src/authority-cli.ts', 'lib/authority-cli.js'],
   ['src/clinicalRoleJudgment.ts', 'lib/clinical-role-judgment.js'],
@@ -32,11 +38,12 @@ for (const [entry, outfile] of [
   ['src/profile/index.ts', 'lib/profile/index.js'],
   ['src/taxonomy/index.ts', 'lib/taxonomy/index.js'],
   ['src/sources/index.ts', 'lib/sources/index.js'],
+  ['src/pg/index.ts', 'lib/pg/index.js'],
 ]) {
   await build({
-    entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm',
+    entryPoints: [fromHere(entry)], outfile: fromHere(outfile), bundle: true, platform: 'node', format: 'esm',
     target: 'node24', packages: 'external', sourcemap: true,
   });
 }
-execSync(process.execPath + ' node_modules/typescript/bin/tsc -p tsconfig.build.json', { stdio: 'inherit' });
+execSync(process.execPath + ' ' + fromHere('node_modules/typescript/bin/tsc') + ' -p ' + fromHere('tsconfig.build.json'), { stdio: 'inherit' });
 console.log('Platform knowledge bundle built.');

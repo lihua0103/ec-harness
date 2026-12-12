@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { PlatformError } from './registry.js';
-import { canonical, PlatformStore, type DeliveryPackageRecord, type DeliveryPackageState } from './store.js';
+import { canonical, PlatformStorePort, type DeliveryPackageRecord, type DeliveryPackageState } from './store.js';
 
 const MAX_NOTE = 4000;
 
@@ -24,7 +24,7 @@ const optionalNote = (note: unknown, field: string): string | undefined => {
 };
 
 export class DeliveryPackageRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   append(record: DeliveryPackageRecord, actor: string): DeliveryPackageRecord {
     return this.store.transaction(() => {
@@ -48,9 +48,23 @@ export class DeliveryPackageRepository {
     return this.store.packagesForWork(workId);
   }
 
+  /** 包绑定的 Run 若登记了发布清单，且该发布已撤回（撤回水位存在），交付出口拒绝送出；
+   *  Run 未绑定发布（本地模式/历史数据）时不阻断。 */
+  private assertReleaseNotWithdrawn(packageId: string): void {
+    const record = this.store.packageGet(packageId);
+    if (!record) return; // 包不存在交给 transition 报 DELIVERY_PACKAGE_NOT_FOUND
+    const releaseId = this.store.runGet(record.runId)?.knowledge?.release?.releaseId;
+    if (releaseId === undefined) return;
+    if (this.store.releaseWithdrawalGet(releaseId) !== undefined) {
+      throw new PlatformError('DELIVERY_RELEASE_WITHDRAWN', `${packageId}:${releaseId}`);
+    }
+  }
+
   /** SEALED → DELIVERED. Recording the act of handing the package over; never reception. */
   deliver(packageId: string, note: unknown, expectedRevision: number, actor: string): DeliveryPackageRecord {
     const noteValue = optionalNote(note, 'note');
+    // FAL-10 交付出口：包绑定的 Run 属于已撤回发布时拒绝送出（撤回水位在发布撤回时落下）。
+    this.assertReleaseNotWithdrawn(packageId);
     return this.store.transaction(() => this.transition(packageId, expectedRevision, ['SEALED'], 'DELIVERED', actor, 'DELIVERY_PACKAGE_DELIVERED', (record) => ({
       ...record,
       state: 'DELIVERED',
@@ -70,18 +84,38 @@ export class DeliveryPackageRepository {
     })));
   }
 
-  /** SEALED/DELIVERED → WITHDRAWN. The package stops being a live delivery; history stays. */
+  /** PLT-10：撤回影响面 = 受影响 Run + 同 Run 仍存活的交付包 + 接收者（记录级 recipients）。
+   *  只读事实，不改其它包的状态。 */
+  private withdrawalImpactOf(packageId: string): { runId: string; packageIds: string[]; recipients: string[] } {
+    const record = this.store.packageGet(packageId);
+    if (!record) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND', packageId);
+    const live = this.store.packagesForRuns([record.runId])
+      .filter((item) => ACTIVE_STATES.includes(item.state));
+    const recipients = [...new Set(live.flatMap((item) => item.recipients ?? []))].sort();
+    return {
+      runId: record.runId,
+      packageIds: [...new Set([packageId, ...live.map((item) => item.packageId)])].sort(),
+      recipients,
+    };
+  }
+
+  /** SEALED/DELIVERED → WITHDRAWN. The package stops being a live delivery; history stays.
+   *  PLT-10：撤回结果携带受影响 Run/交付包/接收者清单，并随包体落库。 */
   withdraw(packageId: string, reason: unknown, expectedRevision: number, actor: string): DeliveryPackageRecord {
     if (typeof reason !== 'string' || !reason.trim()) {
       throw new PlatformError('DELIVERY_PACKAGE_REASON_REQUIRED', 'withdrawal reason');
     }
     const trimmed = reason.trim().slice(0, MAX_NOTE);
-    return this.store.transaction(() => this.transition(packageId, expectedRevision, ['SEALED', 'DELIVERED'], 'WITHDRAWN', actor, 'DELIVERY_PACKAGE_WITHDRAWN', (record) => ({
-      ...record,
-      state: 'WITHDRAWN',
-      withdrawnAt: new Date().toISOString(),
-      withdrawReason: trimmed,
-    })));
+    return this.store.transaction(() => {
+      const withdrawalImpact = this.withdrawalImpactOf(packageId);
+      return this.transition(packageId, expectedRevision, ['SEALED', 'DELIVERED'], 'WITHDRAWN', actor, 'DELIVERY_PACKAGE_WITHDRAWN', (record) => ({
+        ...record,
+        state: 'WITHDRAWN',
+        withdrawnAt: new Date().toISOString(),
+        withdrawReason: trimmed,
+        withdrawalImpact,
+      }));
+    });
   }
 
   /** Active → SUPERSEDED. The replacing package must be a live package of the same Work. */

@@ -11,6 +11,10 @@ const REASON_AUDIT =
   '只追加的审计与证据；写入只经服务内部路径，读取受审计检索授权约束；迁 PostgreSQL 时按租户列补 RLS';
 const REASON_COORD =
   '内部协调队列与租约，只由服务主体读写、不面向租户查询；迁 PostgreSQL 时随租户键补 RLS';
+// task_state_* 的 owner 是插件侧会话标识（dm-listing 取 exec.agent.session.header.id，缺省 local-api），
+// 不是控制面的 org_id；表本身无 org_id 列，按插件 owner 分区，隔离由插件库文件与进程边界承担。
+const REASON_PLUGIN_OWNER =
+  '插件 task-outbox 摄取表，owner 是插件会话标识（session.header.id）而非 org_id；无 org_id 列不按租户分行，迁 PostgreSQL 补租户列后再评估 RLS';
 
 /** 未启用行级安全的登记条目（rls=false 必须带 reason）。 */
 const entry = (table, reason) => ({ table, rls: false, reason });
@@ -26,6 +30,34 @@ export const RLS_REGISTRY = {
     entry('model_catalog', REASON_GLOBAL),
     entry('model_health', REASON_GLOBAL),
     entry('model_preferences', REASON_GLOBAL),
+    // 2026-12-11 补登记（GAP RLS-01）：控制面全局目录与部署级配置，无 org_id、不按租户分行
+    entry('context_budgets', REASON_GLOBAL),
+    entry('decision_policy', REASON_GLOBAL),
+    entry('fault_catalog', REASON_GLOBAL),
+    entry('scenario_catalog', REASON_GLOBAL),
+    entry('formation_declaration', REASON_GLOBAL),
+    entry('identity_blocker_state', REASON_GLOBAL),
+    entry('isolation_evidence', REASON_GLOBAL),
+    entry('release_default_pointer', REASON_GLOBAL),
+    // 2026-12-11 补登记：发布撤回水位（FAL-10），release_id 为主键、无 org_id 列
+    entry('release_withdrawals', REASON_GLOBAL),
+    // 2026-12-12 补登记：用户当前项目偏好（PRJ-07），actor_id 为主键、无 org_id 列（与 model_preferences 同口径）
+    entry('user_project_preferences', REASON_GLOBAL),
+    entry('role_model_routing', REASON_GLOBAL),
+    // 2026-12-11 补登记（GAP RLS-01）：企业治理与部署级配置，无 org_id、不按租户分行
+    entry('asset_catalog', REASON_GLOBAL),
+    entry('integration_connectors', REASON_GLOBAL),
+    entry('quota_policy', REASON_GLOBAL),
+    entry('quota_usage', REASON_GLOBAL),
+    entry('region_topology', REASON_GLOBAL),
+    entry('region_data_authority', REASON_GLOBAL),
+    entry('region_replica_grant', REASON_GLOBAL),
+    entry('release_compat_window', REASON_GLOBAL),
+    entry('release_rollout_plan', REASON_GLOBAL),
+    entry('retention_policies', REASON_GLOBAL),
+    entry('rollback_window', REASON_GLOBAL),
+    entry('slo_targets', REASON_GLOBAL),
+    entry('tenant_directory', REASON_GLOBAL),
     // ── 审计与只追加证据 ──
     entry('audit_events', REASON_AUDIT),
     entry('autonomy_audit_events', REASON_AUDIT),
@@ -50,7 +82,14 @@ export const RLS_REGISTRY = {
     entry('outbox_messages', REASON_COORD),
     entry('recovery_fence', REASON_COORD),
     entry('run_command_outbox', REASON_COORD),
+    // 2026-12-12 补登记：PLT-13 幂等 UNKNOWN 审计行（无 org_id），与 run_command_outbox 同口径
+    entry('command_outbox_idempotency_unknowns', REASON_COORD),
     entry('spot_check_holds', REASON_COORD),
+    // 2026-12-11 补登记（GAP RLS-01）：外部写入幂等台账，只由服务主体读写
+    entry('integration_write_ledger', REASON_COORD),
+    // 2026-12-11 补登记：v8 阶梯的 task-state 两张表，owner 非租户键
+    entry('task_state_events', REASON_PLUGIN_OWNER),
+    entry('task_state_latest', REASON_PLUGIN_OWNER),
     entry('spawn_permits', REASON_COORD),
     entry('writer_handoffs', REASON_COORD),
     entry('writer_lease', REASON_COORD),
@@ -90,26 +129,44 @@ export const RLS_REGISTRY = {
     entry('work_drafts', REASON_TENANT),
     entry('work_session_bindings', REASON_TENANT),
     entry('works', REASON_TENANT),
+    // 2026-12-11 补登记（GAP RLS-01）：v8 阶梯新增、原登记表滞后；按 project_id/run_id 归属租户
+    entry('artifact_provenance', REASON_TENANT),
+    entry('readiness_observations', REASON_TENANT),
+    entry('ready_conditions', REASON_TENANT),
+    entry('membership_channel_events', REASON_TENANT),
+    entry('peer_review_runs', REASON_TENANT),
+    entry('project_profile', REASON_TENANT),
+    // 2026-12-11 补登记（GAP RLS-01）：人工纠正按 run_id 归属租户；工作共享授予按 work_id 归属租户
+    entry('run_corrections', REASON_TENANT),
+    entry('work_shares', REASON_TENANT),
   ],
 
   knowledge: [
     // ── 全局登记数据 ──
     entry('knowledge_runtime_flags', REASON_GLOBAL),
     entry('knowledge_source_links', REASON_GLOBAL),
+    // KNW-26 文控源↔知识记录映射：无 org_id 列，按 knowledge_id@revision 全局挂来源
+    entry('knowledge_source_record_links', REASON_GLOBAL),
     entry('knowledge_sources', REASON_GLOBAL),
-    entry('knowledge_tags', REASON_GLOBAL),
+    // KNW-30 分诊决定：无 org_id 列，个案标识全局唯一，按个案全局登记
+    entry('knowledge_triage_decisions', REASON_GLOBAL),
     entry('taxonomy_bindings', REASON_GLOBAL),
     entry('taxonomy_terms', REASON_GLOBAL),
     // ── 审计与只追加证据 ──
     entry('knowledge_audit_anchors', REASON_AUDIT),
     entry('knowledge_audit_meta', REASON_AUDIT),
-    entry('knowledge_events', REASON_AUDIT),
     entry('knowledge_release_withdrawals', REASON_AUDIT),
     entry('knowledge_run_rule_usage', REASON_AUDIT),
     entry('knowledge_run_usage', REASON_AUDIT),
     entry('knowledge_runtime_flag_events', REASON_AUDIT),
     entry('knowledge_snapshots', REASON_AUDIT),
     entry('profile_audit', REASON_AUDIT),
+    // 2026-12-11 补登记（GAP RLS-01）：知识使用事实只追加，按 run_id 归属租户
+    entry('knowledge_usage_facts', REASON_AUDIT),
+    // KNW-11 业务负责人绑定：org_id 可空（未限定租户的全局登记），不做行级租户隔离
+    entry('business_owner_bindings', '业务负责人绑定：org_id 可空，跨租户全局登记'),
+    // KNW-28 撤回墓碑：只追加审计事实，org_id 随发布受众标识、读取按发布台账全局失效，不做行级租户隔离
+    entry('knowledge_release_tombstones', '撤回墓碑：只追加审计事实，org_id 随发布受众标识，读取按发布台账全局失效（跨租户），不做行级租户隔离'),
     // ── 内部协调与租约 ──
     entry('knowledge_revalidation_requests', REASON_COORD),
     entry('knowledge_seed_imports', REASON_COORD),
@@ -118,12 +175,18 @@ export const RLS_REGISTRY = {
     entry('knowledge_validation_requests', REASON_COORD),
     entry('knowledge_validation_task_requests', REASON_COORD),
     entry('knowledge_validation_tasks', REASON_COORD),
+    // 2026-12-11 补登记（GAP RLS-01）：学习预算按 scope_id 作用域，只由服务主体读写
+    entry('learning_budget', REASON_COORD),
     // ── 租户业务数据 ──
     entry('consumption_licenses', REASON_TENANT),
     entry('knowledge_asset_versions', REASON_TENANT),
     entry('knowledge_assets', REASON_TENANT),
     entry('knowledge_chunks', REASON_TENANT),
     entry('knowledge_citations', REASON_TENANT),
+    // STG-08：派生对象表已补 org_id/region 并进主键，按租户分行
+    entry('knowledge_events', REASON_TENANT),
+    entry('knowledge_tags', REASON_TENANT),
+    entry('knowledge_impact_index', REASON_TENANT),
     entry('knowledge_feedback', REASON_TENANT),
     entry('knowledge_projections', REASON_TENANT),
     entry('knowledge_receipt_permissions', REASON_TENANT),
@@ -138,5 +201,8 @@ export const RLS_REGISTRY = {
     entry('personal_settings', REASON_TENANT),
     entry('project_profiles', REASON_TENANT),
     entry('revision_lifecycles', REASON_TENANT),
+    // 2026-12-12 补登记：KNW-03 / PLT-01 Work 基线与角色上下文登记按 work 归属租户（原为懒建表）
+    entry('work_baselines', REASON_TENANT),
+    entry('work_baseline_bindings', REASON_TENANT),
   ],
 };

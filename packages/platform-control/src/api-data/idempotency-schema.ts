@@ -2,7 +2,7 @@
  *  一次已提交结果，同键同体返回原引用、同键异体 409。唯一键由租户、主体、动作、资源、幂等键组成
  *  （架构 §命令面幂等）。与 run_command_outbox 的 idempotency_key 列同风格，但语义不同：outbox 是
  *  命令队列（重复提交按既有 Run 拒绝），本表是创建命令的结果登记（同体返回原引用）。
- *  STRICT，DDL 风格与 issue-answer-schema 一致。 */
+ *  STRICT 已去掉（SQLite 专有，PG 不支持），DDL 风格与 issue-answer-schema 一致。 */
 import { DatabaseSync } from 'node:sqlite';
 
 /** idempotency_records 表的 DDL 原文，由 applyIdempotencySchema 执行。 */
@@ -20,7 +20,7 @@ export const IDEMPOTENCY_SCHEMA_DDL = `
       created_at TEXT NOT NULL,
       expires_at TEXT,
       PRIMARY KEY(tenant, subject, action, resource, idempotency_key)
-    ) STRICT;
+    );
 `;
 
 /** 执行 idempotency_records 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表。 */

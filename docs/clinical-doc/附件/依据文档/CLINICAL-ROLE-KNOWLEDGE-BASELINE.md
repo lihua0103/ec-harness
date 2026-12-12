@@ -1,5 +1,7 @@
 # 临床角色与循环工作知识基线
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 日期：2026-11-11 · 版本 0.1 · 研究候选，待公司角色核验。配套：[需求](CLINICAL-WORKBENCH-REQUIREMENTS.md) · 方案（仓库原位 `CLINICAL-WORKBENCH-SOLUTION.md`） · 评审（仓库原位 `CLINICAL-WORKBENCH-REVIEW.md`）。
 
 ## 1. 证据边界

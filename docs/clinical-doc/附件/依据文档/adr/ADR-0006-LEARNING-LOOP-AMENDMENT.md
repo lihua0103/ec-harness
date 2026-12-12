@@ -1,5 +1,7 @@
 # ADR-0006：学习闭环修订——成功轮开个案、已安装套件自动激活、用例草案须具名批准（修订 ADR-0005）
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-12-08 · 状态：**已接受，未实施**（平台负责人 2026-12-08 授权架构师决定，记录见架构核心设计 §11.4 第 3 项；G0 第 4、5 项的开发阶段范围批准见 [ADR-0010](ADR-0010-G0-SCOPE-APPROVAL.md)）；依据：[ADR-0005](ADR-0005-CONTROLLED-AGENT-LEARNING-LOOP.md)、[知识库架构缺陷](../KNOWLEDGE-ARCHITECTURE-DEFECTS-20261204.md)（K-02、K-05、K-06）、[G0 决策登记册](../ARCH-G0-DECISION-REGISTER-20261204.md)（第 4、5 项）、[架构核心设计](../DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md) §5.4、§5.9、§5.10、[详细需求说明书](../DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md) KNW-05、KNW-08、KNW-09、AUT-06。
 
 ## 1. 背景

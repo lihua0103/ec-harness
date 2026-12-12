@@ -381,6 +381,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
     readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<{
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
         evidence: import("./evidence.ts").KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -402,6 +403,9 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         }[] | undefined;
         items: (import("./schema.js").KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;

@@ -220,7 +220,7 @@ test('PRJ-05: 同一更正请求重放幂等——返回同一修订与原留痕
   }
 });
 
-test('v17: v16 旧库（治理四表已在、无档案表）重开自动升到 17 并可登记档案', () => {
+test('v17: v16 旧库（治理四表已在、无档案表）重开自动升到 20 并可登记档案', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-profile-upgrade-'));
   const dbPath = join(root, 'knowledge.sqlite');
   // 先建 v17 全量表，再退回 v16 形态：DROP 档案两表、user_version=16，治理四表原样保留。
@@ -244,7 +244,7 @@ test('v17: v16 旧库（治理四表已在、无档案表）重开自动升到 1
   reopened.close();
   const reader = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 18);
+    assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 20);
     const names = reader
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('project_profiles','profile_audit') ORDER BY name")
       .all()

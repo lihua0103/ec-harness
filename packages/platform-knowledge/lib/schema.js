@@ -225,6 +225,54 @@ function parseKnowledgeAuthority(value) {
   return result;
 }
 
+// src/applicability/evidence-tags.ts
+function tagValue(value) {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, "-");
+}
+function evidenceTagError(tag, identifier2) {
+  return Object.assign(new Error(`\u8BC1\u636E\u6807\u7B7E\u542B\u9879\u76EE\u8EAB\u4EFD\u4FE1\u606F: ${tag}\uFF08\u547D\u4E2D ${identifier2}\uFF09`), {
+    code: "EVIDENCE_TAG_PROJECT_IDENTITY"
+  });
+}
+function buildEvidenceTags(input) {
+  const tags = [];
+  if (typeof input.edcFamily === "string" && input.edcFamily.trim() !== "") {
+    tags.push(`edc-family:${tagValue(input.edcFamily)}`);
+  }
+  if (typeof input.phase === "string" && input.phase.trim() !== "") {
+    tags.push(`phase:${tagValue(input.phase)}`);
+  }
+  if (typeof input.studyType === "string" && input.studyType.trim() !== "") {
+    tags.push(`study-type:${tagValue(input.studyType)}`);
+  }
+  return tags;
+}
+var ATTRIBUTE_KEYS = ["edcFamily", "phase", "studyType"];
+var PROJECT_CODE_IN_TAG = /(?:^|[^a-z0-9])[a-z]{2,8}-\d{3,}(?:-[a-z0-9]{1,8})*|(?:^|[^a-z0-9])[a-z]{2,8}-\d{2}(?:-[a-z0-9]{1,8})+/;
+function attributesError(key) {
+  return Object.assign(new Error(`\u8BC1\u636E\u5C5E\u6027\u975E\u6CD5: ${key ?? ""}`), {
+    code: key === void 0 ? "EVIDENCE_ATTRIBUTES_INVALID" : `EVIDENCE_ATTRIBUTES_INVALID:${key}`
+  });
+}
+function parseEvidenceAttributes(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
+    throw attributesError(void 0);
+  }
+  const record = value;
+  const unknownKey = Object.keys(record).find((key) => !ATTRIBUTE_KEYS.includes(key));
+  if (unknownKey !== void 0) throw attributesError(unknownKey);
+  const attributes = {};
+  for (const key of ATTRIBUTE_KEYS) {
+    const raw = record[key];
+    if (raw === void 0) continue;
+    if (typeof raw !== "string" || raw.trim() === "" || raw.length > 128) throw attributesError(key);
+    const trimmed = raw.trim();
+    if (PROJECT_CODE_IN_TAG.test(tagValue(trimmed))) throw evidenceTagError(trimmed, key);
+    attributes[key] = trimmed;
+  }
+  return { attributes, tags: buildEvidenceTags(attributes) };
+}
+
 // src/schema.ts
 var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
 function canonical(value) {
@@ -282,7 +330,17 @@ function tenantFields(value, result) {
   }
   if (value.eventRef !== void 0) {
     const ref = value.eventRef;
-    if (!ref || typeof ref !== "object" || !["run.failed", "program.revised", "qc.completed", "business.clarified"].includes(ref.kind) || typeof ref.runId !== "string" || !ref.runId || ref.runId.length > 160 || ref.inputDigest !== void 0 && !/^[a-f0-9]{64}$/.test(ref.inputDigest) || ref.artifactDigest !== void 0 && !/^[a-f0-9]{64}$/.test(ref.artifactDigest) || ref.at !== void 0 && !Number.isFinite(Date.parse(ref.at)))
+    if (!ref || typeof ref !== "object" || ![
+      "run.failed",
+      "run.unknown",
+      "program.revised",
+      "qc.completed",
+      "business.clarified",
+      "run.succeeded",
+      "decision.approved",
+      "revision.manual_edited",
+      "review.commented"
+    ].includes(ref.kind) || typeof ref.runId !== "string" || !ref.runId || ref.runId.length > 160 || ref.inputDigest !== void 0 && !/^[a-f0-9]{64}$/.test(ref.inputDigest) || ref.artifactDigest !== void 0 && !/^[a-f0-9]{64}$/.test(ref.artifactDigest) || ref.at !== void 0 && !Number.isFinite(Date.parse(ref.at)))
       throw new Error("KNOWLEDGE_EVENT_REF_INVALID");
     result.eventRef = {
       kind: ref.kind,
@@ -347,6 +405,13 @@ function normalizeDraft(value) {
   }
   if (value.authority !== void 0 && value.authority !== null) {
     result.authority = parseKnowledgeAuthority(value.authority);
+  }
+  if (value.evidenceAttributes !== void 0 && value.evidenceAttributes !== null) {
+    const parsed = parseEvidenceAttributes(value.evidenceAttributes);
+    if (Object.keys(parsed.attributes).length) {
+      result.evidenceAttributes = parsed.attributes;
+      result.evidenceTags = parsed.tags;
+    }
   }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;

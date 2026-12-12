@@ -158,3 +158,32 @@ test('命中后审计落一条 SUBJECT_DATA_BLOCKED，且详情不含被命中�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('命中后向数据保护负责人告警：落一条可检索的 SUBJECT_DATA_DPO_ALERT，且不含原文片段', async () => {
+  const fragment = 'SUBJ-00123';
+  const { root, service } = await setup(() => `本次入组编号 ${fragment} 已登记，请复核。`);
+  try {
+    const runId = await runOnce(service, 'run-0');
+    const alerts = service.audit(0, 100, operator).items
+      .filter((entry) => entry.action === 'SUBJECT_DATA_DPO_ALERT');
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].actor, 'service:subject-data-guard');
+    assert.equal(alerts[0].target, runId);
+    const details = alerts[0].details as {
+      kind?: string; alertTo?: string; autonomyLevel?: string; runId?: string;
+      hitCount?: number; patterns?: string[];
+    };
+    assert.equal(details.kind, 'SUBJECT_DATA_DPO_ALERT');
+    assert.equal(details.alertTo, 'data-protection-owner');
+    assert.equal(details.autonomyLevel, 'A0');
+    assert.equal(details.runId, runId);
+    assert.equal(details.hitCount, 1);
+    assert.deepEqual(details.patterns, ['SUBJECT_ID_2']);
+    const serialized = JSON.stringify(alerts[0].details);
+    assert.equal(serialized.includes(fragment), false);
+    assert.equal(serialized.includes('受试者'), false);
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

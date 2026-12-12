@@ -13,6 +13,7 @@ import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
 import { createScenarioRegistry, loadBuiltinScenarios, type ScenarioRegistry } from '../src/scenarios/scenario-registry.js';
 import { assertRoleBounds, formationForScenario, FORMATION_IDS } from '../src/scenarios/formations.js';
 import { matchScenario, runScenarioOf } from '../src/scenarios/scenario-match.js';
+import { runDecisionGate } from '../src/decision-gate.js';
 
 const operator: Principal = { actorId: 'session:scenarios-test', kind: 'operator' };
 const errorCode = (code: string) => (error: unknown) =>
@@ -127,8 +128,11 @@ test('role bounds: unknown, not-allowed, missing-required and degraded-to-lead-o
 
 test('registration: duplicate ids, unverified production and unknown dictionary roles are refused', () => {
   const registry = newRegistry();
-  assert.equal(registry.list().length, 5);
+  assert.equal(registry.list().length, 8);
   assert.ok(registry.has('dvp.produce'));
+  assert.ok(registry.has('dvp.review-board'));
+  assert.ok(registry.has('dvp.consult'));
+  assert.ok(registry.has('dvp.sparring'));
   assert.doesNotThrow(() => registry.register(minimalScenario, { purpose: 'evaluation' }));
   assert.throws(
     () => registry.register(minimalScenario, { purpose: 'evaluation' }),
@@ -184,7 +188,7 @@ test('matching: declared wins, then app+artifact, then app default, then honest 
   assert.equal(noScenario.annotation, 'SCENARIO_FALLBACK_APP_DEFAULT');
 });
 
-test('all five builtin scenarios can be referenced by a Run record via createWorkRun', async () => {
+test('every builtin scenario can be referenced by a Run record via createWorkRun', async () => {
   const { root, service } = await setup();
   try {
     const declaredCases: Array<{ appId: string; scenario: string; formation: string }> = [
@@ -210,6 +214,28 @@ test('all five builtin scenarios can be referenced by a Run record via createWor
     service.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('AUT-07: the decision gate passes the scenario declared default autonomy to the kernel', () => {
+  const audits: number[] = [];
+  const ports = {
+    policyFor: () => undefined,
+    appendAudit: () => audits.push(1),
+  };
+  const base = {
+    action: 'run.create' as const,
+    appId: 'ec.listing',
+    principal: operator,
+    humanApproved: true,
+    independentEvidence: true,
+    now: '2026-12-12T00:00:00.000Z',
+  };
+  const declared = runDecisionGate({ ...base, scenarioId: 'listing.rerun-batch' }, ports);
+  assert.equal(declared.level, 'A2', '场景声明的 A2 传入内核');
+  assert.equal(declared.conservativeDefault, true);
+  const conservative = runDecisionGate({ ...base, scenarioId: 'default' }, ports);
+  assert.equal(conservative.level, 'A1', '查无场景时回退保守默认 A1');
+  assert.equal(audits.length, 2);
 });
 
 test('runs fall back to the app default scenario or an honest no-scenario record with annotations', async () => {

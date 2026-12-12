@@ -12,6 +12,15 @@ import { PlatformError } from '../registry.js';
 import { workRevisionOf, type WorkRecord } from '../store.js';
 import type { Principal } from '../policy.js';
 import type { WorkCommentInsertInput, WorkCommentPage, WorkCommentRecord } from './work-comment-store.js';
+import {
+  assertCanTransfer,
+  inMemoryWorkShareStore,
+  readShareScope,
+  requireTransferTarget,
+  writeShareScope,
+  type WorkShareScope,
+  type WorkShareStore,
+} from './work-sharing.js';
 
 /** 协作面的四个动作：读（工作与评论）、改标题与目标、改派负责人、发表评论。 */
 export type WorkCollabAction = 'work.read' | 'work.edit' | 'work.assign' | 'work.comment';
@@ -33,6 +42,24 @@ export interface UpdateWorkInput {
 export interface AddWorkCommentInput {
   text: string;
   expectedRevision?: number;
+}
+
+/** 共享范围入参：scope 只认 private / project / team，expectedRevision 过期即拒。 */
+export interface ShareWorkInput {
+  scope: WorkShareScope;
+  expectedRevision: number;
+}
+
+/** 转交入参：toActor 为新负责人，expectedRevision 过期即拒。 */
+export interface TransferWorkInput {
+  toActor: string;
+  expectedRevision: number;
+}
+
+/** 共享范围对外视图：未设置过按 private 报告。 */
+export interface WorkShareView {
+  workId: string;
+  scope: WorkShareScope;
 }
 
 /** 工作对外视图：记录原样外发，修订号按 workRevisionOf 补齐（记录没有该字段时按 1）。 */
@@ -57,6 +84,8 @@ export interface WorkCollabServiceDeps {
   commentsForWork(workId: string, limit: number, offset: number): WorkCommentPage;
   authorize(principal: Principal, action: WorkCollabAction): void;
   now(): string;
+  /** 共享范围端口；不注入时用进程内缺省实现（见 work-sharing.ts）。 */
+  shareStore?: WorkShareStore;
 }
 
 /** 评论列表的默认窗口：与 store 的缺省一致（最近 100 条）。 */
@@ -133,11 +162,21 @@ export interface WorkCollabService {
   update(principal: Principal, workId: string, input: UpdateWorkInput): WorkCollabView;
   comments(principal: Principal, workId: string): { items: WorkCommentView[] };
   addComment(principal: Principal, workId: string, input: AddWorkCommentInput): WorkCommentView;
+  /** 读共享范围（work.read）：未设置过报告 private。 */
+  shareScope(principal: Principal, workId: string): WorkShareView;
+  /** 设置共享范围（work.assign）：只做修订号比对，不改工作记录、不推高修订号。 */
+  share(principal: Principal, workId: string, input: ShareWorkInput): WorkShareView;
+  /** 转交负责人（work.assign）：当前负责人发起，改 assignee 并追加一条审计评论。 */
+  transfer(principal: Principal, workId: string, input: TransferWorkInput): WorkCollabView;
 }
+
+/** 复核人独立性断言随服务一并导出，供装配方在开复核任务前调用。 */
+export { assertReviewerIndependent } from './work-sharing.js';
 
 /** 服务内部共用口径：id 归一、落库与视图转换，一次构造多处复用。 */
 interface WorkCollabContext {
   deps: WorkCollabServiceDeps;
+  shareStore: WorkShareStore;
   mustWork(workId: unknown): WorkRecord;
   /** 写操作统一落库：整体覆盖当前记录，修订号比对交给 updateWork（过期即零写入）。 */
   persist(next: WorkRecord, expectedRevision: number): WorkCollabView;
@@ -145,6 +184,7 @@ interface WorkCollabContext {
 
 const contextOf = (deps: WorkCollabServiceDeps): WorkCollabContext => ({
   deps,
+  shareStore: deps.shareStore ?? inMemoryWorkShareStore,
   mustWork: (workId) => deps.getWork(requireWorkId(workId)),
   persist(next, expectedRevision) {
     deps.updateWork(next, expectedRevision);
@@ -169,6 +209,13 @@ const readMethodsOf = (ctx: WorkCollabContext) => {
       const page = deps.commentsForWork(current.workId, COMMENT_LIMIT, COMMENT_OFFSET);
       return { items: page.items.map(commentViewOf) };
     },
+
+    /** 共享范围（work.read）：未设置过报告 private，不改任何状态。 */
+    shareScope(principal: Principal, workId: string): WorkShareView {
+      deps.authorize(principal, 'work.read');
+      const current = ctx.mustWork(workId);
+      return { workId: current.workId, scope: readShareScope(ctx.shareStore, current.workId) };
+    },
   };
 };
 
@@ -191,6 +238,33 @@ const writeMethodsOf = (ctx: WorkCollabContext) => {
       const current = ctx.mustWork(workId);
       const expectedRevision = requireRevision(input.expectedRevision, 'expectedRevision');
       return ctx.persist(editedWorkOf(current, input, deps.now()), expectedRevision);
+    },
+
+    /** 设置共享范围（work.assign）：先鉴权、再比对修订号，最后写共享端口；工作记录不变。 */
+    share(principal: Principal, workId: string, input: ShareWorkInput): WorkShareView {
+      deps.authorize(principal, 'work.assign');
+      const current = ctx.mustWork(workId);
+      assertRevisionMatches(current, input.expectedRevision);
+      return { workId: current.workId, scope: writeShareScope(ctx.shareStore, current.workId, input.scope) };
+    },
+
+    /** 转交负责人（work.assign）：只有当前负责人能转交（未分派时由权限放行）；改 assignee 后
+     *  追加一条审计评论（现有 work_comments 表），过期修订号由 updateWork 抛 WORK_REVISION_STALE。 */
+    transfer(principal: Principal, workId: string, input: TransferWorkInput): WorkCollabView {
+      deps.authorize(principal, 'work.assign');
+      const current = ctx.mustWork(workId);
+      const expectedRevision = requireRevision(input.expectedRevision, 'expectedRevision');
+      assertCanTransfer(current.assignee, principal.actorId);
+      const toActor = requireTransferTarget(input.toActor, current.assignee);
+      const view = ctx.persist({ ...current, assignee: toActor, updatedAt: deps.now() }, expectedRevision);
+      deps.insertComment({
+        commentId: randomUUID(),
+        workId: current.workId,
+        author: principal.actorId,
+        body: `转交：${current.assignee ?? '未分派'} → ${toActor}`,
+        createdAt: deps.now(),
+      });
+      return view;
     },
 
     /** 发表评论（work.comment）：正文去空白后为空即 WORK_COMMENT_INVALID；评论只追加，

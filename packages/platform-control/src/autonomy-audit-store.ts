@@ -13,6 +13,9 @@ export interface AutonomyAuditRecord {
   actor: string | null;
   action: string | null;
   autonomyLevel: string | null;
+  /** 依据的规范化 JSON 文本（如 ["POLICY:P-1"]）；省略时由 document 的 basis 数组派生，
+   *  旧调用方与旧记录都无需改动。 */
+  basis?: string | null;
   outcome: string | null;
   /** 事实发生时刻（ISO 文本），区间查询按它做闭区间过滤。 */
   at: string;
@@ -26,7 +29,8 @@ export interface AutonomyAuditRow extends AutonomyAuditRecord {
 }
 
 /** 过滤条件：可选等值过滤与 at 的闭区间。
- *  tenantId / actor / action 三个等值条件同样下推到 SQL（列在表上，不需要解 document）。
+ *  tenantId / actor / action / autonomyLevel / basis 五个等值条件同样下推到 SQL（列在表上，不需要解 document）。
+ *  basis 按该列的规范化 JSON 文本等值过滤（如 '["POLICY:P-1"]'）。
  *  等值条件给空串（或纯空白）时按未传处理；eventTypes 空清单按未传处理。 */
 export interface AutonomyAuditFilterQuery {
   traceId?: string;
@@ -37,6 +41,10 @@ export interface AutonomyAuditFilterQuery {
   tenantId?: string;
   actor?: string;
   action?: string;
+  /** 档位列（autonomy_level）等值过滤。 */
+  autonomyLevel?: string;
+  /** 依据列（basis）的规范化 JSON 文本等值过滤。 */
+  basis?: string;
   from?: string;
   to?: string;
 }
@@ -50,7 +58,8 @@ export interface AutonomyAuditQuery extends AutonomyAuditFilterQuery {
 const nullableText = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
-/** autonomy_audit_events 一行的解码；可空列如实给 null。 */
+/** autonomy_audit_events 一行的解码；可空列如实给 null。
+ *  basis 列有值时才带上该键，旧记录（列为 NULL）保持既有行形状。 */
 const decodeRow = (row: Record<string, unknown>): AutonomyAuditRow => ({
   sequence: Number(row.sequence),
   eventId: String(row.event_id),
@@ -63,19 +72,46 @@ const decodeRow = (row: Record<string, unknown>): AutonomyAuditRow => ({
   outcome: nullableText(row.outcome),
   at: String(row.at),
   document: String(row.document),
+  ...(row.basis === null || row.basis === undefined ? {} : { basis: String(row.basis) }),
 });
+
+/** 依据列的落库文本：调用方显式给出时原样使用；否则从事件正文的 basis 数组派生 JSON 文本。
+ *  正文不是对象、basis 不是字符串数组时给 null（旧调用方与损坏正文都不阻断写入）。 */
+export function basisColumnText(record: AutonomyAuditRecord): string | null {
+  if (record.basis !== undefined) return record.basis;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(record.document);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const basis = (parsed as Record<string, unknown>).basis;
+  if (!Array.isArray(basis) || !basis.every((item) => typeof item === 'string')) return null;
+  return JSON.stringify(basis);
+}
+
+/** 存量库补 basis 列；列已有则不动，重复执行无副作用。
+ *  第 5 级阶梯不收敛，旧库靠首次写入时按需补列。 */
+const ensureBasisColumn = (db: DatabaseSync): void => {
+  const columns = db.prepare('PRAGMA table_info(autonomy_audit_events)').all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === 'basis')) {
+    db.exec('ALTER TABLE autonomy_audit_events ADD COLUMN basis TEXT');
+  }
+};
 
 /** 追加一条审计事实，返回该事实的 sequence：新写入时为库内新分配的号，event_id 已存在时
  *  不写第二行、也不抛原始 UNIQUE 错误，返回既有行的 sequence（同一条事实重放幂等）。
  *  不自带事务。副作用：至多插一行并推进 AUTOINCREMENT。 */
 export function autonomyAuditAppend(db: DatabaseSync, record: AutonomyAuditRecord): number {
+  ensureBasisColumn(db);
   const result = db.prepare(
-    `INSERT INTO autonomy_audit_events(event_id,trace_id,event_type,tenant_id,actor,action,autonomy_level,outcome,at,document)
-     VALUES(?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO autonomy_audit_events(event_id,trace_id,event_type,tenant_id,actor,action,autonomy_level,basis,outcome,at,document)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(event_id) DO NOTHING`,
   ).run(
     record.eventId, record.traceId, record.eventType, record.tenantId, record.actor, record.action,
-    record.autonomyLevel, record.outcome, record.at, record.document,
+    record.autonomyLevel, basisColumnText(record), record.outcome, record.at, record.document,
   );
   if (Number(result.changes) === 1) return Number(result.lastInsertRowid);
   const existing = autonomyAuditGet(db, record.eventId);
@@ -129,6 +165,8 @@ const buildWhere = (query: AutonomyAuditFilterQuery): { clause: string; values: 
   pushEquals('tenant_id', query.tenantId);
   pushEquals('actor', query.actor);
   pushEquals('action', query.action);
+  pushEquals('autonomy_level', query.autonomyLevel);
+  pushEquals('basis', query.basis);
   const from = filterValue(query.from);
   if (from !== undefined) {
     where.push('at>=?');
@@ -142,9 +180,10 @@ const buildWhere = (query: AutonomyAuditFilterQuery): { clause: string; values: 
   return { clause: where.length === 0 ? '' : ` WHERE ${where.join(' AND ')}`, values };
 };
 
-/** 按可选条件（trace_id / event_type 或 eventTypes 多值 / tenant_id / actor / action 等值、
- *  at 闭区间）列出审计事实，按 sequence 倒序，最多 limit 条、可跳 offset 条；没有返回空数组。
- *  条件全部下推到 SQL。空串筛选等同未传；limit / offset 不合法抛 AUTONOMY_AUDIT_QUERY_INVALID。 */
+/** 按可选条件（trace_id / event_type 或 eventTypes 多值 / tenant_id / actor / action /
+ *  autonomy_level / basis 等值、at 闭区间）列出审计事实，按 sequence 倒序，最多 limit 条、
+ *  可跳 offset 条；没有返回空数组。条件全部下推到 SQL。空串筛选等同未传；
+ *  limit / offset 不合法抛 AUTONOMY_AUDIT_QUERY_INVALID。 */
 export function autonomyAuditList(db: DatabaseSync, query: AutonomyAuditQuery): AutonomyAuditRow[] {
   assertPage(query);
   const { clause, values } = buildWhere(query);

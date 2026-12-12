@@ -1,6 +1,7 @@
 /** 控制面 schema 第 4 级（formations）：队形执行的四张表。队形是一份编排计划在某个 Run 域内
  *  的持久实例；每步同一时刻至多一个活动 attempt 的互斥由 formation_step_claims 的主键表达，
- *  RUNNING 与 UNKNOWN 都算占用。DDL 风格与 store.ts 现有建表一致。 */
+ *  RUNNING 与 UNKNOWN 都算占用。DDL 风格与 store.ts 现有建表一致；STRICT 已去掉（SQLite 专有，
+ *  PG 不支持）。 */
 import { DatabaseSync } from 'node:sqlite';
 import { addFormationStepColumns } from './schema-legacy-columns.js';
 
@@ -16,7 +17,7 @@ export const FORMATION_SCHEMA_DDL = `
       state TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS formation_steps(
       formation_id TEXT NOT NULL,
       step_id TEXT NOT NULL,
@@ -31,9 +32,11 @@ export const FORMATION_SCHEMA_DDL = `
       input_revision TEXT,
       degraded_to TEXT,
       escalation_level TEXT,
+      credential_ref TEXT,
+      budget_json TEXT,
       updated_at TEXT NOT NULL,
       PRIMARY KEY(formation_id, step_id)
-    ) STRICT;
+    );
     -- 槽位互斥表：每步至多一行，RUNNING 与 UNKNOWN 都算占用；按证据处置后才释放。
     CREATE TABLE IF NOT EXISTS formation_step_claims(
       formation_id TEXT NOT NULL,
@@ -41,7 +44,7 @@ export const FORMATION_SCHEMA_DDL = `
       run_id TEXT NOT NULL,
       claimed_at TEXT NOT NULL,
       PRIMARY KEY(formation_id, step_id)
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS formation_handoffs(
       handoff_id TEXT PRIMARY KEY,
       formation_id TEXT NOT NULL,
@@ -52,7 +55,7 @@ export const FORMATION_SCHEMA_DDL = `
       revision TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE(formation_id, from_step, to_step, revision)
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS formation_steps_state ON formation_steps(formation_id, state);
 `;
 
@@ -61,4 +64,20 @@ export const FORMATION_SCHEMA_DDL = `
 export function applyFormationSchema(db: DatabaseSync): void {
   db.exec(FORMATION_SCHEMA_DDL);
   addFormationStepColumns(db);
+}
+
+/** 存量库补 column_ref / budget_json 两列（SCN-07）：第 10 级的幂等块调用，CONTROL_SCHEMA_VERSION
+ *  保持 10。新库在建表时已有这两列，逐列 PRAGMA 命中即跳过；表不存在时静默跳过（全新库尚未跑到
+ *  第 4 级）。副作用：表在且缺列时执行 ALTER TABLE。 */
+export function addFormationStepBudgetCredentialColumns(db: DatabaseSync): void {
+  const table = db.prepare("SELECT 1 AS one FROM sqlite_master WHERE type='table' AND name='formation_steps'").get();
+  if (table === undefined) return;
+  const columns = db.prepare('PRAGMA table_info(formation_steps)').all() as Array<{ name: string }>;
+  const present = new Set(columns.map((column) => column.name));
+  if (!present.has('credential_ref')) {
+    db.exec('ALTER TABLE formation_steps ADD COLUMN credential_ref TEXT');
+  }
+  if (!present.has('budget_json')) {
+    db.exec('ALTER TABLE formation_steps ADD COLUMN budget_json TEXT');
+  }
 }

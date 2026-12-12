@@ -11,11 +11,40 @@
  */
 import { createHash } from 'node:crypto';
 import type { KnowledgeRecord } from './schema.js';
+import {
+  filterKnowledgeByEdc,
+  type EdcFilterResult,
+  type EdcProjectContext,
+} from './applicability/edc-narrowing.js';
 
 export const RUN_INPUT_MANIFEST_INVALID = 'RUN_INPUT_MANIFEST_INVALID';
 const MANIFEST_KEYS = ['artifacts', 'digest'] as const;
 const ARTIFACT_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
 const MANIFEST_MAX_ARTIFACTS = 64;
+
+/** KNW-01：检索路径可收窄记录的最小切片——卡片声明的 EDC 适用族（声明优先）。 */
+export interface EdcDeclaredRecord {
+  cardMeta?: { appliesTo?: { edcFamilies?: readonly string[] } };
+}
+
+/** KNW-01：按卡片 appliesTo 声明收窄检索结果（声明优先、族内优先、any 通配）。
+ *  未声明 appliesTo 的记录原样保留，旧式 edc 标签收窄仍在档案收窄处生效；
+ *  project 为 null（本次检索无 EDC 上下文）时原样返回，行为与未接线前一致。 */
+export function filterDeclaredEdc<T extends EdcDeclaredRecord>(
+  records: readonly T[],
+  project: EdcProjectContext | null,
+): EdcFilterResult<T> {
+  if (project === null) return { kept: [...records], excluded: [] };
+  const declared = records
+    .filter((record) => record.cardMeta?.appliesTo !== undefined)
+    .map((record) => ({ record, appliesTo: record.cardMeta!.appliesTo! }));
+  const result = filterKnowledgeByEdc(declared, project);
+  const kept = new Set(result.kept.map((entry) => entry.record));
+  return {
+    kept: records.filter((record) => record.cardMeta?.appliesTo === undefined || kept.has(record)),
+    excluded: result.excluded.map((entry) => ({ record: entry.record.record, reason: entry.reason })),
+  };
+}
 
 /** Run 的输入工件清单：只含类型标签与摘要，不含文件名、路径或任何正文。 */
 export interface RunInputManifest {
@@ -119,6 +148,16 @@ export interface RankResult {
   ranking: RetrievalRanking;
   missingSlots: MissingSlotDisclosure[];
   conflicts: ConflictDisclosure[];
+}
+
+/** KNW-24：调用方无权看来源时，来源标题/ID/计数一并置空并标 redacted。
+ *  授权视角原样返回（同一对象引用，不复制、不改写）；与 missingSlots 一样只披露「不可见」的事实，不泄露被遮蔽内容。 */
+export function withSourceDisclosure<T extends { sources: readonly string[] }>(
+  record: T,
+  discloseSources: boolean,
+): T | (T & { sources: string[]; sourceCount: 0; redacted: true }) {
+  if (discloseSources || record.sources.length === 0) return record;
+  return { ...record, sources: [], sourceCount: 0, redacted: true };
 }
 
 const cardOf = (record: KnowledgeRecord) => record.cardMeta ?? null;

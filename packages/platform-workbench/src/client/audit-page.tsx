@@ -26,6 +26,13 @@ const failureText = (raw: string, locale: Locale): string => {
 
 const errorOf = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason))
 
+/** OPS-02 新增两列的列名：i18n 表不在本页改动范围内，按页内现有 locale 直接给中英双语文案。 */
+const ops02ColumnLabel = (column: 'basis' | 'level', locale: Locale): string => {
+  const zh = locale === 'zh-CN'
+  if (column === 'basis') return zh ? '依据' : 'Basis'
+  return zh ? '档位' : 'Level'
+}
+
 const PAGE_LIMIT = 50
 
 /** 细节字段的展示：对象压成一行 JSON，字符串原样；空值留空不编造。 */
@@ -267,6 +274,8 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
                       <th scope="col">{t('panel.audit.autonomy.col.at', locale)}</th>
                       <th scope="col">{t('panel.audit.autonomy.col.actor', locale)}</th>
                       <th scope="col">{t('panel.audit.autonomy.col.action', locale)}</th>
+                      <th scope="col">{ops02ColumnLabel('basis', locale)}</th>
+                      <th scope="col">{ops02ColumnLabel('level', locale)}</th>
                       <th scope="col">{t('panel.audit.autonomy.col.autonomyLevel', locale)}</th>
                       <th scope="col">{t('panel.audit.autonomy.col.outcome', locale)}</th>
                       <th scope="col">{t('panel.audit.autonomy.col.eventType', locale)}</th>
@@ -279,6 +288,8 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
                         <td>{formatDateTime(entry.at, { locale, timeZone: '' })}</td>
                         <td>{entry.actor ?? ''}</td>
                         <td>{entry.action ?? ''}</td>
+                        <td>{entry.basis ?? '—'}</td>
+                        <td>{entry.level ?? '—'}</td>
                         <td>{entry.autonomyLevel ?? ''}</td>
                         <td>{entry.outcome ?? ''}</td>
                         <td>{entry.eventType}</td>

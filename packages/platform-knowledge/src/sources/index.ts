@@ -9,4 +9,5 @@ export {
   type SourceRegistrationResult,
   type SourceLinkInput,
   type SourceRegistryError,
+  type SourceChangeImpactSink,
 } from './registry.js';

@@ -55,13 +55,13 @@ function source(extra = {}) {
   };
 }
 
-test('v16: 新库 schema 版本为 17 且四张治理表存在', () => {
+test('v16: 新库 schema 版本为 20 且四张治理表存在', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-governance-schema-'));
   const store = new KnowledgeStore(join(root, 'knowledge.sqlite'));
   try {
     const db = new DatabaseSync(join(root, 'knowledge.sqlite'), { readOnly: true });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 18);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 20);
       const tables = db
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('taxonomy_terms','taxonomy_bindings','knowledge_sources','knowledge_source_links') ORDER BY name")
         .all()
@@ -339,7 +339,7 @@ function makeV15Library(root) {
 let upgradedRoot;
 let upgradedRecord;
 
-test('v16: v15 旧库重开升级到 17——补建四张治理表，既有记录逐字段不变', () => {
+test('v16: v15 旧库重开升级到 20——补建四张治理表，既有记录逐字段不变', () => {
   upgradedRoot = mkdtempSync(join(tmpdir(), 'pk-governance-upgrade-'));
   const dbPath = join(upgradedRoot, 'knowledge.sqlite');
   upgradedRecord = makeV15Library(upgradedRoot);
@@ -348,7 +348,7 @@ test('v16: v15 旧库重开升级到 17——补建四张治理表，既有记�
     assert.deepEqual(reopened.get(upgradedRecord.knowledgeId), upgradedRecord, '升级后既有记录必须逐字段不变');
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 18);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 20);
       const tables = db
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('taxonomy_terms','taxonomy_bindings','knowledge_sources','knowledge_source_links') ORDER BY name")
         .all()
@@ -368,7 +368,7 @@ test('v16: 升级后的库再次重开幂等——不报错，版本与既有记
   try {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 18);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 20);
     } finally {
       db.close();
     }

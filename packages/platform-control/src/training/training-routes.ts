@@ -8,10 +8,14 @@
  *    POST /api/training/projects/:id/baseline           → ProjectView
  *    POST /api/training/projects/:id/baseline/recompute → ProjectView
  *    POST /api/training/projects/:id/transition         → ProjectView
+ *    POST /api/training/projects/:id/als-exemption      → ProjectView（U-01 ALS 豁免裁定）
  *    GET  /api/training/rounds?projectId=               → { items: RoundView[] }
  *    POST /api/training/rounds                          → 201 RoundView
  *    GET  /api/training/rounds/:id                      → RoundView（带 missingGates）
  *    POST /api/training/rounds/:id/transition|stop|acceptance|process-audit|classification-coverage → RoundView
+ *    GET  /api/training/rounds/:id/classification-items  → { items: ClassificationItem[] }（U-04 差异复盘清单）
+ *    POST /api/training/rounds/:id/classification-items  → RoundView（录一条，itemId 重复即覆盖）
+ *    GET  /api/training/rounds/:id/score-report          → ScoreReport（U-06 评分报告：三列/分层/误报/门）
  *    POST /api/training/rounds/:id/arms                 → 201 ArmView
  *    POST /api/training/arms/:id/bind|transition|score  → ArmView
  *    GET  /api/training/rounds/:id/delta?metric=        → ArmDelta
@@ -19,7 +23,7 @@
  *  http.ts 的挂接由后续任务完成。 */
 import { PlatformError } from '../registry.js';
 import type { Principal } from '../policy.js';
-import type { ArmMode, ArmState, BaselineItem, RoundKind, TrainingRoundState, TrainingProjectState } from '../training.js';
+import type { ArmMode, ArmState, BaselineItem, RoundKind, ScoreColumn, TrainingRoundState, TrainingProjectState } from '../training.js';
 import type {
   ArmBinding,
   ArmPlanSpec,
@@ -35,6 +39,7 @@ export type TrainingRouteOp =
   | 'project.baseline.freeze'
   | 'project.baseline.recompute'
   | 'project.transition'
+  | 'project.alsExemption'
   | 'round.list'
   | 'round.get'
   | 'round.create'
@@ -43,6 +48,9 @@ export type TrainingRouteOp =
   | 'round.acceptance'
   | 'round.processAudit'
   | 'round.classificationCoverage'
+  | 'round.classificationItems.list'
+  | 'round.classificationItems.record'
+  | 'round.scoreReport'
   | 'round.armPlan'
   | 'round.delta'
   | 'arm.bind'
@@ -68,6 +76,7 @@ const ROUND_ACTIONS: Readonly<Record<string, TrainingRouteOp>> = {
   acceptance: 'round.acceptance',
   'process-audit': 'round.processAudit',
   'classification-coverage': 'round.classificationCoverage',
+  'classification-items': 'round.classificationItems.record',
   arms: 'round.armPlan',
 };
 
@@ -95,6 +104,7 @@ export const matchTrainingRoute = (method: string, segments: readonly string[]):
     if (rest.length === 4 && method === 'POST') {
       if (action === 'baseline') return { op: 'project.baseline.freeze', params: { projectId: id } };
       if (action === 'transition') return { op: 'project.transition', params: { projectId: id } };
+      if (action === 'als-exemption') return { op: 'project.alsExemption', params: { projectId: id } };
       return null;
     }
     if (rest.length === 5 && action === 'baseline' && tail === 'recompute' && method === 'POST') {
@@ -113,6 +123,12 @@ export const matchTrainingRoute = (method: string, segments: readonly string[]):
     if (rest.length === 3 && method === 'GET') return { op: 'round.get', params: { roundId: id } };
     if (rest.length === 4 && action !== undefined) {
       if (method === 'GET' && action === 'delta') return { op: 'round.delta', params: { roundId: id } };
+      if (method === 'GET' && action === 'classification-items') {
+        return { op: 'round.classificationItems.list', params: { roundId: id } };
+      }
+      if (method === 'GET' && action === 'score-report') {
+        return { op: 'round.scoreReport', params: { roundId: id } };
+      }
       if (method === 'POST') {
         const op = ROUND_ACTIONS[action];
         if (op !== undefined) return { op, params: { roundId: id } };
@@ -167,6 +183,13 @@ const registerInputOf = (body: Record<string, unknown>): RegisterProjectInput =>
   controlledDir: body.controlledDir as string,
   inputs: body.inputs as RegisterProjectInput['inputs'],
   ...(body.masterDigest === undefined ? {} : { masterDigest: body.masterDigest as string }),
+  ...(body.alsExemption === undefined ? {} : { alsExemption: body.alsExemption as RegisterProjectInput['alsExemption'] }),
+});
+
+/** ALS 豁免裁定入参：状态与理由的形状校验由服务层做，路由只透传。 */
+const alsExemptionOf = (body: Record<string, unknown>): unknown => ({
+  status: body.status,
+  ...(body.reason === undefined ? {} : { reason: body.reason }),
 });
 
 const baselineOf = (body: Record<string, unknown>): Record<string, BaselineItem> =>
@@ -208,6 +231,14 @@ const coverageOf = (body: Record<string, unknown>): { coverage: number; expected
   expectedRevision: body.expectedRevision as string,
 });
 
+/** 差异复盘入参：分类/处置白名单与 itemId 必填由服务层校验，路由只透传。 */
+const classificationItemOf = (body: Record<string, unknown>): unknown => ({
+  itemId: body.itemId,
+  category: body.category,
+  disposition: body.disposition,
+  ...(body.evidenceRef === undefined ? {} : { evidenceRef: body.evidenceRef }),
+});
+
 const armPlanOf = (body: Record<string, unknown>): { knowledgeMode: ArmMode; spec: ArmPlanSpec } => ({
   knowledgeMode: body.knowledgeMode as ArmMode,
   // 合同里 spec 可选：缺省即不带任何冻结项，交给服务层的规格归一。
@@ -222,8 +253,11 @@ const armTransitionOf = (body: Record<string, unknown>): { to: ArmState; expecte
   expectedRevision: body.expectedRevision as string,
 });
 
-const armScoreOf = (body: Record<string, unknown>): Record<string, number | null> =>
-  body.score as Record<string, number | null>;
+/** 臂评分入参：score 之外可带 column 归列（U-06），形状校验由服务层做。 */
+const armScoreOf = (body: Record<string, unknown>): { score: Record<string, number | null>; column?: ScoreColumn } => ({
+  score: body.score as Record<string, number | null>,
+  ...(body.column === undefined ? {} : { column: body.column as ScoreColumn }),
+});
 
 const ok = (body: unknown): TrainingRouteResult => ({ status: 200, body });
 const created = (body: unknown): TrainingRouteResult => ({ status: 201, body });
@@ -249,6 +283,8 @@ const ROUTE_HANDLERS: Readonly<Record<TrainingRouteOp, RouteHandler>> = {
     const body = projectTransitionOf(await bodyOf(request));
     return ok(service.transitionProject(pathId(params.projectId), body.to, body.expectedRevision, request.principal));
   },
+  'project.alsExemption': async (service, params, request) =>
+    ok(service.setAlsExemption(pathId(params.projectId), alsExemptionOf(await bodyOf(request)), request.principal)),
   'round.list': async (service, _params, request) =>
     ok({ items: service.listRounds(queryText(request.query, 'projectId'), request.principal) }),
   'round.get': async (service, params, request) => ok(service.getRound(pathId(params.roundId), request.principal)),
@@ -276,6 +312,14 @@ const ROUTE_HANDLERS: Readonly<Record<TrainingRouteOp, RouteHandler>> = {
     const body = coverageOf(await bodyOf(request));
     return ok(service.setClassificationCoverage(pathId(params.roundId), body.coverage, body.expectedRevision, request.principal));
   },
+  'round.classificationItems.list': async (service, params, request) =>
+    ok({ items: service.listClassificationItems(pathId(params.roundId), request.principal) }),
+  'round.classificationItems.record': async (service, params, request) => {
+    const body = classificationItemOf(await bodyOf(request));
+    return ok(service.recordClassificationItem(pathId(params.roundId), body, request.principal));
+  },
+  'round.scoreReport': async (service, params, request) =>
+    ok(service.getScoreReport(pathId(params.roundId), request.principal)),
   'round.armPlan': async (service, params, request) => {
     const body = armPlanOf(await bodyOf(request));
     return created(service.planArms(pathId(params.roundId), body.knowledgeMode, body.spec, request.principal));
@@ -291,8 +335,10 @@ const ROUTE_HANDLERS: Readonly<Record<TrainingRouteOp, RouteHandler>> = {
     const body = armTransitionOf(await bodyOf(request));
     return ok(service.transitionArm(pathId(params.armId), body.to, body.expectedRevision, request.principal));
   },
-  'arm.score': async (service, params, request) =>
-    ok(service.scoreArm(pathId(params.armId), armScoreOf(await bodyOf(request)), request.principal)),
+  'arm.score': async (service, params, request) => {
+    const body = armScoreOf(await bodyOf(request));
+    return ok(service.scoreArm(pathId(params.armId), body.score, request.principal, body.column === undefined ? {} : { column: body.column }));
+  },
 };
 
 /** 入口：匹配不到训练路由返回 null；匹配到就分发，错误原样抛给挂接方。 */

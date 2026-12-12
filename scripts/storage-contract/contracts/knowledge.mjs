@@ -159,7 +159,7 @@ export const CONTRACTS = [
     category: '单一写者',
     requirement: 'PLT-02、NFR-03',
     target: '写者更替时留有交接记录。',
-    check: '不执行探针：知识库没有写权交接记录机制，直接登记 GAP。',
+    check: '两个真实 store 实例先后写同一库（甲关闭后乙接管），断言 writer_lease 换代并在 writer_handoffs 留下 from_owner/to_owner/epoch/reason 记录。',
   },
   // ── 行级安全（STG-12）────────────────────────────────────────────────────────
   {

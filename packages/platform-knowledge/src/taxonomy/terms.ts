@@ -49,6 +49,33 @@ export interface DeleteTermInput {
   termId: string;
 }
 
+/** 读取面：一条已登记术语的完整投影（names/aliases 已解析为对象/数组）。 */
+export interface TaxonomyTermView {
+  taxonomyVersion: string;
+  namespace: string;
+  termId: string;
+  dimension: string;
+  parentTermId?: string;
+  primaryLanguage: string;
+  names: Record<string, string>;
+  aliases: string[];
+  status: 'active' | 'deprecated';
+  replacedBy?: string;
+  owner: string;
+  issuedBy: string;
+}
+
+/** 读取查询：按版本读取，可限定命名空间（插件命名空间约定见 pluginNamespace）。 */
+export interface ListTermsQuery {
+  taxonomyVersion: string;
+  namespace?: string;
+}
+
+/** 插件命名空间约定：同一插件自己的术语集中在 `plugin:<pluginId>`，与共享命名空间隔离。 */
+export function pluginNamespace(pluginId: string): string {
+  return `plugin:${pluginId}`;
+}
+
 export interface TaxonomyError extends Error {
   code: string;
 }
@@ -66,6 +93,7 @@ const BINDING_FIELDS = new Set(['namespace', 'termId', 'taxonomyVersion', 'refKi
 const DEPRECATE_FIELDS = new Set(['namespace', 'taxonomyVersion', 'termId', 'replacedBy']);
 const DELETE_FIELDS = new Set(['namespace', 'taxonomyVersion', 'termId']);
 const RESOLVE_FIELDS = new Set(['taxonomyVersion', 'namespace', 'alias', 'dimension']);
+const LIST_FIELDS = new Set(['taxonomyVersion', 'namespace']);
 
 function taxonomyError(code: string, message: string): TaxonomyError {
   return Object.assign(new Error(message), { code });
@@ -214,6 +242,43 @@ export function registerTaxonomyTerm(db: DatabaseSync, term: TaxonomyTermInput, 
   assertTermAbsent(db, term);
   assertAliasesFree(db, term);
   insertTerm(db, term, actor);
+}
+
+/** 按版本（可限定命名空间）列出术语：读取面按 namespace 过滤，插件术语与共享术语互不串味。
+ *  只读，不改变任何行；未知命名空间返回空数组（不猜）。 */
+export function listTaxonomyTerms(db: DatabaseSync, query: ListTermsQuery): TaxonomyTermView[] {
+  assertClosedKeys(query, LIST_FIELDS, 'TAXONOMY_LIST_FIELD_UNKNOWN');
+  requireTexts([[query.taxonomyVersion, 'taxonomyVersion']], 'TAXONOMY_TERM_FIELD_MISSING');
+  if (query.namespace !== undefined) requireTexts([[query.namespace, 'namespace']], 'TAXONOMY_TERM_FIELD_MISSING');
+  const rows =
+    query.namespace === undefined
+      ? db
+          .prepare(
+            'SELECT taxonomy_version,namespace,term_id,dimension,parent_term_id,primary_language,names,aliases,status,replaced_by,owner,issued_by FROM taxonomy_terms WHERE taxonomy_version=? ORDER BY namespace,term_id',
+          )
+          .all(query.taxonomyVersion)
+      : db
+          .prepare(
+            'SELECT taxonomy_version,namespace,term_id,dimension,parent_term_id,primary_language,names,aliases,status,replaced_by,owner,issued_by FROM taxonomy_terms WHERE taxonomy_version=? AND namespace=? ORDER BY term_id',
+          )
+          .all(query.taxonomyVersion, query.namespace);
+  return rows.map((row) => {
+    const names = JSON.parse(String(row.names)) as Record<string, string>;
+    return {
+      taxonomyVersion: String(row.taxonomy_version),
+      namespace: String(row.namespace),
+      termId: String(row.term_id),
+      dimension: String(row.dimension),
+      ...(row.parent_term_id === null ? {} : { parentTermId: String(row.parent_term_id) }),
+      primaryLanguage: String(row.primary_language),
+      names,
+      aliases: parseAliasValues(row.aliases),
+      status: row.status === 'deprecated' ? 'deprecated' : 'active',
+      ...(row.replaced_by === null ? {} : { replacedBy: String(row.replaced_by) }),
+      owner: String(row.owner),
+      issuedBy: String(row.issued_by),
+    };
+  });
 }
 
 /** 按别名解析规范 term_id：未知返回 unknown；多术语候选先按 dimension 消歧，仍有歧义返回 ambiguous（待确认）。 */

@@ -16,6 +16,12 @@
     "./role-cards": {
       "import": "./lib/role-cards/index.js"
     },
+    "./applicability": {
+      "import": "./lib/applicability/index.js"
+    },
+    "./sources": {
+      "import": "./lib/sources/index.js"
+    },
     "./service": "./lib/service.js",
     "./store": "./lib/store.js",
     "./schema": "./lib/schema.js",
@@ -26,6 +32,7 @@
     "./safety": "./lib/safety.js",
     "./retrieval": "./lib/retrieval.js",
     "./binding": "./lib/binding.js",
+    "./pg": "./lib/pg/index.js",
     "./run-binding-file": "./lib/run-binding-file.js"
   },
   "files": [

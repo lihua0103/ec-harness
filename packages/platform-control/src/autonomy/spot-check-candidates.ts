@@ -4,6 +4,7 @@
  *  - 决策审计：未拒绝且档位为 A2/A3 的行，同意率取同 (role_id, scenario_id) 最近 100 条未拒绝占比。
  *  - 决定包：DECIDED 的包；包自身不带自主档位（流转恒 A1），文档声明了 A2/A3 时以声明为准，
  *    否则按 A2 计入抽检；落库的 level 列仍记真实路由层级 A1；审阅时长取 decision.at − createdAt。
+ *    NFR-09：一次通过率高于 95% 或审阅时长低于 2 分钟的包标 forcedReason，由编排层直接入选。
  *  - 自动处置：AUTO_DISPOSITION 事件，档位取事件 level（缺失按 A3）；异常处置标 forcedReason，
  *    由编排层直接入选、不走比例。 */
 import { DatabaseSync } from 'node:sqlite';
@@ -22,9 +23,15 @@ export interface SpotCandidateRef {
   subject: string;
   /** 落库用的真实路由层级：决定包流转恒为 A1，与参与比例抽样的候选档位不是一回事。 */
   storedLevel?: AutonomyLevel;
-  /** 非比例入选原因：自动处置里的异常处置由编排层直接入选。 */
-  forcedReason?: 'ABNORMAL_DISPOSITION';
+  /** 非比例入选原因：异常处置与 NFR-09 阈值达标的包由编排层直接入选。 */
+  forcedReason?: 'ABNORMAL_DISPOSITION' | 'HIGH_APPROVAL_RATE' | 'SHORT_REVIEW';
 }
+
+/** NFR-09 抽检自动入选阈值：一次通过率高于 95%（需求书原文，实测后可调）。 */
+export const AUTO_SPOT_CHECK_APPROVED_RATE = 0.95;
+
+/** NFR-09 抽检自动入选阈值：中位审阅时长低于 2 分钟（120000ms，需求书原文，实测后可调）。 */
+export const AUTO_SPOT_CHECK_REVIEW_MILLIS = 120_000;
 
 /** 一个来源的读取结果：候选与按 decisionId 索引的来源引用。 */
 export interface SpotCandidateBatch {
@@ -149,6 +156,14 @@ export function decisionPackageCandidates(db: DatabaseSync, limit: number): Spot
     })();
     const reviewMillis = decisionAt === undefined ? undefined : Date.parse(decisionAt) - Date.parse(createdAt);
     const approvedRate = packageApprovalRateOf(db, scenarioId);
+    // NFR-09：一次通过率高于 95% 或审阅时长低于 2 分钟的包自动进入抽检，不走比例。
+    const autoReason: SpotCandidateRef['forcedReason'] =
+      approvedRate !== undefined && approvedRate > AUTO_SPOT_CHECK_APPROVED_RATE
+        ? 'HIGH_APPROVAL_RATE'
+        : reviewMillis !== undefined && Number.isFinite(reviewMillis) && reviewMillis >= 0
+          && reviewMillis < AUTO_SPOT_CHECK_REVIEW_MILLIS
+          ? 'SHORT_REVIEW'
+          : undefined;
     candidates.push({
       decisionId,
       level,
@@ -164,6 +179,7 @@ export function decisionPackageCandidates(db: DatabaseSync, limit: number): Spot
       subject: String(row.subject),
       // 包流转恒走 A1；level 列记真实路由层级，抽检档位只用于比例与筛选。
       storedLevel: 'A1',
+      ...(autoReason !== undefined ? { forcedReason: autoReason } : {}),
     });
   }
   return { candidates, refs };

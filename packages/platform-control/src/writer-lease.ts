@@ -1,8 +1,10 @@
-/** Opt-in single-writer lease over the control-plane store (PLT-02/NFR-03). Off by default:
- *  writes stay guarded only by SQLite's file lock. When enabled, a second writer is refused
- *  while the lease is valid; takeover after expiry or owner death leaves a handoff record in
- *  writer_handoffs; a fenced old writer has every write rejected at the engine level by the
- *  TEMP triggers installed in src/writer-lease-schema.ts. */
+/** Opt-in single-writer lease over the control-plane store (PLT-02/NFR-03). SQLite keeps it off by
+ *  default (writes stay guarded by SQLite's file lock, opt in via PlatformStore options); the PG
+ *  deployment path (bootstrap/openControlStore via pgWriterLeaseEnabled) enables it by default
+ *  because a PG database can be shared by several processes with no file lock to fall back on. When enabled,
+ *  a second writer is refused while the lease is valid; takeover after expiry or owner death leaves
+ *  a handoff record in writer_handoffs; a fenced old writer has every write rejected at the engine
+ *  level by the TEMP triggers installed in src/writer-lease-schema.ts. */
 import { DatabaseSync } from 'node:sqlite';
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';

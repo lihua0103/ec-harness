@@ -5,14 +5,19 @@ export declare const TEMPLATE_MAX_BASE64_CHARS = 43000000;
 import { type SafeSeed, type SafetyChecker, type SafeCaptureInput, type SafeCaptureResult, type CardScenarioFamily } from './safety.js';
 import { type HygieneChecker } from './hygiene.js';
 import { KnowledgeStore } from './store.js';
-import type { AuditAnchorSink, CitationRecord, ProjectionOutcome, ProjectionRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageSummary, TemplateRegistrySummary } from './store.js';
+import type { AuditAnchorSink, CitationRecord, ProjectionOutcome, ProjectionRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageSummary, TemplateRegistrySummary, TriageDecisionRow } from './store.js';
 import { type KnowledgeSnapshot } from './snapshot-readonly.js';
 import { type RunInputManifest } from './retrieval.js';
+import { type AdoptionEligibility, type TriageDecision } from './triage/learning-triage.js';
+import { type ContextBudget } from './context-assembly.js';
 import { type BindInput, type KnowledgeBind, type ReadPinnedInput, type RevalidateResult, type RunBindingResolution } from './binding.js';
 import { KnowledgeAgentRegistry } from './manifest.js';
+import { type RunBindingEdcSource } from './learning/edc-tagging.js';
 import type { KnowledgeEvidence, KnowledgeRef } from './evidence.js';
 import type { ProjectProfile } from './profile/project-profile.js';
 import { type ApplicabilityExclusion } from './applicability/profile-narrowing.js';
+import { type EdcAdapter, type EdcAdapterRegistry } from './applicability/edc-adapter.js';
+import type { EdcApplicabilityCard } from './applicability/edc-narrowing.js';
 import { type AuthorityEscalation } from './authority/escalation.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import { type PersonalDraftRecord, type PersonalSettingRecord, type PreferenceRef } from './preferences.js';
@@ -26,9 +31,16 @@ import * as reviewModule from './review.js';
 import * as validationTaskModule from './validation-task.js';
 import * as scopePromotionModule from './scope-promotion/promote.js';
 import * as businessDecisionModule from './consumption/business-decision.js';
+import type * as businessOwnerModule from './consumption/business-owners.js';
 import * as lensReadServiceModule from './lens/lens-read-service.js';
+import { type SourceRegistration, type SourceRegistrationResult } from './sources/registry.js';
 import { type RunCitationFact } from './read-facts/citation-facts.js';
 import { type CoverageFact } from './read-facts/coverage-facts.js';
+import { type CrossRegionAdmissionPort } from './residency/admission-port.js';
+import type { CrossRegionConsumptionRequest } from './residency/cross-region-barrier.js';
+import type { KnowledgeForm } from './consumption/form-promotion.js';
+import type { ListTermsQuery, ResolveTermQuery, TaxonomyTermInput, TaxonomyTermView, TermResolution } from './taxonomy/terms.js';
+import type { ProfileCorrectionInput, ProfileCorrectionResult } from './profile/correction.js';
 export interface SearchOptions {
     query?: string;
     topics?: string[];
@@ -45,12 +57,18 @@ export interface SearchOptions {
     jurisdiction?: string;
     offset?: number;
     limit?: number;
+    /** KNW-23：固定读的上下文预算（只在 searchPinned / searchPinnedForRun / readPinned 生效）；
+     *  缺省不装配预算清单，保持既有返回形状。 */
+    budget?: ContextBudget;
 }
 /** V-02 结构核验失败 → D05 登记码；未登记的形态错误统一以 KNOWLEDGE_RECEIPT_REJECTED:<reason> 拒绝（400）。 */
 export declare class KnowledgeService {
     private readonly store;
     private readonly contributions;
     private readonly suites;
+    /** KNW-26：套件换版检测——记住每个 pluginId:suiteId 曾注册过的版本（dispose 后仍保留），
+     *  仅在同 id 版本变化时把受影响知识置待验证，避免启动期重复注册产生噪声。 */
+    private readonly suiteVersions;
     /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
      *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
     private readonly validatorFactories;
@@ -68,6 +86,10 @@ export declare class KnowledgeService {
     /** H04-01：组织发布策略与强制模式（未强制时保留旧兼容调用）。 */
     private releasePolicy?;
     private readonly enforceReleasePolicy;
+    /** KNW-05：学习预算容量（成功轮个案上限 = floor(容量 × 20%)）；缺省 100。 */
+    private readonly learningBudgetTotalCases;
+    /** TRN-04：EDC 适配器注册表（缺省即 KNW-02 九族）；族归一与按族收窄都经此。 */
+    private readonly edcAdapters;
     constructor(path: string, options?: {
         safetyChecker?: SafetyChecker;
         topicVocabulary?: ReadonlySet<string>;
@@ -84,7 +106,15 @@ export declare class KnowledgeService {
         /** H02-01/REG-07：审计链独立受控锚点的库外写入面（运维提供的受控位置）。
          *  未装配 = 只有库内锚点：库被整体替换时无从发现。 */
         auditAnchorSink?: AuditAnchorSink;
+        /** KNW-05：学习预算容量（每个 租户|区域|插件 作用域）；缺省 100，成功轮个案上限为其 20%。 */
+        learningBudgetTotalCases?: number;
+        /** TRN-04：EDC 适配器注册表；缺省按 KNW-02 九族创建。 */
+        edcAdapters?: EdcAdapterRegistry;
     });
+    /** TRN-04：按族取 EDC 适配器；族名先经注册表归一，未知族抛 EDC_FAMILY_UNKNOWN。 */
+    edcAdapterFor(familyId: string): EdcAdapter;
+    /** TRN-04：按项目档案（优先）或调用方上下文收窄知识；两者都解析不出族时原样返回，本次不做 EDC 收窄。 */
+    narrowKnowledgeForProject<T extends EdcApplicabilityCard>(records: readonly T[], profile: ProjectProfile | null, context: KnowledgeContext): readonly T[];
     /** Only restricted, independently checked abstractions may enter experience storage.
      * The checker is trusted installed code, never a request/model-supplied approval.
      * ADR-0005 D3/D4：学习候选必须带 PENDING 来源个案（sourceCaseId），经平台卫生检查器放行后
@@ -105,6 +135,30 @@ export declare class KnowledgeService {
     registerContribution(value: PluginContribution): () => void;
     /** Only installed plugin code supplies executable validation. Never accept a validator from capture JSON. */
     registerValidator(pluginId: string, suite: ValidationSuite): () => void;
+    /** KNW-26：权利/权威到期是变更事件——评估路径首次发现过期即落影响索引；同一 knowledge+revision
+     *  由影响索引幂等键去重，重复检索不产生噪声。 */
+    private recordRightsExpiredImpact;
+    /** KNW-26：路由变更（控制面 MODEL_ROUTE_CHANGED）的知识侧 API——按调用方给出的受影响知识逐条
+     *  落影响索引并复用重评队列；routeId 只做留痕，不影响判定。控制面调用点不在本包，本次只提供入口。 */
+    recordRouteChangeImpact(routeId: string, scope: {
+        knowledgeIds: readonly string[];
+        projectId?: string;
+        actor?: string;
+    }): {
+        routeId: string;
+        recorded: number;
+    };
+    /** KNW-26：文控源↔知识记录链接（导入/发布路径调用）——登记该知识修订引用哪个来源修订；
+     *  来源换版时 registry.registerSource 据此反查并落 SOURCE_CHANGED 影响。控制面接线点不在本包，
+     *  本次只提供公开入口。目标 knowledge@revision 必须已存在，避免映射指向不存在的修订。 */
+    linkKnowledgeToSource(knowledgeId: string, revision: number, sourceId: string, sourceRevision: number): void;
+    /** KNW-26：文控源登记入口——首次登记只落来源行；显式修订且来源已有历史修订时，
+     *  经 SourceChangeImpactSink 对引用该来源的知识逐条落 SOURCE_CHANGED 影响。
+     *  登记委托给 store 自身的连接（SQLite 用库连接、PG 用 PG 连接），不另开第二个连接。 */
+    registerKnowledgeSource(input: {
+        source: SourceRegistration;
+        actor: string;
+    }): SourceRegistrationResult;
     /** 动态验证套件工厂：候选提交后才存在，所以套件必须按候选运行时构造。
      *  只有已安装插件代码能注册；工厂输出在解析时按最小不变量复核（id 对应、目标包含、三组用例齐全），
      *  更严格的摘要/覆盖校验仍由 V-01/V-02 执行。 */
@@ -118,7 +172,7 @@ export declare class KnowledgeService {
     private visible;
     get(context: KnowledgeContext, id: string, revision?: number): KnowledgeRecord;
     private rejectLegacyExperienceWrite;
-    capture(context: KnowledgeContext, value: KnowledgeDraft | SafeSeed, expectedRevision?: number): KnowledgeRecord;
+    capture(context: KnowledgeContext & RunBindingEdcSource, value: KnowledgeDraft | SafeSeed, expectedRevision?: number): KnowledgeRecord;
     /** KA12：从可信运行事件自动提炼候选。事件由平台/Worker 提供，模型只可补充方法语义；
      *  runId 与摘要不可由模型自报为“已验证”。候选仍为 CANDIDATE，激活仍走 claims/coverage。 */
     captureFromRunEvent(context: KnowledgeContext, event: {
@@ -140,9 +194,15 @@ export declare class KnowledgeService {
             runId: string;
             inputDigest?: string;
             artifactDigest?: string;
+            /** KNW-30：事件关联的个案；显式 adoption 缺省时按它读持久化分诊记录重建采用资格。 */
+            caseId?: string;
+            /** KNW-30：个案 ID 的兼容字段名；caseId 缺省时按它回退。 */
+            sourceCaseId?: string;
         };
         draft?: Omit<KnowledgeDraft, 'eventRef'>;
         disposition?: 'PENDING_ANALYSIS' | 'NO_REUSABLE_CONCLUSION';
+        /** KNW-30：分诊采用资格（显式优先）；缺省时按事件个案读持久化分诊记录，仍无记录则跳过门、保持现状。 */
+        adoption?: AdoptionEligibility;
     }): {
         projectionKey: string;
         outcome: ProjectionOutcome;
@@ -150,6 +210,25 @@ export declare class KnowledgeService {
         knowledgeId?: string;
         reason?: string;
     };
+    /** KNW-30：登记分诊决定——先过闸门（个案/授权/独立/计划），过则 UPSERT 持久化。
+     *  拒绝时抛 KNOWLEDGE_TRIAGE_REJECTED:<门码>，不落库；adoption 只收采用四项前提，
+     *  个案与类别取自决定本身，避免两处口径漂移。 */
+    recordTriageDecision(input: {
+        decision: TriageDecision;
+        authorizedSubjects: readonly string[];
+        approvedPlanIds: readonly string[];
+        adoption?: Omit<AdoptionEligibility, 'caseId' | 'category'>;
+    }): TriageDecisionRow;
+    /** KNW-19：通用 taxonomy 登记（operator/service 治理动作；actor 取连接身份）。 */
+    registerTaxonomyTerm(principal: KnowledgePrincipal, term: TaxonomyTermInput): TaxonomyTermView;
+    /** KNW-19：按版本/命名空间读取术语（检索与装配按命名空间过滤的读口）。 */
+    listTaxonomyTerms(principal: KnowledgePrincipal, query: ListTermsQuery): TaxonomyTermView[];
+    /** KNW-19：按别名解析规范 term_id（命名空间参与消歧）。 */
+    resolveTaxonomyTerm(principal: KnowledgePrincipal, query: ResolveTermQuery): TermResolution;
+    /** PRJ-05：项目档案人工更正——operator 治理动作；actor 取连接身份，留痕与学习信号由更正事务写入。 */
+    correctProjectProfile(principal: KnowledgePrincipal, input: Omit<ProfileCorrectionInput, 'actor'>): ProfileCorrectionResult;
+    /** KNW-30：按事件个案读持久化分诊记录并重建采用资格；无个案或未登记时 undefined。 */
+    private triageAdoption;
     /** M2-02 智能体侧链路：按插件读取最近的投影台账，供智能体把 PENDING_ANALYSIS 事故
      *  提炼为候选（候选仍走 capture/validate，不可由模型自报通过）。只读，按上下文插件过滤。 */
     listProjections(context: KnowledgeContext, options?: {
@@ -183,6 +262,8 @@ export declare class KnowledgeService {
     /** 现行性未知附注（KNW-21）：regulation 类别现行性未知的命中条目如实标注——它是适用性标注而非
      *  权威摘要，agent 视角同样可见；只贴标记，不改排序、不排除。 */
     private withCurrencyUnknownFlags;
+    /** KNW-24：来源披露按调用方权限收窄——无权视角把来源标题/ID/计数置空并标 redacted，授权视角原样。 */
+    private withSourceRedaction;
     search(context: KnowledgeContext, options?: SearchOptions): {
         reason?: "FILTERS_EXCLUDED_ALL" | undefined;
         profileBasis?: {
@@ -200,6 +281,9 @@ export declare class KnowledgeService {
             revalidationPending?: true;
         } & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -224,6 +308,9 @@ export declare class KnowledgeService {
             revalidationPending?: true;
         } & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -244,6 +331,7 @@ export declare class KnowledgeService {
     }): {
         reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
         evidence: KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -265,6 +353,9 @@ export declare class KnowledgeService {
         }[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -280,6 +371,13 @@ export declare class KnowledgeService {
     setRunSnapshotResolver(resolver: ((runId: string) => RunBindingResolution | undefined) | undefined): void;
     /** D11 更明确的别名：注入的是按 runId 返回 Run→绑定关联的解析器（readPinned 使用）。 */
     setRunBindingResolver(resolver: ((runId: string) => RunBindingResolution | undefined) | undefined): void;
+    /** I18-02 / PLT-12：跨区准入端口（控制面按 region 表注入）。未注入时用默认拒绝端口，
+     *  不把「没接线」伪装成放行；显式放行必须由装配方注入 allow-all 端口。 */
+    private crossRegionAdmission;
+    setCrossRegionAdmission(port: CrossRegionAdmissionPort | null | undefined): void;
+    /** KNW-25：跨区屏障判定端口（控制面按副本登记/决定域台账注入）；未注入 = 不改变现有消费行为。 */
+    private crossRegionBarrier?;
+    setCrossRegionBarrier(port: ((knowledgeId: string, revision: number) => Omit<CrossRegionConsumptionRequest, 'at'> | undefined) | null | undefined): void;
     /** 调用方上下文与绑定上下文必须逐字段一致（只准收窄，不得跨插件/租户/项目）。 */
     private assertContextMatches;
     /** No cache: only committed bindings can be returned; storage failures propagate. */
@@ -290,6 +388,7 @@ export declare class KnowledgeService {
     searchPinnedForRun(context: KnowledgeContext, runId: string, options?: SearchOptions): {
         reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
         evidence: KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -311,6 +410,9 @@ export declare class KnowledgeService {
         }[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -326,6 +428,7 @@ export declare class KnowledgeService {
     }): {
         reason?: import("./retrieval.js").ZeroMatchReason | undefined;
         escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
         evidence: KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -347,6 +450,9 @@ export declare class KnowledgeService {
         }[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -364,7 +470,10 @@ export declare class KnowledgeService {
     };
     private readResolvedPinned;
     /** KNW-22：读取面消费许可校验——已登记消费许可的修订必须带消费身份并通过判定才返回；
-     *  被拒绝的记录不进结果，拒绝明细随 consumptionDenials 返回（无拒绝为空数组）。 */
+     *  被拒绝的记录不进结果，拒绝明细随 consumptionDenials 返回（无拒绝为空数组）。
+     *  PLT-12：只有跨区请求真实发生才过跨区准入端口——调用方区域已知且与消费区域不同，或调用方
+     *  上下文整体缺失（无法证明同区，交端口按装配裁定；未注入端口时默认拒绝）。无区域上下文或
+     *  同区域一律放行，不让默认拒绝误伤同区绑定/消费链。 */
     private applyConsumptionGuard;
     /** KNW-22：受众发布状态——修订是否在现行发布清单里。
      *  现成读口：store.releasePointer（现行发布指针）→ store.releaseGet（发布条目比对）；
@@ -544,8 +653,11 @@ export declare class KnowledgeService {
         entries: Array<{
             knowledgeId: string;
             revision: number;
+            form?: KnowledgeForm;
         }>;
         evalReportRef?: string;
+        /** KNW-18：形态升级对应的软件变更引用（升级必填）。 */
+        changeRef?: string;
         expectedVersion: number;
     }, policy?: releaseModule.ReleasePolicy): {
         release: KnowledgeReleaseRecord;
@@ -614,6 +726,13 @@ export declare class KnowledgeService {
     setLensViewerResolver(resolver: lensReadServiceModule.LensViewerResolver | undefined): void;
     /** KNW-10：验证镜头读取——获本案授权的验证角色经专门镜头读取候选修订并留据；生产检索不受影响。 */
     readCandidate(principal: KnowledgePrincipal, input: lensReadServiceModule.LensReadInput): lensReadServiceModule.LensReadResult;
+    /** KNW-11：登记具名业务负责人绑定（项目 × 用途）；只有 operator 可写，boundBy 取发起主体。 */
+    bindBusinessOwner(principal: KnowledgePrincipal, input: Omit<businessOwnerModule.BusinessOwnerBindingInput, 'boundBy'>): businessOwnerModule.BusinessOwnerBinding;
+    /** KNW-11：按项目/用途查询负责人绑定；operator/service 可读，agent 一律拒绝。 */
+    businessOwnerBindings(principal: KnowledgePrincipal, filter?: {
+        projectId?: string;
+        purpose?: string;
+    }): businessOwnerModule.BusinessOwnerBinding[];
     /** KNW-11：业务裁定通道——具名业务负责人以 A1 决定包把 project_decision 修订裁为 ACTIVE 并登记消费许可。 */
     decideBusinessActivation(principal: KnowledgePrincipal, input: businessDecisionModule.BusinessDecisionInput): businessDecisionModule.BusinessDecisionResult;
     validate(context: KnowledgeContext, id: string, revision: number, validatorId: string, principal?: KnowledgePrincipal): Promise<{
@@ -763,6 +882,12 @@ export declare class KnowledgeService {
     /** 反馈账本：RETRIEVED/USED 是调用方陈述（必须带 runId 审计引用）；VALIDATED 必须命中该修订
      *  已应用的独立验证回执（ACTIVATED），工具成功或模型自评无法产生；CORRECTED 仅 operator 可记。
      *  账本无自由文本通道，敏感失败样本不能借反馈回灌经验库。 */
+    /** KNW-05：成功轮个案预算闸；作用域 = 租户|区域|插件，容量取构造选项。 */
+    private learningBudgetGate;
+    /** KNW-13：一条知识使用事实入账。给出时间与回执引用才算可观测，否则按未知落库。 */
+    private recordUsageFact;
+    /** KNW-13：固定读命中/装入事实——被检索与装入上下文分开记，命中未使用可从账本拆分。 */
+    private recordRetrievalUsageFacts;
     private feedbackDeps;
     recordFeedback(context: KnowledgeContext, principal: KnowledgePrincipal, input: FeedbackInput): {
         feedback: FeedbackRecord;

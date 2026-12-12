@@ -25,7 +25,7 @@ test('A1 candidates are never selected even when the level rate selects everythi
 
 test('rate 0 selects only forced candidates, rate 1 selects every A2/A3 candidate', () => {
   const candidates = [
-    candidate('forced-high', { approvedRate: HIGH_APPROVAL_RATE }),
+    candidate('forced-high', { approvedRate: HIGH_APPROVAL_RATE + 0.01 }),
     candidate('plain-b'),
     candidate('plain-a'),
   ];
@@ -55,8 +55,9 @@ test('selection is deterministic and independent of input order', () => {
 test('unusually high approval rate forces selection and wins over short review', () => {
   const selection = selectForSpotCheck(
     [
-      candidate('high', { approvedRate: HIGH_APPROVAL_RATE }),
-      candidate('both', { approvedRate: HIGH_APPROVAL_RATE, reviewMillis: SHORT_REVIEW_MS - 1 }),
+      candidate('high', { approvedRate: HIGH_APPROVAL_RATE + 0.01 }),
+      candidate('both', { approvedRate: HIGH_APPROVAL_RATE + 0.01, reviewMillis: SHORT_REVIEW_MS - 1 }),
+      candidate('exact-rate', { approvedRate: HIGH_APPROVAL_RATE }),
       candidate('below-threshold', { approvedRate: HIGH_APPROVAL_RATE - 0.01 }),
     ],
     policy({ A2: 0, A3: 0 }),

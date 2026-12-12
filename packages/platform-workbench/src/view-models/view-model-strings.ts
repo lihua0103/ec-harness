@@ -180,6 +180,50 @@ export const VIEW_MODEL_STRINGS: ViewModelStringTables = {
 
 const OTHER_LANG: Record<ViewModelLang, ViewModelLang> = { zh: 'en', en: 'zh' };
 
+/** I18-01 角色与场景标签：三类对象（角色、场景、决定包）各有一份双语资源。
+ *  角色/场景按 id 取岗位名与场景名，未知 id 回退另一语言，两边都缺则回退 id 本身并标
+ *  fallback: true；决定包文案在 client/i18n.ts 的 COPY 里中英齐备。 */
+export const ROLE_LABEL_STRINGS: ViewModelStringTables = {
+  zh: {
+    drafter: '起草人',
+    writer: '撰写人',
+    editor: '编辑',
+    qc: '质控',
+    reviewer: '复核人',
+    'independent-reviewer': '独立复核人',
+    auditor: '稽查员',
+    'db-designer': '数据库设计师',
+    operator: '操作者',
+  },
+  en: {
+    drafter: 'Drafter',
+    writer: 'Writer',
+    editor: 'Editor',
+    qc: 'Quality control',
+    reviewer: 'Reviewer',
+    'independent-reviewer': 'Independent reviewer',
+    auditor: 'Auditor',
+    'db-designer': 'Database designer',
+    operator: 'Operator',
+  },
+};
+
+/** 场景标签：工作台场景与场景族各一份双语名。 */
+export const SCENARIO_LABEL_STRINGS: ViewModelStringTables = {
+  zh: {
+    workbench: '工作台',
+    'form-design': '表单设计',
+    'visit-design': '访视设计',
+    'rule-design': '规则设计',
+  },
+  en: {
+    workbench: 'Workbench',
+    'form-design': 'Form design',
+    'visit-design': 'Visit design',
+    'rule-design': 'Rule design',
+  },
+};
+
 /** 文案键全集（字符串），供双语完整性循环断言使用。 */
 export function viewModelStringKeys(): readonly string[] {
   return STRING_KEYS;
@@ -197,4 +241,45 @@ export function translateViewModelString(
   const other = tables[OTHER_LANG[lang]][key];
   if (typeof other === 'string') return { text: other, fallback: true };
   return { text: key, fallback: true };
+}
+
+/** 角色标签键全集，供双语完整性循环断言使用。 */
+export function roleLabelKeys(): readonly string[] {
+  return Object.keys(ROLE_LABEL_STRINGS.zh);
+}
+
+/** 场景标签键全集，供双语完整性循环断言使用。 */
+export function scenarioLabelKeys(): readonly string[] {
+  return Object.keys(SCENARIO_LABEL_STRINGS.zh);
+}
+
+/** 按 id 取标签：缺条目回退另一语言，两边都缺时回退 id 本身并标 fallback: true。 */
+function translateLabel(
+  tables: ViewModelStringTables,
+  lang: ViewModelLang,
+  id: string,
+): TranslatedViewModelString {
+  const own = tables[lang][id];
+  if (typeof own === 'string') return { text: own, fallback: false };
+  const other = tables[OTHER_LANG[lang]][id];
+  if (typeof other === 'string') return { text: other, fallback: true };
+  return { text: id, fallback: true };
+}
+
+/** 翻译一个角色 id 的岗位名；未知角色回退 id 本身并标注。tables 仅测试注入。 */
+export function translateRoleLabel(
+  lang: ViewModelLang,
+  roleId: string,
+  tables: ViewModelStringTables = ROLE_LABEL_STRINGS,
+): TranslatedViewModelString {
+  return translateLabel(tables, lang, roleId);
+}
+
+/** 翻译一个场景 id 的场景名；未知场景回退 id 本身并标注。tables 仅测试注入。 */
+export function translateScenarioLabel(
+  lang: ViewModelLang,
+  scenarioId: string,
+  tables: ViewModelStringTables = SCENARIO_LABEL_STRINGS,
+): TranslatedViewModelString {
+  return translateLabel(tables, lang, scenarioId);
 }

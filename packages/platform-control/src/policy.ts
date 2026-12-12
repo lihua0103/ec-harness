@@ -1,6 +1,6 @@
 /** 平台角色账号：开发阶段默认账号见 dev-accounts.ts；生产由企业身份服务映射同名角色。
  *  角色只收敛治理动作，不改变业务读取的授权来源。 */
-export type PlatformRole = 'admin' | 'publisher' | 'reviewer' | 'qa' | 'qc' | 'pilot' | 'employee' | 'legal' | 'supply';
+export type PlatformRole = 'admin' | 'ops' | 'publisher' | 'reviewer' | 'qa' | 'qc' | 'pilot' | 'employee' | 'legal' | 'supply';
 
 /** Local single-operator policy. A deployment replaces this with its identity and project authorization
  *  service; plugin/tool arguments never carry an actor. */
@@ -188,7 +188,8 @@ const operatorActions = new Set<PlatformAction>([
   // 全局停止的触发与解除只给平台负责人：本部署里该职责由 admin（旧 operator 全量集合）承担。
   'global-stop.trigger',
   'global-stop.release',
-  // 工作协作写动作与训练/交付事实/抽检的读写：本部署没有独立运维角色，统一由 admin 承担。
+  // 工作协作写动作与训练/交付事实/抽检的读写：独立运维角色（ops）只承担死信重放等运维变更，
+  // 这些治理写入仍由 admin 承担。
   'work.edit',
   'work.assign',
   'work.comment',
@@ -214,6 +215,17 @@ const serviceActions = new Set<PlatformAction>([
   'binding.read',
   // 调度拍的到期推进用服务主体过 decision.decide；服务主体不参与开包与人工裁决。
   'decision.decide',
+]);
+
+/** 独立运维岗位（IDN-05）：只承担死信重放等运维变更与运维观测，业务发布/签署/知识写入不在其职责内。 */
+const opsActions = new Set<PlatformAction>([
+  'run.reconcile',
+  'run.read',
+  'work.read',
+  'model.read',
+  'app.read',
+  'audit.read',
+  'metrics.read',
 ]);
 
 /** 只读底座：各角色都能读自己业务域的既有视图，不能借读接口写。 */
@@ -245,6 +257,7 @@ const roleReadBase: PlatformAction[] = [
 /** 角色动作集：admin 等价旧 operator 全量；其余角色只拿到职责内动作。 */
 const roleActions: Record<PlatformRole, Set<PlatformAction>> = {
   admin: operatorActions,
+  ops: opsActions,
   publisher: new Set<PlatformAction>([
     ...roleReadBase,
     'knowledge.release.publish',

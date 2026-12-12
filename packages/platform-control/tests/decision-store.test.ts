@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 import type { DecisionPolicyRecord } from '../src/decision-store.js';
 
 const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
@@ -67,7 +67,7 @@ test('a store stopped at v2 upgrades through the normal entry with the new table
     const store = new PlatformStore(path);
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(pragmaNumber(ro, 'application_id'), 1162038092);
       for (const name of NEW_TABLES) assert.equal(tableExists(ro, name), true, `${name} 缺失`);
       assert.equal(indexExists(ro, 'decision_policy_scenario_active'), true);

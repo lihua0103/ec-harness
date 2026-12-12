@@ -1,0 +1,252 @@
+{
+  "schema": "dsh.storage-contract-results/1",
+  "generatedAt": "2026-12-12T02:40:05.952Z",
+  "gitHead": "1623aa4c62b4b27642f3c6980deb54e268356863",
+  "upstreamHead": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+  "adapters": {
+    "control-pg": [
+      {
+        "id": "CTL-CON-01",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "同一应用下同一幂等键的 Run 至多一条：第二次写入被数据库拒绝，库里只有一行，且按幂等键能查回第一行。",
+        "status": "PASS",
+        "observed": "第二次同键写入被拒（重复键违反唯一约束\"runs_idempotency\"），runs 仅 1 行，按 (app_id,idempotency_key) 查回 run-con01-first。",
+        "evidence": "按 store.runInsert 同列 SQL 插入两次；runs_idempotency 部分唯一索引在库侧生效。"
+      },
+      {
+        "id": "CTL-CON-02",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "同一 Work 同时至多一个未结清 Run（不带队形身份的由 runs_one_plain_active_per_work 限一个活动；带队形身份的按 Work + 队形实例 + 步骤限一个活动，由 runs_one_active_per_formation_step 限一个活动，均为库侧硬约束）。",
+        "status": "PASS",
+        "observed": "同 Work 第二个 QUEUED Run 被拒（重复键违反唯一约束\"runs_one_plain_active_per_work\"），该 work 仅 1 行。",
+        "evidence": "同 workId 插入两个 QUEUED Run；runs_one_plain_active_per_work（body 无队形身份 → json 路径为 NULL）生效。"
+      },
+      {
+        "id": "CTL-CON-03",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "同一 Run 的派发认领至多一个持有者（DP07：一个 Run 只有一个派发槽位）。",
+        "status": "PASS",
+        "observed": "第一次认领返回 true，第二次（launch-b）返回 false，dispatch_claims 行数=1。",
+        "evidence": "与 store.dispatchClaimAcquire 同语义：先清过期行，再 ON CONFLICT DO NOTHING 插入（run_id 主键）。"
+      },
+      {
+        "id": "CTL-SCH-01",
+        "category": "schema",
+        "requirement": "STG-01",
+        "target": "空库一次建到最新 schema 版本：user_version 等于 CONTROL_SCHEMA_VERSION，逻辑指纹是 64 位十六进制。",
+        "status": "PASS",
+        "observed": "空库建表 103 表 / 168 索引（期望 103 表，缺 0、多 0），store_identity.schema_version=10，CONTROL_SCHEMA_VERSION=10。",
+        "evidence": "对独立空库（不克隆模板）执行 pg/identity.sql + pg/schema-ladder.sql，查 information_schema.tables/pg_indexes 与 store_identity；期望表清单从 pg/control-schema.sql 的 CREATE TABLE 语句动态解析，与实际表名逐一对齐（缺/多均为 0）。"
+      },
+      {
+        "id": "CTL-SCH-02",
+        "category": "schema",
+        "requirement": "STG-01",
+        "target": "旧库升级保行：被删的后加表/索引/列按阶梯补回，已有数据行原样保留，指纹与空库新建设备一致。",
+        "status": "PASS",
+        "observed": "删 v8 表并回退账本后重放阶梯：错误=无，缺表 0→1，已有 runs 行保留 1 条，schema_migrations 10 级。",
+        "evidence": "测试库应用阶梯后写一行 runs，DROP role_model_routing 并 DELETE schema_migrations(8)，整段重放 pg/schema-ladder.sql，查表存在性、runs 行数与账本级数。"
+      },
+      {
+        "id": "CTL-SCH-03",
+        "category": "schema",
+        "requirement": "STG-01",
+        "target": "版本号高于当前代码的库拒绝打开（PLATFORM_STORE_IDENTITY_MISMATCH），绝不向下迁移。",
+        "status": "PASS",
+        "observed": "schema_version=99 时 assert_schema_version(10) 拒绝：PLATFORM_STORE_IDENTITY_MISMATCH version=99 supported=10；恢复 10 后 通过。",
+        "evidence": "把 store_identity.schema_version 抬到 99，调用 pg/schema-ladder.sql 的 assert_schema_version(supported)，再恢复为当前版本复测。"
+      },
+      {
+        "id": "CTL-IDEM-01",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "知识采集 outbox 同一 (kind, eventId) 只占一条：重复入队返回 existing，不新建行、不改原行。",
+        "status": "PASS",
+        "observed": "同键两次入队返回 new、existing，knowledge_capture_outbox PENDING 行数=1。",
+        "evidence": "与 store.knowledgeOutboxEnqueue 同语义：message_id=kcap:kind:eventId 主键 + ON CONFLICT DO NOTHING。"
+      },
+      {
+        "id": "CTL-IDEM-02",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "学习个案幂等开案：同键同内容返回原案不新建；同键异内容必须报冲突，不得静默沿用原案（附录 F「拟定控制面新写协议」）。",
+        "status": "PASS",
+        "observed": "同键同体第二次返回原案（created=false，ep-idem02-a）；同键异内容（runId 与预算不同）报冲突（IDEMPOTENCY_KEY_CONFLICT）；learning_episodes 行数=1。",
+        "evidence": "与 store 新版 learningEpisodeOpenIdempotent 同语义：事务内按键查既有行，比对 episodeId/runId/budget.max，同体返回、异体抛 IDEMPOTENCY_KEY_CONFLICT；UNIQUE(source_event_id,contributor,projection_version) 兜底。"
+      },
+      {
+        "id": "CTL-IDEM-03",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "项目经验账本幂等立账：同键同内容返回原账不新建；同键异内容必须报冲突，不得静默沿用原账（附录 F「拟定控制面新写协议」）。",
+        "status": "PASS",
+        "observed": "同键同体第二次返回原账（created=false，led-idem03-a）；同键异内容（projectId 与条目不同）报冲突（IDEMPOTENCY_KEY_CONFLICT）；行数=1。",
+        "evidence": "与 store 新版 projectLedgerOpenIdempotent 同语义：事务内按键查既有行，比对 ledgerId/projectId/条目，同体返回、异体抛 IDEMPOTENCY_KEY_CONFLICT；UNIQUE(run_id,input_revision) 兜底。"
+      },
+      {
+        "id": "CTL-TXN-01",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "事务是原子单位：事务内任一步失败，本事务内的全部写入回滚，不留下半截状态。",
+        "status": "PASS",
+        "observed": "事务内写入后抛错，事务回滚：audit_events 中该动作行数=0。",
+        "evidence": "PgConnection.transaction 内写一行 audit_events 再抛错；同连接数该 action 行数。"
+      },
+      {
+        "id": "CTL-TXN-02",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "嵌套事务内层失败只回滚内层（savepoint），外层已写的行不受影响、外层随后写入照常提交。",
+        "status": "PASS",
+        "observed": "内层 savepoint 抛错被外层捕获：内层行=0，外层前后两行=1/1，外层照常提交。",
+        "evidence": "外层 transaction 内嵌套 transaction（PgConnection 用 SAVEPOINT）；数三个 action 的行数。"
+      },
+      {
+        "id": "CTL-TXN-03",
+        "category": "事务回滚",
+        "requirement": "STG-01",
+        "target": "阶梯某一级失败时该级原子回滚：user_version 停在上一级，半成品对象不留痕。",
+        "status": "PASS",
+        "observed": "事务内建表后抛错：该级回滚，half_done 表不存在（PG DDL 事务性提供逐级原子性）。",
+        "evidence": "PgConnection.transaction 内 CREATE TABLE 再抛错；查 information_schema.tables。SQLite 阶梯模块 schema-ladder.ts 本身未移植，探针只验等价存储保证。"
+      },
+      {
+        "id": "CTL-SNAP-01",
+        "category": "快照隔离",
+        "requirement": "STG-02",
+        "target": "其他连接读不到未提交的写入；提交后立即可见（读写不交错）。",
+        "status": "PASS",
+        "observed": "写事务未提交时另一连接读到 0 行，提交后读到 1 行。",
+        "evidence": "两条独立 PgConnection（各自 worker/连接）连同一测试库；写事务内与提交后各数一次。"
+      },
+      {
+        "id": "CTL-OOO-01",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "outbox 同一条消息重复收到完成回执，第二次不改变任何状态（行数、状态都不变）。",
+        "status": "PASS",
+        "observed": "重复完成后行数=1、状态 DONE→DONE、attempts 1→1；第二次完成按 state<>'CLAIMED' 条件更新影响 0 行，updated_at 02:38:28.146Z→02:38:28.146Z 保持不变。",
+        "evidence": "enqueue + claim + complete 两次（与 store 同语义，完成带持有者与 state 条件）；读 outbox_messages 该行 state/attempts/updated_at 并数行数。"
+      },
+      {
+        "id": "CTL-OOO-02",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "run_inputs 同一 Run 同一序号至多一行：重复写入被 UNIQUE(run_id, sequence) 拒绝。",
+        "status": "PASS",
+        "observed": "同 Run 同序号第二次写入被拒（重复键违反唯一约束\"run_inputs_run_id_sequence_key\"），run_inputs (run_id,sequence=1) 行数=1。",
+        "evidence": "按 store.inputInsert 同列插入同 (run_id,sequence) 两次（不同 commitId）；UNIQUE(run_id, sequence) 生效。"
+      },
+      {
+        "id": "CTL-OOO-03",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "认领过期后的晚到回执无副作用：旧持有者的完成不得改掉新持有者手里的消息状态（附录 F 监督器一行：旧 epoch 的回执、重复/晚到答复无副作用）。",
+        "status": "PASS",
+        "observed": "甲认领成功（claimed_by=owner-a）；认领过期后乙经 store.outboxClaim 重新认领成功（claimed_by=owner-b）；甲晚到 store.outboxComplete 影响 0 行，消息仍 CLAIMED/owner-b，行内容（state/attempts/claimed_by/claim_expires_at/updated_at）无变化。",
+        "evidence": "两个独立 PgPlatformStore（同库不同连接，未启用 writerLease）分别作为甲/乙；甲 outboxEnqueue + outboxClaim(ttl=1s)，乙在 t0+2s 用 outboxClaim 重新认领，甲再调 outboxComplete(messageId)；前后用 store.outboxGet 快照该行。"
+      },
+      {
+        "id": "CTL-CONC-01",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "多进程并发认领 outbox：每条到期消息恰被一个进程认领到，无重复、无遗漏。",
+        "status": "PASS",
+        "observed": "4 进程认领 8 条到期消息：conc-a=0条 conc-b=0条 conc-c=8条 conc-d=0条，合计 8 条，无重复、无遗漏。",
+        "evidence": "父进程 enqueue 8 条 PENDING；4 个子进程（本入口 --pg-worker outbox-claim）各调一次与 store 同语义的 claim，父进程汇总比对。"
+      },
+      {
+        "id": "CTL-CONC-02",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "多进程争抢同一可派发 Run 的派发认领：恰有一个进程成功，其余被拒。",
+        "status": "PASS",
+        "observed": "4 进程同时争抢同一 Run 的派发认领：恰有 1 个成功（launch-conc02-a），dispatch_claims 行数=1。",
+        "evidence": "4 个子进程（本入口 --pg-worker dispatch-claim）各调一次与 store 同语义的 acquire（run_id 主键 + ON CONFLICT DO NOTHING）；父进程汇总 won 标志并数行。"
+      },
+      {
+        "id": "CTL-WR-01",
+        "category": "单一写者",
+        "requirement": "PLT-02/NFR-03",
+        "target": "一个进程持有写事务期间，其他进程的写事务被数据库拒绝或阻塞，不能与之交错；前者提交后后者写成功。",
+        "status": "PASS",
+        "observed": "甲持租约（epoch=1）期间乙开库被拒（WRITER_LEASE_HELD）；甲 close 且 TTL 过期后丙以 epoch=2 接管并提交 model_catalog 写入（行数=1）。PG 无文件锁，单写者由租约承担。",
+        "evidence": "两个 PgPlatformStore（不同连接）带 writerLease 打开同一库；甲 ttl=30s 无心跳，乙立即开库；甲 close 后等 TTL 过期，丙接管并在 transaction 内 modelCatalogPut；只读连接数 model_catalog。"
+      },
+      {
+        "id": "CTL-WR-02",
+        "category": "单一写者",
+        "requirement": "PLT-02/NFR-03",
+        "target": "写者租约被持有期间，第二个持有者被拒（WRITER_LEASE_HELD），交接记录不新增。",
+        "status": "PASS",
+        "observed": "甲持租约（owner=0728LO38149951|24396|330…，epoch=1）期间第二持有者开库被拒（WRITER_LEASE_HELD）；writer_handoffs 行数=0（未新增）。",
+        "evidence": "甲 PgPlatformStore 带默认租约开库；主进程再 new PgPlatformStore 同库同租约选项，捕获 PlatformError 码；只读连接读 writer_lease.owner 与 writer_handoffs 行数。"
+      },
+      {
+        "id": "CTL-WR-03",
+        "category": "单一写者",
+        "requirement": "PLT-02/NFR-03",
+        "target": "持有者进程死亡后租约可接管：epoch 加 1，交接记录多一条 reason=owner_dead 且 from_owner 为死去的持有者。",
+        "status": "PASS",
+        "observed": "持有者 TTL 过期后接管 epoch=2，writer_handoffs 末条 reason=owner_dead 且 from_owner=0728LO38149951|24396|1d1…。",
+        "evidence": "甲 PgPlatformStore ttl=400ms 无心跳，静置 550ms 后乙同库带租约开库；只读连接读 writer_lease.owner 与 writer_handoffs 全行，epoch 取自 writerLeaseStatus()。"
+      },
+      {
+        "id": "CTL-WR-04",
+        "category": "单一写者",
+        "requirement": "PLT-02/NFR-03",
+        "target": "失去租约的旧写者写入被拒（WRITER_LEASE_LOST），表里不新增任何行。",
+        "status": "PASS",
+        "observed": "旧写者（epoch 落后）事务写入与直写均被拒（WRITER_LEASE_LOST），model_catalog 行数=0。",
+        "evidence": "甲 PgPlatformStore ttl=400ms 无心跳静置过期，乙接管后甲经 transaction 内 modelCatalogPut 与直写 modelCatalogPut 各写一次；只读连接数 model_catalog 行数。"
+      },
+      {
+        "id": "CTL-WR-05",
+        "category": "单一写者",
+        "requirement": "PLT-02/NFR-03",
+        "target": "正常关闭释放租约后下一个持有者接管，交接记录末条 reason=released。",
+        "status": "PASS",
+        "observed": "甲（epoch=1）close 后 released_at 已写，乙接管 epoch=2，writer_handoffs 末条 reason=released。",
+        "evidence": "甲 PgPlatformStore 带默认租约开库后立即 close；只读连接读 writer_lease 的 owner/expires_at/released_at 与 writer_handoffs 全行；再 new PgPlatformStore 观察是否被 WRITER_LEASE_HELD 拒。"
+      },
+      {
+        "id": "CTL-BASE-01",
+        "category": "基线",
+        "requirement": "PLT-01",
+        "target": "输入基线只追加：新批次产生新修订，旧修订的内容永不改写（T07）。",
+        "status": "PASS",
+        "observed": "追加两批得到修订 1、2；history 共 2 条，修订 1 的 digest/sourceRef 保持原值，latest 指向修订 2。",
+        "evidence": "与 InputBaselineRepository.append 同语义：事务内取 MAX(revision)+1 后插入；按 revision 升序读回核对。"
+      },
+      {
+        "id": "CTL-BASE-02",
+        "category": "基线",
+        "requirement": "PLT-01",
+        "target": "Work 建立基线后更新默认发布，同一 Work 后派 Run 仍解析同一基线、绑定原版本，不混入新默认。",
+        "status": "PASS",
+        "observed": "切默认 1.0.0→2.0.0（指针 revision 1→2）前后，baselinesForWork 均为 1 条且修订 1 的 digest/sourceRef/baselineId 不变；追加修订 2 后读回 revisions=[1,2]，修订 1 仍为原值。",
+        "evidence": "服务层整链未在 PG 装配（见文件头），此处实测其依赖的存储不变量：new PgPlatformStore(databaseUrl(db)) 上 baselineInsert 写修订 1 → defaultReleaseSet 把默认从 1.0.0 切到 2.0.0 → 读回基线 → baselineInsert 追加修订 2 → 再读回；核对条数、revision 升序与 digest/sourceRef。"
+      },
+      {
+        "id": "CTL-RLS-01",
+        "category": "行级安全",
+        "requirement": "STG-12",
+        "target": "每张用户表都登记行级安全状态；启用者有跨租户读写被拒的负测，未启用者写明原因。",
+        "status": "PASS",
+        "observed": "登记 103 条与 public 103 张表一一对应，启用 RLS 41 张均有 tenant_isolation 策略，未启用者均写明原因。",
+        "evidence": "对测试库应用 pg/rls-policies.sql（剔除 psql 元命令行），对账 app.rls_ledger、information_schema.tables 与 pg_policies。"
+      }
+    ]
+  },
+  "summary": {
+    "control-pg": {
+      "PASS": 26,
+      "GAP": 0,
+      "NOT_RUN": 0,
+      "FAIL": 0
+    }
+  }
+}

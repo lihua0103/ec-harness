@@ -1,5 +1,7 @@
 # DEV-D02 包依赖 DAG 与公开 API 边界收敛计划
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 **工单 D02 · 泳道 P · 2026-11-26 · 类型：分析+计划（不改代码、不改任何 manifest、非发布批准）。**
 依据：任务书 D02（仓库原位 `DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md#L45`）（验收见 #L85（仓库原位 `DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md#L85`））、D08（仓库原位 `DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md#L93`）/D12（仓库原位 `DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md#L97`） 定义、DEV-D01 基线冻结（仓库原位 `DEV-D01-BASELINE-FREEZE.md`）、[插件开发规范 §3.3](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)（原定位 `#L100`）/[§4](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)（原定位 `#L108`）/[§11.1](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)（原定位 `#L230`）、现状扫描稿（仓库原位 `DSH-PLATFORM-CURRENT-STATE-AND-CODE-SCAN.md`）（仅作输入）。
 

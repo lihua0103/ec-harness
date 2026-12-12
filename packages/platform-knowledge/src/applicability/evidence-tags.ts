@@ -46,3 +46,48 @@ export function assertNoProjectIdentity(tags: readonly string[], knownProjectIde
     }
   }
 }
+
+/** 修订侧去项目化属性（KNW-15）：EDC 族、分期、研究类型；未知键一律拒绝。 */
+export interface EvidenceAttributes {
+  edcFamily?: string;
+  phase?: string;
+  studyType?: string;
+}
+
+/** 解析结果：attributes 保留去首尾空白后的原值，tags 为归一化后的派生标签。 */
+export interface ParsedEvidenceAttributes {
+  attributes: EvidenceAttributes;
+  tags: string[];
+}
+
+const ATTRIBUTE_KEYS = ['edcFamily', 'phase', 'studyType'] as const;
+
+/** 属性值里出现「字母代号-编号」形态即视为项目身份信息（与卫生检查 PROJECT_CODE 同口径的保守子集）。 */
+const PROJECT_CODE_IN_TAG = /(?:^|[^a-z0-9])[a-z]{2,8}-\d{3,}(?:-[a-z0-9]{1,8})*|(?:^|[^a-z0-9])[a-z]{2,8}-\d{2}(?:-[a-z0-9]{1,8})+/;
+
+function attributesError(key: string | undefined): EvidenceTagError {
+  return Object.assign(new Error(`证据属性非法: ${key ?? ''}`), {
+    code: key === undefined ? 'EVIDENCE_ATTRIBUTES_INVALID' : `EVIDENCE_ATTRIBUTES_INVALID:${key}`,
+  });
+}
+
+/** 解析并校验修订侧去项目化属性：封闭键 + 非空有界字符串 + 无项目代号；返回原值与派生标签。
+ *  @throws Error code=EVIDENCE_ATTRIBUTES_INVALID[:key]（形状/取值非法）、EVIDENCE_TAG_PROJECT_IDENTITY（属性值像项目代号）。 */
+export function parseEvidenceAttributes(value: unknown): ParsedEvidenceAttributes {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
+    throw attributesError(undefined);
+  }
+  const record = value as Record<string, unknown>;
+  const unknownKey = Object.keys(record).find((key) => !(ATTRIBUTE_KEYS as readonly string[]).includes(key));
+  if (unknownKey !== undefined) throw attributesError(unknownKey);
+  const attributes: EvidenceAttributes = {};
+  for (const key of ATTRIBUTE_KEYS) {
+    const raw = record[key];
+    if (raw === undefined) continue;
+    if (typeof raw !== 'string' || raw.trim() === '' || raw.length > 128) throw attributesError(key);
+    const trimmed = raw.trim();
+    if (PROJECT_CODE_IN_TAG.test(tagValue(trimmed))) throw evidenceTagError(trimmed, key);
+    attributes[key] = trimmed;
+  }
+  return { attributes, tags: buildEvidenceTags(attributes) };
+}

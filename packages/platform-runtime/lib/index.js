@@ -533,6 +533,7 @@ function decideAutonomy(input) {
 
 // src/decision/decision-package.ts
 var EVIDENCE_REF_PATTERN = /^(?:knowledge:[^@\s]+@[1-9]\d*|artifact:[A-Za-z0-9]+|run:[^/\s]+\/\S+)$/;
+var DEFAULT_DECISION_ACTION = "view-evidence";
 var DECISION_PACKAGE_ERROR_CODES = [
   "OPTIONS_EMPTY",
   "COUNTER_EVIDENCE_REQUIRED",
@@ -592,7 +593,7 @@ function buildDecisionPackage(input) {
       assignees: [...input.routing.assignees],
       escalatedAt: [input.createdAt]
     },
-    defaultAction: "view-evidence",
+    defaultAction: DEFAULT_DECISION_ACTION,
     createdAt: input.createdAt
   };
 }
@@ -912,7 +913,7 @@ function selectAutonomyAuditEvents(events, query) {
 // src/decision/spot-check.ts
 import { createHash as createHash2 } from "node:crypto";
 var HIGH_APPROVAL_RATE = 0.95;
-var SHORT_REVIEW_MS = 3e4;
+var SHORT_REVIEW_MS = 12e4;
 var SpotCheckError = class extends Error {
   constructor(code, message) {
     super(message ?? code);
@@ -948,7 +949,7 @@ ${decisionId}`, "utf8").digest();
 }
 var rateFor = (policy, level) => level === "A2" ? policy.rateByLevel.A2 ?? 1 : policy.rateByLevel.A3 ?? 1;
 var forcedReason = (candidate) => {
-  if (candidate.approvedRate !== void 0 && candidate.approvedRate >= HIGH_APPROVAL_RATE) return "HIGH_APPROVAL_RATE";
+  if (candidate.approvedRate !== void 0 && candidate.approvedRate > HIGH_APPROVAL_RATE) return "HIGH_APPROVAL_RATE";
   if (candidate.reviewMillis !== void 0 && candidate.reviewMillis < SHORT_REVIEW_MS) return "SHORT_REVIEW";
   return void 0;
 };
@@ -1102,6 +1103,68 @@ function trackMetric(record, metric) {
     case "adoptionRate":
       return ratio(record.adoptions, record.opportunities);
   }
+}
+var EXPERIENCE_LEVELS = ["junior", "senior", "expert"];
+var EXPERIENCE_THRESHOLDS = {
+  juniorCompleted: 5,
+  seniorCompleted: 15,
+  seniorCorrectedRate: 0.2,
+  expertCompleted: 30,
+  expertCorrectedRate: 0.1,
+  expertQcHitRate: 0.2
+};
+function experienceLevelOf(record, thresholds = EXPERIENCE_THRESHOLDS) {
+  if (record.completed < thresholds.juniorCompleted) return null;
+  const correctedRate = trackMetric(record, "correctedRate");
+  const qcHitRate = trackMetric(record, "qcHitRate");
+  if (correctedRate === null || qcHitRate === null) return null;
+  if (record.completed >= thresholds.expertCompleted && correctedRate < thresholds.expertCorrectedRate && qcHitRate >= thresholds.expertQcHitRate) {
+    return "expert";
+  }
+  if (record.completed >= thresholds.seniorCompleted && correctedRate < thresholds.seniorCorrectedRate) {
+    return "senior";
+  }
+  return "junior";
+}
+function tierAdjustmentOf(tier) {
+  switch (tier) {
+    case "junior":
+      return {
+        tier,
+        autonomyDelta: -1,
+        formation: "production-qc",
+        requiresIndependentReview: true,
+        basis: ["ROLE_TIER_JUNIOR", "FORMATION_PRODUCTION_QC", "AUTONOMY_TIGHTENED_ONE_LEVEL"]
+      };
+    case "expert":
+      return {
+        tier,
+        autonomyDelta: 1,
+        formation: "single-direct",
+        requiresIndependentReview: false,
+        basis: ["ROLE_TIER_EXPERT", "FORMATION_SINGLE_DIRECT", "AUTONOMY_RELAXED_ONE_LEVEL"]
+      };
+    case "senior":
+      return {
+        tier,
+        autonomyDelta: 0,
+        formation: void 0,
+        requiresIndependentReview: false,
+        basis: ["ROLE_TIER_SENIOR", "FORMATION_AS_DECLARED"]
+      };
+    default:
+      return {
+        tier: null,
+        autonomyDelta: 0,
+        formation: void 0,
+        requiresIndependentReview: false,
+        basis: ["ROLE_TIER_UNKNOWN", "FORMATION_AS_DECLARED"]
+      };
+  }
+}
+function shiftAutonomyByTier(level, delta) {
+  const index = Math.min(LEVELS3.length - 1, Math.max(0, levelIndex(level) + delta));
+  return LEVELS3[index];
 }
 var LEVELS3 = ["A0", "A1", "A2", "A3"];
 var ACTION_RANGES = {
@@ -4932,6 +4995,7 @@ function settleBannedStep(evidence) {
   return "CONTROLLED_RETRY_ALLOWED";
 }
 export {
+  ACTION_RANGES,
   AUTONOMY_AUDIT_TYPES,
   BASELINE_KEY_PATTERN,
   BudgetLedgerError,
@@ -4940,6 +5004,7 @@ export {
   ContextBudgetError,
   DECISION_PACKAGE_ERROR_CODES,
   DEFAULT_COST_MULTIPLIER_CAP,
+  DEFAULT_DECISION_ACTION,
   DEFAULT_SPOT_CHECK_TRIGGER,
   DEFAULT_TIER_POLICY,
   DELIVERY_FACT_AXES,
@@ -4953,6 +5018,8 @@ export {
   DisputeError,
   ESCALATION_POSTS,
   EVIDENCE_REF_PATTERN,
+  EXPERIENCE_LEVELS,
+  EXPERIENCE_THRESHOLDS,
   ExternalHandoffError,
   FailureHandoffError,
   FairQueueError,
@@ -5083,6 +5150,7 @@ export {
   emptyIssueLedger,
   escalatePackage,
   evidenceRefOf,
+  experienceLevelOf,
   expiryDisposition,
   explainAdjudicators,
   extendBudget,
@@ -5157,10 +5225,12 @@ export {
   selectAutonomyAuditEvents,
   selectForSpotCheck,
   settleBannedStep,
+  shiftAutonomyByTier,
   spotHash,
   stopAdjustedLevel,
   suggestEvidenceAction,
   supersedePackage,
+  tierAdjustmentOf,
   toEpochMs,
   trackMetric,
   transition,

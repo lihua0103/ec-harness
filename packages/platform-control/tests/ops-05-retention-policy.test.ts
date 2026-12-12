@@ -1,0 +1,89 @@
+/** OPS-05：五类对象保留策略的 SQLite 内存库合同测试。
+ *  覆盖：seed 幂等（跑两次仍五行）、默认期限与恢复路径齐全、到期计数只统计不删除、未知类别报错。 */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { PlatformError } from '../src/registry.js';
+import {
+  RETENTION_DEFAULTS, RETENTION_OBJECT_CLASSES, applyRetentionPolicySchema, evaluateRetention,
+  listRetentionPolicies, retentionDefaultsFor, seedRetentionPolicies,
+} from '../src/ops/retention-policy.js';
+
+const NOW = '2026-12-11T00:00:00.000Z';
+const OLD = '2010-01-01T00:00:00.000Z';
+const FRESH = '2026-12-10T00:00:00.000Z';
+
+/** 内存库：只建到期计数用到的五张来源表（列集合与 schema-tables.ts 的相关列一致）。 */
+const memory = (): DatabaseSync => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE audit_events(sequence INTEGER PRIMARY KEY, created_at TEXT NOT NULL);
+    CREATE TABLE work_session_bindings(binding_id TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+    CREATE TABLE run_inputs(commit_id TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+    CREATE TABLE app_releases(
+      app_id TEXT NOT NULL, app_version TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(app_id, app_version)
+    );
+    CREATE TABLE run_artifacts(
+      run_id TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, name)
+    );
+  `);
+  return db;
+};
+
+/** 每张来源表各放一条过期、一条未过期，用于核对按类计数。 */
+const seedSourceRows = (db: DatabaseSync): void => {
+  db.prepare('INSERT INTO audit_events(sequence, created_at) VALUES(1, ?), (2, ?)').run(OLD, FRESH);
+  db.prepare('INSERT INTO work_session_bindings(binding_id, created_at) VALUES(?, ?), (?, ?)').run('b-old', OLD, 'b-fresh', FRESH);
+  db.prepare('INSERT INTO run_inputs(commit_id, created_at) VALUES(?, ?), (?, ?)').run('c-old', OLD, 'c-fresh', FRESH);
+  db.prepare('INSERT INTO app_releases(app_id, app_version, created_at) VALUES(?, ?, ?), (?, ?, ?)')
+    .run('app', '1.0.0', OLD, 'app', '1.0.1', FRESH);
+  db.prepare('INSERT INTO run_artifacts(run_id, name, created_at) VALUES(?, ?, ?), (?, ?, ?)')
+    .run('run', 'old.bin', OLD, 'run', 'fresh.bin', FRESH);
+};
+
+test('seed 幂等：跑两次仍是五行，期限与恢复路径齐全', () => {
+  const db = memory();
+  applyRetentionPolicySchema(db);
+  applyRetentionPolicySchema(db);
+  seedRetentionPolicies(db, NOW);
+  seedRetentionPolicies(db, NOW);
+
+  const count = db.prepare('SELECT COUNT(*) AS n FROM retention_policies').get() as { n: number };
+  assert.equal(Number(count.n), RETENTION_OBJECT_CLASSES.length);
+
+  const policies = listRetentionPolicies(db);
+  assert.deepEqual(policies.map((policy) => policy.objectClass), [...RETENTION_OBJECT_CLASSES]);
+  for (const policy of policies) {
+    const defaults = RETENTION_DEFAULTS[policy.objectClass];
+    assert.equal(policy.retentionDays, defaults.retentionDays);
+    assert.equal(policy.restorePath, defaults.restorePath);
+    assert.equal(policy.updatedAt, NOW);
+  }
+});
+
+test('evaluateRetention 按类给出到期计数，只统计不删除', () => {
+  const db = memory();
+  seedSourceRows(db);
+  seedRetentionPolicies(db, NOW);
+
+  const evaluations = evaluateRetention(db, NOW);
+  assert.deepEqual(evaluations.map((entry) => entry.objectClass), [...RETENTION_OBJECT_CLASSES]);
+  for (const entry of evaluations) {
+    assert.equal(entry.retentionDays, RETENTION_DEFAULTS[entry.objectClass].retentionDays);
+    assert.equal(entry.expiredCount, 1);
+    assert.ok(Date.parse(entry.cutoff) < Date.parse(NOW));
+  }
+
+  // 未删除任何对象：五张来源表仍是各两条。
+  for (const table of ['audit_events', 'work_session_bindings', 'run_inputs', 'app_releases', 'run_artifacts']) {
+    const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number };
+    assert.equal(Number(row.n), 2, `${table} 不应被删除`);
+  }
+});
+
+test('未知类别报错 RETENTION_CLASS_UNKNOWN', () => {
+  assert.throws(
+    () => retentionDefaultsFor('unknown_class'),
+    (error: unknown) => error instanceof PlatformError && error.code === 'RETENTION_CLASS_UNKNOWN',
+  );
+});

@@ -44,6 +44,15 @@ const isKnowledgeNotFound = (error: unknown): boolean => {
   return error instanceof Error && error.message === 'KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND';
 };
 
+/** 运行事实的角色维度：优先队形步骤身份（run.context.formation.roleId，由派发步骤 Run 时冻结），
+ *  其次 Run 冻结的临床角色选角里最具体的一项；都没有时不猜。与 runDiagnosis 同口径。 */
+const roleIdOfRun = (run: RunRecord): string | undefined => {
+  const formation = (run.context as { formation?: { roleId?: unknown } } | undefined)?.formation;
+  if (typeof formation?.roleId === 'string') return formation.roleId;
+  const selected = run.clinicalRoleSelection?.roles?.[0]?.id;
+  return typeof selected === 'string' ? selected : undefined;
+};
+
 /** 该 Run 的问题项：Run 没有归属 Work（workId 为 null）时无法给出绑定对象，跳过不猜。
  *  issuesOfRun 要求 workId 必填，所以这里只能整条跳过。
  *  回答、类别声明与工作创建人来自三个可选提供方；端口缺失时退回无回答、全部未声明、不编造负责人。 */
@@ -104,14 +113,17 @@ export class RunDataService {
     return projectProfileInputOf(projectId, profile);
   }
 
-  /** E7 GET /api/issues?workId=&runId=：runId 优先，authorize run.read → getRun → findings → 问题项；
+  /** E7 GET /api/issues?workId=&runId=&roleId=：runId 优先，authorize run.read → getRun → findings → 问题项；
    *  workId → authorize work.read → getWork → 该工作全部运行逐个映射；两者缺省抛 ISSUE_FILTER_REQUIRED。
+   *  roleId 可选：按运行事实的角色（队形步骤身份，其次 Run 冻结的临床角色）过滤，不传时返回全部；
+   *  角色不匹配的运行不产出问题项。
    *  回答、类别声明与工作创建人由三个可选提供方补入，端口缺失时退回无回答、全部未声明。
    *  返回 { items }。 */
-  issues(principal: Principal, filter: { workId?: string; runId?: string }): { items: WorkbenchIssue[] } {
+  issues(principal: Principal, filter: { workId?: string; runId?: string; roleId?: string }): { items: WorkbenchIssue[] } {
     if (filter.runId !== undefined) {
       this.deps.authorize(principal, 'run.read');
       const run = this.deps.getRun(filter.runId, principal);
+      if (filter.roleId !== undefined && roleIdOfRun(run) !== filter.roleId) return { items: [] };
       const findings = this.deps.findings(run.runId);
       return {
         items: issueItemsOfRun(this.deps, run, findings),
@@ -122,6 +134,7 @@ export class RunDataService {
       const work = this.deps.getWork(filter.workId, principal);
       const items: WorkbenchIssue[] = [];
       for (const run of this.deps.runsForWork(work.workId).items) {
+        if (filter.roleId !== undefined && roleIdOfRun(run) !== filter.roleId) continue;
         items.push(...issueItemsOfRun(this.deps, run, this.deps.findings(run.runId), work.createdBy));
       }
       return { items };

@@ -12,7 +12,7 @@ import type { RunFinding } from './service.js';
 import { currentCorrelation } from './observability.js';
 import { PlatformError } from './registry.js';
 import { applySchemaLadder, readSchemaVersion, type SchemaStep } from './schema-ladder.js';
-import { applyBaseSchema } from './schema-tables.js';
+import { applyBaseSchema, applyLazyCreatedTables, applyReleaseWithdrawalSchema } from './schema-tables.js';
 import { addFormationStepColumns } from './schema-legacy-columns.js';
 import { acquireWriterLease, releaseWriterLease, type WriterLeaseHandle, type WriterLeaseOptions } from './writer-lease.js';
 import { applyWriterLeaseSchema } from './writer-lease-schema.js';
@@ -34,6 +34,30 @@ import { applyWorkCommentSchema } from './collaboration/work-comment-schema.js';
 import { applyIssueAnswerSchema } from './api-data/issue-answer-schema.js';
 import { applyDeliveryFactsSchema } from './delivery/delivery-facts-schema.js';
 import { applySpotCheckSchema } from './autonomy/spot-check-schema.js';
+import { applyCandidateProvenanceSchema } from './delivery/candidate-provenance-schema.js';
+import { applyReadinessSchema } from './delivery/readiness-schema.js';
+import { applyFaultCatalogSchema } from './fault/fault-catalog-schema.js';
+import { applyContextBudgetSchema } from './orchestration/context-budget-schema.js';
+import { applyPeerReviewSchema } from './review/peer-review-schema.js';
+import { applyProjectProfileSchema } from './project/profile-schema.js';
+import { applyTenantChannelSchema } from './identity/tenant-channel-schema.js';
+import { applyIsolationSchema } from './isolation/isolation-schema.js';
+import { applyRoleModelRoutingSchema } from './model/role-model-routing-schema.js';
+import { applyDefaultPointerSchema } from './release/default-pointer-schema.js';
+import { applyScenarioCatalogSchema } from './scenario-catalog-schema.js';
+import { applyDecisionPolicySchema } from './autonomy/decision-policy-schema.js';
+import { applyTaskStateSchema } from './task-state/task-state-schema.js';
+import type { PgConnection } from './pg/pg-connection.js';
+import { applyTenantDirectorySchema } from './enterprise/tenant-directory.js';
+import { applyAssetCatalogSchema } from './enterprise/asset-catalog.js';
+import { applySloTargetsSchema } from './enterprise/slo-targets.js';
+import { applyReleaseCompatSchema } from './enterprise/release-compat-window.js';
+import { applyRollbackWindowSchema } from './cutover/rollback-window.js';
+import { applyRetentionPolicySchema } from './ops/retention-policy.js';
+import { applyIntegrationConnectorSchema } from './integration/connector-store.js';
+import { applyIntegrationWriteLedgerSchema } from './integration/pg-write-ledger.js';
+import { applyRegionTopologySchema } from './enterprise/region-topology.js';
+import { applyQuotaGovernorSchema } from './enterprise/quota-governor.js';
 import {
   workCommentInsert, workCommentListForWork,
   type WorkCommentInsertInput, type WorkCommentPage, type WorkCommentRecord,
@@ -605,12 +629,20 @@ export interface DeliveryPackageRecord {
   version?: number;
   withdrawnAt?: string;
   withdrawReason?: string;
+  /** PLT-10：撤回时落库的影响面（受影响 Run + 同 Run 交付包 + 接收者），随包体持久化。 */
+  withdrawalImpact?: { runId: string; packageIds: string[]; recipients: string[] };
   /** Set when this package was explicitly replaced by a newer package of the same Work. */
   supersededBy?: string;
   sealedBy: string;
   revision: number;
   createdAt: string;
   updatedAt: string;
+}
+/** 发布撤回水位（FAL-10）：每条撤回一行，交付出口据此拒绝绑定该发布的交付包。 */
+export interface ReleaseWithdrawalRecord {
+  releaseId: string;
+  withdrawnAt: string;
+  reason?: string;
 }
 /** 解码交付包一行：version 列为 NULL（旧行或写入时没带版本）时记录上不出现该字段，否则带数字。 */
 const decodePackageRow = (row: { body: string; version?: number | null }): DeliveryPackageRecord => {
@@ -924,7 +956,7 @@ export interface PlatformStoreOptions {
   /** Opt-in single-writer lease. Off by default: writes stay guarded only by SQLite's file lock. */
   writerLease?: boolean | WriterLeaseOptions;
 }
-export const CONTROL_SCHEMA_VERSION = 7;
+export const CONTROL_SCHEMA_VERSION = 10;
 
 /** 第 7 级整体入口：先装恢复代次栅栏，再建用量报告、外部交接、问题台账、角色评测集、工作评论、
  *  发现项回答、交付四轴事实、抽检样本各表。各 apply 自身幂等，重复执行无副作用。 */
@@ -938,6 +970,62 @@ function applyLevel7(db: DatabaseSync): void {
   applyIssueAnswerSchema(db);
   applyDeliveryFactsSchema(db);
   applySpotCheckSchema(db);
+}
+
+/** 第 8 级整体入口：把原先靠懒建表/生成器补跑的 12 个 schema 正式挂进阶梯——候选工件来源、就绪
+ *  条件与观察、异常目录、上下文预算、平级复核、项目档案、身份接入、隔离取证、角色模型路由、
+ *  发布默认指针、场景目录与队形声明、决策策略，以及插件本地状态迁入的 task_state 两表；另挂企业域
+ *  4 个 applier（租户目录、资产目录、SLO 目标、发布兼容窗/灰度计划）。各 apply 均为
+ *  CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
+function applyLevel8(db: DatabaseSync): void {
+  applyCandidateProvenanceSchema(db);
+  applyReadinessSchema(db);
+  applyFaultCatalogSchema(db);
+  applyContextBudgetSchema(db);
+  applyPeerReviewSchema(db);
+  applyProjectProfileSchema(db);
+  applyTenantChannelSchema(db);
+  applyIsolationSchema(db);
+  applyRoleModelRoutingSchema(db);
+  applyDefaultPointerSchema(db);
+  applyScenarioCatalogSchema(db);
+  applyDecisionPolicySchema(db);
+  applyTaskStateSchema(db);
+  // 企业域 4 个 applier 按 PgConnection 声明，实际只调 exec(DDL)；同一份 DDL 在 SQLite 侧可重放。
+  const pg = db as unknown as PgConnection;
+  applyTenantDirectorySchema(pg);
+  applyAssetCatalogSchema(pg);
+  applySloTargetsSchema(pg);
+  applyReleaseCompatSchema(pg);
+}
+
+/** 第 9 级整体入口：企业域 ENT-02 区域拓扑（区域边界、唯一权威写者、跨区副本授予）与
+ *  ENT-03 多维配额（策略与用量）。各 apply 均为 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
+function applyLevel9(db: DatabaseSync): void {
+  // 两个 applier 按 PgConnection 声明，实际只调 exec(DDL)；同一份 DDL 在 SQLite 侧可重放。
+  const pg = db as unknown as PgConnection;
+  applyRegionTopologySchema(pg);
+  applyQuotaGovernorSchema(pg);
+  // ORC-08 人工纠正记录：每条纠正一行（correction_id 主键），可重放：CREATE TABLE IF NOT EXISTS。
+  db.exec(`CREATE TABLE IF NOT EXISTS run_corrections(
+    correction_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    note TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+}
+
+/** 第 10 级整体入口：schema 收口（FAL-10 发布撤回水位 + 回退窗口、保留策略、集成连接器与外部写入台账）。
+ *  五个 apply 均为 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
+function applyLevel10(db: DatabaseSync): void {
+  applyReleaseWithdrawalSchema(db);
+  applyRollbackWindowSchema(db);
+  applyRetentionPolicySchema(db);
+  applyIntegrationConnectorSchema(db);
+  applyIntegrationWriteLedgerSchema(db);
+  // PLT-13 / PRJ-07：原先懒建的两张表（幂等 UNKNOWN 审计行、用户当前项目偏好）收进第 10 级建表源。
+  applyLazyCreatedTables(db);
 }
 
 export const CONTROL_SCHEMA_STEPS: SchemaStep[] = [
@@ -956,6 +1044,9 @@ export const CONTROL_SCHEMA_STEPS: SchemaStep[] = [
     },
   },
   { version: 7, name: 'recovery-fence', convergent: false, apply: applyLevel7 },
+  { version: 8, name: 'delivery-and-catalog', convergent: false, apply: applyLevel8 },
+  { version: 9, name: 'region-and-quota', convergent: false, apply: applyLevel9 },
+  { version: 10, name: 'level-10-schema-hygiene', convergent: false, apply: applyLevel10 },
 ];
 
 /** 身份校验：两条 PRAGMA 必须读在同一个快照里。写入侧把 application_id 与 user_version 放在同一事务
@@ -1022,6 +1113,15 @@ export class PlatformStore {
       // 第 7 级不是收敛步，阶梯只在 user_version < 7 时执行它：已宣称第 7 级却缺该级结构
       // （缺表、缺 recovery_epoch 列）的库在此补跑一次。applyLevel7 幂等，结构齐备时无写入。
       if (readSchemaVersion(this.connection) >= 7) applyLevel7(this.connection);
+      // 第 8 级同样不是收敛步：已宣称第 8 级却缺该级表的损坏库在此补跑一次。applyLevel8 全为
+      // CREATE TABLE IF NOT EXISTS，结构齐备时无写入。
+      if (readSchemaVersion(this.connection) >= 8) applyLevel8(this.connection);
+      // 第 9 级同样不是收敛步：已宣称第 9 级却缺该级表的损坏库在此补跑一次。applyLevel9 全为
+      // CREATE TABLE IF NOT EXISTS，结构齐备时无写入。
+      if (readSchemaVersion(this.connection) >= 9) applyLevel9(this.connection);
+      // 第 10 级同样不是收敛步：已宣称第 10 级却缺该级表的损坏库在此补跑一次。applyLevel10 全为
+      // CREATE TABLE IF NOT EXISTS，结构齐备时无写入。
+      if (readSchemaVersion(this.connection) >= 10) applyLevel10(this.connection);
       // 第 4 级同样不是收敛步：已建 formation_steps 却缺级别列的老库在此补列（幂等，表不存在时跳过）。
       addFormationStepColumns(this.connection);
       if (options.writerLease) {
@@ -2404,12 +2504,24 @@ export class PlatformStore {
       return claimed;
     });
   }
-  outboxComplete(messageId: string): void {
-    this.connection
-      .prepare(
-        "UPDATE outbox_messages SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=?",
-      )
-      .run(new Date().toISOString(), messageId);
+  /** 完成投递：带持有者时只完成自己仍持有的认领（晚到回执按 0 行处理，不覆盖他人认领）；
+   *  不带持有者时只完成未被 CLAIMED 持有的行。0 行都写一条拒绝审计。 */
+  outboxComplete(messageId: string, claimedBy?: string): void {
+    const now = new Date().toISOString();
+    const result = claimedBy === undefined
+      ? this.connection
+        .prepare(
+          "UPDATE outbox_messages SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state<>'CLAIMED'",
+        )
+        .run(now, messageId)
+      : this.connection
+        .prepare(
+          "UPDATE outbox_messages SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=?",
+        )
+        .run(now, messageId, claimedBy);
+    if (Number(result.changes) === 0) {
+      this.audit(claimedBy ?? 'outbox', 'OUTBOX_LATE_RECEIPT_REJECTED', messageId, { claimedBy: claimedBy ?? null });
+    }
   }
   outboxRetry(messageId: string, error: string, nextAttemptAt: string): void {
     this.connection
@@ -2639,6 +2751,26 @@ export class PlatformStore {
         )
         .all(releaseId) as Array<{ run_id: string }>
     ).map((row) => String(row.run_id));
+  }
+  /** 发布撤回水位（FAL-10）：撤回时落一行；重复撤回覆盖时刻与原因，不产生第二行。不自带事务。 */
+  releaseWithdrawalUpsert(releaseId: string, withdrawnAt: string, reason?: string): void {
+    this.connection
+      .prepare(
+        'INSERT INTO release_withdrawals(release_id,withdrawn_at,reason) VALUES(?,?,?) ON CONFLICT(release_id) DO UPDATE SET withdrawn_at=excluded.withdrawn_at, reason=excluded.reason',
+      )
+      .run(releaseId, withdrawnAt, reason ?? null);
+  }
+  /** 读一条发布撤回水位；没有撤回记录返回 undefined。只读。 */
+  releaseWithdrawalGet(releaseId: string): ReleaseWithdrawalRecord | undefined {
+    const row = this.connection
+      .prepare('SELECT release_id, withdrawn_at, reason FROM release_withdrawals WHERE release_id=?')
+      .get(releaseId) as { release_id: string; withdrawn_at: string; reason: string | null } | undefined;
+    if (!row) return undefined;
+    return {
+      releaseId: String(row.release_id),
+      withdrawnAt: String(row.withdrawn_at),
+      ...(row.reason === null ? {} : { reason: String(row.reason) }),
+    };
   }
 
   // ── Release approvals ──────────────────────────────────────────────────────
@@ -2931,6 +3063,15 @@ export class PlatformStore {
       .all(...states, limit, offset)
       .map((row) => decodePackageRow(row as { body: string; version?: number | null }));
   }
+  /** 绑定到给定 Run 集合的交付包（FAL-10 影响面），按 created_at 倒序；runIds 为空返回空数组。只读。 */
+  packagesForRuns(runIds: readonly string[]): DeliveryPackageRecord[] {
+    if (runIds.length === 0) return [];
+    const marks = runIds.map(() => '?').join(',');
+    return this.connection
+      .prepare(`SELECT ${this.packageVersionColumns()} FROM delivery_packages WHERE run_id IN (${marks}) ORDER BY created_at DESC, package_id`)
+      .all(...runIds)
+      .map((row) => decodePackageRow(row as { body: string; version?: number | null }));
+  }
   packageInsert(record: DeliveryPackageRecord): void {
     this.ensurePackageVersionColumn();
     this.connection
@@ -3001,7 +3142,8 @@ export class PlatformStore {
   }
 
   // ── H03-03 项目经验账本（ProjectExperienceLedger）──────────────────────────
-  /** 幂等立账：同一 (runId, inputRevision) 重复调用返回既有记录，不产生第二行。
+  /** 幂等立账：同一 (runId, inputRevision) 同体重复调用返回既有记录，不产生第二行；
+   *  同键异体抛 IDEMPOTENCY_KEY_CONFLICT（409），不静默沿用首案。
    *  返回 { record, created }，created=true 表示本次新建。 */
   projectLedgerOpenIdempotent(input: {
     ledgerId: string;
@@ -3014,7 +3156,19 @@ export class PlatformStore {
   }): { record: ProjectLedgerRecord; created: boolean } {
     return this.transaction(() => {
       const existing = this.projectLedgerByRunRevision(input.runId, input.inputRevision);
-      if (existing) return { record: existing, created: false };
+      if (existing) {
+        // 同键同体返回原引用；同键异体报冲突。entries 只在账本未被推进（OPEN/v1）时可比，
+        // 推进后 entries 属账本自身演进，不算请求异体。
+        const sameEntries = existing.status !== 'OPEN' || existing.version !== 1
+          ? true
+          : canonical(existing.entries) === canonical(input.entries);
+        const sameBody = existing.ledgerId === input.ledgerId
+          && existing.projectId === input.projectId
+          && existing.createdBy === input.createdBy
+          && sameEntries;
+        if (!sameBody) throw new PlatformError('IDEMPOTENCY_KEY_CONFLICT', input.ledgerId);
+        return { record: existing, created: false };
+      }
       const record: ProjectLedgerRecord = {
         ledgerId: input.ledgerId,
         projectId: input.projectId,
@@ -3134,7 +3288,8 @@ export class PlatformStore {
   }
 
   // ── H03-03 学习个案（LearningEpisode）────────────────────────────────────
-  /** 幂等开案：同一 (sourceEventId, contributor, projectionVersion) 重复投递返回既有记录。
+  /** 幂等开案：同一 (sourceEventId, contributor, projectionVersion) 同体重复投递返回既有记录；
+   *  同键异体抛 IDEMPOTENCY_KEY_CONFLICT（409），不静默沿用首案。
    *  返回 { record, created }，created=true 表示本次新建。 */
   learningEpisodeOpenIdempotent(input: {
     episodeId: string;
@@ -3149,7 +3304,16 @@ export class PlatformStore {
   }): { record: LearningEpisodeRecord; created: boolean } {
     return this.transaction(() => {
       const existing = this.learningEpisodeByEvent(input.sourceEventId, input.contributor, input.projectionVersion);
-      if (existing) return { record: existing, created: false };
+      if (existing) {
+        // 同键同体返回原引用；同键异体报冲突。budget.used 属开案后的演进，不参与比对。
+        const sameBody = existing.episodeId === input.episodeId
+          && existing.runId === input.runId
+          && existing.pluginId === input.pluginId
+          && (existing.projectId ?? null) === (input.projectId ?? null)
+          && canonical({ max: existing.budget.max }) === canonical({ max: input.budget.max });
+        if (!sameBody) throw new PlatformError('IDEMPOTENCY_KEY_CONFLICT', input.episodeId);
+        return { record: existing, created: false };
+      }
       const record: LearningEpisodeRecord = {
         episodeId: input.episodeId,
         sourceEventId: input.sourceEventId,
@@ -3686,4 +3850,232 @@ export class PlatformStore {
   recoveryFenceInstall(input: FenceInstallInput): FenceInstallReport {
     return installRecoveryFence(this.connection, input);
   }
+}
+
+/** 控制面服务的存储端口（BASE-02）：只列服务与 7 个 Repository 实际调用的成员，外加服务把
+ *  store 交给端口工厂时工厂所需的成员。每个成员用索引访问类型保持与 PlatformStore 完全一致的
+ *  签名；SQLite PlatformStore 与 PgPlatformStore 都按结构满足，注入方不再要求实例是 PlatformStore
+ *  类（该类带私有字段，结构子类型不能替身）。 */
+export interface PlatformStorePort {
+  activeRunCountForProject: PlatformStore['activeRunCountForProject'];
+  activeRunForDirectory: PlatformStore['activeRunForDirectory'];
+  activeRunForWork: PlatformStore['activeRunForWork'];
+  appGet: PlatformStore['appGet'];
+  appInsert: PlatformStore['appInsert'];
+  appList: PlatformStore['appList'];
+  appReplaceEnvelope: PlatformStore['appReplaceEnvelope'];
+  appRevoke: PlatformStore['appRevoke'];
+  approvalGet: PlatformStore['approvalGet'];
+  approvalList: PlatformStore['approvalList'];
+  approvalPut: PlatformStore['approvalPut'];
+  artifactCount: PlatformStore['artifactCount'];
+  artifactInsert: PlatformStore['artifactInsert'];
+  artifacts: PlatformStore['artifacts'];
+  attemptClearLease: PlatformStore['attemptClearLease'];
+  attemptExitProven: PlatformStore['attemptExitProven'];
+  attemptGet: PlatformStore['attemptGet'];
+  attemptHeartbeat: PlatformStore['attemptHeartbeat'];
+  attemptInsert: PlatformStore['attemptInsert'];
+  attemptSetExitProven: PlatformStore['attemptSetExitProven'];
+  attemptSetLease: PlatformStore['attemptSetLease'];
+  attemptSetProcess: PlatformStore['attemptSetProcess'];
+  attemptUpdate: PlatformStore['attemptUpdate'];
+  attemptUpdateOpenByRun: PlatformStore['attemptUpdateOpenByRun'];
+  attempts: PlatformStore['attempts'];
+  audit: PlatformStore['audit'];
+  auditList: PlatformStore['auditList'];
+  auditRowsAfter: PlatformStore['auditRowsAfter'];
+  auditRowsForTarget: PlatformStore['auditRowsForTarget'];
+  autonomyAuditAppend: PlatformStore['autonomyAuditAppend'];
+  baselineInsert: PlatformStore['baselineInsert'];
+  baselineLatestRevision: PlatformStore['baselineLatestRevision'];
+  baselinesForWork: PlatformStore['baselinesForWork'];
+  bindingForSession: PlatformStore['bindingForSession'];
+  bindingInsert: PlatformStore['bindingInsert'];
+  bindingUpdate: PlatformStore['bindingUpdate'];
+  bindingsForWork: PlatformStore['bindingsForWork'];
+  clinicalJudgmentsGet: PlatformStore['clinicalJudgmentsGet'];
+  clinicalJudgmentsReplace: PlatformStore['clinicalJudgmentsReplace'];
+  close: PlatformStore['close'];
+  db: PlatformStore['db'];
+  decisionAuditAppend: PlatformStore['decisionAuditAppend'];
+  decisionAuditLatestForRun: PlatformStore['decisionAuditLatestForRun'];
+  decisionPackageCompareAndSave: PlatformStore['decisionPackageCompareAndSave'];
+  decisionPackageDue: PlatformStore['decisionPackageDue'];
+  decisionPackageDueOpen: PlatformStore['decisionPackageDueOpen'];
+  decisionPackageGet: PlatformStore['decisionPackageGet'];
+  decisionPackageInsert: PlatformStore['decisionPackageInsert'];
+  decisionPackageListByRun: PlatformStore['decisionPackageListByRun'];
+  decisionPackageListForAssignee: PlatformStore['decisionPackageListForAssignee'];
+  decisionPackageQuery: PlatformStore['decisionPackageQuery'];
+  decisionPackageSave: PlatformStore['decisionPackageSave'];
+  decisionPolicyForScenario: PlatformStore['decisionPolicyForScenario'];
+  decisionPolicyGetActive: PlatformStore['decisionPolicyGetActive'];
+  decisionPolicyPut: PlatformStore['decisionPolicyPut'];
+  defaultReleaseGet: PlatformStore['defaultReleaseGet'];
+  defaultReleaseList: PlatformStore['defaultReleaseList'];
+  defaultReleaseSet: PlatformStore['defaultReleaseSet'];
+  dispatchClaimAcquire: PlatformStore['dispatchClaimAcquire'];
+  dispatchClaimRelease: PlatformStore['dispatchClaimRelease'];
+  domainGet: PlatformStore['domainGet'];
+  domainInsert: PlatformStore['domainInsert'];
+  domainList: PlatformStore['domainList'];
+  domainUpdate: PlatformStore['domainUpdate'];
+  draftGet: PlatformStore['draftGet'];
+  draftPut: PlatformStore['draftPut'];
+  evaluationRunGet: PlatformStore['evaluationRunGet'];
+  evaluationRunInsert: PlatformStore['evaluationRunInsert'];
+  evaluationRunsBySet: PlatformStore['evaluationRunsBySet'];
+  evaluationSetGet: PlatformStore['evaluationSetGet'];
+  evaluationSetInsert: PlatformStore['evaluationSetInsert'];
+  evaluationSetUpdate: PlatformStore['evaluationSetUpdate'];
+  evaluationSetsByApp: PlatformStore['evaluationSetsByApp'];
+  expiredAttempts: PlatformStore['expiredAttempts'];
+  findings: PlatformStore['findings'];
+  findingsReplace: PlatformStore['findingsReplace'];
+  formationAttemptByRun: PlatformStore['formationAttemptByRun'];
+  formationAttemptInsert: PlatformStore['formationAttemptInsert'];
+  formationAttemptSettle: PlatformStore['formationAttemptSettle'];
+  formationGet: PlatformStore['formationGet'];
+  formationHandoffAppend: PlatformStore['formationHandoffAppend'];
+  formationInsert: PlatformStore['formationInsert'];
+  formationLatestByWork: PlatformStore['formationLatestByWork'];
+  formationListActive: PlatformStore['formationListActive'];
+  formationStepUpdate: PlatformStore['formationStepUpdate'];
+  globalStopGet: PlatformStore['globalStopGet'];
+  globalStopSet: PlatformStore['globalStopSet'];
+  inputInsert: PlatformStore['inputInsert'];
+  inputMark: PlatformStore['inputMark'];
+  inputNextSequence: PlatformStore['inputNextSequence'];
+  inputs: PlatformStore['inputs'];
+  insertReadReceipt: PlatformStore['insertReadReceipt'];
+  interactionGet: PlatformStore['interactionGet'];
+  interactionInsert: PlatformStore['interactionInsert'];
+  interactionResolve: PlatformStore['interactionResolve'];
+  interactionsForRun: PlatformStore['interactionsForRun'];
+  knowledgeOutboxClaim: PlatformStore['knowledgeOutboxClaim'];
+  knowledgeOutboxComplete: PlatformStore['knowledgeOutboxComplete'];
+  knowledgeOutboxCounts: PlatformStore['knowledgeOutboxCounts'];
+  knowledgeOutboxDeadLetter: PlatformStore['knowledgeOutboxDeadLetter'];
+  knowledgeOutboxEnqueue: PlatformStore['knowledgeOutboxEnqueue'];
+  knowledgeOutboxReplayDead: PlatformStore['knowledgeOutboxReplayDead'];
+  knowledgeOutboxRetry: PlatformStore['knowledgeOutboxRetry'];
+  knowledgeUsageClaim: PlatformStore['knowledgeUsageClaim'];
+  knowledgeUsageComplete: PlatformStore['knowledgeUsageComplete'];
+  knowledgeUsageDeadLetter: PlatformStore['knowledgeUsageDeadLetter'];
+  knowledgeUsageEnqueue: PlatformStore['knowledgeUsageEnqueue'];
+  knowledgeUsageRetry: PlatformStore['knowledgeUsageRetry'];
+  learningEpisodeAdvance: PlatformStore['learningEpisodeAdvance'];
+  learningEpisodeClaim: PlatformStore['learningEpisodeClaim'];
+  learningEpisodeGet: PlatformStore['learningEpisodeGet'];
+  learningEpisodeOpenIdempotent: PlatformStore['learningEpisodeOpenIdempotent'];
+  learningEpisodeReclaimExpired: PlatformStore['learningEpisodeReclaimExpired'];
+  location: PlatformStore['location'];
+  modelApprovalGet: PlatformStore['modelApprovalGet'];
+  modelApprovalList: PlatformStore['modelApprovalList'];
+  modelApprovalPut: PlatformStore['modelApprovalPut'];
+  modelCatalogGet: PlatformStore['modelCatalogGet'];
+  modelCatalogPut: PlatformStore['modelCatalogPut'];
+  modelHealthGet: PlatformStore['modelHealthGet'];
+  modelHealthList: PlatformStore['modelHealthList'];
+  modelHealthPut: PlatformStore['modelHealthPut'];
+  modelPreferenceGet: PlatformStore['modelPreferenceGet'];
+  modelPreferenceSet: PlatformStore['modelPreferenceSet'];
+  openAttempts: PlatformStore['openAttempts'];
+  openReviewForRun: PlatformStore['openReviewForRun'];
+  openReviews: PlatformStore['openReviews'];
+  orchestrationPlanActive: PlatformStore['orchestrationPlanActive'];
+  orchestrationPlanGet: PlatformStore['orchestrationPlanGet'];
+  orchestrationPlanInsert: PlatformStore['orchestrationPlanInsert'];
+  orchestrationPlanList: PlatformStore['orchestrationPlanList'];
+  orchestrationPlanStatusSet: PlatformStore['orchestrationPlanStatusSet'];
+  outboxCancelRun: PlatformStore['outboxCancelRun'];
+  outboxClaim: PlatformStore['outboxClaim'];
+  outboxComplete: PlatformStore['outboxComplete'];
+  outboxCounts: PlatformStore['outboxCounts'];
+  outboxDeadLetter: PlatformStore['outboxDeadLetter'];
+  outboxDispatchExists: PlatformStore['outboxDispatchExists'];
+  outboxEnqueue: PlatformStore['outboxEnqueue'];
+  outboxForRun: PlatformStore['outboxForRun'];
+  outboxGet: PlatformStore['outboxGet'];
+  outboxPark: PlatformStore['outboxPark'];
+  outboxRearmByLastError: PlatformStore['outboxRearmByLastError'];
+  outboxRelease: PlatformStore['outboxRelease'];
+  outboxRetry: PlatformStore['outboxRetry'];
+  packageGet: PlatformStore['packageGet'];
+  packageInsert: PlatformStore['packageInsert'];
+  packageUpdate: PlatformStore['packageUpdate'];
+  packagesByState: PlatformStore['packagesByState'];
+  packagesForRuns: PlatformStore['packagesForRuns'];
+  packagesForWork: PlatformStore['packagesForWork'];
+  pendingInteractions: PlatformStore['pendingInteractions'];
+  primaryBindingForWork: PlatformStore['primaryBindingForWork'];
+  projectGet: PlatformStore['projectGet'];
+  projectInsert: PlatformStore['projectInsert'];
+  projectLedgerAdvance: PlatformStore['projectLedgerAdvance'];
+  projectLedgerGet: PlatformStore['projectLedgerGet'];
+  projectLedgerOpenIdempotent: PlatformStore['projectLedgerOpenIdempotent'];
+  projectLedgersByProject: PlatformStore['projectLedgersByProject'];
+  projectList: PlatformStore['projectList'];
+  queuedRuns: PlatformStore['queuedRuns'];
+  readReceipts: PlatformStore['readReceipts'];
+  recoveryFenceRead: PlatformStore['recoveryFenceRead'];
+  releaseWithdrawalGet: PlatformStore['releaseWithdrawalGet'];
+  releaseWithdrawalUpsert: PlatformStore['releaseWithdrawalUpsert'];
+  reviewGet: PlatformStore['reviewGet'];
+  reviewInsert: PlatformStore['reviewInsert'];
+  reviewUpdate: PlatformStore['reviewUpdate'];
+  reviewsForRun: PlatformStore['reviewsForRun'];
+  runApplyKnowledgeBinding: PlatformStore['runApplyKnowledgeBinding'];
+  runAttachIdempotencyKey: PlatformStore['runAttachIdempotencyKey'];
+  runByIdempotencyKey: PlatformStore['runByIdempotencyKey'];
+  runCommandAck: PlatformStore['runCommandAck'];
+  runCommandClaim: PlatformStore['runCommandClaim'];
+  runCommandDead: PlatformStore['runCommandDead'];
+  runCommandDue: PlatformStore['runCommandDue'];
+  runCommandEnqueue: PlatformStore['runCommandEnqueue'];
+  runCommandList: PlatformStore['runCommandList'];
+  runCommandReclaimExpired: PlatformStore['runCommandReclaimExpired'];
+  runCommandRetry: PlatformStore['runCommandRetry'];
+  runCountForProjectDay: PlatformStore['runCountForProjectDay'];
+  runCounts: PlatformStore['runCounts'];
+  runEvents: PlatformStore['runEvents'];
+  runEventsAfter: PlatformStore['runEventsAfter'];
+  runGet: PlatformStore['runGet'];
+  runInsert: PlatformStore['runInsert'];
+  runList: PlatformStore['runList'];
+  runMarkReconciled: PlatformStore['runMarkReconciled'];
+  runQuery: PlatformStore['runQuery'];
+  runSetDispatchedThrough: PlatformStore['runSetDispatchedThrough'];
+  runSetResult: PlatformStore['runSetResult'];
+  runUpdate: PlatformStore['runUpdate'];
+  runsBoundToRelease: PlatformStore['runsBoundToRelease'];
+  runsForWork: PlatformStore['runsForWork'];
+  spawnPermit: PlatformStore['spawnPermit'];
+  spawnPermitAbort: PlatformStore['spawnPermitAbort'];
+  spawnPermitConsume: PlatformStore['spawnPermitConsume'];
+  spawnPermitExpire: PlatformStore['spawnPermitExpire'];
+  spawnPermitForRun: PlatformStore['spawnPermitForRun'];
+  spawnPermitGrant: PlatformStore['spawnPermitGrant'];
+  spawnPermitRevoke: PlatformStore['spawnPermitRevoke'];
+  submissionByRequest: PlatformStore['submissionByRequest'];
+  submissionGet: PlatformStore['submissionGet'];
+  submissionInsert: PlatformStore['submissionInsert'];
+  submissionUpdate: PlatformStore['submissionUpdate'];
+  submissionsForWork: PlatformStore['submissionsForWork'];
+  transaction: PlatformStore['transaction'];
+  usageReportInsert: PlatformStore['usageReportInsert'];
+  usageReportsForProject: PlatformStore['usageReportsForProject'];
+  usageReportsForWork: PlatformStore['usageReportsForWork'];
+  workCommentInsert: PlatformStore['workCommentInsert'];
+  workCommentsForWork: PlatformStore['workCommentsForWork'];
+  workFacets: PlatformStore['workFacets'];
+  workGet: PlatformStore['workGet'];
+  workInsert: PlatformStore['workInsert'];
+  workList: PlatformStore['workList'];
+  workQuery: PlatformStore['workQuery'];
+  workUpdate: PlatformStore['workUpdate'];
+  workspaceGet: PlatformStore['workspaceGet'];
+  workspaceInsert: PlatformStore['workspaceInsert'];
+  workspaceList: PlatformStore['workspaceList'];
 }

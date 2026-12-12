@@ -1,5 +1,7 @@
 # DeepSeek Harness 上游基线调查
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 日期：2026-11-08
 
 > 本文是取得上游源码时的历史调查快照，不因本轮架构文档更新而补报运行结果。后续构建/插件测试与当前差距统一见开发交付状态（仓库原位 `RELEASE-READINESS.md`）；当前职责见平台1.1（仓库原位 `ENTERPRISE-PLATFORM-ARCHITECTURE.md`）与[ADR-0001](adr/ADR-0001-DEVELOPMENT-AND-KNOWLEDGE-ARCHITECTURE.md)。下文“未构建/未安装”等陈述仅限当时调查阶段，不是当前全部状态。

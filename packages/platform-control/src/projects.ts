@@ -4,7 +4,7 @@ import { access, mkdir, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { isAbsolute, basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PlatformError } from './registry.js';
-import { PlatformStore, type ProjectRecord, type WorkspaceRecord } from './store.js';
+import { PlatformStorePort, type ProjectRecord, type WorkspaceRecord } from './store.js';
 import {
   digestOf, findIdempotent, idempotencyScope, recordIdempotent, type IdempotencyContext,
 } from './api-data/idempotency-store.js';
@@ -52,7 +52,7 @@ async function canonicalizePath(candidate: string): Promise<string> {
 }
 
 export class ProjectRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   create(draft: ProjectDraft, actor: string, idempotency?: IdempotencyContext): ProjectRecord {
     const name = requiredText(draft?.name, 200, 'name');

@@ -59,6 +59,9 @@ export declare class KnowledgeScopeBoundary {
             revalidationPending?: true;
         } & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -83,6 +86,9 @@ export declare class KnowledgeScopeBoundary {
             revalidationPending?: true;
         } & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -94,6 +100,7 @@ export declare class KnowledgeScopeBoundary {
     searchPinned(request: ScopeRequest, snapshot: KnowledgeSnapshot, options?: SearchOptions): {
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
         evidence: import("./evidence.ts").KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -115,6 +122,9 @@ export declare class KnowledgeScopeBoundary {
         }[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;
@@ -127,6 +137,7 @@ export declare class KnowledgeScopeBoundary {
     searchPinnedForRun(request: ScopeRequest, runId: string, options?: SearchOptions): {
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
         evidence: import("./evidence.ts").KnowledgeEvidence;
         matched: number;
         ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
@@ -148,6 +159,9 @@ export declare class KnowledgeScopeBoundary {
         }[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
         })[];
         total: number;
         offset: number;

@@ -256,8 +256,10 @@ test('全局停止激活：dispatchOutbox 不认领，直接 dispatchRun 记 DEA
   const ctx = await setup();
   try {
     ctx.service.registerApp(draft('wait-app'), operator);
-    const run = ctx.service.createRun('wait-app', '1.0.0', { goal: '停止期间' }, operator);
+    // AUT-09 在途收口后语义变更：停止触发时已 QUEUED 的 Run 会被收口为 UNKNOWN（消息随终态清理），
+    // 故先停再建 Run，验证的仍是「停止期间不认领、直接派发记 DEAD、解除后回到 PENDING」这一原意图。
     ctx.service.triggerGlobalStop({ reason: '上游异常' }, operator);
+    const run = ctx.service.createRun('wait-app', '1.0.0', { goal: '停止期间' }, operator);
 
     const claimed = await ctx.service.dispatchOutbox(service, { limit: 10 });
     assert.equal(claimed.claimed, 0, '停止激活期间不认领');

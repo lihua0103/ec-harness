@@ -1,0 +1,192 @@
+/** FAL-10：知识发布撤回的影响面从「只列 Run」扩到「Run + 交付包 + 接收者」，撤回落一条水位；
+ *  交付出口（包送出）遇到命中撤回水位的包必须拒绝。 */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PlatformControlService } from '../src/service.js';
+import { PlatformError } from '../src/registry.js';
+import { configureControlService } from '../src/bootstrap.js';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge';
+import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/safety';
+import type { Config } from '../src/config.js';
+import type { Principal } from '../src/policy.js';
+import type { DeliveryPackageRecord } from '../src/store.js';
+import { draft } from './helpers.js';
+
+const validatorPrincipal = { actorId: 'exec:fal-10', kind: 'validator' as const };
+const isPlatformError = (code: string) => (error: unknown) =>
+  error instanceof PlatformError && error.code === code;
+
+const operator: Principal = { actorId: 'user:fal10', kind: 'operator', orgId: 'acme', region: 'eu' };
+
+/** 声明知识域的合成应用（与 learning binding 测试同一夹具形状）。 */
+function knowledgeDraft(id = 'kn-app'): ReturnType<typeof draft> {
+  const base = draft(id);
+  return { ...base, descriptor: { ...base.descriptor, knowledgePluginId: 'kn-p' } };
+}
+
+const safeSeed = (id: string): SafeSeed => ({
+  knowledgeId: id,
+  topics: ['row-logic'],
+  cardMeta: null,
+  abstraction: {
+    applicability: ['FAL-10 withdrawal impact synthetic fixture'],
+    method: 'Mark each synthetic duplicate member by an explicit key without filtering other rows.',
+    validationStrategy: 'narrow claim',
+    limitations: ['Synthetic only; not a clinical claim.'],
+    syntheticCases: [{ input: 'A,A,B', expected: 'true,true,false' }],
+    version: '1.0.0',
+  },
+});
+
+const activate = (knowledge: KnowledgeService, id: string) => {
+  const context = { pluginId: 'kn-p', orgId: 'acme', region: 'eu' };
+  const captured = knowledge.capture(context, safeSeed(id));
+  assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
+  knowledge.registerValidator('kn-p', {
+    id: `suite-${id}`, version: '1', knowledgeIds: [id],
+    coverage: [{ knowledgeId: id, candidateDigest: captured.contentDigest, claims: [...captured.claims] }],
+    cases: [
+      { id: 'pos', group: 'positive', input: 1, expected: 1 },
+      { id: 'neg', group: 'negative', input: 2, expected: 2 },
+      { id: 'bnd', group: 'boundary', input: 3, expected: 3 },
+    ],
+    execute: async (_record, testCase) => testCase.input,
+  });
+  return knowledge.validate(context, id, captured.revision, `suite-${id}`, validatorPrincipal);
+};
+
+interface Ctx {
+  root: string;
+  service: PlatformControlService;
+  knowledge: KnowledgeService;
+  releaseId: string;
+  workId: string;
+  runId: string;
+}
+
+/** 一条 SEALED 交付包：直接落库（本用例只关心撤回后的影响面与出口判定，不重演封存流程）。 */
+const packageRecord = (
+  packageId: string,
+  ctx: { workId: string; runId: string },
+  recipients?: string[],
+  manifestRecipient?: string,
+): DeliveryPackageRecord => ({
+  packageId,
+  workId: ctx.workId,
+  runId: ctx.runId,
+  appId: 'kn-app',
+  state: 'SEALED',
+  manifest: {
+    runId: ctx.runId,
+    appId: 'kn-app',
+    appVersion: '1.0.0',
+    artifacts: [],
+    review: null,
+    ...(manifestRecipient === undefined ? {} : { deliveredTo: manifestRecipient }),
+  } as DeliveryPackageRecord['manifest'],
+  packageDigest: 'd'.repeat(64),
+  ...(recipients === undefined ? {} : { recipients }),
+  sealedBy: operator.actorId,
+  revision: 1,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+});
+
+const setup = async (config: Config = {}): Promise<Ctx> => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-fal10-'));
+  const knowledgePath = join(root, 'platform', 'knowledge.sqlite');
+  const knowledge = new KnowledgeService(knowledgePath, {
+    safetyChecker: createApprovedAbstractionChecker([{
+      abstraction: safeSeed('acme.method').abstraction,
+      topics: safeSeed('acme.method').topics,
+    }]),
+  });
+  await activate(knowledge, 'acme.method');
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
+  configureControlService(service, { ...config, knowledgeStorePath: knowledgePath });
+  service.setKnowledgeAccess(new InProcessKnowledgeAccess(knowledge));
+  service.registerApp(knowledgeDraft(), operator);
+  service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
+
+  const active = knowledge.get(
+    { pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'acme', region: 'eu' },
+    'acme.method',
+  );
+  const published = knowledge.publishRelease(operator, {
+    pluginId: 'kn-p', audience: 'org:acme',
+    entries: [{ knowledgeId: 'acme.method', revision: active.revision }], expectedVersion: 0,
+  });
+  const work = service.createWork(
+    { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 'FAL-10 工作' },
+    operator,
+  );
+  const run = service.createWorkRun(work.workId, { goal: '绑定撤回发布的 Run' }, operator);
+  assert.equal(run.knowledge?.release?.releaseId, published.release.releaseId);
+  return {
+    root,
+    service,
+    knowledge,
+    releaseId: published.release.releaseId,
+    workId: work.workId,
+    runId: run.runId,
+  };
+};
+
+const teardown = async (ctx: Ctx) => {
+  ctx.service.close();
+  ctx.knowledge.close();
+  await rm(ctx.root, { recursive: true, force: true });
+};
+
+test('FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交付包与接收者，并落撤回水位', async () => {
+  const ctx = await setup({ knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' } });
+  try {
+    const delivered = packageRecord('pkg-delivered', ctx, ['team-a']);
+    const sealed = packageRecord('pkg-sealed', ctx, undefined, 'team-a');
+    ctx.service.getStorePort().packageInsert(delivered);
+    ctx.service.getStorePort().packageInsert(sealed);
+    // 撤回前：交付出口放行。
+    const first = ctx.service.deliverDeliveryPackage(delivered.packageId, '首发项目组', 1, operator);
+    assert.equal(first.state, 'DELIVERED');
+
+    await ctx.service.knowledgeReleaseWithdraw(operator, ctx.releaseId, '关键结论退化');
+    assert.ok(
+      ctx.service.getStorePort().releaseWithdrawalGet(ctx.releaseId),
+      '撤回必须落一条撤回水位',
+    );
+
+    const impact = ctx.service.knowledgeReleaseImpact(operator, ctx.releaseId);
+    assert.deepEqual(impact.runs, [ctx.runId]);
+    const byId = new Map(impact.deliveryPackages.map((entry) => [entry.packageId, entry]));
+    assert.equal(byId.get('pkg-delivered')?.state, 'DELIVERED');
+    assert.deepEqual(byId.get('pkg-delivered')?.recipients, ['team-a'], '记录级接收者优先');
+    assert.deepEqual(byId.get('pkg-sealed')?.recipients, ['team-a'], '清单旧口径 deliveredTo 兜底');
+    assert.deepEqual(impact.recipients, ['team-a'], '接收者清单去重后按字典序');
+
+    // 撤回后：命中的交付包送出被拒，包状态不变。
+    assert.throws(
+      () => ctx.service.deliverDeliveryPackage(sealed.packageId, '撤回后送出', 1, operator),
+      isPlatformError('DELIVERY_RELEASE_WITHDRAWN'),
+    );
+    assert.equal(ctx.service.getDeliveryPackage(sealed.packageId, operator).state, 'SEALED');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('FAL-10：未撤回的发布影响面为空，交付出口不受撤回水位影响', async () => {
+  const ctx = await setup({ knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' } });
+  try {
+    const pkg = packageRecord('pkg-live', ctx, ['team-live']);
+    ctx.service.getStorePort().packageInsert(pkg);
+    const impact = ctx.service.knowledgeReleaseImpact(operator, 'release:unknown');
+    assert.deepEqual(impact, { runs: [], deliveryPackages: [], recipients: [] });
+    assert.equal(ctx.service.deliverDeliveryPackage(pkg.packageId, '正常送出', 1, operator).state, 'DELIVERED');
+  } finally {
+    await teardown(ctx);
+  }
+});

@@ -22,8 +22,34 @@ export type ArmState = 'PLANNED' | 'BOUND' | 'DISPATCHED' | 'TERMINATED' | 'SCOR
 export type RoundKind = 'R0' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5';
 export type ArmMode = 'OFF' | 'ON';
 
+/** 训练可用队形（TRN-02）：与场景队形封闭清单同口径；对练（sparring）用于轮次训练。 */
+export const TRAINING_FORMATION_IDS = [
+  'coauthor', 'single-direct', 'production-qc', 'review-board', 'relay', 'consult', 'sparring',
+] as const;
+export type TrainingFormationId = typeof TRAINING_FORMATION_IDS[number];
+
+/** 判断一个值是否为训练允许的队形 ID（封闭枚举；未知值一律 false）。 */
+export const isTrainingFormationId = (value: unknown): value is TrainingFormationId =>
+  typeof value === 'string' && (TRAINING_FORMATION_IDS as readonly string[]).includes(value);
+
+/** 评分列（U-06 / FR-012）：基线列 / 回归列 / 盲测列；旧臂记录无 column 字段时归回归列。 */
+export const SCORE_COLUMNS = ['baseline', 'regression', 'blind'] as const;
+export type ScoreColumn = typeof SCORE_COLUMNS[number];
+
 export interface TrainingInput { logicalName: string; sha256: string; type: string; desensStatus?: string; }
 export interface BaselineItem { hash: string; value: string; }
+
+/** ALS 豁免口径（U-01 / H-12）：未定夺即 PENDING；EXEMPT = SHC 已裁定豁免，REQUIRED = 必须执行。 */
+export const ALS_EXEMPTION_STATUSES = ['PENDING', 'EXEMPT', 'REQUIRED'] as const;
+export type AlsExemptionStatus = typeof ALS_EXEMPTION_STATUSES[number];
+
+/** 项目级 ALS 豁免裁定记录：谁在何时按什么理由定夺（PENDING 起 R1 禁跑）。 */
+export interface AlsExemption {
+  status: AlsExemptionStatus;
+  reason?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
 
 export interface TrainingProject {
   projectId: string;
@@ -37,6 +63,8 @@ export interface TrainingProject {
   baselineFrozenAt?: string;
   /** 基线列版本：recompute 递增，旧轮次按其 baselineVersion 归列，不混算。 */
   baselineVersion: number;
+  /** ALS 豁免口径（U-01 / H-12）：缺省 PENDING，R1 起禁跑并显示原因。 */
+  alsExemption?: AlsExemption;
   state: TrainingProjectState;
   createdAt: string;
 }
@@ -50,7 +78,11 @@ export interface RunArm {
   inputManifestDigest?: string;
   taskBookHash?: string;
   budget?: string;
+  /** 评分指标键约定（U-06）：`precision.<layer>`、`recall.<layer>`（layer ∈ EC/MR/Dynamic）、
+   *  `fp.omission`、`fp.fabrication`、`fp.duplication`；值为 0..1 或 null（缺数不伪装 0）。 */
   score?: Record<string, number | null>;
+  /** 该臂评分归入的列（U-06）：缺省按回归列计（旧记录向后兼容）。 */
+  column?: ScoreColumn;
   state: ArmState;
   /** FR-004：OFF 臂必须如实标注结构化禁用，不得伪装零命中。 */
   knowledgeAnnotation?: 'disabled-by-arm';
@@ -61,18 +93,59 @@ export interface RunArm {
   scorerVersion?: string;
 }
 
+/** R3 六分类（需求书 FR-009：项目特例/业务误判/工具Bug/评分Bug/模板问题/可迁移方法）。
+ *  出处 docs/clinical-doc/附件/依据文档/DVP-KNOWLEDGE-TRAINING-SYSTEM-REQUIREMENTS.md §FR-009。 */
+export const CLASSIFICATION_CATEGORIES = [
+  'project-exception',
+  'business-misjudgment',
+  'tool-bug',
+  'scoring-bug',
+  'template-issue',
+  'transferable-method',
+] as const;
+export type ClassificationCategory = typeof CLASSIFICATION_CATEGORIES[number];
+
+/** 处置四类（同 §FR-009「处置路径」：转工单 / 评分器改版 / 项目范围记录 / 候选知识）。 */
+export const CLASSIFICATION_DISPOSITIONS = ['ticket', 'scorer-revision', 'project-scope', 'candidate'] as const;
+export type ClassificationDisposition = typeof CLASSIFICATION_DISPOSITIONS[number];
+
+/** 一条差异复盘记录：六分类 + 处置去向 + 依据/目标 + 录用人时（U-04）。 */
+export interface ClassificationItem {
+  itemId: string;
+  category: ClassificationCategory;
+  disposition: ClassificationDisposition;
+  /** 依据/去向：工单号、候选 knowledgeId 或不动理由（FR-009 每行必填分类/依据/去向）。 */
+  evidenceRef?: string;
+  recordedAt: string;
+  recordedBy: string;
+}
+
+/** 录入入参：同一 itemId 覆盖写（同一条差异重录以最后一次为准）。 */
+export interface ClassificationItemInput {
+  itemId: string;
+  category: ClassificationCategory;
+  disposition: ClassificationDisposition;
+  evidenceRef?: string;
+  recordedBy: string;
+  now?: string;
+}
+
 export interface TrainingRound {
   roundId: string;
   projectId: string;
   kind: RoundKind;
   state: TrainingRoundState;
+  /** 本轮的训练队形（TRN-02）：缺省为单人对练以外按项目声明；对练轮显式声明 sparring。 */
+  formation?: TrainingFormationId;
   /** 轮次创建时冻结的基线列版本（基线重算后旧轮不混入新列）。 */
   baselineVersion: number;
   arms: RunArm[];
   /** 逐项验收记录（键=验收项编号，值=PASS/FAIL/未跑/…），R3 分类覆盖率单独记。 */
   acceptance: Record<string, string>;
-  /** R3 六分类覆盖率（0..1）：H-06/R4 闸用。 */
+  /** R3 六分类覆盖率（0..1）：H-06/R4 闸用。无逐条记录时的回退值，见 classificationCoverageOf。 */
   classificationCoverage?: number;
+  /** R3 差异复盘逐条记录（U-04）：有记录时覆盖率由条目现算，旧数字字段仅作回退。 */
+  classificationItems?: ClassificationItem[];
   processAuditDone?: boolean;
   /** 判无效标记：不进收敛曲线，产物按轮归档不删除（§3.3）。 */
   excludedFromCurve?: boolean;
@@ -132,6 +205,158 @@ export function roundGateIds(kind: RoundKind): string[] {
   }
 }
 
+/** R1 前置闸人读原因（U-01 / H-12）：ALS 豁免口径未定夺时 H-12 给原因，裁定后不再给。 */
+export function roundGateReasons(project: TrainingProject, round: TrainingRound): Record<string, string> {
+  const reasons: Record<string, string> = {};
+  if (round.kind === 'R1' && (project.alsExemption?.status ?? 'PENDING') === 'PENDING') {
+    reasons['H-12'] = 'ALS 豁免口径未定夺（H-12）';
+  }
+  return reasons;
+}
+
+/** R3 分类覆盖率（U-04）：有逐条复盘记录时 = 已录处置条数 / 条目总数；无记录时回退既有数字字段。
+ *  录入口强制 category/disposition 必填，故每条已存记录都算已处置；R4 闸与前端进度条共用本口径。 */
+export function classificationCoverageOf(round: TrainingRound): number {
+  const items = round.classificationItems;
+  if (items !== undefined && items.length > 0) {
+    const recorded = items.filter((item) => item.disposition.trim() !== '').length;
+    return recorded / items.length;
+  }
+  return round.classificationCoverage ?? 0;
+}
+
+// ── 评分报告（U-06 / FR-012）──────────────────────────────────────
+/** 分层主指标三层（需求书 FR-012：EC / MR / Dynamic，各层 precision 与 recall，行集口径）。 */
+export const SCORE_LAYERS = ['EC', 'MR', 'Dynamic'] as const;
+export type ScoreLayer = typeof SCORE_LAYERS[number];
+
+/** 三类误报（FR-012：关键遗漏 / 虚构 / 重复误报按模式计数，另报项不并入主指标）。 */
+export const FALSE_POSITIVE_KINDS = ['omission', 'fabrication', 'duplication'] as const;
+export type FalsePositiveKind = typeof FALSE_POSITIVE_KINDS[number];
+
+/** 门阈值（FR-012）：P2 阶段门三层双指标 ≥70%；P3 泛化门 ≥90%（90% 为 DEV-D07 签署后回填占位）。 */
+export const SCORE_GATE_THRESHOLDS = {
+  stage: { precision: 0.7, recall: 0.7 },
+  generalization: { precision: 0.9, recall: 0.9 },
+} as const;
+
+/** 一层一列的指标单元：缺数据即 null（不伪装 0）。 */
+export interface ScoreMetricCell { precision: number | null; recall: number | null; }
+
+/** 一列的聚合结果：多臂同键取中位数，另附该列基线 hash 与评分器版本（U-06 每列可见）。 */
+export interface ScoreColumnReport {
+  /** 归入该列的臂数（含未出分臂）。 */
+  armCount: number;
+  /** 已出分的臂数。 */
+  scoredArmCount: number;
+  /** 轮次基线列版本（旧轮次不混入新列）。 */
+  baselineVersion: number;
+  /** 该列各臂输入清单摘要（基线 hash），去重排序。 */
+  baselineHashes: string[];
+  /** 该列评分器版本（脚本 digest），去重排序。 */
+  scorerVersions: string[];
+  layers: Record<ScoreLayer, ScoreMetricCell>;
+  falsePositives: Record<FalsePositiveKind, number | null>;
+}
+
+/** 门判定：阈值、结论与未达标项（逐层逐指标列出，差距明细可见）。 */
+export interface ScoreGateReport {
+  precisionThreshold: number;
+  recallThreshold: number;
+  passed: boolean;
+  failures: string[];
+}
+
+/** 评分报告：三列对照 + 分层指标 + 三类误报 + 阶段门/泛化门 + 缺数清单。 */
+export interface ScoreReport {
+  roundId: string;
+  columns: Record<ScoreColumn, ScoreColumnReport>;
+  layers: ScoreLayer[];
+  falsePositives: FalsePositiveKind[];
+  /** P2 阶段门（70%，回归列）。 */
+  gate: ScoreGateReport;
+  /** P3 泛化门（90%，盲测列）；未出数时如实未过，不预填达标。 */
+  generalizationGate: ScoreGateReport;
+  /** 缺数据项：`<列>:<指标键>`，逐项列出便于 UI 显示「无数据」。 */
+  missing: string[];
+}
+
+/** 中位数：空数组给 null；偶数个取中间两数均值（多臂同键的聚合口径）。 */
+const medianOf = (values: number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/** 去重排序后的非空文本（列元信息用）。 */
+const uniqueText = (values: Array<string | undefined>): string[] =>
+  [...new Set(values.filter((value): value is string => typeof value === 'string' && value !== ''))].sort();
+
+/** 门判定：三层 precision/recall 全部 ≥ 阈值才通过（FR-012「三层双指标」）；缺数按未达标计。 */
+const scoreGateOf = (column: ScoreColumnReport, thresholds: { precision: number; recall: number }): ScoreGateReport => {
+  const failures: string[] = [];
+  for (const layer of SCORE_LAYERS) {
+    const cell = column.layers[layer];
+    if (cell.precision === null || cell.precision < thresholds.precision) failures.push(`precision.${layer}`);
+    if (cell.recall === null || cell.recall < thresholds.recall) failures.push(`recall.${layer}`);
+  }
+  return {
+    precisionThreshold: thresholds.precision,
+    recallThreshold: thresholds.recall,
+    passed: failures.length === 0,
+    failures,
+  };
+};
+
+/** R4/R5 盲测 90% 泛化门（TRN-03）：只有 R4/R5 有这道门，判定口径与泛化门相同（盲测列三层双指标
+ *  ≥90%，缺数按未达标）；其余轮次返回 undefined，表示本轮不适用而不是通过。纯函数。 */
+export function blindTestGateOf(round: TrainingRound): ScoreGateReport | undefined {
+  if (round.kind !== 'R4' && round.kind !== 'R5') return undefined;
+  return scoreGateOf(scoreReportOf(round).columns.blind, SCORE_GATE_THRESHOLDS.generalization);
+}
+
+/** 评分报告（U-06）：按 column 聚合各臂 score 的中位数（多臂同键取中位数，缺数据置 null）。
+ *  阶段门判回归列、泛化门判盲测列；门判据按需求书 FR-012 原文（三层双指标全部达标）。 */
+export function scoreReportOf(round: TrainingRound): ScoreReport {
+  const missing: string[] = [];
+  const columns = {} as Record<ScoreColumn, ScoreColumnReport>;
+  for (const column of SCORE_COLUMNS) {
+    const arms = round.arms.filter((arm) => (arm.column ?? 'regression') === column);
+    const valuesOf = (key: string): number[] => arms
+      .map((arm) => arm.score?.[key])
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+    const layers = {} as Record<ScoreLayer, ScoreMetricCell>;
+    for (const layer of SCORE_LAYERS) {
+      const precision = medianOf(valuesOf(`precision.${layer}`));
+      const recall = medianOf(valuesOf(`recall.${layer}`));
+      layers[layer] = { precision, recall };
+      if (precision === null) missing.push(`${column}:precision.${layer}`);
+      if (recall === null) missing.push(`${column}:recall.${layer}`);
+    }
+    const falsePositives = {} as Record<FalsePositiveKind, number | null>;
+    for (const kind of FALSE_POSITIVE_KINDS) falsePositives[kind] = medianOf(valuesOf(`fp.${kind}`));
+    columns[column] = {
+      armCount: arms.length,
+      scoredArmCount: arms.filter((arm) => arm.score !== undefined).length,
+      baselineVersion: round.baselineVersion,
+      baselineHashes: uniqueText(arms.map((arm) => arm.inputManifestDigest)),
+      scorerVersions: uniqueText(arms.map((arm) => arm.scorerVersion)),
+      layers,
+      falsePositives,
+    };
+  }
+  return {
+    roundId: round.roundId,
+    columns,
+    layers: [...SCORE_LAYERS],
+    falsePositives: [...FALSE_POSITIVE_KINDS],
+    gate: scoreGateOf(columns.regression, SCORE_GATE_THRESHOLDS.stage),
+    generalizationGate: scoreGateOf(columns.blind, SCORE_GATE_THRESHOLDS.generalization),
+    missing,
+  };
+}
+
 export class TrainingLedger {
   private data: TrainingLedgerData;
   private serial = 0;
@@ -176,26 +401,46 @@ export class TrainingLedger {
   // ── 项目（FR-001）──────────────────────────────────────────────
   projectRegister(input: {
     codeName: string; controlledDir: string; inputs: TrainingInput[];
-    masterDigest?: string; now?: string;
+    masterDigest?: string; alsExemption?: { status: AlsExemptionStatus; reason?: string }; now?: string;
   }): TrainingProject {
     if (!input.codeName?.trim() || !input.controlledDir?.trim()) throw new TrainingError('TRAINING_PROJECT_INPUT_INVALID');
     if (!Array.isArray(input.inputs) || input.inputs.length === 0 ||
         input.inputs.some((i) => !i.logicalName?.trim() || !/^[a-f0-9]{64}$/i.test(i.sha256 ?? '') || !i.type?.trim())) {
       throw new TrainingError('TRAINING_PROJECT_INPUT_INVALID');
     }
+    const createdAt = input.now ?? this.now();
+    const exemptionStatus = input.alsExemption?.status ?? 'PENDING';
     const project: TrainingProject = {
       projectId: this.nextId('tp'),
       codeName: input.codeName,
       controlledDir: input.controlledDir,
       inputs: input.inputs.map((i) => ({ ...i })),
       ...(input.masterDigest !== undefined ? { masterDigest: input.masterDigest } : {}),
+      alsExemption: {
+        status: exemptionStatus,
+        ...(input.alsExemption?.reason !== undefined ? { reason: input.alsExemption.reason } : {}),
+        ...(exemptionStatus === 'PENDING' ? {} : { decidedAt: createdAt }),
+      },
       baselineVersion: 1,
       state: 'REGISTERED',
-      createdAt: input.now ?? this.now(),
+      createdAt,
     };
     this.data.projects.push(project);
     this.save();
     return project;
+  }
+
+  /** 项目级 ALS 豁免裁定（U-01 / H-12）：PENDING 起 R1 禁跑，裁定后记录理由与裁定人。 */
+  projectAlsExemptionSet(projectId: string, input: { status: AlsExemptionStatus; reason?: string; decidedBy?: string }, options: { now?: string } = {}): TrainingProject {
+    const p = this.project(projectId);
+    p.alsExemption = {
+      status: input.status,
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      decidedAt: options.now ?? this.now(),
+      ...(input.decidedBy !== undefined ? { decidedBy: input.decidedBy } : {}),
+    };
+    this.save();
+    return { ...p };
   }
 
   /** R0 基线冻结（U-02：任一项缺失不可冻结；冻结后无原地改值入口）。 */
@@ -240,17 +485,23 @@ export class TrainingLedger {
   projectList(): TrainingProject[] { return this.data.projects.map((p) => ({ ...p })); }
 
   // ── 轮次与前置闸（§3.2）─────────────────────────────────────────
-  roundCreate(projectId: string, kind: RoundKind): TrainingRound {
+  /** 建轮次（TRN-02）：formation 可选，必须在训练队形白名单内（含对练 sparring）；
+   *  缺省不声明队形，行为与旧调用逐字一致。 */
+  roundCreate(projectId: string, kind: RoundKind, options: { formation?: string } = {}): TrainingRound {
     const p = this.project(projectId);
     if (!['BASELINE_FROZEN', 'ACTIVE', 'SUSPENDED'].includes(p.state)) throw new TrainingError('TRAINING_ROUND_NOT_ALLOWED');
     if (this.data.rounds.some((r) => r.projectId === projectId && r.kind === kind)) {
       throw new TrainingError('TRAINING_ROUND_EXISTS');
+    }
+    if (options.formation !== undefined && !isTrainingFormationId(options.formation)) {
+      throw new TrainingError('TRAINING_FORMATION_INVALID');
     }
     const round: TrainingRound = {
       roundId: this.nextId('tr'),
       projectId,
       kind,
       state: 'PENDING',
+      ...(options.formation !== undefined ? { formation: options.formation } : {}),
       baselineVersion: p.baselineVersion,
       arms: [],
       acceptance: {},
@@ -278,7 +529,7 @@ export class TrainingLedger {
         if (!r2 || !r2.processAuditDone) missing.push(gate);
       } else if (gate === 'GATE_R3_CLASSIFIED_100') {
         const r3 = this.data.rounds.find((x) => x.projectId === r.projectId && x.kind === 'R3');
-        if (!r3 || (r3.classificationCoverage ?? 0) < 1) missing.push(gate);
+        if (!r3 || classificationCoverageOf(r3) < 1) missing.push(gate);
       } else if (gate === 'GATE_R4_PUBLISHED') {
         const r4 = this.data.rounds.find((x) => x.projectId === r.projectId && x.kind === 'R4');
         if (!r4 || r4.acceptance['published'] !== 'PASS') missing.push(gate);
@@ -326,6 +577,25 @@ export class TrainingLedger {
     if (!(coverage >= 0 && coverage <= 1)) throw new TrainingError('TRAINING_COVERAGE_INVALID');
     const r = this.round(roundId);
     r.classificationCoverage = coverage;
+    this.save();
+    return r;
+  }
+  /** R3 差异复盘录入（U-04）：按 itemId 覆盖写，同一差异重录以最后一次为准。 */
+  classificationItemRecord(roundId: string, input: ClassificationItemInput): TrainingRound {
+    const r = this.round(roundId);
+    const item: ClassificationItem = {
+      itemId: input.itemId,
+      category: input.category,
+      disposition: input.disposition,
+      ...(input.evidenceRef !== undefined ? { evidenceRef: input.evidenceRef } : {}),
+      recordedAt: input.now ?? this.now(),
+      recordedBy: input.recordedBy,
+    };
+    const items = r.classificationItems ?? [];
+    const index = items.findIndex((entry) => entry.itemId === item.itemId);
+    if (index >= 0) items[index] = item;
+    else items.push(item);
+    r.classificationItems = items;
     this.save();
     return r;
   }
@@ -388,6 +658,8 @@ export class TrainingLedger {
     modelRuntimeBundleDigest?: string;
     /** FR-004：评分器版本，双臂必须相同。 */
     scorerVersion?: string;
+    /** U-06：评分列（缺省按回归列计），可在绑定时指定。 */
+    column?: ScoreColumn;
   }): RunArm {
     const arm = this.data.rounds.flatMap((r) => r.arms).find((a) => a.armId === armId);
     if (!arm) throw new TrainingError('TRAINING_ARM_NOT_FOUND');
@@ -424,6 +696,10 @@ export class TrainingLedger {
     arm.modelSelectionId = binding.modelSelectionId;
     arm.modelRuntimeBundleDigest = binding.modelRuntimeBundleDigest;
     arm.scorerVersion = binding.scorerVersion;
+    if (binding.column !== undefined) {
+      if (!SCORE_COLUMNS.includes(binding.column)) throw new TrainingError('TRAINING_SCORE_COLUMN_INVALID');
+      arm.column = binding.column;
+    }
     arm.state = 'BOUND';
     this.save();
     return { ...arm };
@@ -436,10 +712,14 @@ export class TrainingLedger {
     this.save();
     return { ...arm };
   }
-  armScore(armId: string, score: Record<string, number | null>): RunArm {
+  armScore(armId: string, score: Record<string, number | null>, options: { column?: ScoreColumn } = {}): RunArm {
     const arm = this.data.rounds.flatMap((r) => r.arms).find((a) => a.armId === armId);
     if (!arm) throw new TrainingError('TRAINING_ARM_NOT_FOUND');
     if (arm.state !== 'TERMINATED') throw new TrainingError('TRAINING_ARM_SCORE_NOT_ALLOWED');
+    if (options.column !== undefined) {
+      if (!SCORE_COLUMNS.includes(options.column)) throw new TrainingError('TRAINING_SCORE_COLUMN_INVALID');
+      arm.column = options.column;
+    }
     arm.score = { ...score };
     arm.state = 'SCORED';
     this.save();

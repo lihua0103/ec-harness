@@ -1,6 +1,6 @@
 /** WB-07 / ENT-07 用量报告 schema：usage_reports 一张表与两条查询索引。
  *  按 Work + 来源 + report_id 幂等接收外部来源上报的用量，payload 原文与摘要同存；摘要不同即视为冲突。
- *  DDL 风格与 store.ts 一致，表为 STRICT。 */
+ *  DDL 风格与 store.ts 一致；STRICT 已去掉（SQLite 专有，PG 不支持）。 */
 import { DatabaseSync } from 'node:sqlite';
 
 /** usage_reports 的 DDL 原文（含两条查询索引），由 applyUsageReportSchema 执行。 */
@@ -23,7 +23,7 @@ export const USAGE_REPORT_SCHEMA_DDL = `
       reported_at TEXT NOT NULL,
       received_at TEXT NOT NULL,
       PRIMARY KEY(work_id, source, report_id)
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS usage_reports_work ON usage_reports(work_id, reported_at);
     CREATE INDEX IF NOT EXISTS usage_reports_project ON usage_reports(project_id, received_at);
 `;

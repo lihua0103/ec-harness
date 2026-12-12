@@ -21,10 +21,12 @@ import type {
   DecisionPackageViewPage,
   OpenDecisionPackageInput,
 } from './autonomy/decision-package-service.js';
+import type { BasisInvalidationEvent } from './autonomy/decision-outcome.js';
 import { PlatformError, identifier } from './registry.js';
 import { typedErrorCode, typedErrorCodeStatus } from './http-error-status.js';
 import { handleWorkCollabRequest, matchWorkCollabRoute } from './collaboration/work-collab-routes.js';
 import { handleIssueRequest, matchIssueRoute } from './api-data/issue-answer-routes.js';
+import { knowledgeCitationsDisplayOf } from './api-data/knowledge-citation-input.js';
 import { createAuditWiring } from './wiring/audit-wiring.js';
 import {
   createDeliveryFactsWiring,
@@ -39,6 +41,8 @@ import { createRoleEvaluationWiring } from './wiring/role-evaluation-wiring.js';
 import { createSpotCheckWiring } from './wiring/spot-check-wiring.js';
 import type { FormationSnapshot } from './formation-store.js';
 import type { TrainingWiring } from './wiring/training-wiring.js';
+import type { ConnectorDescriptor } from './integration/connector-contract.js';
+import type { ConnectorStore } from './integration/connector-store.js';
 import {
   AuthorizationError,
   type PlatformAction,
@@ -49,6 +53,8 @@ import {
 import { RunError } from '@ec-clinical/platform-runtime';
 import { TEMPLATE_MAX_BASE64_CHARS } from '@ec-clinical/platform-knowledge';
 import { publicCatalog } from './models.js';
+import { currentControlRuntime } from './bootstrap.js';
+import { closeRollbackWindow, rollbackWindowOf } from './cutover/rollback-window.js';
 import type { DoctorReport } from './doctor.js';
 import {
   workRevisionOf,
@@ -60,6 +66,13 @@ import {
   type WorkRecord,
 } from './store.js';
 import { correlationFromHeader, metrics, runWithCorrelation } from './observability.js';
+import { sloPanelFacts, type SloTarget } from './enterprise/slo-targets.js';
+import type { IsolationEvidenceService } from './isolation/isolation-evidence-service.js';
+import { probeContainerRuntime, type ContainerRuntimeProbe } from './isolation/container-runtime.js';
+import { runContainerPilot, type ContainerPilotResult } from './isolation/container-pilot.js';
+import type { SloDrillRegistry } from './enterprise/slo-drills.js';
+import type { CostCenterLedger } from './enterprise/cost-center.js';
+import type { UpgradeGateLedger } from './release/upgrade-gate.js';
 
 export type Authenticator = (req: IncomingMessage) => Principal | Promise<Principal>;
 
@@ -106,9 +119,26 @@ export interface WorkbenchApiOptions {
   /** Operations panel (E3-1): the deployment's doctor probe. Absent means the panel states
    *  "doctor 未接入" instead of inventing checks. */
   doctor?: () => Promise<DoctorReport> | DoctorReport;
+  /** ENT-06：启动层解析出的 SLO 目标（配置或 slo_targets 登记表）。未提供时面板如实报「尚未定义」。 */
+  sloTargets?: readonly SloTarget[] | null;
   /** 训练控制面接线（TRN-02）：台账实例由启动层建好交进来，本层只转调。
    *  未提供时训练路径按部署缺口明确回 503（TRAINING_SERVICE_UNAVAILABLE），不混进 404。 */
   training?: TrainingWiring;
+  /** ENT-05：连接器登记台账，由启动层建好交进来；未提供时连接器路由按部署缺口回 503。 */
+  connectors?: ConnectorStore;
+  /** ISO-01：三项隔离取证服务；未提供时取证路由按部署缺口回 503。 */
+  isolationEvidence?: IsolationEvidenceService;
+  /** ISO-02：容器运行时探测与试点端口；未提供时按本机真实探测（测试可注入假 runner）。 */
+  containerRuntime?: {
+    probe(): ContainerRuntimeProbe;
+    pilot(): ContainerPilotResult;
+  };
+  /** ENT-06：SLO 演练与三类预案登记台账；未提供时演练路由按部署缺口回 503。 */
+  sloDrills?: SloDrillRegistry;
+  /** ENT-07：成本中心对账台账（含告警）；未提供时对账路由按部署缺口回 503。 */
+  costCenters?: CostCenterLedger;
+  /** ENG-08：升级回归/回退演练记录台账；未提供时记录路由按部署缺口回 503。 */
+  upgradeGate?: UpgradeGateLedger;
 }
 
 const MAX_BODY = 1024 * 1024;
@@ -196,6 +226,16 @@ export const publicArtifact = (artifact: ArtifactRecord) => {
   return rest;
 };
 
+/** U-05 审核面回执转出：知识服务候选视图的可选回执字段（控制面只读投影）。 */
+interface ReviewReceiptRow {
+  candidateId: string;
+  receipts?: Array<{ receiptDigest: string; revision: number; outcome: string; appliedAt: string }>;
+  acceptedEvents?: Array<{ acceptedBy: string; receiptDigests: string[]; at: string }>;
+}
+
+/** CSV 单元格转义（逗号/引号/换行；值只来自标识与摘要）。 */
+const csvCell = (value: string): string => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -219,7 +259,10 @@ const errorStatus = (error: unknown): number => {
     // §5 故障语义：知识/偏好权威服务不可用是部署降级（503），不是请求错误。
     // 训练台账未装配同属部署缺口，也按 503 回，不落到下面 _UNAVAILABLE$ 的 400。
     if (error.code === 'KNOWLEDGE_SERVICE_UNAVAILABLE' || error.code === 'PREFERENCE_SERVICE_UNAVAILABLE'
-      || error.code === 'TRAINING_SERVICE_UNAVAILABLE') return 503;
+      || error.code === 'TRAINING_SERVICE_UNAVAILABLE' || error.code === 'CONTROL_RUNTIME_UNAVAILABLE'
+      || error.code === 'ROLLBACK_WINDOW_STORE_UNAVAILABLE' || error.code === 'PLATFORM_POLICY_UNAVAILABLE'
+      || error.code === 'INTEGRATION_CONNECTOR_STORE_UNAVAILABLE'
+      || error.code === 'UPGRADE_GATE_LEDGER_UNAVAILABLE') return 503;
     if (/_EXISTS$|_ARCHIVED$|_TERMINAL$|_NOT_ACTIVE$|_REVISION_STALE$|_VERSION_STALE$|_CANCEL_|_ALREADY_|_CONFLICT$/.test(error.code)) return 409;
     if (/_INVALID$|_UNKNOWN$|_REQUIRED$|_UNAVAILABLE$|_MISMATCH$|_OPTION_|_CHANGED$|_LEAK$/.test(error.code)) return 400;
     return 409;
@@ -456,6 +499,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         canAccessWork: (principal, workId) => {
           service.getWork(workId, principal);
         },
+        dataSecurity: service.dataSecurityConfigOf(),
       }),
       roleEvaluation: createRoleEvaluationWiring({ db: store.db, authorize, now }),
       spotCheck: createSpotCheckWiring({
@@ -484,6 +528,9 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         inputs: (runId, offset, limit) => store.inputs(runId, offset, limit),
         authorize,
         now,
+        // ORC-08：登记成功即由宿主服务发 revision.manual_edited 知识信号；身份只进幂等键。
+        onRegistered: ({ runId, artifactName }) =>
+          service.recordCandidateProvenanceRegistered({ runId, artifactName }),
       }),
     };
     return mounted;
@@ -514,6 +561,173 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, metrics.snapshot());
       return;
     }
+    // OPS-01：错误率/延迟/队列积压三类告警；阈值可由查询参数覆盖，缺省读部署配置。
+    if (segments[1] === 'alerts' && segments.length === 2 && method === 'GET') {
+      const numeric = (name: string): number | undefined => {
+        const raw = url.searchParams.get(name);
+        if (raw === null || raw === '') return undefined;
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+      };
+      const errorRate = numeric('errorRate');
+      const latencyP95Ms = numeric('latencyP95Ms');
+      const queueBacklog = numeric('queueBacklog');
+      json(res, 200, service.alertsFacts(principal, {
+        ...(errorRate !== undefined ? { errorRate } : {}),
+        ...(latencyP95Ms !== undefined ? { latencyP95Ms } : {}),
+        ...(queueBacklog !== undefined ? { queueBacklog } : {}),
+      }));
+      return;
+    }
+    // WB-08：执行目录 / 执行节点 / 隔离方式（执行环境展示事实，只作展示引用）。
+    if (segments[1] === 'execution-environment' && segments.length === 2 && method === 'GET') {
+      json(res, 200, service.executionEnvironment(url.searchParams.get('projectId') || null, principal));
+      return;
+    }
+    // STG-05 写切换运维面：排空/恢复由启动层装配的运行时执行；未装配时如实回部署缺口，
+    // 不伪造调度器状态。回退窗口读写走控制面库，判据在模块内裁决。
+    const authorizeAdmin = (action: PlatformAction): void => {
+      const policy = bridge.policy;
+      if (policy === undefined) throw new PlatformError('PLATFORM_POLICY_UNAVAILABLE');
+      policy.authorize(principal, action);
+    };
+    const rollbackDb = (): DatabaseSync => {
+      const db = bridge.store?.db;
+      if (db === undefined) throw new PlatformError('ROLLBACK_WINDOW_STORE_UNAVAILABLE');
+      return db;
+    };
+    if (segments[1] === 'admin' && segments[2] === 'cutover' && method === 'POST'
+      && (segments[3] === 'drain' || segments[3] === 'resume')) {
+      authorizeAdmin('run.reconcile');
+      const runtime = currentControlRuntime();
+      if (runtime === undefined) throw new PlatformError('CONTROL_RUNTIME_UNAVAILABLE');
+      if (segments[3] === 'resume') {
+        runtime.resume();
+        json(res, 200, { paused: false });
+        return;
+      }
+      json(res, 200, await runtime.drainAndPause());
+      return;
+    }
+    if (segments[1] === 'admin' && segments[2] === 'rollback-window' && segments.length === 3 && method === 'GET') {
+      authorizeAdmin('metrics.read');
+      json(res, 200, { window: rollbackWindowOf(rollbackDb()) ?? null });
+      return;
+    }
+    if (segments[1] === 'admin' && segments[2] === 'rollback-window' && segments[3] === 'close' && method === 'POST') {
+      authorizeAdmin('run.reconcile');
+      const body = objectBody(await readBody(req));
+      if (typeof body.rollbackTriggered !== 'boolean' || typeof body.restoreDrillPassed !== 'boolean') {
+        throw new PlatformError('REQUEST_JSON_INVALID', 'rollbackTriggered/restoreDrillPassed');
+      }
+      json(res, 200, closeRollbackWindow(rollbackDb(), new Date().toISOString(), {
+        rollbackTriggered: body.rollbackTriggered,
+        restoreDrillPassed: body.restoreDrillPassed,
+      }));
+      return;
+    }
+    // ENT-05 连接器登记：登记声明（方向、用途、数据边界、幂等键、外部确认、补偿），非法声明
+    // 在 store 内按 validateConnector 拒绝。台账未装配是部署缺口，按 503 如实降级，不伪造成功。
+    if (segments[1] === 'integration' && segments[2] === 'connectors' && segments.length === 3) {
+      authorizeAdmin('work.edit');
+      const connectors = options.connectors;
+      if (connectors === undefined) throw new PlatformError('INTEGRATION_CONNECTOR_STORE_UNAVAILABLE');
+      if (method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, { connector: connectors.register(body as unknown as ConnectorDescriptor) });
+        return;
+      }
+      if (method === 'GET') {
+        const items = connectors.list();
+        json(res, 200, { items, total: items.length });
+        return;
+      }
+    }
+    // ISO-01 基线隔离取证：GET 查最近一次三项证据（含 PASS/FAIL/UNVERIFIED），
+    // POST /collect 真正跑探针并落库。未装配取证服务按 503 如实降级。
+    if (segments[1] === 'isolation' && segments[2] === 'evidence') {
+      authorizeAdmin(method === 'GET' ? 'metrics.read' : 'run.reconcile');
+      const isolation = options.isolationEvidence;
+      if (isolation === undefined) throw new PlatformError('ISOLATION_EVIDENCE_UNAVAILABLE');
+      if (method === 'GET' && segments.length === 3) {
+        const items = isolation.list();
+        json(res, 200, { items, ok: items.length === 3 && items.every((item) => item.verdict === 'PASS') });
+        return;
+      }
+      if (method === 'POST' && segments.length === 4 && segments[3] === 'collect') {
+        json(res, 200, isolation.collect());
+        return;
+      }
+    }
+    // ISO-02 容器隔离：GET 探测本机运行时（docker/podman/wsl），POST 跑一次最小试点并把结论
+    // 按 ISO-01 三态落库。本机没有运行时就如实回 UNVERIFIED，不安装、不伪造。
+    if (segments[1] === 'isolation' && segments[2] === 'container-probe'
+      && segments.length === 3 && method === 'GET') {
+      authorizeAdmin('metrics.read');
+      json(res, 200, options.containerRuntime?.probe() ?? probeContainerRuntime());
+      return;
+    }
+    if (segments[1] === 'isolation' && segments[2] === 'container-pilot'
+      && segments.length === 3 && method === 'POST') {
+      authorizeAdmin('run.reconcile');
+      const isolation = options.isolationEvidence;
+      if (isolation === undefined) throw new PlatformError('ISOLATION_EVIDENCE_UNAVAILABLE');
+      const result = options.containerRuntime?.pilot() ?? runContainerPilot(probeContainerRuntime());
+      isolation.recordContainerPilot(result);
+      json(res, 200, result);
+      return;
+    }
+    // ENT-06 SLO 演练与预案：GET 查询（?serviceId=），POST 登记。三类预案由模块封闭校验。
+    if (segments[1] === 'ops' && segments[2] === 'slo' && segments.length >= 4) {
+      const slo = options.sloDrills;
+      if (slo === undefined) throw new PlatformError('SLO_DRILL_SERVICE_UNAVAILABLE');
+      const serviceId = url.searchParams.get('serviceId') ?? undefined;
+      if (segments[3] === 'drills') {
+        authorizeAdmin(method === 'GET' ? 'metrics.read' : 'run.reconcile');
+        if (method === 'GET') {
+          json(res, 200, { items: slo.listDrills(serviceId) });
+          return;
+        }
+        if (method === 'POST') {
+          const body = objectBody(await readBody(req));
+          json(res, 200, { drill: slo.recordDrill(body as unknown as Parameters<SloDrillRegistry['recordDrill']>[0]) });
+          return;
+        }
+      }
+      if (segments[3] === 'plans') {
+        authorizeAdmin(method === 'GET' ? 'metrics.read' : 'run.reconcile');
+        if (method === 'GET') {
+          json(res, 200, { items: slo.listPlans(serviceId) });
+          return;
+        }
+        if (method === 'POST') {
+          const body = objectBody(await readBody(req));
+          json(res, 200, { plan: slo.recordPlan(body as unknown as Parameters<SloDrillRegistry['recordPlan']>[0]) });
+          return;
+        }
+      }
+    }
+    // ENT-07 成本中心：POST /reconcile 按用量×单价对预算并在超阈时写审计，GET /alerts 查告警。
+    if (segments[1] === 'enterprise' && segments[2] === 'cost-centers' && segments.length === 4) {
+      authorizeAdmin(method === 'GET' ? 'metrics.read' : 'run.reconcile');
+      const ledger = options.costCenters;
+      if (ledger === undefined) throw new PlatformError('COST_CENTER_LEDGER_UNAVAILABLE');
+      if (method === 'GET' && segments[3] === 'alerts') {
+        json(res, 200, { items: ledger.alerts(url.searchParams.get('costCenterId') ?? undefined) });
+        return;
+      }
+      if (method === 'POST' && segments[3] === 'reconcile') {
+        const body = objectBody(await readBody(req));
+        const threshold = typeof body.thresholdRatio === 'number' ? body.thresholdRatio : 1;
+        json(res, 200, ledger.reconcile(
+          String(body.costCenterId ?? ''),
+          String(body.period ?? ''),
+          new Date().toISOString(),
+          threshold,
+        ));
+        return;
+      }
+    }
     // E3-1 operations panel: process metrics (p50/p95/p99), outbox depth, run counts, storage
     // and quota facts, plus the deployment's doctor probe in one authorized read. SLO targets
     // are a deployment decision that has not been made yet — the panel shows measurements and
@@ -539,7 +753,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         quotas: service.quotaFacts(principal),
         doctor,
         doctorNote,
-        slo: { targets: null, note: '尚未定义 SLO 目标；本面板展示实测分布（p50/p95/p99），不冒充达标。' },
+        slo: sloPanelFacts(options.sloTargets ?? null),
       });
       return;
     }
@@ -749,6 +963,17 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         return;
       }
     }
+    // KNW-17 知识引用四要素展示：按 runId 读引用（来源/适用性/反例/验证范围），缺要素由映射
+    // 置 null 并标 unknown。知识权威服务未装配是部署缺口，按 503 如实降级，不伪造空引用。
+    if (segments[1] === 'knowledge' && segments[2] === 'citations' && segments.length === 3 && method === 'GET') {
+      const runId = url.searchParams.get('runId') ?? '';
+      if (!runId) throw new PlatformError('REQUEST_JSON_INVALID', 'runId');
+      if (service.getKnowledgeAccess() === undefined) {
+        throw new PlatformError('KNOWLEDGE_SERVICE_UNAVAILABLE', '知识权威服务未装配');
+      }
+      json(res, 200, knowledgeCitationsDisplayOf((await service.runKnowledgeCitations(principal, runId)).items));
+      return;
+    }
     // ── L3 知识发布清单（不可变清单 + expectedVersion 指针 + 撤回台账） ──
     if (segments[1] === 'knowledge' && segments[2] === 'releases') {
       if (segments.length === 3 && method === 'GET') {
@@ -845,6 +1070,41 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         return;
       }
     }
+    // ── U-05 审核面回执：读取验收回执台账与 CSV 导出（鉴权沿用审核面 candidates） ──
+    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'receipts') {
+      if ((segments.length === 4 || (segments.length === 5 && segments[4] === 'export')) && method === 'GET') {
+        const candidateId = url.searchParams.get('candidateId') ?? '';
+        if (!candidateId) throw new PlatformError('REQUEST_JSON_INVALID', 'candidateId');
+        const rows: ReviewReceiptRow[] = await service.knowledgeReviewCandidates(principal);
+        const row = rows.find((item) => item.candidateId === candidateId);
+        if (!row) throw new PlatformError('KNOWLEDGE_NOT_FOUND', candidateId);
+        const receipts = row.receipts ?? [];
+        const acceptedEvents = row.acceptedEvents ?? [];
+        if (segments.length === 5) {
+          const acceptedBy = new Map<string, string>();
+          for (const event of acceptedEvents) for (const digest of event.receiptDigests) acceptedBy.set(digest, event.acceptedBy);
+          const lines = ['candidateId,revision,acceptedBy,receiptDigest,at'];
+          for (const receipt of receipts)
+            lines.push(
+              [candidateId, String(receipt.revision), acceptedBy.get(receipt.receiptDigest) ?? '', receipt.receiptDigest, receipt.appliedAt]
+                .map(csvCell)
+                .join(','),
+            );
+          const text = `${lines.join('\n')}\n`;
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Length': Buffer.byteLength(text),
+            'Content-Disposition': `attachment; filename="review-receipts-${candidateId.replace(/[^A-Za-z0-9._-]/g, '_')}.csv"`,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(text);
+          return;
+        }
+        json(res, 200, { receipts, acceptedEvents });
+        return;
+      }
+    }
     // ── 验证镜头读取代理：工作台经控制面转发到知识权威服务（KNW-10，operator 专用路由） ──
     if (segments[1] === 'knowledge' && segments[2] === 'lens' && segments[3] === 'read' && segments.length === 4 && method === 'POST') {
       const body = objectBody(await readBody(req));
@@ -920,6 +1180,49 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
     }
     if (segments[1] === 'apps') {
+      // REL-05 POST /api/apps/:appId/:version/emergency-ban：立即阻断该版本派发与读取。
+      if (segments.length === 5 && segments[4] === 'emergency-ban' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        const level = body.level === 'safety' ? 'safety' : 'normal';
+        json(res, 200, service.emergencyBanRelease(
+          segments[2], segments[3], String(body.reason ?? ''), level, principal,
+        ));
+        return;
+      }
+      // ENG-08 升级回归门禁：登记回归运行与回退演练记录（写台账 + 审计），供置默认指针前判定读取。
+      // 版本取自路径，台账只收记录；未装配台账按部署缺口回 503，不伪造放行证据。
+      if (segments.length === 5 && method === 'POST'
+        && (segments[4] === 'regression-runs' || segments[4] === 'rollback-drills')) {
+        authorizeAdmin('run.reconcile');
+        const gate = options.upgradeGate;
+        if (gate === undefined) throw new PlatformError('UPGRADE_GATE_LEDGER_UNAVAILABLE');
+        const body = objectBody(await readBody(req));
+        if (segments[4] === 'regression-runs') {
+          json(res, 200, {
+            run: gate.recordRegressionRun({
+              runId: String(body.runId ?? ''),
+              appId: segments[2],
+              appVersion: segments[3],
+              releaseDigest: String(body.releaseDigest ?? ''),
+              passed: body.passed as boolean,
+              executedAt: String(body.executedAt ?? ''),
+            }),
+          });
+          return;
+        }
+        json(res, 200, {
+          drill: gate.recordRollbackDrill({
+            drillId: String(body.drillId ?? ''),
+            appId: segments[2],
+            appVersion: segments[3],
+            rollbackTarget: String(body.rollbackTarget ?? ''),
+            passed: body.passed as boolean,
+            evidenceRef: String(body.evidenceRef ?? ''),
+            executedAt: String(body.executedAt ?? ''),
+          }),
+        });
+        return;
+      }
       if (segments.length === 4 && segments[3] === 'models' && method === 'GET') {
         json(res, 200, service.availableModels(segments[2], url.searchParams.get('version') ?? '', principal));
         return;
@@ -998,6 +1301,16 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         }, principal));
         return;
       }
+    }
+    // ROL-06 战绩账：按角色 × 场景返回四项指标；无可信数据如实返回 item=null，不补零。
+    if (segments[1] === 'track-records' && segments.length === 2 && method === 'GET') {
+      const roleId = url.searchParams.get('roleId');
+      const scenarioId = url.searchParams.get('scenarioId');
+      if (roleId === null || roleId === '' || scenarioId === null || scenarioId === '') {
+        throw new PlatformError('TRACK_RECORD_QUERY_INVALID', 'roleId / scenarioId');
+      }
+      json(res, 200, { item: service.trackRecord(roleId, scenarioId, principal) });
+      return;
     }
     if (segments[1] === 'quotas' && segments.length === 2 && method === 'GET') {
       json(res, 200, service.quotaFacts(principal));
@@ -1187,6 +1500,11 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, await service.projectProfile(principal, segments[2]));
         return;
       }
+      // PRJ-07 POST /api/projects/:id/activate：写当前项目偏好，不改业务事实。
+      if (segments.length === 4 && segments[3] === 'activate' && method === 'POST') {
+        json(res, 200, service.activateProject(segments[2], principal));
+        return;
+      }
       if (segments.length === 4 && segments[3] === 'workspaces') {
         if (method === 'GET') {
           json(res, 200, { items: service.projectWorkspaces(segments[2], principal) });
@@ -1364,6 +1682,25 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         const body = objectBody(await readBody(req));
         assertNoIdentityInBody(body);
         json(res, 201, service.startWorkFormation(segments[2], body as FormationStartInput, principal));
+        return;
+      }
+      // ORC-03：编排者建议入口——控制面裁决后仅返回 accepted/拒绝码，不替编排者执行操作。
+      if (segments.length === 4 && segments[3] === 'orchestrator-proposals' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        assertNoIdentityInBody(body);
+        json(res, 201, service.submitOrchestratorProposal(segments[2], body, principal));
+        return;
+      }
+      // QCP-01：同 Work 平级复核 Run 创建——落 peer_review_runs 台账并返回独立规格。
+      if (segments.length === 4 && segments[3] === 'peer-reviews' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        assertNoIdentityInBody(body);
+        json(res, 201, await service.createPeerReviewRun(segments[2], {
+          sourceRunId: body.sourceRunId as string,
+          reviewerRoleId: body.reviewerRoleId as string,
+          ...(body.writingRoleIds === undefined ? {} : { writingRoleIds: body.writingRoleIds as string[] }),
+          ...(body.visibleInputs === undefined ? {} : { visibleInputs: body.visibleInputs as string[] }),
+        }, principal));
         return;
       }
       if (segments.length === 4 && segments[3] === 'binding' && method === 'GET') {
@@ -1582,6 +1919,17 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
     }
     if (segments[1] === 'runs') {
+      // ORC-08：人工纠正写入口——纠正事实落库并留审计，知识信号按服务既有降级发出；
+      // 未装配知识服务时仍记录纠正并返回 200，不伪造信号。
+      if (segments.length === 4 && segments[3] === 'corrections' && method === 'POST') {
+        authorizeAdmin('work.edit');
+        const body = objectBody(await readBody(req));
+        if (typeof body.note !== 'string' || body.note.trim() === '') {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'note');
+        }
+        json(res, 200, { correction: service.recordHumanCorrection(segments[2], body.note, principal.actorId) });
+        return;
+      }
       if (segments.length === 3 && segments[2] === 'query' && method === 'GET') {
         // E4-3: server-side filter + keyset cursor; offset pagination stays on /api/runs.
         const param = (name: string) => {
@@ -1728,6 +2076,29 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         }
         const result = await service.cancelRun(segments[2], body.expectedRevision as number, principal);
         json(res, 200, { record: publicRun(result.record), cancelSettled: result.cancelSettled });
+        return;
+      }
+      // FAL-08：来源新版 / 显式替换 / 改范围 / 强制失效——写放行依据失效行与操作审计。
+      if (segments.length === 4 && segments[3] === 'invalidations' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        if (typeof body.event !== 'string' || !body.event) throw new PlatformError('REQUEST_JSON_INVALID', 'event');
+        const optionalInt = (name: string): number | undefined => {
+          const value = body[name];
+          if (value === undefined) return undefined;
+          if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+            throw new PlatformError('REQUEST_JSON_INVALID', name);
+          }
+          return value;
+        };
+        json(res, 200, service.invalidateRunBasis(segments[2], {
+          event: body.event as BasisInvalidationEvent,
+          ...(typeof body.action === 'string' && body.action ? { action: body.action } : {}),
+          ...(optionalInt('sourceRevision') !== undefined ? { sourceRevision: optionalInt('sourceRevision') } : {}),
+          ...(optionalInt('generation') !== undefined ? { generation: optionalInt('generation') } : {}),
+          ...(optionalInt('effectiveSequence') !== undefined ? { effectiveSequence: optionalInt('effectiveSequence') } : {}),
+          ...(typeof body.targetWorkId === 'string' && body.targetWorkId ? { targetWorkId: body.targetWorkId } : {}),
+          ...(typeof body.correlationId === 'string' && body.correlationId ? { correlationId: body.correlationId } : {}),
+        }, principal));
         return;
       }
       if (segments.length === 4 && segments[3] === 'interactions' && method === 'GET') {

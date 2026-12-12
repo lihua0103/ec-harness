@@ -10,7 +10,10 @@ import type { InputCommit, ReviewRecord, RunRecord, WorkRecord } from '../store.
 import { workRevisionOf } from '../store.js';
 import type { FormationSnapshot } from '../formation-store.js';
 import type { ProvenanceSource } from '../delivery/candidate-provenance-model.js';
-import { createCandidateProvenanceService } from '../delivery/candidate-provenance-service.js';
+import {
+  createCandidateProvenanceService,
+  type CandidateProvenanceView,
+} from '../delivery/candidate-provenance-service.js';
 import {
   handleCandidateProvenanceRequest,
   type CandidateProvenanceRouteResult,
@@ -32,9 +35,12 @@ export interface CandidateProvenanceWiringDeps {
   inputs(runId: string, offset: number, limit: number): { items: readonly InputCommit[]; total: number };
   authorize(principal: Principal, action: PlatformAction): void;
   now(): string;
+  /** 登记成功后的出口：宿主据此发 knowledge 信号；不传即不发（默认 no-op）。 */
+  onRegistered?(input: { runId: string; artifactName: string; actor: string }): void;
 }
 
-/** 接线结果：handle 与路由入口同形（未命中返回 null）；sourceOf 公开给需要登记的一方取同一份事实。 */
+/** 接线结果：handle 与路由入口同形（未命中返回 null）；register 是宿主登记候选工件的入口；
+ *  sourceOf 公开给需要登记的一方取同一份事实。 */
 export interface CandidateProvenanceWiring {
   handle(
     method: string,
@@ -43,6 +49,7 @@ export interface CandidateProvenanceWiring {
     readJsonBody: () => Promise<unknown>,
     principal: Principal,
   ): CandidateProvenanceRouteResult | null;
+  register(runId: string, artifactName: string, actor: string): CandidateProvenanceView;
   sourceOf(runId: string): ProvenanceSource | undefined;
 }
 
@@ -162,11 +169,13 @@ export function createCandidateProvenanceWiring(
     sourceOf: (runId) => sourceOf(runId),
     authorize: deps.authorize,
     now: deps.now,
+    ...(deps.onRegistered === undefined ? {} : { onRegistered: deps.onRegistered }),
   });
 
   return {
     handle: (method, segments, query, readJsonBody, principal) =>
       handleCandidateProvenanceRequest(service, { method, segments, query, readJsonBody, principal }),
+    register: (runId, artifactName, actor) => service.register(runId, artifactName, actor),
     sourceOf: (runId) => sourceOf(runId),
   };
 }

@@ -3,11 +3,36 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { canonical, digest, normalizeDraft, type KnowledgeDraft, type KnowledgeRecord, type State } from './schema.js';
+import type { TriageCategory } from './triage/learning-triage.js';
+import { registerSource, type SourceChangeImpactSink, type SourceRegistration, type SourceRegistrationResult } from './sources/registry.js';
+import {
+  listTaxonomyTerms as listTerms,
+  registerTaxonomyTerm as registerTerm,
+  resolveTerm as resolveTaxonomyTermValue,
+  type ListTermsQuery,
+  type ResolveTermQuery,
+  type TaxonomyTermInput,
+  type TaxonomyTermView,
+  type TermResolution,
+} from './taxonomy/terms.js';
+import {
+  applyCorrection as applyProfileCorrectionValue,
+  profileAudit as profileAuditValue,
+  type ProfileAuditRow,
+  type ProfileCorrectionInput,
+  type ProfileCorrectionResult,
+} from './profile/correction.js';
 import { applyGovernanceSchema } from './schema-governance.js';
 import { applyProfileSchema } from './schema-profile.js';
 import { applyConsumptionSchema } from './schema-consumption.js';
 import { createConsumptionStore, type ConsumptionStore } from './consumption/consumption-store.js';
+import { applyBusinessOwnerSchema } from './schema-business-owners.js';
+import { createBusinessOwnerBindingStore, type BusinessOwnerBindingStore } from './consumption/business-owners.js';
+import { applyUsageFactLedgerSchema, createUsageFactLedger } from './usage/usage-fact-ledger.js';
+import type { UsageFact } from './usage/usage-facts.js';
+import { applyLearningBudgetSchema, createLearningBudgetGate, type LearningBudgetGate } from './learning/learning-budget-schema.js';
 import { confirmProfile, resolveRetrievalProfile, type ProfileConfirmInput, type RetrievalProfile } from './profile/confirm.js';
+import { sameApplicabilityBoundary } from './applicability/boundary.js';
 import type { ProfileRevisionRecord } from './profile/register.js';
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type {
@@ -117,8 +142,13 @@ export interface AuditChainExternalReport {
  *  v17: 项目档案数据面（PRJ-01..05）：project_profiles 修订表与 profile_audit 更正审计表。
  *       只新增表，不改既有表的结构与数据。
  *  v18: 消费数据面（KNW-22）：revision_lifecycles 修订裁定表与 consumption_licenses 消费许可表。
- *       只新增表，不改既有表的结构与数据。 */
-const SCHEMA_VERSION = 18;
+ *       只新增表，不改既有表的结构与数据。
+ *  v19: STG-08 派生对象租户键：knowledge_events/knowledge_citations/knowledge_tags/
+ *       knowledge_impact_index 补 org_id/region（NOT NULL DEFAULT 'default'），主键前置 org_id；
+ *       旧行按所属修订回填租户（无法归属的落 'default'），审计链哈希输入不变。
+ *  v20: KNW-30 分诊决定持久化：knowledge_triage_decisions 记录个案分诊类别、分诊主体与独立性、
+ *       批准计划、依据及采用四项前提（去项目化/去重/独立检验/受众发布）。只新增表，不改既有表。 */
+const SCHEMA_VERSION = 20;
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export function searchText(record: KnowledgeRecord | KnowledgeDraft): string {
   const parts = [
@@ -161,9 +191,15 @@ function prefixClause(prefixes?: readonly string[]): { clause: string; args: str
     args: prefixes.map((prefix) => `${prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`),
   };
 }
-type TagWriter = (id: string, revision: number, facet: string, value: string) => unknown;
+/** v19（STG-08）：标签行带租户键——写入者签名同步携带 org/region（主键前置 org_id）。 */
+type TagWriter = (orgId: string, region: string, id: string, revision: number, facet: string, value: string) => unknown;
 function insertTags(write: TagWriter, id: string, revision: number, body: KnowledgeRecord | KnowledgeDraft): void {
-  for (const facet of TAG_FACETS) for (const value of body[facet]) write(id, revision, facet, value);
+  const orgId = body.orgId ?? 'default', region = body.region ?? 'default';
+  for (const facet of TAG_FACETS) for (const value of body[facet]) write(orgId, region, id, revision, facet, value);
+}
+/** KNW-26：翻译版本身份——i18n.translation 的规范编码；缺省与显式空区分，用于判定版本是否变化。 */
+function translationIdentity(value: KnowledgeDraft): string {
+  return value.i18n?.translation === undefined ? '' : canonical(value.i18n.translation);
 }
 export type ProjectionOutcome = 'PENDING_ANALYSIS' | 'CANDIDATE' | 'NO_REUSABLE_CONCLUSION' | 'CONFLICT' | 'RETRY_REQUIRED';
 export interface ProjectionRecord {
@@ -181,6 +217,72 @@ export interface ProjectionRecord {
   claimant?: string;
 }
 export type RevalidationState = 'OPEN' | 'DONE';
+/** KNW-26：影响索引的变更类型与待验证状态。变更事件先落索引，再触发有范围的重评。 */
+export type ImpactChangeKind =
+  | 'RELEASE_WITHDRAWN'
+  | 'RELEASE_PUBLISHED'
+  | 'SOURCE_CHANGED'
+  | 'SUITE_CHANGED'
+  | 'ROUTE_CHANGED'
+  | 'INPUT_PROTOCOL_CHANGED'
+  | 'RIGHTS_EXPIRED'
+  | 'TRANSLATION_CHANGED';
+export type ImpactIndexStatus = 'PENDING_VALIDATION' | 'REVALIDATED' | 'DISMISSED';
+/** 影响范围：只记受众/区域/项目标识，不存正文。 */
+export interface ImpactIndexScope {
+  audiences: string[];
+  regions: string[];
+  projects: string[];
+}
+export interface ImpactIndexRow {
+  /** v19（STG-08）：租户键进主键；缺省写入按 'default'（共享/无归属行）。 */
+  orgId?: string;
+  region?: string;
+  impactId: string;
+  knowledgeId: string;
+  revision: number;
+  changeKind: ImpactChangeKind;
+  scope: ImpactIndexScope;
+  affectedReleaseIds: string[];
+  status: ImpactIndexStatus;
+  createdAt: string;
+}
+/** KNW-28：撤回墓碑——撤回后该发布不可再读的审计事实，一行对应一条被失效的发布条目。
+ *  口径：watermark = 撤回时刻库内该 knowledge 的最高修订（读不到则退回条目 revision）；
+ *  recipients = 发布受众 + 租户（org/region）标识；in_flight_blocks = 本次失效的发布条目清单——
+ *  知识库看不到 Run，故以 release entry 数与 id 作为在途阻断事实；cache_invalidated 为 false：
+ *  库内没有发布指针/条目缓存，也没有按发布建立的检索索引，撤回靠台账在读取期失效。 */
+export interface ReleaseTombstoneRow {
+  tombstoneId: string;
+  releaseId: string;
+  orgId: string;
+  region: string;
+  audience: string;
+  knowledgeId: string;
+  revision: number;
+  watermark: number;
+  recipients: string[];
+  inFlightBlocks: { runBlocking: 'UNAVAILABLE'; releaseEntryCount: number; releaseEntries: Array<{ knowledgeId: string; revision: number }> };
+  cacheInvalidated: boolean;
+  reason: string;
+  code: RevocationCode;
+  createdAt: string;
+}
+/** KNW-30：分诊决定持久记录——个案分诊结果与采用四项前提（缺项按未满足计）。
+ *  caseId 唯一：同一案个重复登记覆盖为最新决定，created_at 保留首次落库时刻。 */
+export interface TriageDecisionRow {
+  caseId: string;
+  category: TriageCategory;
+  decidedBy: { subject: string; independent: boolean };
+  planId: string;
+  reasons: string[];
+  deprojected: boolean;
+  deduplicated: boolean;
+  independentlyVerified: boolean;
+  audiencePublished: boolean;
+  at: string;
+  createdAt: string;
+}
 export type RunKnowledgeOutcome = 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
 export interface RevalidationRequestRow {
   requestId: string;
@@ -388,6 +490,53 @@ function decodeRevalidation(row: Record<string, unknown>): RevalidationRequestRo
     ...(row.closed_at !== null && row.closed_at !== undefined ? { closedAt: String(row.closed_at) } : {}),
   };
 }
+function decodeImpactIndex(row: Record<string, unknown>): ImpactIndexRow {
+  return {
+    orgId: String(row.org_id),
+    region: String(row.region),
+    impactId: String(row.impact_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    changeKind: String(row.change_kind) as ImpactChangeKind,
+    scope: JSON.parse(String(row.scope)) as ImpactIndexScope,
+    affectedReleaseIds: JSON.parse(String(row.affected_release_ids)) as string[],
+    status: String(row.status) as ImpactIndexStatus,
+    createdAt: String(row.created_at),
+  };
+}
+function decodeReleaseTombstone(row: Record<string, unknown>): ReleaseTombstoneRow {
+  return {
+    tombstoneId: String(row.tombstone_id),
+    releaseId: String(row.release_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    audience: String(row.audience),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    watermark: Number(row.watermark),
+    recipients: JSON.parse(String(row.recipients)) as string[],
+    inFlightBlocks: JSON.parse(String(row.in_flight_blocks)) as ReleaseTombstoneRow['inFlightBlocks'],
+    cacheInvalidated: Number(row.cache_invalidated) === 1,
+    reason: String(row.reason),
+    code: String(row.code) as RevocationCode,
+    createdAt: String(row.created_at),
+  };
+}
+function decodeTriageDecision(row: Record<string, unknown>): TriageDecisionRow {
+  return {
+    caseId: String(row.case_id),
+    category: String(row.category) as TriageCategory,
+    decidedBy: { subject: String(row.decided_by_subject), independent: Number(row.decided_by_independent) === 1 },
+    planId: String(row.plan_id),
+    reasons: JSON.parse(String(row.reasons_json)) as string[],
+    deprojected: Number(row.deprojected) === 1,
+    deduplicated: Number(row.deduplicated) === 1,
+    independentlyVerified: Number(row.independently_verified) === 1,
+    audiencePublished: Number(row.audience_published) === 1,
+    at: String(row.decided_at),
+    createdAt: String(row.created_at),
+  };
+}
 function decodeValidationRequest(row: Record<string, unknown>): ValidationRequestRow {
   return {
     requestId: String(row.request_id),
@@ -528,6 +677,8 @@ export class KnowledgeStore {
   readonly chunksFtsEnabled: boolean;
   /** v18（KNW-22）：消费数据面读写面——修订生命周期与消费许可。 */
   readonly consumption: ConsumptionStore;
+  /** KNW-11：具名业务负责人绑定通道（项目 × 用途）。 */
+  readonly businessOwners: BusinessOwnerBindingStore;
   constructor(path: string) {
     this.dbPath = path;
     this.assetsDir = join(dirname(path), 'knowledge-assets');
@@ -564,9 +715,12 @@ export class KnowledgeStore {
       this.db.exec(`CREATE TABLE IF NOT EXISTS knowledge_revisions(
         id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,
         scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
+        edc_family TEXT,phase TEXT,study_type TEXT,
         PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
       ) STRICT;
-      CREATE TABLE IF NOT EXISTS knowledge_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT) STRICT;
+      -- v19（STG-08）：事件带租户键；sequence 仍全局唯一（审计链按它排序），主键前置 org_id。
+      CREATE TABLE IF NOT EXISTS knowledge_events(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',sequence INTEGER NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT,PRIMARY KEY(org_id,sequence)) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS knowledge_events_sequence ON knowledge_events(sequence);
       -- P0-5b/5c：审计链元数据（迁移水位线/序号高水位）与只增持久锚点。
       CREATE TABLE IF NOT EXISTS knowledge_audit_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_audit_anchors(
@@ -664,6 +818,8 @@ export class KnowledgeStore {
       CREATE INDEX IF NOT EXISTS kvt_ready ON knowledge_validation_tasks(state,next_attempt_at);
       CREATE INDEX IF NOT EXISTS kvt_target ON knowledge_validation_tasks(knowledge_id,revision);
       CREATE TABLE IF NOT EXISTS knowledge_citations(
+        org_id TEXT NOT NULL DEFAULT 'default',
+        region TEXT NOT NULL DEFAULT 'default',
         run_id TEXT NOT NULL,
         snapshot_digest TEXT NOT NULL,
         knowledge_id TEXT NOT NULL,
@@ -671,11 +827,12 @@ export class KnowledgeStore {
         digest TEXT NOT NULL,
         cited_by TEXT NOT NULL,
         cited_at TEXT NOT NULL,
-        PRIMARY KEY(run_id,knowledge_id,revision,digest)
+        PRIMARY KEY(org_id,run_id,knowledge_id,revision,digest)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS knowledge_tags(
+        org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',
         id TEXT NOT NULL,revision INTEGER NOT NULL,facet TEXT NOT NULL,value TEXT NOT NULL,
-        PRIMARY KEY(id,revision,facet,value)
+        PRIMARY KEY(org_id,id,revision,facet,value)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS kr_scope ON knowledge_revisions(scope);
       CREATE INDEX IF NOT EXISTS kr_plugin ON knowledge_revisions(plugin_id,scope);
@@ -703,6 +860,12 @@ export class KnowledgeStore {
       if (!revisionColumns.has('org_id')) this.db.exec('ALTER TABLE knowledge_revisions ADD COLUMN org_id TEXT');
       if (!revisionColumns.has('region')) this.db.exec('ALTER TABLE knowledge_revisions ADD COLUMN region TEXT');
       this.db.exec('CREATE INDEX IF NOT EXISTS kr_tenant ON knowledge_revisions(org_id,region,plugin_id,scope);');
+      // KNW-15：修订侧去项目化属性列（EDC 族/分期/研究类型）。旧行保持 NULL；记录体仍是权威来源，
+      // 列只作按属性区分的投影。
+      if (!revisionColumns.has('edc_family')) this.db.exec('ALTER TABLE knowledge_revisions ADD COLUMN edc_family TEXT');
+      if (!revisionColumns.has('phase')) this.db.exec('ALTER TABLE knowledge_revisions ADD COLUMN phase TEXT');
+      if (!revisionColumns.has('study_type')) this.db.exec('ALTER TABLE knowledge_revisions ADD COLUMN study_type TEXT');
+      this.db.exec('CREATE INDEX IF NOT EXISTS kr_applicability ON knowledge_revisions(edc_family,phase,study_type);');
       // v7（R5 学习台账）：投影台账增加认领/老化字段。旧行 claimed_at/claimant 为 NULL = 待认领；
       // 老化与候选产出率按 created_at 计算，不把 outbox delivered 当学习完成。
       const projectionColumns = new Set(
@@ -721,13 +884,47 @@ export class KnowledgeStore {
       const eventTableSql = String(
         (this.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='knowledge_events'").get() as { sql?: string } | undefined)?.sql ?? '',
       );
-      if (!/AUTOINCREMENT/i.test(eventTableSql)) {
+      if (!eventColumns.has('org_id') && !/AUTOINCREMENT/i.test(eventTableSql)) {
         this.db.exec(`DROP TABLE IF EXISTS knowledge_events_old;
           ALTER TABLE knowledge_events RENAME TO knowledge_events_old;
           CREATE TABLE knowledge_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT) STRICT;
           INSERT INTO knowledge_events(sequence,id,revision,operation,details,created_at,prev_hash)
             SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events_old;
           DROP TABLE knowledge_events_old;`);
+      }
+      // v19（STG-08）：派生对象表补租户键并重建主键（SQLite 不能改 PK 组合）。
+      // 旧行按所属修订回填 org/region；修订本身无租户（共享种子 org_id NULL）时落 'default'。
+      // 事件表 sequence 仍全局唯一（审计链按它排序与哈希，哈希输入不变），因此单列唯一索引保留。
+      const tableColumns = (table: string) =>
+        new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name));
+      if (!eventColumns.has('org_id')) {
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_events_v18;
+          ALTER TABLE knowledge_events RENAME TO knowledge_events_v18;
+          CREATE TABLE knowledge_events(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',sequence INTEGER NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT,PRIMARY KEY(org_id,sequence)) STRICT;
+          INSERT INTO knowledge_events(org_id,region,sequence,id,revision,operation,details,created_at,prev_hash)
+            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),e.sequence,e.id,e.revision,e.operation,e.details,e.created_at,e.prev_hash
+            FROM knowledge_events_v18 e LEFT JOIN knowledge_revisions r ON r.id=e.id AND r.revision=e.revision;
+          DROP TABLE knowledge_events_v18;
+          CREATE UNIQUE INDEX IF NOT EXISTS knowledge_events_sequence ON knowledge_events(sequence);`);
+      }
+      if (!tableColumns('knowledge_tags').has('org_id')) {
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_tags_v18;
+          ALTER TABLE knowledge_tags RENAME TO knowledge_tags_v18;
+          CREATE TABLE knowledge_tags(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',id TEXT NOT NULL,revision INTEGER NOT NULL,facet TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(org_id,id,revision,facet,value)) STRICT;
+          INSERT INTO knowledge_tags(org_id,region,id,revision,facet,value)
+            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),t.id,t.revision,t.facet,t.value
+            FROM knowledge_tags_v18 t LEFT JOIN knowledge_revisions r ON r.id=t.id AND r.revision=t.revision;
+          DROP TABLE knowledge_tags_v18;
+          CREATE INDEX IF NOT EXISTS kt_lookup ON knowledge_tags(facet,value);`);
+      }
+      if (!tableColumns('knowledge_citations').has('org_id')) {
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_citations_v18;
+          ALTER TABLE knowledge_citations RENAME TO knowledge_citations_v18;
+          CREATE TABLE knowledge_citations(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',run_id TEXT NOT NULL,snapshot_digest TEXT NOT NULL,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,cited_by TEXT NOT NULL,cited_at TEXT NOT NULL,PRIMARY KEY(org_id,run_id,knowledge_id,revision,digest)) STRICT;
+          INSERT INTO knowledge_citations(org_id,region,run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at)
+            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),c.run_id,c.snapshot_digest,c.knowledge_id,c.revision,c.digest,c.cited_by,c.cited_at
+            FROM knowledge_citations_v18 c LEFT JOIN knowledge_revisions r ON r.id=c.knowledge_id AND r.revision=c.revision;
+          DROP TABLE knowledge_citations_v18;`);
       }
       // P0-5a：prev_hash 唯一索引——并发读-写链头即便绕过事务也会被写失败拦住（SQLite 唯一索引允许多个 NULL，
       // 因此旧链外历史行不受影响）。已有分叉的历史库无法建索引：记入元数据，由 verifyAuditChain 报出。
@@ -930,6 +1127,71 @@ export class KnowledgeStore {
         closed_at TEXT
       ) STRICT;
       CREATE INDEX IF NOT EXISTS krr_target ON knowledge_revalidation_requests(knowledge_id,revision,state);
+      -- KNW-26：变更事件的影响索引——有范围重评的持久化依据；受影响知识以 PENDING_VALIDATION 待验证。
+      CREATE TABLE IF NOT EXISTS knowledge_impact_index(
+        org_id TEXT NOT NULL DEFAULT 'default',
+        region TEXT NOT NULL DEFAULT 'default',
+        impact_id TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        change_kind TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        affected_release_ids TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('PENDING_VALIDATION','REVALIDATED','DISMISSED')),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(org_id,impact_id)
+      ) STRICT;
+      -- v19：kii_natural 在下方租户键迁移后重建（旧库此刻可能还是无 org_id 的旧结构）。
+      CREATE INDEX IF NOT EXISTS kii_status ON knowledge_impact_index(status);
+      -- KNW-28：撤回墓碑——撤回后该发布不可再读的审计事实。一行对应一条被失效的发布条目，
+      -- (release_id,knowledge_id,revision) 唯一，重复撤回幂等；watermark=撤回时刻库内该知识最高修订；
+      -- recipients=发布受众+租户标识；in_flight_blocks=本次失效的发布条目清单（库内看不到 Run）；
+      -- cache_invalidated=0：库内无发布指针/条目缓存，也无按发布建立的检索索引，撤回靠台账读取期失效。
+      CREATE TABLE IF NOT EXISTS knowledge_release_tombstones(
+        tombstone_id TEXT PRIMARY KEY,
+        release_id TEXT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        audience TEXT NOT NULL,
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        watermark INTEGER NOT NULL,
+        recipients TEXT NOT NULL,
+        in_flight_blocks TEXT NOT NULL,
+        cache_invalidated INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        code TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS krt_natural ON knowledge_release_tombstones(release_id,knowledge_id,revision);
+      CREATE INDEX IF NOT EXISTS krt_release ON knowledge_release_tombstones(release_id);
+      -- v20（KNW-30）：分诊决定持久化——个案分诊类别、分诊主体与独立性、批准计划、依据，
+      -- 以及采用四项前提（缺省 0=未满足）。case_id 唯一：重复登记覆盖最新决定，created_at 保留首次。
+      CREATE TABLE IF NOT EXISTS knowledge_triage_decisions(
+        case_id TEXT PRIMARY KEY,
+        category TEXT NOT NULL,
+        decided_by_subject TEXT NOT NULL,
+        decided_by_independent INTEGER NOT NULL,
+        plan_id TEXT NOT NULL,
+        reasons_json TEXT NOT NULL,
+        deprojected INTEGER NOT NULL DEFAULT 0,
+        deduplicated INTEGER NOT NULL DEFAULT 0,
+        independently_verified INTEGER NOT NULL DEFAULT 0,
+        audience_published INTEGER NOT NULL DEFAULT 0,
+        decided_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      -- KNW-26：文控源↔知识记录映射——导入/发布路径登记引用，来源换版时据此反查受影响 knowledge@revision。
+      -- 与 knowledge_source_links（分片回链）分表：本表按知识修订挂来源，主键天然幂等。
+      CREATE TABLE IF NOT EXISTS knowledge_source_record_links(
+        knowledge_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        source_id TEXT NOT NULL,
+        source_revision INTEGER NOT NULL,
+        linked_at TEXT NOT NULL,
+        PRIMARY KEY(knowledge_id, revision, source_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS ksrl_source ON knowledge_source_record_links(source_id);
       -- 运行→知识版本的聚合使用账（只有 runId/目标/结局枚举；无业务内容、无项目标识）。
       -- 控制面在 Run 终态时推送，评估报告据此计算失败率，不再谎称需要“未读的历史”。
       CREATE TABLE IF NOT EXISTS knowledge_run_usage(
@@ -984,6 +1246,22 @@ export class KnowledgeStore {
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS knowledge_asset_versions_digest
         ON knowledge_asset_versions(owner_plugin_id,org_id,region,asset_id);`);
+      // v19（STG-08）：影响索引补租户键并重建主键/自然键（旧行按所属修订回填）。
+      if (!tableColumns('knowledge_impact_index').has('org_id')) {
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_impact_index_v18;
+          ALTER TABLE knowledge_impact_index RENAME TO knowledge_impact_index_v18;
+          CREATE TABLE knowledge_impact_index(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',impact_id TEXT NOT NULL,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,change_kind TEXT NOT NULL,scope TEXT NOT NULL,affected_release_ids TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('PENDING_VALIDATION','REVALIDATED','DISMISSED')),created_at TEXT NOT NULL,PRIMARY KEY(org_id,impact_id)) STRICT;
+          INSERT INTO knowledge_impact_index(org_id,region,impact_id,knowledge_id,revision,change_kind,scope,affected_release_ids,status,created_at)
+            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),i.impact_id,i.knowledge_id,i.revision,i.change_kind,i.scope,i.affected_release_ids,i.status,i.created_at
+            FROM knowledge_impact_index_v18 i LEFT JOIN knowledge_revisions r ON r.id=i.knowledge_id AND r.revision=i.revision;
+          DROP TABLE knowledge_impact_index_v18;
+          CREATE INDEX IF NOT EXISTS kii_status ON knowledge_impact_index(status);`);
+      }
+      this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS kii_natural ON knowledge_impact_index(org_id,knowledge_id,revision,change_kind);');
+      // KNW-13：七类知识使用事实账本（只新增表，不改既有表）。
+      applyUsageFactLedgerSchema(this.db);
+      // KNW-05：学习预算表（只新增表，不改既有表）；与懒加载路径同一建表函数。
+      applyLearningBudgetSchema(this.db);
       // v9：撤回台账补结构化原因码；旧行为 NULL，读取按 OTHER 解释。
       const withdrawalColumns = new Set(
         (this.db.prepare('PRAGMA table_info(knowledge_release_withdrawals)').all() as Array<{ name: string }>).map((row) => row.name),
@@ -1015,8 +1293,8 @@ export class KnowledgeStore {
           body: string;
         }>;
         const insertFts = this.db.prepare('INSERT INTO knowledge_fts(id,revision,text) VALUES(?,?,?)');
-        const tagStmt = this.db.prepare('INSERT OR IGNORE INTO knowledge_tags(id,revision,facet,value) VALUES(?,?,?,?)');
-        const insertTag: TagWriter = (id, revision, facet, value) => tagStmt.run(id, revision, facet, value);
+        const tagStmt = this.db.prepare('INSERT OR IGNORE INTO knowledge_tags(org_id,region,id,revision,facet,value) VALUES(?,?,?,?,?,?)');
+        const insertTag: TagWriter = (orgId, region, id, revision, facet, value) => tagStmt.run(orgId, region, id, revision, facet, value);
         for (const row of rows) {
           const body = normalizeDraft(JSON.parse(String(row.body)));
           if (fts && !ftsExisted) insertFts.run(row.id, Number(row.revision), searchText(body));
@@ -1033,6 +1311,32 @@ export class KnowledgeStore {
       // v18（KNW-22 消费数据面）：revision_lifecycles 与 consumption_licenses 表，只新增，不动既有表。
       applyConsumptionSchema(this.db);
       this.consumption = createConsumptionStore(this.db);
+      // KNW-11：具名业务负责人绑定表，只新增，不动既有表。
+      applyBusinessOwnerSchema(this.db);
+      this.businessOwners = createBusinessOwnerBindingStore(this.db);
+      // KNW-03 / PLT-01：Work 权威基线与角色上下文登记（与 baseline/work-baseline-schema.ts 的
+      // 懒建 DDL 同口径）；CREATE TABLE/INDEX IF NOT EXISTS，重复执行无副作用。
+      this.db.exec(`CREATE TABLE IF NOT EXISTS work_baselines(
+        work_id TEXT NOT NULL,
+        baseline_version INTEGER NOT NULL,
+        source_run_id TEXT NOT NULL,
+        edc_declaration TEXT,
+        projection_digest TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        baseline_extra TEXT,
+        PRIMARY KEY(work_id, baseline_version)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS work_baseline_bindings(
+        work_id TEXT NOT NULL,
+        baseline_version INTEGER NOT NULL,
+        role_id TEXT NOT NULL,
+        binding_ref TEXT NOT NULL,
+        context_digest TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY(work_id, baseline_version, role_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS work_baselines_lookup
+        ON work_baselines(work_id, baseline_version);`);
       this.db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`);
     } catch (error) {
       this.db.close();
@@ -1262,6 +1566,18 @@ export class KnowledgeStore {
     this.assertAuditWritable();
     const encoded = canonical(details);
     this.transaction(() => {
+      // v19（STG-08）：事件带租户键——租户取所属修订（知识 id 全局唯一归属一个租户）；
+      // 共享种子/无归属旧行落 'default'。去重键与写入键都含 org_id，跨租户同 id 不互相吞掉。
+      const tenantRow = this.db
+        .prepare('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?')
+        .get(id, revision) as { org_id: string | null; region: string | null } | undefined;
+      const orgId = tenantRow?.org_id ?? 'default', region = tenantRow?.region ?? 'default';
+      // KNW-OOO-01：事件按来源+逻辑序号去重——(org,id,revision,operation,details) 已落库时直接返回，
+      // 不追加行、不推进链头。details 按写入时的 canonical 编码比较（与下面 INSERT 用同一表达式）。
+      const duplicate = this.db
+        .prepare('SELECT 1 FROM knowledge_events WHERE org_id=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1')
+        .get(orgId, id, revision, operation, encoded);
+      if (duplicate !== undefined) return;
       const prev = this.db
         .prepare('SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1')
         .get() as { id: string; revision: number; operation: string; details: string; created_at: string; prev_hash: string | null } | undefined;
@@ -1277,11 +1593,18 @@ export class KnowledgeStore {
         const bumped = Date.parse(prev.created_at);
         if (Number.isFinite(bumped)) now = new Date(bumped + 1).toISOString();
       }
-      const inserted = this.db
-        .prepare('INSERT INTO knowledge_events(id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?)')
-        .run(id, revision, operation, encoded, now, prevHash);
+      // v19：sequence 不再是 SQLite rowid 自增列（主键改为 (org_id,sequence)），改为显式分配：
+      // 取「表内最大序号」与「只增高水位」的较大者 +1。BEGIN IMMEDIATE 保证单写者；删尾行后
+      // 高水位仍挡住序号复用（与 AUTOINCREMENT 同一语义，校验口径不变）。
+      const highWater = Number(
+        (this.db.prepare("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'").get() as { value: string } | undefined)?.value ?? 0,
+      );
+      const maxSequence = Number((this.db.prepare('SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events').get() as { n: number }).n);
+      const sequence = Math.max(highWater, maxSequence) + 1;
+      this.db
+        .prepare('INSERT INTO knowledge_events(org_id,region,sequence,id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(orgId, region, sequence, id, revision, operation, encoded, now, prevHash);
       // P0-5c：序号高水位只增。锚点/校验以它判定尾部是否被删或序号是否被复用。
-      const sequence = Number(inserted.lastInsertRowid);
       this.db
         .prepare(
           `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)
@@ -1596,7 +1919,10 @@ export class KnowledgeStore {
       (body.pluginId ?? null) !== row.plugin_id ||
       (body.projectId ?? null) !== row.project_id ||
       (body.orgId ?? null) !== (row.org_id ?? null) ||
-      (body.region ?? null) !== (row.region ?? null)
+      (body.region ?? null) !== (row.region ?? null) ||
+      (body.evidenceAttributes?.edcFamily ?? null) !== (row.edc_family ?? null) ||
+      (body.evidenceAttributes?.phase ?? null) !== (row.phase ?? null) ||
+      (body.evidenceAttributes?.studyType ?? null) !== (row.study_type ?? null)
     )
       throw new Error('KNOWLEDGE_RECORD_CHANGED');
     return {
@@ -1871,13 +2197,16 @@ export class KnowledgeStore {
         previous.orgId !== body.orgId || previous.region !== body.region)
     )
       throw new Error('KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID');
+    // KNW-27：同一方法同 ID 更新只能建新修订；适用边界（appliesTo）不同必须另建变体/新 ID，
+    // 不得用同一 ID 的新修订覆盖原适用面（比较口径见 applicability/boundary）。
+    if (previous && !sameApplicabilityBoundary(previous, body)) throw new Error('KNOWLEDGE_VARIANT_REQUIRES_NEW_ID');
     const hash = digest(body);
     if (previous?.contentDigest === hash) return previous;
     const revision = expectedRevision + 1,
       createdAt = new Date().toISOString();
     this.db
       .prepare(
-        "INSERT INTO knowledge_revisions(id,revision,digest,state,scope,plugin_id,project_id,body,created_at,org_id,region) VALUES(?,?,?,'CANDIDATE',?,?,?,?,?,?,?)",
+        "INSERT INTO knowledge_revisions(id,revision,digest,state,scope,plugin_id,project_id,body,created_at,org_id,region,edc_family,phase,study_type) VALUES(?,?,?,'CANDIDATE',?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         body.knowledgeId,
@@ -1890,12 +2219,24 @@ export class KnowledgeStore {
         createdAt,
         body.orgId ?? null,
         body.region ?? null,
+        body.evidenceAttributes?.edcFamily ?? null,
+        body.evidenceAttributes?.phase ?? null,
+        body.evidenceAttributes?.studyType ?? null,
       );
     if (this.ftsEnabled)
       this.db.prepare('INSERT INTO knowledge_fts(id,revision,text) VALUES(?,?,?)').run(body.knowledgeId, revision, searchText(body));
-    const tagStmt = this.db.prepare('INSERT OR IGNORE INTO knowledge_tags(id,revision,facet,value) VALUES(?,?,?,?)');
-    insertTags((id, revision, facet, value) => tagStmt.run(id, revision, facet, value), body.knowledgeId, revision, body);
+    const tagStmt = this.db.prepare('INSERT OR IGNORE INTO knowledge_tags(org_id,region,id,revision,facet,value) VALUES(?,?,?,?,?,?)');
+    insertTags((orgId, region, id, revision, facet, value) => tagStmt.run(orgId, region, id, revision, facet, value), body.knowledgeId, revision, body);
     this.event(body.knowledgeId, revision, 'CANDIDATE_CAPTURED', { contentDigest: hash });
+    // KNW-26：翻译版本变更（i18n.translation 变化）是变更事件——落影响索引并复用重评队列。
+    if (previous !== undefined && translationIdentity(previous) !== translationIdentity(body))
+      this.recordChangeImpact({
+        knowledgeId: body.knowledgeId,
+        revision,
+        changeKind: 'TRANSLATION_CHANGED',
+        actor: 'system:knowledge-write',
+        affectedRevision: previous.revision,
+      });
     return { ...body, revision, contentDigest: hash, state: 'CANDIDATE', createdAt };
   }
   setState(id: string, revision: number, state: State, details: unknown): void {
@@ -2099,6 +2440,159 @@ export class KnowledgeStore {
       .run(at, requestId);
     if (Number(result.changes) !== 1) throw new Error('KNOWLEDGE_REVALIDATION_NOT_OPEN');
   }
+  // ── KNW-26：影响索引（有范围重评） ────────────────────────────────────────
+  /** 同一 (tenant, knowledge, revision, changeKind) 只记一条影响；重复变更事件返回原行，不追加第二条事实。 */
+  impactIndexInsert(value: ImpactIndexRow): { record: ImpactIndexRow; duplicate: boolean } {
+    // 调用方未显式给租户时，按所属修订回填（发布撤回等路径只带 knowledge@revision）。
+    const revisionTenant = value.orgId === undefined || value.region === undefined
+      ? (this.db.prepare('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?').get(value.knowledgeId, value.revision) as
+          | { org_id: string | null; region: string | null }
+          | undefined)
+      : undefined;
+    const orgId = value.orgId ?? revisionTenant?.org_id ?? 'default', region = value.region ?? revisionTenant?.region ?? 'default';
+    const existing = this.db
+      .prepare('SELECT * FROM knowledge_impact_index WHERE org_id=? AND knowledge_id=? AND revision=? AND change_kind=?')
+      .get(orgId, value.knowledgeId, value.revision, value.changeKind);
+    if (existing) return { record: decodeImpactIndex(existing as Record<string, unknown>), duplicate: true };
+    this.db
+      .prepare('INSERT INTO knowledge_impact_index(org_id,region,impact_id,knowledge_id,revision,change_kind,scope,affected_release_ids,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(
+        orgId,
+        region,
+        value.impactId,
+        value.knowledgeId,
+        value.revision,
+        value.changeKind,
+        canonical(value.scope),
+        canonical(value.affectedReleaseIds),
+        value.status,
+        value.createdAt,
+      );
+    return { record: value, duplicate: false };
+  }
+  /** KNW-26：文控源登记——复用 registry 同口径校验与去重，直接写本库连接（不另开 SQLite 文件）。
+   *  换版影响经 impact 交给本 store 的影响索引；未装配时只登记。 */
+  registerSource(source: SourceRegistration, actor: string, impact?: SourceChangeImpactSink): SourceRegistrationResult {
+    return registerSource(this.db, source, actor, impact);
+  }
+  /** KNW-19：通用 taxonomy 写入面（登记/读取/解析）——直接写本库连接，命名空间隔离在 terms.ts。 */
+  registerTaxonomyTerm(term: TaxonomyTermInput, actor: string): void {
+    registerTerm(this.db, term, actor);
+  }
+  listTaxonomyTerms(query: ListTermsQuery): TaxonomyTermView[] {
+    return listTerms(this.db, query);
+  }
+  resolveTaxonomyTerm(query: ResolveTermQuery): TermResolution {
+    return resolveTaxonomyTermValue(this.db, query);
+  }
+  /** PRJ-05：项目档案人工更正——新修订 + profile_audit 留痕 + 学习信号同事务写入。 */
+  applyProfileCorrection(input: ProfileCorrectionInput): ProfileCorrectionResult {
+    return applyProfileCorrectionValue(this.db, input);
+  }
+  profileAuditRows(projectId: string, options: { limit?: number } = {}): ProfileAuditRow[] {
+    return profileAuditValue(this.db, projectId, options);
+  }
+  /** KNW-26：文控源↔知识记录映射（KNW-20 来源登记的换版接入点）——导入/发布路径登记引用；
+   *  换版时 registry.registerSource 按 sourceId 反查受影响 knowledge@revision 再落影响索引。
+   *  同一 (knowledge_id, revision, source_id) 幂等 upsert，只更新 source_revision 与登记时刻。 */
+  linkKnowledgeSource(input: { knowledgeId: string; revision: number; sourceId: string; sourceRevision: number }): void {
+    this.db
+      .prepare(`INSERT INTO knowledge_source_record_links(knowledge_id,revision,source_id,source_revision,linked_at) VALUES(?,?,?,?,?)
+        ON CONFLICT(knowledge_id,revision,source_id) DO UPDATE SET source_revision=excluded.source_revision, linked_at=excluded.linked_at`)
+      .run(input.knowledgeId, input.revision, input.sourceId, input.sourceRevision, new Date().toISOString());
+  }
+  /** 读取引用某来源的全部知识修订（来源换版的影响范围）；调用方负责租户范围判定。 */
+  knowledgeLinkedToSource(sourceId: string): Array<{ knowledgeId: string; revision: number }> {
+    const rows = this.db
+      .prepare('SELECT knowledge_id, revision FROM knowledge_source_record_links WHERE source_id=? ORDER BY knowledge_id, revision')
+      .all(sourceId);
+    const links: Array<{ knowledgeId: string; revision: number }> = [];
+    for (const row of rows) {
+      const revision = row.revision;
+      if (typeof revision === 'number') links.push({ knowledgeId: String(row.knowledge_id), revision });
+    }
+    return links;
+  }
+  /** KNW-26：变更事件（套件换版、翻译版本等）落影响索引并发重评请求——与 feedback-ledger.requestRevalidation
+   *  写同一张 knowledge_revalidation_requests 表与同一个 REVALIDATION_REQUESTED 事件；库层没有操作者主体，
+   *  requestedBy 固定为系统写者标识，不冒充操作者治理动作。影响范围取记录自身的区域/项目，
+   *  受影响发布按「仍 CURRENT 且引用同一 knowledge@revision」逐条计算（与撤回同口径）。 */
+  recordChangeImpact(input: {
+    knowledgeId: string;
+    revision: number;
+    changeKind: ImpactChangeKind;
+    /** 发起变更的系统写者标识：来自服务代码，不来自调用方输入。 */
+    actor: string;
+    /** 受影响发布的引用修订：缺省取本次修订；翻译版本变更指向被替代的旧修订。 */
+    affectedRevision?: number;
+  }): boolean {
+    const record = this.get(input.knowledgeId, input.revision);
+    if (!record) return false;
+    const tenant = { orgId: record.orgId, region: record.region };
+    const affectedReleaseIds = record.pluginId === undefined
+      ? []
+      : this.releasesList(tenant, record.pluginId, { state: 'CURRENT' })
+          .filter((other) => other.entries.some((entry) => entry.knowledgeId === input.knowledgeId
+            && entry.revision === (input.affectedRevision ?? input.revision)))
+          .map((other) => other.releaseId);
+    const written = this.impactIndexInsert({
+      orgId: record.orgId ?? 'default',
+      region: record.region ?? 'default',
+      impactId: randomUUID(),
+      knowledgeId: input.knowledgeId,
+      revision: input.revision,
+      changeKind: input.changeKind,
+      scope: {
+        audiences: [],
+        regions: record.region !== undefined ? [record.region] : [],
+        projects: record.projectId !== undefined && record.projectId !== '' ? [record.projectId] : [],
+      },
+      affectedReleaseIds,
+      status: 'PENDING_VALIDATION',
+      createdAt: new Date().toISOString(),
+    });
+    // 共享记录没有插件归属，重评队列按插件+租户过滤，因此只记影响索引、不发插件域请求。
+    if (record.pluginId !== undefined) {
+      const request = this.revalidationInsert({
+        requestId: randomUUID(),
+        orgId: record.orgId ?? '',
+        region: record.region ?? '',
+        pluginId: record.pluginId,
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
+        reasonCode: 'OUTDATED',
+        note: input.changeKind,
+        requestedBy: input.actor,
+        state: 'OPEN',
+        createdAt: new Date().toISOString(),
+      });
+      if (!request.duplicate) {
+        this.event(input.knowledgeId, input.revision, 'REVALIDATION_REQUESTED', {
+          requestId: request.record.requestId,
+          reasonCode: 'OUTDATED',
+          requestedBy: input.actor,
+        });
+      }
+    }
+    return !written.duplicate;
+  }
+  /** 影响索引查询：按租户/知识/修订/状态过滤；未给租户时保持全局视图（调用方负责租户范围判定）。 */
+  impactIndexList(
+    options: { orgId?: string; region?: string; knowledgeId?: string; revision?: number; status?: ImpactIndexStatus; limit?: number } = {},
+  ): ImpactIndexRow[] {
+    const clauses: string[] = [];
+    const args: SQLInputValue[] = [];
+    if (options.orgId !== undefined) { clauses.push('org_id=?'); args.push(options.orgId); }
+    if (options.region !== undefined) { clauses.push('region=?'); args.push(options.region); }
+    if (options.knowledgeId !== undefined) { clauses.push('knowledge_id=?'); args.push(options.knowledgeId); }
+    if (options.revision !== undefined) { clauses.push('revision=?'); args.push(options.revision); }
+    if (options.status !== undefined) { clauses.push('status=?'); args.push(options.status); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(`SELECT * FROM knowledge_impact_index ${where} ORDER BY created_at DESC, impact_id DESC LIMIT ?`)
+      .all(...args, options.limit ?? 100) as Array<Record<string, unknown>>;
+    return rows.map(decodeImpactIndex);
+  }
   runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void {
     const stmt = this.db.prepare(
       'INSERT INTO knowledge_run_usage(run_id,knowledge_id,revision,outcome,recorded_at) VALUES(?,?,?,?,?) ' +
@@ -2120,6 +2614,19 @@ export class KnowledgeStore {
     }
     counts.failureRate = counts.runs > 0 ? counts.failed / counts.runs : null;
     return counts;
+  }
+  /** KNW-05：学习预算闸（作用域 = 租户|区域|插件）。表按需自建；CAS 扣减见 learning-budget-schema.ts。 */
+  learningBudgetGate(scopeId: string, totalCases: number, capPct = 20): LearningBudgetGate {
+    applyLearningBudgetSchema(this.db);
+    return createLearningBudgetGate(this.db, { scopeId, totalCases, capPct });
+  }
+  /** KNW-13：一条知识使用事实入账（幂等：fact_id 主键 + 自然键唯一索引，重复写返回 false）。 */
+  usageFactRecord(fact: UsageFact): boolean {
+    return createUsageFactLedger(this.db).record(fact);
+  }
+  /** KNW-13：按 Run 读回使用事实（只读，含缺观测的未知事实）。 */
+  usageFactsFor(runId: string): UsageFact[] {
+    return createUsageFactLedger(this.db).list(runId);
   }
   /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
   runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void {
@@ -2449,17 +2956,31 @@ export class KnowledgeStore {
       recordedAt: String(row.recorded_at),
     }));
   }
-  /** 引用台账：同一 Run 对同一修订的引用幂等。 */
-  recordCitation(value: CitationRecord): 'new' | 'existing' {
+  /** 引用台账：同一 (tenant, Run, 修订) 的引用幂等。 */
+  recordCitation(value: CitationRecord, tenant: { orgId?: string; region?: string } = {}): 'new' | 'existing' {
     const result = this.db
       .prepare(
-        'INSERT OR IGNORE INTO knowledge_citations(run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at) VALUES(?,?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO knowledge_citations(org_id,region,run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at) VALUES(?,?,?,?,?,?,?,?,?)',
       )
-      .run(value.runId, value.snapshotDigest, value.knowledgeId, value.revision, value.contentDigest, value.citedBy, value.citedAt);
+      .run(
+        tenant.orgId ?? 'default',
+        tenant.region ?? 'default',
+        value.runId,
+        value.snapshotDigest,
+        value.knowledgeId,
+        value.revision,
+        value.contentDigest,
+        value.citedBy,
+        value.citedAt,
+      );
     return Number(result.changes) ? 'new' : 'existing';
   }
-  citationsForRun(runId: string): CitationRecord[] {
-    return (this.db.prepare('SELECT * FROM knowledge_citations WHERE run_id=? ORDER BY knowledge_id,revision').all(runId) as Array<
+  citationsForRun(runId: string, tenant: { orgId?: string; region?: string } = {}): CitationRecord[] {
+    const clauses = ['run_id=?'];
+    const args: SQLInputValue[] = [runId];
+    if (tenant.orgId !== undefined) { clauses.push('org_id=?'); args.push(tenant.orgId); }
+    if (tenant.region !== undefined) { clauses.push('region=?'); args.push(tenant.region); }
+    return (this.db.prepare(`SELECT * FROM knowledge_citations WHERE ${clauses.join(' AND ')} ORDER BY knowledge_id,revision`).all(...args) as Array<
       Record<string, unknown>
     >).map((row) => ({
       runId: String(row.run_id),
@@ -2650,6 +3171,13 @@ export class KnowledgeStore {
   }
   learningCaseGet(caseId: string): LearningCaseRecord | undefined {
     const row = this.db.prepare('SELECT * FROM learning_cases WHERE case_id=?').get(caseId);
+    return row ? decodeCase(row as Record<string, unknown>) : undefined;
+  }
+  /** U-05：按候选 knowledgeId 反查来源个案（提案 JSON 内的绑定，无新列/新 schema 版本）。 */
+  learningCaseByKnowledgeId(knowledgeId: string): LearningCaseRecord | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM learning_cases WHERE json_extract(proposal,'$.knowledgeId')=? LIMIT 1")
+      .get(knowledgeId);
     return row ? decodeCase(row as Record<string, unknown>) : undefined;
   }
   learningCasesList(
@@ -2975,18 +3503,95 @@ export class KnowledgeStore {
     if (Number(result.changes) !== 1) throw new Error('RELEASE_VERSION_STALE');
     return { releaseId, version: expectedVersion + 1, manifestDigest };
   }
-  /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）。 */
+  /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）；
+   *  同一事务内写 KNW-28 墓碑，记录水位、在途阻断（发布条目清单）与接收者。 */
   releaseWithdraw(releaseId: string, entries: KnowledgeReleaseEntry[], reason: string, code: RevocationCode = 'OTHER'): void {
     this.transaction(() => {
       const withdrawnAt = new Date().toISOString();
       this.db.prepare("UPDATE knowledge_releases SET state='WITHDRAWN' WHERE release_id=? AND state='CURRENT'").run(releaseId);
-      const row = this.db.prepare('SELECT state FROM knowledge_releases WHERE release_id=?').get(releaseId);
+      const row = this.db
+        .prepare('SELECT state,org_id,region,audience FROM knowledge_releases WHERE release_id=?')
+        .get(releaseId) as { state: unknown; org_id: unknown; region: unknown; audience: unknown } | undefined;
       if (!row || String(row.state) !== 'WITHDRAWN') throw new Error('RELEASE_WITHDRAW_CONFLICT');
       const insert = this.db.prepare(
         'INSERT OR IGNORE INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?)',
       );
-      for (const entry of entries) insert.run(releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt);
+      const insertTombstone = this.db.prepare(
+        'INSERT OR IGNORE INTO knowledge_release_tombstones(tombstone_id,release_id,org_id,region,audience,knowledge_id,revision,watermark,recipients,in_flight_blocks,cache_invalidated,reason,code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      );
+      const watermarkStmt = this.db.prepare('SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=?');
+      const orgId = String(row.org_id ?? '');
+      const region = String(row.region ?? '');
+      const audience = String(row.audience);
+      // entries 不带受众字段：接收者取发布受众 + 租户标识，去重后落 JSON，不伪造 per-entry 接收者。
+      const recipients = Array.from(new Set([
+        audience,
+        ...(orgId ? [`org:${orgId}`] : []),
+        ...(region ? [`region:${region}`] : []),
+      ]));
+      // 知识库看不到 Run：在途阻断如实记为本次失效的发布条目数与 id，不谎称已阻断具体 Run。
+      const inFlightBlocks = canonical({
+        runBlocking: 'UNAVAILABLE',
+        releaseEntryCount: entries.length,
+        releaseEntries: entries.map((entry) => ({ knowledgeId: entry.knowledgeId, revision: entry.revision })),
+      });
+      for (const entry of entries) {
+        insert.run(releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt);
+        const maxRev = watermarkStmt.get(entry.knowledgeId) as { rev: unknown } | undefined;
+        const watermark = maxRev?.rev === null || maxRev?.rev === undefined ? entry.revision : Number(maxRev.rev);
+        // cache_invalidated=0：库内没有发布指针/条目缓存，也没有按发布建立的检索索引；
+        // 撤回由台账在读取期失效（service.searchPinned/bind），因此没有可清理的缓存行。
+        insertTombstone.run(
+          randomUUID(), releaseId, orgId, region, audience, entry.knowledgeId, entry.revision, watermark,
+          canonical(recipients), inFlightBlocks, 0, reason, code, withdrawnAt,
+        );
+      }
     });
+  }
+  /** KNW-28：撤回墓碑查询；不传 releaseId 时返回全部（按撤回时间倒序）。 */
+  releaseTombstones(releaseId?: string): ReleaseTombstoneRow[] {
+    const rows = releaseId === undefined
+      ? this.db.prepare('SELECT * FROM knowledge_release_tombstones ORDER BY created_at DESC,tombstone_id').all()
+      : this.db.prepare('SELECT * FROM knowledge_release_tombstones WHERE release_id=? ORDER BY tombstone_id').all(releaseId);
+    return (rows as Array<Record<string, unknown>>).map(decodeReleaseTombstone);
+  }
+  /** KNW-30：分诊决定登记（UPSERT）——同一 caseId 重复登记覆盖为最新决定；created_at 保留首次落库时刻。 */
+  triageDecisionUpsert(record: TriageDecisionRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_triage_decisions(case_id,category,decided_by_subject,decided_by_independent,plan_id,reasons_json,deprojected,deduplicated,independently_verified,audience_published,decided_at,created_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(case_id) DO UPDATE SET
+           category=excluded.category,
+           decided_by_subject=excluded.decided_by_subject,
+           decided_by_independent=excluded.decided_by_independent,
+           plan_id=excluded.plan_id,
+           reasons_json=excluded.reasons_json,
+           deprojected=excluded.deprojected,
+           deduplicated=excluded.deduplicated,
+           independently_verified=excluded.independently_verified,
+           audience_published=excluded.audience_published,
+           decided_at=excluded.decided_at`,
+      )
+      .run(
+        record.caseId,
+        record.category,
+        record.decidedBy.subject,
+        record.decidedBy.independent ? 1 : 0,
+        record.planId,
+        canonical(record.reasons),
+        record.deprojected ? 1 : 0,
+        record.deduplicated ? 1 : 0,
+        record.independentlyVerified ? 1 : 0,
+        record.audiencePublished ? 1 : 0,
+        record.at,
+        record.createdAt,
+      );
+  }
+  /** KNW-30：按个案读分诊决定；无记录时返回 undefined（调用方保持既有行为，不猜）。 */
+  triageDecisionGet(caseId: string): TriageDecisionRow | undefined {
+    const row = this.db.prepare('SELECT * FROM knowledge_triage_decisions WHERE case_id=?').get(caseId);
+    return row ? decodeTriageDecision(row as Record<string, unknown>) : undefined;
   }
   /** 撤回台账查询：任何发布撤回过该 (knowledgeId, revision) 即失效——同一记录在同一租户内是同一事实。 */
   releaseWithdrawal(knowledgeId: string, revision: number): { releaseId: string; reason: string; code: RevocationCode } | undefined {

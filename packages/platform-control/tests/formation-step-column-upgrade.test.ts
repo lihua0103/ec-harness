@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 
 const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
 
@@ -46,7 +46,7 @@ test('reopening an existing v7 store adds the missing escalation_level column', 
     const roBefore = readonly(path);
     try {
       assert.equal(columnNames(roBefore, 'formation_steps').includes('escalation_level'), false);
-      assert.equal(Number((roBefore.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), 7);
+      assert.equal(Number((roBefore.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
     } finally {
       roBefore.close();
     }
@@ -56,7 +56,7 @@ test('reopening an existing v7 store adds the missing escalation_level column', 
     const roAfter = readonly(path);
     try {
       assert.equal(columnNames(roAfter, 'formation_steps').includes('escalation_level'), true);
-      assert.equal(Number((roAfter.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), 7);
+      assert.equal(Number((roAfter.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
     } finally {
       roAfter.close();
     }

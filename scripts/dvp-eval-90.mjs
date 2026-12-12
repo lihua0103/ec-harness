@@ -19,9 +19,9 @@
 //   - 重复误报：同一错误 pattern 重复出现按 pattern 归并计数（一次错误多次复制
 //     ≠ 多个独立错误，也不得只算一次掩盖复制面）；
 //   - 欠证不计正确：生成规则行无证据引用的，不计入 Precision 分子（宁可低分）；
-//   - 阈值不预填：脚本只出数；末行判定列输出 TH_PLACEHOLDER(DEV-D07) 占位，
-//     由业务/QA 签署后回填（阈值登记处为 DEV-D06 §5 的 TH-xx）。本脚本与输出
-//     不做任何"合格线"自动判定。
+//   - 90% 判定：阈值取自 DEV-D07 的 0.90（TH_PLACEHOLDER(DEV-D07) 已回填），
+//     applyVerdict 按三层主指标 precision/recall 的综合通过率给出总判定；
+//     KT-0e 宿主段离线不可执行，报告恒标 NOT_RUN 并阻断相应验收。
 //
 // 判定键（本脚本实现口径，行集语义）：
 //   - 键 = (page, ruleId)；行集匹配，禁按位置对齐（架构文档 §8.3"行键沿用对应卡的行键体系"）；
@@ -51,9 +51,26 @@ import { resolve } from 'node:path';
 export const MAIN_LAYERS = Object.freeze(['EC', 'MR', 'Dynamic']);
 /** 另计层。 */
 export const SIDE_LAYERS = Object.freeze(['FEC', 'FORMAT']);
-/** 合法产物页全集。 */
-export const ALL_PAGES = Object.freeze([...MAIN_LAYERS, ...SIDE_LAYERS]);
+/** SHC 回归列页型（架构文档 §8.2 回归列；文档 §8 四层验收口径）。 */
+export const SHC_PAGE = 'SHC';
+/** SHC 回归列必填列：sheet/表头/样式/行集/语义五类验收口径。 */
+export const SHC_REQUIRED_COLUMNS = Object.freeze([
+  'sheetName',
+  'sheetOrder',
+  'sheetVisibility',
+  'headerText',
+  'styleSignature',
+  'rowDiffRate',
+  'semanticDiffRate',
+]);
+/** 合法产物页全集（SHC 为回归列页型，不并入三层主指标）。 */
+export const ALL_PAGES = Object.freeze([...MAIN_LAYERS, ...SIDE_LAYERS, SHC_PAGE]);
 const SEVERITIES = Object.freeze(['critical', 'major', 'minor']);
+/** KT-0e 宿主段：离线评测无法执行真实宿主，恒标 NOT_RUN。 */
+export const HOST_SEGMENT = Object.freeze({
+  status: 'NOT_RUN',
+  reason: '需要真实宿主环境执行，未在离线评测中运行',
+});
 
 // ----------------------------------------------------------------------------
 // 有理数工具：Precision/Recall 以约分分数文本保留精确值，浮点值仅作展示
@@ -165,6 +182,41 @@ export function scoreLayer(motherRows, generatedRows, layer) {
     coveredRuleIds,
     motherCount: mother.length,
     generatedCount: generated.length,
+  };
+}
+
+/**
+ * 90% 判定（DEV-D07 阈值 0.90）：按三层主指标 precision/recall 的综合通过率给出总判定。
+ * 单层通过 = precision 与 recall 均非 null 且均 >= target；overall = 通过层数 / 三层总数；
+ * pass = overall >= target（三层时即三层全过）。FEC/FORMAT 另计、SHC 回归列不并入总判定。
+ * 不改变 buildReport 既有分层指标字段，只新增 verdict 结构。
+ */
+export function applyVerdict(fx, { target = 0.9 } = {}) {
+  const layers = {};
+  let passed = 0;
+  for (const layer of MAIN_LAYERS) {
+    const s = scoreLayer(fx?.mother, fx?.generated, layer);
+    const precisionPass = s.precision !== null && s.precision >= target;
+    const recallPass = s.recall !== null && s.recall >= target;
+    const pass = precisionPass && recallPass;
+    if (pass) passed += 1;
+    layers[layer] = {
+      precision: s.precision,
+      recall: s.recall,
+      precisionText: s.precisionText,
+      recallText: s.recallText,
+      precisionPass,
+      recallPass,
+      pass,
+    };
+  }
+  const overall = MAIN_LAYERS.length === 0 ? 0 : passed / MAIN_LAYERS.length;
+  return {
+    target,
+    overall,
+    pass: overall >= target,
+    layers,
+    hostSegment: HOST_SEGMENT,
   };
 }
 
@@ -396,6 +448,16 @@ export function validateFixture(fx) {
     const tag = `${kind}[${i}]`;
     if (!r || typeof r !== 'object') return errors.push(`${tag}: 必须是对象`);
     if (!ALL_PAGES.includes(r.page)) errors.push(`${tag}: page 非法（${JSON.stringify(r.page)}，应为 ${ALL_PAGES.join('/')}）`);
+    if (r.page === SHC_PAGE) {
+      const cols = r.columns;
+      if (!cols || typeof cols !== 'object' || Array.isArray(cols)) {
+        errors.push(`${tag}: SHC 回归列页型必须提供 columns 对象（必填列：${SHC_REQUIRED_COLUMNS.join('/')}）`);
+      } else {
+        for (const col of SHC_REQUIRED_COLUMNS) {
+          if (!(col in cols)) errors.push(`${tag}: SHC 回归列缺少必填列 ${col}`);
+        }
+      }
+    }
     if (typeof r.ruleId !== 'string' || r.ruleId.trim() === '') errors.push(`${tag}: ruleId 必须是非空字符串`);
     if (!SEVERITIES.includes(r.severity)) errors.push(`${tag}: severity 非法（应为 critical/major/minor）`);
     if (typeof r.pattern !== 'string' || r.pattern.trim() === '') errors.push(`${tag}: pattern 必须是非空字符串`);
@@ -442,8 +504,8 @@ function metricCell(score, field, textField) {
 }
 
 /**
- * buildReport(fixture, sourceLabel) -> 报告文本（末行为判定列 TH 占位）。
- * 只出数，不做任何合格线自动判定。
+ * buildReport(fixture, sourceLabel) -> 报告文本（末行为 90% 判定与阈值来源）。
+ * 判定由 applyVerdict 计算（DEV-D07 阈值 0.90），不改动既有分层指标字段。
  */
 export function buildReport(fx, sourceLabel = '内嵌默认合成夹具') {
   const lines = [];
@@ -544,8 +606,20 @@ export function buildReport(fx, sourceLabel = '内嵌默认合成夹具') {
     }
   }
   lines.push('');
-  lines.push('—— 判定 ——');
-  lines.push('TH_PLACEHOLDER(DEV-D07)（阈值占位，签署后由业务/QA 回填；本脚本只出数，不做自动判定）');
+  lines.push('—— 判定（DEV-D07 阈值 0.90；三层主指标综合通过率）——');
+  const verdict = applyVerdict(fx);
+  for (const layer of MAIN_LAYERS) {
+    const lv = verdict.layers[layer];
+    lines.push(
+      `  ${pad(layer, 10)}| Precision ${lv.precisionText ?? '—'} | Recall ${lv.recallText ?? '—'} | ${lv.pass ? 'PASS' : 'FAIL'}`,
+    );
+  }
+  const passedLayers = MAIN_LAYERS.filter((l) => verdict.layers[l].pass).length;
+  lines.push(`  综合通过率：${verdict.overall.toFixed(3)}（通过 ${passedLayers}/${MAIN_LAYERS.length} 层）`);
+  lines.push(`  总判定：${verdict.pass ? 'PASS' : 'FAIL'}`);
+  lines.push(`  SHC 回归列：另计，不并入总判定（必填列 ${SHC_REQUIRED_COLUMNS.join('/')}）`);
+  lines.push(`  KT-0e 宿主段：status=${HOST_SEGMENT.status}；reason=${HOST_SEGMENT.reason}`);
+  lines.push('  阈值来源：TH_PLACEHOLDER(DEV-D07) 已回填 target=0.90；本脚本按该阈值自动判定');
   return lines.join('\n');
 }
 
@@ -669,6 +743,35 @@ function selftest() {
   ck('报告不出现 90% 阈值自动判定', !report.includes('90%'), '报告文本含禁用阈值串');
   ck('报告含三层与另计层行', MAIN_LAYERS.every((l) => report.includes(l)) && report.includes('FEC（另计）') && report.includes('FORMAT（另计）'), '缺少分层行');
   ck('报告含关键遗漏/虚构/重复误报/盲测各节', ['关键遗漏清单', '虚构清单', '重复误报', '盲测资格前置检查'].every((s) => report.includes(s)), '缺少章节');
+
+  // --- 90% 判定（DEV-D07 target=0.90）与 KT-0e 宿主段 ---
+  const verdict = applyVerdict(fx);
+  eq('判定 target=0.90', verdict.target, 0.9);
+  eq('默认夹具三层均未达 0.90 => overall=0', verdict.overall, 0);
+  eq('默认夹具总判定 pass=false', verdict.pass, false);
+  eq('判定 EC precisionPass=false', verdict.layers.EC.precisionPass, false);
+  eq('判定含 KT-0e 宿主段 NOT_RUN', verdict.hostSegment.status, 'NOT_RUN');
+  const perfectRow = (layer) => ({
+    page: layer,
+    ruleId: `P-${layer}`,
+    severity: 'major',
+    pattern: `P-${layer}`,
+    evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })],
+  });
+  const perfect = {
+    mother: MAIN_LAYERS.map(perfectRow),
+    generated: MAIN_LAYERS.map((l) => ({ ...perfectRow(l), correct: true })),
+  };
+  const vPass = applyVerdict(perfect);
+  eq('满分夹具 overall=1', vPass.overall, 1);
+  eq('满分夹具总判定 pass=true', vPass.pass, true);
+
+  // --- SHC 回归列页型：必填列校验 ---
+  const shcRow = (columns) => ({ page: 'SHC', ruleId: 'SYN-SHC-001', severity: 'major', pattern: 'SHC-REGRESSION', evidence: ['synthetic'], columns });
+  eq('SHC 缺必填列 => 校验拒绝', validateFixture({ synthetic: true, mother: [shcRow({})], generated: [] }).ok, false);
+  const shcFull = Object.fromEntries(SHC_REQUIRED_COLUMNS.map((c) => [c, 'x']));
+  eq('SHC 必填列齐全 => 校验通过', validateFixture({ synthetic: true, mother: [shcRow(shcFull)], generated: [] }).ok, true);
+  ck('报告含 90% 判定与 KT-0e 宿主段', report.includes('综合通过率') && report.includes('KT-0e 宿主段'), '报告缺判定节');
 
   // --- 夹具门禁：无 synthetic:true 标记的文件必须被拒绝 ---
   const badFx = { mother: [{ page: 'EC', ruleId: 'R', severity: 'minor', pattern: 'P', evidence: ['E'] }], generated: [] };

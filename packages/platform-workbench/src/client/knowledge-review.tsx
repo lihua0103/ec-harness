@@ -20,6 +20,28 @@ import {
 } from './knowledge-states.js'
 import { KnowledgeLensReadControl } from './knowledge-lens-result.js'
 
+/** U-05 审核面新增只读字段（服务端候选视图的可选扩展；旧行缺省不渲染）。 */
+type ReviewRowExtras = {
+  sourceCaseId?: string
+  syntheticCases?: Array<{ input: string; expected: string }>
+  hygiene?: Partial<Record<'LOCAL_PATH' | 'UNC_PATH' | 'EMAIL' | 'PHONE' | 'ID_NUMBER' | 'PROJECT_CODE', number>>
+  release?: { releaseId: string; pointerVersion: number; state: 'CURRENT' | 'WITHDRAWN'; withdrawnReason?: string }
+}
+
+/** U-05 导出验收回执：控制面返回 CSV 正文，浏览器侧用 Blob 触发下载（不新增写入口）。 */
+async function exportReviewReceipts(api: WorkbenchApi, candidateId: string): Promise<void> {
+  const csv = await api.exportKnowledgeReviewReceipts(candidateId)
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  try {
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `review-receipts-${candidateId}.csv`
+    anchor.click()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 /** 一行候选的只读展示 + 操作者验收命令（可选）+ 验证镜头读取入口（可选，KNW-10）。
  *  镜头读取只读取该候选的结构化发现与留痕证据，不展示候选正文。 */
 export function KnowledgeReviewRowItem({
@@ -34,6 +56,13 @@ export function KnowledgeReviewRowItem({
   api?: WorkbenchApi
 }) {
   const view = reviewRowView(row)
+  const extras = row as KnowledgeReviewRow & ReviewRowExtras
+  const [exportState, setExportState] = useState<'idle' | 'working' | 'error'>('idle')
+  const hygieneLine = extras.hygiene
+    ? Object.entries(extras.hygiene)
+        .map(([category, count]) => `${category}×${count}`)
+        .join('、') || '无命中'
+    : null
   return (
     <div className="ec-wb-row" data-testid="knowledge-review-row" data-lifecycle={row.lifecycle}>
       <span className="ec-wb-row-main">
@@ -43,6 +72,24 @@ export function KnowledgeReviewRowItem({
           {row.runId ? ` · 运行 ${row.runId}` : ' · 无来源 Run'}
         </small>
         <small className="ec-wb-muted">{view.validationText}</small>
+        {extras.sourceCaseId ? (
+          <small className="ec-wb-muted" data-testid="knowledge-review-source-case">来源个案：{extras.sourceCaseId}</small>
+        ) : null}
+        {extras.syntheticCases?.length ? (
+          <small className="ec-wb-muted" data-testid="knowledge-review-synthetic-cases">
+            合成用例：{extras.syntheticCases.map((item) => `${item.input} → ${item.expected}`).join('；')}
+          </small>
+        ) : null}
+        {hygieneLine ? (
+          <small className="ec-wb-muted" data-testid="knowledge-review-hygiene">卫生类别计数：{hygieneLine}</small>
+        ) : null}
+        {extras.release ? (
+          <small className="ec-wb-muted" data-testid="knowledge-review-release">
+            发布：{extras.release.state === 'CURRENT'
+              ? `生效（指针 v${extras.release.pointerVersion}）`
+              : `已撤回（指针 v${extras.release.pointerVersion}${extras.release.withdrawnReason ? `，${extras.release.withdrawnReason}` : ''}）`}
+          </small>
+        ) : null}
         {view.unverified ? <small className="ec-wb-muted">未验证：候选不进快照、对业务 Run 不可见。</small> : null}
         <small className="ec-wb-muted">验证通过不自动激活；是否可消费由受众指针发布决定。</small>
       </span>
@@ -56,6 +103,24 @@ export function KnowledgeReviewRowItem({
           提交验收命令
         </button>
       ) : null}
+      {api ? (
+        <button
+          type="button"
+          className="ec-wb-btn"
+          data-testid="knowledge-review-export"
+          disabled={exportState === 'working'}
+          onClick={() => {
+            setExportState('working')
+            void exportReviewReceipts(api, row.candidateId).then(
+              () => setExportState('idle'),
+              () => setExportState('error'),
+            )
+          }}
+        >
+          导出回执
+        </button>
+      ) : null}
+      {exportState === 'error' ? <small className="ec-wb-error-text" role="alert">回执导出失败</small> : null}
       {api ? <KnowledgeLensReadControl api={api} row={row} /> : null}
     </div>
   )

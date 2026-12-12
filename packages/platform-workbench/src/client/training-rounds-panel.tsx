@@ -15,13 +15,24 @@ import {
   type TrainingRoundKind,
   type TrainingRoundState,
   type TrainingRoundView,
+  type TrainingScoreColumn,
   type WorkbenchApi,
 } from '../api.js'
 import { closeRoundDecision, roundAdvanceDecision, type RoundDependencyFacts } from './training-states.js'
 import { TrainingWriteLines, useTrainingWrite } from './training-write.js'
-import { t, type Locale } from './i18n.js'
+import { t, type CopyKey, type Locale } from './i18n.js'
 
 const ROUND_KINDS: readonly TrainingRoundKind[] = ['R0', 'R1', 'R2', 'R3', 'R4', 'R5']
+
+/** 评分列三档（U-06）：缺省按回归列计。 */
+const SCORE_COLUMNS: readonly TrainingScoreColumn[] = ['baseline', 'regression', 'blind']
+
+/** 评分列的展示文案键：选项值仍是台账枚举，只有标签走 i18n。 */
+const COLUMN_LABEL_KEYS: Record<TrainingScoreColumn, CopyKey> = {
+  baseline: 'panel.training.column.baseline',
+  regression: 'panel.training.column.regression',
+  blind: 'panel.training.column.blind',
+}
 
 /** 各轮次可推进到的下一状态：与台账状态机一致，终态不再给目标。 */
 const ROUND_NEXT: Record<TrainingRoundState, TrainingRoundState[]> = {
@@ -76,6 +87,14 @@ function RoundRow({ round, active, locale, onSelect }: {
             ? t('panel.training.gatesClear', locale)
             : t('panel.training.missingGates', locale).replace('{gates}', round.missingGates.join(', '))}
         </small>
+        {Object.values(round.gateReasons ?? {}).length === 0
+          ? null
+          : (
+            <small className="ec-wb-muted" data-testid="training-round-gate-reasons">
+              {t('panel.training.gateReasonsLine', locale)
+                .replace('{reasons}', Object.values(round.gateReasons ?? {}).join(' · '))}
+            </small>
+          )}
       </span>
       <span className="ec-wb-row-actions">
         <span className="ec-wb-badge">{round.state}</span>
@@ -333,7 +352,7 @@ function RoundAuditRow({ locale, round, busy, onMark }: {
   )
 }
 
-/** 臂的绑定草稿：五项冻结指纹必填，快照摘要只在 ON 臂给出。 */
+/** 臂的绑定草稿：五项冻结指纹必填，快照摘要只在 ON 臂给出；column 缺省回归列。 */
 interface BindDraft {
   runId: string
   inputManifestDigest: string
@@ -342,6 +361,8 @@ interface BindDraft {
   modelRuntimeBundleDigest: string
   scorerVersion: string
   snapshotDigest: string
+  /** U-06 评分列（baseline/regression/blind），缺省按回归列计。 */
+  column?: string
 }
 
 const EMPTY_BIND: BindDraft = {
@@ -352,6 +373,7 @@ const EMPTY_BIND: BindDraft = {
   modelRuntimeBundleDigest: '',
   scorerVersion: '',
   snapshotDigest: '',
+  column: 'regression',
 }
 
 /** 绑定体：五项必填非空才可提交；快照只在给了内容时带上（OFF 臂带快照由台账拒绝）。 */
@@ -372,6 +394,7 @@ export function armBindingOf(draft: BindDraft): TrainingArmBinding | null {
     modelSelectionId: draft.modelSelectionId.trim(),
     modelRuntimeBundleDigest: draft.modelRuntimeBundleDigest.trim(),
     scorerVersion: draft.scorerVersion.trim(),
+    column: (draft.column ?? 'regression') as TrainingScoreColumn,
   }
   if (draft.snapshotDigest.trim() !== '') binding.snapshotDigest = draft.snapshotDigest.trim()
   return binding
@@ -440,6 +463,11 @@ function BindingFields({ locale, busy, draft, onChange }: {
           data-testid={`training-bind-${field}`}
           onChange={(event) => onChange(field, event.target.value)} />
       ))}
+      <select className="ec-wb-select" value={draft.column ?? 'regression'} disabled={busy}
+        aria-label={t('panel.training.scoreColumn', locale)} data-testid="training-bind-column"
+        onChange={(event) => onChange('column', event.target.value)}>
+        {SCORE_COLUMNS.map((column) => <option key={column} value={column}>{t(COLUMN_LABEL_KEYS[column], locale)}</option>)}
+      </select>
     </>
   )
 }
@@ -603,14 +631,16 @@ function ArmBindBlock({ locale, busy, arms, armId, draft, onArmId, onDraft, onBi
   )
 }
 
-/** 评分区：臂下拉、指标行与提交按钮。 */
-function ArmScoreBlock({ locale, busy, arms, armId, rows, onArmId, onRows, onSubmit }: {
+/** 评分区：臂下拉、评分列、指标行与提交按钮。 */
+function ArmScoreBlock({ locale, busy, arms, armId, column, rows, onArmId, onColumn, onRows, onSubmit }: {
   locale: Locale
   busy: boolean
   arms: readonly TrainingArmView[]
   armId: string
+  column: TrainingScoreColumn
   rows: { metric: string; value: string }[]
   onArmId(next: string): void
+  onColumn(next: TrainingScoreColumn): void
   onRows(next: { metric: string; value: string }[]): void
   onSubmit(): void
 }) {
@@ -618,6 +648,11 @@ function ArmScoreBlock({ locale, busy, arms, armId, rows, onArmId, onRows, onSub
     <>
       <p className="ec-wb-field-label">{t('panel.training.armScore', locale)}</p>
       <ArmSelect locale={locale} busy={busy} arms={arms} value={armId} testId="training-score-arm" onChange={onArmId} />
+      <select className="ec-wb-select" value={column} disabled={busy}
+        aria-label={t('panel.training.scoreColumn', locale)} data-testid="training-score-column"
+        onChange={(event) => onColumn(event.target.value as TrainingScoreColumn)}>
+        {SCORE_COLUMNS.map((item) => <option key={item} value={item}>{t(COLUMN_LABEL_KEYS[item], locale)}</option>)}
+      </select>
       <ScoreRows locale={locale} busy={busy} rows={rows} onChange={onRows} />
       <div className="ec-wb-form-actions">
         <button type="button" className="ec-wb-button" disabled={busy}
@@ -647,6 +682,7 @@ function ArmPanel({ api, round, locale, onChanged }: {
   const [bindArmId, setBindArmId] = useState('')
   const [scoreRows, setScoreRows] = useState<{ metric: string; value: string }[]>([{ metric: '', value: '' }])
   const [scoreArmId, setScoreArmId] = useState('')
+  const [scoreColumn, setScoreColumn] = useState<TrainingScoreColumn>('regression')
   const busy = write.busy !== ''
 
   /** 三类写操作共用一个收口：成功后重读，过期修订号由 write.run 处理。 */
@@ -658,7 +694,7 @@ function ArmPanel({ api, round, locale, onChanged }: {
     if (scoreArmId === '' || busy) return
     const body = armScoreOf(scoreRows)
     if (Object.keys(body).length === 0) { write.setError(t('panel.training.metricRequired', locale)); return }
-    submit('score', () => api.scoreTrainingArm(scoreArmId, body), t('panel.training.armScored', locale))
+    submit('score', () => api.scoreTrainingArm(scoreArmId, body, { column: scoreColumn }), t('panel.training.armScored', locale))
   }
 
   return (
@@ -680,8 +716,8 @@ function ArmPanel({ api, round, locale, onChanged }: {
           if (busy) return
           submit('bind', () => api.bindTrainingArm(bindArmId, binding), t('panel.training.armBound', locale))
         }} />
-      <ArmScoreBlock locale={locale} busy={busy} arms={round.arms} armId={scoreArmId} rows={scoreRows}
-        onArmId={setScoreArmId} onRows={setScoreRows} onSubmit={score} />
+      <ArmScoreBlock locale={locale} busy={busy} arms={round.arms} armId={scoreArmId} column={scoreColumn}
+        rows={scoreRows} onArmId={setScoreArmId} onColumn={setScoreColumn} onRows={setScoreRows} onSubmit={score} />
       <DeltaRow api={api} round={round} locale={locale} />
       <TrainingWriteLines notice={write.notice} error={write.error} locale={locale} />
     </div>

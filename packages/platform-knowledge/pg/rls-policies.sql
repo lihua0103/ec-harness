@@ -1,0 +1,197 @@
+\encoding UTF8
+-- 知识库 PostgreSQL 租户隔离 DDL（ADR-0007 D2/D3/D11；需求 STG-08 / STG-12）
+-- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f rls-policies.sql
+--
+-- SQLite 退役后 PG 是唯一存储，行级安全是唯一的租户隔离手段（ADR-0007 D3），因此本文件覆盖知识库
+-- 全部 50 张表，每张表都在 app.rls_ledger 里登记一行（启用 RLS 或写明不启用的原因）。
+--  * 租户业务表（25 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
+--    其中 15 张已有 org_id（v19/STG-08 起含 knowledge_events / knowledge_tags / knowledge_impact_index）；
+--    7 张为 registry REASON_TENANT 但缺列，本文件补列；
+--    3 张 registry 记为 REASON_COORD 但表上已有 org_id（validation/revalidation 请求），按 D3 一并启用。
+--  * 全局登记 / 审计 / 内部协调表（25 张）：不建 org_id、不启用 RLS，原因入台账。
+--    其中 writer_lease / writer_handoffs / schema_migrations 由 schema-ladder.sql 建出，
+--    是全局单写者与迁移账本表，不含租户维度，按书面豁免登记。
+--  * D11：knowledge_revisions 主键并入租户键 (org_id, id, revision)，PG 建表时落实；本文件只补列与策略。
+--  * D2 单一写者：知识库写权限只授给 ec_knowledge_writer 与 RLS 受限的 ec_app；控制写角色显式 REVOKE。
+--  * 幂等：可重复执行；表尚未建出时跳过。
+
+begin;
+
+create schema if not exists app;
+
+create or replace function app.set_tenant(p_org text) returns void
+language plpgsql as $$
+begin
+  perform set_config('app.org_id', coalesce(p_org, ''), true);
+end $$;
+
+create or replace function app.current_tenant() returns text
+language sql stable as $$ select nullif(current_setting('app.org_id', true), '') $$;
+
+create table if not exists app.rls_ledger (
+  store_kind  text not null,
+  table_name  text not null,
+  rls_enabled boolean not null,
+  reason      text,
+  primary key (store_kind, table_name)
+);
+
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'ec_app') then
+    create role ec_app nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_ops') then
+    create role ec_ops nologin nosuperuser bypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_knowledge_writer') then
+    create role ec_knowledge_writer nologin nosuperuser nobypassrls;
+  end if;
+  -- 控制写角色（另一库可能已建；独立集群部署时这里补建，仅用于显式 REVOKE）
+  if not exists (select 1 from pg_roles where rolname = 'ec_control_writer') then
+    create role ec_control_writer nologin nosuperuser nobypassrls;
+  end if;
+end $$;
+
+grant usage on schema app to ec_app, ec_ops, ec_knowledge_writer, ec_control_writer;
+grant execute on function app.set_tenant(text), app.current_tenant() to ec_app, ec_ops, ec_knowledge_writer, ec_control_writer;
+grant select on app.rls_ledger to ec_app, ec_ops, ec_knowledge_writer;
+
+do $$
+declare
+  t text;
+  -- 租户业务表：registry REASON_TENANT 22 张 + 3 张已有 org_id 的协调表（v19/STG-08 再并入 3 张派生表）
+  tenant_tables text[] := array[
+    -- 已有 org_id 列
+    'knowledge_revisions', 'knowledge_validation_requests', 'knowledge_validation_tasks',
+    'personal_settings', 'personal_drafts', 'learning_cases', 'learning_proposals',
+    'knowledge_releases', 'knowledge_release_pointers', 'knowledge_feedback',
+    'knowledge_revalidation_requests', 'knowledge_asset_versions',
+    -- v19/STG-08：派生对象表补租户键后并入
+    'knowledge_events', 'knowledge_tags', 'knowledge_impact_index',
+    -- registry 登记为租户数据、当前无 org_id 列（本文件补列）
+    'consumption_licenses', 'knowledge_assets', 'knowledge_chunks', 'knowledge_citations',
+    'knowledge_projections', 'knowledge_receipt_permissions', 'knowledge_receipts',
+    'knowledge_validations', 'project_profiles', 'revision_lifecycles',
+    -- KNW-03 / PLT-01 Work 基线与角色上下文登记：按 work 归属租户，当前无 org_id 列（本文件补列）
+    'work_baselines', 'work_baseline_bindings'
+  ];
+begin
+  foreach t in array tenant_tables loop
+    if to_regclass('public.' || t) is null then
+      raise notice 'skip % (表不存在)', t;
+      continue;
+    end if;
+    execute format('alter table public.%I add column if not exists org_id text', t);
+    execute format('alter table public.%I enable row level security', t);
+    execute format('alter table public.%I force row level security', t);
+    execute format('drop policy if exists tenant_isolation on public.%I', t);
+    execute format(
+      'create policy tenant_isolation on public.%I using (org_id = app.current_tenant()) with check (org_id = app.current_tenant())',
+      t);
+    execute format('grant select, insert, update, delete on public.%I to ec_app', t);
+    execute format('grant select, insert, update, delete on public.%I to ec_knowledge_writer', t);
+    execute format('grant select, insert, update, delete on public.%I to ec_ops', t);
+    execute format('revoke all on public.%I from ec_control_writer', t);
+    execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, true, ''租户业务数据：org_id 行级安全'') on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t);
+  end loop;
+end $$;
+
+do $$
+declare
+  t text;
+  global_tables text[] := array[
+    'knowledge_runtime_flags', 'knowledge_source_links', 'knowledge_source_record_links', 'knowledge_sources',
+    -- KNW-30 分诊决定：无 org_id 列，个案标识全局唯一，按个案全局登记
+    'knowledge_triage_decisions',
+    'taxonomy_bindings', 'taxonomy_terms'
+  ];
+  audit_tables text[] := array[
+    'knowledge_audit_anchors', 'knowledge_audit_meta',
+    'knowledge_release_withdrawals', 'knowledge_run_rule_usage', 'knowledge_run_usage',
+    'knowledge_runtime_flag_events', 'knowledge_snapshots', 'profile_audit',
+    'knowledge_usage_facts',
+    -- KNW-11 业务负责人绑定：org_id 可空（未限定租户的全局登记），不做行级租户隔离
+    'business_owner_bindings',
+    -- KNW-28 撤回墓碑：只追加审计事实，org_id 随发布受众标识、读取按发布台账全局失效，不做行级租户隔离
+    'knowledge_release_tombstones'
+  ];
+  coord_tables text[] := array[
+    'knowledge_seed_imports', 'knowledge_seed_states', 'knowledge_validation_outcomes',
+    'knowledge_validation_task_requests', 'learning_budget'
+  ];
+  -- 全局单写者与迁移账本表（schema-ladder.sql 建出）：无 org_id，不按租户分行
+  ledger_tables text[] := array[
+    'writer_lease', 'writer_handoffs', 'schema_migrations'
+  ];
+  reason text;
+begin
+  foreach t in array global_tables loop
+    reason := '全局登记数据，不按租户分行；访问受发布受众与授权策略约束（registry REASON_GLOBAL）';
+    if to_regclass('public.' || t) is null then
+      raise notice 'skip % (表不存在)', t;
+      continue;
+    end if;
+    execute format('grant select on public.%I to ec_app', t);
+    execute format('grant select, insert, update, delete on public.%I to ec_knowledge_writer', t);
+    execute format('grant select, insert, update, delete on public.%I to ec_ops', t);
+    execute format('revoke all on public.%I from ec_control_writer', t);
+    execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, false, %L) on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t, reason);
+  end loop;
+
+  foreach t in array audit_tables loop
+    reason := '只追加审计与证据（含审计链），写入只经知识服务内部路径，读取受审计检索授权约束（registry REASON_AUDIT）';
+    if t = 'business_owner_bindings' then
+      reason := '业务负责人绑定：org_id 可空，跨租户全局登记';
+    elsif t = 'knowledge_release_tombstones' then
+      reason := '撤回墓碑：只追加审计事实，org_id 随发布受众标识，读取按发布台账全局失效（跨租户），不做行级租户隔离';
+    end if;
+    if to_regclass('public.' || t) is null then
+      raise notice 'skip % (表不存在)', t;
+      continue;
+    end if;
+    execute format('grant select on public.%I to ec_app', t);
+    execute format('grant select, insert on public.%I to ec_knowledge_writer', t);
+    execute format('grant select, insert on public.%I to ec_ops', t);
+    execute format('revoke all on public.%I from ec_control_writer', t);
+    execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, false, %L) on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t, reason);
+  end loop;
+
+  -- 业务负责人绑定走 upsert（bind 的 ON CONFLICT DO UPDATE），审计类表的 select/insert 之外补 update。
+  if to_regclass('public.business_owner_bindings') is not null then
+    execute 'grant update on public.business_owner_bindings to ec_knowledge_writer';
+    execute 'grant update on public.business_owner_bindings to ec_ops';
+  end if;
+
+  foreach t in array coord_tables loop
+    reason := '内部协调队列与租约，只由知识服务主体读写，不面向租户查询（registry REASON_COORD）';
+    if to_regclass('public.' || t) is null then
+      raise notice 'skip % (表不存在)', t;
+      continue;
+    end if;
+    execute format('grant select, insert, update, delete on public.%I to ec_knowledge_writer', t);
+    execute format('grant select, insert, update, delete on public.%I to ec_ops', t);
+    execute format('revoke all on public.%I from ec_control_writer', t);
+    execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, false, %L) on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t, reason);
+  end loop;
+
+  foreach t in array ledger_tables loop
+    reason := '全局单写者/迁移账本表，不含租户维度，无 org_id 分区（schema-ladder.sql 建出，书面豁免）';
+    if to_regclass('public.' || t) is null then
+      raise notice 'skip % (表不存在)', t;
+      continue;
+    end if;
+    execute format('grant select, insert, update on public.%I to ec_knowledge_writer', t);
+    execute format('grant select on public.%I to ec_ops', t);
+    execute format('revoke all on public.%I from ec_control_writer', t);
+    execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, false, %L) on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t, reason);
+  end loop;
+end $$;
+
+-- 控制面连接对知识库零权限（D2 单一写者）
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'ec_control_writer') then
+    execute 'revoke all on all tables in schema public from ec_control_writer';
+  end if;
+end $$;
+
+commit;

@@ -9,6 +9,11 @@ export {
   type EdcRegistryError,
 } from './edc-families.js';
 export {
+  createEdcAdapterRegistry,
+  type EdcAdapter,
+  type EdcAdapterRegistry,
+} from './edc-adapter.js';
+export {
   narrowByEdc,
   filterKnowledgeByEdc,
   type EdcApplicabilityCard,
@@ -21,7 +26,17 @@ export {
 export {
   buildEvidenceTags,
   assertNoProjectIdentity,
+  parseEvidenceAttributes,
+  type EvidenceAttributes,
   type EvidenceTagError,
   type EvidenceTagInput,
+  type ParsedEvidenceAttributes,
 } from './evidence-tags.js';
 export { narrowCandidateByProfile, type ProfileNarrowingExclusion } from './profile-narrowing.js';
+export {
+  applicabilityBoundaryOf,
+  applicabilityUpdateRoute,
+  sameApplicabilityBoundary,
+  type ApplicabilityBoundary,
+  type ApplicabilityUpdateRoute,
+} from './boundary.js';

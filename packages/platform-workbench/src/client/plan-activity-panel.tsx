@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { WorkbenchApi } from '../api.js'
 import type { PlanActivityInput, PlanActivityView, PlanActivityViewer } from '../view-models/plan-activity.js'
 import { buildPlanActivityView } from '../view-models/plan-activity.js'
-import { translateViewModelString } from '../view-models/view-model-strings.js'
+import { translateRoleLabel, translateViewModelString } from '../view-models/view-model-strings.js'
 import { t, usePreferences, type Locale } from './i18n.js'
 
 /** 服务端已裁剪的报文只做展示整形：viewer 不含 visibleRoles/visibleProjectIds，不二次裁剪。 */
@@ -19,6 +19,10 @@ const VIEWER: PlanActivityViewer = { role: 'operator' }
 /** 来源文案：视图模型自己的键交给 translateViewModelString，按当前语言取词。 */
 const originText = (key: PlanActivityView['evidence'][number]['key'], locale: Locale): string =>
   translateViewModelString(locale === 'en-US' ? 'en' : 'zh', key).text
+
+/** 角色文案：按 id 取双语岗位名；词表缺条目时回退 id 本身（fallback 已标注）。 */
+const roleText = (roleId: string, locale: Locale): string =>
+  translateRoleLabel(locale === 'en-US' ? 'en' : 'zh', roleId).text
 
 /** 一条证据：名称与来源（两类来源不合并，模型建议不等于已执行的工具结果）。 */
 const evidenceLine = (item: PlanActivityView['evidence'][number], locale: Locale): string =>
@@ -29,7 +33,7 @@ const evidenceLine = (item: PlanActivityView['evidence'][number], locale: Locale
 /** 目标行：岗位、目标与可选项目归属。 */
 const goalLine = (goal: PlanActivityView['roleGoals'][number], locale: Locale): string =>
   t('panel.plan.goalLine', locale)
-    .replace('{roleId}', goal.roleId)
+    .replace('{roleId}', roleText(goal.roleId, locale))
     .replace('{goal}', goal.goal)
     .replace('{project}', goal.projectId === undefined
       ? ''

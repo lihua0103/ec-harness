@@ -22,15 +22,23 @@ export interface AppendAnswerInput {
   readonly answeredAt: string;
 }
 
-/** 单层事务：成功提交、失败回滚后原样抛出；本模块的写方法不与外部事务嵌套。 */
+/** 自有事务：调用方已开事务时沿用其事务，不自己开也不自己提交；否则本函数自己开一个并在出错时回滚。 */
 function inTransaction<T>(db: DatabaseSync, action: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+  const own = !db.isTransaction;
   try {
+    if (own) db.exec('BEGIN IMMEDIATE');
     const result = action();
-    db.exec('COMMIT');
+    if (own) db.exec('COMMIT');
     return result;
   } catch (error) {
-    db.exec('ROLLBACK');
+    // 只回滚仍活跃的事务；回滚本身失败不覆盖原始错误。
+    if (own && db.isTransaction) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // 事务已不可回滚时保持原始错误。
+      }
+    }
     throw error;
   }
 }

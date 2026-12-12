@@ -1,5 +1,7 @@
 # 平台应用发布与执行合同
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 设计版本：0.2 · 2026-11-10。类型：架构参考。状态：按架构评审修订的目标合同，未实现、未运行验收。上层：多插件总架构（仓库原位 `ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE.md`）。覆盖评审 1、2、4、5；运行竞争与会话归属见[运行合同](PLATFORM-RUN-LIFECYCLE-CONTRACT.md)。
 
 > **2026-11-11 局部实现**：`packages/platform-runtime` 提供确定性 ExecutionPlan 解析（确切 provider、

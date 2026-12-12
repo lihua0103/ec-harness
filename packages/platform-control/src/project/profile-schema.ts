@@ -1,0 +1,28 @@
+/** 控制面项目档案 schema（PRJ-01）：ProjectProfile 的版本化存表。
+ *
+ *  档案来自执行域对方案与 ALS 的抽取，不由用户填写；每次抽取或重抽产生一个新版本，
+ *  旧版本保留（PRJ-04）。低置信字段随档案标待确认、整体只进草稿（PRJ-03）；档案本体
+ *  只用于绑定收窄、覆盖统计与使用账维度（PRJ-06）。DDL 风格与 store.ts 一致（STRICT 已去掉：
+ *  SQLite 专有，PG 不支持），
+ *  状态域用 CHECK 封闭，主键为 (project_id, version) 复合键。 */
+import { DatabaseSync } from 'node:sqlite';
+
+/** project_profile 的 DDL 原文，由 applyProjectProfileSchema 执行。profile 存十字段 JSON，
+ *  confidence 存逐字段置信度 JSON，二者都按档案版本整体落盘，不做逐字段拆表。 */
+export const PROJECT_PROFILE_SCHEMA_DDL = `
+    CREATE TABLE IF NOT EXISTS project_profile(
+      project_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version >= 1),
+      profile TEXT NOT NULL,
+      confidence TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('draft','confirmed')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(project_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS project_profile_latest ON project_profile(project_id, version DESC);
+`;
+
+/** 在事务内执行项目档案建表与索引。已建过的库重复执行无副作用。 */
+export function applyProjectProfileSchema(db: DatabaseSync): void {
+  db.exec(PROJECT_PROFILE_SCHEMA_DDL);
+}

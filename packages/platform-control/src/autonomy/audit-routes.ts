@@ -13,6 +13,7 @@ import type { Principal, ResourceScope } from '../policy.js';
 import type { AuditEntry } from '../store.js';
 import type { AutonomyAuditRow } from '../autonomy-audit-store.js';
 import type { AuditIntegrity } from './audit-integrity.js';
+import { isKnownAutonomyAuditType } from './autonomy-audit-events.js';
 
 /** 封闭的操作名：每个 op 对应一条方法与路径，路由匹配只产出这里列出的值。 */
 export type AuditRouteOp = 'audit.list' | 'audit.integrity' | 'audit.autonomy' | 'audit.completeness';
@@ -158,7 +159,10 @@ const eventTypesOf = (query: URLSearchParams): readonly string[] | undefined => 
     .map((item) => item.trim())
     .filter((item) => item !== '');
   const unique = [...new Set(types)];
-  return unique.length === 0 ? undefined : unique;
+  if (unique.length === 0) return undefined;
+  const unknown = unique.find((type) => !isKnownAutonomyAuditType(type));
+  if (unknown !== undefined) throw auditQueryInvalid(`type=${unknown}`);
+  return unique;
 };
 
 /** 自治审计的租户：主体带归属时按归属，否则落到单租户部署的 'default'。 */
@@ -187,6 +191,19 @@ const auditEntryViewOf = (entry: AuditEntry): {
   target: entry.target,
   details: entry.details,
   createdAt: entry.createdAt,
+});
+
+/** 自治审计条目对外视图：在库内读回行上补 `level`（列 autonomy_level 的别名）并把 basis 统一给值
+ *  （旧记录 basis 列为 NULL 时给 null），四要素 actor/basis/level/outcome 恒在；其余字段原样保留。 */
+export interface AutonomyAuditEntryView extends AutonomyAuditRow {
+  basis: string | null;
+  level: string | null;
+}
+
+const autonomyAuditEntryViewOf = (row: AutonomyAuditRow): AutonomyAuditEntryView => ({
+  ...row,
+  basis: row.basis ?? null,
+  level: row.autonomyLevel,
 });
 
 const ok = (body: unknown): AuditRouteResult => ({ status: 200, body });
@@ -220,8 +237,9 @@ const ROUTE_HANDLERS: Readonly<Record<AuditRouteOp, RouteHandler>> = {
     });
   },
   /** 输入：query type（可逗号分隔多个，重复项去重）、actor、action、traceId、from、to、limit、offset；
-   *  租户取主体归属（缺省 'default'）并作为 resource 参与鉴权；返回 { items, total }（items 为读回行原样）；
-   *  失败：AUDIT_PAGE_INVALID / AUTONOMY_AUDIT_QUERY_INVALID（400）；鉴权动作 'audit.read'。 */
+   *  租户取主体归属（缺省 'default'）并作为 resource 参与鉴权；返回 { items, total }（items 为读回行
+   *  加 basis/level 的视图，四要素恒在）；失败：AUDIT_PAGE_INVALID / AUTONOMY_AUDIT_QUERY_INVALID（400）；
+   *  鉴权动作 'audit.read'。 */
   'audit.autonomy': async (deps, request) => {
     const tenantId = tenantOf(request.principal);
     deps.authorize(request.principal, 'audit.read', { orgId: tenantId });
@@ -236,7 +254,7 @@ const ROUTE_HANDLERS: Readonly<Record<AuditRouteOp, RouteHandler>> = {
       limit: pageLimit(request.query),
       offset: pageOffset(request.query),
     });
-    return ok({ items: page.items, total: page.total });
+    return ok({ items: page.items.map(autonomyAuditEntryViewOf), total: page.total });
   },
   /** 输入：query type（可逗号分隔多个）、from、to；返回 { total, complete, ratio }，total 为 0 时
    *  ratio 为 null；失败：AUTONOMY_AUDIT_QUERY_INVALID（400）；鉴权动作 'audit.read'。 */

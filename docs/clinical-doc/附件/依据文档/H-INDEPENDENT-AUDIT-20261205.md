@@ -1,5 +1,7 @@
 # 企业 Harness 计划独立审计报告（回归缺陷记录）
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 审计对象：企业临床 DSH Harness 全量开发计划（仓库原位 `ENTERPRISE-HARNESS-FULL-DEV-PLAN-2026-12-04.md`）（26 票）
 被审交付：[H-DELIVERY-REPORT-20261204.md](H-DELIVERY-REPORT-20261204.md)（自称 19 PASS / 6 NOT_RUN / 1 BLOCKED）
 审计基线：`c251a2bec5887e09daaa570e4a519abac3942a2e`。审计期间工作树未提交改动从 131 增至 180 项（另一会话同时开发），本文结论均标注复核时点

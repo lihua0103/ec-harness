@@ -1,6 +1,6 @@
 /** 控制面 schema 第 5 级（orchestration）：队形表补齐编排运行所需列，并新增编排计划与步骤尝试
  *  两张表。补列按 PRAGMA table_info 判断后逐条 ALTER，老库升级与新库建表走同一入口。
- *  DDL 风格与 store.ts 现有建表一致（STRICT + CHECK 封闭状态域）。 */
+ *  DDL 风格与 store.ts 现有建表一致（CHECK 封闭状态域；STRICT 已去掉：SQLite 专有，PG 不支持）。 */
 import { DatabaseSync } from 'node:sqlite';
 import { applyAutonomySchema } from './autonomy-schema.js';
 
@@ -44,7 +44,7 @@ export const ORCHESTRATION_SCHEMA_DDL = `
       document TEXT NOT NULL,
       created_at TEXT NOT NULL,
       PRIMARY KEY(plan_id, version)
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS orchestration_plans_work ON orchestration_plans(work_id, status);
     -- 每次领取步骤产生一条尝试记录；outcome 只在结算后写入。
     CREATE TABLE IF NOT EXISTS formation_step_attempts(
@@ -56,7 +56,7 @@ export const ORCHESTRATION_SCHEMA_DDL = `
       claimed_at TEXT NOT NULL,
       settled_at TEXT,
       PRIMARY KEY(formation_id, step_id, attempt)
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS formation_step_attempts_run ON formation_step_attempts(run_id);
     CREATE INDEX IF NOT EXISTS formation_steps_active_run ON formation_steps(active_run_id);
 `;

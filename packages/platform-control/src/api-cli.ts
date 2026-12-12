@@ -15,7 +15,7 @@ import { runDoctor } from './doctor.js';
 import type { AppReleaseDraft } from './store.js';
 import { readDeployment } from './deployment.js';
 import { defaultControlStorePath, resolveControlHome, resolveStorePath, type Config } from './config.js';
-import { configureControlService, startControlRuntime } from './bootstrap.js';
+import { configureControlService, openControlStore, startControlRuntime, type ControlStoreWiring } from './bootstrap.js';
 import { TrainingLedger } from './training.js';
 import { createTrainingWiring } from './wiring/training-wiring.js';
 import { openCandidateProvenanceStore } from './delivery/candidate-provenance-store.js';
@@ -182,12 +182,30 @@ if (entry === 'hosted' && identityMode !== 'enterprise') {
   process.exit(1);
 }
 
+// M5：控制存储装配。控制 PG URL 存在时用 PgPlatformStore；生产/部署装配缺 URL 拒绝启动，
+// 只有 dev/test 允许回落 SQLite（storePath）。
+let controlStore: ControlStoreWiring;
+try {
+  controlStore = openControlStore(deploymentConfig, { deploymentConfigured: deployment !== null });
+} catch (error) {
+  console.error(`控制存储配置被拒绝（拒绝启动）：${error instanceof Error ? error.message : 'UNKNOWN'}`);
+  process.exit(1);
+}
+
 const policy = new LocalOperatorPolicy();
 const service = new PlatformControlService(storePath, null, policy, {
   requireArtifacts: deploymentConfig.requireArtifacts ?? true,
   requireReleaseApproval: deploymentConfig.requireReleaseApproval ?? false,
   requireModelHealth: deploymentConfig.requireModelHealth ?? false,
   requireModelApproval: deploymentConfig.requireModelApproval ?? false,
+  // REL-01：应用登记必须声明 requiredRoles；部署入口默认开启，显式 off 才兼容旧描述符。
+  requireAppRequiredRoles: process.env.EC_CLINICAL_REQUIRE_APP_REQUIRED_ROLES !== 'off',
+  ...(controlStore.store !== undefined ? { store: controlStore.store } : {}),
+  artifactRoot: controlStore.artifactRoot,
+  // ENT-04：部署级资产准入（region/allowedProviders）；缺省不启用，既有部署行为不变。
+  ...(deploymentConfig.assetAdmission !== undefined
+    ? { assetAdmission: deploymentConfig.assetAdmission }
+    : {}),
   ...(deploymentConfig.quotas !== undefined ? { quotas: deploymentConfig.quotas } : {}),
   ...(deploymentConfig.maxConcurrentRuns !== undefined
     ? { maxConcurrentRuns: deploymentConfig.maxConcurrentRuns }

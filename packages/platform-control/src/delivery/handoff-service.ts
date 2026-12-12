@@ -13,7 +13,12 @@ import {
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 import { scanAndQuarantine } from '../autonomy/injection-scan-wiring.js';
+import { invalidateStaleReview, isSourceRevisionStale, validateHandoffSchema } from './handoff-validation.js';
 import type { HandoffRow } from './handoff-store.js';
+
+/** 外部交接台账接收侧的信封版本（FAL-06）：只有声明了 schemaVersion 的接收证据才进入校验，
+ *  未声明时保持既有行为不变（历史台账没有该字段）。 */
+export const EXTERNAL_HANDOFF_ENVELOPE_VERSION = 1;
 
 /** 服务依赖：台账行读写与时间源，由调用方注入（生产用 handoff-store + 系统时钟）。
  *  upsert 的 expectedRevision 与读取到的 row.revision 对齐：null 表示新建，数字表示更新，
@@ -40,6 +45,14 @@ export interface HandoffStageEvidence {
   at: string;
   evidenceRef: string;
   note?: string;
+  /** FAL-06：接收证据声明的交接件 schema 版本；声明即校验，未声明保持既有行为。 */
+  schemaVersion?: unknown;
+  /** FAL-06：交接件签发所针对的来源修订；与 currentRevision 同时给出时校验是否过期。 */
+  sourceRevision?: unknown;
+  /** FAL-06：当前来源修订；与 sourceRevision 同时给出时过期即拒收。 */
+  currentRevision?: unknown;
+  /** FAL-06：复核结论所绑定的修订；与 sourceRevision 同时给出时漂移即作废重跑。 */
+  reviewRevision?: unknown;
 }
 
 /** 回流核验结论：verdict 为内核判定，record 为当前（通过时已推进的）记录。 */
@@ -52,6 +65,11 @@ export interface HandoffVerification {
 export interface HandoffVerifyInput {
   artifactDigest: string;
   evidenceRef: string;
+  /** FAL-06：回流证据声明的信封字段；透传给阶段留痕做接收侧校验。 */
+  schemaVersion?: unknown;
+  sourceRevision?: unknown;
+  currentRevision?: unknown;
+  reviewRevision?: unknown;
 }
 
 /** 创建结果：record 是落库或被复用的记录，reused 为 true 表示命中同 Work 同对方同摘要的未完成交接，
@@ -137,6 +155,38 @@ const isSamePendingHandoff = (record: HandoffRecord, init: HandoffInit): boolean
   && record.artifactDigest === init.artifactDigest
   && record.stages.RETURN_VERIFIED === undefined;
 
+/** FAL-06：接收侧信封校验——只校验调用方显式声明的字段；未声明保持既有行为。
+ *  schema 版本不符或来源修订过期即拒收；复核结论对应修订漂移即作废并抛 REVIEW_CONCLUSION_STALE，
+ *  由接收方重跑复核（不把旧结论套到新修订上）。 */
+const assertInboundEnvelope = (evidence: HandoffStageEvidence): void => {
+  if (evidence.schemaVersion !== undefined) {
+    validateHandoffSchema(
+      { schemaVersion: evidence.schemaVersion, sourceRevision: evidence.sourceRevision },
+      EXTERNAL_HANDOFF_ENVELOPE_VERSION,
+    );
+  }
+  if (evidence.sourceRevision !== undefined && evidence.currentRevision !== undefined) {
+    if (isSourceRevisionStale(
+      { schemaVersion: EXTERNAL_HANDOFF_ENVELOPE_VERSION, sourceRevision: evidence.sourceRevision },
+      Number(evidence.currentRevision),
+    )) {
+      throw new PlatformError(
+        'HANDOFF_SOURCE_REVISION_STALE',
+        `sourceRevision ${String(evidence.sourceRevision)} < currentRevision ${String(evidence.currentRevision)}`,
+      );
+    }
+  }
+  if (evidence.reviewRevision !== undefined && evidence.sourceRevision !== undefined) {
+    const validity = invalidateStaleReview(
+      { sourceRevision: evidence.reviewRevision },
+      Number(evidence.sourceRevision),
+    );
+    if (!validity.valid) {
+      throw new PlatformError(validity.reason, '复核结论对应修订已过期，必须重跑复核');
+    }
+  }
+};
+
 /** 创建交接台账服务：所有写操作经 deps 落库，读操作从 deps 取当前记录。
  *  写操作带上读到的版本号，版本已被他人推进时由存储层抛 HANDOFF_REVISION_STALE。 */
 export function createHandoffService(deps: HandoffServiceDeps): HandoffService {
@@ -179,6 +229,8 @@ export function createHandoffService(deps: HandoffServiceDeps): HandoffService {
       }
       const row = loadRow(handoffId);
       const record = fromRow(row);
+      // FAL-06：接收/复核读取先过信封校验；声明字段不符即拒收，未声明保持既有行为。
+      assertInboundEnvelope(evidence);
       // FAL-04：阶段证据的 evidenceRef 命中即拒收；note 是自由文本，隔离后放行（不丢信息但已失效为数据）。
       // 非字符串或纯空白交由既有入参校验拒绝，此处不碰（扫描只接受字符串）。
       if (typeof evidence.evidenceRef === 'string' && evidence.evidenceRef.trim()) {
@@ -209,8 +261,18 @@ export function createHandoffService(deps: HandoffServiceDeps): HandoffService {
         const refGuard = scanAndQuarantine('handoff', input.evidenceRef);
         if (!refGuard.clean) throw new PlatformError('HANDOFF_INPUT_INVALID', refGuard.hitRules.join(','));
       }
+      // FAL-06：回流证据声明了信封字段时先校验（schema/来源修订/复核修订），不符即拒收。
+      const at = deps.now();
+      assertInboundEnvelope({
+        at,
+        evidenceRef: input.evidenceRef,
+        ...(input.schemaVersion !== undefined ? { schemaVersion: input.schemaVersion } : {}),
+        ...(input.sourceRevision !== undefined ? { sourceRevision: input.sourceRevision } : {}),
+        ...(input.currentRevision !== undefined ? { currentRevision: input.currentRevision } : {}),
+        ...(input.reviewRevision !== undefined ? { reviewRevision: input.reviewRevision } : {}),
+      });
       const advanced = invoke(() => recordHandoffStage(record, 'RETURN_VERIFIED', {
-        at: deps.now(),
+        at,
         evidenceRef: input.evidenceRef,
       }));
       deps.upsert(toRow(advanced, row.revision + 1, row.createdAt, deps.now()), row.revision);

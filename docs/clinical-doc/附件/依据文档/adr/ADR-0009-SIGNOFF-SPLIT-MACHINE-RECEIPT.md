@@ -1,5 +1,7 @@
 # ADR-0009：开发验证签核二分——机器回执与具名签署
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-12-08 · 状态：**已接受，未实施**（平台负责人 2026-12-08 授权架构师决定，记录见架构核心设计 §11.4 第 4 项）；依据：[企业 Harness 待签登记表](../H-SIGNOFF-REGISTER-20261205.md)、[独立缺陷台账](../H-INDEPENDENT-AUDIT-20261205.md)（REG-10）、`scripts/accept-enterprise-harness.mjs` 文件头的分级规则、[架构核心设计](../DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md) §3.7、§11.4、[详细需求说明书](../DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md) ENG-07。
 
 ## 1. 背景

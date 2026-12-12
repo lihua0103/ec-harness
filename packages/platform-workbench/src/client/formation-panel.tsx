@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { FormationStepKind, FormationStepState, FormationStepView, FormationView, WorkbenchApi } from '../api.js'
+import { translateRoleLabel, translateScenarioLabel } from '../view-models/view-model-strings.js'
 import { t, usePreferences, type CopyKey, type Locale } from './i18n.js'
 
 /** 步骤种类 → 文案键；固定枚举各有一份中英文案，未知取值不会出现。 */
@@ -27,11 +28,17 @@ const STATE_KEYS: Record<FormationStepState, CopyKey> = {
   DEGRADED: 'panel.formation.state.DEGRADED',
 }
 
+/** 角色/场景文案：按 id 取双语名；词表缺条目时回退 id 本身（fallback 已标注）。 */
+const roleText = (roleId: string, locale: Locale): string =>
+  translateRoleLabel(locale === 'en-US' ? 'en' : 'zh', roleId).text
+const scenarioText = (scenarioId: string, locale: Locale): string =>
+  translateScenarioLabel(locale === 'en-US' ? 'en' : 'zh', scenarioId).text
+
 /** 一条步骤行：步骤号 · 岗位 · 种类 · 状态 · 尝试次数（全由数据与文案键拼成）。 */
 const stepLine = (step: FormationStepView, locale: Locale): string =>
   t('panel.formation.stepLine', locale)
     .replace('{stepId}', step.stepId)
-    .replace('{roleId}', step.roleId)
+    .replace('{roleId}', roleText(step.roleId, locale))
     .replace('{kind}', t(KIND_KEYS[step.kind], locale))
     .replace('{state}', t(STATE_KEYS[step.state], locale))
     .replace('{attempts}', String(step.attempts))
@@ -42,8 +49,8 @@ const degradationLine = (
   locale: Locale,
 ): string => t('panel.formation.degradationLine', locale)
   .replace('{stepId}', record.stepId)
-  .replace('{fromRoleId}', record.fromRoleId)
-  .replace('{degradedTo}', record.degradedTo)
+  .replace('{fromRoleId}', roleText(record.fromRoleId, locale))
+  .replace('{degradedTo}', roleText(record.degradedTo, locale))
   .replace('{vacancy}', t(record.vacancyNoted ? 'panel.formation.vacancyNoted' : 'panel.formation.vacancyUnnoted', locale))
 
 /** 一条裁定记录：UNKNOWN 步骤按证据收口的结论与证据定位。 */
@@ -91,7 +98,7 @@ export function FormationPanel({ api, workId, token }: { api: WorkbenchApi; work
                 {t('panel.formation.plan', locale).replace('{planId}', view.planId).replace('{revision}', String(view.planVersion))}
               </p>
               <p className="ec-wb-muted">
-                {t('panel.formation.scenario', locale).replace('{scenarioId}', view.scenarioId).replace('{count}', String(view.maxConcurrency))}
+                {t('panel.formation.scenario', locale).replace('{scenarioId}', scenarioText(view.scenarioId, locale)).replace('{count}', String(view.maxConcurrency))}
               </p>
               <div>
                 <p className="ec-wb-field-label">{t('panel.formation.steps', locale)}</p>

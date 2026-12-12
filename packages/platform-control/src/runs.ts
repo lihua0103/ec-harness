@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { RunLedger, type RunEvent } from '@ec-clinical/platform-runtime';
 import { PlatformError } from './registry.js';
 import { validateRunInput } from './input-schema.js';
-import { PlatformStore, type AppRecord, type InputCommit, type RunRecord } from './store.js';
+import { PlatformStorePort, type AppRecord, type InputCommit, type RunRecord } from './store.js';
 import type { ModelConfigSnapshot } from './models.js';
 import { metrics } from './observability.js';
 import type { RunKnowledgeBindingResult } from './service.js';
@@ -49,7 +49,10 @@ export class RunRepository {
   /** Optional terminal sink (A/B: knowledge usage aggregate). Called once per apply that lands a
    *  terminal state, INSIDE the same store transaction; failures must not break the transition. */
   onTerminalRun?: (record: RunRecord, actor: string) => void;
-  constructor(private readonly store: PlatformStore) {}
+  /** 入队记账端口（ENT-05）：Run 的派发意图写入 outbox 后回调，默认 no-op。
+   *  启动层注入 PG 台账，把「已入队」记成 QUEUED；它不构成外部写入成功。 */
+  onRunQueued?: (record: RunRecord) => void;
+  constructor(private readonly store: PlatformStorePort) {}
 
   /** 两入口共用的记录体构造：输入规范化与大小校验、封闭参数合同校验、台账初始快照与全部冻结事实。 */
   private recordOf(
@@ -135,7 +138,10 @@ export class RunRepository {
     // Dispatch intent is durable and committed with the run: a crash before the worker starts
     // resumes from the queue instead of stranding a QUEUED run. With knowledge binding deferred
     // to a command, the intent is only enqueued once the binding lands (runApplyKnowledge).
-    if (!deferDispatch) this.store.outboxEnqueue(record.runId, record.createdAt);
+    if (!deferDispatch) {
+      this.store.outboxEnqueue(record.runId, record.createdAt);
+      this.onRunQueued?.(record);
+    }
     this.store.audit(actor, auditAction, record.runId, auditDetails);
     metrics.counter('platform_run_created', { appId: app.appId });
     return record;

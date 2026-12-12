@@ -79,6 +79,41 @@ export interface WithdrawRequest {
   reason?: string;
 }
 
+/** PLT-10：撤回影响面——受影响 Run + 同 Run 仍存活的交付包 + 接收者（与 FAL-10 交付撤回同口径）。 */
+export interface DecisionPackageWithdrawalImpact {
+  runId: string;
+  packageIds: string[];
+  recipients: string[];
+}
+
+/** 撤回结果：视图 + 影响面；影响面随调用方审计落库。 */
+export interface DecisionPackageWithdrawalView extends DecisionPackageView {
+  withdrawalImpact: DecisionPackageWithdrawalImpact;
+}
+
+/** 影响面事实输入：交付包的最小只读形状（packageId/state/recipients）。 */
+export interface DeliveryPackageImpactFact {
+  packageId: string;
+  state: string;
+  recipients?: readonly string[];
+}
+
+/** 仍算「存活」的交付状态，与 FAL-10 交付撤回的 ACTIVE_STATES 同口径。 */
+const LIVE_DELIVERY_STATES: readonly string[] = ['SEALED', 'DELIVERED', 'RECEIVED'];
+
+/** 按 FAL-10 同口径计算影响面：只取仍存活的交付包，接收者去重排序。纯函数。 */
+export function decisionWithdrawalImpactOf(
+  runId: string,
+  facts: readonly DeliveryPackageImpactFact[],
+): DecisionPackageWithdrawalImpact {
+  const live = facts.filter((fact) => LIVE_DELIVERY_STATES.includes(fact.state));
+  return {
+    runId,
+    packageIds: [...new Set(live.map((fact) => fact.packageId))].sort(),
+    recipients: [...new Set(live.flatMap((fact) => fact.recipients ?? []))].sort(),
+  };
+}
+
 /** 人工分派入参：指定处理人与备注；备注不进内核分派记录（内核固定记 MANUAL_DISPATCH）。 */
 export interface ReassignRequest {
   assignee: string;
@@ -122,6 +157,10 @@ export interface DecisionPackageServiceDeps {
   onDecided?(pkg: DecisionPackage, outcome: DecisionOutcome, principal: Principal): void;
   /** 到期推进把包转入 EXPIRED 后的钩子。 */
   onExpired?(pkg: DecisionPackage, principal: Principal): void;
+  /** PLT-10：撤回影响面的事实来源（同 Run 的交付包）；未注入时影响面只含 Run 本身。 */
+  deliveryPackagesForRun?(runId: string): readonly DeliveryPackageImpactFact[];
+  /** PLT-10：撤回影响面落库钩子（接线方写操作审计）；异常不影响撤回结果。 */
+  onWithdrawn?(packageId: string, impact: DecisionPackageWithdrawalImpact, principal: Principal): void;
 }
 
 /** 单页上限：人工翻页入口，超过直接拒绝而不截断。 */
@@ -243,11 +282,23 @@ export class DecisionPackageService {
     return toDecisionPackageView(requireRecord(this.deps.ports(), packageId));
   }
 
-  /** 撤回：authorize decision.withdraw → 内核撤回落库 → 视图；reason 只供调用方记操作审计。 */
-  withdraw(packageId: string, _request: WithdrawRequest, principal: Principal): DecisionPackageView {
+  /** 撤回：authorize decision.withdraw → 内核撤回落库 → 视图 + 影响面（PLT-10：受影响 Run +
+   *  同 Run 仍存活的交付包 + 接收者）；reason 只供调用方记操作审计。影响面经 onWithdrawn
+   *  由接线方落库，落库失败不影响撤回结果。 */
+  withdraw(packageId: string, _request: WithdrawRequest, principal: Principal): DecisionPackageWithdrawalView {
     this.deps.authorize(principal, 'decision.withdraw');
     withdrawDecisionPackage(this.deps.ports(), packageId, { actor: principal.actorId, at: this.deps.now() });
-    return toDecisionPackageView(requireRecord(this.deps.ports(), packageId));
+    const record = requireRecord(this.deps.ports(), packageId);
+    const impact = decisionWithdrawalImpactOf(
+      record.runId,
+      this.deps.deliveryPackagesForRun?.(record.runId) ?? [],
+    );
+    try {
+      this.deps.onWithdrawn?.(packageId, impact, principal);
+    } catch {
+      // 影响面落库失败不改变撤回已落库的事实；调用方的审计通道自行记录失败。
+    }
+    return { ...toDecisionPackageView(record), withdrawalImpact: impact };
   }
 
   /** 人工分派：authorize decision.reassign → 内核分派落库 → 视图；note 不进内核分派记录。 */

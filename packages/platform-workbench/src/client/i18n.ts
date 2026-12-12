@@ -256,6 +256,16 @@ export type CopyKey =
   | 'panel.model-route.factAbsent' | 'panel.model-route.error'
   | 'panel.execution-environment.title' | 'panel.execution-environment.unavailable'
   | 'panel.execution-environment.fieldLine' | 'panel.execution-environment.error'
+  | 'panel.execution-environment.unprovided' | 'panel.execution-environment.isolation'
+  // ── WB-01 中心对话「运行总览」：六段聚合与逐段缺失说明 ──
+  | 'panel.runOverview.title' | 'panel.runOverview.goal' | 'panel.runOverview.plan'
+  | 'panel.runOverview.decision' | 'panel.runOverview.evidence' | 'panel.runOverview.gaps'
+  | 'panel.runOverview.stop' | 'panel.runOverview.none' | 'panel.runOverview.error'
+  | 'panel.runOverview.planLine' | 'panel.runOverview.evidenceLine' | 'panel.runOverview.originUnknown'
+  // ── I18-02 区域驻留：只读展示区域、发布驻留与跨区消费 ──
+  | 'panel.residency.title' | 'panel.residency.region' | 'panel.residency.release'
+  | 'panel.residency.crossRegion' | 'panel.residency.unknown' | 'panel.residency.allowed'
+  | 'panel.residency.denied' | 'panel.residency.fieldLine' | 'panel.residency.error'
   | 'panel.project-profile.title' | 'panel.project-profile.error' | 'panel.project-profile.empty'
   | 'panel.project-profile.projectLine' | 'panel.project-profile.fieldLine'
   | 'panel.project-profile.confidence' | 'panel.project-profile.evidence'
@@ -429,7 +439,43 @@ export type CopyKey =
   | 'panel.training.addMetric' | 'panel.training.removeMetric'
   | 'panel.training.delta' | 'panel.training.deltaAction' | 'panel.training.deltaMetric'
   | 'panel.training.deltaLine' | 'panel.training.deltaError'
-  | 'panel.training.stale' | 'panel.training.writeError';
+  | 'panel.training.stale' | 'panel.training.writeError'
+  // ── 训练控制器本轮新增（U-01 脱敏状态 / ALS 豁免、U-04 差异复盘、U-06 评分报告、评分列）──
+  | 'panel.training.desensStatus'
+  | 'panel.training.desens.CLEAN' | 'panel.training.desens.PENDING' | 'panel.training.desens.RESIDUAL'
+  | 'panel.training.als.title' | 'panel.training.als.reason'
+  | 'panel.training.als.save' | 'panel.training.als.saved'
+  | 'panel.training.als.PENDING' | 'panel.training.als.EXEMPT' | 'panel.training.als.REQUIRED'
+  | 'panel.training.projectInputLine'
+  | 'panel.training.scoreColumn'
+  | 'panel.training.column.baseline' | 'panel.training.column.regression' | 'panel.training.column.blind'
+  | 'panel.training.gateReasonsLine'
+  | 'panel.training.classification.title' | 'panel.training.classification.selectProject'
+  | 'panel.training.classification.round' | 'panel.training.classification.noRound'
+  | 'panel.training.classification.progressFallback' | 'panel.training.classification.progressRecorded'
+  | 'panel.training.classification.formTitle' | 'panel.training.classification.itemId'
+  | 'panel.training.classification.category' | 'panel.training.classification.disposition'
+  | 'panel.training.classification.evidence' | 'panel.training.classification.evidenceHint'
+  | 'panel.training.classification.record' | 'panel.training.classification.empty'
+  | 'panel.training.category.projectException' | 'panel.training.category.businessMisjudgment'
+  | 'panel.training.category.toolBug' | 'panel.training.category.scoringBug'
+  | 'panel.training.category.templateIssue' | 'panel.training.category.transferableMethod'
+  | 'panel.training.disposition.ticket' | 'panel.training.disposition.scorerRevision'
+  | 'panel.training.disposition.projectScope' | 'panel.training.disposition.candidate'
+  | 'panel.training.scoreReport.title' | 'panel.training.scoreReport.selectProject'
+  | 'panel.training.scoreReport.round' | 'panel.training.scoreReport.noRound'
+  | 'panel.training.scoreReport.invalidRound' | 'panel.training.scoreReport.metric'
+  | 'panel.training.scoreReport.precisionRow' | 'panel.training.scoreReport.recallRow'
+  | 'panel.training.scoreReport.falsePositiveRow'
+  | 'panel.training.scoreReport.baselineVersion' | 'panel.training.scoreReport.baselineHash'
+  | 'panel.training.scoreReport.scorerVersion'
+  | 'panel.training.scoreReport.gateStage' | 'panel.training.scoreReport.gateGeneralization'
+  | 'panel.training.scoreReport.gateThreshold' | 'panel.training.scoreReport.gateFailures'
+  | 'panel.training.scoreReport.gatePassed' | 'panel.training.scoreReport.gateFailed'
+  | 'panel.training.scoreReport.verdict' | 'panel.training.scoreReport.missing'
+  | 'panel.training.scoreReport.noData'
+  | 'panel.training.falsePositive.omission' | 'panel.training.falsePositive.fabrication'
+  | 'panel.training.falsePositive.duplication';
 
 const STATUS_KEYS: Record<string, CopyKey> = {
   QUEUED: 'status.QUEUED',
@@ -847,6 +893,29 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.execution-environment.unavailable': '该运行没有记录执行目录。',
     'panel.execution-environment.fieldLine': '{field}：{value}',
     'panel.execution-environment.error': '无法读取该运行的执行环境：{message}',
+    'panel.execution-environment.unprovided': '控制面未提供执行环境信息。',
+    'panel.execution-environment.isolation': '隔离方式',
+    'panel.runOverview.title': '运行总览',
+    'panel.runOverview.goal': '目标',
+    'panel.runOverview.plan': '计划',
+    'panel.runOverview.decision': '决策理由',
+    'panel.runOverview.evidence': '工具证据',
+    'panel.runOverview.gaps': '缺口',
+    'panel.runOverview.stop': '停止原因',
+    'panel.runOverview.none': '未记录',
+    'panel.runOverview.error': '无法读取运行总览：{message}',
+    'panel.runOverview.planLine': '修订 {revision} · 触发证据：{evidence}',
+    'panel.runOverview.evidenceLine': '{name}（{origin}）',
+    'panel.runOverview.originUnknown': '来源未记录',
+    'panel.residency.title': '区域驻留',
+    'panel.residency.region': '所在区域',
+    'panel.residency.release': '发布驻留',
+    'panel.residency.crossRegion': '跨区消费',
+    'panel.residency.unknown': '未知',
+    'panel.residency.allowed': '允许',
+    'panel.residency.denied': '禁止',
+    'panel.residency.fieldLine': '{field}：{value}',
+    'panel.residency.error': '无法读取区域驻留：{message}',
     'panel.project-profile.title': '项目档案',
     'panel.project-profile.error': '无法读取该项目档案：{message}',
     'panel.project-profile.empty': '该项目还没有档案字段。',
@@ -1214,6 +1283,71 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.training.deltaError': '无法读取增量：{message}',
     'panel.training.stale': '已被他人修改，已刷新',
     'panel.training.writeError': '操作失败：{message}',
+    'panel.training.desensStatus': '脱敏残留状态',
+    'panel.training.desens.CLEAN': '无残留',
+    'panel.training.desens.PENDING': '待查',
+    'panel.training.desens.RESIDUAL': '有残留',
+    'panel.training.als.title': 'ALS 豁免口径（PENDING 时 R1 禁跑）',
+    'panel.training.als.reason': '裁定理由（可选）',
+    'panel.training.als.save': '保存 ALS 口径',
+    'panel.training.als.saved': 'ALS 豁免口径已保存。',
+    'panel.training.als.PENDING': '未定夺',
+    'panel.training.als.EXEMPT': '已豁免',
+    'panel.training.als.REQUIRED': '必须执行',
+    'panel.training.projectInputLine': '{name} · {sha256} · {desens}',
+    'panel.training.scoreColumn': '评分列',
+    'panel.training.column.baseline': '基线列',
+    'panel.training.column.regression': '回归列',
+    'panel.training.column.blind': '盲测列',
+    'panel.training.gateReasonsLine': '闸原因：{reasons}',
+    'panel.training.classification.title': 'U-04 差异复盘',
+    'panel.training.classification.selectProject': '请先选择训练项目。',
+    'panel.training.classification.round': '复盘轮次',
+    'panel.training.classification.noRound': '该项目还没有轮次。',
+    'panel.training.classification.progressFallback': '无逐条记录，回退覆盖率 {ratio}',
+    'panel.training.classification.progressRecorded': '已录 {recorded}/{total}（{percent}%）',
+    'panel.training.classification.formTitle': '录入差异条目',
+    'panel.training.classification.itemId': '差异条目编号',
+    'panel.training.classification.category': '六分类',
+    'panel.training.classification.disposition': '处置去向',
+    'panel.training.classification.evidence': '依据/去向',
+    'panel.training.classification.evidenceHint': '工单号 / knowledgeId / 不动理由',
+    'panel.training.classification.record': '录入',
+    'panel.training.classification.empty': '暂无差异条目。',
+    'panel.training.category.projectException': '项目特例',
+    'panel.training.category.businessMisjudgment': '业务误判',
+    'panel.training.category.toolBug': '工具Bug',
+    'panel.training.category.scoringBug': '评分Bug',
+    'panel.training.category.templateIssue': '模板问题',
+    'panel.training.category.transferableMethod': '可迁移方法',
+    'panel.training.disposition.ticket': '转工单',
+    'panel.training.disposition.scorerRevision': '评分器改版',
+    'panel.training.disposition.projectScope': '项目范围记录',
+    'panel.training.disposition.candidate': '候选知识',
+    'panel.training.scoreReport.title': 'U-06 评分报告',
+    'panel.training.scoreReport.selectProject': '请先选择训练项目。',
+    'panel.training.scoreReport.round': '评分轮次',
+    'panel.training.scoreReport.noRound': '该项目还没有轮次。',
+    'panel.training.scoreReport.invalidRound': '判无效轮不计达标列',
+    'panel.training.scoreReport.metric': '指标',
+    'panel.training.scoreReport.precisionRow': '{layer} 精确率',
+    'panel.training.scoreReport.recallRow': '{layer} 召回率',
+    'panel.training.scoreReport.falsePositiveRow': '误报 · {kind}',
+    'panel.training.scoreReport.baselineVersion': '基线版本',
+    'panel.training.scoreReport.baselineHash': '基线 hash',
+    'panel.training.scoreReport.scorerVersion': '评分器版本',
+    'panel.training.scoreReport.gateStage': 'P2 阶段门（同类已见场景）',
+    'panel.training.scoreReport.gateGeneralization': 'P3 泛化门（未见同类盲测）',
+    'panel.training.scoreReport.gateThreshold': 'precision ≥ {precision} · recall ≥ {recall}',
+    'panel.training.scoreReport.gateFailures': '未达标：{failures}',
+    'panel.training.scoreReport.gatePassed': '通过',
+    'panel.training.scoreReport.gateFailed': '未通过',
+    'panel.training.scoreReport.verdict': '结论：{label} · {hint}',
+    'panel.training.scoreReport.missing': '缺数据 {count} 项：{items}',
+    'panel.training.scoreReport.noData': '无数据',
+    'panel.training.falsePositive.omission': '关键遗漏',
+    'panel.training.falsePositive.fabrication': '虚构',
+    'panel.training.falsePositive.duplication': '重复误报',
   },
   'en-US': {
     "events.title": "Run event history",
@@ -1617,6 +1751,29 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.execution-environment.unavailable': 'No execution directory was recorded for this run.',
     'panel.execution-environment.fieldLine': '{field}: {value}',
     'panel.execution-environment.error': 'Could not read this run\u2019s execution environment: {message}',
+    'panel.execution-environment.unprovided': 'The control plane does not provide execution-environment facts.',
+    'panel.execution-environment.isolation': 'Isolation',
+    'panel.runOverview.title': 'Run overview',
+    'panel.runOverview.goal': 'Goal',
+    'panel.runOverview.plan': 'Plan',
+    'panel.runOverview.decision': 'Decision rationale',
+    'panel.runOverview.evidence': 'Tool evidence',
+    'panel.runOverview.gaps': 'Gaps',
+    'panel.runOverview.stop': 'Stop reason',
+    'panel.runOverview.none': 'Not recorded',
+    'panel.runOverview.error': 'Could not read the run overview: {message}',
+    'panel.runOverview.planLine': 'Revision {revision} \u00b7 Triggering evidence: {evidence}',
+    'panel.runOverview.evidenceLine': '{name} ({origin})',
+    'panel.runOverview.originUnknown': 'Source not recorded',
+    'panel.residency.title': 'Region residency',
+    'panel.residency.region': 'Region',
+    'panel.residency.release': 'Release residency',
+    'panel.residency.crossRegion': 'Cross-region consumption',
+    'panel.residency.unknown': 'Unknown',
+    'panel.residency.allowed': 'Allowed',
+    'panel.residency.denied': 'Denied',
+    'panel.residency.fieldLine': '{field}: {value}',
+    'panel.residency.error': 'Could not read region residency: {message}',
     'panel.project-profile.title': 'Project profile',
     'panel.project-profile.error': 'Could not read this project\u2019s profile: {message}',
     'panel.project-profile.empty': 'No profile fields were recorded for this project.',
@@ -1984,6 +2141,71 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.training.deltaError': 'Could not read the delta: {message}',
     'panel.training.stale': 'Changed by someone else; refreshed',
     'panel.training.writeError': 'The operation failed: {message}',
+    'panel.training.desensStatus': 'Desensitization status',
+    'panel.training.desens.CLEAN': 'No residue',
+    'panel.training.desens.PENDING': 'Pending review',
+    'panel.training.desens.RESIDUAL': 'Residue present',
+    'panel.training.als.title': 'ALS exemption (R1 blocked while PENDING)',
+    'panel.training.als.reason': 'Ruling reason (optional)',
+    'panel.training.als.save': 'Save ALS exemption',
+    'panel.training.als.saved': 'ALS exemption saved.',
+    'panel.training.als.PENDING': 'Undecided',
+    'panel.training.als.EXEMPT': 'Exempted',
+    'panel.training.als.REQUIRED': 'Required',
+    'panel.training.projectInputLine': '{name} · {sha256} · {desens}',
+    'panel.training.scoreColumn': 'Score column',
+    'panel.training.column.baseline': 'Baseline',
+    'panel.training.column.regression': 'Regression',
+    'panel.training.column.blind': 'Blind',
+    'panel.training.gateReasonsLine': 'Gate reasons: {reasons}',
+    'panel.training.classification.title': 'U-04 Variance review',
+    'panel.training.classification.selectProject': 'Select a training project first.',
+    'panel.training.classification.round': 'Review round',
+    'panel.training.classification.noRound': 'This project has no rounds yet.',
+    'panel.training.classification.progressFallback': 'No per-item records; falling back to coverage {ratio}',
+    'panel.training.classification.progressRecorded': 'Recorded {recorded}/{total} ({percent}%)',
+    'panel.training.classification.formTitle': 'Record a variance item',
+    'panel.training.classification.itemId': 'Variance item id',
+    'panel.training.classification.category': 'Category',
+    'panel.training.classification.disposition': 'Disposition',
+    'panel.training.classification.evidence': 'Evidence / destination',
+    'panel.training.classification.evidenceHint': 'Ticket id / knowledgeId / reason for no action',
+    'panel.training.classification.record': 'Record',
+    'panel.training.classification.empty': 'No variance items yet.',
+    'panel.training.category.projectException': 'Project exception',
+    'panel.training.category.businessMisjudgment': 'Business misjudgment',
+    'panel.training.category.toolBug': 'Tool bug',
+    'panel.training.category.scoringBug': 'Scoring bug',
+    'panel.training.category.templateIssue': 'Template issue',
+    'panel.training.category.transferableMethod': 'Transferable method',
+    'panel.training.disposition.ticket': 'To ticket',
+    'panel.training.disposition.scorerRevision': 'Scorer revision',
+    'panel.training.disposition.projectScope': 'Project-scope record',
+    'panel.training.disposition.candidate': 'Candidate knowledge',
+    'panel.training.scoreReport.title': 'U-06 Score report',
+    'panel.training.scoreReport.selectProject': 'Select a training project first.',
+    'panel.training.scoreReport.round': 'Scoring round',
+    'panel.training.scoreReport.noRound': 'This project has no rounds yet.',
+    'panel.training.scoreReport.invalidRound': 'Invalid rounds are excluded from passing columns',
+    'panel.training.scoreReport.metric': 'Metric',
+    'panel.training.scoreReport.precisionRow': '{layer} precision',
+    'panel.training.scoreReport.recallRow': '{layer} recall',
+    'panel.training.scoreReport.falsePositiveRow': 'False positives · {kind}',
+    'panel.training.scoreReport.baselineVersion': 'Baseline version',
+    'panel.training.scoreReport.baselineHash': 'Baseline hash',
+    'panel.training.scoreReport.scorerVersion': 'Scorer version',
+    'panel.training.scoreReport.gateStage': 'P2 stage gate (seen scenarios)',
+    'panel.training.scoreReport.gateGeneralization': 'P3 generalization gate (unseen blind test)',
+    'panel.training.scoreReport.gateThreshold': 'precision ≥ {precision} · recall ≥ {recall}',
+    'panel.training.scoreReport.gateFailures': 'Below threshold: {failures}',
+    'panel.training.scoreReport.gatePassed': 'Passed',
+    'panel.training.scoreReport.gateFailed': 'Failed',
+    'panel.training.scoreReport.verdict': 'Verdict: {label} · {hint}',
+    'panel.training.scoreReport.missing': 'Missing {count} data items: {items}',
+    'panel.training.scoreReport.noData': 'No data',
+    'panel.training.falsePositive.omission': 'Critical omission',
+    'panel.training.falsePositive.fabrication': 'Fabrication',
+    'panel.training.falsePositive.duplication': 'Duplication',
   },
 };
 

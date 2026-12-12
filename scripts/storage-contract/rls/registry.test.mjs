@@ -25,9 +25,8 @@ function extractTables(packageSrc, fileNames) {
 
 /**
  * 控制面：src 顶层文件名含 schema 的文件（schema-tables.ts 等）承载大部分建表语句；
- * 另有 9 个子目录 schema 文件由 store.ts 在控制面空库上 apply（见 store.ts 的 import 与建表调用），
- * 这里显式列出。故意不做递归扫描：递归会带进 artifact_provenance / ready_conditions /
- * readiness_observations 等由独立 store 建表、不在控制面空库里的表，导致静态对账多算。
+ * 另有 13 个子目录 schema 文件由 store.ts 的 v8 阶梯（applyLevel8）apply，这里显式列出。
+ * 故意不做递归扫描：递归会带进不在控制面空库里的建表文件，导致静态对账多算。
  */
 const controlTables = extractTables(
   'packages/platform-control/src',
@@ -35,20 +34,48 @@ const controlTables = extractTables(
     ...readdirSync(join(REPO_ROOT, 'packages/platform-control/src')).filter((name) => name.endsWith('.ts') && name.includes('schema')),
     'api-data/idempotency-schema.ts',
     'api-data/issue-answer-schema.ts',
+    'autonomy/decision-policy-schema.ts',
     'autonomy/spot-check-schema.ts',
     'collaboration/work-comment-schema.ts',
+    'collaboration/work-share-store.ts',
+    'cutover/rollback-window.ts',
+    'delivery/candidate-provenance-schema.ts',
     'delivery/delivery-facts-schema.ts',
     'delivery/handoff-schema.ts',
+    'delivery/readiness-schema.ts',
+    'enterprise/asset-catalog.ts',
+    'enterprise/quota-governor.ts',
+    'enterprise/region-topology.ts',
+    'enterprise/release-compat-window.ts',
+    'enterprise/slo-targets.ts',
+    'enterprise/tenant-directory.ts',
+    'fault/fault-catalog-schema.ts',
+    'identity/tenant-channel-schema.ts',
+    'integration/connector-store.ts',
+    'integration/pg-write-ledger.ts',
     'integration/usage-report-schema.ts',
+    'isolation/isolation-schema.ts',
+    'model/role-model-routing-schema.ts',
+    'ops/retention-policy.ts',
+    'orchestration/context-budget-schema.ts',
+    'project/profile-schema.ts',
     'recovery/recovery-fence-schema.ts',
+    'release/default-pointer-schema.ts',
     'review/issue-ledger-schema.ts',
+    'review/peer-review-schema.ts',
+    'store.ts',
+    'task-state/task-state-schema.ts',
     'training/role-evaluation-schema.ts',
   ],
 );
-/** 知识库：store.ts 与 schema*.ts（治理/档案/消费数据面各自建表）。 */
+/** 知识库：store.ts 与 schema*.ts（治理/档案/消费数据面各自建表），子目录建表文件显式列出。 */
 const knowledgeTables = extractTables(
   'packages/platform-knowledge/src',
-  readdirSync(join(REPO_ROOT, 'packages/platform-knowledge/src')).filter((name) => name.endsWith('.ts') && (name === 'store.ts' || name.startsWith('schema'))),
+  [
+    ...readdirSync(join(REPO_ROOT, 'packages/platform-knowledge/src')).filter((name) => name.endsWith('.ts') && (name === 'store.ts' || name.startsWith('schema'))),
+    'learning/learning-budget-schema.ts',
+    'usage/usage-fact-ledger.ts',
+  ],
 );
 
 test('TABLE_UNREGISTERED：库里有表没登记 → 违例', () => {

@@ -7,6 +7,7 @@ import type { KnowledgeService } from './service.js';
 import { TEMPLATE_MAX_BASE64_CHARS } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { LearningCaseSourceEvent, LearningCaseStatus, KnowledgeReleaseRecord } from './learning.js';
+import type { SourceRegistration } from './sources/registry.js';
 import type { ValidationReceiptV2 } from './validation-protocol.js';
 import type { KnowledgeContext } from './schema.js';
 import { readSnapshot } from './snapshot-readonly.js';
@@ -171,6 +172,14 @@ const ROUTE_FORBIDDEN_CODES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   ['/lens/read', new Set(['KNOWLEDGE_VALIDATION_FORBIDDEN'])],
   // KNW-16：作用域提升是 operator 治理动作——主体种类不足按治理面语义回 403。
   ['/scope/promote', new Set(['KNOWLEDGE_VALIDATION_FORBIDDEN'])],
+  // KNW-26：文控源登记是 operator/service 治理动作——主体种类不足按治理面语义回 403。
+  ['/sources/register', new Set(['KNOWLEDGE_SOURCE_NOT_ALLOWED'])],
+  // KNW-30：分诊决定登记是 operator/service 治理动作——主体种类不足按治理面语义回 403。
+  ['/triage/decisions', new Set(['KNOWLEDGE_TRIAGE_NOT_ALLOWED'])],
+  // KNW-19：taxonomy 登记是 operator/service 治理动作——主体种类不足按治理面语义回 403。
+  ['/taxonomy/terms', new Set(['KNOWLEDGE_TAXONOMY_NOT_ALLOWED'])],
+  // PRJ-05：项目档案更正是 operator 治理动作——主体种类不足按治理面语义回 403。
+  ['/project-profile/corrections', new Set(['KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED'])],
 ]);
 
 /** 201：受控创建类路由（KNW-16 作用域提升另建新记录）。其余路由保持既有 200 合同。 */
@@ -338,8 +347,16 @@ const ROUTES: Record<string, RouteCall> = {
     service.publishRelease(principal, {
       pluginId: String(body.pluginId ?? ''),
       audience: String(body.audience ?? ''),
-      entries: (body.entries ?? []) as Array<{ knowledgeId: string; revision: number }>,
+      entries: (Array.isArray(body.entries) ? body.entries : []).map((entry) => {
+        const raw = entry as Record<string, unknown>;
+        return {
+          knowledgeId: String(raw?.knowledgeId ?? ''),
+          revision: Number(raw?.revision ?? 0),
+          ...(typeof raw?.form === 'string' ? { form: raw.form as Parameters<KnowledgeService['publishRelease']>[1]['entries'][number]['form'] } : {}),
+        };
+      }),
       ...(typeof body.evalReportRef === 'string' ? { evalReportRef: body.evalReportRef } : {}),
+      ...(typeof body.changeRef === 'string' ? { changeRef: body.changeRef } : {}),
       expectedVersion: Number(body.expectedVersion ?? 0),
     }),
   '/releases/withdraw': (service, principal, body) =>
@@ -516,6 +533,59 @@ const ROUTES: Record<string, RouteCall> = {
       throw new Error('KNOWLEDGE_PROMOTION_REQUEST_INVALID');
     return service.promoteScope(principal, body as unknown as Parameters<KnowledgeService['promoteScope']>[1]);
   },
+  // KNW-26：文控源登记入口——operator/service 治理动作（员工通道）；actor 取连接身份，
+  // 请求体不得自报。显式给 sourceId+revision 且来源已有历史修订时，registry 触发 SOURCE_CHANGED 影响。
+  '/sources/register': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_SOURCE_NOT_ALLOWED');
+    if (
+      !body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.sourceId !== 'string' || !body.sourceId.trim() ||
+      !Number.isSafeInteger(body.revision) || (body.revision as number) < 1 ||
+      typeof body.category !== 'string' || !body.category.trim() ||
+      typeof body.authority !== 'string' || !body.authority.trim() ||
+      typeof body.owner !== 'string' || !body.owner.trim() ||
+      !body.locator || typeof body.locator !== 'object' || Array.isArray(body.locator) ||
+      !body.rights || typeof body.rights !== 'object' || Array.isArray(body.rights) ||
+      (body.bodyClass !== 'generic' && body.bodyClass !== 'project') ||
+      typeof body.shared !== 'boolean'
+    )
+      throw new Error('KNOWLEDGE_SOURCE_INPUT_INVALID');
+    return service.registerKnowledgeSource({
+      source: body as unknown as SourceRegistration,
+      actor: principal.actorId,
+    });
+  },
+  // KNW-30：分诊决定登记——operator/service 治理动作；决定形状与授权/计划清单在服务端校验，
+  // 闸门拒绝按 KNOWLEDGE_TRIAGE_REJECTED:<门码> 稳定返回，不落库。
+  '/triage/decisions': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_TRIAGE_NOT_ALLOWED');
+    const decision = body.decision as Record<string, unknown> | undefined;
+    const decidedBy = decision?.decidedBy as Record<string, unknown> | undefined;
+    const isStringList = (value: unknown): value is string[] =>
+      Array.isArray(value) && value.every((item) => typeof item === 'string');
+    if (
+      !decision || typeof decision !== 'object' || Array.isArray(decision) ||
+      typeof decision.caseId !== 'string' || !decision.caseId.trim() ||
+      typeof decision.category !== 'string' || !decision.category.trim() ||
+      typeof decision.planId !== 'string' || !decision.planId.trim() ||
+      typeof decision.at !== 'string' || !decision.at.trim() ||
+      !isStringList(decision.reasons) ||
+      !decidedBy || typeof decidedBy !== 'object' || Array.isArray(decidedBy) ||
+      typeof decidedBy.subject !== 'string' || !decidedBy.subject.trim() ||
+      typeof decidedBy.independent !== 'boolean' ||
+      !isStringList(body.authorizedSubjects) || !isStringList(body.approvedPlanIds) ||
+      (body.adoption !== undefined && (typeof body.adoption !== 'object' || Array.isArray(body.adoption)))
+    )
+      throw new Error('KNOWLEDGE_TRIAGE_INPUT_INVALID');
+    return service.recordTriageDecision({
+      decision: decision as unknown as Parameters<KnowledgeService['recordTriageDecision']>[0]['decision'],
+      authorizedSubjects: body.authorizedSubjects as string[],
+      approvedPlanIds: body.approvedPlanIds as string[],
+      ...(body.adoption !== undefined
+        ? { adoption: body.adoption as Parameters<KnowledgeService['recordTriageDecision']>[0]['adoption'] }
+        : {}),
+    });
+  },
   // REG-07：审计链校验/锚点/重设基线/导出——治理面，此前四个服务方法没有任何生产调用入口。
   //  校验、落锚点、导出：operator 或 service；重设基线：仅 operator（人工治理动作，服务身份不得自我批准
   //  把「库被回滚」的截断事实追认为无问题）。
@@ -564,6 +634,36 @@ const ROUTES: Record<string, RouteCall> = {
     if (profile === undefined) throw new Error('KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND');
     return profile;
   },
+  // KNW-19：taxonomy 术语登记——operator/service 治理动作；术语形状与别名归一冲突由 terms.ts 校验。
+  '/taxonomy/terms': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_TAXONOMY_NOT_ALLOWED');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('KNOWLEDGE_TAXONOMY_TERM_INVALID');
+    return service.registerTaxonomyTerm(principal, body as unknown as Parameters<KnowledgeService['registerTaxonomyTerm']>[1]);
+  },
+  // PRJ-05：项目档案人工更正——operator 治理动作；actor 取连接身份，请求体不得自报。
+  '/project-profile/corrections': (service, principal, body) => {
+    if (principal.kind !== 'operator') throw new Error('KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED');
+    if (
+      !body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.projectId !== 'string' || !body.projectId.trim() ||
+      !Number.isSafeInteger(body.baseRevision) || (body.baseRevision as number) < 1 ||
+      typeof body.field !== 'string' || !body.field.trim() ||
+      typeof body.value !== 'string' || !body.value.trim() ||
+      typeof body.reason !== 'string' || !body.reason.trim() ||
+      !Array.isArray(body.evidence) || body.evidence.length === 0 ||
+      body.evidence.some((item) => !item || typeof item !== 'object' || Array.isArray(item)) ||
+      body.actor !== undefined
+    )
+      throw new Error('KNOWLEDGE_PROFILE_CORRECTION_INVALID');
+    return service.correctProjectProfile(principal, {
+      projectId: body.projectId,
+      baseRevision: body.baseRevision as number,
+      field: body.field as Parameters<KnowledgeService['correctProjectProfile']>[1]['field'],
+      value: body.value,
+      evidence: body.evidence as Parameters<KnowledgeService['correctProjectProfile']>[1]['evidence'],
+      reason: body.reason,
+    });
+  },
 };
 
 export interface KnowledgeServiceServerOptions {
@@ -581,6 +681,118 @@ export interface KnowledgeServiceServerOptions {
   /** /templates/register 专用的放宽上限（字节）：母本工作簿经 base64 上行，默认 32MB。
    *  只放宽该路由，其余路由仍受 maxBodyBytes 约束。 */
   templateMaxBodyBytes?: number;
+  /** IDN-06：服务凭据通道的验签信任配置。配置后，服务间路由必须携带可验证的服务凭据表现
+   *  （`x-dsh-service-presentation` JSON + `x-dsh-purpose`），按受众/用途/有效期/委托逐个核对；
+   *  未配置 = 开发态，仍只靠 serviceAuthenticator（与既有行为一致）。 */
+  serviceTrust?: KnowledgeServiceTrust;
+  /** 可选验签器：生产接线可注入 identity 包的 verifyServicePresentation；缺省用本文件内
+   *  shape 相同的同语义内核（知识包不依赖 identity 包）。 */
+  servicePresentationVerifier?: KnowledgeServicePresentationVerifier;
+}
+
+/** 服务调用方身份表现：签名已由上游网关校验，本层只核对声明内容（IDN-06）。 */
+export interface KnowledgeServicePresentation {
+  subjectService: string;
+  audience: string;
+  keyId: string;
+  purposes: readonly string[];
+  notBefore: string;
+  notAfter: string;
+  delegation: { subject: string; kind: 'operator' | 'service'; projectId?: string } | null;
+}
+
+/** 本服务接受的信任配置：可信上游、期望受众、可服务的用途。 */
+export interface KnowledgeServiceTrust {
+  trustedUpstreams: readonly string[];
+  audience: string;
+  acceptedPurposes: readonly string[];
+}
+
+/** 验签器签名面：与 identity 的 verifyServicePresentation 同形，便于直接注入。 */
+export type KnowledgeServicePresentationVerifier = (input: {
+  presentation: KnowledgeServicePresentation;
+  trust: KnowledgeServiceTrust;
+  request: { purpose: string; at: string };
+}) => { accepted: boolean; code?: string };
+
+/** IDN-06 的验签内核：逐项核对可信上游、受众、用途授权/接受、有效期与委托主体，失败给拒绝码。
+ *  签名本身假定由上游已校验；这里只做声明内容判定，不做 I/O。 */
+/** 从请求头解析服务凭据表现：JSON 体形状不符或关键字段缺失即返回 null（按拒绝处理）。
+ *  签名头必须非空——没有签名声明就不是「签名已被上游校验」的凭据。 */
+function parseServicePresentation(
+  request: IncomingMessage,
+): { presentation: KnowledgeServicePresentation; purpose: string } | null {
+  const raw = request.headers['x-dsh-service-presentation'];
+  const purpose = request.headers['x-dsh-purpose'];
+  const signature = request.headers['x-dsh-service-signature'];
+  if (typeof raw !== 'string' || typeof purpose !== 'string' || purpose.trim() === '') return null;
+  if (typeof signature !== 'string' || signature.trim() === '') return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const candidate = parsed as Record<string, unknown>;
+  const delegation = candidate.delegation;
+  const delegationValid = delegation === null || (
+    typeof delegation === 'object' && delegation !== null &&
+    typeof (delegation as Record<string, unknown>).subject === 'string' &&
+    ((delegation as Record<string, unknown>).kind === 'operator' || (delegation as Record<string, unknown>).kind === 'service')
+  );
+  if (
+    typeof candidate.subjectService !== 'string' ||
+    typeof candidate.audience !== 'string' ||
+    typeof candidate.keyId !== 'string' ||
+    !Array.isArray(candidate.purposes) || candidate.purposes.some((item) => typeof item !== 'string') ||
+    typeof candidate.notBefore !== 'string' ||
+    typeof candidate.notAfter !== 'string' ||
+    !delegationValid
+  ) {
+    return null;
+  }
+  return { presentation: candidate as unknown as KnowledgeServicePresentation, purpose };
+}
+
+/** 服务间路由的验签前置：配置 serviceTrust 后调用方必须带可核对的服务凭据表现；
+ *  返回 undefined 表示放行，否则返回拒绝码（HTTP 403）。 */
+function servicePresentationDenial(
+  options: KnowledgeServiceServerOptions,
+  request: IncomingMessage,
+  at: string,
+): string | undefined {
+  const parsed = parseServicePresentation(request);
+  if (parsed === null) return 'SERVICE_PRESENTATION_MISSING';
+  const verifier = options.servicePresentationVerifier ?? verifyKnowledgeServicePresentation;
+  const verdict = verifier({
+    presentation: parsed.presentation,
+    trust: options.serviceTrust as KnowledgeServiceTrust,
+    request: { purpose: parsed.purpose, at },
+  });
+  return verdict.accepted ? undefined : (verdict.code ?? 'SERVICE_PRESENTATION_DENIED');
+}
+
+export function verifyKnowledgeServicePresentation(input: {
+  presentation: KnowledgeServicePresentation;
+  trust: KnowledgeServiceTrust;
+  request: { purpose: string; at: string };
+}): { accepted: boolean; code?: string } {
+  const { presentation, trust, request } = input;
+  if (!trust.trustedUpstreams.includes(presentation.subjectService)) return { accepted: false, code: 'SERVICE_SUBJECT_UNTRUSTED' };
+  if (presentation.audience !== trust.audience) return { accepted: false, code: 'SERVICE_AUDIENCE_MISMATCH' };
+  if (!presentation.purposes.includes(request.purpose)) return { accepted: false, code: 'SERVICE_PURPOSE_NOT_GRANTED' };
+  if (!trust.acceptedPurposes.includes(request.purpose)) return { accepted: false, code: 'SERVICE_PURPOSE_NOT_ACCEPTED' };
+  const at = Date.parse(request.at);
+  const notBefore = Date.parse(presentation.notBefore);
+  const notAfter = Date.parse(presentation.notAfter);
+  if (!Number.isFinite(at) || !Number.isFinite(notBefore) || !Number.isFinite(notAfter) || at < notBefore || at > notAfter) {
+    return { accepted: false, code: 'SERVICE_TIME_INVALID' };
+  }
+  if (presentation.delegation === null || presentation.delegation.subject.trim().length === 0) {
+    return { accepted: false, code: 'SERVICE_DELEGATION_SUBJECT_MISSING' };
+  }
+  return { accepted: true };
 }
 
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
@@ -642,6 +854,24 @@ async function handleRequest(
       respond(200, { ok: true });
       return;
     }
+    // KNW-19：术语读取面——GET /taxonomy/terms?taxonomyVersion=&namespace= 按命名空间过滤。
+    if (request.method === 'GET' && path === '/taxonomy/terms') {
+      let reader: KnowledgePrincipal;
+      try {
+        reader = await options.authenticator(request);
+      } catch {
+        respond(401, { ok: false, error: 'KNOWLEDGE_AUTH_REQUIRED' });
+        return;
+      }
+      const taxonomyVersion = url.searchParams.get('taxonomyVersion') ?? '';
+      const namespace = url.searchParams.get('namespace');
+      const result = options.service.listTaxonomyTerms(reader, {
+        taxonomyVersion,
+        ...(namespace !== null ? { namespace } : {}),
+      });
+      respond(200, { ok: true, result });
+      return;
+    }
     if (request.method !== 'POST') {
       respond(405, { ok: false, error: 'KNOWLEDGE_HTTP_METHOD_NOT_ALLOWED' });
       return;
@@ -661,6 +891,15 @@ async function handleRequest(
     } catch {
       respond(401, { ok: false, error: 'KNOWLEDGE_AUTH_REQUIRED' });
       return;
+    }
+    // IDN-06：配置服务信任后，服务间路由还要核对凭据表现（受众/用途/有效期/委托），
+    // 失败一律 403，不进入业务处理。
+    if (SERVICE_ROUTES.has(path) && options.serviceTrust !== undefined) {
+      const denial = servicePresentationDenial(options, request, new Date().toISOString());
+      if (denial !== undefined) {
+        respond(403, { ok: false, error: 'KNOWLEDGE_SERVICE_PRESENTATION_DENIED', detail: denial });
+        return;
+      }
     }
     // 鉴权通过后才判断文件快照口是否可用：鉴权失败一律 401，绝不进入只读文件路径。
     if (path === '/snapshot/resolve' && !allowLocalSnapshot) {

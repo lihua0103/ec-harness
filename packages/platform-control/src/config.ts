@@ -8,11 +8,16 @@ import { validatePostDirectoryConfig } from './autonomy/post-directory.js';
 import { validateProjectDirectoryConfig } from './autonomy/project-directory.js';
 import { validateRelayDirectoryConfig } from './scenarios/relay-directory.js';
 import { validateReleaseTierConfig, validateSpotCheckConfig, validateUsageConfig, type ReleaseTierConfig, type UsageConfig } from './config-autonomy.js';
+import { validateDataSecurityConfig, type DataSecurityConfig } from './security/data-security.js';
 import type { SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 
 export interface Config {
   /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/control.sqlite`. */
   storePath?: string;
+  /** 控制存储 PostgreSQL 连接串（M5：控制面唯一存储）。设置时入口构造 PgPlatformStore 并注入
+   *  service；未设置时 dev/test 保持 SQLite（storePath）。生产/部署装配缺此项拒绝启动，
+   *  缺省回落到 `EC_CLINICAL_PG_URL`。 */
+  controlPgUrl?: string;
   /** Local policy allow-list; absent means every registered app is visible to the operator. */
   allowedApps?: string[];
   /** When present, dispatch launches a DSH SDK/profile worker; absent keeps EXECUTOR_NOT_CONFIGURED. */
@@ -25,6 +30,9 @@ export interface Config {
   requireModelHealth?: boolean;
   /** Require an ACTIVE model approval for every run's resolved model selection (E2-4). */
   requireModelApproval?: boolean;
+  /** ENT-04：模型路由的资产准入（部署级）。region 声明后，解析出的模型路由必须是资产目录中
+   *  APPROVED、同区域、供应方在 allowedProviders 内的资产；缺省不启用。 */
+  assetAdmission?: { region?: string; allowedProviders?: string[] };
   /** Per-project run quotas (E2-3); absent/0 for a cap means it is not enforced. */
   quotas?: { maxConcurrentRunsPerProject?: number; maxRunsPerDayPerProject?: number };
   /** Global cap on concurrently open launches; absent/0 means no cap. */
@@ -38,6 +46,9 @@ export interface Config {
   /** Knowledge store path (absolute, or relative to DSH_HOME). When set, Run creation binds a
    *  read-only knowledge snapshot digest for apps that declare descriptor.knowledgePluginId (KA11). */
   knowledgeStorePath?: string;
+  /** 知识库 PostgreSQL 连接串（控制面只读快照源）。设置后 Run 绑定走 PG 版快照读取
+   *  （与知识服务同一权威库）；未设置时保留 knowledgeStorePath 的 SQLite 只读文件口。 */
+  knowledgePgUrl?: string;
   /** Trusted knowledge tenant scope (WP2): `local` binds explicit standalone snapshots without
    *  tenant filtering; `enterprise` declares the deployment org/region ceiling and demands a
    *  trusted scope at run creation. Absent defaults to `local` for existing deployments. */
@@ -94,6 +105,9 @@ export interface Config {
   usage?: UsageConfig;
   /** 抽检策略：A2/A3 各档位的抽检比例与确定性抽样种子；缺省时不提供抽检策略。 */
   spotCheck?: SpotCheckPolicy;
+  /** ENG-04 / REG-15：出口侧脱敏开关（日志、审计、导出）。缺省关闭；只作用于出口，
+   *  业务数据本身不脱敏。开关形态与替换规则见 `security/data-security.ts`。 */
+  dataSecurity?: DataSecurityConfig;
 }
 
 const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
@@ -557,18 +571,21 @@ export function validateConfig(value: unknown): Config {
     if (
       ![
         'storePath',
+        'controlPgUrl',
         'allowedApps',
         'worker',
         'requireArtifacts',
         'requireReleaseApproval',
         'requireModelHealth',
         'requireModelApproval',
+        'assetAdmission',
         'quotas',
         'maxConcurrentRuns',
         'scheduler',
         'formation',
         'reconcileOnStartup',
         'knowledgeStorePath',
+        'knowledgePgUrl',
         'knowledgeScope',
         'knowledgeServiceUrl',
         'knowledgeServiceToken',
@@ -585,12 +602,13 @@ export function validateConfig(value: unknown): Config {
         'releaseTier',
         'usage',
         'spotCheck',
+        'dataSecurity',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
     }
   }
-  for (const key of ['storePath', 'knowledgeStorePath'] as const) {
+  for (const key of ['storePath', 'controlPgUrl', 'knowledgeStorePath', 'knowledgePgUrl'] as const) {
     if (config[key] !== undefined && (typeof config[key] !== 'string' || !config[key].trim())) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
     }
@@ -611,6 +629,30 @@ export function validateConfig(value: unknown): Config {
   for (const key of ['requireReleaseApproval', 'requireModelHealth', 'requireModelApproval'] as const) {
     if (config[key] !== undefined && typeof config[key] !== 'boolean') {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
+    }
+  }
+  if (config.assetAdmission !== undefined) {
+    if (!config.assetAdmission || typeof config.assetAdmission !== 'object' || Array.isArray(config.assetAdmission)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'assetAdmission');
+    }
+    const admission = config.assetAdmission as Record<string, unknown>;
+    for (const key of Object.keys(admission)) {
+      if (key !== 'region' && key !== 'allowedProviders') {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `assetAdmission.${key}`);
+      }
+    }
+    if (admission.region !== undefined && (typeof admission.region !== 'string' || !admission.region.trim())) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'assetAdmission.region');
+    }
+    if (admission.allowedProviders !== undefined) {
+      if (!Array.isArray(admission.allowedProviders)) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', 'assetAdmission.allowedProviders');
+      }
+      for (const provider of admission.allowedProviders) {
+        if (typeof provider !== 'string' || !provider.trim()) {
+          throw new PlatformError('PLATFORM_CONFIG_INVALID', 'assetAdmission.allowedProviders');
+        }
+      }
     }
   }
   if (config.quotas !== undefined) {
@@ -736,6 +778,7 @@ export function validateConfig(value: unknown): Config {
   return {
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
     ...(config.storePath !== undefined ? { storePath: String(config.storePath) } : {}),
+    ...(config.controlPgUrl !== undefined ? { controlPgUrl: String(config.controlPgUrl) } : {}),
     ...(allowedApps !== undefined ? { allowedApps } : {}),
     ...(config.worker !== undefined ? { worker: validateWorker(config.worker) } : {}),
     ...((config.requireArtifacts as boolean | undefined) !== undefined
@@ -749,6 +792,18 @@ export function validateConfig(value: unknown): Config {
       : {}),
     ...((config.requireModelApproval as boolean | undefined) !== undefined
       ? { requireModelApproval: config.requireModelApproval as boolean }
+      : {}),
+    ...(config.assetAdmission !== undefined
+      ? {
+          assetAdmission: {
+            ...((config.assetAdmission as Record<string, unknown>).region !== undefined
+              ? { region: String((config.assetAdmission as Record<string, unknown>).region) }
+              : {}),
+            ...((config.assetAdmission as Record<string, unknown>).allowedProviders !== undefined
+              ? { allowedProviders: [...((config.assetAdmission as Record<string, unknown>).allowedProviders as string[])] }
+              : {}),
+          },
+        }
       : {}),
     ...(config.quotas !== undefined
       ? {
@@ -783,10 +838,14 @@ export function validateConfig(value: unknown): Config {
       : {}),
     ...(config.usage !== undefined ? { usage: validateUsageConfig(config.usage) } : {}),
     ...(config.spotCheck !== undefined ? { spotCheck: validateSpotCheckConfig(config.spotCheck) } : {}),
+    ...(config.dataSecurity !== undefined
+      ? { dataSecurity: validateDataSecurityConfig(config.dataSecurity) }
+      : {}),
     ...(config.formation !== undefined ? { formation: validateFormation(config.formation) } : {}),
     ...(config.reconcileOnStartup !== undefined ? { reconcileOnStartup: config.reconcileOnStartup } : {}),
     ...(config.knowledgeScope !== undefined ? { knowledgeScope: validateKnowledgeScope(config.knowledgeScope) } : {}),
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
+    ...(config.knowledgePgUrl !== undefined ? { knowledgePgUrl: String(config.knowledgePgUrl) } : {}),
     ...(config.knowledgeServiceUrl !== undefined ? { knowledgeServiceUrl: String(config.knowledgeServiceUrl) } : {}),
     // token 字段输出 envRef 解析后的实际值（进程内使用）；绝不回写配置文件或日志。
     ...(resolvedKnowledgeTokens.knowledgeServiceToken !== undefined
@@ -844,6 +903,13 @@ export function defaultControlStorePath(home: string = resolveControlHome()): st
 export function resolveStorePath(config: Config): string {
   const home = resolveControlHome();
   return config.storePath ? resolve(home, config.storePath) : defaultControlStorePath(home);
+}
+
+/** 控制存储 PG 连接解析：显式 controlPgUrl 优先，其次 `EC_CLINICAL_PG_URL`；都没有返回
+ *  undefined（dev/test 走 SQLite）。生产/部署装配的强制由入口在装配时裁决。 */
+export function resolveControlPgUrl(config: Config, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const url = config.controlPgUrl ?? env.EC_CLINICAL_PG_URL;
+  return url === undefined || url.trim() === '' ? undefined : url;
 }
 
 /** Knowledge store path resolution mirrors storePath: absolute, or relative to DSH_HOME. */

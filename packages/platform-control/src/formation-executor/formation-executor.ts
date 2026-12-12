@@ -36,7 +36,8 @@ import {
   decideRound, fallbackOf, ruleOf, type EscalationFallback, type FindingLevel,
 } from './escalation-ladder.js';
 
-/** 建一次步骤 Run 的请求：步骤号与尝试号确定 runId，由端口按契约落 Run 行。 */
+/** 建一次步骤 Run 的请求：步骤号与尝试号确定 runId，由端口按契约落 Run 行。
+ *  contextSegments 为 ORC-11 的强制分段结果：有值时随 Run 输入冻结，不整篇装入。 */
 export interface StepRunRequest {
   formationId: string;
   workId: string;
@@ -44,6 +45,7 @@ export interface StepRunRequest {
   stepId: string;
   roleId: string;
   attempt: number;
+  contextSegments?: readonly unknown[];
 }
 
 /** 步骤 Run 的终态结果：outputRevision 为步骤产物的修订号，artifactDigest 为交接件摘要。 */
@@ -195,10 +197,17 @@ export function startFormation(
     throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', input.plan.scenarioId);
   }
   const formation = createFormation(input.plan, scenario);
-  // 建队形返回即深冻结，不能改返回值：另建一份带级别的步骤表交落库，级别由映射层交叉类型携带。
+  // 建队形返回即深冻结，不能改返回值：另建一份带级别与计划步预算的步骤表交落库，
+  // 两者都由映射层交叉类型携带（SCN-07：步骤预算随队形账本留存）。
   const stepsWithLevel: FormationStepWithLevel[] = formation.steps.map((step) => {
     const level = input.escalationLevels?.[step.stepId];
-    return level === undefined ? step : { ...step, escalationLevel: level };
+    const planStep = input.plan.steps.find((item) => item.stepId === step.stepId);
+    const budgetJson = planStep === undefined ? undefined : JSON.stringify(planStep.budget);
+    return {
+      ...step,
+      ...(level === undefined ? {} : { escalationLevel: level }),
+      ...(budgetJson === undefined ? {} : { budgetJson }),
+    };
   });
   ports.formationInsert(
     formationRecordOf(input.formationId, input.workId, formation, input.formationKind, input.initiator),
@@ -259,6 +268,7 @@ export function exhaustedSteps(formation: Formation): ExhaustedStep[] {
 export function launchReadySteps(
   ports: FormationExecutorPorts,
   formationId: string,
+  contextSegments?: Readonly<Record<string, readonly unknown[]>>,
 ): string[] {
   const snapshot = ports.formationGet(formationId);
   if (snapshot === undefined) return [];
@@ -281,6 +291,7 @@ export function launchReadySteps(
       stepId: step.stepId,
       roleId: step.roleId,
       attempt,
+      ...(contextSegments?.[step.stepId] === undefined ? {} : { contextSegments: contextSegments[step.stepId] }),
     });
     const claimed = claimStep(after, { stepId: step.stepId, runId });
     if (!claimed.ok) continue;

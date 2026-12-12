@@ -3,11 +3,11 @@
 import { createHash } from 'node:crypto';
 import type { AutonomyLevel } from './decision-policy.js';
 
-/** 同意率异常高的阈值：候选同意率达到该值即强制抽检。 */
+/** 同意率异常高的阈值：候选同意率严格高于该值（95%）即强制抽检。 */
 export const HIGH_APPROVAL_RATE = 0.95;
 
-/** 审阅时长异常短的阈值（毫秒）：低于该值即强制抽检。 */
-export const SHORT_REVIEW_MS = 30000;
+/** 审阅时长异常短的阈值（毫秒）：低于该值（2 分钟）即强制抽检。 */
+export const SHORT_REVIEW_MS = 120000;
 
 /** 抽检领域错误：code 为机器可读的错误码（如 SPOT_CHECK_SEED_MISSING）。 */
 export class SpotCheckError extends Error {
@@ -73,9 +73,10 @@ export function spotHash(seed: string, decisionId: string): number {
 const rateFor = (policy: SpotCheckPolicy, level: 'A2' | 'A3'): number =>
   level === 'A2' ? (policy.rateByLevel.A2 ?? 1) : (policy.rateByLevel.A3 ?? 1);
 
-/** 强制入检原因：同意率达标优先记 HIGH_APPROVAL_RATE，其次审阅时长过短记 SHORT_REVIEW，否则不强制。 */
+/** 强制入检原因（NFR-09 两条件或）：同意率高于 95% 优先记 HIGH_APPROVAL_RATE，
+ *  其次审阅时长低于 2 分钟记 SHORT_REVIEW，否则不强制。 */
 const forcedReason = (candidate: SpotCandidate): 'HIGH_APPROVAL_RATE' | 'SHORT_REVIEW' | undefined => {
-  if (candidate.approvedRate !== undefined && candidate.approvedRate >= HIGH_APPROVAL_RATE) return 'HIGH_APPROVAL_RATE';
+  if (candidate.approvedRate !== undefined && candidate.approvedRate > HIGH_APPROVAL_RATE) return 'HIGH_APPROVAL_RATE';
   if (candidate.reviewMillis !== undefined && candidate.reviewMillis < SHORT_REVIEW_MS) return 'SHORT_REVIEW';
   return undefined;
 };

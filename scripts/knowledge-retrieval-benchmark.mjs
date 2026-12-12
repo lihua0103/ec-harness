@@ -1,7 +1,9 @@
 // 检索端到端延迟基准（NFR-01 / WP-11）：在临时合成知识库上计时命中与未命中查询。
 // 入口只做参数解析、建库造数、计时与写文件；分位数、查询集与汇总逻辑在
 // scripts/lib/retrieval-benchmark-core.mjs（纯函数）。数据全部合成，不含真实项目信息。
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,6 +12,7 @@ import {
   TARGETS,
   buildQuerySet,
   createSeededRandom,
+  nearestRankPercentile,
   parseArgs,
   summarizeResults,
 } from './lib/retrieval-benchmark-core.mjs';
@@ -18,6 +21,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const knowledgePackagePath = join(root, 'packages', 'platform-knowledge', 'package.json');
 const knowledgeEntryPath = join(root, 'packages', 'platform-knowledge', 'lib', 'index.js');
+const pgSchemaDir = join(root, 'packages', 'platform-knowledge', 'pg');
+const pgDriverPackage = join(root, 'packages', 'platform-control', 'package.json');
+// PG 引擎只应用检索所需的建表与索引层；rls-policies 与 identity 不影响单连接计时。
+const PG_SCHEMA_FILES = ['knowledge-schema.sql', 'search-indexes.sql'];
 
 const PLUGIN_ID = 'kb-bench';
 const PROJECT_COUNT = 8;
@@ -187,6 +194,291 @@ function measure(search) {
 }
 
 /**
+ * 计时一次异步检索。
+ * 用途：PG 引擎的查询是 Promise，用同一套 performance.now 口径量取端到端毫秒数。
+ * 参数：search 为无参异步函数，执行一次检索并返回结果对象。
+ * 返回：{ elapsedMs, result }。
+ */
+async function measureAsync(search) {
+  const start = performance.now();
+  const result = await search();
+  return { elapsedMs: performance.now() - start, result };
+}
+
+/**
+ * PG 连接参数。
+ * 用途：与 scripts/pg-schema 的既有约定同源，只从环境变量取，缺省本地开发值。
+ * 参数：database 为目标库名。
+ * 返回：pg Client 的配置对象。
+ */
+function pgConnectionOptions(database) {
+  return {
+    host: process.env.PGHOST ?? 'localhost',
+    port: Number(process.env.PGPORT ?? 5432),
+    user: process.env.PGUSER ?? 'postgres',
+    password: process.env.PGPASSWORD ?? '123456',
+    database,
+  };
+}
+
+/**
+ * 装载 pg 驱动。
+ * 用途：知识包未声明 pg 依赖，沿用同仓 control 包的已安装驱动。
+ * 参数：无。
+ * 返回：pg 的 Client 构造函数。
+ */
+async function loadPgClient() {
+  const require = createRequire(pgDriverPackage);
+  const modulePath = require.resolve('pg');
+  const namespace = await import(pathToFileURL(modulePath).href);
+  return namespace.default?.Client ?? namespace.Client;
+}
+
+/**
+ * 应用 PG 建表与检索索引层。
+ * 用途：按 search-indexes.sql 的约定建出 body_bigrams/body_chars 与 GIN/trgm 索引；
+ *       psql 元命令（\encoding 等）不发给服务端。
+ * 参数：client 为已连接的 pg Client。
+ * 返回：无。
+ */
+async function applyPgSchema(client) {
+  for (const file of PG_SCHEMA_FILES) {
+    const text = readFileSync(join(pgSchemaDir, file), 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => !line.trimStart().startsWith('\\'))
+      .join('\n');
+    await client.query(text);
+  }
+}
+
+/**
+ * 把同一份合成语料装进 PG。
+ * 用途：staging 表分批写入后一次 INSERT…SELECT 计算 bigram/chars，保证夹具与 SQLite 同构。
+ * 参数：client 为已连接的 pg Client；corpus 为 buildCorpus 的返回值。
+ * 返回：无。
+ */
+async function loadCorpusIntoPg(client, corpus) {
+  const COLUMNS = 5;
+  const BATCH = 200;
+  await client.query(
+    'CREATE TABLE bench_staging(id text NOT NULL, scope text NOT NULL, plugin_id text, project_id text, body text NOT NULL)',
+  );
+  for (let start = 0; start < corpus.records.length; start += BATCH) {
+    const batch = corpus.records.slice(start, start + BATCH);
+    const tuples = [];
+    const params = [];
+    batch.forEach((record, row) => {
+      const placeholders = [];
+      for (let column = 0; column < COLUMNS; column += 1) placeholders.push(`$${row * COLUMNS + column + 1}`);
+      tuples.push(`(${placeholders.join(',')})`);
+      params.push(
+        record.knowledgeId,
+        record.scope,
+        record.pluginId,
+        record.projectId ?? null,
+        JSON.stringify(record),
+      );
+    });
+    await client.query(`INSERT INTO bench_staging VALUES ${tuples.join(',')}`, params);
+  }
+  await client.query(
+    `INSERT INTO knowledge_revisions (id,revision,digest,state,scope,plugin_id,project_id,body,created_at,body_bigrams,body_chars)
+     SELECT id,1,md5(body),'ACTIVE',scope,plugin_id,project_id,body,
+            to_char(now() at time zone 'utc','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            zh_bigrams(body),zh_chars(body)
+     FROM bench_staging`,
+  );
+  await client.query('DROP TABLE bench_staging');
+  await client.query('ANALYZE knowledge_revisions');
+}
+
+/**
+ * 转义 LIKE 模式字符：`\`、`%`、`_` 前各加一个 `\`。
+ * 用途：逐字复刻产品 escapeLike（search.ts:38-40、corpus.ts:11-13）。
+ * 参数：value 为原始查询词。
+ * 返回：转义后的字符串。
+ */
+function escapeLike(value) {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * 构造方案 D 的正文谓词：单字走 chars、双字走 bigrams、三字+ 走 ILIKE（trigram 索引）。
+ * 用途：与产品逐字同构——packages/platform-knowledge/src/pg/store/search.ts:43-47 的
+ *       bodyPredicate 与 corpus.ts:16-20。本脚本用 node 直接运行，无法 import 产品 TS 源码，
+ *       故此处复刻；产品谓词变更时必须同步本函数（tests/knowledge-benchmark-predicate-parity.test.ts 防漂移）。
+ * 参数：term 为查询词；add 为把参数入列并返回占位符的函数。
+ * 返回：SQL 谓词片段。
+ */
+export function pgBodyPredicate(term, add) {
+  const length = [...term].length;
+  if (length === 1) return `r.body_chars @> ARRAY[${add(term)}]::text[]`;
+  if (length === 2) return `r.body_bigrams @> ARRAY[${add(term)}]::text[]`;
+  return `r.body ILIKE ${add(`%${escapeLike(term)}%`)} ESCAPE '\\'`;
+}
+
+/**
+ * 构造与 ftsPage 等价的引用查询。
+ * 用途：状态/作用域过滤、每 id 取最新命中修订、按作用域级别与正文长度排序。
+ * 参数：term 为单个查询词。
+ * 返回：{ sql, params }。
+ */
+function buildPgRefQuery(term) {
+  const params = [];
+  const add = (value) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  const predicate = pgBodyPredicate(term, add);
+  const pluginScope = add(PLUGIN_ID);
+  const projectPlugin = add(PLUGIN_ID);
+  const project = add(QUERY_PROJECT_ID);
+  const sql = `WITH matched AS (
+      SELECT r.id AS id, r.revision AS revision
+      FROM knowledge_revisions r
+      WHERE (${predicate}) AND r.state IN ('ACTIVE') AND (
+        r.scope='shared' OR (r.plugin_id=${pluginScope} AND r.scope='plugin')
+        OR (r.plugin_id=${projectPlugin} AND r.project_id=${project} AND r.scope='project'))
+    ),
+    newest AS (SELECT id, MAX(revision) AS revision FROM matched GROUP BY id)
+    SELECT r.id AS id, r.revision AS revision
+    FROM matched x JOIN newest n ON x.id=n.id AND x.revision=n.revision
+    JOIN knowledge_revisions r ON r.id=x.id AND r.revision=n.revision
+    ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, char_length(r.body), r.id`;
+  return { sql, params };
+}
+
+/**
+ * 执行基准 PG 流程：临时库建 schema、装同一份合成语料、冷查询、预热、计时、汇总并清理。
+ * 参数：options 为 parseArgs 的返回值（engine=pg）。
+ * 返回：结果对象。
+ */
+async function runPgBenchmark(options) {
+  const packageJson = JSON.parse(readFileSync(knowledgePackagePath, 'utf8'));
+  const Client = await loadPgClient();
+  const database = `bench_${randomBytes(4).toString('hex')}`;
+  const admin = new Client(pgConnectionOptions('postgres'));
+  let client;
+  try {
+    await admin.connect();
+    await admin.query(`CREATE DATABASE "${database}"`);
+    client = new Client(pgConnectionOptions(database));
+    await client.connect();
+    await applyPgSchema(client);
+    const corpus = buildCorpus(options);
+    await loadCorpusIntoPg(client, corpus);
+
+    const search = async (query) => {
+      const refsStart = process.hrtime.bigint();
+      const { sql, params } = buildPgRefQuery(query);
+      const refs = (await client.query(sql, params)).rows;
+      const refsMs = Number(process.hrtime.bigint() - refsStart) / 1e6;
+      const page = refs.slice(0, QUERY_LIMIT);
+      const items = [];
+      let bodyMs = 0;
+      let decodeMs = 0;
+      if (page.length > 0) {
+        // 当前页正文一次批量取回（与产品 ftsPage 同构），按 id:revision 建 Map 后按 refs 原顺序组装。
+        const placeholders = page.map((_, index) => `($${index * 2 + 1},$${index * 2 + 2})`).join(',');
+        const bodyParams = page.flatMap((ref) => [String(ref.id), Number(ref.revision)]);
+        const bodyStart = process.hrtime.bigint();
+        const rows = (await client.query(
+          `SELECT id, revision, body FROM knowledge_revisions WHERE (id, revision) IN (${placeholders})`,
+          bodyParams,
+        )).rows;
+        bodyMs = Number(process.hrtime.bigint() - bodyStart) / 1e6;
+        const decodeStart = process.hrtime.bigint();
+        const byRef = new Map(rows.map((row) => [`${String(row.id)}:${Number(row.revision)}`, row]));
+        for (const ref of page) {
+          const row = byRef.get(`${String(ref.id)}:${Number(ref.revision)}`);
+          if (row) items.push({ id: String(row.id), knowledgeId: JSON.parse(String(row.body)).knowledgeId });
+        }
+        decodeMs = Number(process.hrtime.bigint() - decodeStart) / 1e6;
+      }
+      return { total: refs.length, items, phases: { refsMs, bodyMs, decodeMs } };
+    };
+
+    const firstQuery = corpus.hitTerms[0];
+    const first = await measureAsync(() => search(firstQuery));
+    if (first.result.total < 1) throw new Error(`首次冷查询未命中：${firstQuery}`);
+    const firstQueryMs = roundMs(first.elapsedMs);
+
+    for (let round = 0; round < options.warmup; round += 1) {
+      const hitQuery = corpus.hitTerms[round % corpus.hitTerms.length];
+      const missQuery = corpus.missTerms[round % corpus.missTerms.length];
+      if ((await search(hitQuery)).total < 1) throw new Error(`预热命中查询未命中：${hitQuery}`);
+      if ((await search(missQuery)).total !== 0) throw new Error(`预热未命中查询出现命中：${missQuery}`);
+    }
+
+    const hitSamples = [];
+    const phaseSamples = { refs: [], body: [], decode: [] };
+    for (const query of corpus.hitTerms) {
+      const { elapsedMs, result } = await measureAsync(() => search(query));
+      if (result.total < 1) throw new Error(`命中查询未命中：${query}`);
+      hitSamples.push(elapsedMs);
+      phaseSamples.refs.push(result.phases.refsMs);
+      phaseSamples.body.push(result.phases.bodyMs);
+      phaseSamples.decode.push(result.phases.decodeMs);
+    }
+    const missSamples = [];
+    for (const query of corpus.missTerms) {
+      const { elapsedMs, result } = await measureAsync(() => search(query));
+      if (result.total !== 0) throw new Error(`未命中查询返回结果：${query}`);
+      missSamples.push(elapsedMs);
+    }
+
+    const recallTopK = [];
+    for (const query of corpus.hitTerms.slice(0, RECALL_QUERIES)) {
+      recallTopK.push({ query, ids: (await search(query)).items.map((item) => item.knowledgeId) });
+    }
+
+    const summary = summarizeResults({ hitSamples, missSamples, targets: TARGETS });
+    // 分阶段 p50 只统计命中查询，与 hit 指标同口径；用于判定端到端耗时的构成。
+    const phaseP50Ms = {
+      refs: roundMs(nearestRankPercentile(phaseSamples.refs, 0.5)),
+      body: roundMs(nearestRankPercentile(phaseSamples.body, 0.5)),
+      decode: roundMs(nearestRankPercentile(phaseSamples.decode, 0.5)),
+    };
+    const output = {
+      engine: 'pg',
+      meta: { bodyFetch: 'batch', phaseP50Ms },
+      rows: options.rows,
+      repeat: options.repeat,
+      seed: options.seed,
+      concurrency: 1,
+      warmup: options.warmup,
+      environment: collectEnvironment(),
+      knowledge: {
+        name: packageJson.name,
+        version: packageJson.version,
+        searchMode: 'pg-bigram-trgm',
+        schemaFiles: PG_SCHEMA_FILES,
+      },
+      pg: {
+        host: process.env.PGHOST ?? 'localhost',
+        port: Number(process.env.PGPORT ?? 5432),
+        database,
+      },
+      distribution: corpus.distribution,
+      firstQueryMs,
+      hit: { ...summary.hit, recallTopK },
+      miss: summary.miss,
+      targets: { ...TARGETS },
+      pass: summary.pass,
+    };
+    printSummary(output);
+    if (options.out !== undefined) writeResult(options.out, output);
+    return output;
+  } finally {
+    if (client !== undefined) await client.end().catch(() => {});
+    if (admin !== undefined) {
+      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`).catch(() => {});
+      await admin.end().catch(() => {});
+    }
+  }
+}
+
+/**
  * 打印摘要。
  * 用途：把行数、样本数与命中/未命中分位数打到 stdout，便于人工核对。
  * 参数：output 为完整结果对象。
@@ -195,10 +487,14 @@ function measure(search) {
 function printSummary(output) {
   const line = (label, value) =>
     `  ${label}: p50=${value.p50Ms === null ? 'null' : `${value.p50Ms} ms`} p95=${value.p95Ms === null ? 'null' : `${value.p95Ms} ms`} samples=${value.samples}`;
-  console.log(`合成检索基准：rows=${output.rows} repeat=${output.repeat} seed=${output.seed} warmup=${output.warmup} concurrency=${output.concurrency}`);
+  console.log(`合成检索基准：engine=${output.engine ?? 'sqlite'} rows=${output.rows} repeat=${output.repeat} seed=${output.seed} warmup=${output.warmup} concurrency=${output.concurrency}`);
   console.log(`  firstQueryMs=${output.firstQueryMs} ms`);
   console.log(line('hit ', output.hit));
   console.log(line('miss', output.miss));
+  if (output.meta?.phaseP50Ms !== undefined) {
+    const { refs, body, decode } = output.meta.phaseP50Ms;
+    console.log(`  phases: refs=${refs}ms body=${body}ms decode=${decode}ms`);
+  }
   console.log(`  targets: p50<=${output.targets.p50Ms} ms, p95<=${output.targets.p95Ms} ms; pass=${output.pass}`);
 }
 
@@ -306,7 +602,8 @@ async function runBenchmark(options) {
 const invokedDirectly = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
   try {
-    await runBenchmark(parseArgs(process.argv.slice(2)));
+    const options = parseArgs(process.argv.slice(2));
+    await (options.engine === 'pg' ? runPgBenchmark(options) : runBenchmark(options));
   } catch (error) {
     console.error(`合成检索基准失败：${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

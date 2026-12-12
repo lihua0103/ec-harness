@@ -71,6 +71,106 @@ export function trackMetric(record: RoleScenarioRecord, metric: TrackMetric): nu
   }
 }
 
+/** 经验档位：按战绩推导；档位通过 tierAdjustmentOf 调整队形与自治档（ROL-07），
+ *  与自治档 A1–A3 是两个可联动的维度而不是彼此隔离。 */
+export type ExperienceLevel = 'junior' | 'senior' | 'expert';
+
+/** 经验档位全集（预登记，顺序即由低到高）；角色卡声明同此集合。 */
+export const EXPERIENCE_LEVELS: readonly ExperienceLevel[] = ['junior', 'senior', 'expert'];
+
+/** 经验档位阈值：预登记常量，可由调用方显式覆盖；内核不按数据猜门槛。 */
+export interface ExperienceThresholds {
+  /** 进入初阶所需的最少完成数。 */
+  juniorCompleted: number;
+  /** 进入资深所需的最少完成数。 */
+  seniorCompleted: number;
+  /** 资深允许的被纠正率上限（严格低于）。 */
+  seniorCorrectedRate: number;
+  /** 进入专家所需的最少完成数。 */
+  expertCompleted: number;
+  /** 专家允许的被纠正率上限（严格低于）。 */
+  expertCorrectedRate: number;
+  /** 专家所需的最低 QC 命中率（达到或等于）。 */
+  expertQcHitRate: number;
+}
+
+/** 预登记默认阈值：完成数 5/15/30，被纠正率 0.2/0.1，专家 QC 命中率 0.2。 */
+export const EXPERIENCE_THRESHOLDS: ExperienceThresholds = {
+  juniorCompleted: 5,
+  seniorCompleted: 15,
+  seniorCorrectedRate: 0.2,
+  expertCompleted: 30,
+  expertCorrectedRate: 0.1,
+  expertQcHitRate: 0.2,
+};
+
+/** 按战绩推导经验档位：未达初阶完成数或缺少比率时返回 null（数据不足，不猜）；
+ *  否则从低到高取满足的最高档，阈值全部来自预登记常量。 */
+export function experienceLevelOf(
+  record: RoleScenarioRecord,
+  thresholds: ExperienceThresholds = EXPERIENCE_THRESHOLDS,
+): ExperienceLevel | null {
+  if (record.completed < thresholds.juniorCompleted) return null;
+  const correctedRate = trackMetric(record, 'correctedRate');
+  const qcHitRate = trackMetric(record, 'qcHitRate');
+  if (correctedRate === null || qcHitRate === null) return null;
+  if (record.completed >= thresholds.expertCompleted
+    && correctedRate < thresholds.expertCorrectedRate
+    && qcHitRate >= thresholds.expertQcHitRate) {
+    return 'expert';
+  }
+  if (record.completed >= thresholds.seniorCompleted
+    && correctedRate < thresholds.seniorCorrectedRate) {
+    return 'senior';
+  }
+  return 'junior';
+}
+
+/** 经验档位对队形与自治档的调整：初阶收紧一档并转生产—QC 独立复核，资深按声明，
+ *  专家放宽一档并转单人直达；未知档位不调整（不猜）。 */
+export interface ExperienceTierAdjustment {
+  tier: ExperienceLevel | null;
+  /** 自治档平移：-1 收紧、0 不变、+1 放宽（调用方再套动作区间与租户上限）。 */
+  autonomyDelta: -1 | 0 | 1;
+  /** 建议队形：未给出时沿用场景声明。 */
+  formation: 'single-direct' | 'production-qc' | undefined;
+  /** 是否必须带独立复核。 */
+  requiresIndependentReview: boolean;
+  basis: string[];
+}
+
+/** 按经验档位给出队形与自治档调整（ROL-07）：纯函数、不读时钟；未知档位不调整。 */
+export function tierAdjustmentOf(tier: ExperienceLevel | null): ExperienceTierAdjustment {
+  switch (tier) {
+    case 'junior':
+      return {
+        tier, autonomyDelta: -1, formation: 'production-qc', requiresIndependentReview: true,
+        basis: ['ROLE_TIER_JUNIOR', 'FORMATION_PRODUCTION_QC', 'AUTONOMY_TIGHTENED_ONE_LEVEL'],
+      };
+    case 'expert':
+      return {
+        tier, autonomyDelta: 1, formation: 'single-direct', requiresIndependentReview: false,
+        basis: ['ROLE_TIER_EXPERT', 'FORMATION_SINGLE_DIRECT', 'AUTONOMY_RELAXED_ONE_LEVEL'],
+      };
+    case 'senior':
+      return {
+        tier, autonomyDelta: 0, formation: undefined, requiresIndependentReview: false,
+        basis: ['ROLE_TIER_SENIOR', 'FORMATION_AS_DECLARED'],
+      };
+    default:
+      return {
+        tier: null, autonomyDelta: 0, formation: undefined, requiresIndependentReview: false,
+        basis: ['ROLE_TIER_UNKNOWN', 'FORMATION_AS_DECLARED'],
+      };
+  }
+}
+
+/** 按档位调整平移自治档（A0–A3 边界钳制）；只做机械平移，区间与租户上限由调用方再判定。 */
+export function shiftAutonomyByTier(level: AutonomyLevel, delta: -1 | 0 | 1): AutonomyLevel {
+  const index = Math.min(LEVELS.length - 1, Math.max(0, levelIndex(level) + delta));
+  return LEVELS[index];
+}
+
 /** 自治调整阈值：由具名管理员配置，内核只读不写。 */
 export interface AutonomyThresholds {
   /** 放宽所需的最少完成数。 */
@@ -101,7 +201,7 @@ interface AdjustAutonomyInput {
   environmentChanged: boolean;
 }
 
-interface LevelRange {
+export interface LevelRange {
   readonly min: AutonomyLevel;
   readonly max: AutonomyLevel;
 }
@@ -109,7 +209,7 @@ interface LevelRange {
 const LEVELS: readonly AutonomyLevel[] = ['A0', 'A1', 'A2', 'A3'];
 
 /** 动作允许的档位区间：放行 A1–A2，其余动作 A2–A3。 */
-const ACTION_RANGES: Record<TrackAction, LevelRange> = {
+export const ACTION_RANGES: Record<TrackAction, LevelRange> = {
   release: { min: 'A1', max: 'A2' },
   other: { min: 'A2', max: 'A3' },
 };

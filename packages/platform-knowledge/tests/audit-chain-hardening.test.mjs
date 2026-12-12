@@ -105,7 +105,7 @@ test('P0-5a：6 个进程并发写同一条链 → 链不分叉、prev_hash 唯�
       const indexes = db.prepare("SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='knowledge_events'").all();
       assert.ok(indexes.some((row) => String(row.name) === 'knowledge_events_prev_hash'), 'prev_hash 唯一索引必须存在');
       assert.throws(
-        () => db.prepare('INSERT INTO knowledge_events(id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?)')
+        () => db.prepare('INSERT INTO knowledge_events(sequence,id,revision,operation,details,created_at,prev_hash) VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM knowledge_events),?,?,?,?,?,?)')
           .run('forged', 1, 'FORGED', '{}', new Date().toISOString(), exported[0].prevHash),
         /UNIQUE/i,
         '复用已存在 prev_hash 的插入必须被唯一索引拒绝',
@@ -307,9 +307,10 @@ test('P0-5a：绕过唯一索引制造的历史分叉仍被 verifyAuditChain 检
     db.exec('DROP INDEX knowledge_events_prev_hash');
     const prev = db.prepare('SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1').get();
     const forkPrev = auditEventHash(prev.prev_hash ?? AUDIT_GENESIS, prev.id, prev.revision, prev.operation, prev.details, prev.created_at);
-    const insert = db.prepare('INSERT INTO knowledge_events(id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?)');
-    insert.run('fork-a', 1, 'CONCURRENT_WRITE', '{"a":1}', new Date().toISOString(), forkPrev);
-    insert.run('fork-b', 1, 'CONCURRENT_WRITE', '{"b":1}', new Date().toISOString(), forkPrev);
+    const insert = db.prepare('INSERT INTO knowledge_events(sequence,id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?,?)');
+    const base = Number(db.prepare('SELECT COALESCE(MAX(sequence),0) n FROM knowledge_events').get().n);
+    insert.run(base + 1, 'fork-a', 1, 'CONCURRENT_WRITE', '{"a":1}', new Date().toISOString(), forkPrev);
+    insert.run(base + 2, 'fork-b', 1, 'CONCURRENT_WRITE', '{"b":1}', new Date().toISOString(), forkPrev);
   } finally {
     db.close();
   }
@@ -323,20 +324,28 @@ test('P0-5a：绕过唯一索引制造的历史分叉仍被 verifyAuditChain 检
   assert.ok(exported.some((row) => row.ok === false), '导出必须标出分叉行');
 });
 
-test('P0-5a：同一毫秒内字段完全相同的重复事件不会自环、不撞唯一索引', (t) => {
+test('P0-5a：同一毫秒内多次不同事件不自环，同字段重复事件不追加', (t) => {
   const f = fixture(t);
   const store = f.open();
-  // 同 id/版本/操作/details 连写 5 条（真实场景：重试/重复回执）；若 created_at 同毫秒，
-  // 第 2 条计算 hash 会等于第 1 条，第 3 条 prev_hash 撞唯一索引。event() 必须把它写成严格递增时间。
-  for (let i = 0; i < 5; i++) store.event('same-id', 1, 'CANDIDATE_CAPTURED', { contentDigest: 'd'.repeat(64) });
-  const verified = store.verifyAuditChain();
-  assert.equal(verified.chainValid, true, `重复事件链必须有效：${verified.problems.join(',')}`);
+  // 同一毫秒内连写 5 条（真实场景：同批回执快速落账），details 各不相同所以都是真实追加。
+  // 若 created_at 同毫秒，第 2 条计算 hash 会与前一条相同、第 3 条 prev_hash 撞唯一索引；
+  // event() 必须把 created_at 写成严格递增，链才能既有效又无自环。
+  for (let i = 0; i < 5; i++) store.event('same-id', 1, 'CANDIDATE_CAPTURED', { contentDigest: `${i}`.repeat(64) });
+  let verified = store.verifyAuditChain();
+  assert.equal(verified.chainValid, true, `同毫秒多次追加链必须有效：${verified.problems.join(',')}`);
   assert.equal(verified.total, 5);
-  const exported = store.auditExport();
-  const hashSet = new Set(exported.map((row) => row.computedHash));
+  let exported = store.auditExport();
+  let hashSet = new Set(exported.map((row) => row.computedHash));
   assert.equal(hashSet.size, 5, '每条事件计算 hash 必须互不相同（无自环）');
   for (let i = 1; i < exported.length; i++) {
     assert.equal(exported[i].prevHash, exported[i - 1].computedHash);
     assert.ok(exported[i].createdAt > exported[i - 1].createdAt, '相邻事件 created_at 必须严格递增');
   }
+  // KNW-OOO-01 幂等语义：与第一条字段完全相同的事件已落库 → 不追加、不推进链头。
+  store.event('same-id', 1, 'CANDIDATE_CAPTURED', { contentDigest: '0'.repeat(64) });
+  verified = store.verifyAuditChain();
+  exported = store.auditExport();
+  assert.equal(verified.chainValid, true, '重复写入后链必须仍有效');
+  assert.equal(verified.total, 5, '同 (id,revision,operation,details) 重复事件不得追加');
+  assert.equal(exported.length, 5);
 });

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { parseClinicalRoleSnapshot } from '@ec-clinical/platform-knowledge';
 import { resolveExecutionPlan, type ApplicationRelease, type ExecutionPlan } from '@ec-clinical/platform-runtime';
-import { PlatformStore, type AppRecord, type AppReleaseDraft, type AppState, type StoredAppBody } from './store.js';
+import { type AppRecord, type AppReleaseDraft, type AppState, type PlatformStorePort, type StoredAppBody } from './store.js';
 import { assertClosedSchema } from './input-schema.js';
 import { ISSUE_CATEGORIES } from './api-data/issue-classification.js';
 
@@ -102,15 +102,20 @@ export interface AppAccountability {
 export type ScenarioAwareDescriptor = AppReleaseDraft['descriptor'] & {
   /** 应用声明的默认场景 ID（场景注册表内必须已登记）。 */
   defaultScenario?: string;
+  /** REL-01：应用执行所需的封闭角色清单。部署注入岗位字典时缺此项即拒绝登记。 */
+  requiredRoles?: string[];
   /** 问责三要素；登记即 ACTIVE，故登记边界就要求齐全。 */
   accountability?: AppAccountability;
 };
 
 /** 应用登记的场景侧注入：场景注册表只用到 has（defaultScenario 是否已登记），
- *  roleExists 是岗位字典查询（必备角色是否在字典内）。未注入时跳过对应校验。 */
+ *  roleExists 是岗位字典查询（必备角色是否在字典内）。未注入时跳过对应校验。
+ *  requireRequiredRoles 打开后（部署在启动层开启），描述符缺 requiredRoles 即拒绝登记；
+ *  缺省关闭仅为兼容既有部署与合成夹具，生产装配应显式开启。 */
 export interface ApplicationRegistryOptions {
   scenarios?: { has(id: string): boolean };
   roleExists?: (roleId: string) => boolean;
+  requireRequiredRoles?: boolean;
 }
 
 /** Declarative result views (E1-5): the descriptor may describe how its findings render. Views
@@ -202,6 +207,27 @@ function validateScenarioDescriptorFields(draft: AppReleaseDraft, options: Appli
   }
   if (options.scenarios && descriptor.defaultScenario !== undefined && !options.scenarios.has(descriptor.defaultScenario)) {
     throw new PlatformError('APP_SCENARIO_UNKNOWN', descriptor.defaultScenario);
+  }
+  // REL-01：requiredRoles 是封闭清单——缺项只在部署注入岗位字典（roleExists）且启动层显式开启
+  // 强制时拒绝；未注入字典的单机/测试兼容路径按 [] 处理，不因缺项判死既有应用。有项则逐项校验形状，
+  // 字典在时还须每项都已登记。
+  if (descriptor.requiredRoles === undefined) {
+    if (options.requireRequiredRoles === true && options.roleExists !== undefined) {
+      throw new PlatformError('APP_REQUIRED_ROLES_MISSING', 'requiredRoles');
+    }
+  } else {
+    if (!Array.isArray(descriptor.requiredRoles) || descriptor.requiredRoles.length === 0 || descriptor.requiredRoles.length > 50) {
+      throw new PlatformError('APP_REQUIRED_ROLES_INVALID', 'requiredRoles');
+    }
+    const seenRoles = new Set<string>();
+    for (const roleId of descriptor.requiredRoles) {
+      identifier(roleId);
+      if (seenRoles.has(roleId)) throw new PlatformError('APP_REQUIRED_ROLES_INVALID', `duplicate ${roleId}`);
+      seenRoles.add(roleId);
+      if (options.roleExists !== undefined && !options.roleExists(roleId)) {
+        throw new PlatformError('APP_ROLE_UNKNOWN', roleId);
+      }
+    }
   }
   if (options.roleExists && draft.clinicalRoles !== undefined) {
     for (const requirement of draft.clinicalRoles.requirements) {
@@ -366,7 +392,7 @@ export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' | '
 
 export class ApplicationRegistry {
   constructor(
-    private readonly store: PlatformStore,
+    private readonly store: PlatformStorePort,
     private readonly scenarioOptions: ApplicationRegistryOptions = {},
   ) {}
 

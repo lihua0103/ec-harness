@@ -23,6 +23,12 @@ export {
   type RoleCardVerification,
 } from './card-v2.js';
 export {
+  knowledgeLensForFamily,
+  roleLensRunBindingOf,
+  type RoleCard,
+  type RoleLensRunBinding,
+} from './knowledge-lens.js';
+export {
   createClinicalRoleSnapshotV2,
   parseClinicalRoleSnapshotV2,
   type ClinicalRoleSnapshotV2,

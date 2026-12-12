@@ -4,11 +4,8 @@
  *  死信的绑定命令在派发截止后把仍在排队的 Run 关闭。只依赖端口与身份内核，不接触存储，
  *  也不读系统时钟。 */
 import { createHash } from 'node:crypto';
-import {
-  verifyServicePresentation,
-  type ServicePresentation,
-  type ServiceTrust,
-} from '@ec-clinical/platform-identity/enterprise';
+import type { ServicePresentation, ServiceTrust } from '@ec-clinical/platform-identity/enterprise';
+import { verifyServiceCall } from '../identity/service-presentation.js';
 import { PlatformError } from '../registry.js';
 import type { RunCommandMessage } from '../command-outbox-store.js';
 import type { RunCommandHandler, RunCommandOutcome } from './run-command-processor.js';
@@ -171,7 +168,8 @@ export function decodeBindCommand(message: RunCommandMessage): BindKnowledgePayl
 function selfIdentityDenial(ports: BindKnowledgeHandlerPorts): string | undefined {
   const presentation = ports.presentation();
   if (presentation === undefined) return BINDING_UNAVAILABLE;
-  const decision = verifyServicePresentation({
+  // 与下游其他服务间调用共用同一验身实现（IDN-04）：身份/委托/可见性/区域用途/撤回。
+  const decision = verifyServiceCall({
     presentation,
     trust: ports.trust(),
     request: { purpose: ports.purpose(), at: ports.now() },

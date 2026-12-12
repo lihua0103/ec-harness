@@ -100,6 +100,8 @@ const ENTRY = {
   actor: 'operator-1',
   action: 'approve',
   autonomyLevel: 'A2',
+  basis: 'policy-42',
+  level: 'A3',
   outcome: 'ALLOWED',
   at: '2026-12-10T00:00:00.000Z',
   document: '{"secret":"not rendered"}',
@@ -171,15 +173,21 @@ test('齐全率卡：ratio 是 0–1 的小数，按百分比显示', async () =
   }
 })
 
-test('事件列表卡：渲染七列、行与分页，且不显示 document 列', async () => {
+test('事件列表卡：渲染九列（含 OPS-02 依据/档位）、行与分页，且不显示 document 列', async () => {
   const page = await renderPage(apiWith({
-    auditAutonomy: async () => ({ items: [ENTRY, { ...ENTRY, sequence: 8, eventId: 'evt-8' }], total: 120 }),
+    auditAutonomy: async () => ({
+      items: [ENTRY, { ...ENTRY, sequence: 8, eventId: 'evt-8', basis: null, level: null }],
+      total: 120,
+    }),
   }))
   try {
     const card = cardOf(page.html, 'audit-autonomy-list-card')
     assert.ok(card.includes('data-testid="audit-autonomy-table"'))
-    assert.equal((card.match(/<th scope="col">/g) ?? []).length, 7, 'seven columns')
+    assert.equal((card.match(/<th scope="col">/g) ?? []).length, 9, 'nine columns')
     assert.equal((card.match(/<tr>/g) ?? []).length, 3, 'header row plus two entries')
+    assert.ok(card.includes('依据') && card.includes('档位'), 'OPS-02 column headers render')
+    assert.ok(card.includes('policy-42') && card.includes('A3'), 'basis and level values render')
+    assert.ok(card.includes('—'), 'missing basis/level render the placeholder')
     assert.ok(card.includes('operator-1'))
     assert.ok(card.includes('AUTO_APPROVAL'))
     assert.equal(card.includes('not rendered'), false, 'document stays off the table')

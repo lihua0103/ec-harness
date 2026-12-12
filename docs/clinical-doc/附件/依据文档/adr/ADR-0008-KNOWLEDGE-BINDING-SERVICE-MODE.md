@@ -1,5 +1,7 @@
 # ADR-0008：知识绑定统一到服务模式，文件通道退役
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-12-08 · 状态：**已接受，未实施**（架构师决定，处置缺陷 A-02；平台负责人 2026-12-08 授权）；依据：[ADR-0004](ADR-0004-KNOWLEDGE-LEARNING-DATA-PLANE.md)、[知识治理手册](../DEV-D35-KNOWLEDGE-GOVERNANCE.md) §2.7、[DVP 知识转移开发手册](../DVP-KNOWLEDGE-TRANSFER-DEVELOPMENT.md)（禁止文件口回落）、[G0 决策登记册](../ARCH-G0-DECISION-REGISTER-20261204.md) §3（失败码）、[架构核心设计](../DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md) §5.5、§6、[详细需求说明书](../DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md) KNW-12、STG-03、REL-03、NFR-02、IDN-06。
 
 ## 1. 背景

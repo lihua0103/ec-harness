@@ -58,10 +58,20 @@ export function validateConnector(descriptor: ConnectorDescriptor): { ok: true }
   ) {
     push('INTEGRATION_FIELD_MISSING');
   }
+  // 方向是封闭枚举：拼错的方向不能当成只读入站混过登记。
+  const directions: readonly ConnectorDirection[] = ['inbound', 'outbound', 'bidirectional'];
+  if (!absent(record.direction) && !directions.includes(record.direction as ConnectorDirection)) {
+    push('INTEGRATION_DIRECTION_INVALID');
+  }
   const outbound = record.direction === 'outbound' || record.direction === 'bidirectional';
   const keyAbsent = absent(record.idempotencyKey) || blank(record.idempotencyKey);
   if (outbound && keyAbsent) push('INTEGRATION_IDEMPOTENCY_REQUIRED');
   if (!outbound && keyAbsent) push('INTEGRATION_FIELD_MISSING');
+  // 外部确认方式是封闭枚举；出站/双向必须声明回执或人工对账，不能拿未知值绕过。
+  const confirmations: readonly ConnectorConfirmation[] = ['none', 'receipt', 'manual'];
+  if (!absent(record.externalConfirmation) && !confirmations.includes(record.externalConfirmation as ConnectorConfirmation)) {
+    push('INTEGRATION_CONFIRMATION_INVALID');
+  }
   if (outbound && record.externalConfirmation === 'none') push('INTEGRATION_CONFIRMATION_REQUIRED');
   if (typeof record.schemaVersion !== 'number' || !Number.isInteger(record.schemaVersion) || record.schemaVersion < 1) {
     push('INTEGRATION_SCHEMA_VERSION_INVALID');

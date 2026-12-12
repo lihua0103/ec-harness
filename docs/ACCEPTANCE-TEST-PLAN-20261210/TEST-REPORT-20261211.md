@@ -14,8 +14,29 @@
 | 隔离环境口径 | 根目录 `$TEMP/dsh-acceptance/full`；知识权威 4310、控制面 3197、Web 3082（01-验收计划总纲.md:140，下称 01）；就绪判据 `GET /api/health`=200、`GET /health`=200（01:146） |
 | 状态取值 | PASS／FAIL／BLOCKED／PARTIAL／NOT_RUN／N／A；PARTIAL 计入未通过（01:126-128） |
 | 本轮执行结论 | 全部范围本轮复测 NOT_RUN；本报告只引用既有证据并标注出处，不新增任何测试结论 |
+| 修订记录 | 2026-12-11 定稿：定点回查完成；TC-GATE-10 与 TC-API-C-14 定级 P2，TC-NFR-01 终态 PASS（ER:257 并入 ACC-DEF-EVD-01 待更正） |
 
 **一句话总体结论**：最后一次全量门禁 `verify-all` 43/43 全绿（ER:13、ER:372-378），但本轮未复测，且其后工作树有 561 条未提交改动（静态核对 2026-12-11），不能据此判定当前整体运行正常，须先复测系统整体运行；DVP 插件、智能体知识库、其余三插件、全页面四个范围在本轮均为 NOT_RUN。
+
+### 1.1 定稿回查记录（2026-12-11）
+
+本轮只做文档定点回查，未执行任何测试；回查结论如下。
+
+| 回查项 | 依据 | 结果 |
+|---|---|---|
+| 第 2 章顺序表、第 3 章总览表「本轮复测」列 | 逐格取值（10 行） | 全为 NOT_RUN |
+| 4.4 / 5.5 / 6.4 / 8.4 结论句 | 逐句读 | 无「通过 / 运行正常」类断言 |
+| verify-all 43/43 | ER:13、ER:378 | 与原文一致 |
+| 控制面 1757 / 1756 / 0 / 1 | ER:374 | 与原文一致（含 C-14 幂等新增 9 例） |
+| 02 终轮 PASS 12 / FAIL 2 / BLOCKED 20 | ER:135 | 与原文一致 |
+| TC-NFR-01 证据 | ER:163-173；evidence/acceptance-20261210/TC-SED-51/report.json（records 30000、repeats 3、consistent true、status PASS） | 证据齐全，终态记 PASS |
+| 5.2 工具矩阵 17 行工具名与注册行号 | plugins/dm-dvp/src/index.ts（注册行 469、563、657、765、922、978、992、1048、1085、1138、1172、1187、1203、1241、1271、1312、1403） | 17 行逐行一致；注册工具去重 17 个 |
+| C-14 幂等实现三处行号 | packages/platform-control/src 的 http.ts:302、projects.ts:57、works.ts:32 | 与源码一致 |
+| `verify-all.cjs:51`、`:90` | 两行原文 | 一致：遍历 packages／plugins／apps 目录，把各包的 verify 登记为执行目标 |
+| 四插件版本与工具数 | 各插件 package.json 的 version；src/index.ts 的 `defineTool(` 计数 | dm-dvp 0.3.31／17、dm-listing 0.2.12／21、dm-participants 0.1.9／12、dm-viz 0.1.9／17，均与报告一致 |
+| 三条 README 不一致（ACC-DEF-DOC-01／02／03） | plugins/dm-dvp/README.md:10 写 15 个、plugins/dm-viz/README.md:28 写 14 个、plugins/dm-listing/README.md:3 写 0.2.4 | 与报告所记一致 |
+
+回查附带发现：ER:126、ER:159 仍写「无幂等键」，与现行源码矛盾，已并入 ACC-DEF-EVD-01 待更正。
 
 ## 2 测试范围与优先级
 
@@ -70,7 +91,7 @@
 | ① 系统整体运行 | TC-GATE 15 条：PASS 10／部分 1／FAIL 2／BLOCKED 1／NOT_RUN 1（ER:11-25）；最终基线 verify-all 43/43（ER:13、ER:372-378） | 隔离环境知识权威 4310 + 控制面 3197 可起且健康，Web 3082 未被拉起（ER:90、ER:161） | NOT_RUN | 本轮未复测；其后有 561 条未提交改动（静态核对 2026-12-11）；GATE-08／09／10／12／14 非 PASS |
 | ② DVP 插件 | 计划内 18 条（含 02 面 7 条）无逐条结果记录 | 真实项目场景未启动 | NOT_RUN | 需真实模型调用与真实项目副本；执行器缺口未补 |
 | ③ 系统智能体知识库 | TC-SED 59 条：仅 TC-SED-51 实跑 PASS（ER:163-173），其余逐条状态文档未记（ER:218）；02 K 面含在终轮 12 PASS／2 FAIL／20 BLOCKED（ER:135） | 知识沉淀闭环未真实跑通 | NOT_RUN | 需造合成数据 7 条、需控制面配合 18 条、边界内拿不到 4 条（ER:218） |
-| ④ 其余三插件 | 无 TC 编号；四插件测试随 verify-all 43/43 一并通过（verify-all.cjs:51、:90） | 未启动 | NOT_RUN | 只有对话工具通道，无 Run／worker 入口（静态核对 2026-12-11） |
+| ④ 其余三插件 | 无 TC 编号；四插件测试随 verify-all 43/43 一并通过（verify-all.cjs:51、:90 按目录发现并登记各包 verify；43/43 见 ER:13、ER:378） | 未启动 | NOT_RUN | 只有对话工具通道，无 Run／worker 入口（静态核对 2026-12-11） |
 | ⑤ 全页面逐按钮 | TC-UI 50 条全部 NOT_RUN（ER:214） | 未做真实浏览器走查 | NOT_RUN | 无多身份／多租户／表单夹具，且分册要求真实浏览器（ER:207-214） |
 
 ## 4 系统整体运行
@@ -219,7 +240,7 @@ DVP 插件为第二优先级，但本轮未执行任何工具调用与真实场�
 
 判据两层叠用，任一层不通过即专项不通过（03:11）。接口面 K 面 TC-API-K-01~11（02:210-220）含在 02 终轮 PASS 12／FAIL 2／BLOCKED 20 内（ER:135）。
 
-### 6.2 已实跑项与状态冲突
+### 6.2 已实跑项与状态口径
 
 | 用例 | 记录状态 | 事实 | 坐标 |
 | --- | --- | --- | --- |
@@ -227,7 +248,7 @@ DVP 插件为第二优先级，但本轮未执行任何工具调用与真实场�
 | TC-NFR-13 跨区屏障 | PASS（限合成） | passed=12 failed=0 total=12 | ER:275 段、ER:308-310 |
 | TC-NFR-19 备份恢复 | PARTIAL | 脚本层 17/17 通过；真实环境备份恢复与 RPO／RTO 未覆盖 | ER:275、ER:308-310 |
 | TC-NFR-07 凭据与令牌不泄露 | PARTIAL | 无真实派发，前置未满足，不记 PASS | ER:263 |
-| TC-NFR-01 检索基准报告完整性 | 状态冲突 | ER:163-173 记 PASS，ER:257 记 BLOCKED | ER:163-173、ER:257 |
+| TC-NFR-01 检索基准报告完整性 | PASS（终态，既有证据） | ER:163-173 + evidence/acceptance-20261210/TC-SED-51/report.json（records 30000、repeats 3、consistent true、status PASS）；ER:257 的 BLOCKED 属文档滞后，并入 ACC-DEF-EVD-01 待更正；本轮未复测 |
 
 ### 6.3 自主优先条款与人工断点
 
@@ -240,7 +261,7 @@ DVP 插件为第二优先级，但本轮未执行任何工具调用与真实场�
 
 ### 6.4 结论
 
-知识库是验收重点（2026-12-10 裁定），但 59 条中仅 TC-SED-51 有实跑证据，逐条状态文档未记（ER:218），本轮全部 NOT_RUN；TC-NFR-01 存在 PASS／BLOCKED 状态冲突（ER:163-173 与 ER:257），须先统一口径再复测。
+知识库是验收重点（2026-12-10 裁定），但 59 条中仅 TC-SED-51 有实跑证据，逐条状态文档未记（ER:218），本轮全部 NOT_RUN；TC-NFR-01 终态按既有证据记 PASS（ER:163-173、evidence/acceptance-20261210/TC-SED-51/report.json），ER:257 的 BLOCKED 属文档滞后，已并入 ACC-DEF-EVD-01 待更正；本轮未复测。
 
 ## 7 其余三插件
 
@@ -314,11 +335,11 @@ DVP 插件为第二优先级，但本轮未执行任何工具调用与真实场�
 | ACC-DEF-DOC-01 | P3 | dm-dvp README 工具数 15 与源码 17 不一致 | 待修复 | 对照 plugins/dm-dvp/README.md:10 与源码注册处 | README 工具数须与源码一致 | plugins/dm-dvp/README.md:10 |
 | ACC-DEF-DOC-02 | P3 | dm-viz README 工具数 14 与源码 17 不一致 | 待修复 | 对照 plugins/dm-viz/README.md:28 与源码注册处 | README 工具数须与源码一致 | plugins/dm-viz/README.md:28 |
 | ACC-DEF-DOC-03 | P3 | dm-listing README 版本 0.2.4 与 package.json 0.2.12 不一致 | 待修复 | 对照 plugins/dm-listing/README.md:3 与 package.json | README 版本须与包版本一致 | plugins/dm-listing/README.md:3 |
-| ACC-DEF-EVD-01 | P2 | 执行结果文档自相矛盾 | 待修复 | 对照三处：06 计数（表内 vs ER:281）、TC-NFR-01 状态（ER:163-173 vs ER:257）、01 的 TC-GATE 结果表未随终态更新（ER:11-25 vs ER:372-378） | 三处计数与状态须自洽，结果表须与终态一致 | ER:11-25、ER:163-173、ER:257、ER:281、ER:372-378 |
+| ACC-DEF-EVD-01 | P2 | 执行结果文档自相矛盾 | 待修复 | 对照四处：06 计数（表内 vs ER:281）、TC-NFR-01 状态（ER:163-173 vs ER:257）、01 的 TC-GATE 结果表未随终态更新（ER:11-25 vs ER:372-378）；TC-NFR-01 终态已裁定 PASS（ER:163-173 + evidence/acceptance-20261210/TC-SED-51/report.json），ER:257 的 BLOCKED 待更正；另 ER:126、ER:159 仍写「无幂等键」，与现行源码（http.ts:302、projects.ts:57、works.ts:32）矛盾，待更正 | 四处计数与状态须自洽，结果表须与终态一致 | ER:11-25、ER:163-173、ER:257、ER:281、ER:372-378、ER:126、ER:159 |
 | ACC-DEF-EVD-02 | P2 | results.json／REPORT.md 只存 1 条用例 | 待补 | 查看 evidence/acceptance-20261210/results.json:17-27、REPORT.md:5-11，仅 TC-API-C-13 BLOCKED 一条 | 03／04／05／07 须有用例级结果与证据 | results.json:17-27、REPORT.md:5-11 |
 | ACC-OBS-01 | 待核实 | 四插件 knowledgePluginId 命名不一致；dm-viz 无 defaultScenario | 待执行时核实 | 对照四插件 application.json 的 knowledgePluginId 与 defaultScenario | 命名口径一致；defaultScenario 缺省须有依据 | 静态核对 2026-12-11 |
-| TC-GATE-10 四条 FAIL | 未定级（文档未写） | 企业 Harness 四工单 | 未修 | 按 ER:73-77 逐工单复现；共性为 2026-12-05 基线快照落后、工作树 112 未归属文件 | 零 FAIL；NOT_RUN 逐条列明原因（01:180） | ER:20、ER:73-77 |
-| C-14 并发创建幂等 | 未定级 | 并发创建无幂等 | NOT_RUN（已实现、未重测） | 同一请求体并发创建项目与工作各成功 2/2（ER:159）；静态核对 http.ts:302、projects.ts:57、works.ts:32 已有 idempotency 实现 | 相同键 + 相同请求返回原引用；相同键 + 异体返回 409 | ER:159、ER:406；静态核对 2026-12-11 |
+| TC-GATE-10 四条 FAIL | P2 | 企业 Harness 四工单 | 未修；基线快照落后，阻断 L1 出口，需重跑确认 | 按 ER:73-77 逐工单复现；共性为 2026-12-05 基线快照落后、工作树 112 未归属文件 | 零 FAIL；NOT_RUN 逐条列明原因（01:180） | ER:20、ER:73-77 |
+| TC-API-C-14（C-14）并发创建幂等 | P2 | 并发创建幂等缺口（已实现，待重测确认） | 已实现·未重测（NOT_RUN） | 修复前同一请求体并发创建项目与工作各成功 2/2（ER:159）；现行源码已有 idempotency（http.ts:302、projects.ts:57、works.ts:32）；重测步骤：①带同一 Idempotency-Key 并发提交同一请求体；②同键提交不同请求体 | 相同键 + 相同请求返回原引用；相同键 + 异体返回 409 | ER:159、ER:406；静态核对 2026-12-11 |
 | CTL-IDEM-02 | 未定级（文档未写） | run_command_outbox 同键异内容未报冲突 | 未修 | 第二次以同键异内容提交，`runId=run-idem02-b`、预算 9，返回 `created=false` 且记录仍是首案，行数=1 | 同键 + 异体须返回 409 | ER:455 |
 | CTL-IDEM-03 | 未定级（文档未写） | delivery 侧同键异内容未报冲突 | 未修 | 第二次 `projectId=SYN-B` 同键提交，未报冲突 | 同上 | ER:456 |
 | CTL-OOO-03 | 未定级（文档未写） | 乱序回执产生副作用 | 未修 | 甲认领成功后乙可重新认领；甲晚到完成仍写 `state=DONE`（完成只按 `message_id`，无持有者校验） | 完成须校验持有者 | ER:457 |
@@ -398,7 +419,7 @@ DVP 插件为第二优先级，但本轮未执行任何工具调用与真实场�
 | --- | --- | --- |
 | 基线漂移 | 最后全量门禁后工作树有 561 条未提交改动，43/43 不能代表当前树 | 静态核对 2026-12-11 |
 | 证据不完整 | results.json／REPORT.md 只存 1 条用例，03／04／05／07 无用例级结果 | ACC-DEF-EVD-02 |
-| 文档自相矛盾 | 06 计数、TC-NFR-01 状态、01 结果表三处不自洽 | ACC-DEF-EVD-01 |
+| 文档自相矛盾 | 06 计数、TC-NFR-01 状态（ER:257）、01 结果表、ER:126/159 幂等描述过时，四处不自洽 | ACC-DEF-EVD-01 |
 | 未准入工作包 | 21 包中不满足 7 包、无法判定 11 包；四个 wiring 模块只被测试引用 | ER:316、ER:332 |
 
 ## 11 证据索引

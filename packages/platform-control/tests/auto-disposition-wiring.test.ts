@@ -76,8 +76,10 @@ test('全局停止挡下派发：处置判定不变，并追加一条 AUTO_DISPO
   const ctx = await setup();
   try {
     ctx.service.registerApp(draft('disposition-app'), operator);
-    const run = ctx.service.createRun('disposition-app', '1.0.0', { goal: '停止期间派发' }, operator);
     ctx.service.triggerGlobalStop({ reason: '上游异常' }, operator);
+    // AUT-09 在途收口后语义变更：停止触发时已 QUEUED 的 Run 会被收口为 UNKNOWN，
+    // 故先停再建 Run，验证的仍是「停止期间派发被挡下并留痕」这一原意图。
+    const run = ctx.service.createRun('disposition-app', '1.0.0', { goal: '停止期间派发' }, operator);
 
     const record = await ctx.service.dispatchRun(run.runId, run.snapshot.revision, service);
     assert.equal(record.snapshot.state, 'QUEUED', '处置判定不变：Run 留在队列');
@@ -157,8 +159,10 @@ test('处置记录失败不影响处置本身：只落一条操作审计', async
   const ctx = await setup();
   try {
     ctx.service.registerApp(draft('disposition-app'), operator);
-    const run = ctx.service.createRun('disposition-app', '1.0.0', { goal: '记录失败' }, operator);
     ctx.service.triggerGlobalStop({ reason: '上游异常' }, operator);
+    // AUT-09 在途收口后语义变更：停止触发时已 QUEUED 的 Run 会被收口为 UNKNOWN，
+    // 故先停再建 Run，验证的仍是「处置记录失败不影响处置本身」这一原意图。
+    const run = ctx.service.createRun('disposition-app', '1.0.0', { goal: '记录失败' }, operator);
     ctx.store.db.prepare('DROP TABLE autonomy_audit_events').run();
 
     const record = await ctx.service.dispatchRun(run.runId, run.snapshot.revision, service);

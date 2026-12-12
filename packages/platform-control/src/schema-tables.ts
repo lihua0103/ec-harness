@@ -1,7 +1,10 @@
 /** 控制面库的基础建表与建索引（schema-tables）。语句原文来自原 store.ts 构造函数（799–1284 行），
- *  按表域拆成四个建表函数；每个函数一次 db.exec，语句原文未改、先后顺序未变。 */
+ *  按表域拆成四个建表函数；每个函数一次 db.exec，语句原文未改、先后顺序未变。
+ *  STRICT 表修饰符已去掉（SQLite 专有，PG 不支持；SQLite 退役后统一去掉）；
+ *  sequence 列去掉 AUTOINCREMENT（SQLite 专有），PG 侧自增由 pg/control-schema.sql 的 IDENTITY 提供。 */
 import { DatabaseSync } from 'node:sqlite';
 import { addLegacyColumns, addRunFindingColumns, ensureIdempotencyIndex, ensureIdempotencyRecordsTable } from './schema-legacy-columns.js';
+import { addFormationStepBudgetCredentialColumns } from './formation-schema.js';
 
 /** app_releases 到 launch_attempts。语句原文来自原 store.ts 构造函数，未改；连续建表语句故函数较长。 */
 export function createReleaseAndRunTables(db: DatabaseSync): void {
@@ -17,7 +20,7 @@ export function createReleaseAndRunTables(db: DatabaseSync): void {
       revoke_reason TEXT,
       PRIMARY KEY(app_id, app_version),
       CHECK(state IN ('ACTIVE','REVOKED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS runs(
       run_id TEXT PRIMARY KEY,
       work_id TEXT,
@@ -35,15 +38,15 @@ export function createReleaseAndRunTables(db: DatabaseSync): void {
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS run_events(
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      sequence INTEGER PRIMARY KEY,
       run_id TEXT NOT NULL,
       revision INTEGER NOT NULL,
       event TEXT NOT NULL,
       actor TEXT NOT NULL,
       created_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS run_artifacts(
       run_id TEXT NOT NULL,
       name TEXT NOT NULL,
@@ -54,7 +57,7 @@ export function createReleaseAndRunTables(db: DatabaseSync): void {
       sealed_at TEXT,
       created_at TEXT NOT NULL,
       PRIMARY KEY(run_id, name)
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS run_interactions(
       interaction_id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
@@ -67,7 +70,7 @@ export function createReleaseAndRunTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       resolved_at TEXT,
       UNIQUE(run_id, request_id)
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS run_inputs(
       commit_id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
@@ -78,7 +81,7 @@ export function createReleaseAndRunTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       UNIQUE(run_id, sequence),
       CHECK(state IN ('PENDING','CONSUMED','UNKNOWN','NOT_SENT','DEFERRED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS launch_attempts(
       launch_id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
@@ -95,7 +98,7 @@ export function createReleaseAndRunTables(db: DatabaseSync): void {
       process_identity TEXT,
       process_mode TEXT,
       CHECK(state IN ('STARTING','RUNNING','SUCCEEDED','FAILED','CANCELLED','UNKNOWN'))
-    ) STRICT;
+    );
   `);
 }
 
@@ -105,14 +108,14 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS projects(
       project_id TEXT PRIMARY KEY,
       body TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS project_workspaces(
       workspace_id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
       directory TEXT NOT NULL,
       body TEXT NOT NULL,
       UNIQUE(project_id, directory)
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS work_drafts(
       work_id TEXT NOT NULL,
       actor_id TEXT NOT NULL,
@@ -120,7 +123,7 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       revision INTEGER NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY(work_id, actor_id)
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS works(
       work_id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -131,16 +134,16 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       CHECK(state IN ('ACTIVE','ARCHIVED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS audit_events(
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      sequence INTEGER PRIMARY KEY,
       actor TEXT NOT NULL,
       action TEXT NOT NULL,
       target TEXT NOT NULL,
       details TEXT NOT NULL,
       created_at TEXT NOT NULL,
       correlation_id TEXT
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS model_catalog(
       singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
       catalog_id TEXT NOT NULL,
@@ -148,12 +151,12 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS model_preferences(
       actor_id TEXT PRIMARY KEY,
       selection_id TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS execution_domains(
       domain_id TEXT PRIMARY KEY,
       owner TEXT NOT NULL,
@@ -162,7 +165,7 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       CHECK(state IN ('HEALTHY','DEGRADED','UNKNOWN'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS work_session_bindings(
       binding_id TEXT PRIMARY KEY,
       work_id TEXT NOT NULL,
@@ -174,7 +177,7 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       UNIQUE(work_id, domain_id, session_id),
       CHECK(relation IN ('primary','fork','reopened'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS submissions(
       submission_id TEXT PRIMARY KEY,
       work_id TEXT NOT NULL,
@@ -189,7 +192,7 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       updated_at TEXT NOT NULL,
       UNIQUE(domain_id, session_id, request_id),
       CHECK(state IN ('RECORDED','ACCEPTED','CONSUMED','UNKNOWN','REJECTED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS input_baselines(
       baseline_id TEXT PRIMARY KEY,
       work_id TEXT NOT NULL,
@@ -197,7 +200,7 @@ export function createWorkAndModelTables(db: DatabaseSync): void {
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE(work_id, revision)
-    ) STRICT;
+    );
   `);
 }
 
@@ -218,14 +221,14 @@ export function createQueueTables(db: DatabaseSync): void {
       updated_at TEXT NOT NULL,
       CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD')),
       CHECK(kind IN ('run.dispatch'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS dispatch_claims(
       run_id TEXT PRIMARY KEY,
       launch_id TEXT NOT NULL,
       fencing_token INTEGER NOT NULL,
       claimed_at TEXT NOT NULL,
       expires_at TEXT NOT NULL
-    ) STRICT;
+    );
     -- B02：spawn permit 与 launch attempt 同事务登记；消费/撤销/失败都有持久证据。
     CREATE TABLE IF NOT EXISTS spawn_permits(
       permit_id TEXT PRIMARY KEY,
@@ -237,7 +240,7 @@ export function createQueueTables(db: DatabaseSync): void {
       consumed_at TEXT,
       ended_at TEXT,
       reason TEXT
-    ) STRICT;
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS spawn_permit_launch ON spawn_permits(launch_id);
     CREATE INDEX IF NOT EXISTS spawn_permit_run ON spawn_permits(run_id,state);
     CREATE TABLE IF NOT EXISTS knowledge_capture_outbox(
@@ -256,7 +259,7 @@ export function createQueueTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD'))
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS kco_due ON knowledge_capture_outbox(state, next_attempt_at);
     -- A2：知识 usage 推送重试队列。Run 终态时入队，后台周期重放；失败不丢、不阻塞终态。
     CREATE TABLE IF NOT EXISTS knowledge_usage_outbox(
@@ -272,7 +275,7 @@ export function createQueueTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD'))
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS kuo_due ON knowledge_usage_outbox(state, next_attempt_at);
   `);
 }
@@ -291,7 +294,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       updated_at TEXT NOT NULL,
       PRIMARY KEY(app_id, app_version),
       CHECK(state IN ('ACTIVE','REVOKED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS app_default_releases(
       app_id TEXT PRIMARY KEY,
       app_version TEXT NOT NULL,
@@ -299,7 +302,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       revision INTEGER NOT NULL,
       updated_by TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS model_health(
       selection_id TEXT PRIMARY KEY,
       state TEXT NOT NULL,
@@ -308,7 +311,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       catalog_digest TEXT,
       revision INTEGER NOT NULL,
       CHECK(state IN ('healthy','degraded','unavailable','unknown'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS delivery_reviews(
       review_id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
@@ -318,7 +321,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       CHECK(state IN ('REQUESTED','APPROVED','REJECTED','SUPERSEDED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS delivery_packages(
       package_id TEXT PRIMARY KEY,
       work_id TEXT NOT NULL,
@@ -329,8 +332,9 @@ export function createGovernanceTables(db: DatabaseSync): void {
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      version INTEGER,
       CHECK(state IN ('SEALED','DELIVERED','RECEIVED','WITHDRAWN','SUPERSEDED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS evaluation_sets(
       evaluation_set_id TEXT PRIMARY KEY,
       app_id TEXT NOT NULL,
@@ -339,7 +343,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       CHECK(state IN ('ACTIVE','ARCHIVED'))
-    ) STRICT;
+    );
     CREATE TABLE IF NOT EXISTS evaluation_runs(
       evaluation_run_id TEXT PRIMARY KEY,
       evaluation_set_id TEXT NOT NULL,
@@ -347,7 +351,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       app_id TEXT NOT NULL,
       body TEXT NOT NULL,
       created_at TEXT NOT NULL
-    ) STRICT;
+    );
     -- H03-03 项目经验账本：Control 在项目域单写，幂等键 (run_id, input_revision)。
     CREATE TABLE IF NOT EXISTS project_experience_ledgers(
       ledger_id TEXT PRIMARY KEY,
@@ -362,7 +366,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(run_id, input_revision)
-    ) STRICT;
+    );
     -- H03-03 学习个案：K inbox 去重、分配 token/租约，预算 CAS；
     -- 幂等键 (source_event_id, contributor, projection_version)。
     CREATE TABLE IF NOT EXISTS learning_episodes(
@@ -382,7 +386,7 @@ export function createGovernanceTables(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(source_event_id, contributor, projection_version)
-    ) STRICT;
+    );
     CREATE INDEX IF NOT EXISTS ledgers_by_project ON project_experience_ledgers(project_id, status);
     CREATE INDEX IF NOT EXISTS ledgers_by_run ON project_experience_ledgers(run_id);
     CREATE INDEX IF NOT EXISTS episodes_by_project ON learning_episodes(project_id, state);
@@ -421,7 +425,7 @@ export function createReportingTables(db: DatabaseSync): void {
     at TEXT NOT NULL,
     recorded_at TEXT NOT NULL,
     PRIMARY KEY(run_id, tool, logical_name, content_digest)
-  ) STRICT`);
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS run_findings(
     run_id TEXT NOT NULL,
     finding_key TEXT NOT NULL,
@@ -436,7 +440,7 @@ export function createReportingTables(db: DatabaseSync): void {
     escalation_level TEXT,
     created_at TEXT NOT NULL,
     PRIMARY KEY(run_id, finding_key)
-  ) STRICT`);
+  )`);
   // 目标 §6：结构化临床角色输出契约（clinical-role-judgments/1）。同一 Run 只收一份
   // 判断文档（结果收口一次性写入），shape 由 parseClinicalRoleJudgments 封闭校验。
   db.exec(`CREATE TABLE IF NOT EXISTS run_clinical_judgments(
@@ -444,7 +448,7 @@ export function createReportingTables(db: DatabaseSync): void {
     body TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY(run_id)
-  ) STRICT`);
+  )`);
   // E2-4 model governance: one approval record per catalog selection, mirroring the
   // release-approval pattern (ACTIVE/REVOKED with revision, body kept as canonical JSON).
   db.exec(`CREATE TABLE IF NOT EXISTS model_approvals(
@@ -456,7 +460,7 @@ export function createReportingTables(db: DatabaseSync): void {
     updated_at TEXT NOT NULL,
     PRIMARY KEY(selection_id),
     CHECK(state IN ('ACTIVE','REVOKED'))
-  ) STRICT`);
+  )`);
   // Hard admission rule in addition to the service check: one non-terminal Run per Work.
   // Schema level 6 replaces this index with two partial unique indexes (run-admission-schema.ts);
   // the statement stays so existing databases always reach a deletable v1 layout on the ladder.
@@ -478,4 +482,46 @@ export function applyBaseSchema(db: DatabaseSync): void {
   createReportingTables(db);
   addRunFindingColumns(db);
   ensureIdempotencyRecordsTable(db);
+}
+
+/** PLT-13：不可证幂等的命令审计行（message_id 主键）。原建在 command-outbox-store.ts 的懒建处；
+ *  这里收进第 10 级建表源，懒建处复用同一常量，语句原文未改。 */
+export const COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL = `
+    CREATE TABLE IF NOT EXISTS command_outbox_idempotency_unknowns(
+      message_id TEXT PRIMARY KEY,
+      idempotency_key TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    );
+`;
+
+/** PRJ-07：用户当前项目偏好（actor_id 主键）。原建在 project/activation.ts 的懒建处；
+ *  这里收进第 10 级建表源，懒建处复用同一常量，语句原文未改。 */
+export const USER_PROJECT_PREFERENCES_DDL = `
+    CREATE TABLE IF NOT EXISTS user_project_preferences(
+      actor_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      activated_at TEXT NOT NULL
+    );
+`;
+
+/** 第 10 级：懒建表（PLT-13 幂等 UNKNOWN 审计行、PRJ-07 用户当前项目偏好）的建表源。
+ *  两条均为 CREATE TABLE IF NOT EXISTS，重复执行无副作用；懒建处仍按需执行同一常量。 */
+export function applyLazyCreatedTables(db: DatabaseSync): void {
+  db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
+  db.exec(USER_PROJECT_PREFERENCES_DDL);
+}
+
+/** 第 10 级：发布撤回水位（FAL-10）。每条撤回一行；重复撤回由写入口覆盖时刻与原因，
+ *  CREATE TABLE IF NOT EXISTS 可重放。第 10 级的幂等块同时给存量 formation_steps 补
+ *  credential_ref / budget_json 两列（SCN-07）：applyLevel10 每次打开都会重跑，补齐后逐列跳过。 */
+export function applyReleaseWithdrawalSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS release_withdrawals(
+      release_id TEXT PRIMARY KEY,
+      withdrawn_at TEXT NOT NULL,
+      reason TEXT
+    )
+  `);
+  addFormationStepBudgetCredentialColumns(db);
 }

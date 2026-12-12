@@ -20,7 +20,7 @@ export const ROLE_CARD_EDC_BUILDER_V2: ClinicalRoleCardV2 = {
   deliverables: ['EDC 构建配置', '构建核对记录'],
   definitionOfDone: [],
   checklists: [],
-  knowledgeLens: { topics: ['database-design', 'edc-build'], scenarioFamilies: [], pageSets: [], edcFamilies: [] },
+  knowledgeLens: { topics: ['database-design', 'edc-build'], scenarioFamilies: [], pageSets: [], edcFamilies: ['rave', 'zelta'] },
   capabilities: [],
   dataVisibility: [],
   handoff: { accepts: ['CRF 设计', 'ALS'], produces: ['EDC 构建配置', '构建核对记录'] },

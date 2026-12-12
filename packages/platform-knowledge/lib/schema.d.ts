@@ -1,5 +1,6 @@
 import { type CardMeta } from './safety.js';
 import { type KnowledgeAuthority } from './authority/authority-meta.js';
+import { type EvidenceAttributes } from './applicability/evidence-tags.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -27,7 +28,7 @@ export interface KnowledgeI18n {
 }
 /** 运行事件绑定（KA12）：候选必须带真实 runId 与输入/产物摘要，模型不能自报事件。 */
 export interface KnowledgeEventRef {
-    kind: 'run.failed' | 'program.revised' | 'qc.completed' | 'business.clarified';
+    kind: 'run.failed' | 'run.unknown' | 'program.revised' | 'qc.completed' | 'business.clarified' | 'run.succeeded' | 'decision.approved' | 'revision.manual_edited' | 'review.commented';
     runId: string;
     inputDigest?: string;
     artifactDigest?: string;
@@ -64,6 +65,10 @@ export interface KnowledgeDraft {
     /** 权威元数据（KNW-21，封闭键，由 authority/authority-meta.parseKnowledgeAuthority 单点校验）：
      *  只做检索适用性元数据，不参与排序或加权；显式 null 与缺省同义，不写入记录体。 */
     authority?: KnowledgeAuthority;
+    /** KNW-15：修订侧去项目化属性组合（EDC 族、分期、研究类型）；不记项目名与编号。 */
+    evidenceAttributes?: EvidenceAttributes;
+    /** 由 evidenceAttributes 派生的 edc-family/phase/study-type 标签；写入时重算，调用方提供值被忽略。 */
+    evidenceTags?: readonly string[];
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
     revision: number;

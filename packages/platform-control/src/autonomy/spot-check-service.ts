@@ -48,7 +48,8 @@ interface CollectedCandidates {
   total: number;
 }
 
-/** 把三个来源的候选合并成一轮：异常处置直接入选，其余交给比例抽样；引用按 decisionId 归并。 */
+/** 把三个来源的候选合并成一轮：异常处置与 NFR-09 阈值达标的包直接入选，其余交给比例抽样；
+ *  引用按 decisionId 归并。 */
 function collectCandidates(db: DatabaseSync, limit: number): CollectedCandidates {
   const batches: SpotCandidateBatch[] = [
     decisionAuditCandidates(db, limit),
@@ -65,8 +66,8 @@ function collectCandidates(db: DatabaseSync, limit: number): CollectedCandidates
       const ref = batch.refs.get(candidate.decisionId);
       if (ref === undefined) continue;
       refs.set(candidate.decisionId, ref);
-      if (ref.forcedReason === 'ABNORMAL_DISPOSITION') {
-        forced.push({ candidate, reason: 'ABNORMAL_DISPOSITION' });
+      if (ref.forcedReason !== undefined) {
+        forced.push({ candidate, reason: ref.forcedReason });
         continue;
       }
       proportional.push(candidate);

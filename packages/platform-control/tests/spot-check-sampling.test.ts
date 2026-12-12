@@ -170,10 +170,10 @@ test('the same seed and the same facts yield the same samples twice', () => {
 
 test('rate 0 samples nothing from proportional candidates and rate 1 samples them all', () => {
   const seedDb = (db: DatabaseSync): void => {
-    // 不带角色/场景：同意率口径不生效，避免异常同意率强制入选。
+    // 不带角色/场景：同意率口径不生效；decidedAt 取 10 分钟，审阅时长不低于 2 分钟，避免 NFR-09 强制入选。
     appendAudit(db, { createdAt: at(0), action: 'a-0' });
     appendAudit(db, { createdAt: at(1), action: 'a-1' });
-    insertDecidedPackage(db, 'pkg-1', { outcome: 'reject', decidedAt: at(60) });
+    insertDecidedPackage(db, 'pkg-1', { outcome: 'reject', decidedAt: at(600) });
     appendDisposition(db, 'evt-plain', { code: 'RUN_ORPHAN_RECONCILED', at: at(0) });
   };
   const zero = memoryDb();
@@ -277,7 +277,8 @@ test('repeated sample calls never write a duplicate row', () => {
   const db = memoryDb();
   try {
     appendAudit(db, { createdAt: at(0), action: 'a-0' });
-    insertDecidedPackage(db, 'pkg-1', { outcome: 'reject', decidedAt: at(60) });
+    // decidedAt 取 10 分钟，审阅时长不低于 2 分钟，避免 NFR-09 强制入选干扰去重口径。
+    insertDecidedPackage(db, 'pkg-1', { outcome: 'reject', decidedAt: at(600) });
     appendDisposition(db, 'evt-1', { code: 'RUN_ORPHAN_RECONCILED', at: at(0) });
     const service = serviceOf(db, policy({ A2: 1, A3: 1 })).service;
     assert.equal(service.sample().sampled, 3);

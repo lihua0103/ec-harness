@@ -1,0 +1,183 @@
+// 场景目录与队形声明（SCN-02/03/04）：内存库建表后验证五场景登记可查、七种队形声明格式校验、
+// 合著结构决定默认队形、匹配依据与默认队形标注、必备角色下限与允许角色上限。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { applyScenarioAutonomySchema } from '../src/scenario-autonomy-schema.js';
+import { applyScenarioCatalogSchema } from '../src/scenario-catalog-schema.js';
+import {
+  FORMATION_DECLARATION_FORMATS,
+  SCENARIO_CATALOG_V1,
+  defaultFormationFor,
+  formationDeclarationGet,
+  formationDeclarationPut,
+  matchScenarioInCatalog,
+  scenarioCatalogGet,
+  scenarioCatalogListActive,
+  scenarioCatalogPut,
+  validateFormationDeclaration,
+  validateFormationRoles,
+  type CoauthorDeclaration,
+} from '../src/scenario-catalog.js';
+import { PlatformError } from '../src/registry.js';
+
+const T0 = '2026-01-01T00:00:00.000Z';
+const REQUIRED_SCENARIOS = [
+  'dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce',
+];
+
+/** 建内存库并只建场景目录两张表（不注册阶梯），调用方负责 close。 */
+const catalogDb = (): DatabaseSync => {
+  const db = new DatabaseSync(':memory:');
+  applyScenarioCatalogSchema(db);
+  return db;
+};
+
+/** 五场景全部落库：目录行 + 每场景默认队形的一份声明。 */
+const seedCatalog = (db: DatabaseSync): void => {
+  for (const entry of SCENARIO_CATALOG_V1) scenarioCatalogPut(db, entry, T0);
+};
+
+const dvpCoauthor: CoauthorDeclaration = {
+  leadAuthor: { roleId: 'clinical.dm-programmer', section: '文档结构、术语、编号、总则' },
+  contributions: [
+    { section: '质疑规则、清理流程、外部数据核对', contributorRoles: ['clinical.dm'], arbitrationRole: 'clinical.dm-lead', degradable: true },
+    { section: '访视与表单结构、字段与单位', contributorRoles: ['clinical.dbd'], degradable: true },
+    { section: 'EDC 实现写法', contributorRoles: ['clinical.dbd'], degradable: true },
+    { section: '派生变量与分析相关核查', contributorRoles: ['clinical.stats'], degradable: true },
+    { section: '医学编码、医学审阅、安全范围', contributorRoles: ['clinical.medical'], degradable: true },
+  ],
+  independentReview: { roleId: 'clinical.qc' },
+};
+
+test('five scenarios are registered and readable back by id (SCN-02)', () => {
+  const db = catalogDb();
+  try {
+    seedCatalog(db);
+    const active = scenarioCatalogListActive(db);
+    assert.deepEqual(active.map((row) => row.scenarioId), [...REQUIRED_SCENARIOS].sort());
+    for (const id of REQUIRED_SCENARIOS) {
+      const row = scenarioCatalogGet(db, id);
+      assert.ok(row, `scenario ${id} must be readable`);
+      assert.equal(row.status, 'active');
+      assert.equal(row.version, 1);
+      assert.ok(row.matchCriteria.apps.length > 0, `${id} must declare apps`);
+    }
+    assert.equal(scenarioCatalogGet(db, 'dvp.produce')!.defaultFormation, 'coauthor');
+    assert.equal(scenarioCatalogGet(db, 'missing.scenario'), undefined);
+  } finally {
+    db.close();
+  }
+});
+
+test('seven formation declaration formats validate; missing fields are rejected (SCN-03)', () => {
+  assert.equal(FORMATION_DECLARATION_FORMATS.length, 7);
+  const valid = [
+    { formationId: 'coauthor', leadAuthor: { roleId: 'clinical.dm-programmer' }, contributions: [{ contributorRoles: ['clinical.dm'] }] },
+    { formationId: 'single-direct', roleId: 'clinical.dm', selfChecks: ['schema'] },
+    { formationId: 'production-qc', producerRoleId: 'clinical.dm', reviewerRoleId: 'clinical.qc' },
+    { formationId: 'review-board', panelRoles: ['clinical.dm', 'clinical.stats'], subject: '方案修订影响' },
+    { formationId: 'relay', steps: ['crf', 'dvp', 'edc'] },
+    { formationId: 'consult', consultantRoleId: 'clinical.stats', question: '派生规则是否影响分析' },
+    { formationId: 'sparring', expertRoleId: 'clinical.stats', traineeRoleId: 'clinical.dm', rounds: 3 },
+  ];
+  for (const declaration of valid) {
+    assert.deepEqual(validateFormationDeclaration(declaration), { ok: true, problems: [] }, `${declaration.formationId} should pass`);
+  }
+  const missing = validateFormationDeclaration({ formationId: 'production-qc', producerRoleId: 'clinical.dm' });
+  assert.equal(missing.ok, false);
+  assert.ok(missing.problems.some((problem) => problem.includes('reviewerRoleId')));
+  const unknownKey = validateFormationDeclaration({ formationId: 'relay', steps: ['a'], surprise: 1 });
+  assert.equal(unknownKey.ok, false);
+  assert.ok(unknownKey.problems.some((problem) => problem.includes('未知键')));
+  const degradedCoauthor = validateFormationDeclaration({ formationId: 'coauthor', leadAuthor: {}, contributions: [] });
+  assert.equal(degradedCoauthor.ok, false);
+  assert.ok(degradedCoauthor.problems.some((problem) => problem.includes('contributions')));
+  assert.equal(validateFormationDeclaration({ formationId: 'huddle' }).ok, false);
+});
+
+test('default formation and match criteria are readable, coauthor structure decides the formation', () => {
+  const db = catalogDb();
+  try {
+    seedCatalog(db);
+    const dvp = scenarioCatalogGet(db, 'dvp.produce')!;
+    const listing = scenarioCatalogGet(db, 'listing.rerun-batch')!;
+    assert.deepEqual(dvp.matchCriteria.apps, ['ec.dvp']);
+    assert.deepEqual(dvp.matchCriteria.inputArtifacts, ['dvp_check_sheet', 'check_rule_sheet']);
+    assert.equal(defaultFormationFor(dvp, dvpCoauthor), 'coauthor');
+    assert.equal(defaultFormationFor(dvp), 'coauthor');
+    assert.equal(defaultFormationFor(listing), 'single-direct');
+    assert.equal(defaultFormationFor(listing, { ...dvpCoauthor, contributions: [] }), 'single-direct');
+
+    formationDeclarationPut(db, {
+      formationId: 'coauthor', scenarioId: 'dvp.produce', version: 1,
+      declaration: { formationId: 'coauthor', leadAuthor: dvpCoauthor.leadAuthor, contributions: dvpCoauthor.contributions, independentReview: dvpCoauthor.independentReview },
+      coauthorStructure: dvpCoauthor, createdAt: T0,
+    });
+    const stored = formationDeclarationGet(db, 'coauthor', 'dvp.produce');
+    assert.ok(stored);
+    assert.equal(stored.coauthorStructure!.contributions.length, 5);
+    assert.throws(
+      () => formationDeclarationPut(db, {
+        formationId: 'coauthor', scenarioId: 'dvp.produce', version: 2,
+        declaration: { formationId: 'coauthor', leadAuthor: {}, contributions: [] }, createdAt: T0,
+      }),
+      (error: unknown) => error instanceof PlatformError && error.code === 'FORMATION_DECLARATION_INVALID',
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('unmatched run falls back to the app default formation with an annotation (SCN-04)', () => {
+  const entries = SCENARIO_CATALOG_V1;
+  const declared = matchScenarioInCatalog(entries, { appId: 'ec.dvp', inputArtifactTypes: [], declaredScenarioId: 'dvp.revise' });
+  assert.equal(declared.match, 'declared');
+  assert.equal(declared.scenario?.scenarioId, 'dvp.revise');
+  const matched = matchScenarioInCatalog(entries, { appId: 'ec.listing', inputArtifactTypes: ['listing_output'] });
+  assert.equal(matched.match, 'matched');
+  assert.equal(matched.scenario?.scenarioId, 'listing.produce');
+  const fallback = matchScenarioInCatalog(entries, { appId: 'ec.unknown', inputArtifactTypes: ['nope'], appDefaultScenarioId: 'participants.produce' });
+  assert.equal(fallback.match, 'default');
+  assert.equal(fallback.annotation, 'SCENARIO_FALLBACK_DEFAULT');
+  assert.equal(fallback.formation, 'production-qc');
+  const noDefault = matchScenarioInCatalog(entries, { appId: 'ec.unknown', inputArtifactTypes: [] });
+  assert.equal(noDefault.scenario, null);
+  assert.equal(noDefault.formation, 'single-direct');
+  assert.equal(noDefault.annotation, 'SCENARIO_FALLBACK_APP_DEFAULT');
+});
+
+test('required roles are a floor, allowed roles a ceiling, coauthor must not degrade (SCN-03)', () => {
+  const dvp = SCENARIO_CATALOG_V1.find((entry) => entry.scenarioId === 'dvp.produce')!;
+  const bounds = {
+    requiredRoles: ['clinical.dm-programmer', 'clinical.qc'],
+    allowedRoles: ['clinical.dm-programmer', 'clinical.dm', 'clinical.dbd', 'clinical.stats', 'clinical.medical', 'clinical.qc', 'clinical.dm-lead'],
+    coauthorStructure: dvpCoauthor,
+  };
+  const ok = validateFormationRoles(dvp, ['clinical.dm-programmer', 'clinical.dm', 'clinical.qc'], bounds);
+  assert.deepEqual(ok, { ok: true, problems: [] });
+  const overCeiling = validateFormationRoles(dvp, ['clinical.dm-programmer', 'clinical.qc', 'clinical.pm'], bounds);
+  assert.equal(overCeiling.ok, false);
+  assert.ok(overCeiling.problems.some((problem) => problem.startsWith('SCENARIO_ROLE_NOT_ALLOWED')));
+  const missingRequired = validateFormationRoles(dvp, ['clinical.dm-programmer', 'clinical.dm'], bounds);
+  assert.ok(missingRequired.problems.some((problem) => problem.startsWith('SCENARIO_REQUIRED_ROLE_MISSING')));
+  const degraded = validateFormationRoles(dvp, ['clinical.dm-programmer', 'clinical.qc'], bounds);
+  assert.ok(degraded.problems.some((problem) => problem.startsWith('SCENARIO_COAUTHOR_DEGRADED')));
+});
+
+test('aggregate schema entry is idempotent and creates both scenario and policy tables', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    applyScenarioAutonomySchema(db);
+    applyScenarioAutonomySchema(db);
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+      .map((row) => String(row.name));
+    assert.ok(tables.includes('scenario_catalog'));
+    assert.ok(tables.includes('formation_declaration'));
+    assert.ok(tables.includes('decision_policy'));
+    scenarioCatalogPut(db, SCENARIO_CATALOG_V1[0]!, T0);
+    assert.equal(scenarioCatalogGet(db, SCENARIO_CATALOG_V1[0]!.scenarioId)?.version, 1);
+  } finally {
+    db.close();
+  }
+});

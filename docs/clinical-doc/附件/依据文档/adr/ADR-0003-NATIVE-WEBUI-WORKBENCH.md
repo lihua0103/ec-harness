@@ -1,5 +1,7 @@
 # ADR-0003：原生 WebUI 作为企业工作台交互底座（替代"原生界面仅专家辅助入口"）
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-11-12。状态：**已决策（T01）**；实施状态 T00 完成、T01–T11 未全部完成，见 `docs/native-workbench/STATUS.md`。
 修订：2026-11-25（R3 / P0-5 员工 Web 治理基线）。
 决策人：平台开发。依据：原生 WebUI 与企业工作台实施任务书（仓库原位 `../NATIVE-WEBUI-ENTERPRISE-WORKBENCH-IMPLEMENTATION.md`）、上游能力矩阵（仓库原位 `../native-workbench/CONTRACT-MATRIX.md`）。

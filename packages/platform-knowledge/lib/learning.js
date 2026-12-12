@@ -8,7 +8,17 @@ function identifier(value) {
 function parseLearningCaseSourceEvent(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
   const event = value;
-  if (typeof event.eventId !== "string" || typeof event.contributor !== "string" || typeof event.projectionVersion !== "string" || typeof event.runId !== "string" || !["run.failed", "program.revised", "qc.completed", "business.clarified"].includes(String(event.kind)))
+  if (typeof event.eventId !== "string" || typeof event.contributor !== "string" || typeof event.projectionVersion !== "string" || typeof event.runId !== "string" || ![
+    "run.failed",
+    "run.unknown",
+    "program.revised",
+    "qc.completed",
+    "business.clarified",
+    "run.succeeded",
+    "decision.approved",
+    "revision.manual_edited",
+    "review.commented"
+  ].includes(String(event.kind)))
     throw new Error("LEARNING_CASE_SOURCE_INVALID");
   identifier(event.eventId);
   identifier(event.contributor);

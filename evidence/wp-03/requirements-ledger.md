@@ -1,38 +1,38 @@
 # 需求证据台账（plan-ledger）
 
-由 `scripts/plan-ledger.mjs build` 机器生成，不要手改。生成时间：2026-12-09T03:28:32.162Z；git HEAD：`c251a2bec5887e09daaa570e4a519abac3942a2e`。
+由 `scripts/plan-ledger.mjs build` 机器生成，不要手改。生成时间：2026-12-11T12:52:25.756Z；git HEAD：`1623aa4c62b4b27642f3c6980deb54e268356863`。
 
 ## 文档输入
 
 | 文档 | 路径 | sha256 |
 |---|---|---|
-| 需求书 | docs/clinical-doc/02-详细需求说明书.md | ec274618e1cbeea01bffc751aba4f925649780988c21e5a0e594fccee504b639 |
+| 需求书 | docs/clinical-doc/02-详细需求说明书.md | 24a5b1d387808d6c46e7d45a149519cc74366299696a462d9f152b8279484293 |
 | 开发计划 | docs/clinical-doc/03-详细开发计划.md | f56fae2e3ed64948217d5b76d10a64f62118d32c569bf9c6b9c0cf4f4654409d |
 
 ## 本轮证据状态（批次 × 状态）
 
 | 批次 | PASS | FAIL | PARTIAL | NOT_RUN | UNKNOWN | 合计 |
 |---|---:|---:|---:|---:|---:|---:|
-| B0 | 0 | 0 | 0 | 24 | 0 | 24 |
+| B0 | 1 | 1 | 0 | 22 | 0 | 24 |
 | B1a | 0 | 0 | 0 | 52 | 0 | 52 |
 | B1b | 0 | 0 | 0 | 43 | 0 | 43 |
 | B1c | 0 | 0 | 0 | 27 | 0 | 27 |
 | B2 | 0 | 0 | 0 | 40 | 0 | 40 |
 | B3 | 0 | 0 | 0 | 17 | 0 | 17 |
 | B4 | 0 | 0 | 0 | 5 | 0 | 5 |
-| 合计 | 0 | 0 | 0 | 208 | 0 | 208 |
+| 合计 | 1 | 1 | 0 | 206 | 0 | 208 |
 
-机器口径（machineStatus）：PASS=0 FAIL=0 PARTIAL=0 NOT_RUN=208 UNKNOWN=0。
+机器口径（machineStatus）：PASS=1 FAIL=1 PARTIAL=0 NOT_RUN=206 UNKNOWN=0。
 
 ## 1.0 材料报告的历史状态（不作为本轮证据）
 
 | 历史状态 | 需求数 |
 |---|---:|
 | （未记录） | 13 |
-| 未实现 | 112 |
-| 部分 | 33 |
-| 待核实 | 47 |
-| 已实现 | 3 |
+| 未实现 | 94 |
+| 已实现 | 13 |
+| 部分 | 44 |
+| 待核实 | 44 |
 | 合计 | 208 |
 
 ## 签署分类
@@ -43,7 +43,7 @@ machine（只有 E，可凭回执自决）123 项；signed（需要具名签署�
 
 | 编号 | 批次 | 主责 | 需求数 | 状态 |
 |---|---|---|---:|---|
-| WP-01 | B0 | 平台架构师 | 7 | NOT_RUN |
+| WP-01 | B0 | 平台架构师 | 7 | FAIL |
 | WP-02 | B0 | 控制面负责人 | 6 | NOT_RUN |
 | WP-03 | B0 | QA 负责人 | 11 | NOT_RUN |
 | WP-04 | B1a | 临床产品负责人 | 11 | NOT_RUN |
@@ -69,7 +69,7 @@ machine（只有 E，可凭回执自决）123 项；signed（需要具名签署�
 
 - WP-02：PLT-01（NOT_RUN）、PLT-02（NOT_RUN）、STG-01（NOT_RUN）、STG-02（NOT_RUN）、STG-10（NOT_RUN）、NFR-03（NOT_RUN）
 - WP-03：PLT-03（NOT_RUN）、PLT-04（NOT_RUN）、PLT-05（NOT_RUN）、PLT-06（NOT_RUN）、PLT-08（NOT_RUN）、PLT-09（NOT_RUN）、PLT-10（NOT_RUN）、ENG-07（NOT_RUN）、FAL-14（NOT_RUN）、NFR-11（NOT_RUN）、NFR-12（NOT_RUN）
-- WP-01：PLT-07（NOT_RUN）、ENG-01（NOT_RUN）、ENG-02（NOT_RUN）、ENG-03（NOT_RUN）、ENG-04（NOT_RUN）、ENG-05（NOT_RUN）、ENG-08（NOT_RUN）
+- WP-01：PLT-07（NOT_RUN）、ENG-02（NOT_RUN）、ENG-03（NOT_RUN）、ENG-04（NOT_RUN）、ENG-05（NOT_RUN）
 - WP-10：PLT-11（NOT_RUN）、PLT-13（NOT_RUN）、IDN-06（NOT_RUN）、KNW-03（NOT_RUN）、KNW-12（NOT_RUN）、NFR-02（NOT_RUN）
 - WP-15：PLT-12（NOT_RUN）、IDN-02（NOT_RUN）、IDN-03（NOT_RUN）、IDN-05（NOT_RUN）、PRJ-09（NOT_RUN）、PRJ-10（NOT_RUN）、RUN-04（NOT_RUN）、RUN-06（NOT_RUN）、RUN-07（NOT_RUN）、ISO-01（NOT_RUN）、ENT-01（NOT_RUN）
 - WP-05：AUT-01（NOT_RUN）、AUT-02（NOT_RUN）、AUT-07（NOT_RUN）、ROL-05（NOT_RUN）、ORC-01（NOT_RUN）、ORC-02（NOT_RUN）、ORC-03（NOT_RUN）、ORC-11（NOT_RUN）、ORC-12（NOT_RUN）、FAL-02（NOT_RUN）、FAL-03（NOT_RUN）、FAL-04（NOT_RUN）、FAL-12（NOT_RUN）

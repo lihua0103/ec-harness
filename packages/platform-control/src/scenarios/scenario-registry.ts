@@ -1,7 +1,7 @@
 /** 场景注册表：登记边界做封闭校验、岗位字典核对与用途门槛。
  *  岗位是否存在由注入的 roleExists 决定，本模块不依赖岗位字典的实现。 */
 import { PlatformError } from '../registry.js';
-import { SCENARIOS_V1 } from './scenarios.v1.js';
+import { SCENARIOS_FORMATION_V1, SCENARIOS_V1 } from './scenarios.v1.js';
 import { parseScenario, type Scenario } from './scenario-schema.js';
 
 export type ScenarioPurpose = 'production' | 'evaluation';
@@ -66,9 +66,17 @@ export const createScenarioRegistry = (options: ScenarioRegistryOptions): Scenar
   };
 };
 
-/** 把首批五个场景以 evaluation 用途登记（核验未发生，production 登记会被拒）。 */
+/** 把首批五场景与三种队形场景以 evaluation 用途登记（核验未发生，production 登记会被拒）。 */
 export const loadBuiltinScenarios = (registry: ScenarioRegistry): void => {
-  for (const scenario of SCENARIOS_V1) {
+  for (const scenario of [...SCENARIOS_V1, ...SCENARIOS_FORMATION_V1]) {
     registry.register(scenario, { purpose: 'evaluation' });
   }
+};
+
+/** 内置场景注册表：登记首批五场景与三种队形场景（evaluation 用途）。内置声明是平台自有事实，
+ *  登记时不查部署岗位字典——字典只用于部署侧应用声明的必备角色核对，避免内置声明与字典口径互相绑架。 */
+export const createBuiltinScenarioRegistry = (): ScenarioRegistry => {
+  const registry = createScenarioRegistry({ roleExists: () => true });
+  loadBuiltinScenarios(registry);
+  return registry;
 };

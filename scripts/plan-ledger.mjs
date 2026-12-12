@@ -8,7 +8,7 @@
  *
  *  用法：
  *    node scripts/plan-ledger.mjs build    # 解析 + 校验 + 汇总回执，写出/覆盖台账 JSON 与 MD
- *    node scripts/plan-ledger.mjs verify   # 重新解析并与已存台账比对（忽略 generatedAt/gitHead/evidence）
+ *    node scripts/plan-ledger.mjs verify   # 结构校验（208 槽 + 规程/负责方/状态）并与已存台账比对（忽略 generatedAt/gitHead/evidence）
  *    node scripts/plan-ledger.mjs status   # 读台账，重新汇总回执，打印 counts 与 receiptErrors
  *
  *  证据等级：E=ENGINEERING_VERIFIED（本仓库可执行的测试/脚本回执，机器取得）；T、Qᴮ、Pᴬ
@@ -39,6 +39,7 @@ const CASE_STATUSES = ['PASS', 'FAIL', 'NOT_RUN', 'UNKNOWN'];
 const STATUS_KEYS = ['PASS', 'FAIL', 'PARTIAL', 'NOT_RUN', 'UNKNOWN'];
 const RECEIPT_REQUIRED_FIELDS = ['id', 'wp', 'gate', 'command', 'exitCode', 'startedAt', 'finishedAt', 'codeVersion', 'executor', 'origin', 'covers', 'cases'];
 const CURRENT_ROUND = 'current-round';
+const EXPECTED_SLOT_COUNT = 208; // 需求书共 208 项需求；槽数必须齐全，少一项即视为台账缺槽。
 
 const toPosix = (p) => p.split(/[\\/]/).join('/');
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -457,11 +458,45 @@ function runBuild() {
   return 0;
 }
 
+/** verify 用：结构校验——槽数齐全、ID 不重复，且每条需求都有验收规程/负责方/证据状态。 */
+export function checkSlotStructure(slots) {
+  const problems = [];
+  if (slots.length !== EXPECTED_SLOT_COUNT) {
+    problems.push(`槽数 ${slots.length} ≠ ${EXPECTED_SLOT_COUNT}（需求槽必须齐全）`);
+  }
+  const seen = new Set();
+  for (const slot of slots) {
+    if (seen.has(slot.id)) problems.push(`需求 ID 重复：${slot.id}`);
+    seen.add(slot.id);
+  }
+  const missingAcceptance = slots.filter((slot) => typeof slot.acceptance !== 'string' || !slot.acceptance.trim()).map((slot) => slot.id);
+  const missingOwner = slots.filter((slot) => typeof slot.wpOwner !== 'string' || !slot.wpOwner.trim()).map((slot) => slot.id);
+  const missingStatus = slots.filter((slot) => !STATUS_KEYS.includes(slot.evidence?.status)).map((slot) => slot.id);
+  if (missingAcceptance.length) problems.push(`缺验收规程 ${missingAcceptance.length} 项：${missingAcceptance.join('、')}`);
+  if (missingOwner.length) problems.push(`缺负责方 ${missingOwner.length} 项：${missingOwner.join('、')}`);
+  if (missingStatus.length) problems.push(`缺证据状态 ${missingStatus.length} 项：${missingStatus.join('、')}`);
+  return {
+    problems,
+    total: slots.length,
+    acceptance: slots.length - missingAcceptance.length,
+    owner: slots.length - missingOwner.length,
+    status: slots.length - missingStatus.length,
+  };
+}
+
 function runVerify() {
   const { consistencyErrors, ledger } = buildLedger(ROOT);
   if (consistencyErrors.length) {
     console.error(`文档一致性校验失败（${consistencyErrors.length} 条）：`);
     for (const error of consistencyErrors) console.error(`- ${error}`);
+    return 1;
+  }
+  const structure = checkSlotStructure(ledger.slots);
+  const rate = (count) => (structure.total ? `${((count / structure.total) * 100).toFixed(1)}%` : '0.0%');
+  console.log(`结构校验：槽数 ${structure.total}/${EXPECTED_SLOT_COUNT}；验收规程 ${structure.acceptance}/${structure.total}（${rate(structure.acceptance)}）；负责方 ${structure.owner}/${structure.total}（${rate(structure.owner)}）；证据状态 ${structure.status}/${structure.total}（${rate(structure.status)}）`);
+  if (structure.problems.length) {
+    console.error(`台账结构校验失败（${structure.problems.length} 条）：`);
+    for (const problem of structure.problems) console.error(`- ${problem}`);
     return 1;
   }
   const jsonPath = join(ROOT, LEDGER_DIR_REL, 'requirements-ledger.json');

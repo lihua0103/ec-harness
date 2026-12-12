@@ -38,7 +38,57 @@ export interface KnowledgeServiceServerOptions {
     /** /templates/register 专用的放宽上限（字节）：母本工作簿经 base64 上行，默认 32MB。
      *  只放宽该路由，其余路由仍受 maxBodyBytes 约束。 */
     templateMaxBodyBytes?: number;
+    /** IDN-06：服务凭据通道的验签信任配置。配置后，服务间路由必须携带可验证的服务凭据表现
+     *  （`x-dsh-service-presentation` JSON + `x-dsh-purpose`），按受众/用途/有效期/委托逐个核对；
+     *  未配置 = 开发态，仍只靠 serviceAuthenticator（与既有行为一致）。 */
+    serviceTrust?: KnowledgeServiceTrust;
+    /** 可选验签器：生产接线可注入 identity 包的 verifyServicePresentation；缺省用本文件内
+     *  shape 相同的同语义内核（知识包不依赖 identity 包）。 */
+    servicePresentationVerifier?: KnowledgeServicePresentationVerifier;
 }
+/** 服务调用方身份表现：签名已由上游网关校验，本层只核对声明内容（IDN-06）。 */
+export interface KnowledgeServicePresentation {
+    subjectService: string;
+    audience: string;
+    keyId: string;
+    purposes: readonly string[];
+    notBefore: string;
+    notAfter: string;
+    delegation: {
+        subject: string;
+        kind: 'operator' | 'service';
+        projectId?: string;
+    } | null;
+}
+/** 本服务接受的信任配置：可信上游、期望受众、可服务的用途。 */
+export interface KnowledgeServiceTrust {
+    trustedUpstreams: readonly string[];
+    audience: string;
+    acceptedPurposes: readonly string[];
+}
+/** 验签器签名面：与 identity 的 verifyServicePresentation 同形，便于直接注入。 */
+export type KnowledgeServicePresentationVerifier = (input: {
+    presentation: KnowledgeServicePresentation;
+    trust: KnowledgeServiceTrust;
+    request: {
+        purpose: string;
+        at: string;
+    };
+}) => {
+    accepted: boolean;
+    code?: string;
+};
+export declare function verifyKnowledgeServicePresentation(input: {
+    presentation: KnowledgeServicePresentation;
+    trust: KnowledgeServiceTrust;
+    request: {
+        purpose: string;
+        at: string;
+    };
+}): {
+    accepted: boolean;
+    code?: string;
+};
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
  *  导出给 HTTP 客户端（HttpKnowledgeAccess）做凭据路由：这些路径使用服务凭据而非员工 token。 */
 export declare const SERVICE_ROUTES: ReadonlySet<string>;

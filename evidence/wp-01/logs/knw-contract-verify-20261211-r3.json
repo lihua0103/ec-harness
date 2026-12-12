@@ -1,0 +1,195 @@
+{
+  "schema": "dsh.storage-contract-results/1",
+  "generatedAt": "2026-12-11T14:15:27.473Z",
+  "gitHead": "1623aa4c62b4b27642f3c6980deb54e268356863",
+  "upstreamHead": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+  "adapters": {
+    "knowledge-pg": [
+      {
+        "id": "KNW-CON-01",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "反馈按幂等键唯一：同一反馈事实重复提交在库里只落一行。",
+        "status": "PASS",
+        "observed": "同一幂等键两次 store.feedbackInsert：第一次 duplicate=false，第二次 duplicate=true（返回原行 feedbackId=fb.first），knowledge_feedback 行数=1",
+        "evidence": "真实 PgKnowledgeStore.feedbackInsert 两次写入 + psql 只读 count；唯一索引 kfb_idempotency(org_id,region,plugin_id,knowledge_id,revision,kind,COALESCE(run_id,''),recorded_by)"
+      },
+      {
+        "id": "KNW-CON-02",
+        "category": "约束",
+        "requirement": "STG-02",
+        "target": "审计链不分叉：prev_hash 唯一，基于旧链头的第二个事件被拒绝。",
+        "status": "FAIL",
+        "observed": "唯一索引 knowledge_events_prev_hash 存在；3 条事件首条 prev_hash=GENESIS、逐条承接计算 hash、prev_hash 复用=0；裸 INSERT 伪造分叉行（prev_hash=第 2 条计算 hash）未被拒绝（ERROR:  null value in column \"sequence\" of relation \"knowledge_events\" violates not-null constraint）；伪造后链长=3（应 3）、verifyAuditChain 通过=true",
+        "evidence": "真实 store.event 连续 3 次 + store.auditExport 逐条核对 + 裸 INSERT 伪造分叉（store 写入口无法产生的形态，测试代码）+ pg_indexes 核对唯一索引 + store.verifyAuditChain",
+        "note": "GAP 未登记",
+        "detail": "未登记到 gaps/knowledge.json"
+      },
+      {
+        "id": "KNW-IDEM-01",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "验证任务按幂等键唯一：重复捕获不产生第二个任务。",
+        "status": "PASS",
+        "observed": "同一 idempotency_key 两次 store.validationTaskInsert：第一次=true，第二次（不同 taskId）=false，knowledge_validation_tasks 行数=1（保留 task.first）",
+        "evidence": "真实 PgKnowledgeStore.validationTaskInsert（INSERT ... ON CONFLICT DO NOTHING + idempotency_key UNIQUE）两次写入 + store.validationTasks 读回"
+      },
+      {
+        "id": "KNW-IDEM-02",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "验证结局追加幂等：同一结局幂等键重复追加只落一行。",
+        "status": "PASS",
+        "observed": "同一 idempotency_key 两次 store.validationOutcomeAppend（第二次 detail 不同也不覆盖）：第一次=true，第二次=false，knowledge_validation_outcomes 行数=1，正文仍是第一次=true",
+        "evidence": "真实 PgKnowledgeStore.validationOutcomeAppend（幂等键唯一，sequence 表单列分配）两次写入 + store.validationOutcomes 与 psql 只读正文核对"
+      },
+      {
+        "id": "KNW-IDEM-03",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "快照不可变：同 id 同内容重复保存幂等，同 id 不同内容被拒。",
+        "status": "PASS",
+        "observed": "同 id 同内容两次 store.saveSnapshot 不报错=true；同 id 异内容被拒=true，错误码=KNOWLEDGE_SNAPSHOT_IMMUTABLE；行数=1，正文仍是第一次=true",
+        "evidence": "真实 PgKnowledgeStore.saveSnapshot（store 内先读后写的不可变守卫）三次调用 + psql 只读行数与正文；不需要测试库额外触发器"
+      },
+      {
+        "id": "KNW-IDEM-04",
+        "category": "幂等",
+        "requirement": "STG-02",
+        "target": "撤回幂等：对同一发布撤回两次结果一致，撤回台账不重复。",
+        "status": "FAIL",
+        "observed": "探针异常: 无效的类型 bigint 输入语法: \"false\"",
+        "evidence": "探针自身抛出意外异常，未得出合同结论",
+        "note": "适配器探针 ERROR：探针异常: 无效的类型 bigint 输入语法: \"false\""
+      },
+      {
+        "id": "KNW-TXN-01",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "外层事务里追加的审计事件随事务一起回滚，不留半条事实。",
+        "status": "PASS",
+        "observed": "外层 store.transaction 内先 event('txn.outer') 再抛错：错误上抛=probe-boom，该 id 事件数 0→0（应保持 0），verifyAuditChain 通过=true",
+        "evidence": "真实 PgKnowledgeStore.transaction 包裹 event() 后抛错 + store.countEvents 前后对比 + store.verifyAuditChain"
+      },
+      {
+        "id": "KNW-TXN-02",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "嵌套事务只回滚到保存点：内层追加的事件消失，外层前后追加的都保留。",
+        "status": "PASS",
+        "observed": "嵌套事务内层抛错被外层捕获=true；事件数 txn.outer-a=1（应 1）、txn.inner=0（应 0）、txn.outer-c=1（应 1）；verifyAuditChain 通过=true",
+        "evidence": "真实 PgKnowledgeStore.transaction 嵌套（SAVEPOINT/ROLLBACK TO SAVEPOINT）+ store.countEvents 逐 id 对比 + store.verifyAuditChain"
+      },
+      {
+        "id": "KNW-TXN-03",
+        "category": "事务回滚",
+        "requirement": "STG-02",
+        "target": "旧库原地升级保行：打开旧版本库后版本升到当前值，原有数据行数不变。",
+        "status": "FAIL",
+        "observed": "版本表 store_identity.schema_version 1→19（identity.sql 退出码 0），修订行数 1→1、事件数 1→1（升级不伪造事件）；建表/迁移脚本对已有库重放失败：psql:D:/project/company/ec-clinical-dsh/packages/platform-knowledge/pg/knowledge-schema.sql:8: NOTICE:  relation \"knowledge_revisions\" already exists, skipping",
+        "evidence": "store.insert 造一条修订 + store_identity 版本戳置 1 + 重放 packages/platform-knowledge/pg/identity.sql（版本表 ON CONFLICT DO UPDATE 升到 18）与 knowledge-schema.sql（对已有库幂等重放）+ psql 只读行数；判据已按 PG 等价面重写：SQLite 的 PRAGMA user_version + withLegacyStore 在 PG 对应 store_identity 版本戳 + 可重放 DDL",
+        "note": "GAP 未登记",
+        "detail": "未登记到 gaps/knowledge.json"
+      },
+      {
+        "id": "KNW-SNAP-01",
+        "category": "快照隔离",
+        "requirement": "STG-02",
+        "target": "只读快照摘要在库未变化时两次计算一致，库变化后摘要随之改变。",
+        "status": "PASS",
+        "observed": "两次摘要一致=true（digest 前 16 位 1d03229236f8310f…），重算校验=true，绑定条数 first=1/third=2；激活第二条后摘要改变=true",
+        "evidence": "真实 store.insert/setState 造 ACTIVE 记录 + 按 readSnapshot 活库 SQL 在 PG 上取绑定集合 + schema.digest 同口径重算（PG 无 snapshot-readonly 文件实现）"
+      },
+      {
+        "id": "KNW-SNAP-02",
+        "category": "快照隔离",
+        "requirement": "STG-02",
+        "target": "未提交的写入对只读连接不可见，提交后才可见。",
+        "status": "PASS",
+        "observed": "事务内 store.setState('snap.c', ACTIVE) 后、提交前另一连接看到的 ACTIVE 行数=0（应 0，未提交不可见），提交后=1（应 1）；事务前=0",
+        "evidence": "真实 store.transaction 包裹 setState（worker 连接持 BEGIN）+ 独立 psql 连接在事务内/后各数一次 ACTIVE 行（READ COMMITTED）"
+      },
+      {
+        "id": "KNW-OOO-01",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "事件按来源+逻辑序号去重：同一事件重复到达不新增审计行（附录 F §4.2 末段）。",
+        "status": "PASS",
+        "observed": "对同一 (id,revision,operation,details) 调两次 store.event()，knowledge_events 落了 1 行（目标 1 行），链上 sequence=[1]；store.event 的幂等短路在锁链头之前命中，第二次不追加、不推进链头；链校验通过=true",
+        "evidence": "真实 PgKnowledgeStore.event（同 (id,revision,operation,details) 已落库即返回）两次相同参数写入 + store.countEvents/auditExport 实测；目标原文：架构附录 F §4.2 末段「事件按来源+逻辑序号去重」"
+      },
+      {
+        "id": "KNW-OOO-02",
+        "category": "乱序",
+        "requirement": "STG-02",
+        "target": "审计链对被篡改或重放（尾部截断回退）失败关闭：verifyAuditChain 必须报断链。",
+        "status": "PASS",
+        "observed": "篡改中段行（sequence=2 改 details）后 verifyAuditChain.chainValid=false，断链 1 处；锚点后截尾（5→3 行）后 chainValid=false，问题码=[TRUNCATED_BELOW_ANCHOR,TRUNCATED_BELOW_HIGH_WATER]；两种形态均失败关闭",
+        "evidence": "两种旧链形态由探针用 psql 直接 UPDATE/DELETE 构造（行篡改与锚点后截尾都无法经 store 写入口产生），随后重开真实 store 实例调 verifyAuditChain；锚点行按 store.insertAuditAnchor 同口径写入（head_sequence/head_hash/total）"
+      },
+      {
+        "id": "KNW-CONC-01",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "多进程并发追加审计链不分叉：链长等于各进程写入数之和且校验通过。",
+        "status": "PASS",
+        "observed": "4 个 store 连接各写 25 条 event()（store 默认装配）：链长=100（期望 100），chainValid=true（问题码=[]，断链=0 处），prev_hash 复用=0，各进程实际写成功条数合计=100，未正常完成的子进程=0",
+        "evidence": "临时目录生成的子进程各自实例化真实 PgKnowledgeStore（一条 pg 连接，默认装配），stdin 门同时放行后各写 25 次 store.event（FOR UPDATE 锁链头 + prev_hash 唯一索引冲突重试，默认上限 50 次：4 并发写者 × 25 事件实测需 50，默认 5 时链长 94/100）+ 父进程 store.verifyAuditChain/auditExport 逐条核对"
+      },
+      {
+        "id": "KNW-CONC-02",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "验证任务认领互斥且 epoch 栅栏有效：两个认领者恰一个拿到任务；任务被重新认领后旧执行者的完成操作被拒。",
+        "status": "PASS",
+        "observed": "两进程同时认领：恰 1 个拿到（exec=exec.a，epoch=2），另 1 个空手；租约过期后 exec.c 重新认领=true（epoch=3）；旧执行者 validationTaskComplete=false、validationTaskUpdateLease=false（均被 execution_epoch 栅栏拒绝）；新执行者完成=true",
+        "evidence": "两个子进程各实例化真实 PgKnowledgeStore 同时 store.validationTaskClaim（UPDATE ... WHERE task_id=(SELECT ...) RETURNING *）+ 父进程 store.validationTaskClaim/Complete/UpdateLease 实测 epoch 栅栏"
+      },
+      {
+        "id": "KNW-CONC-03",
+        "category": "并发",
+        "requirement": "STG-02",
+        "target": "发布指针 CAS：同一 expectedVersion 的两次切换恰一个成功。",
+        "status": "PASS",
+        "observed": "两进程同 expectedVersion=1 切换：成功=1，RELEASE_VERSION_STALE=1（另一进程报错=[RELEASE_VERSION_STALE | 无]）；指针终值 releaseId=rel.cas.b version=2（应指向赢家、version=2）",
+        "evidence": "两个子进程各实例化真实 PgKnowledgeStore 在 store.transaction 内 releasePointerSwitch(expectedVersion=1) + 父进程 store.releasePointer 读终值（CAS 由 UPDATE ... WHERE version=? 单语句保证）"
+      },
+      {
+        "id": "KNW-WR-01",
+        "category": "单一写者",
+        "requirement": "PLT-02、NFR-03",
+        "target": "同一时刻至多一个写事务：后来的写者被引擎文件锁拒绝或阻塞，不能与在写者交错。",
+        "status": "PASS",
+        "observed": "甲连接在 store.transaction 内先 event() 再持锁 2500ms，乙进程（另一条真实 store 连接）在甲持锁后收到 GO 才起跑，store.event 等待 3363ms 后成功；甲提交后链长=3（期望 3：种子 1 条 + 甲 1 条 + 乙 1 条），verifyAuditChain 通过=true，乙未被交错写入",
+        "evidence": "甲侧真实 PgKnowledgeStore.transaction 内 event()（追加前 SELECT ... ORDER BY sequence DESC LIMIT 1 FOR UPDATE 锁链头）后 sleepSync(2500)，事务不提交则行锁不放；乙侧是子进程里的另一个 PgKnowledgeStore（一条独立 pg 连接），甲在事务内 event() 拿到链头行锁后才向乙发 GO，乙收到 GO 立刻调 store.event 并计时；甲 sleepSync(2500) 结束才提交，行锁在此之前不放。判据已按 PG 等价面重写：机制是链头行锁而非 SQLite 引擎文件锁"
+      },
+      {
+        "id": "KNW-WR-02",
+        "category": "单一写者",
+        "requirement": "PLT-02、NFR-03",
+        "target": "写者更替时留有交接记录。",
+        "status": "PASS",
+        "observed": "甲关闭后乙接管：writer_lease epoch=2，writer_handoffs 4 条，末条 acd1c406-989c-49cf-83c0-7a03974485aa→acd1c406-989c-49cf-83c0-7a03974485aa reason=released。",
+        "evidence": "测试库按部署顺序应用 knowledge-schema.sql + rls-policies.sql + identity.sql + schema-ladder.sql（后者建 writer_lease/writer_handoffs）；甲、乙各开一个真实 PgKnowledgeStore 先后 event()，只读连接查 writer_lease 与 writer_handoffs 全行。"
+      },
+      {
+        "id": "KNW-RLS-01",
+        "category": "行级安全",
+        "requirement": "STG-12",
+        "target": "每张用户表都登记行级安全状态；启用者有跨租户读写被拒的负测，未启用者写明原因。",
+        "status": "FAIL",
+        "observed": "1 处违例：TABLE_UNREGISTERED(knowledge_source_record_links)",
+        "evidence": "新建 PG 测试库应用 D:\\project\\company\\ec-clinical-dsh\\packages\\platform-knowledge\\pg\\rls-policies.sql 后，app.rls_ledger(knowledge) 与 information_schema.tables 双向对账 + pg_policies 核对启用者的 tenant_isolation 策略",
+        "note": "适配器探针 ERROR：1 处违例：TABLE_UNREGISTERED(knowledge_source_record_links)"
+      }
+    ]
+  },
+  "summary": {
+    "knowledge-pg": {
+      "PASS": 15,
+      "GAP": 0,
+      "NOT_RUN": 0,
+      "FAIL": 4
+    }
+  }
+}

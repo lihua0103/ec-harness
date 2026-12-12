@@ -1,5 +1,12 @@
 import { type KnowledgeDraft, type KnowledgeRecord, type State } from './schema.js';
+import type { TriageCategory } from './triage/learning-triage.js';
+import { type SourceChangeImpactSink, type SourceRegistration, type SourceRegistrationResult } from './sources/registry.js';
+import { type ListTermsQuery, type ResolveTermQuery, type TaxonomyTermInput, type TaxonomyTermView, type TermResolution } from './taxonomy/terms.js';
+import { type ProfileAuditRow, type ProfileCorrectionInput, type ProfileCorrectionResult } from './profile/correction.js';
 import { type ConsumptionStore } from './consumption/consumption-store.js';
+import { type BusinessOwnerBindingStore } from './consumption/business-owners.js';
+import type { UsageFact } from './usage/usage-facts.js';
+import { type LearningBudgetGate } from './learning/learning-budget-schema.js';
 import { type ProfileConfirmInput, type RetrievalProfile } from './profile/confirm.js';
 import type { ProfileRevisionRecord } from './profile/register.js';
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
@@ -85,6 +92,74 @@ export interface ProjectionRecord {
     claimant?: string;
 }
 export type RevalidationState = 'OPEN' | 'DONE';
+/** KNW-26：影响索引的变更类型与待验证状态。变更事件先落索引，再触发有范围的重评。 */
+export type ImpactChangeKind = 'RELEASE_WITHDRAWN' | 'RELEASE_PUBLISHED' | 'SOURCE_CHANGED' | 'SUITE_CHANGED' | 'ROUTE_CHANGED' | 'INPUT_PROTOCOL_CHANGED' | 'RIGHTS_EXPIRED' | 'TRANSLATION_CHANGED';
+export type ImpactIndexStatus = 'PENDING_VALIDATION' | 'REVALIDATED' | 'DISMISSED';
+/** 影响范围：只记受众/区域/项目标识，不存正文。 */
+export interface ImpactIndexScope {
+    audiences: string[];
+    regions: string[];
+    projects: string[];
+}
+export interface ImpactIndexRow {
+    /** v19（STG-08）：租户键进主键；缺省写入按 'default'（共享/无归属行）。 */
+    orgId?: string;
+    region?: string;
+    impactId: string;
+    knowledgeId: string;
+    revision: number;
+    changeKind: ImpactChangeKind;
+    scope: ImpactIndexScope;
+    affectedReleaseIds: string[];
+    status: ImpactIndexStatus;
+    createdAt: string;
+}
+/** KNW-28：撤回墓碑——撤回后该发布不可再读的审计事实，一行对应一条被失效的发布条目。
+ *  口径：watermark = 撤回时刻库内该 knowledge 的最高修订（读不到则退回条目 revision）；
+ *  recipients = 发布受众 + 租户（org/region）标识；in_flight_blocks = 本次失效的发布条目清单——
+ *  知识库看不到 Run，故以 release entry 数与 id 作为在途阻断事实；cache_invalidated 为 false：
+ *  库内没有发布指针/条目缓存，也没有按发布建立的检索索引，撤回靠台账在读取期失效。 */
+export interface ReleaseTombstoneRow {
+    tombstoneId: string;
+    releaseId: string;
+    orgId: string;
+    region: string;
+    audience: string;
+    knowledgeId: string;
+    revision: number;
+    watermark: number;
+    recipients: string[];
+    inFlightBlocks: {
+        runBlocking: 'UNAVAILABLE';
+        releaseEntryCount: number;
+        releaseEntries: Array<{
+            knowledgeId: string;
+            revision: number;
+        }>;
+    };
+    cacheInvalidated: boolean;
+    reason: string;
+    code: RevocationCode;
+    createdAt: string;
+}
+/** KNW-30：分诊决定持久记录——个案分诊结果与采用四项前提（缺项按未满足计）。
+ *  caseId 唯一：同一案个重复登记覆盖为最新决定，created_at 保留首次落库时刻。 */
+export interface TriageDecisionRow {
+    caseId: string;
+    category: TriageCategory;
+    decidedBy: {
+        subject: string;
+        independent: boolean;
+    };
+    planId: string;
+    reasons: string[];
+    deprojected: boolean;
+    deduplicated: boolean;
+    independentlyVerified: boolean;
+    audiencePublished: boolean;
+    at: string;
+    createdAt: string;
+}
 export type RunKnowledgeOutcome = 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
 export interface RevalidationRequestRow {
     requestId: string;
@@ -245,6 +320,8 @@ export declare class KnowledgeStore {
     readonly chunksFtsEnabled: boolean;
     /** v18（KNW-22）：消费数据面读写面——修订生命周期与消费许可。 */
     readonly consumption: ConsumptionStore;
+    /** KNW-11：具名业务负责人绑定通道（项目 × 用途）。 */
+    readonly businessOwners: BusinessOwnerBindingStore;
     constructor(path: string);
     close(): void;
     /** 库文件路径：快照公式共用（service.createSnapshot 委托 snapshot-readonly.readSnapshot 保证逐字节一致）。 */
@@ -510,8 +587,67 @@ export declare class KnowledgeStore {
         revision: number;
     }>): Set<string>;
     revalidationClose(requestId: string, at: string): void;
+    /** 同一 (tenant, knowledge, revision, changeKind) 只记一条影响；重复变更事件返回原行，不追加第二条事实。 */
+    impactIndexInsert(value: ImpactIndexRow): {
+        record: ImpactIndexRow;
+        duplicate: boolean;
+    };
+    /** KNW-26：文控源登记——复用 registry 同口径校验与去重，直接写本库连接（不另开 SQLite 文件）。
+     *  换版影响经 impact 交给本 store 的影响索引；未装配时只登记。 */
+    registerSource(source: SourceRegistration, actor: string, impact?: SourceChangeImpactSink): SourceRegistrationResult;
+    /** KNW-19：通用 taxonomy 写入面（登记/读取/解析）——直接写本库连接，命名空间隔离在 terms.ts。 */
+    registerTaxonomyTerm(term: TaxonomyTermInput, actor: string): void;
+    listTaxonomyTerms(query: ListTermsQuery): TaxonomyTermView[];
+    resolveTaxonomyTerm(query: ResolveTermQuery): TermResolution;
+    /** PRJ-05：项目档案人工更正——新修订 + profile_audit 留痕 + 学习信号同事务写入。 */
+    applyProfileCorrection(input: ProfileCorrectionInput): ProfileCorrectionResult;
+    profileAuditRows(projectId: string, options?: {
+        limit?: number;
+    }): ProfileAuditRow[];
+    /** KNW-26：文控源↔知识记录映射（KNW-20 来源登记的换版接入点）——导入/发布路径登记引用；
+     *  换版时 registry.registerSource 按 sourceId 反查受影响 knowledge@revision 再落影响索引。
+     *  同一 (knowledge_id, revision, source_id) 幂等 upsert，只更新 source_revision 与登记时刻。 */
+    linkKnowledgeSource(input: {
+        knowledgeId: string;
+        revision: number;
+        sourceId: string;
+        sourceRevision: number;
+    }): void;
+    /** 读取引用某来源的全部知识修订（来源换版的影响范围）；调用方负责租户范围判定。 */
+    knowledgeLinkedToSource(sourceId: string): Array<{
+        knowledgeId: string;
+        revision: number;
+    }>;
+    /** KNW-26：变更事件（套件换版、翻译版本等）落影响索引并发重评请求——与 feedback-ledger.requestRevalidation
+     *  写同一张 knowledge_revalidation_requests 表与同一个 REVALIDATION_REQUESTED 事件；库层没有操作者主体，
+     *  requestedBy 固定为系统写者标识，不冒充操作者治理动作。影响范围取记录自身的区域/项目，
+     *  受影响发布按「仍 CURRENT 且引用同一 knowledge@revision」逐条计算（与撤回同口径）。 */
+    recordChangeImpact(input: {
+        knowledgeId: string;
+        revision: number;
+        changeKind: ImpactChangeKind;
+        /** 发起变更的系统写者标识：来自服务代码，不来自调用方输入。 */
+        actor: string;
+        /** 受影响发布的引用修订：缺省取本次修订；翻译版本变更指向被替代的旧修订。 */
+        affectedRevision?: number;
+    }): boolean;
+    /** 影响索引查询：按租户/知识/修订/状态过滤；未给租户时保持全局视图（调用方负责租户范围判定）。 */
+    impactIndexList(options?: {
+        orgId?: string;
+        region?: string;
+        knowledgeId?: string;
+        revision?: number;
+        status?: ImpactIndexStatus;
+        limit?: number;
+    }): ImpactIndexRow[];
     runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void;
     runUsageFor(knowledgeId: string, revision: number): RunUsageSummary;
+    /** KNW-05：学习预算闸（作用域 = 租户|区域|插件）。表按需自建；CAS 扣减见 learning-budget-schema.ts。 */
+    learningBudgetGate(scopeId: string, totalCases: number, capPct?: number): LearningBudgetGate;
+    /** KNW-13：一条知识使用事实入账（幂等：fact_id 主键 + 自然键唯一索引，重复写返回 false）。 */
+    usageFactRecord(fact: UsageFact): boolean;
+    /** KNW-13：按 Run 读回使用事实（只读，含缺观测的未知事实）。 */
+    usageFactsFor(runId: string): UsageFact[];
     /** KT-3：规则级采用账写入（幂等：同一 run×rule×目标 重复写只更新矩阵/产物 locator 与时刻）。 */
     runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void;
     /** KT-3：某 Run 的规则级采用账（评审者从规则行回查"用了哪版知识、落在哪个文件哪一格"）。 */
@@ -568,9 +704,15 @@ export declare class KnowledgeStore {
     /** 结局投影：幂等键唯一，只追加不改写（D05 §3.4）。 */
     validationOutcomeAppend(value: ValidationOutcomeRow): boolean;
     validationOutcomes(knowledgeId: string, revision?: number): ValidationOutcomeRow[];
-    /** 引用台账：同一 Run 对同一修订的引用幂等。 */
-    recordCitation(value: CitationRecord): 'new' | 'existing';
-    citationsForRun(runId: string): CitationRecord[];
+    /** 引用台账：同一 (tenant, Run, 修订) 的引用幂等。 */
+    recordCitation(value: CitationRecord, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): 'new' | 'existing';
+    citationsForRun(runId: string, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): CitationRecord[];
     personalSetting(tenant: {
         orgId?: string;
         region?: string;
@@ -629,6 +771,8 @@ export declare class KnowledgeStore {
         region?: string;
     }, pluginId: string, eventId: string, hypothesisKey: string): LearningCaseRecord | undefined;
     learningCaseGet(caseId: string): LearningCaseRecord | undefined;
+    /** U-05：按候选 knowledgeId 反查来源个案（提案 JSON 内的绑定，无新列/新 schema 版本）。 */
+    learningCaseByKnowledgeId(knowledgeId: string): LearningCaseRecord | undefined;
     learningCasesList(tenant: {
         orgId?: string;
         region?: string;
@@ -730,8 +874,15 @@ export declare class KnowledgeStore {
         orgId?: string;
         region?: string;
     }, releaseId: string, manifestDigest: string, expectedVersion: number): KnowledgeReleasePointer;
-    /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）。 */
+    /** 撤回：发布置 WITHDRAWN，条目逐条入台账（先阻止新取用，T06/§5 release.withdraw）；
+     *  同一事务内写 KNW-28 墓碑，记录水位、在途阻断（发布条目清单）与接收者。 */
     releaseWithdraw(releaseId: string, entries: KnowledgeReleaseEntry[], reason: string, code?: RevocationCode): void;
+    /** KNW-28：撤回墓碑查询；不传 releaseId 时返回全部（按撤回时间倒序）。 */
+    releaseTombstones(releaseId?: string): ReleaseTombstoneRow[];
+    /** KNW-30：分诊决定登记（UPSERT）——同一 caseId 重复登记覆盖为最新决定；created_at 保留首次落库时刻。 */
+    triageDecisionUpsert(record: TriageDecisionRow): void;
+    /** KNW-30：按个案读分诊决定；无记录时返回 undefined（调用方保持既有行为，不猜）。 */
+    triageDecisionGet(caseId: string): TriageDecisionRow | undefined;
     /** 撤回台账查询：任何发布撤回过该 (knowledgeId, revision) 即失效——同一记录在同一租户内是同一事实。 */
     releaseWithdrawal(knowledgeId: string, revision: number): {
         releaseId: string;

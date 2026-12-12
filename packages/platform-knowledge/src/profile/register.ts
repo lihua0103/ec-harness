@@ -29,6 +29,17 @@ export interface ProfileRegistrationInput {
   actor: string;
 }
 
+/** KNW-26：输入协议换版的影响记录口——由调用方注入知识库写入口（store.recordChangeImpact），
+ *  本模块只负责识别「同项目 protocolVersion 变化」，不直接依赖存储实现。 */
+export interface ProfileImpactRecorder {
+  recordChangeImpact(input: {
+    knowledgeId: string;
+    revision: number;
+    changeKind: 'INPUT_PROTOCOL_CHANGED';
+    actor: string;
+  }): boolean;
+}
+
 function profileError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
@@ -69,8 +80,14 @@ function rowToRecord(projectId: string, revision: number, row: Record<string, un
 }
 
 /** 登记项目档案（PRJ-02/04）：同 (projectId, inputDigest) 幂等返回原修订；换版建新修订，旧行不动。
- *  抽取登记一律为 draft——低置信项只进草稿，确认走单独的确认流程。 */
-export function registerProfileExtraction(db: DatabaseSync, input: ProfileRegistrationInput): {
+ *  抽取登记一律为 draft——低置信项只进草稿，确认走单独的确认流程。
+ *  KNW-26：同项目 protocolVersion 变化（首次登记不触发）对该项目下已有知识记 INPUT_PROTOCOL_CHANGED，
+ *  影响记录口由调用方注入（impact 缺省时不记，读/写档案本身不受影响）。 */
+export function registerProfileExtraction(
+  db: DatabaseSync,
+  input: ProfileRegistrationInput,
+  impact?: ProfileImpactRecorder,
+): {
   projectId: string;
   revision: number;
   created: boolean;
@@ -88,6 +105,12 @@ export function registerProfileExtraction(db: DatabaseSync, input: ProfileRegist
   if (existing && typeof existing === 'object' && 'revision' in existing) {
     return { projectId: input.projectId, revision: Number(existing.revision), created: false };
   }
+  const prior = db
+    .prepare('SELECT protocol_version FROM project_profiles WHERE project_id=? ORDER BY revision DESC LIMIT 1')
+    .get(input.projectId);
+  const protocolChanged =
+    prior !== undefined && typeof prior === 'object' && 'protocol_version' in prior &&
+    String(prior.protocol_version) !== protocolVersion;
   const revision = nextRevision(db, input.projectId);
   db.prepare(
     'INSERT INTO project_profiles(project_id,revision,document,input_digest,protocol_version,als_version,status,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
@@ -102,6 +125,21 @@ export function registerProfileExtraction(db: DatabaseSync, input: ProfileRegist
     input.actor,
     new Date().toISOString(),
   );
+  // KNW-26：换版只影响登记前已存在的知识（每个 knowledge 取当前最高修订）；首次登记不触发。
+  if (protocolChanged && impact !== undefined) {
+    const targets = db
+      .prepare('SELECT id, MAX(revision) AS revision FROM knowledge_revisions WHERE project_id=? GROUP BY id')
+      .all(input.projectId);
+    for (const target of targets) {
+      if (!target || typeof target !== 'object' || !('id' in target) || !('revision' in target)) continue;
+      impact.recordChangeImpact({
+        knowledgeId: String(target.id),
+        revision: Number(target.revision),
+        changeKind: 'INPUT_PROTOCOL_CHANGED',
+        actor: input.actor,
+      });
+    }
+  }
   return { projectId: input.projectId, revision, created: true };
 }
 

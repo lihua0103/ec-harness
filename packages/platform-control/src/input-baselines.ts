@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { PlatformError } from './registry.js';
-import { PlatformStore, type InputBaselineRecord } from './store.js';
+import { PlatformStorePort, type InputBaselineRecord } from './store.js';
 
 const DIGEST = /^[a-f0-9]{64}$/;
 
@@ -18,7 +18,7 @@ export interface InputBaselineDraft {
 }
 
 export class InputBaselineRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   append(draft: InputBaselineDraft, actor: string): InputBaselineRecord {
     if (!draft || typeof draft !== 'object') throw new PlatformError('INPUT_BASELINE_INVALID');

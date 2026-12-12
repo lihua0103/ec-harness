@@ -15,11 +15,11 @@ const probeDuplicateComplete = (): ContractResult => {
     store.outboxEnqueue('run-ooo01', now);
     store.outboxClaim('owner-a', now, 1, 60_000);
     const messageId = 'dispatch-run-ooo01';
-    store.outboxComplete(messageId);
+    store.outboxComplete(messageId, 'owner-a');
     ro = openReadOnly(root);
     const before = readOutboxRow(ro, messageId);
     const beforeUpdatedAt = String(before?.updated_at ?? '');
-    store.outboxComplete(messageId);
+    store.outboxComplete(messageId, 'owner-a');
     const after = readOutboxRow(ro, messageId);
     const rows = countOf(ro, 'SELECT COUNT(*) AS n FROM outbox_messages WHERE message_id=?', messageId);
     const stable = before?.state === 'DONE' && after?.state === 'DONE' && after?.attempts === before?.attempts;

@@ -4,6 +4,7 @@
  *  http.ts 的挂接由后续任务完成。 */
 import type { HandoffRecord } from '@ec-clinical/platform-runtime';
 import type { Principal } from '../policy.js';
+import type { DataSecurityConfig } from '../security/data-security.js';
 import type { HandoffRow } from '../delivery/handoff-store.js';
 import { createHandoffService } from '../delivery/handoff-service.js';
 import {
@@ -28,6 +29,8 @@ export interface HandoffWiringDeps {
   authorize(principal: Principal, action: HandoffRouteAction): void;
   /** 主体能否访问该 Work：无权时抛错；路由随后按 HANDOFF_NOT_FOUND 拒绝，不泄露存在性。 */
   canAccessWork(principal: Principal, workId: string): void;
+  /** 出口脱敏开关（ENG-04）：原样透传给路由，缺省等同关闭。 */
+  dataSecurity?: DataSecurityConfig;
 }
 
 /** 接线结果：handle 与路由入口同形，未命中返回 null，错误原样抛给挂接方。 */
@@ -65,6 +68,7 @@ export function createHandoffWiring(deps: HandoffWiringDeps): HandoffWiring {
         now: deps.now,
         authorize: deps.authorize,
         canAccessWork: deps.canAccessWork,
+        ...(deps.dataSecurity === undefined ? {} : { dataSecurity: deps.dataSecurity }),
       }, { method, segments, query, readJsonBody, principal }),
   };
 }

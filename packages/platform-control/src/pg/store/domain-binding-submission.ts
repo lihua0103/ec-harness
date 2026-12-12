@@ -1,0 +1,180 @@
+/** PostgreSQL 版「执行域 / Work-Session 绑定 / 提交意图」方法，从 SQLite `PlatformStore` 逐个移植。
+ *
+ *  函数形态：`(conn, ...原参数) => 原返回类型`，参数与返回类型与 store.ts 完全一致。
+ *  方言差异集中在：
+ *  - `?` 占位符交给 PgConnection.prepare 里的 toPgPlaceholders 转换；
+ *  - 三张表的 DDL 里没有 revision 列，修订号只存在 body 里，CAS 更新先读 body 比修订号再写；
+ *  - `result.changes` 由 PgConnection.run 换算行数（rowCount），CAS 失败即 0 行；
+ *  - 排序口径与 SQLite 版一致：created_at 升序，primary 绑定取 created_at 降序首条。 */
+import { PgConnection } from '../pg-connection.js';
+import {
+  canonical,
+  type ExecutionDomainRecord,
+  type SubmissionRecord,
+  type SubmissionState,
+  type WorkSessionBindingRecord,
+} from '../../store.js';
+
+const decodeBody = <T>(row: Record<string, unknown> | undefined): T | undefined =>
+  row ? (JSON.parse(String(row.body)) as T) : undefined;
+
+/** bindingUpdate 需要按 id 回读当前 body；与 SQLite 版 bindingGet 同口径，不对外导出。 */
+const readBinding = (conn: PgConnection, bindingId: string): WorkSessionBindingRecord | undefined =>
+  decodeBody<WorkSessionBindingRecord>(
+    conn.prepare('SELECT body FROM work_session_bindings WHERE binding_id=?').get(bindingId) as
+      | Record<string, unknown>
+      | undefined,
+  );
+
+// ── 执行域 ──────────────────────────────────────────────────────────────────
+
+export function domainGet(conn: PgConnection, domainId: string): ExecutionDomainRecord | undefined {
+  return decodeBody<ExecutionDomainRecord>(
+    conn.prepare('SELECT body FROM execution_domains WHERE domain_id=?').get(domainId) as
+      | Record<string, unknown>
+      | undefined,
+  );
+}
+
+export function domainList(conn: PgConnection, owner: string): ExecutionDomainRecord[] {
+  return conn
+    .prepare('SELECT body FROM execution_domains WHERE owner=? ORDER BY created_at')
+    .all(owner)
+    .map((row) => JSON.parse(String((row as { body: string }).body)) as ExecutionDomainRecord);
+}
+
+export function domainInsert(conn: PgConnection, domain: ExecutionDomainRecord): void {
+  conn
+    .prepare('INSERT INTO execution_domains(domain_id,owner,state,body,created_at,updated_at) VALUES(?,?,?,?,?,?)')
+    .run(domain.domainId, domain.owner, domain.state, canonical(domain), domain.createdAt, domain.updatedAt);
+}
+
+/** 按修订号做 CAS；修订号过期返回 false 且零写入。 */
+export function domainUpdate(
+  conn: PgConnection,
+  domain: ExecutionDomainRecord,
+  expectedRevision: number,
+): boolean {
+  return conn.transaction(() => {
+    const current = domainGet(conn, domain.domainId);
+    if (!current || current.revision !== expectedRevision) return false;
+    const result = conn
+      .prepare('UPDATE execution_domains SET owner=?,state=?,body=?,updated_at=? WHERE domain_id=?')
+      .run(domain.owner, domain.state, canonical(domain), domain.updatedAt, domain.domainId);
+    return Number(result.changes) === 1;
+  });
+}
+
+// ── Work ↔ Session 绑定 ─────────────────────────────────────────────────────
+
+export function bindingsForWork(conn: PgConnection, workId: string): WorkSessionBindingRecord[] {
+  return conn
+    .prepare('SELECT body FROM work_session_bindings WHERE work_id=? ORDER BY created_at')
+    .all(workId)
+    .map((row) => JSON.parse(String((row as { body: string }).body)) as WorkSessionBindingRecord);
+}
+
+/** Work 当前的唯一 primary 绑定（relation='primary'，取最新一条）。 */
+export function primaryBindingForWork(conn: PgConnection, workId: string): WorkSessionBindingRecord | undefined {
+  return decodeBody<WorkSessionBindingRecord>(
+    conn
+      .prepare(
+        "SELECT body FROM work_session_bindings WHERE work_id=? AND relation='primary' ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(workId) as Record<string, unknown> | undefined,
+  );
+}
+
+export function bindingForSession(
+  conn: PgConnection,
+  domainId: string,
+  sessionId: string,
+): WorkSessionBindingRecord | undefined {
+  return decodeBody<WorkSessionBindingRecord>(
+    conn
+      .prepare('SELECT body FROM work_session_bindings WHERE domain_id=? AND session_id=? ORDER BY created_at LIMIT 1')
+      .get(domainId, sessionId) as Record<string, unknown> | undefined,
+  );
+}
+
+export function bindingInsert(conn: PgConnection, binding: WorkSessionBindingRecord): void {
+  conn
+    .prepare(
+      'INSERT INTO work_session_bindings(binding_id,work_id,domain_id,session_id,release_digest,relation,body,created_at) VALUES(?,?,?,?,?,?,?,?)',
+    )
+    .run(
+      binding.bindingId, binding.workId, binding.domainId, binding.sessionId,
+      binding.releaseDigest, binding.relation, canonical(binding), binding.createdAt,
+    );
+}
+
+/** 按修订号做 CAS；成功时只改 body 与 relation，与 SQLite 版一致。 */
+export function bindingUpdate(
+  conn: PgConnection,
+  binding: WorkSessionBindingRecord,
+  expectedRevision: number,
+): boolean {
+  return conn.transaction(() => {
+    const current = readBinding(conn, binding.bindingId);
+    if (!current || current.revision !== expectedRevision) return false;
+    const result = conn
+      .prepare('UPDATE work_session_bindings SET body=?, relation=? WHERE binding_id=?')
+      .run(canonical(binding), binding.relation, binding.bindingId);
+    return Number(result.changes) === 1;
+  });
+}
+
+// ── 提交意图 ────────────────────────────────────────────────────────────────
+
+export function submissionGet(conn: PgConnection, submissionId: string): SubmissionRecord | undefined {
+  return decodeBody<SubmissionRecord>(
+    conn.prepare('SELECT body FROM submissions WHERE submission_id=?').get(submissionId) as
+      | Record<string, unknown>
+      | undefined,
+  );
+}
+
+/** 唯一自然键 (domainId, sessionId, requestId)：重试命中同一条意图。 */
+export function submissionByRequest(
+  conn: PgConnection,
+  domainId: string,
+  sessionId: string,
+  requestId: string,
+): SubmissionRecord | undefined {
+  return decodeBody<SubmissionRecord>(
+    conn
+      .prepare('SELECT body FROM submissions WHERE domain_id=? AND session_id=? AND request_id=?')
+      .get(domainId, sessionId, requestId) as Record<string, unknown> | undefined,
+  );
+}
+
+export function submissionInsert(conn: PgConnection, submission: SubmissionRecord): void {
+  conn
+    .prepare(
+      'INSERT INTO submissions(submission_id,work_id,domain_id,session_id,request_id,input_digest,submitted_by,state,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    )
+    .run(
+      submission.submissionId, submission.workId, submission.domainId, submission.sessionId,
+      submission.requestId, submission.inputDigest, submission.submittedBy, submission.state,
+      canonical(submission), submission.createdAt, submission.updatedAt,
+    );
+}
+
+/** 按期望状态做 CAS：只有当前状态等于 expectedState 才推进，终态不会被盲目改写。 */
+export function submissionUpdate(
+  conn: PgConnection,
+  submission: SubmissionRecord,
+  expectedState: SubmissionState,
+): boolean {
+  const result = conn
+    .prepare('UPDATE submissions SET state=?, body=?, updated_at=? WHERE submission_id=? AND state=?')
+    .run(submission.state, canonical(submission), submission.updatedAt, submission.submissionId, expectedState);
+  return Number(result.changes) === 1;
+}
+
+export function submissionsForWork(conn: PgConnection, workId: string): SubmissionRecord[] {
+  return conn
+    .prepare('SELECT body FROM submissions WHERE work_id=? ORDER BY created_at')
+    .all(workId)
+    .map((row) => JSON.parse(String((row as { body: string }).body)) as SubmissionRecord);
+}

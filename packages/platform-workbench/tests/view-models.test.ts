@@ -18,7 +18,17 @@ import { modelRouteState } from '../src/view-models/model-route.js';
 import type { PlanActivityInput } from '../src/view-models/plan-activity.js';
 import { buildPlanActivityView } from '../src/view-models/plan-activity.js';
 import type { ViewModelLang } from '../src/view-models/view-model-strings.js';
-import { VIEW_MODEL_STRINGS, translateViewModelString, viewModelStringKeys } from '../src/view-models/view-model-strings.js';
+import {
+  ROLE_LABEL_STRINGS,
+  SCENARIO_LABEL_STRINGS,
+  VIEW_MODEL_STRINGS,
+  roleLabelKeys,
+  scenarioLabelKeys,
+  translateRoleLabel,
+  translateScenarioLabel,
+  translateViewModelString,
+  viewModelStringKeys,
+} from '../src/view-models/view-model-strings.js';
 
 const ENV_FIELDS: readonly (keyof ExecutionEnvironmentInput)[] = [
   'node',
@@ -269,4 +279,30 @@ test('WB-01: a server-trimmed plan-activity payload is displayed as-is — the c
   assert.deepEqual(view.artifacts.map((artifact) => artifact.artifactId), ['dvp-v3']);
   assert.deepEqual(view.removedKeys, [], 'server-trimmed payload must not lose visible items client-side');
   assert.equal(view.decisionSummary, '映射缺失先保留已证实行');
+});
+
+test('I18-01: role and scenario labels exist in both languages and a missing entry falls back to the id, marked', () => {
+  const roles = roleLabelKeys();
+  const scenarios = scenarioLabelKeys();
+  assert.ok(roles.length > 0, 'role labels must not be empty');
+  assert.ok(scenarios.length > 0, 'scenario labels must not be empty');
+  for (const roleId of roles) {
+    assert.equal(translateRoleLabel('zh', roleId).fallback, false, `missing zh role label: ${roleId}`);
+    assert.equal(translateRoleLabel('en', roleId).fallback, false, `missing en role label: ${roleId}`);
+  }
+  for (const scenarioId of scenarios) {
+    assert.equal(translateScenarioLabel('zh', scenarioId).fallback, false, `missing zh scenario label: ${scenarioId}`);
+    assert.equal(translateScenarioLabel('en', scenarioId).fallback, false, `missing en scenario label: ${scenarioId}`);
+  }
+  // 两语言键集合一致：zh 有词而 en 缺词会被上面的 fallback 断言挡住；这里再钉住反向。
+  assert.deepEqual(Object.keys(ROLE_LABEL_STRINGS.en).sort(), roles.slice().sort());
+  assert.deepEqual(Object.keys(SCENARIO_LABEL_STRINGS.en).sort(), scenarios.slice().sort());
+  assert.equal(translateRoleLabel('zh', 'drafter').text, '起草人');
+  assert.equal(translateRoleLabel('en', 'drafter').text, 'Drafter');
+  assert.equal(translateScenarioLabel('en', 'form-design').text, 'Form design');
+  // 缺条目：回退 id 本身并标 fallback，不渲染空串。
+  assert.deepEqual(translateRoleLabel('en', 'new-role'), { text: 'new-role', fallback: true });
+  assert.deepEqual(translateScenarioLabel('zh', 'new-scenario'), { text: 'new-scenario', fallback: true });
+  const zhOnlyRoles = { zh: { drafter: '起草人' }, en: {} };
+  assert.deepEqual(translateRoleLabel('en', 'drafter', zhOnlyRoles), { text: '起草人', fallback: true });
 });

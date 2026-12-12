@@ -1,5 +1,7 @@
 # DVP 知识链路转移 · 会话交接文档（2026-12-03）
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 > 用途：本文件只记录**工程状态与下一步**，供新会话直接接手。设计口径以
 > [DVP-KNOWLEDGE-TRANSFER-DEVELOPMENT.md](DVP-KNOWLEDGE-TRANSFER-DEVELOPMENT.md)（工单合同 + §5 闸状态表）
 > 与 [DVP-KNOWLEDGE-TRANSFER-ARCHITECTURE.md](DVP-KNOWLEDGE-TRANSFER-ARCHITECTURE.md)（架构/裁定）为唯一权威。

@@ -7,6 +7,7 @@
  *  给出）；重复通知不重复写依据、不重复取消。 */
 import type { RunState, WaitPolicy } from '@ec-clinical/platform-runtime';
 import type { DecisionAuditRecord } from '../decision-store.js';
+import { PlatformError } from '../registry.js';
 
 /** 决定包归属的最小视图：与决定包服务视图的同名字段对齐；runId 为空表示包没有对应 Run。 */
 export interface DecisionOutcomePackage {
@@ -261,4 +262,135 @@ export function onPackageExpired(
     auditAction: EXPIRED_RUN_CANCELLED_AUDIT,
     tenantId: input.tenantId ?? DEFAULT_TENANT_ID,
   });
+}
+
+/** 旧放行依据失效的六类语义（FAL-08 / R08）：取消、改派、来源新版、显式替换、改范围、强制失效。
+ *  前两类沿用既有取消/改派路径，后四类对应输入变更；每类都写一条可检索的失效审计。 */
+export type BasisInvalidationEvent =
+  | 'CANCELLED'
+  | 'REASSIGNED'
+  | 'SOURCE_NEW_VERSION'
+  | 'EXPLICIT_REPLACE'
+  | 'SCOPE_CHANGE'
+  | 'FORCE_INVALIDATE';
+
+/** 失效事件 → 失效行 reason 码（冻结清单，清单外一律入参非法）。
+ *  显式替换与改范围共用 EXPLICIT_REPLACEMENT（两者都建立新基线代次，旧签署同样作废）。 */
+export const BASIS_INVALIDATION_REASON: Readonly<Record<BasisInvalidationEvent, string>> = {
+  CANCELLED: 'SIGNATURE_INVALIDATED_CANCELLED',
+  REASSIGNED: 'SIGNATURE_INVALIDATED_REASSIGNED',
+  SOURCE_NEW_VERSION: 'SIGNATURE_INVALIDATED_SOURCE_NEW_VERSION',
+  EXPLICIT_REPLACE: 'SIGNATURE_INVALIDATED_EXPLICIT_REPLACEMENT',
+  SCOPE_CHANGE: 'SIGNATURE_INVALIDATED_EXPLICIT_REPLACEMENT',
+  FORCE_INVALIDATE: 'SIGNATURE_INVALIDATED_FORCED',
+};
+
+/** 每个失效事件对应的操作审计动作名。 */
+export const BASIS_INVALIDATION_AUDIT: Readonly<Record<BasisInvalidationEvent, string>> = {
+  CANCELLED: 'RUN_BASIS_INVALIDATED_CANCELLED',
+  REASSIGNED: 'RUN_BASIS_INVALIDATED_REASSIGNED',
+  SOURCE_NEW_VERSION: 'RUN_BASIS_INVALIDATED_SOURCE_NEW_VERSION',
+  EXPLICIT_REPLACE: 'RUN_BASIS_INVALIDATED_EXPLICIT_REPLACE',
+  SCOPE_CHANGE: 'RUN_BASIS_INVALIDATED_SCOPE_CHANGE',
+  FORCE_INVALIDATE: 'RUN_BASIS_INVALIDATED_FORCE_INVALIDATE',
+};
+
+/** 失效写入的入参：Run 与动作定位最新放行依据，事件决定 reason 码；其余字段只进 basis。 */
+export interface BasisInvalidationInput {
+  runId: string;
+  action: string;
+  event: BasisInvalidationEvent;
+  actor: string;
+  at: string;
+  sourceRevision?: number;
+  targetWorkId?: string;
+  generation?: number;
+  effectiveSequence?: number;
+  correlationId?: string;
+  tenantId?: string;
+}
+
+/** 失效端口：写失效行（返回 sequence，已失效返回 null）与操作审计。由调用方注入，本模块不碰 db。 */
+export interface BasisInvalidationPorts {
+  /** 追加失效行；最新一条已失效返回 null，没有可失效的依据时抛 DECISION_BASIS_NOT_FOUND。 */
+  invalidateBasis(input: {
+    runId: string;
+    action: string;
+    event: BasisInvalidationEvent;
+    sourceRevision?: number;
+    targetWorkId?: string;
+    generation?: number;
+    effectiveSequence?: number;
+    actor: string;
+    at: string;
+    correlationId?: string;
+  }): number | null;
+  audit(actor: string, action: string, target: string, details: unknown): void;
+}
+
+/** 失效结果：写了失效行 / 先前已失效 / 被端口拒绝（带稳定码）。 */
+export type BasisInvalidationResult =
+  | { action: 'INVALIDATED'; sequence: number }
+  | { action: 'ALREADY_INVALIDATED' }
+  | { action: 'REJECTED'; code: string };
+
+/** 校验事件是否在冻结清单内；清单外抛 DECISION_INVALIDATION_EVENT_UNKNOWN。 */
+function assertEvent(event: string): BasisInvalidationEvent {
+  if (!Object.prototype.hasOwnProperty.call(BASIS_INVALIDATION_REASON, event)) {
+    throw new PlatformError('DECISION_INVALIDATION_EVENT_UNKNOWN', String(event));
+  }
+  return event as BasisInvalidationEvent;
+}
+
+/** 应用一条失效语义：写失效行（或如实返回已失效），并写一条操作审计。
+ *  入参：ports 与失效入参；返回 INVALIDATED / ALREADY_INVALIDATED / REJECTED。
+ *  失败：事件不在清单内抛 DECISION_INVALIDATION_EVENT_UNKNOWN；端口异常原样抛出。
+ *  副作用：至多一条 decision_audit 与一条 audit_events。 */
+export function onBasisInvalidated(
+  ports: BasisInvalidationPorts,
+  input: BasisInvalidationInput,
+): BasisInvalidationResult {
+  const event = assertEvent(input.event);
+  const tenantId = input.tenantId ?? DEFAULT_TENANT_ID;
+  let sequence: number | null;
+  try {
+    sequence = ports.invalidateBasis({
+      runId: input.runId,
+      action: input.action,
+      event,
+      ...(input.sourceRevision !== undefined ? { sourceRevision: input.sourceRevision } : {}),
+      ...(input.targetWorkId !== undefined ? { targetWorkId: input.targetWorkId } : {}),
+      ...(input.generation !== undefined ? { generation: input.generation } : {}),
+      ...(input.effectiveSequence !== undefined ? { effectiveSequence: input.effectiveSequence } : {}),
+      actor: input.actor,
+      at: input.at,
+      ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
+    });
+  } catch (error) {
+    if (error instanceof PlatformError) return { action: 'REJECTED', code: error.code };
+    throw error;
+  }
+  const action = BASIS_INVALIDATION_AUDIT[event];
+  if (sequence === null) {
+    ports.audit(input.actor, action, input.runId, {
+      action: input.action,
+      event,
+      reason: BASIS_INVALIDATION_REASON[event],
+      alreadyInvalidated: true,
+      tenantId,
+    });
+    return { action: 'ALREADY_INVALIDATED' };
+  }
+  ports.audit(input.actor, action, input.runId, {
+    action: input.action,
+    event,
+    reason: BASIS_INVALIDATION_REASON[event],
+    sequence,
+    ...(input.sourceRevision !== undefined ? { sourceRevision: input.sourceRevision } : {}),
+    ...(input.targetWorkId !== undefined ? { targetWorkId: input.targetWorkId } : {}),
+    ...(input.generation !== undefined ? { generation: input.generation } : {}),
+    ...(input.effectiveSequence !== undefined ? { effectiveSequence: input.effectiveSequence } : {}),
+    tenantId,
+  });
+  return { action: 'INVALIDATED', sequence };
 }

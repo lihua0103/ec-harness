@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
-import { PlatformStore } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 import {
   installRecoveryFence,
   planFenceTransition,
@@ -75,7 +75,7 @@ test('applyLevel7Schema 重复执行无副作用：三表有代次列、两张�
       assert.ok(columnNames(db, table).includes('recovery_epoch'), `${table} 缺 recovery_epoch`);
     }
     assert.deepEqual(tableNames(db).sort(), ['recovery_fence', 'recovery_fence_events']);
-    assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 7, '重复执行第 7 级不升 user_version');
+    assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), CONTROL_SCHEMA_VERSION, '重复执行第 7 级不升 user_version');
   } finally {
     db.close();
     store.close();

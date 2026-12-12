@@ -29,6 +29,10 @@ export interface DecisionRoute {
 /** 决定结果：谁在当时的层级、何时、以什么结论与备注定案。 */
 export interface PackageDecision { outcome: 'approve' | 'reject'; actor: string; note: string; at: string; level: number }
 
+/** 默认动作：打开决定包先看证据，不提供一键通过（AUT-04）。 */
+export const DEFAULT_DECISION_ACTION = 'view-evidence' as const;
+export type DecisionPackageDefaultAction = typeof DEFAULT_DECISION_ACTION;
+
 /** 决定包本体：evidence 为正方证据，counterEvidence 为反方证据（缺反方证据不能提交）。 */
 export interface DecisionPackage {
   packageId: string;
@@ -43,7 +47,8 @@ export interface DecisionPackage {
   waitPolicy: WaitPolicy;
   status: DecisionPackageStatus;
   routing: DecisionRoute;
-  defaultAction: 'view-evidence';
+  /** 七要素之一：默认动作固定为查看证据。 */
+  defaultAction: DecisionPackageDefaultAction;
   createdAt: string;
   decision?: PackageDecision;
 }
@@ -154,7 +159,7 @@ export function buildDecisionPackage(input: BuildDecisionPackageInput): Decision
       assignees: [...input.routing.assignees],
       escalatedAt: [input.createdAt],
     },
-    defaultAction: 'view-evidence',
+    defaultAction: DEFAULT_DECISION_ACTION,
     createdAt: input.createdAt,
   };
 }

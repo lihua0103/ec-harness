@@ -101,6 +101,7 @@ test('验收2：worker 本地控制存储 miss → 解析器回退控制面投�
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     const knowledgeStub = {
       setRunSnapshotResolver(fn: (runId: string) => RunBindingResolution | undefined): void { resolver = fn; },
+      setCrossRegionAdmission(): void {},
       close(): void {},
     };
     ctx.provide('clinicalKnowledge', knowledgeStub);
@@ -136,6 +137,7 @@ test('验收3：占位 runId（任何库都查不到、无投递文件）→ 显
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     ctx.provide('clinicalKnowledge', {
       setRunSnapshotResolver(fn: (runId: string) => RunBindingResolution | undefined): void { resolver = fn; },
+      setCrossRegionAdmission(): void {},
       close(): void {},
     });
     const fiber = ctx.plugin(ControlBundle, {}); // 无 runBindingFile
@@ -250,6 +252,7 @@ test('REG-05：文件回退缓存按 runId 隔离并受 TTL 约束（热 A 请�
     let resolver: ((runId: string) => RunBindingResolution | undefined) | undefined;
     ctx.provide('clinicalKnowledge', {
       setRunSnapshotResolver(fn: (runId: string) => RunBindingResolution | undefined): void { resolver = fn; },
+      setCrossRegionAdmission(): void {},
       close(): void {},
     });
     const fiber = ctx.plugin(ControlBundle, { runBindingFile: bindingPath });

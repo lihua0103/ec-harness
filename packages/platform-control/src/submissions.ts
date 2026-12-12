@@ -8,7 +8,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { PlatformError } from './registry.js';
-import { PlatformStore, type SubmissionRecord, type SubmissionState } from './store.js';
+import { PlatformStorePort, type SubmissionRecord, type SubmissionState } from './store.js';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
@@ -40,7 +40,7 @@ export interface SubmissionDraft {
 }
 
 export class SubmissionRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   /**
    * Record one submission intent, idempotent on (domainId, sessionId, requestId).

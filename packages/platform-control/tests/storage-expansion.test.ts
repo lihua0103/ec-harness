@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { PlatformError, releaseDigestOf, releaseOf } from '../src/registry.js';
 import { resolveExecutionPlan } from '@ec-clinical/platform-runtime';
 import {
+  CONTROL_SCHEMA_VERSION,
   PlatformStore,
   workRevisionOf,
   type DeliveryPackageRecord,
@@ -103,7 +104,7 @@ test('第 7 级建出角色评测集与工作评论两类表', () => {
     for (const table of ['role_evaluation_sets', 'role_evaluation_runs', 'work_comments']) {
       assert.equal(tableExists(ro, table), true, `第 7 级缺 ${table}`);
     }
-    assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), 7);
+    assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
   } finally {
     ro.close();
     rmSync(dir, { recursive: true, force: true });
@@ -139,7 +140,7 @@ test('版本已是 7 但缺这五张表的旧库，重新打开时补建', () =>
   const rw = new DatabaseSync(path, { allowExtension: false });
   try {
     for (const table of LEVEL7_EXPANSION_TABLES) rw.exec(`DROP TABLE IF EXISTS ${table}`);
-    assert.equal(Number((rw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), 7);
+    assert.equal(Number((rw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
   } finally {
     rw.close();
   }

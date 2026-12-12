@@ -54,6 +54,10 @@ export interface FormationStepRecord {
   degradedTo?: string;
   /** 该步骤的升级发现级别（五级之一）；未定级不写键。 */
   escalationLevel?: string;
+  /** SCN-07：该步骤 Run 派发时的角色级凭据引用（不含签名/明文）；未签发不写键。 */
+  credentialRef?: string;
+  /** SCN-07：该步骤在计划里声明的预算（JSON 文本，原样留存）。 */
+  budgetJson?: string;
   updatedAt: string;
 }
 
@@ -86,6 +90,10 @@ export interface FormationStepPatch {
   degradedTo?: string;
   /** 升级发现级别；undefined 表示不动。 */
   escalationLevel?: string | null;
+  /** SCN-07：角色级凭据引用；undefined 表示不动。 */
+  credentialRef?: string | null;
+  /** SCN-07：步骤预算 JSON 文本；undefined 表示不动。 */
+  budgetJson?: string | null;
   /** 已用尝试数；undefined 表示不动。 */
   attempts?: number;
   updatedAt: string;
@@ -96,7 +104,8 @@ const STEP_STATES: readonly FormationStepState[] = [
 ];
 const PATCH_COLUMNS: ReadonlyArray<{
   column: string;
-  key: 'state' | 'activeRunId' | 'outputRevision' | 'inputRevision' | 'degradedTo' | 'escalationLevel' | 'attempts';
+  key: 'state' | 'activeRunId' | 'outputRevision' | 'inputRevision' | 'degradedTo' | 'escalationLevel'
+    | 'credentialRef' | 'budgetJson' | 'attempts';
 }> = [
   { column: 'state', key: 'state' },
   { column: 'active_run_id', key: 'activeRunId' },
@@ -104,6 +113,8 @@ const PATCH_COLUMNS: ReadonlyArray<{
   { column: 'input_revision', key: 'inputRevision' },
   { column: 'degraded_to', key: 'degradedTo' },
   { column: 'escalation_level', key: 'escalationLevel' },
+  { column: 'credential_ref', key: 'credentialRef' },
+  { column: 'budget_json', key: 'budgetJson' },
   { column: 'attempts', key: 'attempts' },
 ];
 
@@ -135,6 +146,8 @@ const decodeStepRow = (row: Record<string, unknown>): FormationStepRecord => ({
   ...(row.input_revision !== null && row.input_revision !== undefined ? { inputRevision: String(row.input_revision) } : {}),
   ...(row.degraded_to !== null && row.degraded_to !== undefined ? { degradedTo: String(row.degraded_to) } : {}),
   ...(row.escalation_level !== null && row.escalation_level !== undefined ? { escalationLevel: String(row.escalation_level) } : {}),
+  ...(row.credential_ref !== null && row.credential_ref !== undefined ? { credentialRef: String(row.credential_ref) } : {}),
+  ...(row.budget_json !== null && row.budget_json !== undefined ? { budgetJson: String(row.budget_json) } : {}),
   updatedAt: String(row.updated_at),
 });
 
@@ -224,6 +237,8 @@ export function formationInsert(db: DatabaseSync, formation: FormationRecord, st
       ['input_revision', step.inputRevision ?? null],
       ['degraded_to', step.degradedTo ?? null],
       ['escalation_level', step.escalationLevel ?? null],
+      ['credential_ref', step.credentialRef ?? null],
+      ['budget_json', step.budgetJson ?? null],
       ['updated_at', step.updatedAt],
     ];
     insertStep.run(...stepValues.filter(([column]) => stepColumns.includes(column)).map(([, value]) => value));

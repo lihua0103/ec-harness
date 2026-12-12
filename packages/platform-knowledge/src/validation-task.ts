@@ -44,17 +44,38 @@ export function validationTaskKey(input: {
   return 'auto-validation:' + digest({ ...input });
 }
 
-/** 入队（幂等）。返回 true 表示本次确实新建；已存在同键任务返回 false。 */
+/** 入队（幂等）。返回 true 表示本次确实新建；已存在同键任务返回 false。
+ *  KNW-07：给出 approvedValidatorIds（已装插件工厂清单）时按批准目录匹配；匹配不到不入队，
+ *  改按 KNW-30 的 knowledge_triage_decisions 落一条分诊记录（category=tool-template-defect），
+ *  不再让任务在调度阶段直接 DEAD。 */
 export function enqueueValidationTask(
   store: KnowledgeStore,
   input: {
     context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>;
     record: Pick<KnowledgeRecord, 'knowledgeId' | 'revision' | 'contentDigest' | 'state' | 'kind'>;
     validatorId: string;
+    /** 已装插件工厂清单；缺省 = 不做批准目录匹配（保持既有调用方行为）。 */
+    approvedValidatorIds?: readonly string[];
     now?: Date;
   },
 ): boolean {
   const now = (input.now ?? new Date()).toISOString();
+  if (input.approvedValidatorIds !== undefined && !input.approvedValidatorIds.includes(input.validatorId)) {
+    store.triageDecisionUpsert({
+      caseId: `validation:${input.record.knowledgeId}@${input.record.revision}`,
+      category: 'tool-template-defect',
+      decidedBy: { subject: 'system:knowledge-auto-validation', independent: true },
+      planId: 'auto-validation-approved-catalogue',
+      reasons: [`validator:${input.validatorId || 'none'}`, 'NOT_IN_APPROVED_CATALOGUE'],
+      deprojected: false,
+      deduplicated: false,
+      independentlyVerified: false,
+      audiencePublished: false,
+      at: now,
+      createdAt: now,
+    });
+    return false;
+  }
   return store.validationTaskInsert({
     taskId: randomUUID(),
     idempotencyKey: validationTaskKey({

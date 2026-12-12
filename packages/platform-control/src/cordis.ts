@@ -5,11 +5,12 @@ import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import { join } from 'node:path';
 import { PlatformControlService, type ControlStatus } from './service.js';
 import { PlatformError } from './registry.js';
+import { projectKnowledgeCaseKind } from './knowledge-case-payload.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
 import { devPrincipal } from './dev-accounts.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
-import { configureControlService, startControlRuntime, attachInProcessKnowledgeBinder } from './bootstrap.js';
+import { configureControlService, openControlStore, startControlRuntime, attachInProcessKnowledgeBinder, attachInProcessCrossRegionAdmission, attachInProcessCrossRegionBarrier } from './bootstrap.js';
 import { resolveRunBindingFile } from './knowledge-binding.js';
 import { TrainingLedger } from './training.js';
 import { createTrainingWiring, type TrainingWiring } from './wiring/training-wiring.js';
@@ -77,6 +78,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       return arm ? { knowledgeMode: arm.knowledgeMode, state: arm.state } : undefined;
     };
   }
+  // M5：控制存储装配。控制 PG URL 存在时用 PgPlatformStore；NODE_ENV=production 缺 URL 时
+  // 在此直接抛错拒绝启动（bundle 装配失败），只有 dev/test 允许回落 SQLite。
+  const controlStore = openControlStore(validated);
   const policy = new LocalOperatorPolicy(validated.allowedApps ? { allowedApps: validated.allowedApps } : {});
   const service = new PlatformControlService(
     resolveStorePath(validated),
@@ -87,6 +91,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       requireReleaseApproval: validated.requireReleaseApproval,
       requireModelHealth: validated.requireModelHealth,
       requireModelApproval: validated.requireModelApproval,
+      // REL-01：应用登记必须声明 requiredRoles；部署入口默认开启，显式 off 才兼容旧描述符。
+      requireAppRequiredRoles: process.env.EC_CLINICAL_REQUIRE_APP_REQUIRED_ROLES !== 'off',
+      ...(controlStore.store !== undefined ? { store: controlStore.store } : {}),
+      artifactRoot: controlStore.artifactRoot,
+      // ENT-04：部署级资产准入（region/allowedProviders）；缺省不启用，既有部署行为不变。
+      ...(validated.assetAdmission !== undefined ? { assetAdmission: validated.assetAdmission } : {}),
       ...(validated.quotas !== undefined ? { quotas: validated.quotas } : {}),
       ...(validated.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: validated.maxConcurrentRuns } : {}),
       // H01-04：训练 OFF 臂先验授权表（部署级）；缺省时服务层按 required 语义拒绝任何显式 OFF。
@@ -109,6 +119,19 @@ export function apply(ctx: Context, config: Config = {}): void {
   // KT-0e：同进程权威服务必须装配**同步**绑定器（bindingMode='service'）；远程 URL 是异步通道，
   // 装配不上就保持 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 失败关闭，绝不退回文件口。
   attachInProcessKnowledgeBinder(service, clinicalKnowledge, {
+    remoteServiceConfigured: Boolean(validated.knowledgeServiceUrl),
+  });
+  // I18-02：同进程部署注入跨区准入（region_replica_grant ACTIVE 才放行）；远程 URL 不装配。
+  attachInProcessCrossRegionAdmission(service, clinicalKnowledge, {
+    sourceRegion:
+      (validated.knowledgeScope?.mode === 'enterprise' ? validated.knowledgeScope.region : undefined) ??
+      validated.assetAdmission?.region ??
+      process.env.EC_CLINICAL_REGION ??
+      'default',
+    remoteServiceConfigured: Boolean(validated.knowledgeServiceUrl),
+  });
+  // KNW-25：同进程部署接上跨区屏障端口（默认端口不改现有消费行为）；失败不阻断启动。
+  attachInProcessCrossRegionBarrier(clinicalKnowledge, {
     remoteServiceConfigured: Boolean(validated.knowledgeServiceUrl),
   });
   // §5 run.bindLearning：服务端按 runRef 还原绑定快照——不信任客户端自带的 scope 或快照。
@@ -187,8 +210,10 @@ export function apply(ctx: Context, config: Config = {}): void {
         }
       | undefined;
     // 知识事件合同只认 run.failed / program.revised / qc.completed / business.clarified；
-    // run.unknown 投影为 run.failed（同一去重键与处置），复核决定投影为 qc.completed。
-    const knowledgeKind = event.kind === 'run.unknown' ? 'run.failed' : event.kind;
+    // 学习个案现产出 6 类信号（另含 run.unknown / decision.approved / revision.manual_edited /
+    // review.commented）：run.unknown 仍投影为 run.failed（同一去重键与处置），其余 5 类原样透传，
+    // 不折叠；复核决定仍投影为 qc.completed，program.revised / business.clarified 由既有入口产生。
+    const knowledgeKind = projectKnowledgeCaseKind(event.kind);
     const sourceEvent = {
       eventId: event.eventId,
       contributor: event.contributor,

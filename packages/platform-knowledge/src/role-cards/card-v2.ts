@@ -4,6 +4,12 @@
 import { identifier } from '../schema.js';
 import type { RoleDictionaryV1 } from './dictionary.js';
 
+/** 经验档位：同一岗位按战绩区分初阶、资深、专家；与自治档 A1–A3 是两套独立维度。 */
+export type RoleExperienceLevel = 'junior' | 'senior' | 'expert';
+
+/** 角色卡可声明的经验档位集合（预登记，顺序即由低到高）。 */
+export const ROLE_CARD_EXPERIENCE_LEVELS: readonly RoleExperienceLevel[] = ['junior', 'senior', 'expert'];
+
 export interface RoleCardProvider {
   readonly pluginId: string;
   readonly pluginVersion: string;
@@ -57,6 +63,8 @@ export interface ClinicalRoleCardV2 {
   readonly priority: number;
   readonly provider: RoleCardProvider;
   readonly verification: RoleCardVerification;
+  /** 该岗位可用的经验档位；缺省表示未声明，不推断。 */
+  readonly experienceLevels?: readonly RoleExperienceLevel[];
 }
 
 function fail(detail: string): never { throw new Error(`ROLE_CARD_INVALID:${detail}`); }
@@ -90,7 +98,7 @@ const priorityOf = (value: unknown): number => {
 
 const CARD_KEYS = ['id', 'version', 'names', 'mission', 'responsibilities', 'deliverables', 'definitionOfDone',
   'checklists', 'knowledgeLens', 'capabilities', 'dataVisibility', 'handoff', 'decisionRights', 'independence',
-  'guidance', 'priority', 'provider', 'verification'];
+  'guidance', 'priority', 'provider', 'verification', 'experienceLevels'];
 
 const namesOf = (value: unknown) => {
   if (!isPlainObject(value)) fail('names');
@@ -150,6 +158,14 @@ const verificationOf = (value: unknown): RoleCardVerification => {
     verifiedAt: optionalText(value.verifiedAt, 'verification', 64),
   });
 };
+const experienceLevelsOf = (value: unknown): readonly RoleExperienceLevel[] => {
+  if (!Array.isArray(value) || value.length === 0) fail('experience-levels');
+  return Object.freeze(value.map((level: unknown) => {
+    if (typeof level !== 'string'
+      || !(ROLE_CARD_EXPERIENCE_LEVELS as readonly string[]).includes(level)) fail('experience-levels');
+    return level as RoleExperienceLevel;
+  }));
+};
 const providerOf = (value: unknown): RoleCardProvider => {
   if (!isPlainObject(value)) fail('provider');
   closedKeys(value, ['pluginId', 'pluginVersion', 'agentVersion'], 'provider');
@@ -188,6 +204,9 @@ export function normalizeCardV2(value: unknown): ClinicalRoleCardV2 {
     priority: priorityOf(value.priority),
     provider: providerOf(value.provider),
     verification: verificationOf(value.verification),
+    ...(value.experienceLevels === undefined
+      ? {}
+      : { experienceLevels: experienceLevelsOf(value.experienceLevels) }),
   });
 }
 

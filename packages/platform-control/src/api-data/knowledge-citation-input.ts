@@ -73,3 +73,40 @@ export function knowledgeCitationInputOf(fact: RunCitationFact): KnowledgeCitati
 export function knowledgeCitationsResponse(facts: readonly RunCitationFact[]): { items: KnowledgeCitationInput[] } {
   return { items: facts.map((fact) => knowledgeCitationInputOf(fact)) };
 }
+
+/** 工作台展示用的一条引用：四要素字段恒在，缺失如实为 null；unknown 标记是否有要素缺失。 */
+export interface KnowledgeCitationDisplayItem {
+  readonly source: string | null;
+  readonly applicability: string | null;
+  readonly counterExamples: readonly string[] | null;
+  readonly validationScope: string | null;
+  readonly unknown: boolean;
+}
+
+/** 引用输入 → 展示项：缺的要素不补齐，置 null 并让 unknown 为 true。 */
+export function knowledgeCitationDisplayItemOf(citation: KnowledgeCitationInput): KnowledgeCitationDisplayItem {
+  const source = citation.source !== undefined && citation.source.trim() !== '' ? citation.source : null;
+  const applicability = citation.applicability !== undefined && citation.applicability.trim() !== ''
+    ? citation.applicability
+    : null;
+  const counterExamples = citation.counterExamples !== undefined && citation.counterExamples.length > 0
+    ? citation.counterExamples
+    : null;
+  const validationScope = citation.validationScope !== undefined && citation.validationScope.trim() !== ''
+    ? citation.validationScope
+    : null;
+  return {
+    source,
+    applicability,
+    counterExamples,
+    validationScope,
+    unknown: source === null || applicability === null || counterExamples === null || validationScope === null,
+  };
+}
+
+/** 知识引用展示端点的响应体：每条引用一个展示项，顺序与输入一致。 */
+export function knowledgeCitationsDisplayOf(
+  citations: readonly KnowledgeCitationInput[],
+): { items: KnowledgeCitationDisplayItem[] } {
+  return { items: citations.map((citation) => knowledgeCitationDisplayItemOf(citation)) };
+}

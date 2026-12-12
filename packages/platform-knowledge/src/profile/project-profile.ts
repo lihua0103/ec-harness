@@ -141,8 +141,32 @@ export function toEdcProjectContext(profile: ProjectProfile): { edcFamily: strin
   return { edcFamily: field.confidence === 'high' && field.value !== null ? field.value : null };
 }
 
-/** 正式判定门控（PRJ-03）：该判定依赖的档案字段为低置信→ 停该动作并给出待确认清单。 */
-export function gateOnProfile(profile: ProjectProfile, decision: 'release' | 'applicability' | 'execution'): ProfileGateResult {
+/** PRJ-08：中心级适用范围与业务生效时点；缺省＝全部中心、无生效限制。 */
+export interface CenterApplicability {
+  centerIds?: string[];
+  effectiveFrom?: string;
+  effectiveTo?: string;
+}
+
+/** PRJ-08：按中心与业务时点判定适用性；scope 缺省即全中心适用。 */
+export function profileAppliesToCenter(scope: CenterApplicability | undefined, centerId: string, at: string): boolean {
+  if (!scope) return true;
+  if (scope.centerIds && !scope.centerIds.includes(centerId)) return false;
+  if (scope.effectiveFrom && at < scope.effectiveFrom) return false;
+  if (scope.effectiveTo && at > scope.effectiveTo) return false;
+  return true;
+}
+
+/** 正式判定门控（PRJ-03）：该判定依赖的档案字段为低置信→ 停该动作并给出待确认清单。
+ *  PRJ-08：提供中心与业务时点时先判版本适用范围，不适用按拒绝形态返回。 */
+export function gateOnProfile(
+  profile: ProjectProfile,
+  decision: 'release' | 'applicability' | 'execution',
+  center?: { applicability?: CenterApplicability; centerId: string; at: string },
+): ProfileGateResult {
+  if (center && !profileAppliesToCenter(center.applicability, center.centerId, center.at)) {
+    return { allowed: false, pending: [] };
+  }
   const pending = DECISION_FIELDS[decision].filter((key) => profile[key].confidence === 'low');
   return pending.length ? { allowed: false, pending } : { allowed: true, pending: [] };
 }

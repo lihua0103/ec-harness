@@ -19,6 +19,9 @@ const INTEGER_FLAGS = Object.freeze({
   '--warmup': 'warmup',
 });
 
+/** 支持的检索引擎：sqlite 为默认（与既有证据一致），pg 走方案 D 的 bigram/trgm 索引。 */
+export const ENGINES = Object.freeze(['sqlite', 'pg']);
+
 /**
  * 解析非负整数参数。
  * 用途：把命令行里的十进制字符串转成数值并拒绝非法输入。
@@ -35,9 +38,9 @@ function parseInteger(flag, value, { positive }) {
 
 /**
  * 解析命令行参数。
- * 用途：把 --rows/--repeat/--seed/--out/--warmup 转成运行配置，非法输入直接抛错。
+ * 用途：把 --rows/--repeat/--seed/--out/--warmup/--engine 转成运行配置，非法输入直接抛错。
  * 参数：argv 为 process.argv.slice(2) 得到的字符串数组。
- * 返回：{ rows, repeat, seed, warmup, out? }；未给 --out 时结果不含 out 字段。
+ * 返回：{ rows, repeat, seed, warmup, out?, engine? }；未给 --out/--engine 时结果不含对应字段。
  */
 export function parseArgs(argv) {
   if (!Array.isArray(argv)) throw new TypeError('argv 必须是数组');
@@ -46,6 +49,7 @@ export function parseArgs(argv) {
   let seed = DEFAULT_OPTIONS.seed;
   let warmup = DEFAULT_OPTIONS.warmup;
   let out;
+  let engine;
   for (let index = 0; index < argv.length; index += 1) {
     const raw = argv[index];
     if (typeof raw !== 'string' || !raw.startsWith('--')) throw new Error(`无法识别的参数：${String(raw)}`);
@@ -61,6 +65,11 @@ export function parseArgs(argv) {
       out = value;
       continue;
     }
+    if (flag === '--engine') {
+      if (!ENGINES.includes(value)) throw new Error(`--engine 只能是 ${ENGINES.join('/')}，收到：${value}`);
+      engine = value;
+      continue;
+    }
     const field = INTEGER_FLAGS[flag];
     if (field === undefined) throw new Error(`未知参数：${flag}`);
     const parsed = parseInteger(flag, value, { positive: field === 'rows' || field === 'repeat' });
@@ -69,7 +78,14 @@ export function parseArgs(argv) {
     else if (field === 'seed') seed = parsed;
     else warmup = parsed;
   }
-  return { rows, repeat, seed, warmup, ...(out === undefined ? {} : { out }) };
+  return {
+    rows,
+    repeat,
+    seed,
+    warmup,
+    ...(out === undefined ? {} : { out }),
+    ...(engine === undefined ? {} : { engine }),
+  };
 }
 
 /**

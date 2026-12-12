@@ -71,6 +71,20 @@ export function isFormUpgrade(from: KnowledgeForm, to: KnowledgeForm): boolean {
   return FORM_RANK[to] > FORM_RANK[from];
 }
 
+/** 从已落库知识记录派生当前形态（发布/复核路径的记录口径）：
+ *  业务裁定与带证据槽位的判定卡 → decision-card；只带分诊规则的清单 → checklist；其余非卡记录 → card。
+ *  技能不在记录形状里自报（模型不得自升），只经显式升级请求进入发布清单。 */
+export function formOfRecord(record: {
+  kind?: string;
+  cardMeta?: { evidenceSlots?: readonly unknown[]; triage?: readonly unknown[] } | null;
+}): KnowledgeForm {
+  if (record.kind === 'project_decision') return 'decision-card';
+  const meta = record.cardMeta;
+  if (meta && Array.isArray(meta.evidenceSlots) && meta.evidenceSlots.length > 0) return 'decision-card';
+  if (meta && Array.isArray(meta.triage) && meta.triage.length > 0) return 'checklist';
+  return 'card';
+}
+
 /** 判定一份形态升级请求能否走软件变更与发布流程。
  *
  *  判定顺序：入参合法 → 请求方不是模型 → 确为升级 → 发布引用存在

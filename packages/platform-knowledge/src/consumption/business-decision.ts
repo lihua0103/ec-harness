@@ -33,8 +33,8 @@ export interface BusinessDecisionInput {
 export interface BusinessDecisionPorts {
   /** 读一条修订的完整记录；不存在返回 undefined。 */
   recordOf(knowledgeId: string, revision: number): KnowledgeRecord | undefined;
-  /** 项目业务负责人名单；项目未配置负责人返回 undefined（待裁定）。 */
-  projectOwnersOf(projectId: string): readonly string[] | undefined;
+  /** 项目业务负责人名单（可再按业务用途收窄）；项目未配置负责人返回 undefined（待裁定）。 */
+  projectOwnersOf(projectId: string, purpose?: string): readonly string[] | undefined;
   /** 读一条修订的现行裁定；从未裁定时返回 undefined。 */
   lifecycleOf(knowledgeId: string, revision: number): RevisionLifecycleRecord | undefined;
   /** 覆盖写一条修订的现行裁定。 */
@@ -96,7 +96,7 @@ export function applyBusinessDecision(
     throw new Error('KNOWLEDGE_BUSINESS_DECISION_INVALID');
   }
   // ⑤ 项目必须配置负责人；缺失即待裁定（可留痕），不得由其他角色代裁。
-  const owners = ports.projectOwnersOf(record.projectId);
+  const owners = ports.projectOwnersOf(record.projectId, input.purpose);
   if (owners === undefined || owners.length === 0) {
     if (ports.notePending) {
       ports.notePending(input.knowledgeId, input.revision, {

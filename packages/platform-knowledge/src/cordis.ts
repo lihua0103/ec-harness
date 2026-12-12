@@ -15,6 +15,7 @@ import type { KnowledgePrincipal } from './identity-scope.js';
 import type { ProjectionOutcome } from './store.js';
 import type { LearningCaseStatus } from './learning.js';
 import { createKnowledgeServiceServer, credentialAuthenticator, headerIdentityAuthenticator } from './http.js';
+import { withSourceDisclosure } from './retrieval.js';
 import { CONSUME_MODE, PinnedKnowledgeConsumer, validateConsumeConfig, type KnowledgeConsumeConfig } from './consume.js';
 import { FileAuditAnchorSink } from './audit-anchor-file.js';
 import { resolveRunBindingFile } from './run-binding-file.js';
@@ -673,7 +674,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         run(() => {
           const record = boundaryFor(args.pluginId).get(request(args), args.knowledgeId, args.revision);
           if (record.state === 'CANDIDATE' || record.state === 'CONFLICT') requireReviewSurface();
-          return record;
+          // KNW-24：生成/执行 profile 无来源权限——来源标题/ID/计数置空并标 redacted；复盘 profile 原样。
+          return withSourceDisclosure(record, reviewSurface);
         }),
     }),
   );

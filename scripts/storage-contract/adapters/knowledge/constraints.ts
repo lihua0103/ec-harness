@@ -62,8 +62,10 @@ async function probeAuditNoFork(dir: string): Promise<Omit<ProbeResult, 'id'>> {
     const raw = new DatabaseSync(dbPath);
     try {
       raw
-        .prepare('INSERT INTO knowledge_events(id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?)')
-        .run('fork.forged', 1, 'FORGED', '{"forged":true}', iso(), staleHead);
+        .prepare(
+          'INSERT INTO knowledge_events(id,org_id,revision,sequence,operation,details,created_at,prev_hash) VALUES(?,?,?,(SELECT coalesce(max(sequence),0)+1 FROM knowledge_events),?,?,?,?)',
+        )
+        .run('fork.forged', 'default', 1, 'FORGED', '{"forged":true}', iso(), staleHead);
     } catch (error) {
       forkError = errText(error);
     } finally {

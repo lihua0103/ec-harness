@@ -12,6 +12,6 @@
   {
     "id": "CTL-OOO-03",
     "owner": "待排",
-    "basis": "架构附录 F 监督器一行：「旧 epoch 的回执、重复/晚到答复无副作用」。现状通用 outbox 的 outboxComplete/outboxRetry/outboxDeadLetter（packages/platform-control/src/store.ts，阅读时行号 2062-2095，随实现漂移）只按 message_id 更新，无持有者/租约校验；探针实测甲租约过期、乙重新认领后，甲晚到 outboxComplete 即把消息置为 DONE 并清空乙的认领。"
+    "basis": "架构附录 F 监督器一行：「旧 epoch 的回执、重复/晚到答复无副作用」。现状通用 outbox 的 outboxComplete/outboxRetry/outboxDeadLetter（packages/platform-control/src/store.ts，阅读时行号 2062-2095，随实现漂移）只按 message_id 更新，无持有者/租约校验；探针实测甲租约过期、乙重新认领后，甲晚到 outboxComplete 即把消息置为 DONE 并清空乙的认领。状态：已修复（2026-12-12，合同 PASS），待参考更新后移除本条。"
   }
 ]

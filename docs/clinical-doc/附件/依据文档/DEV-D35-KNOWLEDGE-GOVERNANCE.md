@@ -1,5 +1,7 @@
 # DEV-D35 · 知识链复验与治理手册
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../01-系统架构设计.md)）。
+
 2026-11-26 · 工单 D35（S6 · 泳道 K）· 状态：**复验已执行（合成套件），真实评测与跨机消费 NOT_RUN**。
 
 上游依据：D35 工单定义（仓库原位 `DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md`）、D05 绑定/验证接口设计（仓库原位 `DEV-D05-KNOWLEDGE-BINDING-CONTRACT.md`）、D29 发布/撤回与 B/K 消费验证设计（仓库原位 `DEV-D29-BK-EVAL-DESIGN.md`）、S1 决策记录（仓库原位 `DEV-S1-DECISIONS.md`）、[平台跨进程知识验证合同](PLATFORM-KNOWLEDGE-VALIDATION-CONTRACT.md)、知识库数据审计（仓库原位 `DATA-KB-AUDIT-2026-11-26.md`）。

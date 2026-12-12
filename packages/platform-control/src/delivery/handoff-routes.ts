@@ -23,6 +23,7 @@ import {
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 import type { Principal } from '../policy.js';
+import { redactForExport, type DataSecurityConfig } from '../security/data-security.js';
 import type { HandoffInit, HandoffService, HandoffStageEvidence } from './handoff-service.js';
 
 /** 封闭的操作名：每个 op 对应一条方法与路径，路由匹配只产出这里列出的值。 */
@@ -64,7 +65,9 @@ export interface HandoffExportDocument {
   exportedAt: string;
 }
 
-/** 对方回执文档：对方侧的接收与处理事实，schema 逐字比对后才入库；at 是回执里的阶段发生时刻。 */
+/** 对方回执文档：对方侧的接收与处理事实，schema 逐字比对后才入库；at 是回执里的阶段发生时刻。
+ *  FAL-06：可选的 schemaVersion / sourceRevision / currentRevision / reviewRevision 随回执
+ *  声明，接收侧按信封校验；未声明保持既有行为。 */
 export interface HandoffReceipt {
   schema: typeof HANDOFF_RECEIPT_SCHEMA;
   handoffId: string;
@@ -73,6 +76,10 @@ export interface HandoffReceipt {
   stage: HandoffStage;
   at: string;
   note?: string;
+  schemaVersion?: number;
+  sourceRevision?: number;
+  currentRevision?: number;
+  reviewRevision?: number;
 }
 
 /** 对方侧可回报的阶段：接收与对方处理；生成、发送、回流核验只能由本方留痕。 */
@@ -94,6 +101,8 @@ export interface HandoffRouteDeps {
   authorize(principal: Principal, action: HandoffRouteAction): void;
   /** 主体能否访问该 Work：无权时抛错；路由随后按 HANDOFF_NOT_FOUND 拒绝，不泄露存在性。 */
   canAccessWork(principal: Principal, workId: string): void;
+  /** 出口脱敏开关（ENG-04）：缺省等同关闭，导出文档原样返回。 */
+  dataSecurity?: DataSecurityConfig;
 }
 
 /** 挂接方给的最小请求描述：只取路由要用的部分，不绑定 IncomingMessage。 */
@@ -163,6 +172,13 @@ const newIdOf = (deps: HandoffRouteDeps): string => deps.newId?.() ?? randomUUID
 
 /** 必填文本：undefined 与纯空白都视为缺。 */
 const hasText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+
+/** FAL-06：可选的修订/版本号——给了就必须是正整数，缺省返回 undefined（不补默认值）。 */
+const optionalPositiveInt = (value: unknown, field: string): number | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw invalid(field);
+  return value;
+};
 
 /** ISO 8601 时刻：能被 Date 解析且带 T 与 Z/偏移的文本才算，其余按入参非法。 */
 const isIsoTime = (value: string): boolean =>
@@ -263,6 +279,10 @@ export const parseHandoffReceipt = (
   }
   if (!hasText(receipt.at) || !isIsoTime(receipt.at)) throw invalid(`at=${String(receipt.at)}`);
   if (receipt.note !== undefined && typeof receipt.note !== 'string') throw importInvalid('note');
+  const schemaVersion = optionalPositiveInt(receipt.schemaVersion, 'schemaVersion');
+  const sourceRevision = optionalPositiveInt(receipt.sourceRevision, 'sourceRevision');
+  const currentRevision = optionalPositiveInt(receipt.currentRevision, 'currentRevision');
+  const reviewRevision = optionalPositiveInt(receipt.reviewRevision, 'reviewRevision');
   return {
     schema: HANDOFF_RECEIPT_SCHEMA,
     handoffId: expected.handoffId,
@@ -271,6 +291,10 @@ export const parseHandoffReceipt = (
     stage: stage as HandoffStage,
     at: receipt.at,
     ...(receipt.note === undefined ? {} : { note: receipt.note }),
+    ...(schemaVersion === undefined ? {} : { schemaVersion }),
+    ...(sourceRevision === undefined ? {} : { sourceRevision }),
+    ...(currentRevision === undefined ? {} : { currentRevision }),
+    ...(reviewRevision === undefined ? {} : { reviewRevision }),
   };
 };
 
@@ -383,7 +407,11 @@ const ROUTE_HANDLERS: Readonly<Record<HandoffRouteOp, RouteHandler>> = {
     const sent = record.stages.SENT === undefined
       ? recordStageForExport(deps, handoffId, exportedAt)
       : record;
-    return ok({ schema: HANDOFF_EXPORT_SCHEMA, handoff: sent, exportedAt });
+    return ok({
+      schema: HANDOFF_EXPORT_SCHEMA,
+      handoff: redactForExport(sent, deps.dataSecurity) as HandoffRecord,
+      exportedAt,
+    });
   },
 
   /** POST /api/handoffs/:id/import：入参为对方回执文档
@@ -405,6 +433,10 @@ const ROUTE_HANDLERS: Readonly<Record<HandoffRouteOp, RouteHandler>> = {
       at: receipt.at,
       evidenceRef: 'manual-import',
       ...(receipt.note === undefined ? {} : { note: receipt.note }),
+      ...(receipt.schemaVersion === undefined ? {} : { schemaVersion: receipt.schemaVersion }),
+      ...(receipt.sourceRevision === undefined ? {} : { sourceRevision: receipt.sourceRevision }),
+      ...(receipt.currentRevision === undefined ? {} : { currentRevision: receipt.currentRevision }),
+      ...(receipt.reviewRevision === undefined ? {} : { reviewRevision: receipt.reviewRevision }),
     });
     return ok(viewOf(advanced));
   },

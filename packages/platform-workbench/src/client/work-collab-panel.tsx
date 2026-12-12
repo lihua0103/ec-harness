@@ -6,8 +6,15 @@
  *  状态归并（修订号、负责人、评论顺序）全在文件顶部的纯函数里，组件只做请求与呈现。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { errorText, PlatformApiError, type WorkbenchApi, type WorkbenchItem, type WorkCommentView } from '../api.js'
+import { errorText, PlatformApiError, type WorkbenchApi, type WorkbenchItem, type WorkCommentView, type WorkShareScope } from '../api.js'
 import { formatDateTime, t, usePreferences, type Locale, type Preferences } from './i18n.js'
+
+/** 共享范围与转交的新增文案：i18n 表不在本次改动范围，按页内 locale 就地双语。 */
+const textOf = (locale: Locale, zh: string, en: string): string => (locale === 'zh-CN' ? zh : en)
+
+/** 共享范围的可选值与默认值：与服务端封闭口径一致，默认 private。 */
+const SHARE_SCOPES: readonly WorkShareScope[] = ['private', 'project', 'team']
+const DEFAULT_SHARE_SCOPE: WorkShareScope = 'private'
 
 /** 一次写操作的失败：过期修订号单独成态（界面重读并提示），其余错误原样显示原因。 */
 export interface CollabWriteFailure {
@@ -135,6 +142,62 @@ function AssigneeRow({ work, locale, busy, disabled, input, onInput, onSubmit }:
           {t('panel.collab.clearAssignee', locale)}
         </button>
       </span>
+    </div>
+  )
+}
+
+/** 共享范围与转交：范围下拉 + 保存，转交输入 + 按钮；两者都带读取时的修订号。 */
+function ShareTransferBlock({ scope, locale, busy, disabled, transferInput, onScope, onShare, onTransferInput, onTransfer }: {
+  scope: WorkShareScope | null
+  locale: Locale
+  busy: '' | 'share' | 'transfer'
+  disabled: boolean
+  transferInput: string
+  onScope(value: WorkShareScope): void
+  onShare(): void
+  onTransferInput(value: string): void
+  onTransfer(): void
+}) {
+  return (
+    <div data-testid="ec-wb-collab-sharing">
+      <div className="ec-wb-row" data-testid="ec-wb-collab-share">
+        <span className="ec-wb-row-main">
+          <small className="ec-wb-muted">
+            {textOf(locale, '共享范围', 'Sharing scope')}：{scope ?? DEFAULT_SHARE_SCOPE}
+          </small>
+        </span>
+        <span className="ec-wb-row-actions">
+          <select className="ec-wb-input" value={scope ?? DEFAULT_SHARE_SCOPE} disabled={disabled || busy !== ''}
+            aria-label={textOf(locale, '共享范围', 'Sharing scope')} data-testid="ec-wb-collab-share-scope"
+            onChange={(event) => onScope(event.target.value as WorkShareScope)}>
+            {SHARE_SCOPES.map((value) => (
+              <option key={value} value={value}>
+                {textOf(locale, value === 'private' ? '仅负责人' : value === 'project' ? '项目内' : '团队内',
+                  value === 'private' ? 'Owner only' : value === 'project' ? 'Project' : 'Team')}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="ec-wb-button" disabled={disabled || busy !== ''}
+            data-testid="ec-wb-collab-share-save" onClick={onShare}>
+            {busy === 'share' ? textOf(locale, '保存中…', 'Saving…') : textOf(locale, '保存范围', 'Save scope')}
+          </button>
+        </span>
+      </div>
+      <div className="ec-wb-row" data-testid="ec-wb-collab-transfer">
+        <span className="ec-wb-row-main">
+          <small className="ec-wb-muted">{textOf(locale, '转交给', 'Transfer to')}</small>
+        </span>
+        <span className="ec-wb-row-actions">
+          <input className="ec-wb-input" value={transferInput} disabled={disabled || busy !== ''}
+            aria-label={textOf(locale, '新负责人标识', 'New owner identifier')}
+            data-testid="ec-wb-collab-transfer-input"
+            onChange={(event) => onTransferInput(event.target.value)} />
+          <button type="button" className="ec-wb-button" disabled={disabled || busy !== ''}
+            data-testid="ec-wb-collab-transfer-submit" onClick={onTransfer}>
+            {busy === 'transfer' ? textOf(locale, '转交中…', 'Transferring…') : textOf(locale, '转交', 'Transfer')}
+          </button>
+        </span>
+      </div>
     </div>
   )
 }
@@ -276,13 +339,30 @@ function useCommentsRead(api: WorkbenchApi, workId: string, token: number) {
   return { items, error, reload, append: setItems }
 }
 
+/** 共享范围的读取：与工作对象分开；读不到时退回默认 private，不让选择框冒充服务端事实。 */
+function useShareRead(api: WorkbenchApi, workId: string, token: number) {
+  const [scope, setScope] = useState<WorkShareScope | null>(null)
+  const [error, setError] = useState('')
+  const reload = useCallback(async () => {
+    setError('')
+    try {
+      const view = await api.workShareScope(workId)
+      setScope(view.scope)
+    } catch (reason) {
+      setError(errorText(reason))
+    }
+  }, [api, workId])
+  useEffect(() => { void reload() }, [reload, token])
+  return { scope, error, reload, setScope }
+}
+
 /** 写操作的统一收口：忙态、成功提示、失败原因各自成态；过期修订号交给 onStale 重读。 */
 function useWorkWrite({ locale, onStale }: { locale: Locale; onStale(): Promise<void> }) {
-  const [busy, setBusy] = useState<'' | 'assign' | 'edit' | 'comment'>('')
+  const [busy, setBusy] = useState<'' | 'assign' | 'edit' | 'comment' | 'share' | 'transfer'>('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const run = useCallback(async <T,>(
-    kind: 'assign' | 'edit' | 'comment',
+    kind: 'assign' | 'edit' | 'comment' | 'share' | 'transfer',
     task: () => Promise<T>,
     accept: (value: T) => void,
     done: string,
@@ -321,18 +401,21 @@ export function WorkCollabPanel({ api, workId, token, onChanged }: {
   const { locale } = preferences
   const workRead = useWorkRead(api, workId, token)
   const commentsRead = useCommentsRead(api, workId, token)
+  const shareRead = useShareRead(api, workId, token)
   const write = useWorkWrite({
     locale,
-    onStale: async () => { await Promise.all([workRead.reload(), commentsRead.reload()]) },
+    onStale: async () => { await Promise.all([workRead.reload(), commentsRead.reload(), shareRead.reload()]) },
   })
   const [draft, setDraft] = useState<WorkEditDraft | null>(null)
   const [assigneeInput, setAssigneeInput] = useState('')
   const [commentText, setCommentText] = useState('')
+  const [transferInput, setTransferInput] = useState('')
   // 换工作就丢掉上一个工作的草稿与提示，避免把 A 的编辑内容带到 B；只随 workId 触发。
   useEffect(() => {
     setDraft(null)
     setAssigneeInput('')
     setCommentText('')
+    setTransferInput('')
     write.setNotice('')
     write.setError('')
   }, [workId])
@@ -347,6 +430,28 @@ export function WorkCollabPanel({ api, workId, token, onChanged }: {
     const done = value.trim() === '' ? t('panel.collab.cleared', locale) : t('panel.collab.assignDone', locale)
     void write.run('assign', () => api.assignWork(workId, assignRequest(value, revision)), acceptWork, done)
       .then((ok) => { if (ok) setAssigneeInput('') })
+  }
+
+  const submitShare = () => {
+    if (revision === null || shareRead.scope === null) return
+    void write.run(
+      'share',
+      () => api.shareWork(workId, { scope: shareRead.scope as WorkShareScope, expectedRevision: revision }),
+      (view) => shareRead.setScope(view.scope),
+      textOf(locale, '共享范围已保存。', 'Sharing scope saved.'),
+    )
+  }
+
+  const submitTransfer = () => {
+    if (revision === null) return
+    const target = transferInput.trim()
+    if (target === '') { write.setError(textOf(locale, '请输入新负责人标识。', 'Enter a new owner identifier.')); return }
+    void write.run(
+      'transfer',
+      () => api.transferWork(workId, { toActor: target, expectedRevision: revision }),
+      acceptWork,
+      textOf(locale, '已转交。', 'Transferred.'),
+    ).then((ok) => { if (ok) setTransferInput('') })
   }
 
   const saveEdit = () => {
@@ -388,6 +493,11 @@ export function WorkCollabPanel({ api, workId, token, onChanged }: {
               </p>
               <AssigneeRow work={work} locale={locale} busy={write.busy === 'assign'} disabled={disabled}
                 input={assigneeInput} onInput={setAssigneeInput} onSubmit={submitAssignee} />
+              <ShareTransferBlock scope={shareRead.scope} locale={locale}
+                busy={write.busy === 'share' || write.busy === 'transfer' ? write.busy : ''}
+                disabled={disabled} transferInput={transferInput}
+                onScope={(value) => shareRead.setScope(value)} onShare={submitShare}
+                onTransferInput={setTransferInput} onTransfer={submitTransfer} />
               <EditBlock work={work} locale={locale} draft={draft} busy={write.busy === 'edit'} disabled={disabled}
                 onStart={() => { setDraft(workEditDraft(work)); write.setNotice(''); write.setError('') }}
                 onDraft={(patch) => setDraft((previous) => (previous === null ? previous : { ...previous, ...patch }))}

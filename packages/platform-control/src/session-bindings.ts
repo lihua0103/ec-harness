@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { PlatformError } from './registry.js';
 import {
-  PlatformStore,
+  PlatformStorePort,
   type BindingRelation,
   type ExecutionDomainKind,
   type ExecutionDomainRecord,
@@ -37,7 +37,7 @@ export interface ExecutionDomainDraft {
 }
 
 export class ExecutionDomainRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   /** Public metadata only: never accepts credentials or arbitrary proxy addresses. */
   register(draft: ExecutionDomainDraft, actor: string): ExecutionDomainRecord {
@@ -111,7 +111,7 @@ export interface BindWorkSessionDraft {
 }
 
 export class WorkSessionBindingRepository {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(private readonly store: PlatformStorePort) {}
 
   /**
    * Bind a Work to a native Session.

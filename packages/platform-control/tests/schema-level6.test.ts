@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore, type RunRecord } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore, type RunRecord } from '../src/store.js';
 import type { FormationRecord, FormationStepRecord } from '../src/formation-store.js';
 import type { FormationStepIdentity } from '../src/runs.js';
 
@@ -81,7 +81,7 @@ test('a fresh store builds to v6 with both admission indexes and without the old
     new PlatformStore(path).close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(indexExists(ro, 'runs_one_plain_active_per_work'), true, 'runs_one_plain_active_per_work 缺失');
       assert.equal(indexExists(ro, 'runs_one_active_per_formation_step'), true, 'runs_one_active_per_formation_step 缺失');
       assert.equal(indexExists(ro, 'runs_one_active_per_work'), false, 'runs_one_active_per_work 应已被第 6 级删除');
@@ -117,7 +117,7 @@ test('a v5 store with live runs upgrades to v6 keeping every row and record inta
     reopened.close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(indexExists(ro, 'runs_one_plain_active_per_work'), true);
       assert.equal(indexExists(ro, 'runs_one_active_per_formation_step'), true);
       assert.equal(indexExists(ro, 'runs_one_active_per_work'), false);
@@ -252,7 +252,7 @@ test('a legacy row whose body is not valid JSON does not break the level 6 index
     reopened.close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       assert.equal(indexExists(ro, 'runs_one_plain_active_per_work'), true);
       assert.equal(indexExists(ro, 'runs_one_active_per_formation_step'), true);
     } finally {
@@ -290,7 +290,7 @@ test('a v5 store upgrades to v6 with the initiator columns; the legacy row reads
     reopened.close();
     const ro = readonly(path);
     try {
-      assert.equal(pragmaNumber(ro, 'user_version'), 7);
+      assert.equal(pragmaNumber(ro, 'user_version'), CONTROL_SCHEMA_VERSION);
       const formationColumns = columnsOf(ro, 'formations');
       assert.equal(formationColumns.includes('initiated_by'), true, 'formations.initiated_by 缺失');
       assert.equal(formationColumns.includes('initiator_kind'), true, 'formations.initiator_kind 缺失');

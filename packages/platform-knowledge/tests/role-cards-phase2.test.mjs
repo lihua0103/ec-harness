@@ -52,10 +52,11 @@ test('phase-2 knowledge lenses keep the closed four-part structure', () => {
     assert.ok(lens.topics.length > 0, `${id} has no lens topics`);
     assert.deepEqual(lens.scenarioFamilies, []);
     assert.deepEqual(lens.pageSets, []);
-    assert.deepEqual(lens.edcFamilies, []);
   }
   assert.deepEqual(topicsById.get('clinical.stat-programmer').topics, ['analysis', 'programming']);
   assert.deepEqual(topicsById.get('clinical.edc-builder').topics, ['database-design', 'edc-build']);
+  assert.deepEqual(topicsById.get('clinical.stat-programmer').edcFamilies, []);
+  assert.deepEqual(topicsById.get('clinical.edc-builder').edcFamilies, ['rave', 'zelta']);
 });
 
 test('a synthetic scenario requiring both roles selects each phase-2 card exactly once', () => {

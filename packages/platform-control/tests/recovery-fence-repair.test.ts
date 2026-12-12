@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
-import { PlatformStore } from '../src/store.js';
+import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 import {
   installRecoveryFence,
   planFenceTransition,
@@ -140,7 +140,7 @@ test('第 6 级建出的库不建第 7 级结构；user_version 被抬到 7 后�
     new PlatformStore(path).close();
     const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
     try {
-      assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), 7);
+      assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
       for (const table of LEVEL7_TABLES) assert.equal(tableExists(ro, table), true, `补跑后缺 ${table}`);
       assert.equal(columnExists(ro, 'outbox_messages', 'recovery_epoch'), true, '补跑后 outbox 缺代次列');
     } finally {
@@ -159,7 +159,7 @@ test('第 7 级结构齐备的库重开不重复建表、版本不变', () => {
     new PlatformStore(path).close();
     const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
     try {
-      assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), 7);
+      assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
       for (const table of LEVEL7_TABLES) assert.equal(tableExists(ro, table), true, `重开后缺 ${table}`);
     } finally {
       ro.close();

@@ -135,6 +135,15 @@ function deny(entry: CrossRegionEntry, code: BarrierDenyCode, headSeq: number | 
   });
 }
 
+/** 跨区消费判定请求：条目登记、本地台账、消费时刻、请求侧策略版本与权威水位。 */
+export interface CrossRegionConsumptionRequest {
+  entry: CrossRegionEntry;
+  log: readonly BarrierEvent[];
+  at: string;
+  policyVersion: number;
+  authorityHeadSeq: number | null;
+}
+
 /** 判定一次跨区域消费是否放行。
  *
  *  判定顺序（前面不过就不进后面）：日志合法 → 条目获批 → 目标已接入决定域串行顺序
@@ -148,13 +157,7 @@ function deny(entry: CrossRegionEntry, code: BarrierDenyCode, headSeq: number | 
  *  @param input.policyVersion 请求侧策略版本，须与条目登记一致。
  *  @param input.authorityHeadSeq 权威端决定域水位；null 表示撤回检查失效。
  *  @returns 放行或带稳定拒绝码的结论。不抛异常。 */
-export function decideCrossRegionConsumption(input: {
-  entry: CrossRegionEntry;
-  log: readonly BarrierEvent[];
-  at: string;
-  policyVersion: number;
-  authorityHeadSeq: number | null;
-}): ConsumptionVerdict {
+export function decideCrossRegionConsumption(input: CrossRegionConsumptionRequest): ConsumptionVerdict {
   const { entry, log, policyVersion, authorityHeadSeq } = input;
   // ① 台账不合法即无法还原权利决定，失败关闭。
   if (!logIsValid(log)) return deny(entry, 'LOG_INVALID', null);

@@ -5,7 +5,9 @@
  *  错误消息一律不许出现在事件体里；不符即拒绝（`KNOWLEDGE_CASE_PAYLOAD_INVALID`），不另存备用。
  *  控制面服务在入队前调用，store 在落库前再查一次（纵深防御）；泵投递时仍逐条复核。 */
 
-export type KnowledgeCaseKind = 'run.failed' | 'run.unknown' | 'qc.completed';
+export type KnowledgeCaseKind =
+  | 'run.failed' | 'run.unknown' | 'qc.completed'
+  | 'decision.approved' | 'revision.manual_edited' | 'review.commented';
 
 export interface KnowledgeCaseEvent {
   eventId: string;
@@ -25,7 +27,16 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'eventId', 'contributor', 'projectionVersion', 'kind', 'runId', 'pluginId', 'projectId', 'inputDigest', 'artifactDigest',
 ]);
 const REQUIRED_KEYS = ['eventId', 'contributor', 'projectionVersion', 'kind', 'runId', 'pluginId'] as const;
-const KINDS: ReadonlySet<string> = new Set(['run.failed', 'run.unknown', 'qc.completed']);
+const KINDS: ReadonlySet<string> = new Set([
+  'run.failed', 'run.unknown', 'qc.completed',
+  'decision.approved', 'revision.manual_edited', 'review.commented',
+]);
+
+/** 投影到知识事件合同的 kind：run.unknown 折叠为 run.failed（同一去重键与处置），
+ *  其余 5 类原样透传，不猜测、不合并。 */
+export function projectKnowledgeCaseKind(kind: KnowledgeCaseKind): KnowledgeCaseKind {
+  return kind === 'run.unknown' ? 'run.failed' : kind;
+}
 
 /** id/摘要形态：非空、≤200、不含空白与路径分隔符。 */
 const boundedIdentifier = (value: unknown): value is string =>

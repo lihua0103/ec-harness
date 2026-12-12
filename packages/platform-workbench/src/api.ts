@@ -13,6 +13,15 @@ import type { WorkbenchIssue } from './view-models/issues.js';
 import type { KnowledgeCitationInput } from './view-models/knowledge-citation.js';
 import type { ModelRouteFacts } from './view-models/model-route.js';
 
+/** KNW-17 知识引用展示项：四要素字段恒在，缺失为 null，unknown 标记是否有要素缺失。 */
+export interface KnowledgeCitationDisplayItem {
+  readonly source: string | null;
+  readonly applicability: string | null;
+  readonly counterExamples: readonly string[] | null;
+  readonly validationScope: string | null;
+  readonly unknown: boolean;
+}
+
 /** 队形步骤种类：与控制面 formation-executor 的同构取值。 */
 export type FormationStepKind = 'lead' | 'contribution' | 'integration' | 'review';
 
@@ -93,6 +102,15 @@ export interface WorkCommentView {
   withdrawnAt?: string;
 }
 
+/** Sharing scope of a Work: `private` (owner only), `project` or `team`. */
+export type WorkShareScope = 'private' | 'project' | 'team';
+
+/** The Work's sharing scope as the collaboration panel reads it. */
+export interface WorkShareView {
+  workId: string;
+  scope: WorkShareScope;
+}
+
 /** The model route frozen into a run at creation (control-plane ModelConfigSnapshot subset). */
 export interface RunModelSnapshot {
   selectionId: string;
@@ -150,6 +168,28 @@ export interface RunDetail {
   knowledge?: RunKnowledgeBinding;
   /** WB-08：控制面带出的运行目录事实（工作/执行/输出目录）；仅作展示引用，不作授权依据。 */
   workspace?: { directory: string; executionDirectory?: string; outputDirectory?: string };
+}
+
+/** WB-08 `GET /api/execution-environment` 的执行环境事实；控制面未提供该路由时读取为 null。
+ *  字段只是展示引用，不作授权依据。 */
+export interface ExecutionEnvironmentFacts {
+  node?: string;
+  executionDirectory?: string;
+  isolation?: string;
+}
+
+/** I18-02 `GET /api/knowledge/releases?pluginId=` 的发布驻留事实；路由未提供时读取为 null。 */
+export interface KnowledgeReleaseResidency {
+  pluginId?: string;
+  region?: string;
+  releaseRevision?: number;
+  residency?: string;
+}
+
+/** I18-02 区域端点的当前区域与跨区消费状态；路由未提供时读取为 null。 */
+export interface RegionResidencyFacts {
+  region?: string;
+  crossRegionConsumption?: string;
 }
 
 /** The read-only knowledge snapshot a run was created with (never a live lookup).
@@ -537,6 +577,40 @@ export interface KnowledgeReviewCandidate {
     requestId?: string;
     receiptDigest?: string;
   };
+  /** U-05：来源学习个案（候选经 captureSafeAbstract 落库时携带）。 */
+  sourceCaseId?: string;
+  /** U-05：合成用例（提案 JSON 持久化；历史记录可能未携带）。 */
+  syntheticCases?: Array<{ input: string; expected: string }>;
+  /** U-05：卫生检查类别计数（不含命中原文）。 */
+  hygiene?: Partial<Record<'LOCAL_PATH' | 'UNC_PATH' | 'EMAIL' | 'PHONE' | 'ID_NUMBER' | 'PROJECT_CODE', number>>;
+  /** U-05：候选所在发布清单状态与指针版本；未发布时缺省。 */
+  release?: {
+    releaseId: string;
+    pointerVersion: number;
+    state: 'CURRENT' | 'WITHDRAWN';
+    withdrawnReason?: string;
+  };
+  /** U-05：已应用验证回执（验收回执可读/可导出）。 */
+  receipts?: KnowledgeReviewReceipt[];
+  /** U-05：操作者验收事件。 */
+  acceptedEvents?: KnowledgeReviewAcceptedEvent[];
+}
+
+/** U-05 一条已应用验证回执（只含标识与结局，不含受限正文）。 */
+export interface KnowledgeReviewReceipt {
+  receiptDigest: string;
+  requestId: string;
+  pluginId: string;
+  revision: number;
+  outcome: string;
+  appliedAt: string;
+}
+
+/** U-05 一次操作者验收事件（验收人 + 回执摘要）。 */
+export interface KnowledgeReviewAcceptedEvent {
+  acceptedBy: string;
+  receiptDigests: string[];
+  at: string;
 }
 
 /** KNW-10 验证镜头回流的结构化发现（与知识包 LensFinding 镜像）：只含公开定位与描述，
@@ -824,6 +898,17 @@ export class WorkbenchApi {
       throw new PlatformApiError(error?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, detail);
     }
     return payload;
+  }
+
+  /** 读取一个控制面尚未提供的端点：404 表示路由不存在，返回 null 让界面显示「未提供」；
+   *  其它失败（权限、传输）照常抛出，不把真实故障伪装成「未提供」。 */
+  private async callOrMissing<T>(path: string, signal?: AbortSignal): Promise<T | null> {
+    try {
+      return await this.call('GET', path, undefined, signal) as T;
+    } catch (reason) {
+      if (reason instanceof PlatformApiError && reason.status === 404) return null;
+      throw reason;
+    }
   }
 
   bootstrap(signal?: AbortSignal): Promise<WorkbenchBootstrap> {
@@ -1360,6 +1445,26 @@ export class WorkbenchApi {
     return this.call('GET', `/api/works/${encodeURIComponent(workId)}`, undefined, signal) as Promise<WorkbenchItem>;
   }
 
+  /** WB-08 `GET /api/execution-environment`：执行目录、执行节点与隔离方式。
+   *  控制面尚未提供该路由时返回 null，界面显示「未提供」而不是编造默认值。 */
+  executionEnvironment(signal?: AbortSignal): Promise<ExecutionEnvironmentFacts | null> {
+    return this.callOrMissing<ExecutionEnvironmentFacts>('/api/execution-environment', signal);
+  }
+
+  /** I18-02 `GET /api/knowledge/releases?pluginId=`：知识发布的区域驻留事实。
+   *  路由未提供或该插件无发布时返回 null，界面显示「未知」。 */
+  knowledgeReleases(pluginId: string, signal?: AbortSignal): Promise<KnowledgeReleaseResidency | null> {
+    return this.callOrMissing<KnowledgeReleaseResidency>(
+      `/api/knowledge/releases?pluginId=${encodeURIComponent(pluginId)}`,
+      signal,
+    );
+  }
+
+  /** I18-02 区域端点：当前区域与跨区消费状态。路由未提供时返回 null，界面显示「未知」。 */
+  regionResidency(signal?: AbortSignal): Promise<RegionResidencyFacts | null> {
+    return this.callOrMissing<RegionResidencyFacts>('/api/regions/current', signal);
+  }
+
   /** Assign (or clear, with `null`) the Work's owner; a stale revision is refused by the server. */
   assignWork(workId: string, input: { assignee: string | null; expectedRevision: number }, signal?: AbortSignal): Promise<WorkbenchItem> {
     return this.call('POST', `/api/works/${encodeURIComponent(workId)}/assign`, input, signal) as Promise<WorkbenchItem>;
@@ -1387,6 +1492,21 @@ export class WorkbenchApi {
   /** Post one comment; the optional revision makes the post fail loudly on a concurrent edit. */
   addWorkComment(workId: string, input: { text: string; expectedRevision?: number }, signal?: AbortSignal): Promise<WorkCommentView> {
     return this.call('POST', `/api/works/${encodeURIComponent(workId)}/comments`, input, signal) as Promise<WorkCommentView>;
+  }
+
+  /** The Work's sharing scope (who may see it); defaults to `private` server-side. */
+  workShareScope(workId: string, signal?: AbortSignal): Promise<WorkShareView> {
+    return this.call('GET', `/api/works/${encodeURIComponent(workId)}/share`, undefined, signal) as Promise<WorkShareView>;
+  }
+
+  /** Set the Work's sharing scope; a stale revision is refused by the server. */
+  shareWork(workId: string, input: { scope: WorkShareScope; expectedRevision: number }, signal?: AbortSignal): Promise<WorkShareView> {
+    return this.call('POST', `/api/works/${encodeURIComponent(workId)}/share`, input, signal) as Promise<WorkShareView>;
+  }
+
+  /** Hand the Work over to another owner; the server audits the transfer as a comment. */
+  transferWork(workId: string, input: { toActor: string; expectedRevision: number }, signal?: AbortSignal): Promise<WorkbenchItem> {
+    return this.call('POST', `/api/works/${encodeURIComponent(workId)}/transfer`, input, signal) as Promise<WorkbenchItem>;
   }
 
   /** Request a run stop through the native/control-plane cancel path; never writes a terminal state. */
@@ -1497,6 +1617,31 @@ export class WorkbenchApi {
     return this.call('POST', '/api/knowledge/review/candidates/accept', { candidateId, expectedRevision }, signal) as Promise<
       KnowledgeReviewCandidate
     >;
+  }
+
+  /** U-05 审核面验收回执（只读）：回执台账与验收事件，供评审面展示与导出。 */
+  knowledgeReviewReceipts(
+    candidateId: string,
+    signal?: AbortSignal,
+  ): Promise<{ receipts: KnowledgeReviewReceipt[]; acceptedEvents: KnowledgeReviewAcceptedEvent[] }> {
+    return this.call('GET', `/api/knowledge/review/receipts?candidateId=${encodeURIComponent(candidateId)}`, undefined, signal) as Promise<{
+      receipts: KnowledgeReviewReceipt[];
+      acceptedEvents: KnowledgeReviewAcceptedEvent[];
+    }>;
+  }
+
+  /** U-05 审核面回执导出（只读）：控制面返回 text/csv 附件正文，由调用方落盘。 */
+  async exportKnowledgeReviewReceipts(candidateId: string, signal?: AbortSignal): Promise<string> {
+    const response = await this.fetchImpl(
+      `${this.baseUrl}/api/knowledge/review/receipts/export?candidateId=${encodeURIComponent(candidateId)}`,
+      { headers: { accept: 'text/csv' }, ...(signal ? { signal } : {}) },
+    );
+    const text = await response.text();
+    if (!response.ok) {
+      const payload = text ? (JSON.parse(text) as { code?: string; detail?: string }) : null;
+      throw new PlatformApiError(payload?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, payload?.detail);
+    }
+    return text;
   }
 
   /** KNW-10 named evidence acceptance: read one knowledge revision through the validation lens.
@@ -1612,6 +1757,14 @@ export class WorkbenchApi {
   /** E8 `GET /runs/:id/knowledge-citations`：该运行的知识引用四要素输入列表。 */
   runKnowledgeCitations(runId: string, signal?: AbortSignal): Promise<{ items: KnowledgeCitationInput[] }> {
     return this.call('GET', `/api/runs/${encodeURIComponent(runId)}/knowledge-citations`, undefined, signal) as Promise<{ items: KnowledgeCitationInput[] }>;
+  }
+
+  /** KNW-17 `GET /knowledge/citations?runId=`：知识引用四要素展示项（缺失为 null，unknown 标缺要素）。 */
+  knowledgeCitations(runId: string, signal?: AbortSignal): Promise<{ items: KnowledgeCitationDisplayItem[] }> {
+    const query = new URLSearchParams({ runId });
+    return this.call('GET', `/api/knowledge/citations?${query.toString()}`, undefined, signal) as Promise<{
+      items: KnowledgeCitationDisplayItem[];
+    }>;
   }
 
   /** E9 `GET /runs/:id/model-route`：该运行的模型路由事实（声明/配置/探测/成功四态输入）。 */
@@ -1833,6 +1986,20 @@ export class WorkbenchApi {
     ) as Promise<TrainingProjectView>;
   }
 
+  /** `POST /training/projects/:id/als-exemption`：ALS 豁免口径裁定（U-01/H-12）。 */
+  setTrainingProjectAlsExemption(
+    projectId: string,
+    body: { status: TrainingAlsExemptionStatus; reason?: string },
+    signal?: AbortSignal,
+  ): Promise<TrainingProjectView> {
+    return this.call(
+      'POST',
+      `/api/training/projects/${encodeURIComponent(projectId)}/als-exemption`,
+      body,
+      signal,
+    ) as Promise<TrainingProjectView>;
+  }
+
   /** `GET /training/rounds?projectId=`：轮次清单，每条带修订号与缺失闸。 */
   async listTrainingRounds(projectId?: string, signal?: AbortSignal): Promise<{ items: TrainingRoundView[] }> {
     const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
@@ -1927,6 +2094,38 @@ export class WorkbenchApi {
     ) as Promise<TrainingRoundView>;
   }
 
+  /** `GET /training/rounds/:id/classification-items`：差异复盘清单（U-04）。 */
+  async listTrainingClassificationItems(
+    roundId: string,
+    signal?: AbortSignal,
+  ): Promise<{ items: TrainingClassificationItemView[] }> {
+    return await this.call(
+      'GET',
+      `/api/training/rounds/${encodeURIComponent(roundId)}/classification-items`,
+      undefined,
+      signal,
+    ) as { items: TrainingClassificationItemView[] };
+  }
+
+  /** `POST /training/rounds/:id/classification-items`：录一条差异复盘，itemId 重复即覆盖。 */
+  recordTrainingClassificationItem(
+    roundId: string,
+    body: {
+      itemId: string;
+      category: TrainingClassificationCategory;
+      disposition: TrainingClassificationDisposition;
+      evidenceRef?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<TrainingRoundView> {
+    return this.call(
+      'POST',
+      `/api/training/rounds/${encodeURIComponent(roundId)}/classification-items`,
+      body,
+      signal,
+    ) as Promise<TrainingRoundView>;
+  }
+
   /** `POST /training/rounds/:id/arms`：派发双臂之一（OFF/ON 各一条，冻结项原样记录）。 */
   planTrainingArm(
     roundId: string,
@@ -1970,15 +2169,17 @@ export class WorkbenchApi {
   }
 
   /** `POST /training/arms/:id/score`：臂评分（指标值可留 null，不伪装 0；合同未带修订号）。 */
+  /** `POST /training/arms/:id/score`：臂评分（指标值可留 null，不伪装 0；可带 column 归列）。 */
   scoreTrainingArm(
     armId: string,
     score: Record<string, number | null>,
+    options: { column?: TrainingScoreColumn } = {},
     signal?: AbortSignal,
   ): Promise<TrainingArmView> {
     return this.call(
       'POST',
       `/api/training/arms/${encodeURIComponent(armId)}/score`,
-      { score },
+      { score, ...(options.column === undefined ? {} : { column: options.column }) },
       signal,
     ) as Promise<TrainingArmView>;
   }
@@ -1991,6 +2192,16 @@ export class WorkbenchApi {
       undefined,
       signal,
     ) as Promise<TrainingArmDeltaView>;
+  }
+
+  /** `GET /training/rounds/:id/score-report`：U-06 评分报告（三列/分层/误报/门）。 */
+  getTrainingScoreReport(roundId: string, signal?: AbortSignal): Promise<TrainingScoreReportView> {
+    return this.call(
+      'GET',
+      `/api/training/rounds/${encodeURIComponent(roundId)}/score-report`,
+      undefined,
+      signal,
+    ) as Promise<TrainingScoreReportView>;
   }
 }
 
@@ -2093,6 +2304,10 @@ export interface AutonomyAuditEntryView {
   action: string | null;
   autonomyLevel: string | null;
   outcome: string | null;
+  /** OPS-02「依据」：服务端 basis 出口字段，缺省为 null。 */
+  basis?: string | null;
+  /** OPS-02「档位」：服务端 level 出口字段（autonomy_level 的别名）。 */
+  level?: string | null;
   at: string;
   document: string;
 }
@@ -2146,18 +2361,30 @@ export interface TrainingInput {
   desensStatus?: string;
 }
 
+/** ALS 豁免口径（U-01/H-12）：未定夺 PENDING；EXEMPT = 已裁定豁免，REQUIRED = 必须执行。 */
+export type TrainingAlsExemptionStatus = 'PENDING' | 'EXEMPT' | 'REQUIRED';
+
+/** 项目级 ALS 豁免裁定记录（PENDING 起 R1 禁跑）。 */
+export interface TrainingAlsExemptionView {
+  status: TrainingAlsExemptionStatus;
+  reason?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
 /** 一项基线：值与 hash 都必填，缺任一项不可冻结。 */
 export interface TrainingBaselineItem {
   hash: string;
   value: string;
 }
 
-/** 登记入参：母本摘要只在登记时给出，此后仅以存在性外发。 */
+/** 登记入参：母本摘要只在登记时给出，此后仅以存在性外发；ALS 口径缺省 PENDING。 */
 export interface TrainingProjectInput {
   codeName: string;
   controlledDir: string;
   inputs: TrainingInput[];
   masterDigest?: string;
+  alsExemption?: { status: TrainingAlsExemptionStatus; reason?: string };
 }
 
 /** 项目视图：母本摘要只报是否存在；revision 是写操作的乐观并发凭据。 */
@@ -2170,6 +2397,7 @@ export interface TrainingProjectView {
   baseline?: Record<string, TrainingBaselineItem>;
   baselineFrozenAt?: string;
   baselineVersion: number;
+  alsExemption?: TrainingAlsExemptionView;
   state: TrainingProjectState;
   createdAt: string;
   revision: string;
@@ -2185,7 +2413,10 @@ export interface TrainingArmView {
   inputManifestDigest?: string;
   taskBookHash?: string;
   budget?: string;
+  /** 评分指标键（U-06）：`precision.<layer>`/`recall.<layer>`/`fp.<kind>`，值 0..1 或 null。 */
   score?: Record<string, number | null>;
+  /** 该臂评分归入的列（U-06）；缺省按回归列计。 */
+  column?: TrainingScoreColumn;
   state: TrainingArmState;
   knowledgeAnnotation?: 'disabled-by-arm';
   modelSelectionId?: string;
@@ -2205,6 +2436,8 @@ export interface TrainingRoundView {
   arms: TrainingArmView[];
   acceptance: Record<string, string>;
   classificationCoverage?: number;
+  /** R3 差异复盘逐条记录（U-04）：有记录时覆盖率由条目现算，旧数字字段仅作回退。 */
+  classificationItems?: TrainingClassificationItemView[];
   processAuditDone?: boolean;
   excludedFromCurve?: boolean;
   stopEvents: string[];
@@ -2212,6 +2445,8 @@ export interface TrainingRoundView {
   createdAt: string;
   revision: string;
   missingGates: string[];
+  /** 缺失闸的人读原因（U-01：ALS 未定夺时 H-12 带原因）。 */
+  gateReasons?: Record<string, string>;
 }
 
 /** 双臂计划时的冻结项：模型路由与评分器版本，双臂必须相同。 */
@@ -2231,6 +2466,8 @@ export interface TrainingArmBinding {
   modelSelectionId: string;
   modelRuntimeBundleDigest: string;
   scorerVersion: string;
+  /** U-06：评分列（baseline/regression/blind）；缺省按回归列计。 */
+  column?: TrainingScoreColumn;
 }
 
 /** R5 双臂差值：两臂同一指标分开出数，delta = on - off；缺一臂即为 null。 */
@@ -2238,4 +2475,77 @@ export interface TrainingArmDeltaView {
   off: number | null;
   on: number | null;
   delta: number | null;
+}
+
+/** U-06 评分列（与训练台账 SCORE_COLUMNS 同值，出处需求书 FR-012）。 */
+export type TrainingScoreColumn = 'baseline' | 'regression' | 'blind';
+
+/** U-06 分层主指标三层（EC / MR / Dynamic）。 */
+export type TrainingScoreLayer = 'EC' | 'MR' | 'Dynamic';
+
+/** U-06 三类误报：关键遗漏 / 虚构 / 重复。 */
+export type TrainingFalsePositiveKind = 'omission' | 'fabrication' | 'duplication';
+
+/** 一层一列的指标单元：缺数据即 null。 */
+export interface TrainingScoreMetricCell {
+  precision: number | null;
+  recall: number | null;
+}
+
+/** 一列的聚合结果：多臂同键取中位数，另带基线 hash 与评分器版本。 */
+export interface TrainingScoreColumnView {
+  armCount: number;
+  scoredArmCount: number;
+  baselineVersion: number;
+  baselineHashes: string[];
+  scorerVersions: string[];
+  layers: Record<TrainingScoreLayer, TrainingScoreMetricCell>;
+  falsePositives: Record<TrainingFalsePositiveKind, number | null>;
+}
+
+/** 门判定：阈值、结论与未达标项（逐层逐指标）。 */
+export interface TrainingScoreGateView {
+  precisionThreshold: number;
+  recallThreshold: number;
+  passed: boolean;
+  failures: string[];
+}
+
+/** U-06 评分报告：三列对照 + 分层指标 + 三类误报 + 阶段门/泛化门 + 缺数清单。 */
+export interface TrainingScoreReportView {
+  roundId: string;
+  columns: Record<TrainingScoreColumn, TrainingScoreColumnView>;
+  layers: TrainingScoreLayer[];
+  falsePositives: TrainingFalsePositiveKind[];
+  /** P2 阶段门（70%，回归列）。 */
+  gate: TrainingScoreGateView;
+  /** P3 泛化门（90%，盲测列）。 */
+  generalizationGate: TrainingScoreGateView;
+  missing: string[];
+}
+
+/** U-04 六分类（与训练台账 CLASSIFICATION_CATEGORIES 同值，出处需求书 FR-009）。 */
+export type TrainingClassificationCategory =
+  | 'project-exception'
+  | 'business-misjudgment'
+  | 'tool-bug'
+  | 'scoring-bug'
+  | 'template-issue'
+  | 'transferable-method';
+
+/** U-04 处置四类（与训练台账 CLASSIFICATION_DISPOSITIONS 同值）。 */
+export type TrainingClassificationDisposition =
+  | 'ticket'
+  | 'scorer-revision'
+  | 'project-scope'
+  | 'candidate';
+
+/** 一条差异复盘记录：六分类 + 处置去向 + 依据/目标 + 录用人时。 */
+export interface TrainingClassificationItemView {
+  itemId: string;
+  category: TrainingClassificationCategory;
+  disposition: TrainingClassificationDisposition;
+  evidenceRef?: string;
+  recordedAt: string;
+  recordedBy: string;
 }

@@ -73,6 +73,10 @@ test('WB-01: details are trimmed by viewer role and project permissions and list
   assert.deepEqual(view.roleGoals.map((goal) => goal.roleId), ['drafter']);
   assert.deepEqual(view.artifacts.map((artifact) => artifact.artifactId), ['a-1']);
   assert.deepEqual(view.removedKeys, ['roleGoals.reviewer', 'artifacts.a-2']);
+  // 不下发：越权的目标正文不出现在视图报文里（只剩 removedKeys 里的定位键）。
+  const json = JSON.stringify(view);
+  assert.ok(!json.includes('目标二'), 'trimmed role goal must not be sent in the view payload');
+  assert.ok(json.includes('drafter') && json.includes('目标一'), 'permitted goal stays visible');
 });
 
 test('WB-01: a targeted self-repair produces a new artifact version reachable from the old one', () => {

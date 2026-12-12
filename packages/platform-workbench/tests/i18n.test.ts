@@ -64,6 +64,23 @@ test('every chrome key has an English translation and run states localize withou
   assert.equal(runStateText(undefined, 'en-US'), '—');
 });
 
+test('I18-01: decision package copy is bilingual in the shell dictionary', () => {
+  const keys = [
+    'panel.decision.title',
+    'panel.decision.status.PENDING',
+    'panel.decision.status.DECIDED',
+    'panel.decision.blocked.counterEvidence',
+    'panel.decision.side.for',
+  ] as const;
+  for (const key of keys) {
+    const zh = t(key, 'zh-CN');
+    const en = t(key, 'en-US');
+    assert.notEqual(zh, key, `missing zh decision copy: ${key}`);
+    assert.notEqual(en, key, `missing en decision copy: ${key}`);
+    assert.notEqual(en, zh, `en decision copy must differ from zh: ${key}`);
+  }
+});
+
 test('WorkbenchPage.tsx has no NEW hardcoded CJK outside t() calls', async () => {
   const fs = await import('node:fs/promises');
   const source = await fs.readFile('src/client/WorkbenchPage.tsx', 'utf8');

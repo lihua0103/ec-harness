@@ -1,5 +1,7 @@
 # ADR-0010：G0 第 2、4、5、6 项按范围批准（开发阶段）
 
+> **历史代际，仅存档**（2026-12-08 评审包拷贝；权威文本在 `docs/` 原位；现行架构单一入口：[01-系统架构设计](../../../01-系统架构设计.md)）。
+
 日期：2026-12-08 · 状态：**已接受（开发阶段范围批准）；进入试点前须由登记册指定岗位各确认一次**；依据：[架构 G0 决策登记册](../ARCH-G0-DECISION-REGISTER-20261204.md)、[ADR-0006](ADR-0006-LEARNING-LOOP-AMENDMENT.md)、[架构核心设计](../DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md) §8.3、§11.4 第 1 项、[详细需求说明书](../DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md) ENG-07、KNW-08、KNW-09、REL-02。
 
 ## 1. 背景

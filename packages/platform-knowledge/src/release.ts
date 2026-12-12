@@ -2,11 +2,14 @@
  *  从 KnowledgeService 抽出的内聚簇：发布/撤回/回滚/列举/指针/单读。
  *  仅依赖 KnowledgeStore 与调用方主体，不触碰 capture 等核心写入路径；类方法委托到此处，行为不变。 */
 import { randomUUID } from 'node:crypto';
-import type { KnowledgeStore } from './store.js';
+import type { ImpactIndexScope, KnowledgeStore } from './store.js';
+import type { KnowledgeContext } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeReleaseEntry, KnowledgeReleasePointer, KnowledgeReleaseRecord } from './learning.js';
 import { validateRevocationCode, type RevocationCode } from './feedback.js';
+import { requestRevalidation, type FeedbackDeps } from './feedback-ledger.js';
 import { digest, identifier } from './schema.js';
+import { decideFormPromotion, formOfRecord, type KnowledgeForm } from './consumption/form-promotion.js';
 
 const TRUSTED_EVAL_REFERENCE = /^(?:sha256[:/-])?[a-f0-9]{64}$/i;
 
@@ -153,8 +156,11 @@ export function publishRelease(
   input: {
     pluginId: string;
     audience: string;
-    entries: Array<{ knowledgeId: string; revision: number }>;
+    /** KNW-18：条目可显式声明目标形态；高于记录派生形态的升级必须带 changeRef 走本发布路径。 */
+    entries: Array<{ knowledgeId: string; revision: number; form?: KnowledgeForm }>;
     evalReportRef?: string;
+    /** KNW-18：形态升级对应的软件变更引用（升级必填）。 */
+    changeRef?: string;
     expectedVersion: number;
   },
   /** H04-01：组织发布策略；缺省时按未签署处理（自动晋级失败关闭，缩减一律拒绝）。 */
@@ -181,6 +187,7 @@ export function publishRelease(
     throw new Error('RELEASE_VERSION_INVALID');
   const entries: KnowledgeReleaseEntry[] = [];
   const seen = new Set<string>();
+  const releaseId = randomUUID();
   for (const raw of input.entries) {
     if (typeof raw?.knowledgeId !== 'string' || !Number.isSafeInteger(raw?.revision) || raw.revision < 1)
       throw new Error('RELEASE_ENTRIES_INVALID');
@@ -191,7 +198,25 @@ export function publishRelease(
     if (record.scope !== 'plugin' || record.pluginId !== input.pluginId) throw new Error('RELEASE_ENTRY_PLUGIN_MISMATCH');
     if ((record.orgId ?? '') !== (principal.orgId ?? '') || (record.region ?? '') !== (principal.region ?? ''))
       throw new Error('RELEASE_ENTRY_TENANT_MISMATCH');
-    entries.push({ knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest });
+    // KNW-18：形态随清单记录；请求形态高于记录派生形态时必须经软件发布 + 变更引用，模型一律拒绝。
+    const recordedForm = formOfRecord(record);
+    let form: KnowledgeForm = recordedForm;
+    if (raw.form !== undefined) {
+      if (raw.form !== recordedForm) {
+        const promotion = decideFormPromotion({
+          knowledgeId: record.knowledgeId,
+          revision: record.revision,
+          from: recordedForm,
+          to: raw.form,
+          requester: principal.kind === 'operator' ? 'operator' : 'model',
+          releaseId,
+          ...(input.changeRef !== undefined ? { changeRef: input.changeRef } : {}),
+        });
+        if (!promotion.ok) throw new Error(`RELEASE_FORM_PROMOTION_DENIED:${promotion.code}`);
+      }
+      form = raw.form;
+    }
+    entries.push({ knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest, form });
   }
   // evalReportRef 的语义核验：形状合法只是第一层；引用必须命中本插件、本清单某条目已应用的
   // ACTIVATED 验证回执，否则只是一个无法核对的 64 位句柄。
@@ -228,7 +253,7 @@ export function publishRelease(
   };
   const manifestDigest = digest(manifestBody);
   const release: KnowledgeReleaseRecord = {
-    releaseId: randomUUID(),
+    releaseId,
     pluginId: input.pluginId,
     orgId: principal.orgId ?? '',
     region: principal.region ?? '',
@@ -247,6 +272,66 @@ export function publishRelease(
     store.releaseInsert(release);
     const pointer = store.releasePointerSwitch(input.pluginId, tenant, release.releaseId, manifestDigest, input.expectedVersion);
     return { release, pointer };
+  });
+}
+
+/** KNW-26：变更事件后持久化影响索引（有范围 + 待验证），并复用 feedback-ledger 的
+ *  REVALIDATION_REQUESTED 队列对受影响知识发重评请求——不新造第二条队列。
+ *  deps 只做存在性判定：条目在发布时已通过 ACTIVE/租户校验，撤回不改变其可见范围。 */
+function recordWithdrawalImpact(
+  store: KnowledgeStore,
+  principal: KnowledgePrincipal,
+  release: KnowledgeReleaseRecord,
+): void {
+  const context: KnowledgeContext = {
+    pluginId: release.pluginId,
+    orgId: release.orgId,
+    region: release.region,
+  };
+  const deps: FeedbackDeps = {
+    get: (_context, id, revision) => {
+      const record = revision === undefined ? store.get(id) : store.get(id, revision);
+      if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
+      return record;
+    },
+    visible: () => true,
+    ensureLearningEnabled: () => {},
+    autoRecallThreshold: undefined,
+  };
+  const createdAt = new Date().toISOString();
+  const tenant = { orgId: principal.orgId, region: principal.region };
+  store.transaction(() => {
+    for (const entry of release.entries) {
+      const record = store.get(entry.knowledgeId, entry.revision);
+      // 每个受影响知识的影响清单按「仍 CURRENT 且引用同一 knowledge@revision」逐条计算，
+      // 不能把清单级的并集平摊给所有条目。
+      const affectedReleaseIds = store
+        .releasesList(tenant, release.pluginId, { state: 'CURRENT' })
+        .filter((other) => other.releaseId !== release.releaseId
+          && other.entries.some((item) => item.knowledgeId === entry.knowledgeId && item.revision === entry.revision))
+        .map((other) => other.releaseId);
+      const scope: ImpactIndexScope = {
+        audiences: [release.audience],
+        regions: [release.region],
+        projects: record?.projectId !== undefined && record.projectId !== '' ? [record.projectId] : [],
+      };
+      store.impactIndexInsert({
+        impactId: randomUUID(),
+        knowledgeId: entry.knowledgeId,
+        revision: entry.revision,
+        changeKind: 'RELEASE_WITHDRAWN',
+        scope,
+        affectedReleaseIds,
+        status: 'PENDING_VALIDATION',
+        createdAt,
+      });
+      requestRevalidation(store, deps, context, principal, {
+        knowledgeId: entry.knowledgeId,
+        revision: entry.revision,
+        reasonCode: 'OUTDATED',
+        note: 'RELEASE_WITHDRAWN',
+      });
+    }
   });
 }
 
@@ -280,6 +365,7 @@ export function withdrawRelease(
     .releasesList({ orgId: principal.orgId, region: principal.region }, release.pluginId, { state: 'CURRENT' })
     .filter((other) => other.releaseId !== releaseId && other.entries.some((entry) => withdrawnKeys.has(`${entry.knowledgeId}@${entry.revision}`)))
     .map((other) => other.releaseId);
+  recordWithdrawalImpact(store, principal, release);
   return { releaseId, entries: release.entries, affectedReleases, code: parsedCode };
 }
 

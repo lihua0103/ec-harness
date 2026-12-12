@@ -1,4 +1,4 @@
-/** 完整性分母与就绪条件的持久化 schema（DLV-07）：两张 STRICT 表。
+/** 完整性分母与就绪条件的持久化 schema（DLV-07）：两张表（STRICT 已去掉：SQLite 专有，PG 不支持）。
  *  ready_conditions 存应用登记的带版本就绪条件，主键 (app_id, version)，登记即新版本、旧版本原样保留；
  *  required_json 是必需条目名数组，exceptions_json 是获准例外（item / reason / approvedBy / approvedAt）。
  *  readiness_observations 存工作按条目的观察，主键 (work_id, item, sequence)，只追加；
@@ -26,7 +26,7 @@ export const READINESS_SCHEMA_DDL = `
       registered_by TEXT NOT NULL,
       registered_at TEXT NOT NULL,
       PRIMARY KEY (app_id, version)
-    ) STRICT;
+    );
 
     -- 工作按条目的观察：同一 Work 同一条目逐次追加，sequence 从 1 递增。
     CREATE TABLE IF NOT EXISTS readiness_observations(
@@ -38,7 +38,7 @@ export const READINESS_SCHEMA_DDL = `
       actor TEXT NOT NULL,
       recorded_at TEXT NOT NULL,
       PRIMARY KEY (work_id, item, sequence)
-    ) STRICT;
+    );
 
     CREATE INDEX IF NOT EXISTS readiness_observations_work ON readiness_observations(work_id, item, sequence);
 `;

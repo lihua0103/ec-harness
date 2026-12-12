@@ -1,0 +1,221 @@
+/** 审计链：事件追加、链校验与导出。
+ *
+ *  从 pg-knowledge-store.ts 逐字搬移，逻辑与 SQL 未改。审计链按 ADR-0007 D7 保持 TEXT 原字节：
+ *  details/created_at 不转 jsonb/timestamptz；链头追加用 `SELECT ... ORDER BY sequence DESC LIMIT 1
+ *  FOR UPDATE` 锁行，空表首写与并发写靠 prev_hash 唯一索引兜底，冲突重试（架构 :657）。
+ */
+import { canonical } from '../../schema.js';
+import { AUDIT_GENESIS, auditEventHash } from '../../store.js';
+import type { PgKnowledgeConn } from './connection.js';
+
+const AUDIT_ANCHOR_INTERVAL = 128;
+
+function auditLegacyWatermark(conn: PgKnowledgeConn): number {
+  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'")[0];
+  return row ? Number(row.value) : 0;
+}
+
+function auditHighWater(conn: PgKnowledgeConn): number {
+  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")[0];
+  return row ? Number(row.value) : 0;
+}
+
+function readAuditChainHead(conn: PgKnowledgeConn): { headSequence: number; headHash: string | null; total: number } {
+  const row = conn.query('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1')[0];
+  const total = Number(conn.query('SELECT COUNT(*) AS n FROM knowledge_events')[0]?.n ?? 0);
+  const headHash = row
+    ? auditEventHash(String(row.prev_hash ?? AUDIT_GENESIS), String(row.id), Number(row.revision), String(row.operation), String(row.details), String(row.created_at))
+    : null;
+  return { headSequence: row ? Number(row.sequence) : 0, headHash, total };
+}
+
+function insertAuditAnchor(conn: PgKnowledgeConn, reason: string): void {
+  const head = readAuditChainHead(conn);
+  conn.execute('INSERT INTO knowledge_audit_anchors(head_sequence,head_hash,total,recorded_at,reason) VALUES(?,?,?,?,?)', [
+    head.headSequence, head.headHash, head.total, new Date().toISOString(), reason,
+  ]);
+}
+
+function isPrevHashConflict(error: unknown): boolean {
+  const candidate = error as { code?: string; constraint?: string } | undefined;
+  if (candidate?.code !== '23505') return false;
+  // v19：sequence 不再由 IDENTITY 分配（与 SQLite 同一显式分配口径）；并发下同序号会撞
+  // knowledge_events_sequence / 主键，与 prev_hash 分叉一样重试即可。
+  return !candidate.constraint
+    || candidate.constraint === 'knowledge_events_prev_hash'
+    || candidate.constraint === 'knowledge_events_sequence'
+    || candidate.constraint === 'knowledge_events_pkey';
+}
+
+/** 写时审计链：读链头与追加同一事务；链头用 `FOR UPDATE` 锁行，空表首写/并发分叉由 prev_hash
+ *  唯一索引兜底并重试。KNW-OOO-01 幂等短路：同 (org,id,revision,operation,details) 已落库直接返回。
+ *  v19（STG-08）：事件带租户键（取自所属修订），去重与写入都含 org_id；sequence 仍全局唯一，
+ *  审计链哈希输入不变。 */
+export function event(conn: PgKnowledgeConn, id: string, revision: number, operation: string, details: unknown): void {
+  const encoded = canonical(details);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      conn.transaction(() => {
+        const tenantRow = conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 1', [id, revision])[0];
+        const orgId = tenantRow?.org_id === null || tenantRow?.org_id === undefined ? 'default' : String(tenantRow.org_id);
+        const region = tenantRow?.region === null || tenantRow?.region === undefined ? 'default' : String(tenantRow.region);
+        const duplicate = conn.query('SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1', [
+          orgId, id, revision, operation, encoded,
+        ]);
+        if (duplicate.length > 0) return;
+        const prev = conn.query('SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1 FOR UPDATE')[0];
+        const prevHash = prev
+          ? auditEventHash(String(prev.prev_hash ?? AUDIT_GENESIS), String(prev.id), Number(prev.revision), String(prev.operation), String(prev.details), String(prev.created_at))
+          : AUDIT_GENESIS;
+        let now = new Date().toISOString();
+        if (prev && now <= String(prev.created_at)) {
+          const bumped = Date.parse(String(prev.created_at));
+          if (Number.isFinite(bumped)) now = new Date(bumped + 1).toISOString();
+        }
+        // v19：与 SQLite 同一序号分配口径——取「表内最大序号」与「只增高水位」较大者 +1。
+        // 并发同序号由 knowledge_events_sequence/主键唯一约束兜底并重试；删尾行后高水位挡住序号复用。
+        const highWater = Number(conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")[0]?.value ?? 0);
+        const maxSequence = Number(conn.query('SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events')[0]?.n ?? 0);
+        const sequence = Math.max(highWater, maxSequence) + 1;
+        conn.execute(
+          'INSERT INTO knowledge_events(org_id,region,sequence,id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?,?,?,?)',
+          [orgId, region, sequence, id, revision, operation, encoded, now, prevHash],
+        );
+        conn.execute(
+          `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)
+           ON CONFLICT(key) DO UPDATE SET value=excluded.value
+           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(excluded.value AS BIGINT)`,
+          [String(sequence)],
+        );
+        if (sequence % AUDIT_ANCHOR_INTERVAL === 0) insertAuditAnchor(conn, 'interval');
+      });
+      return;
+    } catch (error) {
+      if (attempt < conn.auditRetryLimit && isPrevHashConflict(error)) continue;
+      throw error;
+    }
+  }
+}
+
+export function verifyAuditChain(conn: PgKnowledgeConn): {
+  chainValid: boolean;
+  total: number;
+  breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }>;
+  problems: string[];
+  genesis: string;
+  legacyRows: number;
+  watermark: number;
+  headSequence: number;
+  anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null;
+  external: { configured: boolean; entries: number; live: number; missing: number[]; mismatched: number[]; superseded: number[]; problems: string[] };
+} {
+  const rows = conn.query('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC');
+  const watermark = auditLegacyWatermark(conn);
+  const breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }> = [];
+  const problems: string[] = [];
+  const computedBySequence = new Map<number, string>();
+  let runningHash = AUDIT_GENESIS;
+  let legacyRows = 0;
+  for (const row of rows) {
+    const computedHash = auditEventHash(
+      String(row.prev_hash ?? AUDIT_GENESIS), String(row.id), Number(row.revision), String(row.operation), String(row.details), String(row.created_at),
+    );
+    computedBySequence.set(Number(row.sequence), computedHash);
+    if (row.prev_hash === null) {
+      if (Number(row.sequence) <= watermark) {
+        legacyRows++;
+      } else {
+        problems.push('NULL_ANCHOR_AFTER_WATERMARK');
+        breaks.push({ sequence: Number(row.sequence), id: String(row.id), expectedPrevHash: runningHash, actualPrevHash: null });
+      }
+    } else if (String(row.prev_hash) !== runningHash) {
+      breaks.push({ sequence: Number(row.sequence), id: String(row.id), expectedPrevHash: runningHash, actualPrevHash: String(row.prev_hash) });
+    }
+    runningHash = computedHash;
+  }
+  const headSequence = rows.length ? Number(rows[rows.length - 1].sequence) : 0;
+  const total = rows.length;
+  const aggregate = conn.query('SELECT MAX(head_sequence) AS max_sequence, MAX(total) AS max_total, COUNT(*) AS n FROM knowledge_audit_anchors')[0];
+  let anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null = null;
+  if (Number(aggregate.n) > 0) {
+    const strictest = conn.query(
+      `SELECT anchor_id,head_sequence,head_hash,total FROM knowledge_audit_anchors
+       WHERE head_sequence=(SELECT MAX(head_sequence) FROM knowledge_audit_anchors)
+       ORDER BY total DESC, anchor_id DESC LIMIT 1`,
+    )[0];
+    anchor = {
+      anchorId: Number(strictest.anchor_id),
+      headSequence: Number(strictest.head_sequence),
+      headHash: strictest.head_hash === null ? null : String(strictest.head_hash),
+      total: Number(strictest.total),
+    };
+    if (headSequence < Number(aggregate.max_sequence ?? 0) || total < Number(aggregate.max_total ?? 0))
+      problems.push('TRUNCATED_BELOW_ANCHOR');
+    if (anchor.headSequence > 0 && anchor.headHash !== null) {
+      const current = computedBySequence.get(anchor.headSequence);
+      if (current === undefined) {
+        if (!problems.includes('TRUNCATED_BELOW_ANCHOR')) problems.push('TRUNCATED_BELOW_ANCHOR');
+      } else if (current !== anchor.headHash) {
+        problems.push('ANCHOR_HEAD_HASH_MISMATCH');
+      }
+    }
+  }
+  if (headSequence < auditHighWater(conn)) problems.push('TRUNCATED_BELOW_HIGH_WATER');
+  const uniqueState = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'")[0];
+  if (uniqueState?.value !== 'ok') problems.push('PREV_HASH_UNIQUE_INDEX_UNAVAILABLE');
+  return {
+    chainValid: breaks.length === 0 && problems.length === 0,
+    total,
+    breaks,
+    problems,
+    genesis: AUDIT_GENESIS,
+    legacyRows,
+    watermark,
+    headSequence,
+    anchor,
+    external: { configured: false, entries: 0, live: 0, missing: [], mismatched: [], superseded: [], problems: [] },
+  };
+}
+
+export function auditExport(conn: PgKnowledgeConn): Array<{
+  sequence: number;
+  id: string;
+  revision: number;
+  operation: string;
+  details: unknown;
+  createdAt: string;
+  prevHash: string | null;
+  computedHash: string;
+  ok: boolean;
+  legacy: boolean;
+}> {
+  const rows = conn.query('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC');
+  const watermark = auditLegacyWatermark(conn);
+  let runningHash = AUDIT_GENESIS;
+  const out: Array<{ sequence: number; id: string; revision: number; operation: string; details: unknown; createdAt: string; prevHash: string | null; computedHash: string; ok: boolean; legacy: boolean }> = [];
+  for (const row of rows) {
+    const computedHash = auditEventHash(
+      String(row.prev_hash ?? AUDIT_GENESIS), String(row.id), Number(row.revision), String(row.operation), String(row.details), String(row.created_at),
+    );
+    const legacy = row.prev_hash === null && Number(row.sequence) <= watermark;
+    const ok = row.prev_hash === null ? legacy : String(row.prev_hash) === runningHash;
+    out.push({
+      sequence: Number(row.sequence),
+      id: String(row.id),
+      revision: Number(row.revision),
+      operation: String(row.operation),
+      details: JSON.parse(String(row.details)),
+      createdAt: String(row.created_at),
+      prevHash: row.prev_hash === null ? null : String(row.prev_hash),
+      computedHash,
+      ok,
+      legacy,
+    });
+    runningHash = computedHash;
+  }
+  return out;
+}
+
+export function countEvents(conn: PgKnowledgeConn, id: string): number {
+  return Number(conn.query('SELECT COUNT(*) AS total FROM knowledge_events WHERE id=?', [id])[0]?.total ?? 0);
+}
