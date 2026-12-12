@@ -67,6 +67,9 @@
 | `GOVERNED_SUBJECT_REVISION_STALE` | 治理主体修订 CAS 冲突（并发撤权/恢复） | 409 |
 | `SESSION_SUBJECT_REVOKED` | 治理主体已撤权：创建、派发、提交一律拒绝（ADR-0014 §5） | 403 |
 | `MODEL_ROUTE_INVALID` | 角色级模型路由缺角色/模型/模型族字段（MDL-02） | 400 |
+| `ROLE_CARD_UNVERIFIED` | 未核验角色卡发起生产队形（ROL-08，部署注入核验读口后生效） | 403 |
+| `ORCHESTRATION_PLAN_REPAIR_REQUIRED` | 计划未过派发前校验，须按问题清单重出（ORC-12，前两次为可修复拒绝） | 422 |
+| `FORMATION_PLAN_ATTEMPT_INVALID` | 计划重出次数越界（ORC-12，只接受 0–2 的整数） | 400 |
 
 ## 4. 签署与生效
 

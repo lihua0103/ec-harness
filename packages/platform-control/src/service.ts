@@ -419,6 +419,9 @@ export interface ServiceOptions {
   /** ROL-06 战绩账 JSON 台账路径；缺省为控制库同目录的 track-records.json。
    *  独立文件、不升 PlatformStore schema 版本。 */
   trackRecordLedgerPath?: string;
+  /** ROL-08：角色卡核验读口。给出时队形启动逐角色校验，未核验角色卡以 ROLE_CARD_UNVERIFIED 拒绝；
+   *  缺省不启用（合成夹具与评测路径行为不变），生产装配由部署注入岗位字典的核验读口。 */
+  roleCardVerified?: (roleId: string) => boolean;
 }
 
 export interface RunArtifact {
@@ -1385,6 +1388,10 @@ export class PlatformControlService {
         return formationScenarioInput(scenario, plan);
       },
       scenarioById: (scenarioId) => this.registeredScenario(scenarioId),
+      // ORC-01：本 Work 已封存输入即证据可解析集合；无 Run 时为空集，计划只能引用场景输入工件
+      // 与计划内步骤号/产出。
+      workEvidenceRefs: (workId) => this.workEvidenceRefsOf(workId),
+      ...(options.roleCardVerified === undefined ? {} : { roleCardVerified: options.roleCardVerified }),
       defaultScenarioIdOf: (workId) => {
         const work = this.works.get(workId);
         const descriptor: ScenarioAwareDescriptor = this.registry.active(work.appId, work.appVersion).draft.descriptor;
@@ -5829,6 +5836,16 @@ export class PlatformControlService {
   /** 注册表里的场景；场景未登记返回 undefined，不抛（队形入口自行拒绝）。 */
   private registeredScenario(scenarioId: string): Scenario | undefined {
     return this.scenarioRegistry.has(scenarioId) ? this.scenarioRegistry.get(scenarioId) : undefined;
+  }
+  /** ORC-01：本 Work 已封存输入工件名的并集（取最近 100 个 Run 的 inputManifest）；没有即空数组，
+   *  不臆造证据。只读，不写库。 */
+  private workEvidenceRefsOf(workId: string): string[] {
+    const artifacts = new Set<string>();
+    const page = this.store.runsForWork(workId, 0, 100);
+    for (const run of page.items) {
+      for (const artifact of run.inputManifest?.artifacts ?? []) artifacts.add(artifact);
+    }
+    return [...artifacts];
   }
   /** 队形执行开关（部署装配一次性设置；运行期不翻动）。 */
   setFormationEnabled(enabled: boolean): void {

@@ -254,6 +254,10 @@ const errorStatus = (error: unknown): number => {
     if (error.code === 'KNOWLEDGE_LEGACY_CAPTURE_DISABLED') return 410;
     // ADR-0014 §5：治理拒绝是权限不足（403），后缀规则会把它误判成冲突（409）。
     if (error.code === 'SESSION_SUBJECT_REVOKED') return 403;
+    // ROL-08：未核验角色卡发起生产队形是权限不足，后缀规则会把它误判成冲突（409）。
+    if (error.code === 'ROLE_CARD_UNVERIFIED') return 403;
+    // ORC-12：计划须按问题清单重出是请求内容不成立（422），不是冲突。
+    if (error.code === 'ORCHESTRATION_PLAN_REPAIR_REQUIRED') return 422;
     if (/_NOT_FOUND$|_NOT_BOUND$/.test(error.code)) return 404;
     if (/_ACCESS_DENIED$|_AUTHORIZATION_DENIED$/.test(error.code)) return 403;
     if (/_TOO_LARGE$/.test(error.code)) return 413;

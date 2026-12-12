@@ -29,8 +29,8 @@ export interface ModelReview {
  *  modelReview 为可选模型审阅记录：给出时随回执留存；缺省时按既有门禁判定，不新增硬门。 */
 export interface ReleaseAdmissionInput {
   config: ReleaseTierConfig;
-  /** 只看合著结构里的独立评审声明，其余场景字段与本判定无关。 */
-  scenario: Pick<Scenario, 'coauthorStructure'>;
+  /** 只看合著结构里的独立评审声明与独立性约束，其余场景字段与本判定无关。 */
+  scenario: Pick<Scenario, 'coauthorStructure'> & Pick<Partial<Scenario>, 'independenceConstraints'>;
   /** 运行时战绩是否达标；缺省按 false 处理，不假设未计算出的战绩已达标。 */
   trackRecordMet?: boolean;
   /** QCP-05：可选模型审阅记录；只为留存与并列，不改变独立性判定。 */
@@ -64,13 +64,18 @@ const writingRoleIds = (structure: NonNullable<Scenario['coauthorStructure']>): 
 };
 
 /** 拼装放行档位输入：五入参取部署配置；独立性由场景是否声明「独立」评审推出（声明了、主笔信息在、
- *  且复核岗位不落在编写岗位上，按 `human-review`；未声明、主笔缺失或同岗自审按 `none`，不把模型
- *  审阅算作独立 QC）；trackRecordMet 缺省 false。纯函数，不改入参、不读时钟、无副作用。 */
+ *  且复核岗位不落在编写岗位上，按 `human-review`；未声明、主笔缺失、同岗自审或场景的独立性约束
+ *  明确声明「复核不必与编写岗位分离」，按 `none`，不把模型审阅算作独立 QC）；trackRecordMet 缺省
+ *  false。纯函数，不改入参、不读时钟、无副作用。 */
 export function releaseTierInputOf(input: ReleaseAdmissionInput): ReleaseTierInput {
   const structure = input.scenario.coauthorStructure;
   const reviewer = structure?.independentReview;
   const writingRoles = structure === undefined ? undefined : writingRoleIds(structure);
-  const independent = reviewer !== undefined && writingRoles !== undefined && !writingRoles.includes(reviewer.roleId);
+  const constraintsAllowSeparation = input.scenario.independenceConstraints?.reviewerMustDifferFromWritingRoles !== false;
+  const independent = reviewer !== undefined
+    && writingRoles !== undefined
+    && constraintsAllowSeparation
+    && !writingRoles.includes(reviewer.roleId);
   const independence: IndependenceMethod = independent ? 'human-review' : 'none';
   return {
     environment: input.config.environment,

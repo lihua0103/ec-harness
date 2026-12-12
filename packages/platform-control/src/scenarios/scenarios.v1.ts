@@ -68,6 +68,15 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     ],
     riskLevel: 'standard',
     defaultAutonomy: 'A1',
+    independenceConstraints: {
+      reviewerMustDifferFromWritingRoles: true,
+      reviewerMustBePeerRun: true,
+    },
+    knowledgePolicy: {
+      allowedTopics: [],
+      candidatesExcluded: true,
+      citationsRequired: true,
+    },
     notes: '合著结构照架构 §4.6 定稿逐行声明；岗位口径沿用角色基线，业务与 QA 核验后可调整。EDC 构建师（二期接 EDC 实现写法行）尚无岗位 ID，未列入允许角色。',
     verification: { status: 'pending' },
   },

@@ -43,7 +43,13 @@ export interface FormationStartInput {
   formationId?: string;
   /** 按步骤号注入的升级级别；未知步骤号忽略，缺省则所有步骤不带级别。 */
   escalationLevels?: Readonly<Record<string, string>>;
+  /** ORC-12：调用方对同一计划的第几次提交（0 起）。小于 2 时非法计划按可修复拒绝并给出下一
+   *  次提交号；达到 2 才降到已验合约的保守队形（带审计标注），不接受更大值。 */
+  planAttempt?: number;
 }
+
+/** ORC-12 的重出上限：两次修复机会之后转保守队形。 */
+export const PLAN_REPAIR_LIMIT = 2;
 
 /** 一次泵的结论：formations 为参与泵的活动队形数，launched/dispatched/failed 为累计计数，
  *  deferred 为绑定未决而推迟派发的步骤 Run 数（只计数，不算失败）。 */
@@ -95,6 +101,11 @@ export interface FormationServiceDeps extends FormationPortsDeps {
   ): boolean;
   /** 岗位字典查询（ORC-01 派发前校验）；未注入时按“岗位存在”放行。 */
   roleExists?(roleId: string): boolean;
+  /** ORC-01：该 Work 已封存输入的可解析证据集合（工件名）；未注入时不校验证据引用存在性。 */
+  workEvidenceRefs?(workId: string): readonly string[];
+  /** ROL-08：未经业务与 QA 核验的角色卡不得进生产队形；返回 true 表示已核验可用。
+   *  未注入时按“角色卡可用”放行（合成夹具与评测路径不受影响）。 */
+  roleCardVerified?(roleId: string): boolean;
   /** 按角色的上下文预算覆盖（ORC-11）；未注入时用文档化默认值。 */
   contextBudgetOverrides?: Readonly<Record<string, ContextBudgetConfig>>;
   /** 队形执行开关（部署配置 formation.enabled）；关闭时所有入口零操作。 */
@@ -205,6 +216,11 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
   /** 显式入口：开关、两道活动约束、定计划、计划入库、建队形、审计一拍完成，返回队形视图。 */
   const start = (workId: string, input: FormationStartInput, principal: Principal): FormationView => {
     if (!deps.enabled()) throw new PlatformError('FORMATION_DISABLED');
+    // ORC-12：计划重出次数必须是 0..2 的整数；入参非法先于任何状态检查被拒。
+    const planAttempt = input.planAttempt ?? 0;
+    if (!Number.isSafeInteger(planAttempt) || planAttempt < 0 || planAttempt > PLAN_REPAIR_LIMIT) {
+      throw new PlatformError('FORMATION_PLAN_ATTEMPT_INVALID', String(input.planAttempt));
+    }
     // 该 Work 有不带队形身份的活动 Run 即拒绝；队形步骤 Run（带身份）不算，普通 Run 互斥保留。
     const activeRun = deps.activeRunForWork(workId);
     if (activeRun !== undefined && formationIdentityOf(activeRun) === undefined) {
@@ -226,7 +242,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     // 标注随队形审计留存；缺可选信息与「会改变放行结论的缺口」分属不同处置，后者仍由决策门拒绝。
     const optionalGaps = optionalGapContinuation(optionalScenarioGaps(scenario));
     const formationId = input.formationId ?? `form-${randomUUID()}`;
-    const plan = input.plan ?? planFromScenario({ scenario, planId: `plan-${formationId}`, version: 1 });
+    let plan = input.plan ?? planFromScenario({ scenario, planId: `plan-${formationId}`, version: 1 });
     const formationKind = formationForScenario(scenario);
     // 角色上下限沿用场景侧稳定码（SCENARIO_ROLE_*），先于计划校验执行；计划校验只兜非角色问题。
     assertRoleBounds(
@@ -234,16 +250,53 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
       [...new Set(plan.steps.map((step) => step.roleId))],
       deps.roleExists ?? (() => true),
     );
-    // ORC-01：派发前重新校验计划（版本/步骤号/依赖/角色范围）；不通过即稳定码拒绝，不建队形。
-    const planCheck = validatePlan(plan, {
+    // ROL-08：未经业务与 QA 核验的角色卡不得进生产队形（部署注入核验读口后生效）。
+    if (deps.roleCardVerified !== undefined) {
+      for (const roleId of [...new Set(plan.steps.map((step) => step.roleId))]) {
+        if (!deps.roleCardVerified(roleId)) throw new PlatformError('ROLE_CARD_UNVERIFIED', roleId);
+      }
+    }
+    // ORC-01：派发前重新校验计划（版本/步骤号/依赖/角色范围/证据引用/完成条件）；不通过时按
+    // ORC-12 处置——调用方计划给两次修复机会，第三次降到已验合约的保守队形并留审计。
+    const planContext = {
       roleExists: deps.roleExists ?? (() => true),
       ...(scenario.allowedRoles === undefined ? {} : { allowedRoles: scenario.allowedRoles }),
-    });
+      ...(deps.workEvidenceRefs === undefined ? {} : { knownEvidenceRefs: deps.workEvidenceRefs(workId) }),
+      scenarioInputArtifacts: scenario.inputArtifacts,
+    };
+    let planCheck = validatePlan(plan, planContext);
     if (!planCheck.ok) {
-      throw new PlatformError(
-        'ORCHESTRATION_PLAN_INVALID',
-        planCheck.problems.map((problem) => `${problem.code}:${problem.stepId ?? '-'}`).join(','),
-      );
+      const rejected = planCheck.problems.map((problem) => `${problem.code}:${problem.stepId ?? '-'}`).join(',');
+      if (planAttempt < PLAN_REPAIR_LIMIT) {
+        deps.audit(principal.actorId, 'ORCHESTRATION_PLAN_REPAIR_REQUESTED', formationId, {
+          workId, scenarioId, planId: plan.planId, planVersion: plan.version,
+          attempt: planAttempt, nextAttempt: planAttempt + 1, problems: rejected,
+        });
+        throw new PlatformError('ORCHESTRATION_PLAN_REPAIR_REQUIRED', `${planAttempt + 1}:${rejected}`);
+      }
+      // 两次修复后仍不成计划：转已验合约的保守队形（按场景生成），计划未采用的事实入审计。
+      plan = planFromScenario({ scenario, planId: `plan-${formationId}`, version: 1 });
+      planCheck = validatePlan(plan, planContext);
+      if (!planCheck.ok) {
+        throw new PlatformError(
+          'ORCHESTRATION_PLAN_INVALID',
+          planCheck.problems.map((problem) => `${problem.code}:${problem.stepId ?? '-'}`).join(','),
+        );
+      }
+      deps.audit(principal.actorId, 'FORMATION_PLAN_FALLBACK_CONSERVATIVE', formationId, {
+        workId, scenarioId, rejectedProblems: rejected, planId: plan.planId, planVersion: plan.version,
+      });
+    }
+    // ORC-01：场景声明了输入工件但计划没有任何步骤消费它们时，如实标注证据缺口（不阻断草拟，
+    // 也不虚构映射），供编排者补证或提交待确认。
+    const declaredInputs = new Set(scenario.inputArtifacts);
+    const consumedInputs = plan.steps.some((step) =>
+      [...step.inputs, ...step.evidenceRefs].some((ref) => declaredInputs.has(ref)));
+    if (declaredInputs.size > 0 && !consumedInputs) {
+      deps.audit(principal.actorId, 'FORMATION_EVIDENCE_GAP_ANNOTATED', formationId, {
+        workId, scenarioId, planId: plan.planId, planVersion: plan.version,
+        unusedInputs: [...declaredInputs],
+      });
     }
     // 计划按 (planId, version) 不可变入库：已存在就复用，否则以本次摘要与规范文档落一版。
     if (deps.orchestrationPlanGet(plan.planId, plan.version) === undefined) {

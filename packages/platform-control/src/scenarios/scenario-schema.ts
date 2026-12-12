@@ -49,6 +49,26 @@ export interface ScenarioVerification {
   verifiedAt?: string;
 }
 
+/** 独立性约束（SCN-01 / 架构 §4.6）：复核岗位与编写岗位的分离要求，以及复核是否必须是
+ *  同 Work 的平级 Run。声明为 false 表示该场景不主张独立复核——放行判定按无独立 QC 处理，
+ *  不得由调用方口头保证独立性。 */
+export interface ScenarioIndependenceConstraints {
+  reviewerMustDifferFromWritingRoles: boolean;
+  reviewerMustBePeerRun: boolean;
+}
+
+/** 知识策略（SCN-01 / 架构 §4.6）：本场景允许的知识主题、候选知识的可用性与证据要求。
+ *  镜头只在此策略内组织既有适用性字段；候选一律不进生产检索，故 candidatesExcluded 缺省 true
+ *  且声明 false 按 SCENARIO_INVALID 拒绝（配置不能放宽知识诚实）。 */
+export interface ScenarioKnowledgePolicy {
+  allowedTopics: string[];
+  candidatesExcluded: boolean;
+  citationsRequired: boolean;
+}
+
+/** 知识策略里唯一允许的取值：候选不进生产检索（PLT-04 / SCN-01）。 */
+const CANDIDATES_EXCLUDED = true;
+
 export interface Scenario {
   id: string;
   /** 适用应用（appId 列表）。 */
@@ -71,6 +91,10 @@ export interface Scenario {
   defaultAutonomy?: AutonomyLevel;
   /** 场景预算声明（ORC-06 / NFR-13）：未声明时计划与降级判定沿用固定缺省倍数。 */
   budget?: ScenarioBudget;
+  /** 独立性约束（SCN-01）：未声明时放行判定按「有独立复核」的既有口径，缺口如实标注。 */
+  independenceConstraints?: ScenarioIndependenceConstraints;
+  /** 知识策略（SCN-01）：未声明时按全局保守默认（候选不进检索、要求引用），缺口如实标注。 */
+  knowledgePolicy?: ScenarioKnowledgePolicy;
   /** 待核验事项等说明；不编造未核验的事实。 */
   notes?: string;
   verification: ScenarioVerification;
@@ -85,8 +109,11 @@ export interface ScenarioBudget {
 
 const SCENARIO_KEYS = [
   'id', 'apps', 'inputArtifacts', 'deliverables', 'coauthorStructure', 'defaultFormation',
-  'requiredRoles', 'allowedRoles', 'riskLevel', 'defaultAutonomy', 'budget', 'notes', 'verification',
+  'requiredRoles', 'allowedRoles', 'riskLevel', 'defaultAutonomy', 'budget',
+  'independenceConstraints', 'knowledgePolicy', 'notes', 'verification',
 ] as const;
+const INDEPENDENCE_KEYS = ['reviewerMustDifferFromWritingRoles', 'reviewerMustBePeerRun'] as const;
+const KNOWLEDGE_POLICY_KEYS = ['allowedTopics', 'candidatesExcluded', 'citationsRequired'] as const;
 const COAUTHOR_KEYS = ['leadAuthor', 'contributions', 'independentReview'] as const;
 const LEAD_KEYS = ['roleId', 'section', 'experience'] as const;
 const CONTRIBUTION_KEYS = ['section', 'contributorRoles', 'arbitrationRole', 'experience', 'degradable'] as const;
@@ -236,9 +263,45 @@ export function parseScenario(value: unknown): Scenario {
     scenario.defaultAutonomy = value.defaultAutonomy as AutonomyLevel;
   }
   if (value.budget !== undefined) scenario.budget = parseBudget(value.budget);
+  if (value.independenceConstraints !== undefined) {
+    scenario.independenceConstraints = parseIndependenceConstraints(value.independenceConstraints);
+  }
+  if (value.knowledgePolicy !== undefined) scenario.knowledgePolicy = parseKnowledgePolicy(value.knowledgePolicy);
   if (value.notes !== undefined) scenario.notes = optionalText(value.notes, 'notes');
   return scenario;
 }
+
+/** 独立性约束解析：封闭键 + 两个布尔；缺任一字段即拒（独立性不能靠缺省猜）。 */
+const parseIndependenceConstraints = (value: unknown): ScenarioIndependenceConstraints => {
+  if (!isPlainObject(value)) fail('independenceConstraints');
+  closedKeys(value, INDEPENDENCE_KEYS, 'independenceConstraints');
+  for (const key of INDEPENDENCE_KEYS) {
+    if (typeof value[key] !== 'boolean') fail(`independenceConstraints.${key}`);
+  }
+  return {
+    reviewerMustDifferFromWritingRoles: value.reviewerMustDifferFromWritingRoles as boolean,
+    reviewerMustBePeerRun: value.reviewerMustBePeerRun as boolean,
+  };
+};
+
+/** 知识策略解析：封闭键 + 主题清单 + 两个布尔；候选不入生产检索是平台不变量，
+ *  声明 candidatesExcluded=false 直接拒绝，不因场景声明放宽知识诚实。 */
+const parseKnowledgePolicy = (value: unknown): ScenarioKnowledgePolicy => {
+  if (!isPlainObject(value)) fail('knowledgePolicy');
+  closedKeys(value, KNOWLEDGE_POLICY_KEYS, 'knowledgePolicy');
+  const allowedTopics = labelList(value.allowedTopics, 'knowledgePolicy.allowedTopics', 0);
+  for (const key of ['candidatesExcluded', 'citationsRequired'] as const) {
+    if (typeof value[key] !== 'boolean') fail(`knowledgePolicy.${key}`);
+  }
+  if (value.candidatesExcluded !== CANDIDATES_EXCLUDED) {
+    fail('knowledgePolicy.candidatesExcluded');
+  }
+  return {
+    allowedTopics,
+    candidatesExcluded: CANDIDATES_EXCLUDED,
+    citationsRequired: value.citationsRequired as boolean,
+  };
+};
 
 const BUDGET_KEYS = ['maxTokensPerStep', 'maxTotalTokens', 'maxWallMs'] as const;
 

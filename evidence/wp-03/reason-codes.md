@@ -1,10 +1,10 @@
 # 失败原因码集中登记（FAL-14）
 
 - schema：dsh.reason-code-registry/1
-- 生成时间：2026-12-12T11:29:41.891Z
-- gitHead：f26c83e510d71efeb6bdfe4a1a9621e3da52f492
+- 生成时间：2026-12-12T12:37:34.836Z
+- gitHead：36711af96e185279b7f557fa5c0811e1bbf0d1f2
 - 扫描范围：packages/*/src, plugins/*/src
-- 不同码总数：1408（18 个已登记于 G0 §3；G0 表中代码未出现 18 个）
+- 不同码总数：1411（21 个已登记于 G0 §3；G0 表中代码未出现 18 个）
 
 新增原因码必须先登记于 G0 登记册 §3，再用 `node scripts/reason-code-register.mjs build` 更新本清单。
 
@@ -50,33 +50,33 @@
 | `ANSWER_SINGLE_SELECT` | 否 |  |  | packages/platform-workbench/src/forms.ts:192 (error-arg) |
 | `API_ROUTE_NOT_FOUND` | 否 |  |  | packages/platform-control/src/http.ts:2359 (code-property) |
 | `APP_ACCOUNTABILITY_INCOMPLETE` | 否 |  |  | packages/platform-control/src/registry.ts:193 (error-arg)<br>packages/platform-control/src/registry.ts:196 (error-arg)<br>packages/platform-control/src/registry.ts:199 (error-arg)<br>packages/platform-control/src/registry.ts:205 (error-arg) |
-| `APP_APPROVAL_DIGEST_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:2369 (error-arg)<br>packages/platform-control/src/service.ts:2995 (error-arg) |
-| `APP_APPROVAL_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:2373 (error-arg)<br>packages/platform-control/src/service.ts:2381 (error-arg)<br>packages/platform-control/src/service.ts:2385 (error-arg)<br>packages/platform-control/src/service.ts:2440 (error-arg) |
-| `APP_APPROVAL_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:2437 (error-arg) |
-| `APP_APPROVAL_SEPARATION_OF_DUTIES` | 否 |  |  | packages/platform-control/src/service.ts:2376 (error-arg) |
-| `APP_DEFAULT_RELEASE_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:3162 (error-arg)<br>packages/platform-control/src/service.ts:4470 (error-arg)<br>packages/platform-control/src/service.ts:4720 (error-arg) |
-| `APP_DEFAULT_REVISION_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4213 (error-arg) |
-| `APP_DEFAULT_REVISION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:3165 (error-arg)<br>packages/platform-control/src/service.ts:3175 (error-arg)<br>packages/platform-control/src/service.ts:4241 (error-arg) |
+| `APP_APPROVAL_DIGEST_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:2376 (error-arg)<br>packages/platform-control/src/service.ts:3002 (error-arg) |
+| `APP_APPROVAL_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:2380 (error-arg)<br>packages/platform-control/src/service.ts:2388 (error-arg)<br>packages/platform-control/src/service.ts:2392 (error-arg)<br>packages/platform-control/src/service.ts:2447 (error-arg) |
+| `APP_APPROVAL_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:2444 (error-arg) |
+| `APP_APPROVAL_SEPARATION_OF_DUTIES` | 否 |  |  | packages/platform-control/src/service.ts:2383 (error-arg) |
+| `APP_DEFAULT_RELEASE_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:3169 (error-arg)<br>packages/platform-control/src/service.ts:4477 (error-arg)<br>packages/platform-control/src/service.ts:4727 (error-arg) |
+| `APP_DEFAULT_REVISION_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4220 (error-arg) |
+| `APP_DEFAULT_REVISION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:3172 (error-arg)<br>packages/platform-control/src/service.ts:3182 (error-arg)<br>packages/platform-control/src/service.ts:4248 (error-arg) |
 | `APP_DESCRIPTOR_INVALID` | 否 |  |  | packages/platform-control/src/input-schema.ts:35 (error-arg)<br>packages/platform-control/src/input-schema.ts:38 (error-arg)<br>packages/platform-control/src/input-schema.ts:41 (error-arg)<br>packages/platform-control/src/input-schema.ts:44 (error-arg)<br>packages/platform-control/src/input-schema.ts:49 (error-arg)<br>packages/platform-control/src/input-schema.ts:53 (error-arg)<br>packages/platform-control/src/input-schema.ts:59 (error-arg)<br>packages/platform-control/src/input-schema.ts:62 (error-arg)<br>packages/platform-control/src/input-schema.ts:65 (error-arg)<br>packages/platform-control/src/registry.ts:75 (error-arg)<br>packages/platform-control/src/registry.ts:86 (error-arg)<br>packages/platform-control/src/registry.ts:127 (error-arg)<br>packages/platform-control/src/registry.ts:132 (error-arg)<br>packages/platform-control/src/registry.ts:136 (error-arg)<br>packages/platform-control/src/registry.ts:138 (error-arg)<br>packages/platform-control/src/registry.ts:142 (error-arg)<br>packages/platform-control/src/registry.ts:145 (error-arg)<br>packages/platform-control/src/registry.ts:149 (error-arg)<br>packages/platform-control/src/registry.ts:153 (error-arg)<br>packages/platform-control/src/registry.ts:160 (error-arg)<br>packages/platform-control/src/registry.ts:166 (error-arg)<br>packages/platform-control/src/registry.ts:171 (error-arg)<br>packages/platform-control/src/registry.ts:174 (error-arg)<br>packages/platform-control/src/registry.ts:179 (error-arg)<br>packages/platform-control/src/registry.ts:182 (error-arg)<br>packages/platform-control/src/registry.ts:241 (error-arg)<br>packages/platform-control/src/registry.ts:258 (error-arg)<br>packages/platform-control/src/registry.ts:261 (error-arg)<br>packages/platform-control/src/registry.ts:266 (error-arg)<br>packages/platform-control/src/release-manifest.ts:58 (error-arg)<br>packages/platform-control/src/release-manifest.ts:68 (error-arg)<br>packages/platform-control/src/release-manifest.ts:76 (error-arg)<br>packages/platform-control/src/release-manifest.ts:79 (error-arg)<br>packages/platform-control/src/release-manifest.ts:85 (error-arg)<br>packages/platform-control/src/release-manifest.ts:159 (error-arg)<br>packages/platform-control/src/release-manifest.ts:165 (error-arg)<br>packages/platform-control/src/release-manifest.ts:169 (error-arg) |
 | `APP_ISSUE_BUSINESS_KEYS_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:298 (error-arg)<br>packages/platform-control/src/review/issue-business-key-policy.ts:18 (error-arg)<br>packages/platform-control/src/review/issue-ledger-service.ts:22 (error-arg)<br>packages/platform-control/src/review/issue-ledger-service.ts:26 (error-arg) |
 | `APP_ISSUE_CATEGORIES_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:304 (error-arg)<br>packages/platform-control/src/registry.ts:309 (error-arg)<br>packages/platform-control/src/review/issue-business-key-policy.ts:25 (error-arg)<br>packages/platform-control/src/review/issue-business-key-policy.ts:29 (error-arg) |
-| `APP_NOT_FOUND` | 否 |  |  | packages/platform-control/src/registry.ts:469 (error-arg)<br>packages/platform-control/src/service.ts:3517 (error-arg) |
+| `APP_NOT_FOUND` | 否 |  |  | packages/platform-control/src/registry.ts:469 (error-arg)<br>packages/platform-control/src/service.ts:3524 (error-arg) |
 | `APP_PROVENANCE_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:319 (error-arg)<br>packages/platform-control/src/registry.ts:324 (error-arg)<br>packages/platform-control/src/registry.ts:329 (error-arg)<br>packages/platform-control/src/registry.ts:334 (error-arg)<br>packages/platform-control/src/registry.ts:340 (error-arg) |
 | `APP_RECORD_CHANGED` | 否 |  |  | packages/platform-control/src/pg/store/work-crud.ts:78 (error-arg)<br>packages/platform-control/src/registry.ts:481 (error-arg)<br>packages/platform-control/src/store.ts:2177 (error-arg) |
-| `APP_RELEASE_APPROVAL_EXPIRED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:70 (code-property)<br>packages/platform-control/src/service.ts:2998 (error-arg) |
-| `APP_RELEASE_BANNED` | 否 |  |  | packages/platform-control/src/service.ts:7466 (error-arg)<br>packages/platform-control/src/service.ts:9407 (error-arg) |
+| `APP_RELEASE_APPROVAL_EXPIRED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:70 (code-property)<br>packages/platform-control/src/service.ts:3005 (error-arg) |
+| `APP_RELEASE_BANNED` | 否 |  |  | packages/platform-control/src/service.ts:7483 (error-arg)<br>packages/platform-control/src/service.ts:9424 (error-arg) |
 | `APP_RELEASE_CAPABILITIES_REQUIRED` | 否 |  |  | packages/platform-control/src/registry.ts:283 (error-arg) |
 | `APP_RELEASE_CONFLICT` | 否 |  |  | packages/platform-control/src/registry.ts:444 (error-arg) |
 | `APP_RELEASE_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:239 (error-arg) |
-| `APP_RELEASE_NOT_ACTIVE` | 否 |  |  | packages/platform-control/src/registry.ts:488 (error-arg)<br>packages/platform-control/src/service.ts:2367 (error-arg)<br>packages/platform-control/src/service.ts:3158 (error-arg)<br>packages/platform-control/src/service.ts:4216 (error-arg)<br>packages/platform-control/src/service.ts:5172 (error-arg)<br>packages/platform-control/src/service.ts:7493 (error-arg) |
-| `APP_RELEASE_NOT_APPROVED` | 否 |  |  | packages/platform-control/src/service.ts:2992 (error-arg) |
+| `APP_RELEASE_NOT_ACTIVE` | 否 |  |  | packages/platform-control/src/registry.ts:488 (error-arg)<br>packages/platform-control/src/service.ts:2374 (error-arg)<br>packages/platform-control/src/service.ts:3165 (error-arg)<br>packages/platform-control/src/service.ts:4223 (error-arg)<br>packages/platform-control/src/service.ts:5179 (error-arg)<br>packages/platform-control/src/service.ts:7510 (error-arg) |
+| `APP_RELEASE_NOT_APPROVED` | 否 |  |  | packages/platform-control/src/service.ts:2999 (error-arg) |
 | `APP_RELEASE_PLAN_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:406 (error-arg) |
 | `APP_RELEASE_PROVIDERS_REQUIRED` | 否 |  |  | packages/platform-control/src/registry.ts:286 (error-arg) |
-| `APP_RELEASE_REVOKED` | 否 |  |  | packages/platform-control/src/registry.ts:416 (error-arg)<br>packages/platform-control/src/service.ts:9418 (error-arg) |
+| `APP_RELEASE_REVOKED` | 否 |  |  | packages/platform-control/src/registry.ts:416 (error-arg)<br>packages/platform-control/src/service.ts:9435 (error-arg) |
 | `APP_REQUIRED_ROLES_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:220 (error-arg)<br>packages/platform-control/src/registry.ts:225 (error-arg) |
 | `APP_REQUIRED_ROLES_MISSING` | 否 |  |  | packages/platform-control/src/registry.ts:216 (error-arg) |
 | `APP_ROLE_UNKNOWN` | 否 |  |  | packages/platform-control/src/registry.ts:228 (error-arg)<br>packages/platform-control/src/registry.ts:234 (error-arg) |
-| `APP_ROLLBACK_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3154 (error-arg)<br>packages/platform-control/src/service.ts:3156 (error-arg) |
+| `APP_ROLLBACK_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3161 (error-arg)<br>packages/platform-control/src/service.ts:3163 (error-arg) |
 | `APP_SCENARIO_UNKNOWN` | 否 |  |  | packages/platform-control/src/registry.ts:209 (error-arg) |
 | `APP_STATE_INVALID` | 否 |  |  | packages/platform-control/src/registry.ts:494 (error-arg) |
 | `APP_UPGRADE_GATE_BLOCKED` | 否 |  |  | packages/platform-control/src/release/upgrade-gate.ts:130 (error-arg) |
@@ -122,7 +122,7 @@
 | `ASSET_CATALOG_RETIRED` | 否 |  |  | packages/platform-control/src/enterprise/asset-catalog.ts:100 (error-arg) |
 | `ASSET_ID_INVALID` | 否 |  |  | packages/platform-knowledge/src/pg/store/templates.ts:22 (error-arg)<br>packages/platform-knowledge/src/store.ts:3307 (error-arg) |
 | `AUDIT_EXPORT_RANGE_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:1465 (error-arg) |
-| `AUDIT_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/audit-routes.ts:124 (error-arg)<br>packages/platform-control/src/service.ts:7071 (error-arg) |
+| `AUDIT_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/audit-routes.ts:124 (error-arg)<br>packages/platform-control/src/service.ts:7088 (error-arg) |
 | `AUTO_DISPOSITION_BASIS_REQUIRED` | 否 |  |  | packages/platform-control/src/autonomy/auto-disposition-recorder.ts:105 (error-arg) |
 | `AUTONOMY_AUDIT_EVENT_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/audit-recorder.ts:28 (error-arg)<br>packages/platform-control/src/autonomy/auto-disposition-recorder.ts:87 (error-arg) |
 | `AUTONOMY_AUDIT_EXTRA_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/audit-recorder.ts:77 (error-arg)<br>packages/platform-control/src/autonomy/audit-recorder.ts:80 (error-arg) |
@@ -146,7 +146,7 @@
 | `BINDING_SESSION_REQUIRED` | 否 |  |  | packages/platform-workbench/src/work-context.ts:214 (error-arg) |
 | `BINDING_WORKSPACE_REQUIRED` | 否 |  |  | packages/platform-workbench/src/client/WorkbenchPage.tsx:5263 (error-arg)<br>packages/platform-workbench/src/work-context.ts:213 (error-arg) |
 | `BUDGET_AMOUNT_INVALID` | 否 |  |  | packages/platform-runtime/src/execution-limits/budget-ledger.ts:63 (error-arg) |
-| `BUDGET_EXHAUSTED` | 是 | 预算耗尽 | 429 | packages/platform-control/src/fault/fault-catalog.ts:96 (code-property)<br>packages/platform-control/src/service.ts:9658 (error-arg) |
+| `BUDGET_EXHAUSTED` | 是 | 预算耗尽 | 429 | packages/platform-control/src/fault/fault-catalog.ts:96 (code-property)<br>packages/platform-control/src/service.ts:9675 (error-arg) |
 | `BUDGET_EXTENSION_UNAUDITED` | 否 |  |  | packages/platform-runtime/src/execution-limits/budget-ledger.ts:187 (error-arg)<br>packages/platform-runtime/src/execution-limits/budget-ledger.ts:191 (error-arg) |
 | `BUDGET_SCOPE_ALREADY_RESERVED` | 否 |  |  | packages/platform-runtime/src/execution-limits/budget-ledger.ts:149 (error-arg) |
 | `BUILD_REQUIRED` | 否 |  |  | plugins/dm-participants/src/index.ts:521 (error-arg)<br>plugins/dm-participants/src/index.ts:586 (error-arg)<br>plugins/dm-participants/src/index.ts:619 (error-arg)<br>plugins/dm-participants/src/index.ts:640 (error-arg) |
@@ -156,7 +156,7 @@
 | `BULK_FILE_NOT_FOUND` | 否 |  |  | plugins/dm-dvp/src/input.ts:435 (error-arg)<br>plugins/dm-dvp/src/input.ts:436 (error-arg) |
 | `BULK_FILE_TOO_LARGE` | 否 |  |  | plugins/dm-dvp/src/input.ts:437 (error-arg) |
 | `BULK_REF_OUTSIDE_DIRECTORY` | 否 |  |  | plugins/dm-dvp/src/input.ts:433 (error-arg) |
-| `CANCEL_TIMEOUT_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:1259 (error-arg) |
+| `CANCEL_TIMEOUT_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:1262 (error-arg) |
 | `CANDIDATE_FREEZE_INVALID` | 否 |  |  | packages/platform-control/src/workbench-deploy.ts:261 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:276 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:282 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:288 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:305 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:309 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:311 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:370 (error-arg)<br>packages/platform-control/src/workbench-deploy.ts:378 (error-arg) |
 | `CANDIDATE_FREEZE_SECRET_LEAK` | 否 |  |  | packages/platform-control/src/workbench-deploy.ts:270 (error-arg) |
 | `CANDIDATE_PROVENANCE_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/delivery/candidate-provenance-model.ts:388 (error-arg)<br>packages/platform-control/src/delivery/candidate-provenance-model.ts:394 (error-arg)<br>packages/platform-control/src/delivery/candidate-provenance-routes.ts:60 (error-arg)<br>packages/platform-control/src/delivery/candidate-provenance-service.ts:66 (error-arg)<br>packages/platform-control/src/delivery/candidate-provenance-service.ts:71 (error-arg) |
@@ -164,7 +164,7 @@
 | `CANDIDATE_PROVENANCE_ROW_INVALID` | 否 |  |  | packages/platform-control/src/delivery/candidate-provenance-store.ts:39 (error-arg)<br>packages/platform-control/src/delivery/candidate-provenance-store.ts:42 (error-arg) |
 | `CANDIDATE_PROVENANCE_RUN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/delivery/candidate-provenance-service.ts:106 (error-arg) |
 | `CAPTURE_EMPTY_DIFF_REFUSED` | 否 |  |  | plugins/dm-dvp/src/index.ts:220 (error-arg) |
-| `CATALOG_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4417 (error-arg)<br>packages/platform-control/src/service.ts:4419 (error-arg) |
+| `CATALOG_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4424 (error-arg)<br>packages/platform-control/src/service.ts:4426 (error-arg) |
 | `CELL_REFERENCE_DUPLICATE` | 否 |  |  | packages/platform-workbook/src/index.js:249 (error-arg)<br>packages/platform-workbook/src/index.js:314 (error-arg)<br>packages/platform-workbook/src/index.ts:183 (error-arg)<br>packages/platform-workbook/src/index.ts:230 (error-arg) |
 | `CELL_REFERENCE_INVALID` | 否 |  |  | packages/platform-workbook/src/index.js:27 (error-arg)<br>packages/platform-workbook/src/index.js:30 (error-arg)<br>packages/platform-workbook/src/index.js:254 (error-arg)<br>packages/platform-workbook/src/index.js:303 (error-arg)<br>packages/platform-workbook/src/index.js:312 (error-arg)<br>packages/platform-workbook/src/index.js:349 (error-arg)<br>packages/platform-workbook/src/index.js:352 (error-arg)<br>packages/platform-workbook/src/index.js:358 (error-arg)<br>packages/platform-workbook/src/index.ts:22 (error-arg)<br>packages/platform-workbook/src/index.ts:24 (error-arg)<br>packages/platform-workbook/src/index.ts:185 (error-arg)<br>packages/platform-workbook/src/index.ts:223 (error-arg)<br>packages/platform-workbook/src/index.ts:229 (error-arg)<br>packages/platform-workbook/src/index.ts:256 (error-arg)<br>packages/platform-workbook/src/index.ts:258 (error-arg)<br>packages/platform-workbook/src/index.ts:263 (error-arg) |
 | `CELL_TOO_LARGE` | 否 |  |  | packages/platform-workbook/src/index.js:275 (error-arg)<br>packages/platform-workbook/src/index.js:325 (error-arg)<br>packages/platform-workbook/src/index.js:337 (error-arg)<br>packages/platform-workbook/src/index.js:401 (error-arg)<br>packages/platform-workbook/src/index.ts:200 (error-arg)<br>packages/platform-workbook/src/index.ts:236 (error-arg)<br>packages/platform-workbook/src/index.ts:246 (error-arg)<br>packages/platform-workbook/src/index.ts:295 (error-arg) |
@@ -215,8 +215,8 @@
 | `DECISION_PACKAGE_QUERY_INVALID` | 否 |  |  | packages/platform-control/src/decision-package-store.ts:185 (error-arg)<br>packages/platform-control/src/decision-package-store.ts:188 (error-arg)<br>packages/platform-control/src/http.ts:363 (error-arg)<br>packages/platform-control/src/pg/store/formation-decision.ts:464 (error-arg)<br>packages/platform-control/src/pg/store/formation-decision.ts:467 (error-arg) |
 | `DECISION_PACKAGE_RUN_REQUIRED` | 否 |  |  | packages/platform-control/src/autonomy/decision-package-flow.ts:199 (error-arg) |
 | `DECISION_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/decision-package-service.ts:198 (error-arg) |
-| `DECISION_POLICY_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/decision-policy.ts:51 (error-arg)<br>packages/platform-control/src/fault/fault-catalog.ts:116 (code-property)<br>packages/platform-control/src/pg/store/formation-decision.ts:424 (error-arg)<br>packages/platform-control/src/service.ts:2814 (error-arg)<br>packages/platform-control/src/store.ts:3577 (error-arg)<br>packages/platform-runtime/src/decision/decision-policy.ts:45 (error-arg) |
-| `DECISION_POLICY_VERSION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:2818 (error-arg) |
+| `DECISION_POLICY_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/decision-policy.ts:51 (error-arg)<br>packages/platform-control/src/fault/fault-catalog.ts:116 (code-property)<br>packages/platform-control/src/pg/store/formation-decision.ts:424 (error-arg)<br>packages/platform-control/src/service.ts:2821 (error-arg)<br>packages/platform-control/src/store.ts:3577 (error-arg)<br>packages/platform-runtime/src/decision/decision-policy.ts:45 (error-arg) |
+| `DECISION_POLICY_VERSION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:2825 (error-arg) |
 | `DECISION_WAIT_POLICY_INVALID` | 否 |  |  | packages/platform-runtime/src/decision/decision-package.ts:142 (error-arg) |
 | `DEFECT_PATTERN_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/review/defect-pattern.ts:71 (error-arg)<br>packages/platform-control/src/review/defect-pattern.ts:74 (error-arg) |
 | `DEFECT_PATTERN_NOTE_REQUIRED` | 否 |  |  | packages/platform-control/src/review/defect-pattern.ts:98 (error-arg) |
@@ -237,14 +237,14 @@
 | `DELIVERY_MANIFEST_MISMATCH` | 否 |  |  | packages/platform-viz/src/deliver.ts:104 (error-arg) |
 | `DELIVERY_METADATA_MISMATCH` | 否 |  |  | packages/platform-viz/src/deliver.ts:171 (error-arg) |
 | `DELIVERY_NOT_PUBLISHED` | 否 |  |  | packages/platform-viz/src/deliver.ts:124 (error-arg) |
-| `DELIVERY_PACKAGE_APPROVAL_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:3333 (error-arg) |
-| `DELIVERY_PACKAGE_INVALID` | 否 |  |  | packages/platform-control/src/delivery.ts:20 (error-arg)<br>packages/platform-control/src/delivery.ts:22 (error-arg)<br>packages/platform-control/src/delivery.ts:152 (error-arg)<br>packages/platform-control/src/service.ts:3315 (error-arg)<br>packages/platform-control/src/service.ts:3318 (error-arg)<br>packages/platform-control/src/service.ts:3320 (error-arg)<br>packages/platform-control/src/service.ts:3325 (error-arg) |
-| `DELIVERY_PACKAGE_NOT_FOUND` | 否 |  |  | packages/platform-control/src/delivery.ts:91 (error-arg)<br>packages/platform-control/src/delivery.ts:155 (error-arg)<br>packages/platform-control/src/delivery/delivery-facts-service.ts:239 (error-arg)<br>packages/platform-control/src/service.ts:3362 (error-arg) |
-| `DELIVERY_PACKAGE_NOT_SUCCEEDED` | 否 |  |  | packages/platform-control/src/service.ts:3321 (error-arg) |
+| `DELIVERY_PACKAGE_APPROVAL_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:3340 (error-arg) |
+| `DELIVERY_PACKAGE_INVALID` | 否 |  |  | packages/platform-control/src/delivery.ts:20 (error-arg)<br>packages/platform-control/src/delivery.ts:22 (error-arg)<br>packages/platform-control/src/delivery.ts:152 (error-arg)<br>packages/platform-control/src/service.ts:3322 (error-arg)<br>packages/platform-control/src/service.ts:3325 (error-arg)<br>packages/platform-control/src/service.ts:3327 (error-arg)<br>packages/platform-control/src/service.ts:3332 (error-arg) |
+| `DELIVERY_PACKAGE_NOT_FOUND` | 否 |  |  | packages/platform-control/src/delivery.ts:91 (error-arg)<br>packages/platform-control/src/delivery.ts:155 (error-arg)<br>packages/platform-control/src/delivery/delivery-facts-service.ts:239 (error-arg)<br>packages/platform-control/src/service.ts:3369 (error-arg) |
+| `DELIVERY_PACKAGE_NOT_SUCCEEDED` | 否 |  |  | packages/platform-control/src/service.ts:3328 (error-arg) |
 | `DELIVERY_PACKAGE_REASON_REQUIRED` | 否 |  |  | packages/platform-control/src/delivery.ts:106 (error-arg) |
 | `DELIVERY_PACKAGE_REVISION_STALE` | 否 |  |  | packages/platform-control/src/delivery.ts:162 (error-arg) |
 | `DELIVERY_PACKAGE_STATE` | 否 |  |  | packages/platform-control/src/delivery.ts:157 (error-arg) |
-| `DELIVERY_PACKAGE_SUPERSEDE_INVALID` | 否 |  |  | packages/platform-control/src/delivery.ts:124 (error-arg)<br>packages/platform-control/src/delivery.ts:127 (error-arg)<br>packages/platform-control/src/delivery.ts:132 (error-arg)<br>packages/platform-control/src/service.ts:3454 (error-arg) |
+| `DELIVERY_PACKAGE_SUPERSEDE_INVALID` | 否 |  |  | packages/platform-control/src/delivery.ts:124 (error-arg)<br>packages/platform-control/src/delivery.ts:127 (error-arg)<br>packages/platform-control/src/delivery.ts:132 (error-arg)<br>packages/platform-control/src/service.ts:3461 (error-arg) |
 | `DELIVERY_PRIMARY_PAGE_INVALID` | 否 |  |  | packages/platform-viz/src/deliver.ts:78 (error-arg)<br>packages/platform-viz/src/deliver.ts:146 (error-arg) |
 | `DELIVERY_RELEASE_WITHDRAWN` | 否 |  |  | packages/platform-control/src/delivery.ts:59 (error-arg) |
 | `DELIVERY_ROOT_MISMATCH` | 否 |  |  | packages/platform-viz/src/deliver.ts:82 (error-arg) |
@@ -276,8 +276,8 @@
 | `DIFF_MANIFEST_NOT_FOUND` | 否 |  |  | plugins/dm-dvp/src/index.ts:145 (error-arg) |
 | `DIFF_MANIFEST_OUTSIDE_DIRECTORY` | 否 |  |  | plugins/dm-dvp/src/index.ts:139 (error-arg) |
 | `DIRECTORY_NOT_FOUND` | 否 |  |  | plugins/dm-dvp/src/index.ts:857 (error-arg)<br>plugins/dm-dvp/src/index.ts:1431 (error-arg)<br>plugins/dm-dvp/src/inputs.ts:136 (error-arg)<br>plugins/dm-dvp/src/parse.ts:61 (error-arg)<br>plugins/dm-dvp/src/write.ts:549 (error-arg) |
-| `DISPATCH_BINDING_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:7723 (error-arg) |
-| `DISPATCH_FAILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:50 (code-property)<br>packages/platform-control/src/service.ts:3871 (code-property) |
+| `DISPATCH_BINDING_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:7740 (error-arg) |
+| `DISPATCH_FAILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:50 (code-property)<br>packages/platform-control/src/service.ts:3878 (code-property) |
 | `DISPUTE_ROUNDS_INVALID` | 否 |  |  | packages/platform-runtime/src/repair/dispute-levels.ts:105 (error-arg) |
 | `DOCUMENT_PAYLOAD_TOO_LARGE` | 否 |  |  | plugins/dm-dvp/src/input.ts:360 (error-arg) |
 | `DOMAIN_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:1815 (error-arg)<br>packages/platform-control/src/session-bindings.ts:28 (error-arg)<br>packages/platform-control/src/session-bindings.ts:44 (error-arg)<br>packages/platform-control/src/session-bindings.ts:45 (error-arg)<br>packages/platform-control/src/session-bindings.ts:49 (error-arg)<br>packages/platform-control/src/session-bindings.ts:54 (error-arg)<br>packages/platform-control/src/session-bindings.ts:89 (error-arg) |
@@ -299,22 +299,22 @@
 | `EMPTY_LOGIC` | 否 |  |  | plugins/dm-dvp/src/firewhen.ts:81 (code-property) |
 | `ENCRYPTED_PDF_UNSUPPORTED` | 否 |  |  | plugins/dm-dvp/src/protocol.ts:441 (error-arg) |
 | `ENTRY_TOO_LARGE` | 否 |  |  | packages/platform-workbook/src/index.js:114 (error-arg)<br>packages/platform-workbook/src/index.ts:90 (error-arg) |
-| `EPISODE_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:9648 (error-arg)<br>packages/platform-control/src/service.ts:9680 (error-arg)<br>packages/platform-control/src/service.ts:9705 (error-arg)<br>packages/platform-control/src/service.ts:9746 (error-arg) |
-| `EPISODE_PROJECT_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:9615 (error-arg) |
-| `EPISODE_RUN_NOT_TERMINAL` | 否 |  |  | packages/platform-control/src/service.ts:9601 (error-arg) |
-| `EPISODE_SIGNAL_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:9606 (error-arg)<br>packages/platform-control/src/service.ts:9609 (error-arg) |
+| `EPISODE_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:9665 (error-arg)<br>packages/platform-control/src/service.ts:9697 (error-arg)<br>packages/platform-control/src/service.ts:9722 (error-arg)<br>packages/platform-control/src/service.ts:9763 (error-arg) |
+| `EPISODE_PROJECT_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:9632 (error-arg) |
+| `EPISODE_RUN_NOT_TERMINAL` | 否 |  |  | packages/platform-control/src/service.ts:9618 (error-arg) |
+| `EPISODE_SIGNAL_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:9623 (error-arg)<br>packages/platform-control/src/service.ts:9626 (error-arg) |
 | `EVALUATION_BELOW_THRESHOLD` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:89 (code-property)<br>packages/platform-control/src/training/evaluation-set.ts:150 (code-property) |
 | `EVALUATION_HOLDOUT_UNPAIRED` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:146 (code-property) |
 | `EVALUATION_LOW_SAMPLE` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:134 (code-property) |
-| `EVALUATION_RUN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3645 (error-arg) |
-| `EVALUATION_SET_ARCHIVED` | 否 |  |  | packages/platform-control/src/service.ts:3582 (error-arg) |
+| `EVALUATION_RUN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3652 (error-arg) |
+| `EVALUATION_SET_ARCHIVED` | 否 |  |  | packages/platform-control/src/service.ts:3589 (error-arg) |
 | `EVALUATION_SET_BLIND_PAIR_INCOMPLETE` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:93 (code-property) |
 | `EVALUATION_SET_EMPTY` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:77 (code-property) |
 | `EVALUATION_SET_HOLDOUT_LEAK` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:96 (code-property) |
 | `EVALUATION_SET_HOLDOUT_UNKNOWN` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:86 (code-property) |
-| `EVALUATION_SET_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3481 (error-arg)<br>packages/platform-control/src/service.ts:3485 (error-arg)<br>packages/platform-control/src/service.ts:3493 (error-arg)<br>packages/platform-control/src/service.ts:3499 (error-arg)<br>packages/platform-control/src/service.ts:3506 (error-arg)<br>packages/platform-control/src/service.ts:3513 (error-arg)<br>packages/platform-control/src/service.ts:3520 (error-arg)<br>packages/platform-control/src/service.ts:3522 (error-arg)<br>packages/platform-control/src/service.ts:3524 (error-arg)<br>packages/platform-control/src/service.ts:3529 (error-arg)<br>packages/platform-control/src/service.ts:3531 (error-arg)<br>packages/platform-control/src/service.ts:3583 (error-arg) |
+| `EVALUATION_SET_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3488 (error-arg)<br>packages/platform-control/src/service.ts:3492 (error-arg)<br>packages/platform-control/src/service.ts:3500 (error-arg)<br>packages/platform-control/src/service.ts:3506 (error-arg)<br>packages/platform-control/src/service.ts:3513 (error-arg)<br>packages/platform-control/src/service.ts:3520 (error-arg)<br>packages/platform-control/src/service.ts:3527 (error-arg)<br>packages/platform-control/src/service.ts:3529 (error-arg)<br>packages/platform-control/src/service.ts:3531 (error-arg)<br>packages/platform-control/src/service.ts:3536 (error-arg)<br>packages/platform-control/src/service.ts:3538 (error-arg)<br>packages/platform-control/src/service.ts:3590 (error-arg) |
 | `EVALUATION_SET_KEY_MISSING` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:83 (code-property) |
-| `EVALUATION_SET_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3560 (error-arg)<br>packages/platform-control/src/service.ts:3569 (error-arg)<br>packages/platform-control/src/service.ts:3580 (error-arg) |
+| `EVALUATION_SET_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3567 (error-arg)<br>packages/platform-control/src/service.ts:3576 (error-arg)<br>packages/platform-control/src/service.ts:3587 (error-arg) |
 | `EVALUATION_SET_NOT_LOCKED` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:130 (code-property) |
 | `EVALUATION_SET_ROLE_SCENARIO_MISMATCH` | 否 |  |  | packages/platform-control/src/training/evaluation-set.ts:79 (code-property) |
 | `EVIDENCE_REF_INVALID` | 否 |  |  | packages/platform-runtime/src/decision/decision-package.ts:130 (error-arg) |
@@ -325,8 +325,8 @@
 | `EXECUTION_NOT_APPROVED` | 否 |  |  | plugins/dm-listing/src/service.ts:176 (error-arg) |
 | `EXECUTION_RECEIPT_CHANGED` | 否 |  |  | plugins/dm-listing/src/service.ts:259 (error-arg)<br>plugins/dm-listing/src/service.ts:261 (error-arg) |
 | `EXECUTION_VERSION_STALE` | 否 |  |  | plugins/dm-listing/src/service.ts:187 (error-arg) |
-| `EXECUTOR_NOT_CONFIGURED` | 否 |  |  | packages/platform-control/src/service.ts:3814 (error-arg)<br>packages/platform-control/src/service.ts:7747 (error-arg) |
-| `EXECUTOR_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:7498 (error-arg) |
+| `EXECUTOR_NOT_CONFIGURED` | 否 |  |  | packages/platform-control/src/service.ts:3821 (error-arg)<br>packages/platform-control/src/service.ts:7764 (error-arg) |
+| `EXECUTOR_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:7515 (error-arg) |
 | `EXTERNAL_HANDOFF_INPUT_INVALID` | 否 |  |  | packages/platform-runtime/src/delivery/external-handoff.ts:66 (error-arg) |
 | `EXTERNAL_HANDOFF_RETURN_DIGEST_MISMATCH` | 否 |  |  | packages/platform-runtime/src/delivery/external-handoff.ts:114 (code-property)<br>packages/platform-runtime/src/delivery/external-handoff.ts:120 (code-property) |
 | `EXTERNAL_HANDOFF_RETURN_EVIDENCE_MISSING` | 否 |  |  | packages/platform-runtime/src/delivery/external-handoff.ts:123 (code-property) |
@@ -345,18 +345,19 @@
 | `FEEDBACK_SHAPE_INVALID` | 否 |  |  | packages/platform-knowledge/src/feedback.ts:49 (error-arg)<br>packages/platform-knowledge/src/feedback.ts:52 (error-arg) |
 | `FEEDBACK_VALIDATION_EVIDENCE_REQUIRED` | 否 |  |  | packages/platform-knowledge/src/feedback-ledger.ts:38 (error-arg) |
 | `FETCH_UNAVAILABLE` | 否 |  |  | packages/platform-workbench/src/api.ts:879 (error-arg) |
-| `FORMATION_ACTIVE_EXISTS` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:216 (error-arg) |
+| `FORMATION_ACTIVE_EXISTS` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:232 (error-arg) |
 | `FORMATION_DECLARATION_INVALID` | 否 |  |  | packages/platform-control/src/scenario-catalog.ts:251 (error-arg) |
-| `FORMATION_DISABLED` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:207 (error-arg) |
-| `FORMATION_INITIATOR_MISSING` | 否 |  |  | packages/platform-control/src/formation-executor/formation-ports.ts:73 (error-arg)<br>packages/platform-control/src/formation-executor/formation-ports.ts:77 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:133 (error-arg) |
-| `FORMATION_NOT_FOUND` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:295 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:302 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:304 (error-arg) |
+| `FORMATION_DISABLED` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:218 (error-arg) |
+| `FORMATION_INITIATOR_MISSING` | 否 |  |  | packages/platform-control/src/formation-executor/formation-ports.ts:73 (error-arg)<br>packages/platform-control/src/formation-executor/formation-ports.ts:77 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:144 (error-arg) |
+| `FORMATION_NOT_FOUND` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:348 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:355 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:357 (error-arg) |
+| `FORMATION_PLAN_ATTEMPT_INVALID` | 是 | 计划重出次数越界（ORC-12，只接受 0–2 的整数） | 400 | packages/platform-control/src/formation-executor/formation-service.ts:222 (error-arg) |
 | `FORMATION_PLAN_CYCLIC` | 否 |  |  | packages/platform-runtime/src/formation/formation-state.ts:151 (error-arg) |
 | `FORMATION_PLAN_DEPENDENCY_UNKNOWN` | 否 |  |  | packages/platform-runtime/src/formation/formation-state.ts:143 (error-arg) |
 | `FORMATION_PLAN_INVALID` | 否 |  |  | packages/platform-runtime/src/formation/formation-state.ts:165 (error-arg) |
 | `FORMATION_ROW_INVALID` | 否 |  |  | packages/platform-control/src/formation-store.ts:163 (error-arg)<br>packages/platform-control/src/formation-store.ts:165 (error-arg)<br>packages/platform-control/src/pg/store/formation-decision.ts:76 (error-arg)<br>packages/platform-control/src/pg/store/formation-decision.ts:78 (error-arg) |
 | `FORMATION_SCENARIO_INVALID` | 否 |  |  | packages/platform-runtime/src/formation/formation-state.ts:206 (error-arg)<br>packages/platform-runtime/src/formation/formation-state.ts:210 (error-arg) |
-| `FORMATION_SCENARIO_UNKNOWN` | 否 |  |  | packages/platform-control/src/formation-executor/formation-executor.ts:197 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:222 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:224 (error-arg) |
-| `FORMATION_STEP_RUN_REQUEST_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5777 (error-arg)<br>packages/platform-control/src/service.ts:5797 (error-arg) |
+| `FORMATION_SCENARIO_UNKNOWN` | 否 |  |  | packages/platform-control/src/formation-executor/formation-executor.ts:197 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:238 (error-arg)<br>packages/platform-control/src/formation-executor/formation-service.ts:240 (error-arg) |
+| `FORMATION_STEP_RUN_REQUEST_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5784 (error-arg)<br>packages/platform-control/src/service.ts:5804 (error-arg) |
 | `FORMULA_REQUIRES_LOCAL_REVIEW` | 否 |  |  | packages/platform-workbook/src/index.js:258 (error-arg)<br>packages/platform-workbook/src/index.js:388 (error-arg)<br>packages/platform-workbook/src/index.ts:187 (error-arg)<br>packages/platform-workbook/src/index.ts:285 (error-arg) |
 | `FS_PICKER_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/http.ts:421 (error-arg) |
 | `GLOBAL_STOP_ALREADY_ACTIVE` | 否 |  |  | packages/platform-runtime/src/decision/global-stop.ts:52 (error-arg) |
@@ -364,7 +365,7 @@
 | `GLOBAL_STOP_NOT_ACTIVE` | 否 |  |  | packages/platform-runtime/src/decision/global-stop.ts:66 (error-arg) |
 | `GLOBAL_STOP_RELEASE_UNCONFIRMED` | 否 |  |  | packages/platform-control/src/http.ts:1445 (error-arg)<br>packages/platform-runtime/src/decision/global-stop.ts:69 (error-arg) |
 | `GOVERNED_SUBJECT_INVALID` | 是 | 治理主体登记字段不合法或状态域越界（会话治理，ADR-0014 §5） | 400 | packages/platform-control/src/http.ts:1873 (error-arg)<br>packages/platform-control/src/http.ts:1884 (error-arg)<br>packages/platform-control/src/session-governance.ts:23 (error-arg)<br>packages/platform-control/src/session-governance.ts:29 (error-arg)<br>packages/platform-control/src/session-governance.ts:43 (error-arg)<br>packages/platform-control/src/session-governance.ts:104 (error-arg) |
-| `GOVERNED_SUBJECT_NOT_FOUND` | 是 | 治理主体未登记（撤权/恢复指向不存在的登记） | 404 | packages/platform-control/src/service.ts:5109 (error-arg)<br>packages/platform-control/src/session-governance.ts:107 (error-arg) |
+| `GOVERNED_SUBJECT_NOT_FOUND` | 是 | 治理主体未登记（撤权/恢复指向不存在的登记） | 404 | packages/platform-control/src/service.ts:5116 (error-arg)<br>packages/platform-control/src/session-governance.ts:107 (error-arg) |
 | `GOVERNED_SUBJECT_REVISION_STALE` | 是 | 治理主体修订 CAS 冲突（并发撤权/恢复） | 409 | packages/platform-control/src/session-governance.ts:61 (error-arg)<br>packages/platform-control/src/session-governance.ts:71 (error-arg)<br>packages/platform-control/src/session-governance.ts:109 (error-arg)<br>packages/platform-control/src/session-governance.ts:117 (error-arg) |
 | `HANDOFF_ALREADY_EXISTS` | 否 |  |  | packages/platform-control/src/delivery/handoff-service.ts:223 (error-arg) |
 | `HANDOFF_CONTENT_NOT_STRUCTURED` | 否 |  |  | packages/platform-runtime/src/handoff/handoff-schema.ts:65 (error-arg)<br>packages/platform-runtime/src/handoff/handoff-schema.ts:136 (error-arg) |
@@ -438,9 +439,9 @@
 | `INTEGRATION_SHARED_SCOPE_WIDENING` | 否 |  |  | packages/platform-control/src/integration/shared-knowledge-scope.ts:51 (error-arg) |
 | `INTEGRATION_TARGET_NOT_APPROVED` | 否 |  |  | packages/platform-control/src/integration/connector-contract.ts:94 (error-arg) |
 | `INTEGRATION_WRITE_UNKNOWN` | 否 |  |  | packages/platform-control/src/integration/pg-write-ledger.ts:73 (error-arg)<br>packages/platform-control/src/integration/pg-write-ledger.ts:88 (error-arg)<br>packages/platform-control/src/integration/write-ledger.ts:76 (error-arg)<br>packages/platform-control/src/integration/write-ledger.ts:87 (error-arg) |
-| `INTERACTION_ANSWER_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9167 (error-arg)<br>packages/platform-control/src/service.ts:9172 (error-arg)<br>packages/platform-control/src/service.ts:9177 (error-arg)<br>packages/platform-control/src/service.ts:9181 (error-arg)<br>packages/platform-control/src/service.ts:9184 (error-arg)<br>packages/platform-control/src/service.ts:9188 (error-arg)<br>packages/platform-control/src/service.ts:9191 (error-arg)<br>packages/platform-control/src/service.ts:9192 (error-arg) |
-| `INTERACTION_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:6968 (error-arg) |
-| `INTERACTION_NOT_PENDING` | 否 |  |  | packages/platform-control/src/service.ts:6975 (error-arg) |
+| `INTERACTION_ANSWER_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9184 (error-arg)<br>packages/platform-control/src/service.ts:9189 (error-arg)<br>packages/platform-control/src/service.ts:9194 (error-arg)<br>packages/platform-control/src/service.ts:9198 (error-arg)<br>packages/platform-control/src/service.ts:9201 (error-arg)<br>packages/platform-control/src/service.ts:9205 (error-arg)<br>packages/platform-control/src/service.ts:9208 (error-arg)<br>packages/platform-control/src/service.ts:9209 (error-arg) |
+| `INTERACTION_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:6985 (error-arg) |
+| `INTERACTION_NOT_PENDING` | 否 |  |  | packages/platform-control/src/service.ts:6992 (error-arg) |
 | `INVALID_DOCUMENT_JSON` | 否 |  |  | plugins/dm-dvp/src/input.ts:362 (error-arg) |
 | `INVALID_IR_JSON` | 否 |  |  | plugins/dm-listing/src/index.ts:645 (error-arg)<br>plugins/dm-listing/src/index.ts:659 (error-arg) |
 | `INVALID_REQUIREMENT_SET` | 否 |  |  | plugins/dm-listing/src/service.ts:142 (error-arg) |
@@ -500,7 +501,7 @@
 | `KNOWLEDGE_BIND_SCOPE_MISMATCH` | 否 |  |  | packages/platform-knowledge/src/service.ts:1780 (error-arg) |
 | `KNOWLEDGE_BIND_SERVICE_UNAVAILABLE` | 否 |  |  | packages/platform-knowledge/src/consume.ts:165 (code-property)<br>packages/platform-knowledge/src/service.ts:1726 (error-arg) |
 | `KNOWLEDGE_BIND_STALE` | 否 |  |  | packages/platform-knowledge/src/service.ts:1434 (error-arg)<br>packages/platform-knowledge/src/service.ts:1535 (error-arg)<br>packages/platform-knowledge/src/service.ts:1538 (error-arg)<br>packages/platform-knowledge/src/service.ts:1703 (error-arg)<br>packages/platform-knowledge/src/service.ts:1706 (error-arg)<br>packages/platform-knowledge/src/service.ts:1712 (error-arg) |
-| `KNOWLEDGE_BINDING_POLICY_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:1577 (error-arg) |
+| `KNOWLEDGE_BINDING_POLICY_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:1584 (error-arg) |
 | `KNOWLEDGE_BINDING_SERVICE_REQUIRED` | 否 |  |  | packages/platform-control/src/autonomy/decision-policy.ts:203 (code-property) |
 | `KNOWLEDGE_BUSINESS_AUDIENCE_REQUIRED` | 否 |  |  | packages/platform-knowledge/src/consumption/business-decision.ts:94 (error-arg) |
 | `KNOWLEDGE_BUSINESS_DECISION_FORBIDDEN` | 否 |  |  | packages/platform-knowledge/src/consumption/business-decision.ts:84 (error-arg)<br>packages/platform-knowledge/src/consumption/business-decision.ts:111 (error-arg) |
@@ -510,7 +511,7 @@
 | `KNOWLEDGE_BUSINESS_OWNER_FORBIDDEN` | 否 |  |  | packages/platform-knowledge/src/service.ts:2301 (error-arg)<br>packages/platform-knowledge/src/service.ts:2310 (error-arg) |
 | `KNOWLEDGE_BUSINESS_OWNER_MISSING` | 否 |  |  | packages/platform-knowledge/src/consumption/business-decision.ts:108 (error-arg) |
 | `KNOWLEDGE_CANDIDATE_CHANNEL_CLOSED` | 否 |  |  | packages/platform-knowledge/src/lens/validation-lens.ts:99 (code-property) |
-| `KNOWLEDGE_CAPTURE_RETRY` | 否 |  |  | packages/platform-control/src/service.ts:2108 (code-property)<br>packages/platform-knowledge/src/safety.ts:249 (code-property)<br>packages/platform-knowledge/src/service.ts:401 (code-property) |
+| `KNOWLEDGE_CAPTURE_RETRY` | 否 |  |  | packages/platform-control/src/service.ts:2115 (code-property)<br>packages/platform-knowledge/src/safety.ts:249 (code-property)<br>packages/platform-knowledge/src/service.ts:401 (code-property) |
 | `KNOWLEDGE_CAPTURE_SINK_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/cordis.ts:232 (error-arg) |
 | `KNOWLEDGE_CARD_CONFLICT_TARGET_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:440 (error-arg)<br>packages/platform-knowledge/src/service.ts:442 (error-arg) |
 | `KNOWLEDGE_CASE_GROUPS_INCOMPLETE` | 否 |  |  | packages/platform-knowledge/src/validation.ts:141 (error-arg)<br>packages/platform-knowledge/src/validation.ts:277 (error-arg)<br>packages/platform-knowledge/src/validation.ts:480 (error-arg) |
@@ -545,7 +546,7 @@
 | `KNOWLEDGE_CROSS_REGION_DENIED` | 否 |  |  | packages/platform-knowledge/src/consumption/read-guard.ts:62 (code-property) |
 | `KNOWLEDGE_DECISION_REF_REQUIRED` | 否 |  |  | packages/platform-knowledge/src/consumption/business-decision.ts:93 (error-arg) |
 | `KNOWLEDGE_DECISION_SCOPE_INVALID` | 否 |  |  | packages/platform-knowledge/src/schema.ts:224 (error-arg) |
-| `KNOWLEDGE_DELIVERY_FAILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:51 (code-property)<br>packages/platform-control/src/service.ts:8620 (code-property) |
+| `KNOWLEDGE_DELIVERY_FAILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:51 (code-property)<br>packages/platform-control/src/service.ts:8637 (code-property) |
 | `KNOWLEDGE_DOC_BODY_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:2983 (error-arg) |
 | `KNOWLEDGE_DOC_BODY_TOO_LARGE` | 否 |  |  | packages/platform-knowledge/src/service.ts:2984 (error-arg) |
 | `KNOWLEDGE_DOC_PATH_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:2982 (error-arg) |
@@ -568,7 +569,7 @@
 | `KNOWLEDGE_JURISDICTION_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:203 (error-arg) |
 | `KNOWLEDGE_LENS_CASE_NOT_AUTHORIZED` | 否 |  |  | packages/platform-knowledge/src/lens/validation-lens.ts:109 (code-property) |
 | `KNOWLEDGE_LENS_NOT_CANDIDATE` | 否 |  |  | packages/platform-knowledge/src/lens/lens-read.ts:96 (code-property) |
-| `KNOWLEDGE_LENS_REQUEST_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:2283 (error-arg)<br>packages/platform-knowledge/src/http.ts:515 (error-arg) |
+| `KNOWLEDGE_LENS_REQUEST_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:2290 (error-arg)<br>packages/platform-knowledge/src/http.ts:515 (error-arg) |
 | `KNOWLEDGE_LENS_ROLE_DENIED` | 否 |  |  | packages/platform-knowledge/src/lens/validation-lens.ts:106 (code-property) |
 | `KNOWLEDGE_LENS_TENANT_MISMATCH` | 否 |  |  | packages/platform-knowledge/src/lens/validation-lens.ts:104 (code-property) |
 | `KNOWLEDGE_LENS_VIEWER_DIRECTORY_EXPIRED` | 否 |  |  | packages/platform-knowledge/src/lens/lens-viewer-directory.ts:112 (error-arg) |
@@ -589,7 +590,7 @@
 | `KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED` | 否 |  |  | packages/platform-knowledge/src/http.ts:645 (error-arg)<br>packages/platform-knowledge/src/service.ts:929 (error-arg) |
 | `KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND` | 否 |  |  | packages/platform-knowledge/src/http.ts:634 (error-arg) |
 | `KNOWLEDGE_PROJECT_PROFILE_REQUEST_INVALID` | 否 |  |  | packages/platform-knowledge/src/http.ts:632 (error-arg) |
-| `KNOWLEDGE_PROJECTION_RETRY_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:8607 (error-arg) |
+| `KNOWLEDGE_PROJECTION_RETRY_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:8624 (error-arg) |
 | `KNOWLEDGE_PROMOTION_AUDIENCE_RESTRICTED` | 否 |  |  | packages/platform-knowledge/src/scope-promotion/promote.ts:169 (error-arg) |
 | `KNOWLEDGE_PROMOTION_IDEMPOTENCY_CONFLICT` | 否 |  |  | packages/platform-knowledge/src/scope-promotion/promote.ts:161 (error-arg) |
 | `KNOWLEDGE_PROMOTION_PROJECT_REFERENCE` | 否 |  |  | packages/platform-knowledge/src/scope-promotion/promote.ts:143 (error-arg) |
@@ -630,23 +631,23 @@
 | `KNOWLEDGE_ROUTE_SCOPE_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:602 (error-arg) |
 | `KNOWLEDGE_RUN_BINDING_UNAVAILABLE` | 是 | Run 绑定缺失/损坏（执行端失败关闭） | 404/400 | packages/platform-knowledge/src/service.ts:1473 (error-arg) |
 | `KNOWLEDGE_RUN_ID_REQUIRED` | 否 |  |  | plugins/dm-dvp/src/index.ts:526 (error-arg)<br>plugins/dm-dvp/src/index.ts:596 (error-arg)<br>plugins/dm-dvp/src/index.ts:694 (error-arg)<br>plugins/dm-listing/src/index.ts:222 (code-property)<br>plugins/dm-listing/src/index.ts:294 (code-property)<br>plugins/dm-participants/src/index.ts:273 (code-property)<br>plugins/dm-viz/src/index.ts:282 (code-property) |
-| `KNOWLEDGE_RUN_RULE_USAGE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:984 (error-arg)<br>packages/platform-knowledge/src/service.ts:2732 (error-arg)<br>packages/platform-knowledge/src/service.ts:2734 (error-arg)<br>packages/platform-knowledge/src/service.ts:2740 (error-arg)<br>packages/platform-knowledge/src/service.ts:2748 (error-arg)<br>packages/platform-knowledge/src/service.ts:2751 (error-arg)<br>packages/platform-knowledge/src/service.ts:2754 (error-arg)<br>packages/platform-knowledge/src/service.ts:2756 (error-arg) |
+| `KNOWLEDGE_RUN_RULE_USAGE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:987 (error-arg)<br>packages/platform-knowledge/src/service.ts:2732 (error-arg)<br>packages/platform-knowledge/src/service.ts:2734 (error-arg)<br>packages/platform-knowledge/src/service.ts:2740 (error-arg)<br>packages/platform-knowledge/src/service.ts:2748 (error-arg)<br>packages/platform-knowledge/src/service.ts:2751 (error-arg)<br>packages/platform-knowledge/src/service.ts:2754 (error-arg)<br>packages/platform-knowledge/src/service.ts:2756 (error-arg) |
 | `KNOWLEDGE_RUN_USAGE_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:2680 (error-arg)<br>packages/platform-knowledge/src/service.ts:2684 (error-arg)<br>packages/platform-knowledge/src/service.ts:2686 (error-arg) |
 | `KNOWLEDGE_RUN_USAGE_NOT_ALLOWED` | 否 |  |  | packages/platform-knowledge/src/service.ts:2677 (error-arg)<br>packages/platform-knowledge/src/service.ts:2729 (error-arg) |
 | `KNOWLEDGE_SAFE_ABSTRACT_REQUIRED` | 否 |  |  | packages/platform-knowledge/src/personal.ts:14 (error-arg)<br>packages/platform-knowledge/src/service.ts:719 (error-arg)<br>packages/platform-knowledge/src/service.ts:726 (error-arg)<br>packages/platform-knowledge/src/service.ts:800 (error-arg)<br>packages/platform-knowledge/src/service.ts:980 (error-arg) |
 | `KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED` | 否 |  |  | packages/platform-knowledge/src/access.ts:10 (error-arg)<br>packages/platform-knowledge/src/http.ts:225 (error-arg) |
 | `KNOWLEDGE_SAFE_CATALOGUE_INVALID` | 否 |  |  | packages/platform-knowledge/src/safety.ts:236 (error-arg) |
-| `KNOWLEDGE_SAFE_SHAPE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:2095 (code-property)<br>packages/platform-knowledge/src/cordis.ts:715 (code-property)<br>packages/platform-knowledge/src/cordis.ts:718 (code-property)<br>packages/platform-knowledge/src/http.ts:230 (code-property)<br>packages/platform-knowledge/src/service.ts:299 (code-property)<br>packages/platform-knowledge/src/service.ts:729 (error-arg)<br>packages/platform-knowledge/src/service.ts:975 (error-arg)<br>plugins/dm-dvp/src/index.ts:76 (error-arg)<br>plugins/dm-dvp/src/index.ts:78 (error-arg)<br>plugins/dm-dvp/src/index.ts:80 (error-arg)<br>plugins/dm-dvp/src/index.ts:82 (error-arg)<br>plugins/dm-dvp/src/index.ts:87 (error-arg)<br>plugins/dm-dvp/src/index.ts:92 (error-arg)<br>plugins/dm-dvp/src/index.ts:94 (error-arg)<br>plugins/dm-dvp/src/index.ts:99 (error-arg)<br>plugins/dm-listing/src/index.ts:65 (error-arg)<br>plugins/dm-listing/src/index.ts:67 (error-arg)<br>plugins/dm-listing/src/index.ts:69 (error-arg)<br>plugins/dm-listing/src/index.ts:73 (error-arg)<br>plugins/dm-participants/src/index.ts:113 (error-arg)<br>plugins/dm-participants/src/index.ts:116 (error-arg)<br>plugins/dm-participants/src/index.ts:119 (error-arg)<br>plugins/dm-participants/src/index.ts:123 (error-arg)<br>plugins/dm-viz/src/index.ts:103 (error-arg)<br>plugins/dm-viz/src/index.ts:106 (error-arg)<br>plugins/dm-viz/src/index.ts:109 (error-arg)<br>plugins/dm-viz/src/index.ts:113 (error-arg) |
-| `KNOWLEDGE_SAFETY_REJECTED` | 是 | 拒绝 | 422 | packages/platform-control/src/service.ts:2092 (code-property)<br>packages/platform-knowledge/src/safety.ts:247 (code-property)<br>packages/platform-knowledge/src/service.ts:357 (code-property)<br>packages/platform-knowledge/src/service.ts:360 (code-property)<br>packages/platform-knowledge/src/service.ts:733 (error-arg)<br>packages/platform-knowledge/src/service.ts:983 (error-arg) |
-| `KNOWLEDGE_SAFETY_UNAVAILABLE` | 是 | 卫生闸不可用 | 503 | packages/platform-control/src/service.ts:2096 (code-property)<br>packages/platform-knowledge/src/safety.ts:248 (code-property)<br>packages/platform-knowledge/src/service.ts:332 (code-property)<br>packages/platform-knowledge/src/service.ts:341 (code-property)<br>packages/platform-knowledge/src/service.ts:344 (code-property)<br>packages/platform-knowledge/src/service.ts:349 (code-property)<br>packages/platform-knowledge/src/service.ts:732 (error-arg)<br>packages/platform-knowledge/src/service.ts:982 (error-arg)<br>packages/platform-knowledge/src/service.ts:986 (error-arg) |
-| `KNOWLEDGE_SCOPE_ESCALATION` | 否 |  |  | packages/platform-control/src/service.ts:1882 (error-arg)<br>packages/platform-control/src/service.ts:1885 (error-arg)<br>packages/platform-knowledge/src/access.ts:12 (error-arg)<br>packages/platform-knowledge/src/http.ts:204 (error-arg)<br>packages/platform-knowledge/src/http.ts:205 (error-arg)<br>packages/platform-knowledge/src/http.ts:394 (error-arg)<br>packages/platform-knowledge/src/http.ts:395 (error-arg)<br>packages/platform-knowledge/src/http.ts:401 (error-arg)<br>packages/platform-knowledge/src/http.ts:431 (error-arg)<br>packages/platform-knowledge/src/http.ts:432 (error-arg)<br>packages/platform-knowledge/src/http.ts:462 (error-arg)<br>packages/platform-knowledge/src/http.ts:476 (error-arg)<br>packages/platform-knowledge/src/service.ts:1651 (error-arg) |
+| `KNOWLEDGE_SAFE_SHAPE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:2102 (code-property)<br>packages/platform-knowledge/src/cordis.ts:715 (code-property)<br>packages/platform-knowledge/src/cordis.ts:718 (code-property)<br>packages/platform-knowledge/src/http.ts:230 (code-property)<br>packages/platform-knowledge/src/service.ts:299 (code-property)<br>packages/platform-knowledge/src/service.ts:729 (error-arg)<br>packages/platform-knowledge/src/service.ts:975 (error-arg)<br>plugins/dm-dvp/src/index.ts:76 (error-arg)<br>plugins/dm-dvp/src/index.ts:78 (error-arg)<br>plugins/dm-dvp/src/index.ts:80 (error-arg)<br>plugins/dm-dvp/src/index.ts:82 (error-arg)<br>plugins/dm-dvp/src/index.ts:87 (error-arg)<br>plugins/dm-dvp/src/index.ts:92 (error-arg)<br>plugins/dm-dvp/src/index.ts:94 (error-arg)<br>plugins/dm-dvp/src/index.ts:99 (error-arg)<br>plugins/dm-listing/src/index.ts:65 (error-arg)<br>plugins/dm-listing/src/index.ts:67 (error-arg)<br>plugins/dm-listing/src/index.ts:69 (error-arg)<br>plugins/dm-listing/src/index.ts:73 (error-arg)<br>plugins/dm-participants/src/index.ts:113 (error-arg)<br>plugins/dm-participants/src/index.ts:116 (error-arg)<br>plugins/dm-participants/src/index.ts:119 (error-arg)<br>plugins/dm-participants/src/index.ts:123 (error-arg)<br>plugins/dm-viz/src/index.ts:103 (error-arg)<br>plugins/dm-viz/src/index.ts:106 (error-arg)<br>plugins/dm-viz/src/index.ts:109 (error-arg)<br>plugins/dm-viz/src/index.ts:113 (error-arg) |
+| `KNOWLEDGE_SAFETY_REJECTED` | 是 | 拒绝 | 422 | packages/platform-control/src/service.ts:2099 (code-property)<br>packages/platform-knowledge/src/safety.ts:247 (code-property)<br>packages/platform-knowledge/src/service.ts:357 (code-property)<br>packages/platform-knowledge/src/service.ts:360 (code-property)<br>packages/platform-knowledge/src/service.ts:733 (error-arg)<br>packages/platform-knowledge/src/service.ts:983 (error-arg) |
+| `KNOWLEDGE_SAFETY_UNAVAILABLE` | 是 | 卫生闸不可用 | 503 | packages/platform-control/src/service.ts:2103 (code-property)<br>packages/platform-knowledge/src/safety.ts:248 (code-property)<br>packages/platform-knowledge/src/service.ts:332 (code-property)<br>packages/platform-knowledge/src/service.ts:341 (code-property)<br>packages/platform-knowledge/src/service.ts:344 (code-property)<br>packages/platform-knowledge/src/service.ts:349 (code-property)<br>packages/platform-knowledge/src/service.ts:732 (error-arg)<br>packages/platform-knowledge/src/service.ts:982 (error-arg)<br>packages/platform-knowledge/src/service.ts:986 (error-arg) |
+| `KNOWLEDGE_SCOPE_ESCALATION` | 否 |  |  | packages/platform-control/src/service.ts:1889 (error-arg)<br>packages/platform-control/src/service.ts:1892 (error-arg)<br>packages/platform-knowledge/src/access.ts:12 (error-arg)<br>packages/platform-knowledge/src/http.ts:204 (error-arg)<br>packages/platform-knowledge/src/http.ts:205 (error-arg)<br>packages/platform-knowledge/src/http.ts:394 (error-arg)<br>packages/platform-knowledge/src/http.ts:395 (error-arg)<br>packages/platform-knowledge/src/http.ts:401 (error-arg)<br>packages/platform-knowledge/src/http.ts:431 (error-arg)<br>packages/platform-knowledge/src/http.ts:432 (error-arg)<br>packages/platform-knowledge/src/http.ts:462 (error-arg)<br>packages/platform-knowledge/src/http.ts:476 (error-arg)<br>packages/platform-knowledge/src/service.ts:1651 (error-arg) |
 | `KNOWLEDGE_SCOPE_IN_PLACE_CHANGE_REFUSED` | 否 |  |  | packages/platform-knowledge/src/scope-promotion/promote.ts:167 (error-arg) |
 | `KNOWLEDGE_SCOPE_INVALID` | 否 |  |  | packages/platform-knowledge/src/schema.ts:215 (error-arg)<br>packages/platform-knowledge/src/schema.ts:217 (error-arg)<br>packages/platform-knowledge/src/schema.ts:221 (error-arg) |
-| `KNOWLEDGE_SCOPE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:1890 (error-arg)<br>packages/platform-knowledge/src/cordis.ts:505 (error-arg)<br>packages/platform-knowledge/src/cordis.ts:795 (error-arg)<br>packages/platform-knowledge/src/service.ts:1656 (error-arg) |
+| `KNOWLEDGE_SCOPE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:1897 (error-arg)<br>packages/platform-knowledge/src/cordis.ts:505 (error-arg)<br>packages/platform-knowledge/src/cordis.ts:795 (error-arg)<br>packages/platform-knowledge/src/service.ts:1656 (error-arg) |
 | `KNOWLEDGE_SCOPE_WRITE_FORBIDDEN` | 否 |  |  | packages/platform-knowledge/src/scope-promotion/promote.ts:154 (error-arg) |
 | `KNOWLEDGE_SEED_SCOPE_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:991 (error-arg) |
 | `KNOWLEDGE_SEED_VERSION_CHANGED` | 否 |  |  | packages/platform-knowledge/src/pg/store/seeds.ts:14 (error-arg)<br>packages/platform-knowledge/src/store.ts:2688 (error-arg) |
-| `KNOWLEDGE_SERVICE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/http.ts:999 (error-arg)<br>packages/platform-control/src/service.ts:1930 (error-arg)<br>packages/platform-control/src/service.ts:2285 (error-arg) |
+| `KNOWLEDGE_SERVICE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/http.ts:999 (error-arg)<br>packages/platform-control/src/service.ts:1937 (error-arg)<br>packages/platform-control/src/service.ts:2292 (error-arg) |
 | `KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH` | 否 |  |  | packages/platform-knowledge/src/service.ts:1246 (error-arg)<br>packages/platform-knowledge/src/service.ts:1485 (error-arg) |
 | `KNOWLEDGE_SNAPSHOT_IMMUTABLE` | 否 |  |  | packages/platform-knowledge/src/pg/store/core-crud.ts:125 (error-arg)<br>packages/platform-knowledge/src/store.ts:2712 (error-arg) |
 | `KNOWLEDGE_SNAPSHOT_INVALID` | 否 |  |  | packages/platform-knowledge/src/cordis.ts:776 (error-arg)<br>packages/platform-knowledge/src/service.ts:1236 (error-arg)<br>packages/platform-knowledge/src/service.ts:1237 (error-arg) |
@@ -708,7 +709,7 @@
 | `LEARNING_CASE_NOT_FOUND` | 否 |  |  | packages/platform-knowledge/src/learning-cases.ts:27 (error-arg)<br>packages/platform-knowledge/src/pg/store/learning.ts:42 (error-arg)<br>packages/platform-knowledge/src/store.ts:3207 (error-arg) |
 | `LEARNING_CASE_SOURCE_INVALID` | 否 |  |  | packages/platform-knowledge/src/learning.ts:53 (error-arg)<br>packages/platform-knowledge/src/learning.ts:63 (error-arg)<br>packages/platform-knowledge/src/learning.ts:67 (error-arg)<br>packages/platform-knowledge/src/learning.ts:69 (error-arg) |
 | `LEARNING_CONTRIBUTION_NOT_CONFIRMED` | 否 |  |  | packages/platform-knowledge/src/learning-cases.ts:122 (error-arg) |
-| `LEARNING_DISABLED` | 是 | 学习停用（NO_OUTPUT 终态） | 200（终态体） | packages/platform-control/src/service.ts:2105 (code-property)<br>packages/platform-knowledge/src/service.ts:2540 (error-arg)<br>packages/platform-knowledge/src/service.ts:2544 (error-arg) |
+| `LEARNING_DISABLED` | 是 | 学习停用（NO_OUTPUT 终态） | 200（终态体） | packages/platform-control/src/service.ts:2112 (code-property)<br>packages/platform-knowledge/src/service.ts:2540 (error-arg)<br>packages/platform-knowledge/src/service.ts:2544 (error-arg) |
 | `LEARNING_DISPOSITION_INVALID` | 否 |  |  | packages/platform-knowledge/src/cordis.ts:882 (error-arg)<br>packages/platform-knowledge/src/learning-cases.ts:95 (error-arg)<br>packages/platform-knowledge/src/learning-cases.ts:97 (error-arg) |
 | `LEARNING_FLAG_CODE_INVALID` | 否 |  |  | packages/platform-knowledge/src/feedback.ts:85 (error-arg) |
 | `LEARNING_FLAG_PRINCIPAL_INVALID` | 否 |  |  | packages/platform-knowledge/src/service.ts:2483 (error-arg)<br>packages/platform-knowledge/src/service.ts:2503 (error-arg) |
@@ -720,14 +721,14 @@
 | `LEARNING_SIGNAL_INVALID` | 否 |  |  | packages/platform-knowledge/src/learning/learning-signal-dispatch.ts:99 (error-arg) |
 | `LEARNING_SIGNAL_KIND_INVALID` | 否 |  |  | packages/platform-knowledge/src/learning/learning-signal-dispatch.ts:92 (error-arg) |
 | `LEARNING_STATE_OVERRIDE_NOT_ALLOWED` | 否 |  |  | packages/platform-knowledge/src/learning-cases.ts:126 (error-arg) |
-| `LEASE_NOT_AVAILABLE` | 是 | 租约不可得 | 409 | packages/platform-control/src/service.ts:9660 (error-arg) |
-| `LEDGER_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:9540 (error-arg)<br>packages/platform-control/src/service.ts:9563 (error-arg)<br>packages/platform-control/src/service.ts:9732 (error-arg) |
-| `LEDGER_PROJECT_UNRESOLVED` | 否 |  |  | packages/platform-control/src/service.ts:9497 (error-arg) |
-| `LEDGER_REVISION_CONFLICT` | 是 | 修订冲突 | 409 | packages/platform-control/src/service.ts:9549 (error-arg)<br>packages/platform-control/src/service.ts:9576 (error-arg) |
-| `LEDGER_RUN_NOT_TERMINAL` | 否 |  |  | packages/platform-control/src/service.ts:9493 (error-arg) |
-| `LEDGER_SCOPE_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:9500 (error-arg) |
-| `LEDGER_SELF_APPROVAL_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:9569 (error-arg) |
-| `LEDGER_STATE_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:9542 (error-arg)<br>packages/platform-control/src/service.ts:9565 (error-arg) |
+| `LEASE_NOT_AVAILABLE` | 是 | 租约不可得 | 409 | packages/platform-control/src/service.ts:9677 (error-arg) |
+| `LEDGER_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:9557 (error-arg)<br>packages/platform-control/src/service.ts:9580 (error-arg)<br>packages/platform-control/src/service.ts:9749 (error-arg) |
+| `LEDGER_PROJECT_UNRESOLVED` | 否 |  |  | packages/platform-control/src/service.ts:9514 (error-arg) |
+| `LEDGER_REVISION_CONFLICT` | 是 | 修订冲突 | 409 | packages/platform-control/src/service.ts:9566 (error-arg)<br>packages/platform-control/src/service.ts:9593 (error-arg) |
+| `LEDGER_RUN_NOT_TERMINAL` | 否 |  |  | packages/platform-control/src/service.ts:9510 (error-arg) |
+| `LEDGER_SCOPE_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:9517 (error-arg) |
+| `LEDGER_SELF_APPROVAL_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:9586 (error-arg) |
+| `LEDGER_STATE_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:9559 (error-arg)<br>packages/platform-control/src/service.ts:9582 (error-arg) |
 | `LISTING_COMPARISON_SEED_MISSING` | 否 |  |  | plugins/dm-listing/src/knowledge-validators.ts:97 (error-arg) |
 | `LISTING_INTAKE_SEED_MISSING` | 否 |  |  | plugins/dm-listing/src/knowledge-validators.ts:32 (error-arg) |
 | `LISTING_OPERATION_CANCELLED` | 否 |  |  | plugins/dm-listing/src/index.ts:174 (error-arg) |
@@ -739,32 +740,32 @@
 | `MISSING_ARTIFACT` | 否 |  |  | plugins/dm-dvp/src/reconciliation.ts:300 (code-property) |
 | `MISSING_EVIDENCE` | 否 |  |  | plugins/dm-dvp/src/reconciliation.ts:299 (code-property) |
 | `MISSING_KNOWLEDGE` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:100 (code-property)<br>plugins/dm-dvp/src/reconciliation.ts:60 (code-property)<br>plugins/dm-dvp/src/reconciliation.ts:298 (code-property) |
-| `MODEL_APPROVAL_EXPIRED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:73 (code-property)<br>packages/platform-control/src/service.ts:3093 (error-arg) |
-| `MODEL_APPROVAL_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3012 (error-arg)<br>packages/platform-control/src/service.ts:3015 (error-arg)<br>packages/platform-control/src/service.ts:3019 (error-arg)<br>packages/platform-control/src/service.ts:3023 (error-arg)<br>packages/platform-control/src/service.ts:3057 (error-arg) |
-| `MODEL_APPROVAL_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3054 (error-arg) |
-| `MODEL_APPROVAL_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:3090 (error-arg) |
-| `MODEL_APPROVAL_SELECTION_UNKNOWN` | 否 |  |  | packages/platform-control/src/service.ts:3028 (error-arg) |
+| `MODEL_APPROVAL_EXPIRED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:73 (code-property)<br>packages/platform-control/src/service.ts:3100 (error-arg) |
+| `MODEL_APPROVAL_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3019 (error-arg)<br>packages/platform-control/src/service.ts:3022 (error-arg)<br>packages/platform-control/src/service.ts:3026 (error-arg)<br>packages/platform-control/src/service.ts:3030 (error-arg)<br>packages/platform-control/src/service.ts:3064 (error-arg) |
+| `MODEL_APPROVAL_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3061 (error-arg) |
+| `MODEL_APPROVAL_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:3097 (error-arg) |
+| `MODEL_APPROVAL_SELECTION_UNKNOWN` | 否 |  |  | packages/platform-control/src/service.ts:3035 (error-arg) |
 | `MODEL_CATALOG_INVALID` | 否 |  |  | packages/platform-control/src/models.ts:103 (error-arg)<br>packages/platform-control/src/models.ts:117 (error-arg) |
-| `MODEL_CATALOG_RUNTIME_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:6597 (error-arg)<br>packages/platform-control/src/service.ts:7521 (error-arg)<br>packages/platform-control/src/service.ts:8159 (error-arg) |
-| `MODEL_CATALOG_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:3026 (error-arg)<br>packages/platform-control/src/service.ts:6239 (error-arg)<br>packages/platform-control/src/service.ts:6264 (error-arg)<br>packages/platform-control/src/service.ts:6314 (error-arg)<br>packages/platform-control/src/service.ts:6595 (error-arg)<br>packages/platform-control/src/service.ts:7519 (error-arg)<br>packages/platform-control/src/service.ts:8157 (error-arg) |
+| `MODEL_CATALOG_RUNTIME_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:6614 (error-arg)<br>packages/platform-control/src/service.ts:7538 (error-arg)<br>packages/platform-control/src/service.ts:8176 (error-arg) |
+| `MODEL_CATALOG_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:3033 (error-arg)<br>packages/platform-control/src/service.ts:6256 (error-arg)<br>packages/platform-control/src/service.ts:6281 (error-arg)<br>packages/platform-control/src/service.ts:6331 (error-arg)<br>packages/platform-control/src/service.ts:6612 (error-arg)<br>packages/platform-control/src/service.ts:7536 (error-arg)<br>packages/platform-control/src/service.ts:8174 (error-arg) |
 | `MODEL_CONTRACT_INVALID` | 否 |  |  | packages/platform-runtime/src/failure/finish-reasons.ts:34 (code-property) |
-| `MODEL_DEFAULT_GENERATION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:6269 (error-arg) |
+| `MODEL_DEFAULT_GENERATION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:6286 (error-arg) |
 | `MODEL_EMPTY_REPLY` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:82 (code-property)<br>packages/platform-runtime/src/failure/finish-reasons.ts:31 (code-property) |
 | `MODEL_FINISH_UNRECOGNIZED` | 否 |  |  | packages/platform-runtime/src/failure/finish-reasons.ts:45 (code-property) |
-| `MODEL_GATEWAY_RETRY` | 否 |  |  | packages/platform-control/src/service.ts:8818 (code-property) |
+| `MODEL_GATEWAY_RETRY` | 否 |  |  | packages/platform-control/src/service.ts:8835 (code-property) |
 | `MODEL_GATEWAY_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:88 (code-property)<br>packages/platform-runtime/src/failure/gateway-failure.ts:18 (code-property)<br>packages/platform-runtime/src/failure/gateway-failure.ts:36 (code-property) |
-| `MODEL_HEALTH_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:6302 (error-arg)<br>packages/platform-control/src/service.ts:6305 (error-arg)<br>packages/platform-control/src/service.ts:6308 (error-arg)<br>packages/platform-control/src/service.ts:6311 (error-arg) |
-| `MODEL_HEALTH_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:6346 (error-arg) |
+| `MODEL_HEALTH_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:6319 (error-arg)<br>packages/platform-control/src/service.ts:6322 (error-arg)<br>packages/platform-control/src/service.ts:6325 (error-arg)<br>packages/platform-control/src/service.ts:6328 (error-arg) |
+| `MODEL_HEALTH_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:6363 (error-arg) |
 | `MODEL_OPTION_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/models.ts:322 (error-arg)<br>packages/platform-control/src/models.ts:327 (error-arg) |
 | `MODEL_OUTPUT_TRUNCATED` | 否 |  |  | packages/platform-runtime/src/failure/finish-reasons.ts:40 (code-property) |
-| `MODEL_PREFERENCE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:8167 (error-arg) |
+| `MODEL_PREFERENCE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:8184 (error-arg) |
 | `MODEL_REVIEW_FAMILY_UNKNOWN` | 否 |  |  | packages/platform-control/src/model/role-model-routing.ts:47 (error-arg) |
 | `MODEL_ROUTE_CHANGED` | 否 |  |  | packages/platform-control/src/models.ts:366 (error-arg) |
-| `MODEL_ROUTE_INVALID` | 是 | 角色级模型路由缺角色/模型/模型族字段（MDL-02） | 400 | packages/platform-control/src/service.ts:5934 (error-arg) |
+| `MODEL_ROUTE_INVALID` | 是 | 角色级模型路由缺角色/模型/模型族字段（MDL-02） | 400 | packages/platform-control/src/service.ts:5951 (error-arg) |
 | `MODEL_ROUTE_UNCONFIGURED` | 否 |  |  | packages/platform-control/src/model/role-model-routing.ts:39 (error-arg) |
-| `MODEL_SELECTION_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:5580 (error-arg)<br>packages/platform-control/src/service.ts:8154 (error-arg) |
+| `MODEL_SELECTION_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:5587 (error-arg)<br>packages/platform-control/src/service.ts:8171 (error-arg) |
 | `MODEL_SELECTION_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/models.ts:305 (error-arg) |
-| `MODEL_SELECTION_UNKNOWN` | 否 |  |  | packages/platform-control/src/http.ts:839 (error-arg)<br>packages/platform-control/src/http.ts:847 (error-arg)<br>packages/platform-control/src/models.ts:303 (error-arg)<br>packages/platform-control/src/policy.ts:339 (error-arg)<br>packages/platform-control/src/service.ts:6195 (error-arg)<br>packages/platform-control/src/service.ts:6316 (error-arg)<br>packages/platform-control/src/service.ts:8138 (error-arg) |
+| `MODEL_SELECTION_UNKNOWN` | 否 |  |  | packages/platform-control/src/http.ts:839 (error-arg)<br>packages/platform-control/src/http.ts:847 (error-arg)<br>packages/platform-control/src/models.ts:303 (error-arg)<br>packages/platform-control/src/policy.ts:339 (error-arg)<br>packages/platform-control/src/service.ts:6212 (error-arg)<br>packages/platform-control/src/service.ts:6333 (error-arg)<br>packages/platform-control/src/service.ts:8155 (error-arg) |
 | `MODEL_TURN_ERROR` | 否 |  |  | packages/platform-runtime/src/failure/finish-reasons.ts:43 (code-property) |
 | `MULTI_STEP_MODE_DISABLED` | 否 |  |  | packages/platform-control/src/autonomy/decision-policy.ts:207 (code-property) |
 | `NETWORK_PARTITION_UNCONFIRMED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:111 (code-property) |
@@ -776,7 +777,8 @@
 | `OPERATOR_R_CONFIG_REQUIRED` | 否 |  |  | plugins/dm-listing/src/datasets.ts:14 (error-arg)<br>plugins/dm-listing/src/index.ts:689 (error-arg) |
 | `OPTIONS_EMPTY` | 否 |  |  | packages/platform-runtime/src/decision/decision-package.ts:127 (error-arg) |
 | `ORCHESTRATION_PLAN_INVALID` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:98 (code-property)<br>packages/platform-runtime/src/orchestration/plan-schema.ts:65 (error-arg) |
-| `ORCHESTRATION_PLAN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/api-data/plan-data-service.ts:93 (error-arg)<br>packages/platform-control/src/service.ts:5886 (error-arg)<br>packages/platform-control/src/service.ts:5888 (error-arg) |
+| `ORCHESTRATION_PLAN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/api-data/plan-data-service.ts:93 (error-arg)<br>packages/platform-control/src/service.ts:5903 (error-arg)<br>packages/platform-control/src/service.ts:5905 (error-arg) |
+| `ORCHESTRATION_PLAN_REPAIR_REQUIRED` | 是 | 计划未过派发前校验，须按问题清单重出（ORC-12，前两次为可修复拒绝） | 422 | packages/platform-control/src/formation-executor/formation-service.ts:275 (error-arg) |
 | `OUTPUT_ARTIFACT_CHANGED` | 否 |  |  | plugins/dm-listing/src/service.ts:265 (error-arg)<br>plugins/dm-listing/src/service.ts:276 (error-arg) |
 | `OUTPUT_COLUMNS_INVALID` | 否 |  |  | plugins/dm-listing/src/artifacts.ts:84 (error-arg) |
 | `OUTPUT_CONTRACT_STALE` | 否 |  |  | plugins/dm-listing/src/service.ts:273 (error-arg) |
@@ -816,7 +818,7 @@
 | `PARTICIPANTS_EMPTY` | 否 |  |  | plugins/dm-participants/src/data.ts:136 (error-arg) |
 | `PARTICIPANTS_SHEET_REQUIRED` | 否 |  |  | plugins/dm-participants/src/data.ts:135 (error-arg)<br>plugins/dm-participants/src/data.ts:459 (error-arg) |
 | `PDF_STRUCTURE_UNREADABLE` | 否 |  |  | plugins/dm-dvp/src/protocol.ts:450 (error-arg)<br>plugins/dm-dvp/src/protocol.ts:451 (error-arg)<br>plugins/dm-dvp/src/protocol.ts:462 (error-arg) |
-| `PEER_REVIEW_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/review/peer-review-run.ts:82 (error-arg)<br>packages/platform-control/src/service.ts:6000 (error-arg) |
+| `PEER_REVIEW_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/review/peer-review-run.ts:82 (error-arg)<br>packages/platform-control/src/service.ts:6017 (error-arg) |
 | `PEER_REVIEW_SELF_ASSIGNED` | 否 |  |  | packages/platform-control/src/review/peer-review-run.ts:86 (error-arg) |
 | `PEER_REVIEW_TOOL_FACE_INVALID` | 否 |  |  | packages/platform-control/src/review/peer-review-run.ts:129 (error-arg) |
 | `PERSONAL_DRAFT_INVALID` | 否 |  |  | packages/platform-knowledge/src/personal.ts:112 (error-arg)<br>packages/platform-knowledge/src/personal.ts:114 (error-arg)<br>packages/platform-knowledge/src/personal.ts:154 (error-arg)<br>packages/platform-knowledge/src/personal.ts:155 (error-arg) |
@@ -851,7 +853,7 @@
 | `PLATFORM_OPERATION_FAILED` | 否 |  |  | packages/platform-control/src/cordis.ts:263 (code-property)<br>packages/platform-control/src/fault/fault-catalog.ts:52 (code-property)<br>packages/platform-control/src/http.ts:306 (code-property) |
 | `PLATFORM_ORG_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/identity-access.ts:58 (error-arg)<br>packages/platform-control/src/policy.ts:352 (error-arg) |
 | `PLATFORM_POLICY_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/http.ts:603 (error-arg) |
-| `PLATFORM_PROJECT_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/identity-access.ts:65 (error-arg)<br>packages/platform-control/src/identity-access.ts:73 (error-arg)<br>packages/platform-control/src/identity-access.ts:75 (error-arg)<br>packages/platform-control/src/policy.ts:348 (error-arg)<br>packages/platform-control/src/service.ts:4679 (error-arg)<br>packages/platform-control/src/service.ts:5490 (error-arg)<br>packages/platform-control/src/service.ts:9739 (error-arg) |
+| `PLATFORM_PROJECT_ACCESS_DENIED` | 否 |  |  | packages/platform-control/src/identity-access.ts:65 (error-arg)<br>packages/platform-control/src/identity-access.ts:73 (error-arg)<br>packages/platform-control/src/identity-access.ts:75 (error-arg)<br>packages/platform-control/src/policy.ts:348 (error-arg)<br>packages/platform-control/src/service.ts:4686 (error-arg)<br>packages/platform-control/src/service.ts:5497 (error-arg)<br>packages/platform-control/src/service.ts:9756 (error-arg) |
 | `PLATFORM_STORE_IDENTITY_MISMATCH` | 否 |  |  | packages/platform-control/src/schema-ladder.ts:147 (error-arg)<br>packages/platform-control/src/store.ts:1090 (error-arg) |
 | `PLATFORM_STORE_PATH_INVALID` | 否 |  |  | packages/platform-control/src/store.ts:1120 (error-arg) |
 | `PLUGIN_AUDIENCE_REQUIRED` | 否 |  |  | packages/platform-control/src/autonomy/decision-policy.ts:225 (code-property) |
@@ -883,7 +885,7 @@
 | `PROJECT_FILE_INVALID` | 否 |  |  | plugins/dm-listing/src/project.ts:82 (error-arg) |
 | `PROJECT_FILE_LIMIT` | 否 |  |  | plugins/dm-listing/src/project.ts:35 (error-arg)<br>plugins/dm-listing/src/project.ts:42 (error-arg) |
 | `PROJECT_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/projects.ts:35 (error-arg) |
-| `PROJECT_NOT_FOUND` | 否 |  |  | packages/platform-control/src/projects.ts:87 (error-arg)<br>packages/platform-control/src/service.ts:4416 (error-arg)<br>packages/platform-control/src/service.ts:4467 (error-arg) |
+| `PROJECT_NOT_FOUND` | 否 |  |  | packages/platform-control/src/projects.ts:87 (error-arg)<br>packages/platform-control/src/service.ts:4423 (error-arg)<br>packages/platform-control/src/service.ts:4474 (error-arg) |
 | `PROJECT_PATH_INVALID` | 否 |  |  | plugins/dm-listing/src/project.ts:76 (error-arg) |
 | `PROJECT_PATH_OUTSIDE_ROOT` | 否 |  |  | plugins/dm-listing/src/path-boundary.ts:21 (error-arg)<br>plugins/dm-listing/src/path-boundary.ts:23 (error-arg)<br>plugins/dm-listing/src/project.ts:79 (error-arg) |
 | `PROJECT_PROFILE_INVALID` | 否 |  |  | packages/platform-control/src/project/profile.ts:90 (error-arg) |
@@ -1010,7 +1012,7 @@
 | `REPAIR_ROUNDS_INVALID` | 否 |  |  | packages/platform-runtime/src/repair/targeted-repair.ts:158 (error-arg) |
 | `REPAIR_RUN_ID_COLLISION` | 否 |  |  | packages/platform-runtime/src/repair/targeted-repair.ts:96 (error-arg) |
 | `REPAIR_SCOPE_VIOLATION` | 否 |  |  | packages/platform-runtime/src/repair/targeted-repair.ts:128 (error-arg) |
-| `REQUEST_JSON_INVALID` | 否 |  |  | packages/platform-control/src/api-data/issue-answer-routes.ts:78 (error-arg)<br>packages/platform-control/src/http.ts:329 (error-arg)<br>packages/platform-control/src/http.ts:342 (error-arg)<br>packages/platform-control/src/http.ts:351 (error-arg)<br>packages/platform-control/src/http.ts:633 (error-arg)<br>packages/platform-control/src/http.ts:946 (error-arg)<br>packages/platform-control/src/http.ts:997 (error-arg)<br>packages/platform-control/src/http.ts:1008 (error-arg)<br>packages/platform-control/src/http.ts:1064 (error-arg)<br>packages/platform-control/src/http.ts:1071 (error-arg)<br>packages/platform-control/src/http.ts:1104 (error-arg)<br>packages/platform-control/src/http.ts:1184 (error-arg)<br>packages/platform-control/src/http.ts:1318 (error-arg)<br>packages/platform-control/src/http.ts:1321 (error-arg)<br>packages/platform-control/src/http.ts:1399 (error-arg)<br>packages/platform-control/src/http.ts:1417 (error-arg)<br>packages/platform-control/src/http.ts:1436 (error-arg)<br>packages/platform-control/src/http.ts:1666 (error-arg)<br>packages/platform-control/src/http.ts:1682 (error-arg)<br>packages/platform-control/src/http.ts:1988 (error-arg)<br>packages/platform-control/src/http.ts:2127 (error-arg)<br>packages/platform-control/src/http.ts:2144 (error-arg)<br>packages/platform-control/src/http.ts:2149 (error-arg)<br>packages/platform-control/src/service.ts:4498 (error-arg)<br>packages/platform-control/src/service.ts:8536 (error-arg) |
+| `REQUEST_JSON_INVALID` | 否 |  |  | packages/platform-control/src/api-data/issue-answer-routes.ts:78 (error-arg)<br>packages/platform-control/src/http.ts:329 (error-arg)<br>packages/platform-control/src/http.ts:342 (error-arg)<br>packages/platform-control/src/http.ts:351 (error-arg)<br>packages/platform-control/src/http.ts:633 (error-arg)<br>packages/platform-control/src/http.ts:946 (error-arg)<br>packages/platform-control/src/http.ts:997 (error-arg)<br>packages/platform-control/src/http.ts:1008 (error-arg)<br>packages/platform-control/src/http.ts:1064 (error-arg)<br>packages/platform-control/src/http.ts:1071 (error-arg)<br>packages/platform-control/src/http.ts:1104 (error-arg)<br>packages/platform-control/src/http.ts:1184 (error-arg)<br>packages/platform-control/src/http.ts:1318 (error-arg)<br>packages/platform-control/src/http.ts:1321 (error-arg)<br>packages/platform-control/src/http.ts:1399 (error-arg)<br>packages/platform-control/src/http.ts:1417 (error-arg)<br>packages/platform-control/src/http.ts:1436 (error-arg)<br>packages/platform-control/src/http.ts:1666 (error-arg)<br>packages/platform-control/src/http.ts:1682 (error-arg)<br>packages/platform-control/src/http.ts:1988 (error-arg)<br>packages/platform-control/src/http.ts:2127 (error-arg)<br>packages/platform-control/src/http.ts:2144 (error-arg)<br>packages/platform-control/src/http.ts:2149 (error-arg)<br>packages/platform-control/src/service.ts:4505 (error-arg)<br>packages/platform-control/src/service.ts:8553 (error-arg) |
 | `REQUEST_TOO_LARGE` | 否 |  |  | packages/platform-control/src/http.ts:316 (error-arg)<br>packages/platform-workbench/src/index.ts:163 (error-arg) |
 | `REQUIREMENTS_NOT_READ` | 否 |  |  | plugins/dm-listing/src/service.ts:141 (error-arg) |
 | `RESERVATION_ALREADY_SETTLED` | 否 |  |  | packages/platform-runtime/src/execution-limits/budget-ledger.ts:131 (error-arg) |
@@ -1034,6 +1036,7 @@
 | `REVIEWER_NOT_INDEPENDENT` | 否 |  |  | packages/platform-runtime/src/review/review-run.ts:101 (error-arg) |
 | `REVOCATION_CODE_INVALID` | 否 |  |  | packages/platform-knowledge/src/feedback.ts:79 (error-arg) |
 | `REVOCATION_ENTRY_INVALID` | 否 |  |  | packages/platform-identity/src/enterprise/revocation.ts:51 (error-arg)<br>packages/platform-identity/src/enterprise/revocation.ts:54 (error-arg)<br>packages/platform-identity/src/enterprise/revocation.ts:84 (error-arg) |
+| `ROLE_CARD_UNVERIFIED` | 是 | 未核验角色卡发起生产队形（ROL-08，部署注入核验读口后生效） | 403 | packages/platform-control/src/formation-executor/formation-service.ts:256 (error-arg) |
 | `ROLE_CREDENTIAL_AUDIENCE_MISMATCH` | 否 |  |  | packages/platform-runtime/src/credential/verify.ts:41 (code-property) |
 | `ROLE_CREDENTIAL_EPOCH_STALE` | 否 |  |  | packages/platform-runtime/src/credential/verify.ts:55 (code-property) |
 | `ROLE_CREDENTIAL_EXPIRED` | 否 |  |  | packages/platform-runtime/src/credential/verify.ts:46 (code-property) |
@@ -1047,7 +1050,7 @@
 | `ROLE_CREDENTIAL_UNKNOWN` | 否 |  |  | packages/platform-control/src/identity/role-credential-wiring.ts:184 (error-arg) |
 | `ROLE_EVALUATION_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/training/role-evaluation-routes.ts:122 (error-arg)<br>packages/platform-control/src/training/role-evaluation-service.ts:100 (error-arg) |
 | `ROLE_EVALUATION_SET_NOT_FOUND` | 否 |  |  | packages/platform-control/src/training/role-evaluation-routes.ts:212 (error-arg)<br>packages/platform-control/src/training/role-evaluation-routes.ts:254 (error-arg)<br>packages/platform-control/src/training/role-evaluation-service.ts:173 (error-arg) |
-| `ROLE_LENS_ROLE_UNKNOWN` | 否 |  |  | packages/platform-control/src/service.ts:8445 (error-arg) |
+| `ROLE_LENS_ROLE_UNKNOWN` | 否 |  |  | packages/platform-control/src/service.ts:8462 (error-arg) |
 | `ROLE_NO_MATCH` | 否 |  |  | packages/platform-knowledge/src/clinicalRoles.ts:129 (code-property) |
 | `ROLE_REQUIREMENT_UNMET` | 否 |  |  | packages/platform-knowledge/src/clinicalRoles.ts:112 (code-property) |
 | `ROLE_VERSION_NOT_FOUND` | 否 |  |  | packages/platform-knowledge/src/clinicalRoles.ts:106 (code-property) |
@@ -1057,98 +1060,98 @@
 | `ROLLBACK_WINDOW_TIME_INVALID` | 否 |  |  | packages/platform-control/src/cutover/rollback-window.ts:90 (error-arg)<br>packages/platform-control/src/cutover/rollback-window.ts:117 (error-arg) |
 | `ROUTE_MANUAL_DISPATCH` | 否 |  |  | packages/platform-runtime/src/decision/decision-routing.ts:27 (code-property)<br>packages/platform-runtime/src/decision/decision-routing.ts:47 (code-property) |
 | `RULE_NOT_OBJECT` | 否 |  |  | plugins/dm-dvp/src/rules.ts:202 (error-arg) |
-| `RULE_USAGE_CHANNEL_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:4634 (error-arg) |
+| `RULE_USAGE_CHANNEL_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:4641 (error-arg) |
 | `RULES_PAYLOAD_TOO_LARGE` | 否 |  |  | plugins/dm-dvp/src/rules.ts:242 (error-arg) |
 | `RULES_SHAPE_UNSUPPORTED` | 否 |  |  | plugins/dm-dvp/src/rules.ts:250 (error-arg) |
-| `RUN_ARTIFACT_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:9294 (error-arg)<br>packages/platform-control/src/service.ts:9373 (error-arg)<br>packages/platform-control/src/service.ts:9389 (error-arg) |
-| `RUN_ARTIFACT_DIGEST_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:9352 (error-arg)<br>packages/platform-control/src/service.ts:9355 (error-arg)<br>packages/platform-control/src/service.ts:9357 (error-arg) |
-| `RUN_ARTIFACT_NOT_FOUND` | 否 |  |  | packages/platform-control/src/http.ts:2232 (error-arg)<br>packages/platform-control/src/service.ts:9421 (error-arg) |
-| `RUN_ARTIFACT_NOT_SEALED` | 否 |  |  | packages/platform-control/src/service.ts:9422 (error-arg) |
-| `RUN_ARTIFACT_SEAL_FAILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:53 (code-property)<br>packages/platform-control/src/service.ts:9375 (error-arg)<br>packages/platform-control/src/service.ts:9390 (error-arg) |
-| `RUN_ARTIFACT_SOURCE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9340 (error-arg)<br>packages/platform-control/src/service.ts:9350 (error-arg) |
-| `RUN_ARTIFACT_SOURCE_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:9346 (error-arg) |
-| `RUN_ARTIFACT_STORAGE_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:9427 (error-arg) |
-| `RUN_ARTIFACT_TAMPERED` | 否 |  |  | packages/platform-control/src/service.ts:9435 (error-arg)<br>packages/platform-control/src/service.ts:9445 (error-arg) |
-| `RUN_ARTIFACTS_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9215 (error-arg)<br>packages/platform-control/src/service.ts:9226 (error-arg)<br>packages/platform-control/src/service.ts:9229 (error-arg)<br>packages/platform-control/src/service.ts:9232 (error-arg)<br>packages/platform-control/src/service.ts:9238 (error-arg)<br>packages/platform-control/src/service.ts:9241 (error-arg)<br>packages/platform-control/src/service.ts:9245 (error-arg)<br>packages/platform-control/src/service.ts:9315 (error-arg)<br>packages/platform-control/src/service.ts:9327 (error-arg) |
+| `RUN_ARTIFACT_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:9311 (error-arg)<br>packages/platform-control/src/service.ts:9390 (error-arg)<br>packages/platform-control/src/service.ts:9406 (error-arg) |
+| `RUN_ARTIFACT_DIGEST_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:9369 (error-arg)<br>packages/platform-control/src/service.ts:9372 (error-arg)<br>packages/platform-control/src/service.ts:9374 (error-arg) |
+| `RUN_ARTIFACT_NOT_FOUND` | 否 |  |  | packages/platform-control/src/http.ts:2232 (error-arg)<br>packages/platform-control/src/service.ts:9438 (error-arg) |
+| `RUN_ARTIFACT_NOT_SEALED` | 否 |  |  | packages/platform-control/src/service.ts:9439 (error-arg) |
+| `RUN_ARTIFACT_SEAL_FAILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:53 (code-property)<br>packages/platform-control/src/service.ts:9392 (error-arg)<br>packages/platform-control/src/service.ts:9407 (error-arg) |
+| `RUN_ARTIFACT_SOURCE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9357 (error-arg)<br>packages/platform-control/src/service.ts:9367 (error-arg) |
+| `RUN_ARTIFACT_SOURCE_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:9363 (error-arg) |
+| `RUN_ARTIFACT_STORAGE_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:9444 (error-arg) |
+| `RUN_ARTIFACT_TAMPERED` | 否 |  |  | packages/platform-control/src/service.ts:9452 (error-arg)<br>packages/platform-control/src/service.ts:9462 (error-arg) |
+| `RUN_ARTIFACTS_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9232 (error-arg)<br>packages/platform-control/src/service.ts:9243 (error-arg)<br>packages/platform-control/src/service.ts:9246 (error-arg)<br>packages/platform-control/src/service.ts:9249 (error-arg)<br>packages/platform-control/src/service.ts:9255 (error-arg)<br>packages/platform-control/src/service.ts:9258 (error-arg)<br>packages/platform-control/src/service.ts:9262 (error-arg)<br>packages/platform-control/src/service.ts:9332 (error-arg)<br>packages/platform-control/src/service.ts:9344 (error-arg) |
 | `RUN_AUTHORIZATION_CONTEXT_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:192 (error-arg) |
 | `RUN_BARRIER_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:59 (error-arg)<br>packages/platform-runtime/src/run.ts:61 (error-arg) |
 | `RUN_BARRIER_STATE_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:92 (error-arg) |
-| `RUN_BATCH_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:7748 (error-arg) |
+| `RUN_BATCH_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:7765 (error-arg) |
 | `RUN_CANCEL_FLAG_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:51 (error-arg) |
 | `RUN_CANCEL_NOT_REQUESTED` | 否 |  |  | packages/platform-runtime/src/run.ts:119 (error-arg) |
 | `RUN_CANCEL_PENDING` | 否 |  |  | packages/platform-runtime/src/run.ts:97 (error-arg) |
-| `RUN_CANCEL_REQUESTED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:95 (code-property)<br>packages/platform-control/src/runs.ts:267 (error-arg)<br>packages/platform-control/src/service.ts:7470 (error-arg)<br>packages/platform-runtime/src/run.ts:78 (error-arg) |
+| `RUN_CANCEL_REQUESTED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:95 (code-property)<br>packages/platform-control/src/runs.ts:267 (error-arg)<br>packages/platform-control/src/service.ts:7487 (error-arg)<br>packages/platform-runtime/src/run.ts:78 (error-arg) |
 | `RUN_CANCEL_SETTLE_STATE_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:121 (error-arg) |
-| `RUN_CLINICAL_ROLE_TOPICS_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5422 (error-arg)<br>packages/platform-control/src/service.ts:5427 (error-arg) |
+| `RUN_CLINICAL_ROLE_TOPICS_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5429 (error-arg)<br>packages/platform-control/src/service.ts:5434 (error-arg) |
 | `RUN_COMMAND_HANDLER_DUPLICATE` | 否 |  |  | packages/platform-control/src/run-command/run-command-processor.ts:129 (error-arg) |
 | `RUN_COMPLETION_BARRIER_INCOMPLETE` | 否 |  |  | packages/platform-runtime/src/run.ts:99 (error-arg) |
-| `RUN_DECISION_PARKED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:78 (code-property)<br>packages/platform-control/src/service.ts:3879 (code-property) |
-| `RUN_DISPATCH_BLOCKED_BY_GLOBAL_STOP` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:64 (code-property)<br>packages/platform-control/src/service.ts:2708 (code-property) |
-| `RUN_DISPATCH_DEAD_LETTERED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:59 (code-property)<br>packages/platform-control/src/service.ts:3927 (code-property) |
-| `RUN_DISPATCH_FENCE_REJECTED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:68 (code-property)<br>packages/platform-control/src/service.ts:7489 (error-arg) |
-| `RUN_DISPATCH_IN_PROGRESS` | 否 |  |  | packages/platform-control/src/service.ts:7548 (error-arg) |
-| `RUN_DISPATCH_STATE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:7474 (error-arg)<br>packages/platform-runtime/src/run.ts:77 (error-arg) |
-| `RUN_DOMAIN_ALIVE_AFTER_RESTART` | 否 |  |  | packages/platform-control/src/service.ts:8012 (code-property) |
-| `RUN_DOMAIN_DRAINED_AFTER_RESTART` | 否 |  |  | packages/platform-control/src/service.ts:7986 (code-property) |
-| `RUN_DOMAIN_TERMINATE_TIMEOUT` | 否 |  |  | packages/platform-control/src/service.ts:7266 (error-arg) |
-| `RUN_DOMAIN_TERMINATE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:7252 (error-arg) |
+| `RUN_DECISION_PARKED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:78 (code-property)<br>packages/platform-control/src/service.ts:3886 (code-property) |
+| `RUN_DISPATCH_BLOCKED_BY_GLOBAL_STOP` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:64 (code-property)<br>packages/platform-control/src/service.ts:2715 (code-property) |
+| `RUN_DISPATCH_DEAD_LETTERED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:59 (code-property)<br>packages/platform-control/src/service.ts:3934 (code-property) |
+| `RUN_DISPATCH_FENCE_REJECTED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:68 (code-property)<br>packages/platform-control/src/service.ts:7506 (error-arg) |
+| `RUN_DISPATCH_IN_PROGRESS` | 否 |  |  | packages/platform-control/src/service.ts:7565 (error-arg) |
+| `RUN_DISPATCH_STATE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:7491 (error-arg)<br>packages/platform-runtime/src/run.ts:77 (error-arg) |
+| `RUN_DOMAIN_ALIVE_AFTER_RESTART` | 否 |  |  | packages/platform-control/src/service.ts:8029 (code-property) |
+| `RUN_DOMAIN_DRAINED_AFTER_RESTART` | 否 |  |  | packages/platform-control/src/service.ts:8003 (code-property) |
+| `RUN_DOMAIN_TERMINATE_TIMEOUT` | 否 |  |  | packages/platform-control/src/service.ts:7283 (error-arg) |
+| `RUN_DOMAIN_TERMINATE_UNAVAILABLE` | 否 |  |  | packages/platform-control/src/service.ts:7269 (error-arg) |
 | `RUN_EVENT_CURSOR_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:2030 (error-arg)<br>packages/platform-control/src/http.ts:2076 (error-arg) |
 | `RUN_EVENT_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:126 (error-arg) |
 | `RUN_EVENTS_CHANGED_DURING_READ` | 否 |  |  | packages/platform-workbench/src/client/run-event-history.ts:41 (error-arg) |
 | `RUN_EXIT_UNPROVEN` | 否 |  |  | packages/platform-runtime/src/run.ts:104 (error-arg) |
-| `RUN_EXPIRED_LAUNCH_RECONCILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:74 (code-property)<br>packages/platform-control/src/service.ts:7892 (code-property) |
+| `RUN_EXPIRED_LAUNCH_RECONCILED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:74 (code-property)<br>packages/platform-control/src/service.ts:7909 (code-property) |
 | `RUN_FAILURE_REASON_REQUIRED` | 否 |  |  | packages/platform-runtime/src/run.ts:109 (error-arg) |
 | `RUN_FENCING_TOKEN_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:53 (error-arg) |
 | `RUN_FENCING_TOKEN_STALE` | 否 |  |  | packages/platform-runtime/src/run.ts:81 (error-arg) |
-| `RUN_FINDING_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:2218 (error-arg)<br>packages/platform-control/src/service.ts:461 (error-arg)<br>packages/platform-control/src/service.ts:466 (error-arg)<br>packages/platform-control/src/service.ts:470 (error-arg)<br>packages/platform-control/src/service.ts:473 (error-arg)<br>packages/platform-control/src/service.ts:476 (error-arg)<br>packages/platform-control/src/service.ts:479 (error-arg)<br>packages/platform-control/src/service.ts:482 (error-arg)<br>packages/platform-control/src/service.ts:487 (error-arg)<br>packages/platform-control/src/service.ts:490 (error-arg)<br>packages/platform-control/src/service.ts:494 (error-arg)<br>packages/platform-control/src/service.ts:497 (error-arg)<br>packages/platform-control/src/service.ts:505 (error-arg)<br>packages/platform-control/src/service.ts:512 (error-arg)<br>packages/platform-control/src/service.ts:516 (error-arg)<br>packages/platform-control/src/service.ts:518 (error-arg)<br>packages/platform-control/src/service.ts:526 (error-arg)<br>packages/platform-control/src/service.ts:533 (error-arg)<br>packages/platform-control/src/service.ts:540 (error-arg)<br>packages/platform-control/src/service.ts:544 (error-arg)<br>packages/platform-control/src/service.ts:8958 (error-arg)<br>packages/platform-control/src/service.ts:8975 (error-arg) |
+| `RUN_FINDING_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:2218 (error-arg)<br>packages/platform-control/src/service.ts:464 (error-arg)<br>packages/platform-control/src/service.ts:469 (error-arg)<br>packages/platform-control/src/service.ts:473 (error-arg)<br>packages/platform-control/src/service.ts:476 (error-arg)<br>packages/platform-control/src/service.ts:479 (error-arg)<br>packages/platform-control/src/service.ts:482 (error-arg)<br>packages/platform-control/src/service.ts:485 (error-arg)<br>packages/platform-control/src/service.ts:490 (error-arg)<br>packages/platform-control/src/service.ts:493 (error-arg)<br>packages/platform-control/src/service.ts:497 (error-arg)<br>packages/platform-control/src/service.ts:500 (error-arg)<br>packages/platform-control/src/service.ts:508 (error-arg)<br>packages/platform-control/src/service.ts:515 (error-arg)<br>packages/platform-control/src/service.ts:519 (error-arg)<br>packages/platform-control/src/service.ts:521 (error-arg)<br>packages/platform-control/src/service.ts:529 (error-arg)<br>packages/platform-control/src/service.ts:536 (error-arg)<br>packages/platform-control/src/service.ts:543 (error-arg)<br>packages/platform-control/src/service.ts:547 (error-arg)<br>packages/platform-control/src/service.ts:8975 (error-arg)<br>packages/platform-control/src/service.ts:8992 (error-arg) |
 | `RUN_FINISH_STATE_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:96 (error-arg) |
 | `RUN_GOAL_REQUIRED` | 否 |  |  | packages/platform-workbench/src/forms.ts:106 (error-arg) |
 | `RUN_ID_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:48 (error-arg)<br>packages/platform-runtime/src/run.ts:134 (error-arg) |
-| `RUN_IDEMPOTENCY_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:5290 (error-arg)<br>packages/platform-control/src/service.ts:5570 (error-arg)<br>packages/platform-control/src/service.ts:6396 (error-arg)<br>packages/platform-control/src/service.ts:6549 (error-arg) |
-| `RUN_IDEMPOTENCY_KEY_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5238 (error-arg) |
-| `RUN_INPUT_FROZEN_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:5647 (error-arg) |
+| `RUN_IDEMPOTENCY_CONFLICT` | 否 |  |  | packages/platform-control/src/service.ts:5297 (error-arg)<br>packages/platform-control/src/service.ts:5577 (error-arg)<br>packages/platform-control/src/service.ts:6413 (error-arg)<br>packages/platform-control/src/service.ts:6566 (error-arg) |
+| `RUN_IDEMPOTENCY_KEY_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5245 (error-arg) |
+| `RUN_INPUT_FROZEN_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:5654 (error-arg) |
 | `RUN_INPUT_INVALID` | 否 |  |  | packages/platform-control/src/input-schema.ts:73 (error-arg) |
 | `RUN_INPUT_NOT_FOUND` | 否 |  |  | packages/platform-control/src/pg/store/run-artifacts.ts:445 (error-arg)<br>packages/platform-control/src/store.ts:1958 (error-arg) |
 | `RUN_INPUT_TOO_LARGE` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:84 (code-property)<br>packages/platform-control/src/runs.ts:67 (error-arg)<br>packages/platform-control/src/runs.ts:261 (error-arg) |
-| `RUN_KNOWLEDGE_BINDING_EXPIRED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:75 (code-property)<br>packages/platform-control/src/service.ts:1845 (error-arg) |
-| `RUN_KNOWLEDGE_BINDING_INVALID` | 否 |  |  | packages/platform-control/src/run-command/bind-attempt.ts:42 (code-property)<br>packages/platform-control/src/service.ts:1814 (error-arg)<br>packages/platform-control/src/service.ts:1817 (error-arg)<br>packages/platform-control/src/service.ts:1820 (error-arg)<br>packages/platform-control/src/service.ts:1823 (error-arg)<br>packages/platform-control/src/service.ts:1841 (error-arg)<br>packages/platform-control/src/service.ts:1848 (error-arg)<br>packages/platform-control/src/service.ts:1851 (error-arg)<br>packages/platform-control/src/service.ts:7373 (error-arg) |
-| `RUN_KNOWLEDGE_BINDING_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:3721 (code-property)<br>packages/platform-control/src/service.ts:3724 (code-property)<br>packages/platform-control/src/service.ts:7362 (error-arg) |
-| `RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE` | 是 | 中心绑定服务不可达（失败关闭，不回落） | 503 | packages/platform-control/src/fault/fault-catalog.ts:104 (code-property)<br>packages/platform-control/src/service.ts:7423 (error-arg) |
+| `RUN_KNOWLEDGE_BINDING_EXPIRED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:75 (code-property)<br>packages/platform-control/src/service.ts:1852 (error-arg) |
+| `RUN_KNOWLEDGE_BINDING_INVALID` | 否 |  |  | packages/platform-control/src/run-command/bind-attempt.ts:42 (code-property)<br>packages/platform-control/src/service.ts:1821 (error-arg)<br>packages/platform-control/src/service.ts:1824 (error-arg)<br>packages/platform-control/src/service.ts:1827 (error-arg)<br>packages/platform-control/src/service.ts:1830 (error-arg)<br>packages/platform-control/src/service.ts:1848 (error-arg)<br>packages/platform-control/src/service.ts:1855 (error-arg)<br>packages/platform-control/src/service.ts:1858 (error-arg)<br>packages/platform-control/src/service.ts:7390 (error-arg) |
+| `RUN_KNOWLEDGE_BINDING_MISSING` | 否 |  |  | packages/platform-control/src/service.ts:3728 (code-property)<br>packages/platform-control/src/service.ts:3731 (code-property)<br>packages/platform-control/src/service.ts:7379 (error-arg) |
+| `RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE` | 是 | 中心绑定服务不可达（失败关闭，不回落） | 503 | packages/platform-control/src/fault/fault-catalog.ts:104 (code-property)<br>packages/platform-control/src/service.ts:7440 (error-arg) |
 | `RUN_LAUNCH_ID_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:56 (error-arg)<br>packages/platform-runtime/src/run.ts:79 (error-arg) |
-| `RUN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/pg/store/misc-crud.ts:241 (error-arg)<br>packages/platform-control/src/pg/store/misc-crud.ts:246 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:319 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:324 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:328 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:375 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:398 (error-arg)<br>packages/platform-control/src/runs.ts:199 (error-arg)<br>packages/platform-control/src/service.ts:8442 (error-arg)<br>packages/platform-control/src/service.ts:8538 (error-arg)<br>packages/platform-control/src/store.ts:1536 (error-arg)<br>packages/platform-control/src/store.ts:1541 (error-arg)<br>packages/platform-control/src/store.ts:1693 (error-arg)<br>packages/platform-control/src/store.ts:1697 (error-arg)<br>packages/platform-control/src/store.ts:1711 (error-arg)<br>packages/platform-control/src/store.ts:1730 (error-arg)<br>packages/platform-control/src/store.ts:1737 (error-arg)<br>packages/platform-control/src/wiring/change-report-wiring.ts:48 (error-arg) |
-| `RUN_NOT_UNKNOWN` | 否 |  |  | packages/platform-control/src/service.ts:7296 (error-arg) |
-| `RUN_ORPHAN_RECONCILED` | 否 |  |  | packages/platform-control/src/service.ts:8043 (code-property) |
-| `RUN_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/pg/store/run-artifacts.ts:240 (error-arg)<br>packages/platform-control/src/runs.ts:218 (error-arg)<br>packages/platform-control/src/runs.ts:256 (error-arg)<br>packages/platform-control/src/runs.ts:289 (error-arg)<br>packages/platform-control/src/runs.ts:303 (error-arg)<br>packages/platform-control/src/service.ts:4855 (error-arg)<br>packages/platform-control/src/service.ts:4857 (error-arg)<br>packages/platform-control/src/store.ts:1652 (error-arg) |
-| `RUN_QUESTION_DUPLICATE` | 否 |  |  | packages/platform-control/src/service.ts:9095 (error-arg) |
-| `RUN_QUESTION_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9057 (error-arg)<br>packages/platform-control/src/service.ts:9128 (error-arg)<br>packages/platform-control/src/service.ts:9133 (error-arg)<br>packages/platform-control/src/service.ts:9135 (error-arg)<br>packages/platform-control/src/service.ts:9138 (error-arg)<br>packages/platform-control/src/service.ts:9144 (error-arg) |
+| `RUN_NOT_FOUND` | 否 |  |  | packages/platform-control/src/pg/store/misc-crud.ts:241 (error-arg)<br>packages/platform-control/src/pg/store/misc-crud.ts:246 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:319 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:324 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:328 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:375 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:398 (error-arg)<br>packages/platform-control/src/runs.ts:199 (error-arg)<br>packages/platform-control/src/service.ts:8459 (error-arg)<br>packages/platform-control/src/service.ts:8555 (error-arg)<br>packages/platform-control/src/store.ts:1536 (error-arg)<br>packages/platform-control/src/store.ts:1541 (error-arg)<br>packages/platform-control/src/store.ts:1693 (error-arg)<br>packages/platform-control/src/store.ts:1697 (error-arg)<br>packages/platform-control/src/store.ts:1711 (error-arg)<br>packages/platform-control/src/store.ts:1730 (error-arg)<br>packages/platform-control/src/store.ts:1737 (error-arg)<br>packages/platform-control/src/wiring/change-report-wiring.ts:48 (error-arg) |
+| `RUN_NOT_UNKNOWN` | 否 |  |  | packages/platform-control/src/service.ts:7313 (error-arg) |
+| `RUN_ORPHAN_RECONCILED` | 否 |  |  | packages/platform-control/src/service.ts:8060 (code-property) |
+| `RUN_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/pg/store/run-artifacts.ts:240 (error-arg)<br>packages/platform-control/src/runs.ts:218 (error-arg)<br>packages/platform-control/src/runs.ts:256 (error-arg)<br>packages/platform-control/src/runs.ts:289 (error-arg)<br>packages/platform-control/src/runs.ts:303 (error-arg)<br>packages/platform-control/src/service.ts:4862 (error-arg)<br>packages/platform-control/src/service.ts:4864 (error-arg)<br>packages/platform-control/src/store.ts:1652 (error-arg) |
+| `RUN_QUESTION_DUPLICATE` | 否 |  |  | packages/platform-control/src/service.ts:9112 (error-arg) |
+| `RUN_QUESTION_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:9074 (error-arg)<br>packages/platform-control/src/service.ts:9145 (error-arg)<br>packages/platform-control/src/service.ts:9150 (error-arg)<br>packages/platform-control/src/service.ts:9152 (error-arg)<br>packages/platform-control/src/service.ts:9155 (error-arg)<br>packages/platform-control/src/service.ts:9161 (error-arg) |
 | `RUN_RECORD_CHANGED` | 否 |  |  | packages/platform-control/src/pg/pg-platform-store.ts:421 (error-arg)<br>packages/platform-control/src/pg/store/autonomy-attempts.ts:52 (error-arg)<br>packages/platform-control/src/pg/store/misc-crud.ts:67 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:21 (error-arg)<br>packages/platform-control/src/store.ts:2184 (error-arg) |
-| `RUN_RETRY_NOT_TERMINAL_FAILURE` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:57 (code-property)<br>packages/platform-control/src/service.ts:6493 (error-arg) |
-| `RUN_REVIEW_EXISTS` | 否 |  |  | packages/platform-control/src/service.ts:3210 (error-arg) |
-| `RUN_REVIEW_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3196 (error-arg)<br>packages/platform-control/src/service.ts:3247 (error-arg)<br>packages/platform-control/src/service.ts:3250 (error-arg)<br>packages/platform-control/src/service.ts:3270 (error-arg)<br>packages/platform-control/src/service.ts:3271 (error-arg) |
-| `RUN_REVIEW_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3253 (error-arg) |
-| `RUN_REVIEW_NOT_OPEN` | 否 |  |  | packages/platform-control/src/service.ts:3268 (error-arg) |
-| `RUN_REVIEW_NOT_SEALED` | 否 |  |  | packages/platform-control/src/service.ts:3201 (error-arg) |
-| `RUN_REVIEW_NOT_SUCCEEDED` | 否 |  |  | packages/platform-control/src/service.ts:3194 (error-arg) |
-| `RUN_REVIEW_REVISION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:3283 (error-arg) |
-| `RUN_REVIEW_TARGET_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3266 (error-arg) |
-| `RUN_REVIEW_TARGET_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:3262 (error-arg) |
-| `RUN_REVIEW_TARGET_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:3259 (error-arg) |
+| `RUN_RETRY_NOT_TERMINAL_FAILURE` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:57 (code-property)<br>packages/platform-control/src/service.ts:6510 (error-arg) |
+| `RUN_REVIEW_EXISTS` | 否 |  |  | packages/platform-control/src/service.ts:3217 (error-arg) |
+| `RUN_REVIEW_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3203 (error-arg)<br>packages/platform-control/src/service.ts:3254 (error-arg)<br>packages/platform-control/src/service.ts:3257 (error-arg)<br>packages/platform-control/src/service.ts:3277 (error-arg)<br>packages/platform-control/src/service.ts:3278 (error-arg) |
+| `RUN_REVIEW_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:3260 (error-arg) |
+| `RUN_REVIEW_NOT_OPEN` | 否 |  |  | packages/platform-control/src/service.ts:3275 (error-arg) |
+| `RUN_REVIEW_NOT_SEALED` | 否 |  |  | packages/platform-control/src/service.ts:3208 (error-arg) |
+| `RUN_REVIEW_NOT_SUCCEEDED` | 否 |  |  | packages/platform-control/src/service.ts:3201 (error-arg) |
+| `RUN_REVIEW_REVISION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:3290 (error-arg) |
+| `RUN_REVIEW_TARGET_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:3273 (error-arg) |
+| `RUN_REVIEW_TARGET_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:3269 (error-arg) |
+| `RUN_REVIEW_TARGET_REQUIRED` | 否 |  |  | packages/platform-control/src/service.ts:3266 (error-arg) |
 | `RUN_REVISION_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:2135 (error-arg)<br>packages/platform-runtime/src/run.ts:50 (error-arg) |
 | `RUN_REVISION_MISSING` | 否 |  |  | packages/platform-workbench/src/client/WorkbenchPage.tsx:1741 (error-arg) |
-| `RUN_REVISION_STALE` | 否 |  |  | packages/platform-control/src/pg/store/run-artifacts.ts:376 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:382 (error-arg)<br>packages/platform-control/src/service.ts:7468 (error-arg)<br>packages/platform-control/src/store.ts:1712 (error-arg)<br>packages/platform-control/src/store.ts:1718 (error-arg)<br>packages/platform-runtime/src/run.ts:160 (error-arg) |
-| `RUN_SCENARIO_ADMISSION_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:5563 (error-arg)<br>packages/platform-control/src/service.ts:6389 (error-arg)<br>packages/platform-control/src/service.ts:6543 (error-arg) |
-| `RUN_SCENARIO_ADMISSION_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5212 (error-arg) |
+| `RUN_REVISION_STALE` | 否 |  |  | packages/platform-control/src/pg/store/run-artifacts.ts:376 (error-arg)<br>packages/platform-control/src/pg/store/run-artifacts.ts:382 (error-arg)<br>packages/platform-control/src/service.ts:7485 (error-arg)<br>packages/platform-control/src/store.ts:1712 (error-arg)<br>packages/platform-control/src/store.ts:1718 (error-arg)<br>packages/platform-runtime/src/run.ts:160 (error-arg) |
+| `RUN_SCENARIO_ADMISSION_DENIED` | 否 |  |  | packages/platform-control/src/service.ts:5570 (error-arg)<br>packages/platform-control/src/service.ts:6406 (error-arg)<br>packages/platform-control/src/service.ts:6560 (error-arg) |
+| `RUN_SCENARIO_ADMISSION_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5219 (error-arg) |
 | `RUN_SESSION_MISSING` | 否 |  |  | packages/platform-workbench/src/client/session-run-association.ts:63 (code-property) |
 | `RUN_SESSION_RELEASED` | 否 |  |  | packages/platform-workbench/src/client/session-run-association.ts:88 (code-property) |
 | `RUN_SESSION_UNAVAILABLE` | 否 |  |  | packages/platform-workbench/src/client/session-run-association.ts:95 (code-property) |
 | `RUN_SESSION_UNKNOWN` | 否 |  |  | packages/platform-workbench/src/client/session-run-association.ts:80 (code-property) |
 | `RUN_SNAPSHOT_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:47 (error-arg) |
 | `RUN_SNAPSHOT_RUN_ID_MISMATCH` | 否 |  |  | packages/platform-runtime/src/run.ts:137 (error-arg) |
-| `RUN_SPAWN_NEVER_CONSUMED` | 否 |  |  | packages/platform-control/src/service.ts:7812 (code-property) |
-| `RUN_SPAWN_PERMIT_REVOKED` | 否 |  |  | packages/platform-control/src/service.ts:7656 (error-arg) |
+| `RUN_SPAWN_NEVER_CONSUMED` | 否 |  |  | packages/platform-control/src/service.ts:7829 (code-property) |
+| `RUN_SPAWN_PERMIT_REVOKED` | 否 |  |  | packages/platform-control/src/service.ts:7673 (error-arg) |
 | `RUN_START_STATE_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:88 (error-arg) |
 | `RUN_STATE_INVALID` | 否 |  |  | packages/platform-runtime/src/run.ts:49 (error-arg) |
-| `RUN_TERMINAL` | 否 |  |  | packages/platform-control/src/runs.ts:265 (error-arg)<br>packages/platform-control/src/service.ts:7129 (error-arg)<br>packages/platform-control/src/service.ts:7248 (error-arg)<br>packages/platform-runtime/src/run.ts:68 (error-arg) |
+| `RUN_TERMINAL` | 否 |  |  | packages/platform-control/src/runs.ts:265 (error-arg)<br>packages/platform-control/src/service.ts:7146 (error-arg)<br>packages/platform-control/src/service.ts:7265 (error-arg)<br>packages/platform-runtime/src/run.ts:68 (error-arg) |
 | `RUN_UNKNOWN_REASON_REQUIRED` | 否 |  |  | packages/platform-runtime/src/run.ts:114 (error-arg) |
 | `RUNTIME_INVALID` | 否 |  |  | plugins/dm-listing/src/runner.ts:81 (error-arg)<br>plugins/dm-listing/src/runner.ts:83 (error-arg) |
 | `RUNTIME_PROBE_TIMEOUT` | 否 |  |  | plugins/dm-listing/src/runner.ts:90 (error-arg) |
@@ -1157,7 +1160,7 @@
 | `SCAN_DEPTH_INVALID` | 否 |  |  | plugins/dm-dvp/src/inputs.ts:133 (error-arg) |
 | `SCENARIO_BUDGET_INVALID` | 否 |  |  | packages/platform-runtime/src/execution-limits/scenario-budget.ts:42 (error-arg)<br>packages/platform-runtime/src/execution-limits/scenario-budget.ts:48 (error-arg) |
 | `SCENARIO_DUPLICATE` | 否 |  |  | packages/platform-control/src/scenarios/scenario-registry.ts:48 (error-arg) |
-| `SCENARIO_INVALID` | 否 |  |  | packages/platform-control/src/scenarios/scenario-schema.ts:97 (error-arg) |
+| `SCENARIO_INVALID` | 否 |  |  | packages/platform-control/src/scenarios/scenario-schema.ts:124 (error-arg) |
 | `SCENARIO_NOT_FOUND` | 否 |  |  | packages/platform-control/src/scenarios/scenario-registry.ts:57 (error-arg) |
 | `SCENARIO_ROLE_UNKNOWN` | 否 |  |  | packages/platform-control/src/scenarios/scenario-registry.ts:46 (error-arg) |
 | `SCENARIO_UNVERIFIED` | 否 |  |  | packages/platform-control/src/scenarios/scenario-registry.ts:50 (error-arg) |
@@ -1166,7 +1169,7 @@
 | `SCHEDULER_LEASE_INVALID` | 否 |  |  | packages/platform-control/src/scheduler.ts:40 (error-arg) |
 | `SCHEDULER_SPOT_CHECK_BATCH_INVALID` | 否 |  |  | packages/platform-control/src/scheduler.ts:49 (error-arg) |
 | `SCHEMA_TARGET_UNKNOWN` | 否 |  |  | packages/platform-control/src/schema-ladder.ts:144 (error-arg) |
-| `SEARCH_QUERY_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4876 (error-arg)<br>packages/platform-control/src/service.ts:4878 (error-arg) |
+| `SEARCH_QUERY_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4883 (error-arg)<br>packages/platform-control/src/service.ts:4885 (error-arg) |
 | `SERVICE_AUDIENCE_MISMATCH` | 否 |  |  | packages/platform-identity/src/enterprise/service-identity.ts:96 (code-property)<br>packages/platform-knowledge/src/http.ts:783 (code-property) |
 | `SERVICE_DELEGATION_REVOKED` | 否 |  |  | packages/platform-control/src/identity/service-presentation.ts:78 (code-property) |
 | `SERVICE_DELEGATION_SUBJECT_MISSING` | 否 |  |  | packages/platform-control/src/identity/service-presentation.ts:57 (code-property)<br>packages/platform-identity/src/enterprise/service-identity.ts:111 (code-property)<br>packages/platform-knowledge/src/http.ts:793 (code-property) |
@@ -1205,7 +1208,7 @@
 | `SPOT_CHECK_ROW_INVALID` | 否 |  |  | packages/platform-control/src/autonomy/spot-check-store.ts:93 (error-arg) |
 | `SPOT_CHECK_SEED_MISSING` | 否 |  |  | packages/platform-runtime/src/decision/spot-check.ts:47 (error-arg) |
 | `STALE_ATTEMPT_SUBMISSION` | 否 |  |  | packages/platform-runtime/src/formation/step-claim.ts:67 (code-property)<br>packages/platform-runtime/src/formation/step-claim.ts:89 (code-property) |
-| `STALE_LEASE` | 是 | 租约/epoch 过期写入 | 409 | packages/platform-control/src/service.ts:9683 (error-arg)<br>packages/platform-control/src/service.ts:9692 (error-arg)<br>packages/platform-control/src/service.ts:9707 (error-arg)<br>packages/platform-control/src/service.ts:9714 (error-arg) |
+| `STALE_LEASE` | 是 | 租约/epoch 过期写入 | 409 | packages/platform-control/src/service.ts:9700 (error-arg)<br>packages/platform-control/src/service.ts:9709 (error-arg)<br>packages/platform-control/src/service.ts:9724 (error-arg)<br>packages/platform-control/src/service.ts:9731 (error-arg) |
 | `STEP_NOT_DEGRADABLE` | 否 |  |  | packages/platform-runtime/src/formation/degradation.ts:14 (code-property) |
 | `STEP_NOT_FOUND` | 否 |  |  | packages/platform-runtime/src/formation/degradation.ts:11 (code-property)<br>packages/platform-runtime/src/formation/scheduling.ts:56 (code-property)<br>packages/platform-runtime/src/formation/step-claim.ts:46 (code-property)<br>packages/platform-runtime/src/formation/step-claim.ts:65 (code-property)<br>packages/platform-runtime/src/formation/step-claim.ts:87 (code-property) |
 | `STEP_NOT_UNKNOWN` | 否 |  |  | packages/platform-runtime/src/formation/step-claim.ts:92 (code-property) |
@@ -1214,13 +1217,13 @@
 | `STORE_CLOSING` | 否 |  |  | plugins/dm-listing/src/storage.ts:18 (error-arg) |
 | `STORE_PATH_CHANGED` | 否 |  |  | plugins/dm-listing/src/storage.ts:26 (error-arg)<br>plugins/dm-listing/src/storage.ts:31 (error-arg)<br>plugins/dm-listing/src/task-outbox.ts:20 (error-arg)<br>plugins/dm-listing/src/task-outbox.ts:23 (error-arg) |
 | `STORE_VERSION_UNSUPPORTED` | 否 |  |  | plugins/dm-listing/src/storage.ts:36 (error-arg) |
-| `SUBJECT_DATA_BLOCKED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:65 (code-property)<br>packages/platform-control/src/service.ts:8905 (error-arg) |
+| `SUBJECT_DATA_BLOCKED` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:65 (code-property)<br>packages/platform-control/src/service.ts:8922 (error-arg) |
 | `SUBMISSION_INVALID` | 否 |  |  | packages/platform-control/src/submissions.ts:26 (error-arg)<br>packages/platform-control/src/submissions.ts:51 (error-arg)<br>packages/platform-control/src/submissions.ts:56 (error-arg)<br>packages/platform-control/src/submissions.ts:94 (error-arg)<br>packages/platform-control/src/submissions.ts:138 (error-arg) |
-| `SUBMISSION_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:5056 (error-arg)<br>packages/platform-control/src/service.ts:5067 (error-arg)<br>packages/platform-control/src/service.ts:5078 (error-arg)<br>packages/platform-control/src/submissions.ts:124 (error-arg) |
+| `SUBMISSION_NOT_FOUND` | 否 |  |  | packages/platform-control/src/service.ts:5063 (error-arg)<br>packages/platform-control/src/service.ts:5074 (error-arg)<br>packages/platform-control/src/service.ts:5085 (error-arg)<br>packages/platform-control/src/submissions.ts:124 (error-arg) |
 | `SUBMISSION_REQUEST_REUSED` | 否 |  |  | packages/platform-control/src/submissions.ts:66 (error-arg) |
-| `SUBMISSION_SESSION_NOT_BOUND` | 否 |  |  | packages/platform-control/src/service.ts:5048 (error-arg) |
+| `SUBMISSION_SESSION_NOT_BOUND` | 否 |  |  | packages/platform-control/src/service.ts:5055 (error-arg) |
 | `SUBMISSION_STATE_STALE` | 否 |  |  | packages/platform-control/src/session-governance.ts:82 (error-arg)<br>packages/platform-control/src/submissions.ts:146 (error-arg) |
-| `SUBMISSION_SUBMITTER_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:5037 (error-arg) |
+| `SUBMISSION_SUBMITTER_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:5044 (error-arg) |
 | `SUITE_ADMISSION_INVALID` | 否 |  |  | packages/platform-knowledge/src/validation/suite-drafting.ts:143 (error-arg) |
 | `SUITE_APPROVAL_INVALID` | 否 |  |  | packages/platform-knowledge/src/validation/suite-drafting.ts:114 (error-arg)<br>packages/platform-knowledge/src/validation/suite-drafting.ts:116 (error-arg) |
 | `SUITE_APPROVAL_NOT_INDEPENDENT` | 否 |  |  | packages/platform-knowledge/src/validation/suite-drafting.ts:117 (error-arg)<br>packages/platform-knowledge/src/validation/suite-drafting.ts:146 (error-arg) |
@@ -1273,16 +1276,16 @@
 | `TOO_MANY_CELLS` | 否 |  |  | packages/platform-workbook/src/index.js:188 (error-arg)<br>packages/platform-workbook/src/index.js:294 (error-arg)<br>packages/platform-workbook/src/index.js:344 (error-arg)<br>packages/platform-workbook/src/index.js:385 (error-arg)<br>packages/platform-workbook/src/index.ts:146 (error-arg)<br>packages/platform-workbook/src/index.ts:216 (error-arg)<br>packages/platform-workbook/src/index.ts:252 (error-arg)<br>packages/platform-workbook/src/index.ts:283 (error-arg) |
 | `TOO_MANY_RULES` | 否 |  |  | plugins/dm-dvp/src/rules.ts:251 (error-arg) |
 | `TOOL_NOT_GRANTED` | 否 |  |  | packages/platform-runtime/src/credential/verify.ts:64 (error-arg) |
-| `TRACK_RECORD_QUERY_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:1337 (error-arg)<br>packages/platform-control/src/service.ts:8425 (error-arg) |
+| `TRACK_RECORD_QUERY_INVALID` | 否 |  |  | packages/platform-control/src/http.ts:1337 (error-arg)<br>packages/platform-control/src/service.ts:8442 (error-arg) |
 | `TRAILING_TOKENS` | 否 |  |  | plugins/dm-dvp/src/firewhen.ts:89 (code-property) |
-| `TRAINING_ARM_AUTH_REQUIRED` | 是 | 无受权实验策略+已批准 arm 却请求 OFF 臂 | 403 | packages/platform-control/src/service.ts:5376 (error-arg)<br>packages/platform-control/src/service.ts:5380 (error-arg) |
+| `TRAINING_ARM_AUTH_REQUIRED` | 是 | 无受权实验策略+已批准 arm 却请求 OFF 臂 | 403 | packages/platform-control/src/service.ts:5383 (error-arg)<br>packages/platform-control/src/service.ts:5387 (error-arg) |
 | `TRAINING_ARM_DUPLICATE` | 否 |  |  | packages/platform-control/src/training.ts:631 (error-arg) |
 | `TRAINING_ARM_LIMIT` | 否 |  |  | packages/platform-control/src/training.ts:632 (error-arg) |
 | `TRAINING_ARM_NOT_FOUND` | 否 |  |  | packages/platform-control/src/training.ts:665 (error-arg)<br>packages/platform-control/src/training.ts:709 (error-arg)<br>packages/platform-control/src/training.ts:717 (error-arg) |
 | `TRAINING_ARM_OFF_SNAPSHOT_FORBIDDEN` | 否 |  |  | packages/platform-control/src/training.ts:678 (error-arg) |
 | `TRAINING_ARM_ON_SNAPSHOT_REQUIRED` | 否 |  |  | packages/platform-control/src/training.ts:681 (error-arg) |
 | `TRAINING_ARM_SCORE_NOT_ALLOWED` | 否 |  |  | packages/platform-control/src/training.ts:718 (error-arg) |
-| `TRAINING_ARM_STATE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5385 (error-arg)<br>packages/platform-control/src/service.ts:5388 (error-arg)<br>packages/platform-control/src/service.ts:5389 (error-arg)<br>packages/platform-control/src/service.ts:5390 (error-arg) |
+| `TRAINING_ARM_STATE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:5392 (error-arg)<br>packages/platform-control/src/service.ts:5395 (error-arg)<br>packages/platform-control/src/service.ts:5396 (error-arg)<br>packages/platform-control/src/service.ts:5397 (error-arg) |
 | `TRAINING_BASELINE_FREEZE_NOT_ALLOWED` | 否 |  |  | packages/platform-control/src/training.ts:449 (error-arg) |
 | `TRAINING_BASELINE_RECOMPUTE_NOT_ALLOWED` | 否 |  |  | packages/platform-control/src/training.ts:465 (error-arg) |
 | `TRAINING_COVERAGE_INVALID` | 否 |  |  | packages/platform-control/src/training.ts:577 (error-arg) |
@@ -1320,24 +1323,24 @@
 | `WAIT_POLICY_UNKNOWN` | 否 |  |  | packages/platform-control/src/autonomy/wait-policy.ts:60 (error-arg) |
 | `WINDOW_INCOMPLETE` | 否 |  |  | plugins/dm-dvp/src/index.ts:1293 (error-arg) |
 | `WINDOW_INVALID` | 否 |  |  | plugins/dm-dvp/src/inputs.ts:286 (error-arg) |
-| `WORK_ACTIVE_RUN_EXISTS` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:211 (error-arg)<br>packages/platform-control/src/runs.ts:165 (error-arg)<br>packages/platform-control/src/works.ts:141 (error-arg) |
-| `WORK_ARCHIVED` | 否 |  |  | packages/platform-control/src/service.ts:3313 (error-arg)<br>packages/platform-control/src/service.ts:4926 (error-arg)<br>packages/platform-control/src/service.ts:5142 (error-arg)<br>packages/platform-control/src/service.ts:5546 (error-arg)<br>packages/platform-control/src/service.ts:6502 (error-arg) |
+| `WORK_ACTIVE_RUN_EXISTS` | 否 |  |  | packages/platform-control/src/formation-executor/formation-service.ts:227 (error-arg)<br>packages/platform-control/src/runs.ts:165 (error-arg)<br>packages/platform-control/src/works.ts:141 (error-arg) |
+| `WORK_ARCHIVED` | 否 |  |  | packages/platform-control/src/service.ts:3320 (error-arg)<br>packages/platform-control/src/service.ts:4933 (error-arg)<br>packages/platform-control/src/service.ts:5149 (error-arg)<br>packages/platform-control/src/service.ts:5553 (error-arg)<br>packages/platform-control/src/service.ts:6519 (error-arg) |
 | `WORK_BASELINE_INVALID` | 否 |  |  | packages/platform-knowledge/src/baseline/work-baseline.ts:155 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:158 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:166 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:172 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:179 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:185 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:191 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:220 (error-arg)<br>packages/platform-knowledge/src/baseline/work-baseline.ts:253 (error-arg) |
 | `WORK_BASELINE_NOT_FOUND` | 否 |  |  | packages/platform-knowledge/src/baseline/work-baseline.ts:390 (error-arg) |
-| `WORK_BATCH_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4706 (error-arg)<br>packages/platform-control/src/service.ts:4710 (error-arg) |
+| `WORK_BATCH_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4713 (error-arg)<br>packages/platform-control/src/service.ts:4717 (error-arg) |
 | `WORK_COMMENT_ALREADY_EXISTS` | 否 |  |  | packages/platform-control/src/collaboration/work-comment-store.ts:105 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:234 (error-arg) |
 | `WORK_COMMENT_INVALID` | 否 |  |  | packages/platform-control/src/collaboration/work-collab-service.ts:276 (error-arg)<br>packages/platform-control/src/collaboration/work-comment-store.ts:77 (error-arg)<br>packages/platform-control/src/collaboration/work-comment-store.ts:79 (error-arg)<br>packages/platform-control/src/collaboration/work-comment-store.ts:86 (error-arg)<br>packages/platform-control/src/collaboration/work-comment-store.ts:177 (error-arg)<br>packages/platform-control/src/collaboration/work-comment-store.ts:180 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:52 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:54 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:61 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:256 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:259 (error-arg) |
 | `WORK_COMMENT_NOT_FOUND` | 否 |  |  | packages/platform-control/src/collaboration/work-comment-store.ts:139 (error-arg)<br>packages/platform-control/src/collaboration/work-comment-store.ts:161 (error-arg) |
 | `WORK_COMMENT_WITHDRAWN` | 否 |  |  | packages/platform-control/src/collaboration/work-comment-store.ts:140 (error-arg) |
 | `WORK_CONTEXT_INVALID` | 否 |  |  | packages/platform-workbench/src/work-context.ts:62 (error-arg) |
-| `WORK_CONTEXT_NOT_BOUND` | 否 |  |  | packages/platform-control/src/service.ts:5178 (error-arg) |
-| `WORK_DRAFT_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4692 (error-arg) |
-| `WORK_DRAFT_REVISION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:4695 (error-arg) |
+| `WORK_CONTEXT_NOT_BOUND` | 否 |  |  | packages/platform-control/src/service.ts:5185 (error-arg) |
+| `WORK_DRAFT_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4699 (error-arg) |
+| `WORK_DRAFT_REVISION_STALE` | 否 |  |  | packages/platform-control/src/service.ts:4702 (error-arg) |
 | `WORK_INVALID` | 否 |  |  | packages/platform-control/src/collaboration/work-collab-routes.ts:73 (error-arg)<br>packages/platform-control/src/collaboration/work-collab-service.ts:96 (error-arg)<br>packages/platform-control/src/collaboration/work-sharing.ts:32 (error-arg)<br>packages/platform-control/src/collaboration/work-sharing.ts:61 (error-arg)<br>packages/platform-control/src/collaboration/work-sharing.ts:70 (error-arg)<br>packages/platform-control/src/collaboration/work-sharing.ts:73 (error-arg)<br>packages/platform-control/src/works.ts:24 (error-arg)<br>packages/platform-control/src/works.ts:33 (error-arg)<br>packages/platform-control/src/works.ts:35 (error-arg)<br>packages/platform-control/src/works.ts:38 (error-arg)<br>packages/platform-control/src/works.ts:41 (error-arg) |
 | `WORK_NOT_FOUND` | 否 |  |  | packages/platform-control/src/pg/store/work-crud.ts:164 (error-arg)<br>packages/platform-control/src/pg/store/work-crud.ts:176 (error-arg)<br>packages/platform-control/src/store.ts:2320 (error-arg)<br>packages/platform-control/src/store.ts:2332 (error-arg)<br>packages/platform-control/src/works.ts:106 (error-arg) |
-| `WORK_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/pg/store/work-crud.ts:142 (error-arg)<br>packages/platform-control/src/service.ts:4826 (error-arg)<br>packages/platform-control/src/service.ts:4831 (error-arg)<br>packages/platform-control/src/store.ts:1605 (error-arg)<br>packages/platform-control/src/works.ts:119 (error-arg) |
+| `WORK_PAGE_INVALID` | 否 |  |  | packages/platform-control/src/pg/store/work-crud.ts:142 (error-arg)<br>packages/platform-control/src/service.ts:4833 (error-arg)<br>packages/platform-control/src/service.ts:4838 (error-arg)<br>packages/platform-control/src/store.ts:1605 (error-arg)<br>packages/platform-control/src/works.ts:119 (error-arg) |
 | `WORK_REVIEWER_NOT_INDEPENDENT` | 否 |  |  | packages/platform-control/src/collaboration/work-sharing.ts:76 (error-arg) |
-| `WORK_STATE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4828 (error-arg)<br>packages/platform-control/src/works.ts:122 (error-arg) |
+| `WORK_STATE_INVALID` | 否 |  |  | packages/platform-control/src/service.ts:4835 (error-arg)<br>packages/platform-control/src/works.ts:122 (error-arg) |
 | `WORK_TITLE_INVALID` | 否 |  |  | packages/platform-control/src/collaboration/work-collab-service.ts:136 (error-arg) |
 | `WORK_TRANSFER_INVALID` | 否 |  |  | packages/platform-control/src/collaboration/work-sharing.ts:62 (error-arg) |
 | `WORKBENCH_UNAVAILABLE` | 否 |  |  | packages/platform-workbench/src/client/host-hardening.ts:63 (code-property)<br>packages/platform-workbench/src/client/host-hardening.ts:164 (code-property) |
@@ -1354,7 +1357,7 @@
 | `WORKER_ARTIFACT_TOTAL_TOO_LARGE` | 否 |  |  | packages/platform-control/src/worker.ts:396 (error-arg) |
 | `WORKER_CANCELLED` | 否 |  |  | packages/platform-control/src/worker.ts:826 (error-arg)<br>packages/platform-control/src/worker.ts:915 (error-arg) |
 | `WORKER_CANCELLED_BEFORE_START` | 否 |  |  | packages/platform-control/src/worker.ts:762 (error-arg) |
-| `WORKER_CONFIG_INVALID` | 否 |  |  | packages/platform-control/src/child-worker.ts:242 (error-arg)<br>packages/platform-control/src/service.ts:1526 (error-arg)<br>packages/platform-control/src/worker.ts:633 (error-arg) |
+| `WORKER_CONFIG_INVALID` | 否 |  |  | packages/platform-control/src/child-worker.ts:242 (error-arg)<br>packages/platform-control/src/service.ts:1533 (error-arg)<br>packages/platform-control/src/worker.ts:633 (error-arg) |
 | `WORKER_CONTRIBUTIONS_CONFLICT` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:93 (code-property) |
 | `WORKER_CREDENTIAL_EXPIRED` | 否 |  |  | packages/platform-control/src/child-worker.ts:569 (error-arg)<br>packages/platform-control/src/fault/fault-catalog.ts:76 (code-property) |
 | `WORKER_CREDENTIAL_INVALID` | 否 |  |  | packages/platform-control/src/child-worker.ts:197 (error-arg)<br>packages/platform-control/src/child-worker.ts:572 (error-arg)<br>packages/platform-control/src/child-worker.ts:579 (error-arg) |
@@ -1376,7 +1379,7 @@
 | `WORKER_ENVELOPE_SOURCE_DIGEST_MISMATCH` | 否 |  |  | packages/platform-control/src/release-manifest.ts:447 (error-arg) |
 | `WORKER_ENVELOPE_UNKNOWN_FIELD` | 否 |  |  | packages/platform-control/src/release-manifest.ts:317 (error-arg) |
 | `WORKER_LAUNCH_DUPLICATE` | 否 |  |  | packages/platform-control/src/worker.ts:527 (error-arg) |
-| `WORKER_LAUNCH_REFUSED` | 否 |  |  | packages/platform-control/src/service.ts:7679 (code-property) |
+| `WORKER_LAUNCH_REFUSED` | 否 |  |  | packages/platform-control/src/service.ts:7696 (code-property) |
 | `WORKER_LOOP_DEVIATION` | 否 |  |  | packages/platform-control/src/fault/fault-catalog.ts:83 (code-property) |
 | `WORKER_MANIFEST_INVALID` | 否 |  |  | packages/platform-control/src/worker.ts:367 (error-arg)<br>packages/platform-control/src/worker.ts:373 (error-arg)<br>packages/platform-control/src/worker.ts:380 (error-arg)<br>packages/platform-control/src/worker.ts:391 (error-arg) |
 | `WORKER_MODEL_ROUTE_MISMATCH` | 否 |  |  | packages/platform-control/src/child-worker.ts:412 (error-arg)<br>packages/platform-control/src/child-worker.ts:415 (error-arg) |
@@ -1404,7 +1407,7 @@
 | `WORKSPACE_OUTPUT_NOT_WRITABLE` | 否 |  |  | packages/platform-control/src/projects.ts:119 (error-arg)<br>packages/platform-control/src/projects.ts:128 (error-arg) |
 | `WORKSPACE_OUTPUT_OUTSIDE` | 否 |  |  | packages/platform-control/src/child-worker.ts:483 (error-arg)<br>packages/platform-control/src/projects.ts:114 (error-arg)<br>packages/platform-control/src/projects.ts:123 (error-arg)<br>packages/platform-control/src/worker.ts:755 (error-arg) |
 | `WORKSPACE_PATH_CHANGED` | 否 |  |  | plugins/dm-listing/src/service.ts:130 (error-arg) |
-| `WORKSPACE_PROJECT_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:4925 (error-arg)<br>packages/platform-control/src/works.ts:48 (error-arg) |
+| `WORKSPACE_PROJECT_MISMATCH` | 否 |  |  | packages/platform-control/src/service.ts:4932 (error-arg)<br>packages/platform-control/src/works.ts:48 (error-arg) |
 | `WORKSPACE_REGISTRATION_INVALID` | 否 |  |  | packages/platform-identity/src/enterprise/tenant-directory.ts:220 (error-arg)<br>packages/platform-identity/src/enterprise/tenant-directory.ts:227 (error-arg) |
 | `WORKSPACE_REQUIRED` | 否 |  |  | packages/platform-control/src/http.ts:1631 (error-arg) |
 | `WRITE_RECEIPT_MISMATCH` | 否 |  |  | plugins/dm-dvp/src/write.ts:737 (error-arg)<br>plugins/dm-dvp/src/write.ts:754 (error-arg) |

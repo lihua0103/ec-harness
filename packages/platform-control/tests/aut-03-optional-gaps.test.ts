@@ -64,6 +64,8 @@ test('AUT-03: 场景未声明的可选字段给出缺口与双语标注，声明
     'scenario.defaultAutonomy',
     'scenario.budget',
     'scenario.notes',
+    'scenario.independenceConstraints',
+    'scenario.knowledgePolicy',
   ]);
   for (const gap of bare) {
     assert.ok(gap.zh.trim().length > 0, `${gap.code} 缺中文标注`);
@@ -75,6 +77,8 @@ test('AUT-03: 场景未声明的可选字段给出缺口与双语标注，声明
     defaultAutonomy: 'A2',
     budget: { maxTokensPerStep: 500, maxTotalTokens: 1200, maxWallMs: 30000 },
     notes: '合成场景：无可核验事项',
+    independenceConstraints: { reviewerMustDifferFromWritingRoles: true, reviewerMustBePeerRun: true },
+    knowledgePolicy: { allowedTopics: [], candidatesExcluded: true, citationsRequired: true },
   }));
   assert.deepEqual(declared, []);
 });
@@ -101,6 +105,8 @@ test('AUT-03: 队形启动在可选字段缺省时继续草拟并把标注写进
     defaultAutonomy: 'A2',
     budget: { maxTokensPerStep: 500, maxTotalTokens: 1200, maxWallMs: 30000 },
     notes: '合成场景：无可核验事项',
+    independenceConstraints: { reviewerMustDifferFromWritingRoles: true, reviewerMustBePeerRun: true },
+    knowledgePolicy: { allowedTopics: [], candidatesExcluded: true, citationsRequired: true },
   });
   registry.register(bare, { purpose: 'evaluation' });
   registry.register(full, { purpose: 'evaluation' });
@@ -133,6 +139,8 @@ test('AUT-03: 队形启动在可选字段缺省时继续草拟并把标注写进
       'scenario.defaultAutonomy',
       'scenario.budget',
       'scenario.notes',
+      'scenario.independenceConstraints',
+      'scenario.knowledgePolicy',
     ]);
     assert.equal(details.annotations.length, details.gaps.length);
 

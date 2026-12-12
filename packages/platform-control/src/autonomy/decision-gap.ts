@@ -45,6 +45,14 @@ export const OPTIONAL_SCENARIO_FIELD_GAPS: Readonly<Record<string, { zh: string;
     zh: '场景未填写待核验说明，继续草拟，但不把未核验事项当成已确认。',
     en: 'The scenario carries no review notes; drafting continues, without treating unverified items as confirmed.',
   },
+  'scenario.independenceConstraints': {
+    zh: '场景未声明独立性约束，放行按「有独立复核」的既有口径判定并在回执标注该缺口。',
+    en: 'The scenario declares no independence constraints; release keeps the existing independent-review reading and the receipt carries this gap.',
+  },
+  'scenario.knowledgePolicy': {
+    zh: '场景未声明知识策略，按全局保守默认继续草拟：候选不进生产检索、交付物必须带证据引用。',
+    en: 'The scenario declares no knowledge policy; drafting continues on the global conservative defaults: no candidates in production retrieval, citations required.',
+  },
 };
 
 /** 缺口类别 → 处置（唯一出口）。 */
@@ -55,7 +63,8 @@ export function dispositionOf(kind: DecisionGapKind): DecisionGapDisposition {
 /** 场景未声明的可选字段 → 可选缺口清单，顺序固定（允许角色、默认档位、预算、待核验说明）；
  *  全部声明时返回空数组。场景合同已保证必备字段在位，本函数只看可选声明。只读。 */
 export function optionalScenarioGaps(
-  scenario: Pick<Scenario, 'allowedRoles' | 'defaultAutonomy' | 'budget' | 'notes'>,
+  scenario: Pick<Scenario, 'allowedRoles' | 'defaultAutonomy' | 'budget' | 'notes'>
+    & Partial<Pick<Scenario, 'independenceConstraints' | 'knowledgePolicy'>>,
 ): OptionalGap[] {
   const gaps: OptionalGap[] = [];
   const undeclared: Array<[string, unknown]> = [
@@ -63,6 +72,8 @@ export function optionalScenarioGaps(
     ['scenario.defaultAutonomy', scenario.defaultAutonomy],
     ['scenario.budget', scenario.budget],
     ['scenario.notes', scenario.notes],
+    ['scenario.independenceConstraints', scenario.independenceConstraints],
+    ['scenario.knowledgePolicy', scenario.knowledgePolicy],
   ];
   for (const [code, declared] of undeclared) {
     if (declared !== undefined) continue;

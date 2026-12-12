@@ -20,6 +20,12 @@ export const PLAN_VERSION_NOT_MONOTONIC = 'PLAN_VERSION_NOT_MONOTONIC';
 export const PLAN_PARENT_VERSION_INVALID = 'PLAN_PARENT_VERSION_INVALID';
 /** 调用方读到的修订号与库中最高版本不一致：拒改，什么都不动。 */
 export const PLAN_REVISION_CONFLICT = 'PLAN_REVISION_CONFLICT';
+/** 步骤声明的证据引用在已知证据集合里查不到（ORC-01）：不得以臆造的引用通过派发。 */
+export const PLAN_EVIDENCE_REF_UNKNOWN = 'PLAN_EVIDENCE_REF_UNKNOWN';
+/** 控制面生成的谓词登记修订号：此口径下完成条件只能是按步骤号派生的 `p-<stepId>`。 */
+export const CONTROL_GENERATED_PREDICATES = 'control-generated/1';
+/** 完成条件不在控制面登记的谓词集合内（ORC-01）：控制生成口径下不得自报谓词。 */
+export const PLAN_PREDICATE_UNREGISTERED = 'PLAN_PREDICATE_UNREGISTERED';
 
 /** 计划问题码封闭清单。 */
 export type PlanProblemCode =
@@ -30,7 +36,9 @@ export type PlanProblemCode =
   | typeof PLAN_ROLE_NOT_ALLOWED
   | typeof PLAN_VERSION_NOT_MONOTONIC
   | typeof PLAN_PARENT_VERSION_INVALID
-  | typeof PLAN_REVISION_CONFLICT;
+  | typeof PLAN_REVISION_CONFLICT
+  | typeof PLAN_EVIDENCE_REF_UNKNOWN
+  | typeof PLAN_PREDICATE_UNREGISTERED;
 
 /** 一条校验问题：code 稳定可对账，detail 给人看，stepId 只在问题定位到步骤时出现。 */
 export interface PlanProblem {
@@ -40,12 +48,16 @@ export interface PlanProblem {
 }
 
 /** 校验上下文：roleExists 是岗位字典查询；allowedRoles 是场景允许角色上限（缺省不设上限）；
- *  currentVersion 是库中该 plan 的现存最高版本；expectedVersion 是调用方读到的修订号（CAS）。 */
+ *  currentVersion 是库中该 plan 的现存最高版本；expectedVersion 是调用方读到的修订号（CAS）。
+ *  knownEvidenceRefs 是控制面承认的证据集合（已封存输入、场景输入工件等）；给出时才校验证据引用
+ *  的存在性，未给出不臆造不拒绝。scenarioInputArtifacts 为场景声明的输入工件，随证据集合一并算可解析。 */
 export interface PlanValidationContext {
   roleExists: (roleId: string) => boolean;
   allowedRoles?: readonly string[];
   currentVersion?: number;
   expectedVersion?: number;
+  knownEvidenceRefs?: readonly string[];
+  scenarioInputArtifacts?: readonly string[];
 }
 
 /** 校验结论：ok 等价于 problems 为空，调用方两者都可读。 */
@@ -164,6 +176,45 @@ const versionProblems = (plan: OrchestrationPlan, context: PlanValidationContext
   return problems;
 };
 
+/** 证据引用存在性（ORC-01）：可解析集合 = 控制面承认的证据 ∪ 场景输入工件 ∪ 计划内步骤号与产出。
+ *  只校验计划的证据引用，不要求每个步骤必须引用；未给 knownEvidenceRefs 时不做本项校验。 */
+const evidenceProblems = (plan: OrchestrationPlan, context: PlanValidationContext): PlanProblem[] => {
+  if (context.knownEvidenceRefs === undefined) return [];
+  const resolvable = new Set<string>([
+    ...context.knownEvidenceRefs,
+    ...(context.scenarioInputArtifacts ?? []),
+    ...plan.steps.map((step) => step.stepId),
+    ...plan.steps.flatMap((step) => step.outputs),
+  ]);
+  const problems: PlanProblem[] = [];
+  for (const step of plan.steps) {
+    for (const ref of step.evidenceRefs) {
+      if (!resolvable.has(ref)) {
+        problems.push({ code: PLAN_EVIDENCE_REF_UNKNOWN, stepId: step.stepId, detail: `证据引用查无 ${ref}` });
+      }
+    }
+  }
+  return problems;
+};
+
+/** 完成条件存在性（ORC-01）：控制面生成口径下谓词只能按步骤号派生 `p-<stepId>`；
+ *  其他谓词登记修订号没有控制面台账，不臆造校验规则。 */
+const predicateProblems = (plan: OrchestrationPlan): PlanProblem[] => {
+  if (plan.predicateRegistryRevision !== CONTROL_GENERATED_PREDICATES) return [];
+  const problems: PlanProblem[] = [];
+  for (const step of plan.steps) {
+    const expected = `p-${step.stepId}`;
+    if (step.doneWhen.predicateIds.length !== 1 || step.doneWhen.predicateIds[0] !== expected) {
+      problems.push({
+        code: PLAN_PREDICATE_UNREGISTERED,
+        stepId: step.stepId,
+        detail: `完成条件须为 ${expected}，实际 ${step.doneWhen.predicateIds.join(',')}`,
+      });
+    }
+  }
+  return problems;
+};
+
 /** 校验一份计划：汇总全部问题返回（不抛错），problems 为空表示可派发。 */
 export function validatePlan(plan: OrchestrationPlan, context: PlanValidationContext): PlanValidationResult {
   const problems = [
@@ -172,6 +223,8 @@ export function validatePlan(plan: OrchestrationPlan, context: PlanValidationCon
     ...unknownDependencyProblems(plan.steps),
     ...cycleProblems(plan),
     ...roleProblems(plan, context),
+    ...evidenceProblems(plan, context),
+    ...predicateProblems(plan),
   ];
   return { ok: problems.length === 0, problems };
 }
