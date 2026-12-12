@@ -500,3 +500,50 @@ export class PosixProcessGroupSupervisor {
     };
   }
 }
+// ── RUN-07: managed/native execution-domain governance ────────────────────────────────────────
+// ADR-0014 的两个执行域：受管 Run 域由控制面独占治理（派发、凭据、审计、OS 排空证据），原生会话
+// 域只承认 WorkSessionBindingRepository 的绑定关系，没有 OS 排空证明。两域不得交叉：受管 Run 只能
+// 由受管域派发，原生会话不得写入受管 Run 事实。违规一律抛稳定码 RUN_EXECUTION_DOMAIN_VIOLATION
+// （失败关闭，不猜测归属）。
+export const EXECUTION_DOMAINS = ['managed', 'native'] as const;
+export type ExecutionDomain = (typeof EXECUTION_DOMAINS)[number];
+export const RUN_EXECUTION_DOMAIN_VIOLATION = 'RUN_EXECUTION_DOMAIN_VIOLATION';
+
+/** Run 事实所属的执行域。记录体没有落库的执行域列：控制面创建的 Run 一直是受管 Run，缺省即
+ *  managed；原生会话记录必须显式声明 native。未声明的其他值不是「缺省受管」，而是违规。 */
+export function domainOfRun(run: object | null | undefined): ExecutionDomain {
+  const declared = (run as { executionDomain?: unknown } | null | undefined)?.executionDomain;
+  if (declared === undefined) return 'managed';
+  if (declared === 'managed' || declared === 'native') return declared;
+  throw new PlatformError(
+    RUN_EXECUTION_DOMAIN_VIOLATION,
+    `unknown executionDomain: ${String(declared)}`,
+  );
+}
+
+/** 派发守卫：只有受管域可以派发受管 Run。原生会话域派发、或原生 Run 被控制面派发，都是越界。 */
+export function assertDomainDispatch(
+  run: object | null | undefined,
+  domain: ExecutionDomain,
+): void {
+  const runDomain = domainOfRun(run);
+  if (domain === 'managed' && runDomain === 'managed') return;
+  throw new PlatformError(
+    RUN_EXECUTION_DOMAIN_VIOLATION,
+    `dispatch: domain=${domain} run=${runDomain}`,
+  );
+}
+
+/** 写入守卫：Run 事实只能由它所属的执行域写入。原生会话写受管 Run（或受管域写原生会话事实）
+ *  一律拒绝，绑定关系是原生会话产物进入治理的唯一入口。 */
+export function assertDomainWrite(
+  run: object | null | undefined,
+  domain: ExecutionDomain,
+): void {
+  const runDomain = domainOfRun(run);
+  if (runDomain === domain) return;
+  throw new PlatformError(
+    RUN_EXECUTION_DOMAIN_VIOLATION,
+    `write: domain=${domain} run=${runDomain}`,
+  );
+}

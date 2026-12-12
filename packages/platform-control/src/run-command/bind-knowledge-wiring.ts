@@ -3,6 +3,7 @@
  *  任何判定；判定都在 handler 与身份内核里。 */
 import type { ServicePresentation, ServiceTrust } from '@ec-clinical/platform-identity/enterprise';
 import type { RunCommandMessage } from '../command-outbox-store.js';
+import { assertDomainWrite, RUN_EXECUTION_DOMAIN_VIOLATION, type ExecutionDomain } from '../execution-domain.js';
 import type { RunKnowledgeBindingRequest, RunKnowledgeBindingResult } from '../service.js';
 import type { BindApplyResult, BindAttempt, BindKnowledgeHandlerPorts, BindKnowledgeSweepPorts } from './bind-knowledge-handler.js';
 
@@ -32,6 +33,11 @@ export interface BindKnowledgeWiringDeps {
   apply(runId: string, binding: RunKnowledgeBindingResult): BindApplyOutcome;
   failRun(runId: string, code: string, expectedRevision: number): void;
   audit(event: Record<string, unknown>): void;
+  /** RUN-07：本次写回所属的执行域，缺省 managed（控制面命令拍）。原生会话侧的写回必须显式声明
+   *  native，守卫据此拒绝写受管 Run 事实。 */
+  executionDomain?: ExecutionDomain;
+  /** RUN-07：Run 事实所属的执行域，缺省 managed（控制面创建的 Run）。 */
+  runDomain?(runId: string): ExecutionDomain;
   serviceIdentity?: ServiceIdentityConfig;
   backoffMs(attempts: number): number;
   now(): string;
@@ -82,12 +88,23 @@ function applyResultOf(outcome: BindApplyOutcome): BindApplyResult {
 /** 把部署依赖接成绑定命令处理器端口；serviceIdentity 未配置时认证器返回 undefined，
  *  handler 对每条命令按服务不可用重试。 */
 export function createBindKnowledgeHandlerPorts(deps: BindKnowledgeWiringDeps): BindKnowledgeHandlerPorts {
+  const writerDomain = deps.executionDomain ?? 'managed';
   return {
     bind: (request) => deps.bind(request),
     presentation: () => (deps.serviceIdentity === undefined ? undefined : presentationOf(deps.serviceIdentity)),
     trust: () => trustOf(deps.serviceIdentity ?? UNCONFIGURED_IDENTITY),
     purpose: () => BIND_PURPOSE,
-    applyBinding: (runId, _expectedRevision, binding) => applyResultOf(deps.apply(runId, binding)),
+    applyBinding: (runId, _expectedRevision, binding) => {
+      // RUN-07：绑定写回是写 Run 事实。原生会话域不得写受管 Run；越界拒绝并留审计，绝不落库。
+      const runDomain = deps.runDomain?.(runId) ?? 'managed';
+      try {
+        assertDomainWrite({ executionDomain: runDomain }, writerDomain);
+      } catch (error) {
+        deps.audit({ event: RUN_EXECUTION_DOMAIN_VIOLATION, runId, domain: writerDomain, runDomain });
+        throw error;
+      }
+      return applyResultOf(deps.apply(runId, binding));
+    },
     failRun: (runId, code, expectedRevision) => deps.failRun(runId, code, expectedRevision),
     audit: (event) => deps.audit(event),
     backoffMs: (attempts) => deps.backoffMs(attempts),

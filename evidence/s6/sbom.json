@@ -1,0 +1,401 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:1797050816059",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-12T04:46:56.059Z",
+    "tools": [
+      {
+        "vendor": "ec-clinical-dsh",
+        "name": "sbom-inventory",
+        "version": "1.0.0"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "name": "ec-clinical-dsh",
+      "version": "workspace"
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-control",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-control@0.1.0",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-sdk-client",
+      "version": "link:../../upstream/deepseek-harness-git/packages/sdk/client",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/sdk/client",
+      "purl": "pkg:generic/@deepseek-ai/dsh-sdk-client@link:../../upstream/deepseek-harness-git/packages/sdk/client",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/cordis",
+      "version": "link:../../upstream/deepseek-harness-git/vendor/cordis",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/vendor/cordis",
+      "purl": "pkg:generic/@deepseek-ai/cordis@link:../../upstream/deepseek-harness-git/vendor/cordis",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-tools",
+      "version": "link:../../upstream/deepseek-harness-git/packages/core/tools",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/core/tools",
+      "purl": "pkg:generic/@deepseek-ai/dsh-tools@link:../../upstream/deepseek-harness-git/packages/core/tools",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-system-prompt",
+      "version": "link:../../upstream/deepseek-harness-git/packages/core/system-prompt",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/core/system-prompt",
+      "purl": "pkg:generic/@deepseek-ai/dsh-system-prompt@link:../../upstream/deepseek-harness-git/packages/core/system-prompt",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@types/node",
+      "version": "22.20.1",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-control/node_modules/@types/node",
+      "purl": "pkg:generic/@types/node@22.20.1",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "esbuild",
+      "version": "0.28.2",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-control/node_modules/esbuild",
+      "purl": "pkg:generic/esbuild@0.28.2",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "tsx",
+      "version": "4.23.13",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-control/node_modules/tsx",
+      "purl": "pkg:generic/tsx@4.23.13",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "typescript",
+      "version": "6.0.3",
+      "versionSource": "declared-range",
+      "license": "Apache-2.0",
+      "licenseSource": "packages/platform-control/node_modules/typescript",
+      "purl": "pkg:generic/typescript@6.0.3",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "library",
+      "name": "pg",
+      "version": "8.23.1",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-control/node_modules/pg",
+      "purl": "pkg:generic/pg@8.23.1",
+      "evidence": "packages/platform-control/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-identity",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-identity@0.1.0",
+      "evidence": "packages/platform-identity/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-knowledge",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-knowledge@0.1.0",
+      "evidence": "packages/platform-knowledge/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-runtime",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-runtime@0.1.0",
+      "evidence": "packages/platform-runtime/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-viz",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-viz@0.1.0",
+      "evidence": "packages/platform-viz/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-workbench",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-workbench@0.1.0",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-slots",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-slots",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-slots",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-slots@link:../../upstream/deepseek-harness-git/packages/client/ui-slots",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-renderer",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-renderer",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-renderer",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-renderer@link:../../upstream/deepseek-harness-git/packages/client/ui-renderer",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-conversation",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-conversation",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-conversation",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-conversation@link:../../upstream/deepseek-harness-git/packages/client/ui-conversation",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-workspace",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-workspace",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-workspace",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-workspace@link:../../upstream/deepseek-harness-git/packages/client/ui-workspace",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-sidebar",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-sidebar",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-sidebar",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-sidebar@link:../../upstream/deepseek-harness-git/packages/client/ui-sidebar",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-session",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-session",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-session",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-session@link:../../upstream/deepseek-harness-git/packages/client/ui-session",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-primitives",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-primitives",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-primitives",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-primitives@link:../../upstream/deepseek-harness-git/packages/client/ui-primitives",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-api-session-controller",
+      "version": "link:../../upstream/deepseek-harness-git/packages/api/session-controller",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/api/session-controller",
+      "purl": "pkg:generic/@deepseek-ai/dsh-api-session-controller@link:../../upstream/deepseek-harness-git/packages/api/session-controller",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@types/react",
+      "version": "~19.3.2",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-workbench/node_modules/@types/react",
+      "purl": "pkg:generic/@types/react@~19.3.2",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "react",
+      "version": "^19.3.1",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-workbench/node_modules/react",
+      "purl": "pkg:generic/react@^19.3.1",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-host-webserver",
+      "version": "link:../../upstream/deepseek-harness-git/packages/host/webserver",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/host/webserver",
+      "purl": "pkg:generic/@deepseek-ai/dsh-host-webserver@link:../../upstream/deepseek-harness-git/packages/host/webserver",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-layout",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-layout",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-layout",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-layout@link:../../upstream/deepseek-harness-git/packages/client/ui-layout",
+      "evidence": "packages/platform-workbench/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/platform-workbook",
+      "version": "0.1.0",
+      "license": "UNDECLARED",
+      "purl": "pkg:generic/@ec-clinical/platform-workbook@0.1.0",
+      "evidence": "packages/platform-workbook/package.json"
+    },
+    {
+      "type": "library",
+      "name": "fast-xml-parser",
+      "version": "5.11.1",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-workbook/node_modules/fast-xml-parser",
+      "purl": "pkg:generic/fast-xml-parser@5.11.1",
+      "evidence": "packages/platform-workbook/package.json"
+    },
+    {
+      "type": "library",
+      "name": "yauzl",
+      "version": "3.4.0",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-workbook/node_modules/yauzl",
+      "purl": "pkg:generic/yauzl@3.4.0",
+      "evidence": "packages/platform-workbook/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@types/yauzl",
+      "version": "2.10.3",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "packages/platform-workbook/node_modules/@types/yauzl",
+      "purl": "pkg:generic/@types/yauzl@2.10.3",
+      "evidence": "packages/platform-workbook/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/dsh-dm-dvp",
+      "version": "0.3.31",
+      "license": "UNLICENSED",
+      "purl": "pkg:generic/@ec-clinical/dsh-dm-dvp@0.3.31",
+      "evidence": "plugins/dm-dvp/package.json"
+    },
+    {
+      "type": "library",
+      "name": "fflate",
+      "version": "0.8.2",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "plugins/dm-dvp/node_modules/fflate",
+      "purl": "pkg:generic/fflate@0.8.2",
+      "evidence": "plugins/dm-dvp/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-locale",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/locale",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/locale",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-locale@link:../../upstream/deepseek-harness-git/packages/client/locale",
+      "evidence": "plugins/dm-dvp/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-skill",
+      "version": "link:../../upstream/deepseek-harness-git/packages/skill/skill",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/skill/skill",
+      "purl": "pkg:generic/@deepseek-ai/dsh-skill@link:../../upstream/deepseek-harness-git/packages/skill/skill",
+      "evidence": "plugins/dm-dvp/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/dsh-dm-listing",
+      "version": "0.2.12",
+      "license": "UNLICENSED",
+      "purl": "pkg:generic/@ec-clinical/dsh-dm-listing@0.2.12",
+      "evidence": "plugins/dm-listing/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "version": "link:../../upstream/deepseek-harness-git/packages/client/ui-plugin-manager",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/client/ui-plugin-manager",
+      "purl": "pkg:generic/@deepseek-ai/dsh-client-ui-plugin-manager@link:../../upstream/deepseek-harness-git/packages/client/ui-plugin-manager",
+      "evidence": "plugins/dm-listing/package.json"
+    },
+    {
+      "type": "library",
+      "name": "@deepseek-ai/dsh-user-questions",
+      "version": "link:../../upstream/deepseek-harness-git/packages/interaction/user-questions",
+      "versionSource": "declared-range",
+      "license": "MIT",
+      "licenseSource": "upstream/deepseek-harness-git/packages/interaction/user-questions",
+      "purl": "pkg:generic/@deepseek-ai/dsh-user-questions@link:../../upstream/deepseek-harness-git/packages/interaction/user-questions",
+      "evidence": "plugins/dm-listing/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/dsh-dm-participants",
+      "version": "0.1.9",
+      "license": "UNLICENSED",
+      "purl": "pkg:generic/@ec-clinical/dsh-dm-participants@0.1.9",
+      "evidence": "plugins/dm-participants/package.json"
+    },
+    {
+      "type": "application",
+      "name": "@ec-clinical/dsh-dm-viz",
+      "version": "0.1.9",
+      "license": "UNLICENSED",
+      "purl": "pkg:generic/@ec-clinical/dsh-dm-viz@0.1.9",
+      "evidence": "plugins/dm-viz/package.json"
+    }
+  ]
+}

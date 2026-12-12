@@ -12,7 +12,7 @@ import type { ModelConfigSnapshot } from './models.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import { verifyInstalledArtifacts, verifyReleaseEnvelope, type ReleaseEnvelopeDeclarations } from './artifact-verify.js';
 import { knowledgeBindingArtifact } from './knowledge-binding.js';
-import type { ExecutionDomainConfig } from './execution-domain.js';
+import { assertDomainDispatch, type ExecutionDomain, type ExecutionDomainConfig } from './execution-domain.js';
 
 /** D15: where the deployment sealed its release envelope and where the bytes it sealed actually
  *  live. The envelope carries logical ids + digests only; these absolute paths are the deployment's
@@ -75,6 +75,9 @@ export interface WorkerConfig {
    *  直接构造执行器的测试/嵌入代码可省略。`required` = 生产：必须 child-process + executionDomain；
    *  `development-double` = 显式承认 in-process/无域仅用于开发与测试。 */
   osDomainPolicy?: 'required' | 'development-double';
+  /** RUN-07：本执行器所属的治理执行域，缺省 managed。受管执行器只执行受管 Run；原生会话执行器
+   *  必须声明 native，拿到受管 Run 一律拒绝（ADR-0014 第 4 节跨界规则）。 */
+  governanceDomain?: ExecutionDomain;
   /** C1：要求控制面身份**不可写**执行目录（账号分离）。开启后派发前探测；单账号开发环境不要开。 */
   workspaceAclGuard?: boolean;
   /** C2：出网白名单（主机名）。声明后，派发前解析 profile 补丁里的 baseURL 主机，未列出即拒绝。
@@ -645,6 +648,9 @@ export class DshProfileExecutor implements RunExecutor {
     return this.evidence ? this.evidence.read(launchId) : (this.exitEvidence.get(launchId) ?? null);
   }
   async dispatch(input: Parameters<RunExecutor['dispatch']>[0]): Promise<RunLaunch> {
+    // RUN-07：worker 只执行与自己同域的 Run。检查在 reserve 之前、也不进下面的 try——域违规不是
+    // 「未启动的拒绝回执」，不能被折算成 not-started，必须原样上抛。
+    assertDomainDispatch(input.run, this.config.governanceDomain ?? 'managed');
     const launchId = input.launchId ?? `worker-${input.run.runId}-${randomUUID()}`;
     const controller = this.launches.reserve(launchId, input.run.runId, this.readEvidence(launchId));
     const preparation = { started: false };

@@ -100,7 +100,15 @@ import {
   type RunReadScope,
 } from './controlled-files.js';
 import { assertKnowledgeCaseEvent, parseKnowledgeCaseEvent } from './knowledge-case-payload.js';
-import { readDomainEvidenceSync, requestDomainTerminate, type DomainEvidence } from './execution-domain.js';
+import {
+  assertDomainDispatch,
+  domainOfRun,
+  readDomainEvidenceSync,
+  requestDomainTerminate,
+  RUN_EXECUTION_DOMAIN_VIOLATION,
+  type DomainEvidence,
+  type ExecutionDomain,
+} from './execution-domain.js';
 import { resolveWorkerAssembly, type InstalledProvider, type WorkerAssembly } from './assembly.js';
 import { RunRepository, runInputDigest } from './runs.js';
 import { recoveryPermitVerdict } from './recovery/epoch-fence.js';
@@ -7273,9 +7281,27 @@ export class PlatformControlService {
   /** Supervisor-only: launch the worker and bind its launchId/fencing token. Dispatch resolves
    *  the executor by THIS run's exact runtime bundle (never the app's default release), so a
    *  queued run always drains on the artifact it was admitted under. */
-  async dispatchRun(runId: string, expectedRevision: number, principal: Principal): Promise<RunRecord> {
+  async dispatchRun(
+    runId: string,
+    expectedRevision: number,
+    principal: Principal,
+    domain: ExecutionDomain = 'managed',
+  ): Promise<RunRecord> {
     this.policy.authorize(principal, 'run.dispatch');
     const record = this.runs.get(runId);
+    // RUN-07：派发前先判执行域归属。缺省 managed（控制面自己的派发）；原生会话域不得派发受管
+    // Run，受管 Run 也不得由非受管域认领。越界在取凭据、占派发槽、spawn 之前拒绝，Run 保持 QUEUED。
+    try {
+      assertDomainDispatch(record, domain);
+    } catch (error) {
+      this.store.audit(principal.actorId, RUN_EXECUTION_DOMAIN_VIOLATION, runId, {
+        domain,
+        runDomain: domainOfRun(record),
+        state: record.snapshot.state,
+        requestKind: 'dispatch',
+      });
+      throw error;
+    }
     if (this.emergencyBans.blocked(record.appId, record.appVersion, 'dispatch')) {
       this.store.audit(principal.actorId, 'RELEASE_EMERGENCY_BAN_BLOCKED', runId, {
         appId: record.appId, appVersion: record.appVersion, requestKind: 'dispatch',
