@@ -788,7 +788,8 @@ export class KnowledgeService {
     identifier(id);
     if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
       throw new Error('KNOWLEDGE_REVISION_INVALID');
-    const record = this.store.get(id, revision);
+    // v21（STG-08）：按可信上下文限定租户命名空间再读——两个租户的同名同修订各自读回自己的行。
+    const record = this.store.get(id, revision, { orgId: context.orgId, region: context.region });
     if (!record || !this.visible(context, record)) throw new Error('KNOWLEDGE_NOT_FOUND');
     return record;
   }

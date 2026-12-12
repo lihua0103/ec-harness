@@ -98,7 +98,7 @@ test('STG-08 回填：v18 旧库四表旧行回填 default，主键含 org_id，
     new KnowledgeStore(path).close();
     const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 20);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 21);
       for (const table of DERIVED_TABLES) {
         const pk = pkColumns(db, table);
         assert.equal(pk[0], 'org_id', `${table}: 主键第一列必须是 org_id（实际 ${pk.join(',')}）`);

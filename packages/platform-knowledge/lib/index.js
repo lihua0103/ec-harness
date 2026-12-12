@@ -2059,7 +2059,7 @@ var anchorFaultCode = (error) => {
   const code = error instanceof Error ? error.message : "";
   return ANCHOR_FAULT_CODES.has(code) ? code : "KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE";
 };
-var SCHEMA_VERSION = 20;
+var SCHEMA_VERSION = 21;
 function searchText(record) {
   const parts = [
     record.knowledgeId,
@@ -2393,10 +2393,11 @@ var KnowledgeStore = class {
       this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE");
       identity(this.db);
       this.db.exec(`CREATE TABLE IF NOT EXISTS knowledge_revisions(
+        org_id TEXT NOT NULL DEFAULT '',region TEXT NOT NULL DEFAULT '',
         id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,
         scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
         edc_family TEXT,phase TEXT,study_type TEXT,
-        PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
+        PRIMARY KEY(org_id,region,id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
       ) STRICT;
       -- v19\uFF08STG-08\uFF09\uFF1A\u4E8B\u4EF6\u5E26\u79DF\u6237\u952E\uFF1Bsequence \u4ECD\u5168\u5C40\u552F\u4E00\uFF08\u5BA1\u8BA1\u94FE\u6309\u5B83\u6392\u5E8F\uFF09\uFF0C\u4E3B\u952E\u524D\u7F6E org_id\u3002
       CREATE TABLE IF NOT EXISTS knowledge_events(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',sequence INTEGER NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT,PRIMARY KEY(org_id,sequence)) STRICT;
@@ -2567,7 +2568,7 @@ var KnowledgeStore = class {
           ALTER TABLE knowledge_events RENAME TO knowledge_events_v18;
           CREATE TABLE knowledge_events(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',sequence INTEGER NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,operation TEXT NOT NULL,details TEXT NOT NULL,created_at TEXT NOT NULL,prev_hash TEXT,PRIMARY KEY(org_id,sequence)) STRICT;
           INSERT INTO knowledge_events(org_id,region,sequence,id,revision,operation,details,created_at,prev_hash)
-            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),e.sequence,e.id,e.revision,e.operation,e.details,e.created_at,e.prev_hash
+            SELECT COALESCE(NULLIF(r.org_id,''),'default'),COALESCE(NULLIF(r.region,''),'default'),e.sequence,e.id,e.revision,e.operation,e.details,e.created_at,e.prev_hash
             FROM knowledge_events_v18 e LEFT JOIN knowledge_revisions r ON r.id=e.id AND r.revision=e.revision;
           DROP TABLE knowledge_events_v18;
           CREATE UNIQUE INDEX IF NOT EXISTS knowledge_events_sequence ON knowledge_events(sequence);`);
@@ -2577,7 +2578,7 @@ var KnowledgeStore = class {
           ALTER TABLE knowledge_tags RENAME TO knowledge_tags_v18;
           CREATE TABLE knowledge_tags(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',id TEXT NOT NULL,revision INTEGER NOT NULL,facet TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(org_id,id,revision,facet,value)) STRICT;
           INSERT INTO knowledge_tags(org_id,region,id,revision,facet,value)
-            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),t.id,t.revision,t.facet,t.value
+            SELECT COALESCE(NULLIF(r.org_id,''),'default'),COALESCE(NULLIF(r.region,''),'default'),t.id,t.revision,t.facet,t.value
             FROM knowledge_tags_v18 t LEFT JOIN knowledge_revisions r ON r.id=t.id AND r.revision=t.revision;
           DROP TABLE knowledge_tags_v18;
           CREATE INDEX IF NOT EXISTS kt_lookup ON knowledge_tags(facet,value);`);
@@ -2587,9 +2588,37 @@ var KnowledgeStore = class {
           ALTER TABLE knowledge_citations RENAME TO knowledge_citations_v18;
           CREATE TABLE knowledge_citations(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',run_id TEXT NOT NULL,snapshot_digest TEXT NOT NULL,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,cited_by TEXT NOT NULL,cited_at TEXT NOT NULL,PRIMARY KEY(org_id,run_id,knowledge_id,revision,digest)) STRICT;
           INSERT INTO knowledge_citations(org_id,region,run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at)
-            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),c.run_id,c.snapshot_digest,c.knowledge_id,c.revision,c.digest,c.cited_by,c.cited_at
+            SELECT COALESCE(NULLIF(r.org_id,''),'default'),COALESCE(NULLIF(r.region,''),'default'),c.run_id,c.snapshot_digest,c.knowledge_id,c.revision,c.digest,c.cited_by,c.cited_at
             FROM knowledge_citations_v18 c LEFT JOIN knowledge_revisions r ON r.id=c.knowledge_id AND r.revision=c.revision;
           DROP TABLE knowledge_citations_v18;`);
+      }
+      const revisionPkColumns = this.db.prepare("PRAGMA table_info(knowledge_revisions)").all().filter((row) => Number(row.pk) > 0).sort((a, b) => Number(a.pk) - Number(b.pk)).map((row) => row.name);
+      if (revisionPkColumns.join(",") !== "org_id,region,id,revision") {
+        const unscoped = Number(
+          this.db.prepare("SELECT COUNT(*) AS n FROM knowledge_revisions WHERE org_id IS NULL OR region IS NULL").get().n
+        );
+        this.db.exec(`DROP TABLE IF EXISTS knowledge_revisions_v20;
+          ALTER TABLE knowledge_revisions RENAME TO knowledge_revisions_v20;
+          CREATE TABLE knowledge_revisions(
+            org_id TEXT NOT NULL DEFAULT '',region TEXT NOT NULL DEFAULT '',
+            id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,
+            scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
+            edc_family TEXT,phase TEXT,study_type TEXT,
+            PRIMARY KEY(org_id,region,id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
+          ) STRICT;
+          INSERT INTO knowledge_revisions(org_id,region,id,revision,digest,state,scope,plugin_id,project_id,body,created_at,edc_family,phase,study_type)
+            SELECT COALESCE(org_id,''),COALESCE(region,''),id,revision,digest,state,scope,plugin_id,project_id,body,created_at,edc_family,phase,study_type
+            FROM knowledge_revisions_v20;
+          DROP TABLE knowledge_revisions_v20;
+          CREATE INDEX IF NOT EXISTS kr_scope ON knowledge_revisions(scope);
+          CREATE INDEX IF NOT EXISTS kr_plugin ON knowledge_revisions(plugin_id,scope);
+          CREATE INDEX IF NOT EXISTS kr_project ON knowledge_revisions(plugin_id,project_id,scope);
+          CREATE INDEX IF NOT EXISTS kr_tenant ON knowledge_revisions(org_id,region,plugin_id,scope);
+          CREATE INDEX IF NOT EXISTS kr_applicability ON knowledge_revisions(edc_family,phase,study_type);`);
+        this.db.prepare(
+          `INSERT INTO knowledge_audit_meta(key,value) VALUES('knowledge_revisions_unscoped_isolated',?)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+        ).run(String(unscoped));
       }
       let prevHashUnique = "ok";
       const prevHashIndex = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='knowledge_events_prev_hash'").get();
@@ -2891,7 +2920,7 @@ var KnowledgeStore = class {
           ALTER TABLE knowledge_impact_index RENAME TO knowledge_impact_index_v18;
           CREATE TABLE knowledge_impact_index(org_id TEXT NOT NULL DEFAULT 'default',region TEXT NOT NULL DEFAULT 'default',impact_id TEXT NOT NULL,knowledge_id TEXT NOT NULL,revision INTEGER NOT NULL,change_kind TEXT NOT NULL,scope TEXT NOT NULL,affected_release_ids TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('PENDING_VALIDATION','REVALIDATED','DISMISSED')),created_at TEXT NOT NULL,PRIMARY KEY(org_id,impact_id)) STRICT;
           INSERT INTO knowledge_impact_index(org_id,region,impact_id,knowledge_id,revision,change_kind,scope,affected_release_ids,status,created_at)
-            SELECT COALESCE(r.org_id,'default'),COALESCE(r.region,'default'),i.impact_id,i.knowledge_id,i.revision,i.change_kind,i.scope,i.affected_release_ids,i.status,i.created_at
+            SELECT COALESCE(NULLIF(r.org_id,''),'default'),COALESCE(NULLIF(r.region,''),'default'),i.impact_id,i.knowledge_id,i.revision,i.change_kind,i.scope,i.affected_release_ids,i.status,i.created_at
             FROM knowledge_impact_index_v18 i LEFT JOIN knowledge_revisions r ON r.id=i.knowledge_id AND r.revision=i.revision;
           DROP TABLE knowledge_impact_index_v18;
           CREATE INDEX IF NOT EXISTS kii_status ON knowledge_impact_index(status);`);
@@ -2904,10 +2933,13 @@ var KnowledgeStore = class {
       );
       if (!withdrawalColumns.has("code")) this.db.exec("ALTER TABLE knowledge_release_withdrawals ADD COLUMN code TEXT");
       const ftsExisted = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='knowledge_fts'").get() !== void 0;
+      const ftsHasTenantColumns = ftsExisted && this.db.prepare("PRAGMA table_info(knowledge_fts)").all().some((row) => row.name === "org_id");
+      const ftsNeedsBuild = !ftsHasTenantColumns;
       let fts = true;
       try {
+        if (ftsExisted && ftsNeedsBuild) this.db.exec("DROP TABLE knowledge_fts");
         this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
-          id UNINDEXED,revision UNINDEXED,text,tokenize = 'trigram')`);
+          id UNINDEXED,revision UNINDEXED,org_id UNINDEXED,region UNINDEXED,text,tokenize = 'trigram')`);
       } catch {
         fts = false;
       }
@@ -2920,14 +2952,14 @@ var KnowledgeStore = class {
       }
       this.chunksFtsEnabled = chunksFts;
       const tagsExisted = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='knowledge_tags'").get() !== void 0;
-      if (fts && !ftsExisted || !tagsExisted) {
-        const rows = this.db.prepare("SELECT id,revision,body FROM knowledge_revisions").all();
-        const insertFts = this.db.prepare("INSERT INTO knowledge_fts(id,revision,text) VALUES(?,?,?)");
+      if (fts && ftsNeedsBuild || !tagsExisted) {
+        const rows = this.db.prepare("SELECT org_id,region,id,revision,body FROM knowledge_revisions").all();
+        const insertFts = this.db.prepare("INSERT INTO knowledge_fts(id,revision,org_id,region,text) VALUES(?,?,?,?,?)");
         const tagStmt = this.db.prepare("INSERT OR IGNORE INTO knowledge_tags(org_id,region,id,revision,facet,value) VALUES(?,?,?,?,?,?)");
         const insertTag = (orgId, region, id, revision, facet, value) => tagStmt.run(orgId, region, id, revision, facet, value);
         for (const row of rows) {
           const body = normalizeDraft(JSON.parse(String(row.body)));
-          if (fts && !ftsExisted) insertFts.run(row.id, Number(row.revision), searchText(body));
+          if (fts && ftsNeedsBuild) insertFts.run(row.id, Number(row.revision), String(row.org_id ?? ""), String(row.region ?? ""), searchText(body));
           if (!tagsExisted) insertTags(insertTag, row.id, Number(row.revision), body);
         }
       }
@@ -3148,12 +3180,12 @@ var KnowledgeStore = class {
   /** H02-01/P0-5a：写时审计链。**读链头与追加在同一事务内**（外层调用已有事务时走 SAVEPOINT），
    *  因此并发写者不会读到同一链头；prev_hash 唯一索引让任何事务外分叉写入直接失败。
    *  首条链式事件 = GENESIS；旧链外历史（迁移前写入、prev_hash NULL 且 ≤ 水位线）在导出时明示，不重签、不伪造。 */
-  event(id, revision, operation, details) {
+  event(id, revision, operation, details, tenant) {
     this.assertAuditWritable();
     const encoded = canonical(details);
     this.transaction(() => {
-      const tenantRow = this.db.prepare("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?").get(id, revision);
-      const orgId = tenantRow?.org_id ?? "default", region = tenantRow?.region ?? "default";
+      const namespace = this.revisionNamespace(id, revision, tenant);
+      const orgId = namespace.orgId || "default", region = namespace.region || "default";
       const duplicate = this.db.prepare("SELECT 1 FROM knowledge_events WHERE org_id=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1").get(orgId, id, revision, operation, encoded);
       if (duplicate !== void 0) return;
       const prev = this.db.prepare("SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1").get();
@@ -3411,7 +3443,9 @@ var KnowledgeStore = class {
   }
   decode(row) {
     const body = normalizeDraft(JSON.parse(String(row.body)));
-    if (digest(body) !== row.digest || body.knowledgeId !== row.id || body.scope !== row.scope || (body.pluginId ?? null) !== row.plugin_id || (body.projectId ?? null) !== row.project_id || (body.orgId ?? null) !== (row.org_id ?? null) || (body.region ?? null) !== (row.region ?? null) || (body.evidenceAttributes?.edcFamily ?? null) !== (row.edc_family ?? null) || (body.evidenceAttributes?.phase ?? null) !== (row.phase ?? null) || (body.evidenceAttributes?.studyType ?? null) !== (row.study_type ?? null))
+    const rowOrgId = row.org_id === null || row.org_id === void 0 || row.org_id === "" ? null : row.org_id;
+    const rowRegion = row.region === null || row.region === void 0 || row.region === "" ? null : row.region;
+    if (digest(body) !== row.digest || body.knowledgeId !== row.id || body.scope !== row.scope || (body.pluginId ?? null) !== row.plugin_id || (body.projectId ?? null) !== row.project_id || (body.orgId ?? null) !== rowOrgId || (body.region ?? null) !== rowRegion || (body.evidenceAttributes?.edcFamily ?? null) !== (row.edc_family ?? null) || (body.evidenceAttributes?.phase ?? null) !== (row.phase ?? null) || (body.evidenceAttributes?.studyType ?? null) !== (row.study_type ?? null))
       throw new Error("KNOWLEDGE_RECORD_CHANGED");
     return {
       ...body,
@@ -3421,14 +3455,31 @@ var KnowledgeStore = class {
       createdAt: String(row.created_at)
     };
   }
-  get(id, revision) {
-    const row = revision === void 0 ? this.db.prepare("SELECT * FROM knowledge_revisions WHERE id=? ORDER BY revision DESC LIMIT 1").get(id) : this.db.prepare("SELECT * FROM knowledge_revisions WHERE id=? AND revision=?").get(id, revision);
+  /** 读取修订。v21（STG-08）：给定租户时只在该租户命名空间内取（外加归属不明的旧行，
+   *  与 scoped() 的 NULL 旧行可见性同口径），两个租户的同名同修订互不可见。 */
+  get(id, revision, tenant) {
+    const clauses = ["id=?"];
+    const args = [id];
+    if (tenant?.orgId !== void 0) {
+      clauses.push("(org_id=? OR org_id IS NULL OR org_id='')");
+      args.push(tenant.orgId);
+    }
+    if (tenant?.region !== void 0) {
+      clauses.push("(region=? OR region IS NULL OR region='')");
+      args.push(tenant.region);
+    }
+    if (revision !== void 0) {
+      clauses.push("revision=?");
+      args.push(revision);
+    }
+    const where = clauses.join(" AND ");
+    const row = revision === void 0 ? this.db.prepare(`SELECT * FROM knowledge_revisions WHERE ${where} ORDER BY revision DESC LIMIT 1`).get(...args) : this.db.prepare(`SELECT * FROM knowledge_revisions WHERE ${where}`).get(...args);
     return row ? this.decode(row) : void 0;
   }
   /** Scope filtering occurs in SQL before bodies are loaded or text searched. */
   scoped(pluginId, projectId, tenant) {
-    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
-    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "";
+    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : "";
     const args = [pluginId, pluginId, projectId ?? ""];
     if (tenant?.orgId !== void 0) args.push(tenant.orgId);
     if (tenant?.region !== void 0) args.push(tenant.region);
@@ -3446,8 +3497,8 @@ var KnowledgeStore = class {
   listByStates(states, tenant, limit = 500) {
     const stateList = [...new Set(states)];
     if (stateList.length === 0) return [];
-    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
-    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "";
+    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : "";
     const args = [...stateList];
     if (tenant?.orgId !== void 0) args.push(tenant.orgId);
     if (tenant?.region !== void 0) args.push(tenant.region);
@@ -3465,8 +3516,8 @@ var KnowledgeStore = class {
   listStatesLean(states, tenant) {
     const stateList = [...new Set(states)];
     if (stateList.length === 0) return [];
-    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
-    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+    const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "";
+    const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : "";
     const args = [...stateList];
     if (tenant?.orgId !== void 0) args.push(tenant.orgId);
     if (tenant?.region !== void 0) args.push(tenant.region);
@@ -3491,7 +3542,7 @@ var KnowledgeStore = class {
     if (!this.ftsEnabled) return { items: [], total: 0, refs: [] };
     const stateList = [...new Set(states)];
     const args = [match, ...stateList, pluginId, pluginId, projectId ?? ""];
-    const tenantClause = (tenant?.orgId !== void 0 ? " AND (r.org_id=? OR r.org_id IS NULL)" : "") + (tenant?.region !== void 0 ? " AND (r.region=? OR r.region IS NULL)" : "");
+    const tenantClause = (tenant?.orgId !== void 0 ? " AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "") + (tenant?.region !== void 0 ? " AND (r.region=? OR r.region IS NULL OR r.region='')" : "");
     if (tenant?.orgId !== void 0) args.push(tenant.orgId);
     if (tenant?.region !== void 0) args.push(tenant.region);
     const statePlaceholders = stateList.map(() => "?").join(",");
@@ -3507,20 +3558,21 @@ var KnowledgeStore = class {
       args.push(...values);
     }
     const cte = `WITH matched AS (
-        SELECT f.id AS id, f.revision AS revision, bm25(knowledge_fts) AS rank
-        FROM knowledge_fts f JOIN knowledge_revisions r ON r.id=f.id AND r.revision=f.revision
+        SELECT f.id AS id, f.revision AS revision, f.org_id AS org_id, f.region AS region, bm25(knowledge_fts) AS rank
+        FROM knowledge_fts f JOIN knowledge_revisions r
+          ON r.id=f.id AND r.revision=f.revision AND r.org_id=f.org_id AND r.region=f.region
         WHERE knowledge_fts MATCH ? AND r.state IN (${statePlaceholders}) AND (
           r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
           OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}
         ${facetClauses.join("\n")}
       ),
-      newest AS (SELECT id, MAX(revision) AS revision FROM matched GROUP BY id)`;
+      newest AS (SELECT org_id, region, id, MAX(revision) AS revision FROM matched GROUP BY org_id, region, id)`;
     const order = `ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, x.rank, r.id`;
     const refRows = this.db.prepare(
       `${cte}
-        SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state
-        FROM matched x JOIN newest n ON x.id=n.id AND x.revision=n.revision
-        JOIN knowledge_revisions r ON r.id=x.id AND r.revision=n.revision
+        SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state, r.org_id AS org_id, r.region AS region
+        FROM matched x JOIN newest n ON x.id=n.id AND x.revision=n.revision AND x.org_id=n.org_id AND x.region=n.region
+        JOIN knowledge_revisions r ON r.id=x.id AND r.revision=n.revision AND r.org_id=x.org_id AND r.region=x.region
         ${order}`
     ).all(...args);
     const refs = refRows.map((row) => ({
@@ -3529,7 +3581,7 @@ var KnowledgeStore = class {
       digest: String(row.digest),
       state: String(row.state)
     }));
-    const items = refs.slice(offset, offset + limit).map((ref) => this.get(ref.id, ref.revision)).filter((record) => record !== void 0);
+    const items = refRows.slice(offset, offset + limit).map((row) => this.get(String(row.id), Number(row.revision), { orgId: String(row.org_id ?? ""), region: String(row.region ?? "") })).filter((record) => record !== void 0);
     return { items, total: refs.length, refs };
   }
   /** 文档语料：按文档整体替换分片（幂等重导）。FTS rowid 与 chunk_id 对齐。 */
@@ -3606,7 +3658,9 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
     return { items: rows, total };
   }
   insert(value, expectedRevision) {
-    const body = normalizeDraft(value), previous = this.get(body.knowledgeId);
+    const body = normalizeDraft(value);
+    const namespace = { orgId: body.orgId ?? "", region: body.region ?? "" };
+    const previous = this.get(body.knowledgeId, void 0, namespace);
     if (previous?.orgId !== void 0 && body.orgId !== void 0 && previous.orgId !== body.orgId)
       throw new Error("KNOWLEDGE_TENANT_CONFLICT");
     if ((previous?.revision ?? 0) !== expectedRevision) throw new Error("KNOWLEDGE_REVISION_STALE");
@@ -3617,8 +3671,10 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
     if (previous?.contentDigest === hash) return previous;
     const revision = expectedRevision + 1, createdAt = (/* @__PURE__ */ new Date()).toISOString();
     this.db.prepare(
-      "INSERT INTO knowledge_revisions(id,revision,digest,state,scope,plugin_id,project_id,body,created_at,org_id,region,edc_family,phase,study_type) VALUES(?,?,?,'CANDIDATE',?,?,?,?,?,?,?,?,?,?)"
+      "INSERT INTO knowledge_revisions(org_id,region,id,revision,digest,state,scope,plugin_id,project_id,body,created_at,edc_family,phase,study_type) VALUES(?,?,?,?,?,'CANDIDATE',?,?,?,?,?,?,?,?)"
     ).run(
+      namespace.orgId,
+      namespace.region,
       body.knowledgeId,
       revision,
       hash,
@@ -3627,17 +3683,15 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       body.projectId ?? null,
       canonical(body),
       createdAt,
-      body.orgId ?? null,
-      body.region ?? null,
       body.evidenceAttributes?.edcFamily ?? null,
       body.evidenceAttributes?.phase ?? null,
       body.evidenceAttributes?.studyType ?? null
     );
     if (this.ftsEnabled)
-      this.db.prepare("INSERT INTO knowledge_fts(id,revision,text) VALUES(?,?,?)").run(body.knowledgeId, revision, searchText(body));
+      this.db.prepare("INSERT INTO knowledge_fts(id,revision,org_id,region,text) VALUES(?,?,?,?,?)").run(body.knowledgeId, revision, namespace.orgId, namespace.region, searchText(body));
     const tagStmt = this.db.prepare("INSERT OR IGNORE INTO knowledge_tags(org_id,region,id,revision,facet,value) VALUES(?,?,?,?,?,?)");
     insertTags((orgId, region, id, revision2, facet, value2) => tagStmt.run(orgId, region, id, revision2, facet, value2), body.knowledgeId, revision, body);
-    this.event(body.knowledgeId, revision, "CANDIDATE_CAPTURED", { contentDigest: hash });
+    this.event(body.knowledgeId, revision, "CANDIDATE_CAPTURED", { contentDigest: hash }, namespace);
     if (previous !== void 0 && translationIdentity(previous) !== translationIdentity(body))
       this.recordChangeImpact({
         knowledgeId: body.knowledgeId,
@@ -3648,17 +3702,31 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
       });
     return { ...body, revision, contentDigest: hash, state: "CANDIDATE", createdAt };
   }
-  setState(id, revision, state, details) {
-    const record = this.get(id, revision);
+  setState(id, revision, state, details, tenant) {
+    const namespace = this.revisionNamespace(id, revision, tenant);
+    const record = this.get(id, revision, namespace);
     if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
-    this.db.prepare("UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=?").run(state, id, revision);
-    this.event(id, revision, state, details);
+    this.db.prepare("UPDATE knowledge_revisions SET state=? WHERE org_id=? AND region=? AND id=? AND revision=?").run(state, namespace.orgId, namespace.region, id, revision);
+    this.event(id, revision, state, details, namespace);
   }
-  supersedeActive(id, exceptRevision) {
-    for (const row of this.db.prepare("SELECT revision FROM knowledge_revisions WHERE id=? AND state='ACTIVE' AND revision!=?").all(id, exceptRevision)) {
-      this.setState(id, Number(row.revision), "SUPERSEDED", { replacement: exceptRevision });
+  supersedeActive(id, exceptRevision, tenant) {
+    const namespace = this.revisionNamespace(id, exceptRevision, tenant);
+    for (const row of this.db.prepare("SELECT revision FROM knowledge_revisions WHERE org_id=? AND region=? AND id=? AND state='ACTIVE' AND revision!=?").all(namespace.orgId, namespace.region, id, exceptRevision)) {
+      this.setState(id, Number(row.revision), "SUPERSEDED", { replacement: exceptRevision }, namespace);
     }
     this.db.prepare("UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?").run((/* @__PURE__ */ new Date()).toISOString(), id, exceptRevision);
+  }
+  /** v21（STG-08）：修订行的租户命名空间（org_id,region）。
+   *  显式给定（两个分量都给了）时直接用：写入方已知自己盖章的租户。
+   *  否则按 (id,revision) 唯一确定；命中多个命名空间 = 该修订在两个租户都存在，此时无租户上下文的
+   *  状态/事件写入会误改别人家的行，故失败关闭 KNOWLEDGE_TENANT_AMBIGUOUS，要求调用方带租户。
+   *  零命中按旧口径回 'default'（历史上事件/派生行的归属回退，不用于修订行本身）。 */
+  revisionNamespace(id, revision, tenant) {
+    if (tenant?.orgId !== void 0 && tenant?.region !== void 0) return { orgId: tenant.orgId, region: tenant.region };
+    const rows = this.db.prepare("SELECT DISTINCT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?").all(id, revision);
+    if (rows.length > 1) throw new Error("KNOWLEDGE_TENANT_AMBIGUOUS");
+    const base = rows.length === 1 ? { orgId: String(rows[0].org_id ?? ""), region: String(rows[0].region ?? "") } : { orgId: "default", region: "default" };
+    return { orgId: tenant?.orgId ?? base.orgId, region: tenant?.region ?? base.region };
   }
   /** 某修订的全部验证证据（in-process 与 cross-process 两条路径都落在这里或 receipts 表）。
    *  QA P0-7 的重验清除需要「有合格验证证据」而不是「operator 点一下」。 */
@@ -3820,8 +3888,8 @@ ${chunk.body}`.normalize("NFKC").toLocaleLowerCase());
   // ── KNW-26：影响索引（有范围重评） ────────────────────────────────────────
   /** 同一 (tenant, knowledge, revision, changeKind) 只记一条影响；重复变更事件返回原行，不追加第二条事实。 */
   impactIndexInsert(value) {
-    const revisionTenant = value.orgId === void 0 || value.region === void 0 ? this.db.prepare("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?").get(value.knowledgeId, value.revision) : void 0;
-    const orgId = value.orgId ?? revisionTenant?.org_id ?? "default", region = value.region ?? revisionTenant?.region ?? "default";
+    const revisionTenant = value.orgId === void 0 || value.region === void 0 ? this.db.prepare("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? ORDER BY org_id,region LIMIT 1").get(value.knowledgeId, value.revision) : void 0;
+    const orgId = value.orgId ?? (revisionTenant?.org_id || "default"), region = value.region ?? (revisionTenant?.region || "default");
     const existing = this.db.prepare("SELECT * FROM knowledge_impact_index WHERE org_id=? AND knowledge_id=? AND revision=? AND change_kind=?").get(orgId, value.knowledgeId, value.revision, value.changeKind);
     if (existing) return { record: decodeImpactIndex(existing), duplicate: true };
     this.db.prepare("INSERT INTO knowledge_impact_index(org_id,region,impact_id,knowledge_id,revision,change_kind,scope,affected_release_ids,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run(
@@ -4919,8 +4987,9 @@ function tableExists(db, name) {
   return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== void 0;
 }
 function visibleRow(row, context) {
-  if (row.org_id !== null && row.org_id !== void 0 && row.org_id !== (context.orgId ?? null)) return false;
-  if (row.region !== null && row.region !== void 0 && row.region !== (context.region ?? null)) return false;
+  const unassigned = (value) => value === null || value === void 0 || value === "";
+  if (!unassigned(row.org_id) && row.org_id !== (context.orgId ?? null)) return false;
+  if (!unassigned(row.region) && row.region !== (context.region ?? null)) return false;
   return row.scope === "shared" || row.plugin_id === context.pluginId && (row.scope === "plugin" || row.project_id === (context.projectId ?? null));
 }
 function snapshotFromRelease(db, context, tenantKey) {
@@ -4942,7 +5011,9 @@ function snapshotFromRelease(db, context, tenantKey) {
   const revalidationTable = tableExists(db, "knowledge_revalidation_requests");
   const revalidationOpen = revalidationTable ? db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'") : void 0;
   const byRevision = db.prepare(
-    "SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?"
+    `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+       WHERE id=? AND revision=?
+         AND (org_id IS NULL OR org_id='' OR org_id=?) AND (region IS NULL OR region='' OR region=?)`
   );
   const refs = [];
   const seen = /* @__PURE__ */ new Set();
@@ -4956,7 +5027,7 @@ function snapshotFromRelease(db, context, tenantKey) {
     seen.add(entry.knowledgeId);
     if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue;
     allWithdrawn = false;
-    const row = byRevision.get(entry.knowledgeId, entry.revision);
+    const row = byRevision.get(entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region);
     if (!row) continue;
     if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
@@ -4967,12 +5038,12 @@ function snapshotFromRelease(db, context, tenantKey) {
     const projectRows = db.prepare(
       `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
            AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
-           AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+           AND (r.org_id IS NULL OR r.org_id='' OR r.org_id=?) AND (r.region IS NULL OR r.region='' OR r.region=?)
            AND NOT EXISTS (
              SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
                AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
-               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
-               AND (newer.region IS NULL OR newer.region=?))
+               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id='' OR newer.org_id=?)
+               AND (newer.region IS NULL OR newer.region='' OR newer.region=?))
            ORDER BY r.id`
     ).all(
       context.pluginId,
@@ -5016,22 +5087,22 @@ function readSnapshot(path, context) {
     const tenants = [];
     const args = [context.pluginId, context.pluginId, context.projectId ?? ""];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      tenants.push("(r.org_id=? OR r.org_id IS NULL)");
+      tenants.push("(r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
       args.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      tenants.push("(r.region=? OR r.region IS NULL)");
+      tenants.push("(r.region=? OR r.region IS NULL OR r.region='')");
       args.push(context.region);
     }
     const tenantClause = tenants.length ? `AND ${tenants.join(" AND ")}` : "";
     const innerTenants = [];
     const innerArgs = [];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL)");
+      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL OR newer.org_id='')");
       innerArgs.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      innerTenants.push("(newer.region=? OR newer.region IS NULL)");
+      innerTenants.push("(newer.region=? OR newer.region IS NULL OR newer.region='')");
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";
@@ -5817,6 +5888,12 @@ function verifyProjectionIntegrity(db, projection) {
   }
   return { ok: true };
 }
+function projectionOfWorkBaseline(db, workId, version) {
+  const baseline = getWorkBaseline(db, workId, version);
+  if (baseline === void 0) return void 0;
+  return projectionOf(baseline, listWorkBaselineBindings(db, workId, baseline.baselineVersion));
+}
+var projectionDigestOf = (projection) => digest(projectionText(projection));
 function resolveEdcAuthority(db, workId, requestedEdc, version) {
   const baseline = getWorkBaseline(db, workId, version);
   if (baseline === void 0) throw new WorkBaselineError("WORK_BASELINE_NOT_FOUND", workId);
@@ -10277,7 +10354,7 @@ var KnowledgeService = class {
     identifier(id);
     if (revision !== void 0 && (!Number.isSafeInteger(revision) || revision < 1))
       throw new Error("KNOWLEDGE_REVISION_INVALID");
-    const record = this.store.get(id, revision);
+    const record = this.store.get(id, revision, { orgId: context.orgId, region: context.region });
     if (!record || !this.visible(context, record)) throw new Error("KNOWLEDGE_NOT_FOUND");
     return record;
   }
@@ -13389,9 +13466,12 @@ function createKnowledgeServiceServer(options) {
 }
 async function handleRequest(options, request, response) {
   const maxBodyBytes = options.maxBodyBytes ?? 1e6;
+  const rawCorrelation = request.headers["x-correlation-id"];
+  const inboundCorrelation = typeof rawCorrelation === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(rawCorrelation) ? rawCorrelation : void 0;
   const respond = (status, payload) => {
     response.statusCode = status;
     response.setHeader("content-type", "application/json");
+    if (inboundCorrelation !== void 0) response.setHeader("x-correlation-id", inboundCorrelation);
     response.end(JSON.stringify(payload));
   };
   let routePath = "/";
@@ -13707,6 +13787,8 @@ var HttpKnowledgeAccess = class {
       authorization = `Bearer ${this.credentials.token}`;
     }
     const headers = { "content-type": "application/json" };
+    const correlationId = this.credentials.correlationId?.();
+    if (correlationId !== void 0) headers["x-correlation-id"] = correlationId;
     if (authorization !== void 0) headers.authorization = authorization;
     if (principal) {
       headers["x-dsh-subject"] = principal.actorId;
@@ -14306,6 +14388,8 @@ export {
   parseSafeSeed,
   preferenceSchema,
   projectLensFinding,
+  projectionDigestOf,
+  projectionOfWorkBaseline,
   rankPinnedRecords,
   readActivePreferenceRefs,
   readKnowledgeManifest,

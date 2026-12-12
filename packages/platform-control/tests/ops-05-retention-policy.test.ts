@@ -3,6 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PlatformControlService } from '../src/service.js';
+import type { Principal } from '../src/policy.js';
 import { PlatformError } from '../src/registry.js';
 import {
   RETENTION_DEFAULTS, RETENTION_OBJECT_CLASSES, applyRetentionPolicySchema, evaluateRetention,
@@ -86,4 +91,55 @@ test('未知类别报错 RETENTION_CLASS_UNKNOWN', () => {
     () => retentionDefaultsFor('unknown_class'),
     (error: unknown) => error instanceof PlatformError && error.code === 'RETENTION_CLASS_UNKNOWN',
   );
+});
+
+test('OPS-05：控制面读写面——读幂等 seed、按类调整留审计、非法字段拒绝', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ops05-retention-'));
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, {
+    requireArtifacts: false,
+  });
+  const operator: Principal = { actorId: 'session:ops05', kind: 'operator' };
+  try {
+    const policies = service.retentionPolicies(operator);
+    assert.deepEqual(policies.map((policy) => policy.objectClass), [...RETENTION_OBJECT_CLASSES]);
+    const evaluations = service.retentionEvaluations(operator, NOW);
+    assert.equal(evaluations.length, RETENTION_OBJECT_CLASSES.length, '五类都有到期统计');
+
+    const updated = service.updateRetentionPolicy({
+      objectClass: 'input',
+      retentionDays: 900,
+      restorePath: '按 run/提交序号抽样恢复并核对内容摘要',
+      legalBasis: '监管要求：输入留档不少于 2 年',
+    }, operator);
+    assert.equal(updated.retentionDays, 900);
+    assert.equal(updated.legalBasis, '监管要求：输入留档不少于 2 年');
+    assert.equal(
+      service.retentionPolicies(operator).find((policy) => policy.objectClass === 'input')?.retentionDays,
+      900,
+      '调整后读回新期限，其余类别不变',
+    );
+    const audits = (service as unknown as { store: { db: DatabaseSync } }).store.db
+      .prepare("SELECT action FROM audit_events WHERE action='RETENTION_POLICY_UPDATED'").all();
+    assert.equal(audits.length, 1, '调整留一条审计');
+
+    assert.throws(
+      () => service.updateRetentionPolicy({ objectClass: 'input', retentionDays: 0, restorePath: 'x' }, operator),
+      (error: unknown) => error instanceof PlatformError && error.code === 'RETENTION_UPDATE_INVALID',
+    );
+    assert.throws(
+      () => service.updateRetentionPolicy({ objectClass: 'input', retentionDays: 30, restorePath: '  ' }, operator),
+      (error: unknown) => error instanceof PlatformError && error.code === 'RETENTION_UPDATE_INVALID',
+    );
+    // 服务主体没有保留策略写权限。
+    assert.throws(
+      () => service.updateRetentionPolicy(
+        { objectClass: 'input', retentionDays: 30, restorePath: 'x' },
+        { actorId: 'service:ops05', kind: 'service' },
+      ),
+      (error: unknown) => (error as { code?: string }).code === 'PLATFORM_AUTHORIZATION_DENIED',
+    );
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

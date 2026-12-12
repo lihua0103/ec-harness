@@ -166,3 +166,46 @@ export function evaluateRetention(store: RetentionStore, now: string): Retention
     };
   });
 }
+
+/** 调整一类对象保留策略的输入：期限、恢复路径与（可空）监管依据。 */
+export interface RetentionPolicyUpdate {
+  objectClass: string;
+  retentionDays: number;
+  restorePath: string;
+  legalBasis?: string | null;
+}
+
+/** 校验形状：期限为正整数、恢复路径非空；不合法抛 RETENTION_UPDATE_INVALID（零写入）。 */
+function assertUpdate(input: RetentionPolicyUpdate): RetentionObjectClass {
+  const objectClass = RETENTION_OBJECT_CLASSES.find((item) => item === input.objectClass);
+  if (objectClass === undefined) throw new PlatformError('RETENTION_CLASS_UNKNOWN', String(input.objectClass));
+  if (!Number.isSafeInteger(input.retentionDays) || input.retentionDays < 1) {
+    throw new PlatformError('RETENTION_UPDATE_INVALID', 'retentionDays');
+  }
+  if (typeof input.restorePath !== 'string' || input.restorePath.trim() === '') {
+    throw new PlatformError('RETENTION_UPDATE_INVALID', 'restorePath');
+  }
+  if (input.legalBasis !== undefined && input.legalBasis !== null && typeof input.legalBasis !== 'string') {
+    throw new PlatformError('RETENTION_UPDATE_INVALID', 'legalBasis');
+  }
+  return objectClass;
+}
+
+/** 按类覆盖写一条保留策略（不改其它类别）；返回写后读回的行。副作用：UPSERT 一行。 */
+export function updateRetentionPolicy(
+  store: RetentionStore,
+  input: RetentionPolicyUpdate,
+  now: string = new Date().toISOString(),
+): RetentionPolicy {
+  const objectClass = assertUpdate(input);
+  if (Number.isNaN(Date.parse(now))) throw new PlatformError('RETENTION_NOW_INVALID', now);
+  applyRetentionPolicySchema(store);
+  store.prepare(
+    `INSERT INTO retention_policies(${POLICY_COLUMNS}) VALUES(?,?,?,?,?)
+     ON CONFLICT(object_class) DO UPDATE SET retention_days=excluded.retention_days,
+       restore_path=excluded.restore_path, legal_basis=excluded.legal_basis, updated_at=excluded.updated_at`,
+  ).run(objectClass, input.retentionDays, input.restorePath, input.legalBasis ?? null, now);
+  const row = store.prepare(`SELECT ${POLICY_COLUMNS} FROM retention_policies WHERE object_class=?`).get(objectClass);
+  if (row === undefined) throw new PlatformError('RETENTION_UPDATE_INVALID', objectClass);
+  return toPolicy(row);
+}

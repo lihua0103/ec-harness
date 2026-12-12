@@ -290,6 +290,8 @@ export {
   listWorkBaselineBindings,
   resolveRoleBinding,
   verifyProjectionIntegrity,
+  projectionOfWorkBaseline,
+  projectionDigestOf,
   resolveEdcAuthority,
 } from './baseline/work-baseline.js';
 export type {

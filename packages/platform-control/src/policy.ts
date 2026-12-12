@@ -95,7 +95,10 @@ export type PlatformAction =
   | 'delivery.facts.read'
   | 'delivery.facts.record'
   | 'spot-check.read'
-  | 'spot-check.verdict';
+  | 'spot-check.verdict'
+  // OPS-05：五类对象保留策略的读写（读给读权限底座，写只给平台负责人）。
+  | 'retention.read'
+  | 'retention.manage';
 export interface ResourceScope {
   appId?: string;
   modelSelectionId?: string;
@@ -203,6 +206,9 @@ const operatorActions = new Set<PlatformAction>([
   'delivery.facts.record',
   'spot-check.read',
   'spot-check.verdict',
+  // OPS-05：保留策略读写由平台负责人承担：期限与恢复路径是监管口径，不是日常运维变更。
+  'retention.read',
+  'retention.manage',
 ]);
 const serviceActions = new Set<PlatformAction>([
   'run.read',
@@ -257,6 +263,8 @@ const roleReadBase: PlatformAction[] = [
   'training.read',
   'delivery.facts.read',
   'spot-check.read',
+  // OPS-05：保留期限与恢复路径是成文口径，各角色可读；调整留给平台负责人。
+  'retention.read',
 ];
 /** 角色动作集：admin 等价旧 operator 全量；其余角色只拿到职责内动作。 */
 const roleActions: Record<PlatformRole, Set<PlatformAction>> = {

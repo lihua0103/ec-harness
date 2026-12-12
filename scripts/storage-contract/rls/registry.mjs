@@ -1,7 +1,15 @@
 /** 行级安全登记表（需求 STG-12）：control 与 knowledge 两个库、每张用户表各一条。
  *  rls=false 必须写 reason（能独立读懂的一两句）；rls=true 必须给 negativeTests
  *  （仓库根相对路径的负测文件清单，每个启用者都要有跨租户读写被拒的自动化用例）。
- *  现有引擎是 SQLite、无行级安全，故全部登记为 rls=false；对账规则见 registry-check.mjs。 */
+ *  2026-12-12 按 PG DDL 实测回填：ADR-0007 后 PG 是唯一存储，rls 字段表示「PG 建库脚本里
+ *  是否 ENABLE ROW LEVEL SECURITY」，清单以 DDL 为准、不凭记忆——
+ *    control 41 张：packages/platform-control/pg/rls-policies.sql:60-74 的 tenant_tables 数组；
+ *    knowledge 27 张：packages/platform-knowledge/pg/rls-policies.sql:63-77 的 tenant_tables 数组
+ *    （原注释写「25 张」，KNW-03/PLT-01 后追加 work_baselines/work_baseline_bindings 两张）。
+ *  负测出处：knowledge 逐表用例在 packages/platform-knowledge/tests/stg-12-rls-negative.test.ts
+ *  （含直连、owner/超级用户防线、SECURITY DEFINER 函数调用三条绕过路径）；control 逐表由
+ *  scripts/pg-adapter/rls-probe.mjs 按 app.rls_ledger 全表驱动验证跨租户读写被拒。
+ *  对账规则见 registry-check.mjs。 */
 
 const REASON_TENANT =
   'SQLite 引擎无行级安全；现为单租户单库文件部署，隔离由库文件与进程边界承担；迁 PostgreSQL 时随租户键启用 RLS 并补跨租户读写被拒的负测（STG-12）';
@@ -18,6 +26,11 @@ const REASON_PLUGIN_OWNER =
 
 /** 未启用行级安全的登记条目（rls=false 必须带 reason）。 */
 const entry = (table, reason) => ({ table, rls: false, reason });
+
+/** PG DDL 已启用行级安全的表：rls=true + 负测文件（仓库根相对路径），路径不存在即门禁失败。 */
+const CONTROL_RLS_NEGATIVE_TEST = 'scripts/pg-adapter/rls-probe.mjs';
+const KNOWLEDGE_RLS_NEGATIVE_TEST = 'packages/platform-knowledge/tests/stg-12-rls-negative.test.ts';
+const rlsEntry = (table, negativeTest) => ({ table, rls: true, negativeTests: [negativeTest] });
 
 export const RLS_REGISTRY = {
   control: [
@@ -48,6 +61,8 @@ export const RLS_REGISTRY = {
     entry('role_model_routing', REASON_GLOBAL),
     // 2026-12-11 补登记（GAP RLS-01）：企业治理与部署级配置，无 org_id、不按租户分行
     entry('asset_catalog', REASON_GLOBAL),
+    // 2026-12-12 补登记（ENT-04）：资产影响动作随资产全局登记，无 org_id 列；PG 建库脚本尚未建出该表
+    entry('asset_impact_actions', REASON_GLOBAL),
     entry('integration_connectors', REASON_GLOBAL),
     entry('quota_policy', REASON_GLOBAL),
     entry('quota_usage', REASON_GLOBAL),
@@ -64,6 +79,8 @@ export const RLS_REGISTRY = {
     entry('audit_events', REASON_AUDIT),
     entry('autonomy_audit_events', REASON_AUDIT),
     entry('recovery_fence_events', REASON_AUDIT),
+    // 2026-12-12 补登记（OPS-03）：恢复演练登记，按 environment 记、无 org_id 列；PG 建库脚本尚未建出该表
+    entry('restore_drills', REASON_AUDIT),
     entry('decision_audit', REASON_AUDIT),
     entry('launch_exit_evidence', REASON_AUDIT),
     entry('model_approvals', REASON_AUDIT),
@@ -97,32 +114,32 @@ export const RLS_REGISTRY = {
     entry('writer_lease', REASON_COORD),
     // ── 租户业务数据 ──
     // 2026-12-11 补登记：创建命令幂等记录（C-14），五段唯一键含 tenant+subject
-    entry('idempotency_records', REASON_TENANT),
+    rlsEntry('idempotency_records', CONTROL_RLS_NEGATIVE_TEST),
     // 2026-12-10 补登记：这些表由 autonomy/delivery 等模块新增，原登记表滞后
-    entry('autonomy_overrides', REASON_TENANT),
-    entry('delivery_fact_records', REASON_TENANT),
-    entry('delivery_facts', REASON_TENANT),
-    entry('delivery_packages', REASON_TENANT),
-    entry('delivery_reviews', REASON_TENANT),
-    entry('evaluation_runs', REASON_TENANT),
-    entry('evaluation_sets', REASON_TENANT),
-    entry('finding_answers', REASON_TENANT),
-    entry('formations', REASON_TENANT),
-    entry('formation_steps', REASON_TENANT),
-    entry('input_baselines', REASON_TENANT),
-    entry('issue_ledgers', REASON_TENANT),
-    entry('launch_attempts', REASON_TENANT),
-    entry('learning_episodes', REASON_TENANT),
-    entry('orchestration_plans', REASON_TENANT),
-    entry('project_workspaces', REASON_TENANT),
-    entry('projects', REASON_TENANT),
-    entry('role_evaluation_runs', REASON_TENANT),
-    entry('role_evaluation_sets', REASON_TENANT),
-    entry('run_artifacts', REASON_TENANT),
-    entry('run_clinical_judgments', REASON_TENANT),
-    entry('run_findings', REASON_TENANT),
-    entry('run_inputs', REASON_TENANT),
-    entry('run_interactions', REASON_TENANT),
+    rlsEntry('autonomy_overrides', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('delivery_fact_records', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('delivery_facts', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('delivery_packages', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('delivery_reviews', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('evaluation_runs', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('evaluation_sets', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('finding_answers', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('formations', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('formation_steps', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('input_baselines', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('issue_ledgers', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('launch_attempts', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('learning_episodes', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('orchestration_plans', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('project_workspaces', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('projects', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('role_evaluation_runs', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('role_evaluation_sets', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('run_artifacts', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('run_clinical_judgments', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('run_findings', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('run_inputs', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('run_interactions', CONTROL_RLS_NEGATIVE_TEST),
     // ORC-11 运行上下文摘要：按 run_id 归属租户，只由服务内部写入
     entry('run_context_summaries', REASON_AUDIT),
     entry('project_profile_center_bindings', REASON_TENANT),
@@ -135,24 +152,24 @@ export const RLS_REGISTRY = {
     entry('defect_patterns', REASON_AUDIT),
     entry('deadlock_arbitrations', REASON_AUDIT),
     entry('revision_verifications', REASON_AUDIT),
-    entry('runs', REASON_TENANT),
-    entry('spot_checks', REASON_TENANT),
-    entry('submissions', REASON_TENANT),
-    entry('usage_reports', REASON_TENANT),
-    entry('work_comments', REASON_TENANT),
-    entry('work_drafts', REASON_TENANT),
-    entry('work_session_bindings', REASON_TENANT),
-    entry('works', REASON_TENANT),
+    rlsEntry('runs', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('spot_checks', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('submissions', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('usage_reports', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_comments', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_drafts', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_session_bindings', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('works', CONTROL_RLS_NEGATIVE_TEST),
     // 2026-12-11 补登记（GAP RLS-01）：v8 阶梯新增、原登记表滞后；按 project_id/run_id 归属租户
-    entry('artifact_provenance', REASON_TENANT),
-    entry('readiness_observations', REASON_TENANT),
-    entry('ready_conditions', REASON_TENANT),
-    entry('membership_channel_events', REASON_TENANT),
-    entry('peer_review_runs', REASON_TENANT),
-    entry('project_profile', REASON_TENANT),
+    rlsEntry('artifact_provenance', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('readiness_observations', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('ready_conditions', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('membership_channel_events', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('peer_review_runs', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('project_profile', CONTROL_RLS_NEGATIVE_TEST),
     // 2026-12-11 补登记（GAP RLS-01）：人工纠正按 run_id 归属租户；工作共享授予按 work_id 归属租户
-    entry('run_corrections', REASON_TENANT),
-    entry('work_shares', REASON_TENANT),
+    rlsEntry('run_corrections', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_shares', CONTROL_RLS_NEGATIVE_TEST),
   ],
 
   knowledge: [
@@ -184,41 +201,42 @@ export const RLS_REGISTRY = {
     // KNW-28 撤回墓碑：只追加审计事实，org_id 随发布受众标识、读取按发布台账全局失效，不做行级租户隔离
     entry('knowledge_release_tombstones', '撤回墓碑：只追加审计事实，org_id 随发布受众标识，读取按发布台账全局失效（跨租户），不做行级租户隔离'),
     // ── 内部协调与租约 ──
-    entry('knowledge_revalidation_requests', REASON_COORD),
+    rlsEntry('knowledge_revalidation_requests', KNOWLEDGE_RLS_NEGATIVE_TEST),
     entry('knowledge_seed_imports', REASON_COORD),
     entry('knowledge_seed_states', REASON_COORD),
     entry('knowledge_validation_outcomes', REASON_COORD),
-    entry('knowledge_validation_requests', REASON_COORD),
+    rlsEntry('knowledge_validation_requests', KNOWLEDGE_RLS_NEGATIVE_TEST),
     entry('knowledge_validation_task_requests', REASON_COORD),
-    entry('knowledge_validation_tasks', REASON_COORD),
+    rlsEntry('knowledge_validation_tasks', KNOWLEDGE_RLS_NEGATIVE_TEST),
     // 2026-12-11 补登记（GAP RLS-01）：学习预算按 scope_id 作用域，只由服务主体读写
     entry('learning_budget', REASON_COORD),
     // ── 租户业务数据 ──
-    entry('consumption_licenses', REASON_TENANT),
-    entry('knowledge_asset_versions', REASON_TENANT),
-    entry('knowledge_assets', REASON_TENANT),
-    entry('knowledge_chunks', REASON_TENANT),
-    entry('knowledge_citations', REASON_TENANT),
-    // STG-08：派生对象表已补 org_id/region 并进主键，按租户分行
-    entry('knowledge_events', REASON_TENANT),
-    entry('knowledge_tags', REASON_TENANT),
-    entry('knowledge_impact_index', REASON_TENANT),
-    entry('knowledge_feedback', REASON_TENANT),
-    entry('knowledge_projections', REASON_TENANT),
-    entry('knowledge_receipt_permissions', REASON_TENANT),
-    entry('knowledge_receipts', REASON_TENANT),
-    entry('knowledge_release_pointers', REASON_TENANT),
-    entry('knowledge_releases', REASON_TENANT),
-    entry('knowledge_revisions', REASON_TENANT),
-    entry('knowledge_validations', REASON_TENANT),
-    entry('learning_cases', REASON_TENANT),
-    entry('learning_proposals', REASON_TENANT),
-    entry('personal_drafts', REASON_TENANT),
-    entry('personal_settings', REASON_TENANT),
-    entry('project_profiles', REASON_TENANT),
-    entry('revision_lifecycles', REASON_TENANT),
+    rlsEntry('consumption_licenses', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_asset_versions', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_assets', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_chunks', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_citations', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    // STG-08：派生对象表已补 org_id/region 并进主键；v21 起修订主键也含租户命名空间
+    // (org_id,region,id,revision)，登记字段不变（表名 + rls + reason），按租户分行。
+    rlsEntry('knowledge_events', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_tags', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_impact_index', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_feedback', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_projections', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_receipt_permissions', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_receipts', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_release_pointers', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_releases', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_revisions', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('knowledge_validations', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('learning_cases', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('learning_proposals', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('personal_drafts', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('personal_settings', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('project_profiles', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('revision_lifecycles', KNOWLEDGE_RLS_NEGATIVE_TEST),
     // 2026-12-12 补登记：KNW-03 / PLT-01 Work 基线与角色上下文登记按 work 归属租户（原为懒建表）
-    entry('work_baselines', REASON_TENANT),
-    entry('work_baseline_bindings', REASON_TENANT),
+    rlsEntry('work_baselines', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('work_baseline_bindings', KNOWLEDGE_RLS_NEGATIVE_TEST),
   ],
 };

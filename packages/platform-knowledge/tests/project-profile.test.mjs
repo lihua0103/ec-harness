@@ -244,7 +244,7 @@ test('v17: v16 旧库（治理四表已在、无档案表）重开自动升到 2
   reopened.close();
   const reader = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 20);
+    assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 21);
     const names = reader
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('project_profiles','profile_audit') ORDER BY name")
       .all()

@@ -77,15 +77,23 @@ test('PLT-11：同 Work 两个角色 Run 共用基线引用，他岗读绑定被
   });
 });
 
-test('PLT-11：没有基线时不伪造引用', async () => {
+test('PLT-11：首个 Run 自动封存基线后引用指向该版本', async () => {
   await withService(async (service) => {
     service.registerApp(draft('ec.plt11b'), operator);
     service.setDefaultRelease('ec.plt11b', '1.0.0', { expectedRevision: null }, operator);
     const work = service.createWork(
-      { projectId: 'SYN-PLT11', appId: 'ec.plt11b', appVersion: '1.0.0', title: '无基线' },
+      { projectId: 'SYN-PLT11', appId: 'ec.plt11b', appVersion: '1.0.0', title: '自动封存' },
       operator,
     );
-    const run = service.createWorkRun(work.workId, { goal: '无基线' }, operator);
-    assert.equal(service.runWorkBaselineRef(run.runId), undefined);
+    const run = service.createWorkRun(work.workId, { goal: '自动封存' }, operator);
+    // PLT-01：建 Work 之后首个 Run 创建即封存基线，引用逐字指向该版本（不是按最新值回填）。
+    const { baseline } = service.workBaseline(work.workId);
+    assert.ok(baseline !== undefined);
+    assert.equal(baseline!.sourceRunId, run.runId);
+    assert.deepEqual(service.runWorkBaselineRef(run.runId), {
+      workId: work.workId,
+      baselineVersion: baseline!.baselineVersion,
+      projectionDigest: baseline!.projectionDigest,
+    });
   });
 });

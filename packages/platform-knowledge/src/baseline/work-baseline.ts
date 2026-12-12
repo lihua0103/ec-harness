@@ -377,6 +377,21 @@ export function verifyProjectionIntegrity(
   return { ok: true };
 }
 
+/** PLT-01：从库内行重建一条基线的不可变投影（派发前复核用）；基线不存在返回 undefined。
+ *  投影内容只来自库内事实，不接受调用方自报字段。只读。 */
+export function projectionOfWorkBaseline(
+  db: DatabaseSync,
+  workId: string,
+  version?: number,
+): WorkBaselineProjection | undefined {
+  const baseline = getWorkBaseline(db, workId, version);
+  if (baseline === undefined) return undefined;
+  return projectionOf(baseline, listWorkBaselineBindings(db, workId, baseline.baselineVersion));
+}
+
+/** 投影的规范化摘要：与登记时同一口径，用于核对 Run 冻结的 projectionDigest 是否仍是这一版。 */
+export const projectionDigestOf = (projection: WorkBaselineProjection): string => digest(projectionText(projection));
+
 /** 解析权威 EDC：只认库内基线声明，角色自报的 EDC 仅留痕、不改变权威结论。
  *  库内无声明、或请求的 EDC 未被基线承认时，wildcard=true（只走获准通配）。
  *  基线缺失抛 WORK_BASELINE_NOT_FOUND。只读。 */

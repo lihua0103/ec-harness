@@ -1,0 +1,43 @@
+{
+  "drill": "retention-class-sampling",
+  "executedAt": "2026-12-12T15:55:43.280Z",
+  "environment": {
+    "host": "win32",
+    "database": "sqlite-synthetic",
+    "note": "合成库演练，非真实项目库"
+  },
+  "samples": [
+    {
+      "objectClass": "control_record",
+      "table": "audit_events",
+      "key": "1",
+      "matched": true
+    },
+    {
+      "objectClass": "session",
+      "table": "work_session_bindings",
+      "key": "binding-1",
+      "matched": true
+    },
+    {
+      "objectClass": "input",
+      "table": "run_inputs",
+      "key": "commit-1",
+      "matched": true
+    },
+    {
+      "objectClass": "code",
+      "table": "app_releases",
+      "key": "ec.drill",
+      "matched": true
+    },
+    {
+      "objectClass": "artifact",
+      "table": "run_artifacts",
+      "key": "run-drill",
+      "matched": true
+    }
+  ],
+  "passed": 5,
+  "total": 5
+}

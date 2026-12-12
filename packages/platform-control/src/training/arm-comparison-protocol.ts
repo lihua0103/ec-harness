@@ -1,18 +1,41 @@
 /** 合著 vs 单 Run 对照协议（TRN-05）：B1b 服务绑定上线后，在同一批合成项目上比较合著与既有
  *  单 Run 贴帽方式，每臂不少于 20 轮；锁数据、应用、预算、模型策略与知识版本，评分端隔离母本
- *  及臂标识。本模块只做协议门槛校验与按臂汇总，不跑 Run、不读夹具、不读时钟。
+ *  及臂标识。另有第三臂：预写固定规则脚本参照（FIXED_SCRIPT），与单角色 AI、多角色 AI 使用同
+ *  输入、同工具版本与同交付标准，单独报告，不并进 AI 臂分母。本模块只做协议门槛校验与按臂
+ *  汇总，不跑 Run、不读夹具、不读时钟。
  *
  *  门槛（写成可机械核对的判据）：
  *  - 臂数至少 2，且必须同时含 coauthor 与 single-run 两臂；同类型重复不算两臂。
  *  - 每臂轮次 rounds ≥ 20；不足即拒（需求原文「每臂不少于 20 轮」）。
- *  - 样本不足、证据缺失时不得宣称改善：summarizeArms 只给原始指标，不给改善结论。 */
+ *  - 五类锁定字段（数据版本/应用版本/预算/模型策略/知识版本）缺任一项即拒绝开轮。
+ *  - 样本不足、证据缺失时不得宣称改善：summarizeArms 只给原始指标，
+ *    buildArmComparisonReport 的结论在证据不足时只能是 NO_IMPROVEMENT_CLAIM。 */
 import { PlatformError } from '../registry.js';
 
-/** 对照协议允许的两臂类型；合著编排与既有单 Run 贴帽。 */
-export const ARM_KINDS = ['coauthor', 'single-run'] as const;
+/** 对照协议允许的三类臂；合著编排、既有单 Run 贴帽与预写固定脚本参照。 */
+export const ARM_KINDS = ['coauthor', 'single-run', 'fixed-script'] as const;
 
 /** 一臂的声明：类型、臂标识与该臂计划轮次。 */
 export type ArmKind = (typeof ARM_KINDS)[number];
+
+/** AI 臂（单角色 AI 与多角色 AI）：只有这两类进 AI 臂分母。 */
+export const AI_ARM_KINDS = ['coauthor', 'single-run'] as const;
+
+/** 预写固定规则脚本参照臂（需求原文的 FIXED_SCRIPT）：单独报告，不进 AI 臂分母。 */
+export const FIXED_SCRIPT_ARM_KIND = 'fixed-script' as const;
+
+/** 五类锁定字段：一次联验内所有臂共用同一组锁定标识/摘要。 */
+export const ARM_PROTOCOL_LOCK_FIELDS = [
+  'dataVersion',
+  'appVersion',
+  'budget',
+  'modelPolicy',
+  'knowledgeVersion',
+] as const;
+export type ArmProtocolLockField = (typeof ARM_PROTOCOL_LOCK_FIELDS)[number];
+
+/** 锁定字段取值只记标识或摘要（版本号、预算标识、策略标识、知识版本），不记正文。 */
+export type ArmProtocolLocks = Record<ArmProtocolLockField, string>;
 
 /** 对照协议的臂声明。 */
 export interface ArmDeclaration {
@@ -22,23 +45,42 @@ export interface ArmDeclaration {
   rounds: number;
 }
 
-/** 协议校验入参：臂清单与每臂轮次门槛（缺省 20，需求原文的最低值）。 */
+/** 协议校验入参：臂清单、每臂轮次门槛（缺省 20，需求原文的最低值）与五类锁定字段。 */
 export interface ArmProtocolInput {
   arms: ArmDeclaration[];
   roundsPerArm: number;
+  /** 数据版本/应用版本/预算/模型策略/知识版本；缺任一项拒绝开轮。 */
+  locks: ArmProtocolLocks;
 }
 
 /** 每臂最低轮次；需求原文写死「不少于 20 轮」，调用方可提高不可降低。 */
 export const MIN_ROUNDS_PER_ARM = 20;
 
-/** 校验对照协议：臂数 < 2、缺任一类型、或任一臂轮次低于门槛即抛错。门槛取 max(入参, 20)，
- *  入参给小于 20 的值不会放宽需求。返回臂清单（原样）便于调用方接着用。 */
+/** 校验五类锁定字段：逐项要求非空文本，缺项即抛 ARM_COMPARISON_LOCK_MISSING:<字段>。
+ *  返回原样锁定字段，便于调用方接着用。 */
+export function validateArmLocks(locks: ArmProtocolLocks | undefined): ArmProtocolLocks {
+  const missing = ARM_PROTOCOL_LOCK_FIELDS.filter(
+    (field) => typeof locks?.[field] !== 'string' || (locks[field] as string).trim() === '',
+  );
+  if (missing.length > 0) {
+    throw new PlatformError(
+      `ARM_COMPARISON_LOCK_MISSING:${missing.join(',')}`,
+      `联验锁定字段缺项 ${missing.join(',')}，拒绝开轮`,
+    );
+  }
+  return { ...(locks as ArmProtocolLocks) };
+}
+
+/** 校验对照协议：锁定字段缺项、臂数 < 2、缺任一 AI 类型、或任一臂轮次低于门槛即抛错。
+ *  门槛取 max(入参, 20)，入参给小于 20 的值不会放宽需求。返回臂清单（原样）便于调用方接着用。
+ *  固定脚本参照臂可选，但一旦声明就与其他臂同样受 ≥20 轮门槛约束。 */
 export function validateArmProtocol(input: ArmProtocolInput): ArmDeclaration[] {
+  validateArmLocks(input.locks);
   const minimum = Math.max(input.roundsPerArm, MIN_ROUNDS_PER_ARM);
   if (input.arms.length < 2) {
     throw new PlatformError('ARM_COMPARISON_TOO_FEW_ARMS', `至少需要 2 臂，实际 ${String(input.arms.length)} 臂`);
   }
-  for (const kind of ARM_KINDS) {
+  for (const kind of AI_ARM_KINDS) {
     if (!input.arms.some((arm) => arm.kind === kind)) {
       throw new PlatformError('ARM_COMPARISON_MISSING_KIND', `缺少 ${kind} 臂，无法形成对照`);
     }
@@ -121,4 +163,64 @@ export function insufficientEvidenceReasons(summaries: readonly ArmSummary[], ro
     }
   }
   return reasons;
+}
+
+/** 一次联验的对照报告：AI 臂与固定脚本参照臂分开报，结论只在证据齐备时才可宣称可比。 */
+export interface ArmComparisonReport {
+  /** AI 两臂汇总（分母只含 coauthor 与 single-run 的样本）。 */
+  aiArms: ArmSummary[];
+  /** 参照臂单独报告（预写固定脚本）。 */
+  referenceArms: ArmSummary[];
+  /** 本次校验用的每臂最低轮次。 */
+  roundsPerArm: number;
+  /** 不得宣称改善的原因清单；空数组才可进入改善/收回判定。 */
+  improvementBlockers: string[];
+  /** ELIGIBLE = 三臂样本与证据齐备，可交预登记判据；NO_IMPROVEMENT_CLAIM = 不得宣称改善。 */
+  conclusion: 'ELIGIBLE' | 'NO_IMPROVEMENT_CLAIM';
+  /** 固定脚本参照臂样本是否被并进 AI 臂分母：恒为 false（需求原文「不改变原每臂样本量」）。 */
+  referenceInAiDenominator: false;
+}
+
+/** 按臂分组汇总并给出结论：AI 臂与参照臂分开算，参照臂样本绝不并进 AI 臂分母。
+ *
+ *  @param input arms：协议声明的臂（决定某条记录属于 AI 臂还是参照臂）；
+ *               records：联验轮次记录；roundsPerArm：每臂最低轮次。
+ *  @returns 冻结前的报告对象。未声明臂上的记录不参与任何分组（不静默并入分母）。 */
+export function buildArmComparisonReport(input: {
+  arms: readonly ArmDeclaration[];
+  records: readonly ArmRoundRecord[];
+  roundsPerArm: number;
+}): ArmComparisonReport {
+  const minimum = Math.max(input.roundsPerArm, MIN_ROUNDS_PER_ARM);
+  const aiIds = input.arms.filter((arm) => (AI_ARM_KINDS as readonly string[]).includes(arm.kind)).map((arm) => arm.armId);
+  const referenceIds = input.arms.filter((arm) => arm.kind === FIXED_SCRIPT_ARM_KIND).map((arm) => arm.armId);
+  const aiArms = summarizeArms(input.records.filter((record) => aiIds.includes(record.armId)));
+  const referenceArms = summarizeArms(input.records.filter((record) => referenceIds.includes(record.armId)));
+
+  const blockers: string[] = [];
+  for (const armId of aiIds) {
+    const summary = aiArms.find((entry) => entry.armId === armId);
+    if (!summary) blockers.push(`${armId} 无联验记录（证据缺失），不得宣称改善`);
+    else if (summary.samples < minimum) {
+      blockers.push(`${armId} 样本 ${String(summary.samples)} 低于 ${String(minimum)}，不得宣称改善`);
+    }
+  }
+  if (referenceIds.length === 0) {
+    blockers.push('缺少 fixed-script 参照臂（预写固定脚本），不得宣称改善');
+  }
+  for (const armId of referenceIds) {
+    const summary = referenceArms.find((entry) => entry.armId === armId);
+    if (!summary) blockers.push(`${armId} 参照臂无联验记录（证据缺失），不得宣称改善`);
+    else if (summary.samples < minimum) {
+      blockers.push(`${armId} 参照臂样本 ${String(summary.samples)} 低于 ${String(minimum)}，不得宣称改善`);
+    }
+  }
+  return {
+    aiArms,
+    referenceArms,
+    roundsPerArm: minimum,
+    improvementBlockers: blockers,
+    conclusion: blockers.length === 0 ? 'ELIGIBLE' : 'NO_IMPROVEMENT_CLAIM',
+    referenceInAiDenominator: false,
+  };
 }

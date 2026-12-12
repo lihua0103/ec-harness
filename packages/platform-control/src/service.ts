@@ -21,6 +21,25 @@ import { ApplicationRegistry, PlatformError, identifier, isWorkerNotStarted } fr
 import type { ScenarioAwareDescriptor } from './registry.js';
 import { PgConnection } from './pg/pg-connection.js';
 import { assetCatalogAdmit } from './enterprise/asset-catalog.js';
+import {
+  assetCatalogApprove,
+  assetCatalogList,
+  assetCatalogRegister,
+  assetCatalogRetire,
+  type AssetCatalogInput,
+  type AssetCatalogRecord,
+  type AssetStatus,
+  type AssetType,
+} from './enterprise/asset-catalog.js';
+import {
+  assetImpactActionsOf,
+  parseAssetImpact,
+  planAssetImpact,
+  recordAssetImpactAction,
+  type AssetImpactAction,
+  type AssetImpactStatus,
+} from './enterprise/asset-impact.js';
+import { clearProcessCaches } from './cache-registry.js';
 import { EmergencyBanRegistry, type EmergencyBanRecord } from './release/emergency-ban.js';
 import { applyDefaultPointer, promoteDefaultPointer, readDefaultPointer } from './release/default-pointer.js';
 import { admitRelease, releaseTierInputOf } from './delivery/release-admission.js';
@@ -29,7 +48,9 @@ import { assertSignerNotProxy, classifySignoffTickets, type SignoffTicket } from
 import type { ReleaseTierConfig } from './config-autonomy.js';
 import { planSeal, downloadVerdict } from './delivery/versioned-delivery-adapter.js';
 import { alertThresholds, evaluateAlerts, type AlertSignal, type AlertThresholds } from './ops/alerts.js';
+import { assertWebhookUrl, deliverAlerts, type AlertDeliveryRecord } from './ops/alert-delivery.js';
 import { activateProject, currentProjectPreference, type ProjectPreference } from './project/activation.js';
+import { ProjectProfileStore } from './project/profile.js';
 import { executionEnvironmentFacts, type ExecutionEnvironmentFacts } from './project/execution-environment.js';
 import { resumableRuns, type ExecutionPosition } from './recovery/run-resume.js';
 import { isolationEvidenceList } from './isolation/isolation-evidence.js';
@@ -46,6 +67,16 @@ import {
   spotCheckHoldFindActive,
   spotCheckHoldReleaseBySample,
 } from './autonomy/spot-check-store.js';
+import { scenarioInterventionQuality } from './autonomy/intervention-quality-query.js';
+import {
+  evaluateRetention,
+  listRetentionPolicies,
+  seedRetentionPolicies,
+  updateRetentionPolicy as writeRetentionPolicy,
+  type RetentionEvaluation,
+  type RetentionPolicy,
+  type RetentionPolicyUpdate,
+} from './ops/retention-policy.js';
 import {
   recordAutoDisposition,
   type AutoDispositionCode,
@@ -77,6 +108,7 @@ import type {
   AutonomyLevel,
   AutonomyThresholds,
   ExperienceLevel,
+  ScenarioInterventionQuality,
   TrackAction,
 } from '@ec-clinical/platform-runtime';
 import { EXPERIENCE_THRESHOLDS, experienceLevelOf } from '@ec-clinical/platform-runtime';
@@ -257,6 +289,8 @@ import {
   createSqliteAuthoritativeBindingRegistry,
   getWorkBaseline as readWorkBaseline,
   listWorkBaselineBindings,
+  projectionDigestOf,
+  projectionOfWorkBaseline,
   recordWorkBaseline,
   verifyProjectionIntegrity,
   type KnowledgeBindingRecord,
@@ -1784,6 +1818,40 @@ export class PlatformControlService {
   dataSecurityConfigOf(): DataSecurityConfig {
     return this.dataSecurity;
   }
+  /** NFR-09：场景级人工介入质量（一次裁决通过率 / 审阅中位时长 / 抽检误判率）。只读事实聚合，
+   *  无样本的指标为 null，不补零、不打「人工介入越少越好」的总分。 */
+  interventionQualityReport(principal: Principal, limit?: number): ScenarioInterventionQuality[] {
+    this.policy.authorize(principal, 'spot-check.read');
+    return scenarioInterventionQuality(this.store.db, limit === undefined ? {} : { limit });
+  }
+  /** OPS-05：五类对象的保留期限与恢复路径（首次读取时 seed 默认值，此后不覆盖人工调整）。 */
+  retentionPolicies(principal: Principal): RetentionPolicy[] {
+    this.policy.authorize(principal, 'retention.read');
+    this.ensureRetentionSeeded();
+    return listRetentionPolicies(this.store.db);
+  }
+  /** OPS-05：按类统计到期数量（只计数，不删除任何对象）。 */
+  retentionEvaluations(principal: Principal, now?: string): RetentionEvaluation[] {
+    this.policy.authorize(principal, 'retention.read');
+    this.ensureRetentionSeeded();
+    return evaluateRetention(this.store.db, now ?? new Date().toISOString());
+  }
+  /** OPS-05：只在策略表为空时写入默认值——已有的人工调整不得被下次读取抹掉。 */
+  private ensureRetentionSeeded(): void {
+    if (listRetentionPolicies(this.store.db).length === 0) seedRetentionPolicies(this.store.db);
+  }
+  /** OPS-05：按类调整保留策略（期限/恢复路径/监管依据），写后留审计。 */
+  updateRetentionPolicy(input: RetentionPolicyUpdate, principal: Principal): RetentionPolicy {
+    this.policy.authorize(principal, 'retention.manage');
+    const policy = writeRetentionPolicy(this.store.db, input);
+    this.store.audit(principal.actorId, 'RETENTION_POLICY_UPDATED', policy.objectClass, {
+      retentionDays: policy.retentionDays,
+      restorePath: policy.restorePath,
+      legalBasis: policy.legalBasis,
+      updatedAt: policy.updatedAt,
+    });
+    return policy;
+  }
   /** KNW-03：控制面登记一条 Work 基线（摘要由内核按投影现算，不接受调用方自报摘要）。 */
   recordWorkBaseline(input: WorkBaselineInput): WorkBaseline {
     return recordWorkBaseline(this.store.db, input);
@@ -1816,6 +1884,79 @@ export class PlatformControlService {
     if (ref === undefined) return undefined;
     return listWorkBaselineBindings(this.store.db, ref.workId, ref.baselineVersion)
       .find((item) => item.roleId === roleId);
+  }
+  /** PLT-01：为一个新 Run 封存 Work 基线；同一 Work 已有基线时直接沿用（不重复封存、不改旧版本）。
+   *  只登记调用方已解析出的事实——应用发布、运行包摘要、知识快照摘要、档案版本、模型路由；
+   *  缺哪段就不写哪段，不编造默认值。须在冻结事务内调用（失败随创建一起回滚）。 */
+  private sealWorkBaselineForRun(input: {
+    workId: string;
+    runId: string;
+    app: AppRecord;
+    model: ModelConfigSnapshot | null;
+    knowledgeSnapshotDigest?: string;
+    profileRevision?: number;
+    roleBinding?: { roleId: string; bindingRef: string; context: Record<string, unknown> };
+  }): WorkBaseline {
+    const existing = readWorkBaseline(this.store.db, input.workId);
+    if (existing !== undefined) return existing;
+    const runtimeBundleDigest = input.app.plan.runtimeBundleDigest;
+    return recordWorkBaseline(this.store.db, {
+      workId: input.workId,
+      sourceRunId: input.runId,
+      bindings: input.roleBinding === undefined ? [] : [input.roleBinding],
+      createdAt: new Date().toISOString(),
+      ...(HEX64.test(input.app.releaseDigest)
+        ? {
+            release: {
+              releaseId: `${input.app.appId}:${input.app.appVersion}`,
+              version: 1,
+              manifestDigest: input.app.releaseDigest,
+            },
+          }
+        : {}),
+      ...(HEX64.test(runtimeBundleDigest) ? { runPackageDigest: runtimeBundleDigest } : {}),
+      ...(input.knowledgeSnapshotDigest !== undefined && HEX64.test(input.knowledgeSnapshotDigest)
+        ? { knowledgeSnapshotDigest: input.knowledgeSnapshotDigest }
+        : {}),
+      ...(input.profileRevision !== undefined ? { profileRevision: input.profileRevision } : {}),
+      ...(input.model !== null
+        ? {
+            routing: {
+              selectionId: input.model.selectionId,
+              provider: input.model.provider,
+              model: input.model.model,
+              adapter: input.model.adapter,
+              catalogDigest: input.model.catalogDigest,
+              selectionSource: input.model.selectionSource,
+            },
+          }
+        : {}),
+    });
+  }
+  /** PLT-01：派发前复核 Run 冻结的基线投影：按冻结的 workId+baselineVersion 从库内重建投影，
+   *  摘要与冻结引用不符、或投影自校验不通过即拒绝派发（审计 + PROJECTION_MISMATCH）。
+   *  没有基线引用的 Run 直接放行——不替它编造一条基线。 */
+  private assertWorkBaselineDispatchable(record: RunRecord, principal: Principal): void {
+    const ref = runWorkBaselineRefOf(record);
+    if (ref === undefined) return;
+    const rejected = (detail: string): never => {
+      this.store.audit(principal.actorId, 'RUN_DISPATCH_BASELINE_MISMATCH', record.runId, {
+        workId: ref.workId,
+        baselineVersion: ref.baselineVersion,
+        frozenProjectionDigest: ref.projectionDigest,
+        detail,
+      });
+      throw new PlatformError('PROJECTION_MISMATCH', detail);
+    };
+    const projection = projectionOfWorkBaseline(this.store.db, ref.workId, ref.baselineVersion);
+    if (projection === undefined) {
+      rejected(`baseline missing: ${ref.workId}#${ref.baselineVersion}`);
+    } else if (projectionDigestOf(projection) !== ref.projectionDigest) {
+      rejected('frozen projection digest differs');
+    } else {
+      const verdict = verifyProjectionIntegrity(this.store.db, projection);
+      if (!verdict.ok) rejected(verdict.detail);
+    }
   }
   /** KNW-12：登记 bindId→runId（服务端权威台账；重复 bindId/同 run 双 active 拒绝）。 */
   registerRunKnowledgeBinding(input: RegisterKnowledgeBindingInput): KnowledgeBindingRecord {
@@ -3788,6 +3929,75 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'app.read');
     return this.emergencyBans.list();
   }
+  /** ENT-04：资产目录读面（未批准/已退役的资产原样给出状态，准入判定仍在派发点）。 */
+  listAssets(principal: Principal, filter: { assetType?: AssetType; status?: AssetStatus } = {}): AssetCatalogRecord[] {
+    this.policy.authorize(principal, 'app.read');
+    return assetCatalogList(this.store.db as unknown as PgConnection, filter.assetType, filter.status);
+  }
+  /** ENT-04：登记资产（初始 DRAFT，不影响派发；批准后才可被准入）。 */
+  registerAsset(input: AssetCatalogInput, principal: Principal): AssetCatalogRecord {
+    this.policy.authorize(principal, 'app.register');
+    return assetCatalogRegister(this.store.db as unknown as PgConnection, input, new Date().toISOString());
+  }
+  /** ENT-04：批准资产；已退役的资产拒绝重新批准。 */
+  approveAsset(assetId: string, principal: Principal): AssetCatalogRecord {
+    this.policy.authorize(principal, 'app.approve', { appId: assetId });
+    return assetCatalogApprove(this.store.db as unknown as PgConnection, assetId, principal.actorId, new Date().toISOString());
+  }
+  /** ENT-04：退役资产并按影响清单逐项处置——在途 Run 发停止请求、进程内缓存清空、
+   *  应用级影响记待重做；每个清单项一条动作行（成功/失败都留痕），整批一条 ASSET_RETIRED 审计。 */
+  async retireAsset(assetId: string, principal: Principal): Promise<{ asset: AssetCatalogRecord; actions: AssetImpactAction[] }> {
+    this.policy.authorize(principal, 'app.revoke', { appId: assetId });
+    const now = new Date().toISOString();
+    const asset = assetCatalogRetire(this.store.db as unknown as PgConnection, assetId, now);
+    const planned = planAssetImpact(parseAssetImpact(asset.impact), {
+      runState: (runId) => {
+        try {
+          return this.runs.get(runId).snapshot.state;
+        } catch {
+          return undefined;
+        }
+      },
+      cacheAvailable: true,
+    });
+    const actions: AssetImpactAction[] = [];
+    for (const { item, disposition, detail } of planned) {
+      let status: AssetImpactStatus = 'APPLIED';
+      let note = detail ?? null;
+      if (item.kind === 'run' && disposition === 'STOP_REQUESTED') {
+        try {
+          await this.cancelRun(item.id, this.runs.get(item.id).snapshot.revision, {
+            actorId: 'service:asset-retirement',
+            kind: 'service',
+          });
+          note = `cancel requested from ${detail}`;
+        } catch (error) {
+          status = 'FAILED';
+          note = `cancel: ${(error as Error).message}`;
+        }
+      }
+      if (item.kind === 'cache' && disposition === 'CACHE_CLEARED') {
+        note = `cleared ${clearProcessCaches()} cache(s)`;
+      }
+      const action: AssetImpactAction = {
+        assetId, impactRef: item.raw, kind: item.kind, targetId: item.id,
+        disposition, status, detail: note, actor: principal.actorId, createdAt: now,
+      };
+      recordAssetImpactAction(this.store.db, action);
+      actions.push(action);
+    }
+    this.store.audit(principal.actorId, 'ASSET_RETIRED', assetId, {
+      impact: actions.map((action) => ({
+        ref: action.impactRef, disposition: action.disposition, status: action.status,
+      })),
+    });
+    return { asset, actions };
+  }
+  /** ENT-04：读某资产的影响处置动作（逐项核对「挂起/清缓存/待重做」是否留痕）。 */
+  assetImpactActions(assetId: string, principal: Principal): AssetImpactAction[] {
+    this.policy.authorize(principal, 'app.read');
+    return assetImpactActionsOf(this.store.db, assetId);
+  }
   /** OPS-01：三类告警（错误率/延迟/队列积压）判定；阈值可配置，缺省读环境变量。 */
   alertsFacts(principal: Principal, overrides: Partial<AlertThresholds> = {}): {
     generatedAt: string;
@@ -3807,6 +4017,33 @@ export class PlatformControlService {
       queueBacklog,
       alerts: evaluateAlerts({ metrics: snapshot, queueBacklog, thresholds }),
     };
+  }
+  /** OPS-01：判定并向配置的告警通道投递；每条投递写一条 ALERT_NOTIFIED 审计（含通道与结果）。 */
+  async notifyAlerts(principal: Principal, overrides: Partial<AlertThresholds> = {}): Promise<{
+    generatedAt: string;
+    alerts: AlertSignal[];
+    deliveries: AlertDeliveryRecord[];
+  }> {
+    const facts = this.alertsFacts(principal, overrides);
+    const webhookUrl = process.env.PLATFORM_ALERT_WEBHOOK;
+    if (webhookUrl !== undefined && webhookUrl.trim() !== '') assertWebhookUrl(webhookUrl);
+    const deliveries = await deliverAlerts(facts.alerts, {
+      ...(process.env.PLATFORM_ALERT_LOG !== undefined ? { logPath: process.env.PLATFORM_ALERT_LOG } : {}),
+      ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+      at: facts.generatedAt,
+    });
+    for (const delivery of deliveries) {
+      this.store.audit(principal.actorId, 'ALERT_NOTIFIED', delivery.rule, {
+        deliveryId: delivery.deliveryId,
+        level: delivery.level,
+        channel: delivery.channel,
+        status: delivery.status,
+        observed: delivery.observed,
+        threshold: delivery.threshold,
+        ...(delivery.detail !== undefined ? { detail: delivery.detail } : {}),
+      });
+    }
+    return { generatedAt: facts.generatedAt, alerts: facts.alerts, deliveries };
   }
   /** PRJ-07：切换当前项目——只写用户偏好，不改项目/Work/Run 任何业务事实。 */
   activateProject(projectId: string, principal: Principal): ProjectPreference {
@@ -6008,25 +6245,42 @@ export class PlatformControlService {
         // context 体在记录体里携带该扩展键（登记与读回走 canonical 全体，读回经 runScenarioOf 校验形状）。
         const scenarioFact = this.scenarioFactFor(app, options);
         const scenarioContext: { scenario: RunScenarioFact } = { scenario: scenarioFact };
-        // PLT-11：Run 创建时把 Work 基线引用一起冻结（同 Work 的多个角色 Run 共用同一个
-        // workId+baselineVersion+投影摘要；没有基线就不写，不伪造）。
-        const frozenWorkBaseline = readWorkBaseline(this.store.db, workId);
-        const workBaselineContext: { workBaselineRef?: RunWorkBaselineRef } =
-          frozenWorkBaseline === undefined
-            ? {}
-            : {
-                workBaselineRef: {
-                  workId,
-                  baselineVersion: frozenWorkBaseline.baselineVersion,
-                  projectionDigest: frozenWorkBaseline.projectionDigest,
-                },
-              };
         // ROL-05：队形步骤与平级复核是逐岗位独立的 Run，按该岗位的卡片镜头冻结绑定（写进记录体，
         // 不改表）；没有岗位身份的普通 Run 不做绑定，不猜一个默认镜头。
         const selectedRoleId = override.formation?.roleId ?? override.peerReview?.reviewerRoleId;
         const roleLensBinding = selectedRoleId !== undefined
           ? roleLensRunBindingOf(selectedRoleId, workId, scenarioFact.id ?? 'default')
           : undefined;
+        // PLT-01：Run 落库前先封存（或沿用）Work 基线——本 Run 的 runId 记成基线的来源 Run，
+        // 同一 Work 的后续 Run 共用同一个 workId+baselineVersion+投影摘要，引用随上下文冻结。
+        const runId = override.runId ?? randomUUID();
+        const sealedWorkBaseline = this.sealWorkBaselineForRun({
+          workId,
+          runId,
+          app,
+          ...(knowledgePlan.kind === 'bound' ? { knowledgeSnapshotDigest: knowledgePlan.knowledge.snapshotDigest } : {}),
+          ...(work.projectId === undefined
+            ? {}
+            : { profileRevision: new ProjectProfileStore(this.store.db).latest(work.projectId)?.version }),
+          model,
+          ...(selectedRoleId !== undefined && roleLensBinding !== undefined
+            ? {
+                roleBinding: {
+                  roleId: selectedRoleId,
+                  bindingRef: roleLensBinding.bindingDigest,
+                  context: { lens: roleLensBinding.lens, scenarioId: roleLensBinding.scenarioId },
+                },
+              }
+            : {}),
+        });
+        // PLT-11：基线引用随 Run 上下文一起冻结（封存失败即整个创建事务回滚，不留半个基线）。
+        const workBaselineContext: { workBaselineRef: RunWorkBaselineRef } = {
+          workBaselineRef: {
+            workId,
+            baselineVersion: sealedWorkBaseline.baselineVersion,
+            projectionDigest: sealedWorkBaseline.projectionDigest,
+          },
+        };
         const formationContext: { formation?: FormationRunOverride['formation'] } = override.formation
           ? { formation: override.formation }
           : {};
@@ -6062,8 +6316,8 @@ export class PlatformControlService {
         // 队形步骤与平级复核入口换 runs.createStep：不查单活动 Run 约束；队形身份与复核身份
         // 由各自的审计/记录体补齐。
         let run = override.formation !== undefined || override.peerReview !== undefined
-          ? this.runs.createStep(app, input, principal.actorId, model, workId, runContext, override.runId)
-          : this.runs.create(app, input, principal.actorId, model, workId, runContext);
+          ? this.runs.createStep(app, input, principal.actorId, model, workId, runContext, runId)
+          : this.runs.create(app, input, principal.actorId, model, workId, runContext, runId);
         if (run.inputDigest !== baseline.digest) {
           // Unreachable by construction (both derive from runInputDigest(input)); asserted so a
           // future refactor cannot silently split the ledger from the execution contract.
@@ -8468,6 +8722,9 @@ export class PlatformControlService {
     const app = this.registry.get(record.appId, record.appVersion);
     if (app.state !== 'ACTIVE')
       throw new PlatformError('APP_RELEASE_NOT_ACTIVE', `${record.appId}@${record.appVersion}`);
+    // PLT-01：派发前复核 Run 冻结的 Work 基线——投影缺失、摘要不符或内容不符一律拒绝派发，
+    // 不回落角色自报、也不拿库内最新基线顶替；无基线引用的 Run 不受此检查（保持旧行为）。
+    this.assertWorkBaselineDispatchable(record, principal);
     // D14：派发前补当前项目成员/数据授权复核（异常即拒绝），先于装配、绑定复核与派发槽。
     this.recheckDispatchAuthorization(record, principal);
     // D14：按计划闭包装配；摘要不符/闭包冲突在这里失败，Run 保持 QUEUED，不占派发槽。

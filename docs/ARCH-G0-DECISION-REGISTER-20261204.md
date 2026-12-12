@@ -100,6 +100,26 @@
 | `RETRIEVAL_CALL_INVALID` | 检索调用账字段不合法：标识/摘要空白或修订非正整数（KNW-23） | 400 |
 | `KNOWLEDGE_REGION_WATERMARK_UNTRUSTED` | 区域撤回台账存在但可信撤回水位缺失/落后，有关读取已关闭（FAL-10） | 409 |
 | `ROLE_BINDING_CROSS_ROLE_DENIED` | 读他岗基线绑定：请求岗位不是该 Run 冻结的岗位（PLT-11） | 403 |
+| `PROJECTION_MISMATCH` | 派发前复核 Work 基线投影不符：基线缺失、摘要不符或内容不符（PLT-01，失败关闭） | 409 |
+| `RETENTION_UPDATE_INVALID` | 保留策略调整字段不合法：期限非正整数、恢复路径空白或监管依据非字符串（OPS-05） | 400 |
+| `RESTORE_DRILL_INVALID` | 演练登记字段不合法：标识形状、时间不可解析、步数非正或通过数越界、证据引用空白（OPS-03） | 400 |
+| `CUTOVER_RESTORE_DRILL_REQUIRED` | 写切换前没有「演练通过」登记，或最近一条演练未步数全通过（OPS-03，失败关闭） | 409 |
+| `ALERT_CHANNEL_INVALID` | 告警 webhook 地址不是 http(s) 形状，按配置错误拒绝投递（OPS-01） | 400 |
+| `ASSET_IMPACT_INVALID` | 资产影响清单不是 JSON 数组、元素不是 `kind:id` 或 kind 不在封闭词汇表内（ENT-04） | 400 |
+| `EXPERIMENT_LANE_INVALID` | 训练实验的收益归属不在 KNOWLEDGE/MODEL/COLLABORATION 三类内（TRN-01） | 400 |
+| `EXPERIMENT_MODEL_SWITCHED` | 同一实验内更换模型底座：模型收益必须另开实验（TRN-01） | 409 |
+| `EXPERIMENT_KNOWLEDGE_LOCK_MISSING` | 知识收益实验缺「同底座、仅知识版本变化」的锁定版本（TRN-01） | 400 |
+| `EXPERIMENT_KNOWLEDGE_LOCK_BASE_MISMATCH` | 知识收益实验锁定的底座版本与本实验底座不一致（TRN-01） | 400 |
+| `EXPERIMENT_LOCK_VERSION_MISMATCH` | 按锁定版本复算时请求版本与登记版本不一致（TRN-01） | 409 |
+| `EXPERIMENT_LOCK_NOT_APPLICABLE` | 对抗非 KNOWLEDGE 实验做锁版本复算（TRN-01） | 400 |
+| `EXPERIMENT_HOLDOUT_EMPTY` | 留出集为空或未给出可配对样本（TRN-01） | 400 |
+| `EXPERIMENT_HOLDOUT_NOT_MARKED` | 留出集样本未标 HELDOUT 可见性（TRN-01） | 400 |
+| `EXPERIMENT_HOLDOUT_UNPAIRED` | 留出集样本缺配对键（pairWith）（TRN-01） | 400 |
+| `EXPERIMENT_MASTER_REF_MISSING` | 隔离评分母本缺引用或摘要（只记引用不记正文）（TRN-01） | 400 |
+| `TRAINING_HELDOUT_LEAKED` | 训练/开发引用样本与留出集有交集：泛化验收被污染，拒绝立项（TRN-01） | 409 |
+| `TRAINING_ROUND_ATTESTATION_INCOMPLETE` | 轮次交证缺项（两臂输入摘要/执行环境/母本隔离/评分分母/结论）（TRN-03） | 409 |
+| `ROUND_ATTESTATION_INCOMPLETE` | 轮次交证缺项的内核码（与 TRAINING_ 前缀同义，供内核直出）（TRN-03） | 409 |
+| `ARM_COMPARISON_LOCK_MISSING` | 臂比较缺数据/应用/预算/模型策略/知识版本锁定字段（TRN-05） | 400 |
 
 ## 4. 签署与生效
 

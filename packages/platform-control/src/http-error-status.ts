@@ -40,6 +40,8 @@ const TYPED_CODE_EXCEPTION_STATUS: Readonly<Record<string, number>> = {
   DECISION_PACKAGE_PENDING: 409,
   // 问题台账结构损坏是不可用（503），与 _UNAVAILABLE$ 同口径。
   ISSUE_LEDGER_CORRUPT: 503,
+  // PLT-01：基线投影与库内事实不符是与当前状态冲突（409），后缀规则会误判成请求体非法。
+  PROJECTION_MISMATCH: 409,
 };
 
 /** 后缀规则表：按序试配，命中即返回对应状态码。 */

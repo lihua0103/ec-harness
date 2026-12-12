@@ -1,0 +1,123 @@
+{
+  "schema": "dsh.store-authority-layout-result/1",
+  "capturedAt": "2026-12-12",
+  "command": "node scripts/store-authority-check.mjs --registry evidence/wp-02/store-authorities.json --layout evidence/wp-02/store-layout-20261212.json",
+  "registry": "evidence/wp-02/store-authorities.json",
+  "layout": "evidence/wp-02/store-layout-20261212.json",
+  "exitCode": 1,
+  "summary": {
+    "total": 15,
+    "pass": 13,
+    "fail": 2,
+    "pending": 0
+  },
+  "conclusion": {
+    "closed": [
+      "知识权威收口：常驻 knowledge-service 与部署生成的知识服务都指向 knowledge.sqlite，登记表里只有 knowledge-canonical 一份 authority===true 且 writable===true（L1 PASS）。",
+      "控制面规范名落地：部署生成器已改用 control.sqlite（scripts/workbench-deployment.cjs:16、:406），部署服务指向规范名时 L1 PASS。",
+      "库文件清单：列出的 7 个文件名全部在登记表里（L2 PASS），没有出现登记表之外的库文件。"
+    ],
+    "open": [
+      "STG-10-D3（真实缺口）：常驻控制面服务（端口 3096）仍按 .runtime\\start-control.ps1 的 --store 指向 workbench-startup.sqlite，登记表里该库 authority=false、writable=false → L1 FAIL。收口建议见 store-authorities.json 的 STG-10-D3.openEvidence。"
+    ],
+    "ruleLimitation": [
+      "隔离环境（native local/hosted，scripts/native-workbench-start.cjs:118、:152）自有控制库 native-workbench.sqlite，架构 01:112/:584 认定它独立部署单元、不是本控制面权威，但 L1 目前没有「隔离环境不计入权威收口」的口径，因此同样判 FAIL。这是规则口径问题而非收口缺口；本次按实测如实保留 FAIL，不擅自加豁免，建议在登记表与规则里增加 scope 标记（primary / isolated），由负责人确认后落地。"
+    ],
+    "notVerified": [
+      "按任务约束未读取 .runtime：上述服务的指向来自仓库可见证据（migrate-control-store.cjs:4-9、native-workbench-start.cjs、workbench-deployment.cjs）与 docs/DATA-KB-AUDIT-2026-11-26.md:21-22；磁盘上各文件是否存在、字节数、数据量均未核实。",
+      "旧名 workbench.sqlite 是否还在磁盘上未核实，故未列入 storeFiles（见 store-layout-20261212.json 的 notListed）。"
+    ]
+  },
+  "findings": [
+    {
+      "rule": "R1",
+      "level": "PASS",
+      "message": "全部 7 份库的 class/file/pathSource/writerProcess/lock/recovery 齐备",
+      "stage": "registry"
+    },
+    {
+      "rule": "R2",
+      "level": "PASS",
+      "message": "control 类恰有一个权威：control-canonical",
+      "stage": "registry"
+    },
+    {
+      "rule": "R2",
+      "level": "PASS",
+      "message": "knowledge 类恰有一个权威：knowledge-canonical",
+      "stage": "registry"
+    },
+    {
+      "rule": "R3",
+      "level": "PASS",
+      "message": "全部 5 份非权威库均 writable===false 且 failover===false",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "message": "control 类唯一可写库 control-canonical 即该类权威",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "message": "knowledge 类唯一可写库 knowledge-canonical 即该类权威",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "message": "plugin-local 类没有 writable===true 的库",
+      "stage": "registry"
+    },
+    {
+      "rule": "R5",
+      "level": "PASS",
+      "message": "没有 authority/writable 留空的库",
+      "stage": "registry"
+    },
+    {
+      "rule": "R6",
+      "level": "PASS",
+      "message": "control 与 knowledge 写者职责不同：『控制面进程写控制库（api-cli 拉起的 PlatformStore 是控制库唯一写者）』 / 『知识服务（KnowledgeService）是知识数据唯一写者，控制面对知识库只读』",
+      "stage": "registry"
+    },
+    {
+      "rule": "L1",
+      "level": "FAIL",
+      "message": "服务 control-service（常驻控制面，端口 3096） 指向 workbench-startup.sqlite，匹配到 control-startup(authority=false,writable=false)；没有任何一份同时 authority===true 且 writable===true",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "message": "服务 knowledge-service（KnowledgeService 常驻权威） 指向 knowledge.sqlite → 权威且可写：knowledge-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "FAIL",
+      "message": "服务 control-service（隔离环境 native local/hosted） 指向 native-workbench.sqlite，匹配到 control-native(authority=false,writable=false)；没有任何一份同时 authority===true 且 writable===true",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "message": "服务 control-service（部署生成，outDir 默认 .runtime/workbench） 指向 control.sqlite → 权威且可写：control-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "message": "服务 knowledge-service（部署生成，outDir 默认 .runtime/workbench） 指向 knowledge.sqlite → 权威且可写：knowledge-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L2",
+      "level": "PASS",
+      "message": "storeFiles 里 7 个文件都已登记",
+      "stage": "layout"
+    }
+  ]
+}

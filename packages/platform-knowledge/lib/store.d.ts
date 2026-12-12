@@ -372,7 +372,10 @@ export declare class KnowledgeStore {
     /** H02-01/P0-5a：写时审计链。**读链头与追加在同一事务内**（外层调用已有事务时走 SAVEPOINT），
      *  因此并发写者不会读到同一链头；prev_hash 唯一索引让任何事务外分叉写入直接失败。
      *  首条链式事件 = GENESIS；旧链外历史（迁移前写入、prev_hash NULL 且 ≤ 水位线）在导出时明示，不重签、不伪造。 */
-    event(id: string, revision: number, operation: string, details: unknown): void;
+    event(id: string, revision: number, operation: string, details: unknown, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): void;
     /** H02-01/P0-5b：迁移水位线——只有 sequence ≤ 水位线的行允许 prev_hash IS NULL（旧链外历史）。
      *  水位线在库首次以 v13 打开时固化：有链式事件则取首条链式事件之前的 NULL 行上界，否则取当前最大 sequence；
      *  固化后不再重算（否则伪造的 NULL 会被吸收进边界），水位线之后的 NULL 锚点一律判伪造。 */
@@ -459,7 +462,12 @@ export declare class KnowledgeStore {
         legacy: boolean;
     }>;
     private decode;
-    get(id: string, revision?: number): KnowledgeRecord | undefined;
+    /** 读取修订。v21（STG-08）：给定租户时只在该租户命名空间内取（外加归属不明的旧行，
+     *  与 scoped() 的 NULL 旧行可见性同口径），两个租户的同名同修订互不可见。 */
+    get(id: string, revision?: number, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): KnowledgeRecord | undefined;
     /** Scope filtering occurs in SQL before bodies are loaded or text searched. */
     scoped(pluginId: string, projectId?: string, tenant?: {
         orgId?: string;
@@ -529,8 +537,20 @@ export declare class KnowledgeStore {
         total: number;
     };
     insert(value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord;
-    setState(id: string, revision: number, state: State, details: unknown): void;
-    supersedeActive(id: string, exceptRevision: number): void;
+    setState(id: string, revision: number, state: State, details: unknown, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): void;
+    supersedeActive(id: string, exceptRevision: number, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): void;
+    /** v21（STG-08）：修订行的租户命名空间（org_id,region）。
+     *  显式给定（两个分量都给了）时直接用：写入方已知自己盖章的租户。
+     *  否则按 (id,revision) 唯一确定；命中多个命名空间 = 该修订在两个租户都存在，此时无租户上下文的
+     *  状态/事件写入会误改别人家的行，故失败关闭 KNOWLEDGE_TENANT_AMBIGUOUS，要求调用方带租户。
+     *  零命中按旧口径回 'default'（历史上事件/派生行的归属回退，不用于修订行本身）。 */
+    private revisionNamespace;
     /** 某修订的全部验证证据（in-process 与 cross-process 两条路径都落在这里或 receipts 表）。
      *  QA P0-7 的重验清除需要「有合格验证证据」而不是「operator 点一下」。 */
     validationsFor(knowledgeId: string, revision: number): Array<{

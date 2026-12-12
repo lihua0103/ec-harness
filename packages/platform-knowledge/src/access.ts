@@ -482,6 +482,8 @@ export interface HttpKnowledgeAccessOptions {
   serviceToken?: string;
   /** /receipt/apply 凭据：必须是签发时分配的 validator 执行实例（issuedTo 匹配由服务端裁决）。 */
   validatorToken?: string;
+  /** SM-05 / OPS-01：出站追踪 ID 取数（缺省不发送）——只放请求头，不改变主体与凭据语义。 */
+  correlationId?: () => string | undefined;
 }
 
 /** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
@@ -557,6 +559,9 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       authorization = `Bearer ${this.credentials.token}`;
     }
     const headers: Record<string, string> = { 'content-type': 'application/json' };
+    // SM-05 / OPS-01：把当前请求的追踪 ID 带给知识服务，服务端按同一 ID 记账/记日志。
+    const correlationId = this.credentials.correlationId?.();
+    if (correlationId !== undefined) headers['x-correlation-id'] = correlationId;
     if (authorization !== undefined) headers.authorization = authorization;
     if (principal) {
       headers['x-dsh-subject'] = principal.actorId;

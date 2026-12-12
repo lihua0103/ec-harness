@@ -109,6 +109,8 @@ function discover(root) {
     ['scripts/verify-all.test.cjs', [], 'verification aggregator self-test'],
     ['scripts/storage-contract/judge.test.mjs', [], 'storage contract judge self-test'],
     ['scripts/storage-contract/rls/registry.test.mjs', [], 'storage contract RLS registry self-test'],
+    ['scripts/store-authority-check.test.mjs', [], 'store authority checker self-test (STG-10)'],
+    ['scripts/store-authority-check.mjs', [], 'store authority registry gate (STG-10)'],
     ['scripts/storage-contract/run.mjs', [], 'engine-agnostic storage contract suite (STG-02)'],
     ['scripts/setup-worker-profile.test.mjs', [], 'worker profile assembly check'],
     ['scripts/reason-code-register.test.mjs', [], 'reason code registry self-test'],

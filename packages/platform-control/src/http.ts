@@ -52,9 +52,12 @@ import {
 } from './policy.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { TEMPLATE_MAX_BASE64_CHARS } from '@ec-clinical/platform-knowledge';
+import type { WorkBaselineProjection } from '@ec-clinical/platform-knowledge/binding';
+import type { AssetStatus, AssetType } from './enterprise/asset-catalog.js';
 import { publicCatalog } from './models.js';
 import { currentControlRuntime } from './bootstrap.js';
 import { closeRollbackWindow, rollbackWindowOf } from './cutover/rollback-window.js';
+import { latestRestoreDrill, recordRestoreDrill, requireRestoreDrillPassed } from './cutover/restore-drill.js';
 import type { DoctorReport } from './doctor.js';
 import {
   workRevisionOf,
@@ -258,6 +261,8 @@ const errorStatus = (error: unknown): number => {
     if (error.code === 'ROLE_CARD_UNVERIFIED') return 403;
     // ORC-12：计划须按问题清单重出是请求内容不成立（422），不是冲突。
     if (error.code === 'ORCHESTRATION_PLAN_REPAIR_REQUIRED') return 422;
+    // PLT-01：基线投影与库内事实不符是与当前状态冲突（409），后缀规则会把它误判成请求体非法。
+    if (error.code === 'PROJECTION_MISMATCH') return 409;
     if (/_NOT_FOUND$|_NOT_BOUND$/.test(error.code)) return 404;
     if (/_ACCESS_DENIED$|_AUTHORIZATION_DENIED$/.test(error.code)) return 403;
     if (/_TOO_LARGE$/.test(error.code)) return 413;
@@ -595,9 +600,93 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }));
       return;
     }
+    // OPS-01：判定并投递到配置的告警通道（NDJSON / webhook），每次投递留审计。
+    if (segments[1] === 'alerts' && segments[2] === 'notify' && segments.length === 3 && method === 'POST') {
+      json(res, 200, await service.notifyAlerts(principal));
+      return;
+    }
+    // ENT-04：资产目录读写面；退役时按影响清单逐项处置（停止在途 Run / 清缓存 / 记待重做）。
+    if (segments[1] === 'assets' && segments.length === 2 && method === 'GET') {
+      const assetTypes = ['MODEL', 'TOOL', 'PLUGIN', 'KNOWLEDGE', 'PROMPT_TEMPLATE'];
+      const assetStatuses = ['DRAFT', 'APPROVED', 'DEPRECATED', 'RETIRED'];
+      const assetType = url.searchParams.get('assetType');
+      const status = url.searchParams.get('status');
+      if (assetType !== null && assetType !== '' && !assetTypes.includes(assetType)) {
+        throw new PlatformError('REQUEST_JSON_INVALID', 'assetType');
+      }
+      if (status !== null && status !== '' && !assetStatuses.includes(status)) {
+        throw new PlatformError('REQUEST_JSON_INVALID', 'status');
+      }
+      json(res, 200, {
+        items: service.listAssets(principal, {
+          ...(assetType !== null && assetType !== '' ? { assetType: assetType as AssetType } : {}),
+          ...(status !== null && status !== '' ? { status: status as AssetStatus } : {}),
+        }),
+      });
+      return;
+    }
+    if (segments[1] === 'assets' && segments.length === 2 && method === 'POST') {
+      const body = objectBody(await readBody(req));
+      json(res, 200, service.registerAsset({
+        assetId: String(body.assetId),
+        assetType: body.assetType as AssetType,
+        version: String(body.version),
+        digest: String(body.digest),
+        owner: String(body.owner),
+        purpose: String(body.purpose),
+        source: String(body.source),
+        region: String(body.region),
+        provider: String(body.provider),
+        dependencies: String(body.dependencies),
+        evaluation: String(body.evaluation),
+        impact: String(body.impact),
+      }, principal));
+      return;
+    }
+    if (segments[1] === 'assets' && segments.length === 4 && segments[3] === 'approve' && method === 'POST') {
+      json(res, 200, service.approveAsset(segments[2], principal));
+      return;
+    }
+    if (segments[1] === 'assets' && segments.length === 4 && segments[3] === 'retire' && method === 'POST') {
+      json(res, 200, await service.retireAsset(segments[2], principal));
+      return;
+    }
+    if (segments[1] === 'assets' && segments.length === 4 && segments[3] === 'impact' && method === 'GET') {
+      json(res, 200, { actions: service.assetImpactActions(segments[2], principal) });
+      return;
+    }
     // WB-08：执行目录 / 执行节点 / 隔离方式（执行环境展示事实，只作展示引用）。
     if (segments[1] === 'execution-environment' && segments.length === 2 && method === 'GET') {
       json(res, 200, service.executionEnvironment(url.searchParams.get('projectId') || null, principal));
+      return;
+    }
+    // NFR-09：场景级人工介入质量（一次裁决通过率 / 审阅中位时长 / 抽检误判率）。
+    if (segments[1] === 'intervention-quality' && segments.length === 2 && method === 'GET') {
+      const rawLimit = url.searchParams.get('limit');
+      const parsedLimit = rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit);
+      if (parsedLimit !== undefined && (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1)) {
+        throw new PlatformError('REQUEST_JSON_INVALID', 'limit');
+      }
+      json(res, 200, { scenarios: service.interventionQualityReport(principal, parsedLimit) });
+      return;
+    }
+    // OPS-05：五类对象保留期限与恢复路径；到期计数只统计，不删除任何对象。
+    if (segments[1] === 'retention' && segments.length === 2 && method === 'GET') {
+      const now = url.searchParams.get('now');
+      json(res, 200, {
+        policies: service.retentionPolicies(principal),
+        evaluations: service.retentionEvaluations(principal, now === null || now === '' ? undefined : now),
+      });
+      return;
+    }
+    if (segments[1] === 'retention' && segments.length === 3 && method === 'PUT') {
+      const body = objectBody(await readBody(req));
+      json(res, 200, service.updateRetentionPolicy({
+        objectClass: String(segments[2]),
+        retentionDays: body.retentionDays as number,
+        restorePath: body.restorePath as string,
+        ...(body.legalBasis !== undefined ? { legalBasis: body.legalBasis as string | null } : {}),
+      }, principal));
       return;
     }
     // STG-05 写切换运维面：排空/恢复由启动层装配的运行时执行；未装配时如实回部署缺口，
@@ -618,11 +707,48 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       const runtime = currentControlRuntime();
       if (runtime === undefined) throw new PlatformError('CONTROL_RUNTIME_UNAVAILABLE');
       if (segments[3] === 'resume') {
+        // OPS-03：写切换前必须先有一条「演练通过」登记，演练结果不再只用于回退窗口关闭。
+        // 环境参数可选：不带体时按全局最近一条演练判定，兼容既有只发空体的调用。
+        const rawResumeBody = await readBody(req);
+        const resumeBody = rawResumeBody === undefined ? {} : objectBody(rawResumeBody);
+        const environment = typeof resumeBody.environment === 'string' && resumeBody.environment !== ''
+          ? resumeBody.environment
+          : undefined;
+        const drill = requireRestoreDrillPassed(rollbackDb(), environment);
         runtime.resume();
-        json(res, 200, { paused: false });
+        json(res, 200, { paused: false, restoreDrill: drill });
         return;
       }
       json(res, 200, await runtime.drainAndPause());
+      return;
+    }
+    // OPS-03：演练登记入口（运维在真实环境演练后登记；门禁只认 passed===steps 的记录）。
+    if (segments[1] === 'admin' && segments[2] === 'restore-drills' && segments.length === 3 && method === 'POST') {
+      authorizeAdmin('run.reconcile');
+      const body = objectBody(await readBody(req));
+      const record = recordRestoreDrill(rollbackDb(), {
+        drillId: String(body.drillId),
+        environment: String(body.environment),
+        executedAt: String(body.executedAt),
+        steps: body.steps as number,
+        passed: body.passed as number,
+        evidenceRef: String(body.evidenceRef),
+      });
+      bridge.store?.audit(principal.actorId, 'RESTORE_DRILL_RECORDED', record.drillId, {
+        environment: record.environment,
+        steps: record.steps,
+        passed: record.passed,
+        evidenceRef: record.evidenceRef,
+      });
+      json(res, 200, record);
+      return;
+    }
+    if (segments[1] === 'admin' && segments[2] === 'restore-drills' && segments.length === 3 && method === 'GET') {
+      authorizeAdmin('metrics.read');
+      const environment = url.searchParams.get('environment');
+      json(res, 200, {
+        drill: latestRestoreDrill(rollbackDb(), environment === null || environment === '' ? undefined : environment) ?? null,
+      });
       return;
     }
     if (segments[1] === 'admin' && segments[2] === 'rollback-window' && segments.length === 3 && method === 'GET') {
@@ -1684,6 +1810,39 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
       if (segments.length === 4 && segments[3] === 'conversation' && method === 'GET') {
         json(res, 200, service.workConversation(segments[2], principal));
+        return;
+      }
+      // PLT-01：Work 基线的只读投影（先按 Work 可见性鉴权，读的是库内权威行，不回显角色自报）。
+      if (segments.length === 4 && segments[3] === 'baseline' && method === 'GET') {
+        service.getWork(segments[2], principal);
+        const rawVersion = url.searchParams.get('version');
+        if (rawVersion === null || rawVersion === '') {
+          json(res, 200, service.workBaseline(segments[2]));
+          return;
+        }
+        const version = Number(rawVersion);
+        if (!Number.isSafeInteger(version) || version < 1) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'version');
+        }
+        json(res, 200, service.workBaseline(segments[2], version));
+        return;
+      }
+      // PLT-01：投影校验（作业目录携带的不可变投影 vs 库内基线；不符回 409 + PROJECTION_MISMATCH）。
+      if (segments.length === 5 && segments[3] === 'baseline' && segments[4] === 'verify' && method === 'POST') {
+        service.getWork(segments[2], principal);
+        const body = objectBody(await readBody(req));
+        const projection = body.projection as Record<string, unknown> | undefined;
+        if (
+          projection === null || typeof projection !== 'object' || Array.isArray(projection)
+          || typeof projection.workId !== 'string'
+          || !Number.isSafeInteger(projection.baselineVersion)
+          || !Array.isArray(projection.bindings)
+          || projection.bindings.some((binding) => binding === null || typeof binding !== 'object')
+        ) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'projection');
+        }
+        const verdict = service.verifyWorkBaselineProjection(projection as unknown as WorkBaselineProjection);
+        json(res, verdict.ok ? 200 : 409, verdict);
         return;
       }
       if (segments.length === 4 && segments[3] === 'draft') {

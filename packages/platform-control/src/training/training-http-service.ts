@@ -133,8 +133,8 @@ export interface TrainingServiceDeps {
 }
 
 const PROJECT_STATES: readonly TrainingProjectState[] = ['DRAFT', 'REGISTERED', 'BASELINE_FROZEN', 'ACTIVE', 'SUSPENDED', 'CLOSED', 'ABORTED'];
-const ROUND_STATES: readonly TrainingRoundState[] = ['PENDING', 'READY', 'RUNNING', 'REVIEW', 'ACCEPTED', 'INVALID', 'ABORTED'];
-const ARM_STATES: readonly ArmState[] = ['PLANNED', 'BOUND', 'DISPATCHED', 'TERMINATED', 'SCORED'];
+const ROUND_STATES: readonly TrainingRoundState[] = ['PENDING', 'READY', 'RUNNING', 'REVIEW', 'ACCEPTED', 'INVALID', 'NOT_RUN', 'ABORTED'];
+const ARM_STATES: readonly ArmState[] = ['PLANNED', 'BOUND', 'DISPATCHED', 'TERMINATED', 'SCORED', 'NOT_RUN'];
 const ROUND_KINDS: readonly RoundKind[] = ['R0', 'R1', 'R2', 'R3', 'R4', 'R5'];
 const BASELINE_KEYS = ['C-1', 'C-2', 'C-3', 'C-4', 'C-5', 'C-6', 'C-7', 'C-8', 'C-9'];
 

@@ -34,8 +34,9 @@ function tableExists(db, name) {
   return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== void 0;
 }
 function visibleRow(row, context) {
-  if (row.org_id !== null && row.org_id !== void 0 && row.org_id !== (context.orgId ?? null)) return false;
-  if (row.region !== null && row.region !== void 0 && row.region !== (context.region ?? null)) return false;
+  const unassigned = (value) => value === null || value === void 0 || value === "";
+  if (!unassigned(row.org_id) && row.org_id !== (context.orgId ?? null)) return false;
+  if (!unassigned(row.region) && row.region !== (context.region ?? null)) return false;
   return row.scope === "shared" || row.plugin_id === context.pluginId && (row.scope === "plugin" || row.project_id === (context.projectId ?? null));
 }
 function snapshotFromRelease(db, context, tenantKey) {
@@ -57,7 +58,9 @@ function snapshotFromRelease(db, context, tenantKey) {
   const revalidationTable = tableExists(db, "knowledge_revalidation_requests");
   const revalidationOpen = revalidationTable ? db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'") : void 0;
   const byRevision = db.prepare(
-    "SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?"
+    `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+       WHERE id=? AND revision=?
+         AND (org_id IS NULL OR org_id='' OR org_id=?) AND (region IS NULL OR region='' OR region=?)`
   );
   const refs = [];
   const seen = /* @__PURE__ */ new Set();
@@ -71,7 +74,7 @@ function snapshotFromRelease(db, context, tenantKey) {
     seen.add(entry.knowledgeId);
     if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue;
     allWithdrawn = false;
-    const row = byRevision.get(entry.knowledgeId, entry.revision);
+    const row = byRevision.get(entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region);
     if (!row) continue;
     if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
@@ -82,12 +85,12 @@ function snapshotFromRelease(db, context, tenantKey) {
     const projectRows = db.prepare(
       `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
            AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
-           AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+           AND (r.org_id IS NULL OR r.org_id='' OR r.org_id=?) AND (r.region IS NULL OR r.region='' OR r.region=?)
            AND NOT EXISTS (
              SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
                AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
-               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
-               AND (newer.region IS NULL OR newer.region=?))
+               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id='' OR newer.org_id=?)
+               AND (newer.region IS NULL OR newer.region='' OR newer.region=?))
            ORDER BY r.id`
     ).all(
       context.pluginId,
@@ -131,22 +134,22 @@ function readSnapshot(path, context) {
     const tenants = [];
     const args = [context.pluginId, context.pluginId, context.projectId ?? ""];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      tenants.push("(r.org_id=? OR r.org_id IS NULL)");
+      tenants.push("(r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
       args.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      tenants.push("(r.region=? OR r.region IS NULL)");
+      tenants.push("(r.region=? OR r.region IS NULL OR r.region='')");
       args.push(context.region);
     }
     const tenantClause = tenants.length ? `AND ${tenants.join(" AND ")}` : "";
     const innerTenants = [];
     const innerArgs = [];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL)");
+      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL OR newer.org_id='')");
       innerArgs.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      innerTenants.push("(newer.region=? OR newer.region IS NULL)");
+      innerTenants.push("(newer.region=? OR newer.region IS NULL OR newer.region='')");
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";

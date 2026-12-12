@@ -917,9 +917,15 @@ async function handleRequest(
   response: ServerResponse,
 ): Promise<void> {
   const maxBodyBytes = options.maxBodyBytes ?? 1_000_000;
+  // SM-05 / OPS-01：入站追踪 ID 只接受安全 token；合法就在响应头原样回带，便于跨服务串联。
+  const rawCorrelation = request.headers['x-correlation-id'];
+  const inboundCorrelation = typeof rawCorrelation === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(rawCorrelation)
+    ? rawCorrelation
+    : undefined;
   const respond = (status: number, payload: unknown): void => {
     response.statusCode = status;
     response.setHeader('content-type', 'application/json');
+    if (inboundCorrelation !== undefined) response.setHeader('x-correlation-id', inboundCorrelation);
     response.end(JSON.stringify(payload));
   };
   // 路由路径提升到 try 外：错误分派（含按路由收窄的 403 映射）在 catch 里也要用到。

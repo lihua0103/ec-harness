@@ -48,13 +48,15 @@ const LEVEL9_TABLES = [
   'quota_usage',                    // quota-governor
 ];
 
-/** 第 10 级负责的 5 个 applier 直接建出的全部表（共 5 张）：撤回水位、回退窗口、保留策略、集成登记与写入台账。 */
+/** 第 10 级负责的 7 个 applier 直接建出的全部表（共 7 张）：撤回水位、回退窗口、演练登记、保留策略、集成登记、写入台账与资产影响处置。 */
 const LEVEL10_TABLES = [
   'release_withdrawals',            // release-withdrawal
   'rollback_window',                // rollback-window
+  'restore_drills',                 // restore-drill（OPS-03）
   'retention_policies',             // retention-policy
   'integration_connectors',         // connector-store
   'integration_write_ledger',       // pg-write-ledger
+  'asset_impact_actions',           // asset-impact（ENT-04）
 ];
 
 /** 第 11 级负责的表：原生会话治理（ADR-0014 §5）的平台侧主体撤权登记。 */

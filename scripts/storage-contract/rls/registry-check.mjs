@@ -1,20 +1,31 @@
 /** 行级安全登记对账（STG-12）：登记表 × 新建空库实测表清单 → 违例清单。
  *  库里有表没登记、登记了不存在的表、启用了行级安全却没有负测、未启用又没写原因，
  *  任一情况 ok=false（调用方据此把对应合同判 ERROR）。
- *  negativeTests 以仓库根为基准的相对路径，用 existsSync 只读核对文件是否存在。 */
+ *  negativeTests 以仓库根为基准的相对路径，用 existsSync 只读核对文件是否存在；
+ *  绝对路径或跳出仓库根的路径一律判违例（否则「负测路径」可以指向任何磁盘文件，等于假路径）。 */
 import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** 仓库根（registry-check.mjs 位于 scripts/storage-contract/rls/ 下，向上三级）。 */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+/** 负测路径必须是仓库内相对路径：非空字符串、不是绝对路径、解析后不跳出仓库根。 */
+function isRepoRelativePath(value) {
+  if (typeof value !== 'string' || value.trim() === '') return false;
+  if (isAbsolute(value)) return false;
+  const resolved = resolve(REPO_ROOT, value);
+  const inside = relative(REPO_ROOT, resolved);
+  return inside !== '' && !inside.startsWith('..') && !isAbsolute(inside);
+}
 
 /**
  * 纯核对：entries 为登记条目数组（{ table, rls, reason? | negativeTests? }），
  * actualTables 为新建空库 sqlite_master 里的用户表名数组。
  * 返回 { ok, violations }，每条违例是 { table, rule, detail }；
  * 规则码：TABLE_UNREGISTERED / ENTRY_STALE / ENABLED_WITHOUT_NEGATIVE_TEST /
- * DISABLED_WITHOUT_REASON / NEGATIVE_TEST_FILE_MISSING / DUPLICATE_ENTRY / ENTRY_INVALID。
+ * NEGATIVE_TEST_PATH_INVALID / DISABLED_WITHOUT_REASON / NEGATIVE_TEST_FILE_MISSING /
+ * DUPLICATE_ENTRY / ENTRY_INVALID。
  */
 export function checkRlsRegistry(entries, actualTables) {
   const violations = [];
@@ -45,7 +56,16 @@ export function checkRlsRegistry(entries, actualTables) {
         violations.push({ table, rule: 'ENABLED_WITHOUT_NEGATIVE_TEST', detail: '启用了行级安全但没有跨租户读写被拒的负测文件' });
         continue;
       }
-      const missing = tests.filter((path) => typeof path !== 'string' || !existsSync(resolve(REPO_ROOT, path)));
+      const invalidPaths = tests.filter((path) => !isRepoRelativePath(path));
+      if (invalidPaths.length > 0) {
+        violations.push({
+          table,
+          rule: 'NEGATIVE_TEST_PATH_INVALID',
+          detail: `负测路径必须是仓库内的相对路径（不得是绝对路径或跳出仓库根）：${invalidPaths.join(', ')}`,
+        });
+        continue;
+      }
+      const missing = tests.filter((path) => !existsSync(resolve(REPO_ROOT, path)));
       if (missing.length > 0) {
         violations.push({ table, rule: 'NEGATIVE_TEST_FILE_MISSING', detail: `负测文件缺失：${missing.join(', ')}` });
       }

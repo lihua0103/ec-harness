@@ -73,22 +73,23 @@
       "id": "control-startup",
       "class": "control",
       "file": "workbench-startup.sqlite",
-      "pathPattern": "待核实：常驻开发服务在用，路径来自 .runtime 目录下的启动脚本（本任务未读）",
+      "pathPattern": ".runtime/platform-live/workbench-startup.sqlite（来源见 pathSource；本任务按约束只读仓库证据，未读取 .runtime 目录核对磁盘现状）",
       "pathSource": [
+        "scripts/migrate-control-store.cjs:4-9（记录 .runtime/platform-live/ 下三库并存，且 start-control.ps1 的 --store 指向 workbench-startup.sqlite）",
         "scripts/start-all-services.ps1:69-79（委托 .runtime\\start-control.ps1 / .runtime\\start-web-current.ps1，脚本未读）",
         "scripts/supervise-services.ps1:37-38（委托 .runtime\\restart-control-3096.ps1 / .runtime\\restart-web-3095.ps1，脚本未读）"
       ],
       "openedBy": [
-        "常驻控制面服务（端口 3096）可写；打开方式与完整路径待核实（架构 docs/clinical-doc/01-系统架构设计.md:586 记录其与 workbench.sqlite 并存）"
+        "常驻控制面服务（端口 3096）以 --store 指向该库可写（scripts/migrate-control-store.cjs:8 记录）；打开该库的代码路径与生效配置在 .runtime 下，未读"
       ],
-      "writerProcess": "待核实：常驻控制面服务进程（由 .runtime 下启动脚本拉起）",
-      "lock": "待核实：本任务未读到打开该库的代码，锁策略未取证",
-      "recovery": "待核实：未见指向该文件的备份脚本；backup-cli 的恢复机制见 control-canonical 条目",
+      "writerProcess": "常驻控制面服务进程（由 .runtime\\start-control.ps1 拉起）",
+      "lock": "同 PlatformStore：WAL、busy_timeout=5000、synchronous=FULL、写事务 BEGIN IMMEDIATE（store.ts:795,797）；该进程用同一套打开逻辑",
+      "recovery": "未见指向该文件的备份脚本；backup-cli 的恢复机制只对 --store 指向的文件成立（见 control-canonical 条目），因此该库当前没有登记在案的恢复路径",
       "authority": false,
       "writable": false,
       "failover": false,
       "status": "in-use-unverified",
-      "notes": "仓库代码与脚本里搜不到该文件名（0 命中）；来源在 .runtime 下（未读，待负责人同意后核实）。"
+      "notes": "仓库代码与脚本里搜不到该文件名（0 命中）；来源在 .runtime 下（未读，待负责人同意后核实）。2026-12-12 布局取证（evidence/wp-02/store-authorities-layout-20261212.json）按仓库可见证据判定：常驻控制面服务仍指向它，L1 判 FAIL → STG-10-D3 未闭环。"
     },
     {
       "id": "control-native",
@@ -205,7 +206,10 @@
         "改生成器的同时要求运维先显式移动旧文件再重新生成部署"
       ],
       "recommendation": "改回规范名前必须先给出迁移提示：改名后现有部署会指向一个空库（config.ts:666-668：没有自动数据迁移，旧 workbench.sqlite 须运维显式移动文件）。",
-      "blockedUntil": "部署脚本负责人确认迁移提示方案后"
+      "blockedUntil": "已定案（部署生成器已改用规范名，迁移提示写在生成器注释里）",
+      "status": "decided",
+      "decision": "部署生成器已改回规范名：scripts/workbench-deployment.cjs:16 CONTROL_STORE_FILENAME='control.sqlite'，:406 以 path.join(outDir, CONTROL_STORE_FILENAME) 写 deployment.json 的 storePath；旧 workbench.sqlite 不自动迁移，迁移提示见该处注释。",
+      "resolvedBy": "2026-12-12 核对 scripts/workbench-deployment.cjs:13-16、:404-410 源码"
     },
     {
       "id": "STG-10-D3",
@@ -216,7 +220,9 @@
         "保持现状，仅登记不收口"
       ],
       "recommendation": "改为只指向权威库；需先读取这些脚本核实 workbench-startup.sqlite 的实际路径（本任务未获准读取 .runtime）。",
-      "blockedUntil": "负责人同意读取 .runtime 脚本并确认指向方案后"
+      "blockedUntil": "负责人同意读取 .runtime 脚本并确认指向方案后",
+      "status": "open",
+      "openEvidence": "2026-12-12 布局取证：常驻控制面服务按 scripts/migrate-control-store.cjs:8 仍指向 .runtime/platform-live/workbench-startup.sqlite（authority=false、writable=false），校验器 L1 判 FAIL（见 evidence/wp-02/store-authorities-layout-20261212.json）。收口建议：先停监管（scripts/supervise-services.ps1:37-38 会自动重启），把 --store 改为 <DSH_HOME>/platform/control.sqlite，旧库改名封存；迁移脚本 scripts/migrate-control-store.cjs 已备好只迁系统配置数据的路径。"
     }
   ]
 }

@@ -39,10 +39,12 @@ function tableExists(db: DatabaseSync, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== undefined;
 }
 
-/** 记录对当前上下文可见（与 KnowledgeService.visible 同一规则；NULL 租户旧行保留本地兼容可见性）。 */
+/** 记录对当前上下文可见（与 KnowledgeService.visible 同一规则；NULL 租户旧行与 v21 的「未声明」
+ *  隔离命名空间 '' 保留本地兼容可见性——不猜测迁移归属）。 */
 function visibleRow(row: Pick<RevisionRow, 'scope' | 'plugin_id' | 'project_id' | 'org_id' | 'region'>, context: KnowledgeContext): boolean {
-  if (row.org_id !== null && row.org_id !== undefined && row.org_id !== (context.orgId ?? null)) return false;
-  if (row.region !== null && row.region !== undefined && row.region !== (context.region ?? null)) return false;
+  const unassigned = (value: string | null): boolean => value === null || value === undefined || value === '';
+  if (!unassigned(row.org_id) && row.org_id !== (context.orgId ?? null)) return false;
+  if (!unassigned(row.region) && row.region !== (context.region ?? null)) return false;
   return (
     row.scope === 'shared' ||
     (row.plugin_id === context.pluginId && (row.scope === 'plugin' || row.project_id === (context.projectId ?? null)))
@@ -87,8 +89,12 @@ function snapshotFromRelease(
   const revalidationOpen = revalidationTable
     ? db.prepare("SELECT 1 FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'")
     : undefined;
+  // v21（STG-08）：主键含租户命名空间，同 (id,revision) 可能在两个租户各有一行——按发布受众的
+  // (org,region) 取行，归属不明的旧行（NULL / 未声明 ''）按旧口径仍可见。
   const byRevision = db.prepare(
-    'SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?',
+    `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+       WHERE id=? AND revision=?
+         AND (org_id IS NULL OR org_id='' OR org_id=?) AND (region IS NULL OR region='' OR region=?)`,
   );
   const refs: KnowledgeRef[] = [];
   const seen = new Set<string>();
@@ -102,7 +108,7 @@ function snapshotFromRelease(
     seen.add(entry.knowledgeId);
     if (withdrawnTable && withdrawn.get(entry.knowledgeId, entry.revision)) continue; // 合法撤回，不算指针损坏
     allWithdrawn = false;
-    const row = byRevision.get(entry.knowledgeId, entry.revision) as RevisionRow | undefined;
+    const row = byRevision.get(entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region) as RevisionRow | undefined;
     if (!row) continue;
     if (row.state !== 'ACTIVE' || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
@@ -115,12 +121,12 @@ function snapshotFromRelease(
       .prepare(
         `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
            AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
-           AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+           AND (r.org_id IS NULL OR r.org_id='' OR r.org_id=?) AND (r.region IS NULL OR r.region='' OR r.region=?)
            AND NOT EXISTS (
              SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
                AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
-               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
-               AND (newer.region IS NULL OR newer.region=?))
+               AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id='' OR newer.org_id=?)
+               AND (newer.region IS NULL OR newer.region='' OR newer.region=?))
            ORDER BY r.id`,
       )
       .all(
@@ -164,22 +170,22 @@ export function readSnapshot(path: string, context: KnowledgeContext): ReadOnlyS
     const tenants: string[] = [];
     const args: unknown[] = [context.pluginId, context.pluginId, context.projectId ?? ''];
     if (columns.has('org_id') && context.orgId !== undefined) {
-      tenants.push('(r.org_id=? OR r.org_id IS NULL)');
+      tenants.push("(r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
       args.push(context.orgId);
     }
     if (columns.has('region') && context.region !== undefined) {
-      tenants.push('(r.region=? OR r.region IS NULL)');
+      tenants.push("(r.region=? OR r.region IS NULL OR r.region='')");
       args.push(context.region);
     }
     const tenantClause = tenants.length ? `AND ${tenants.join(' AND ')}` : '';
     const innerTenants: string[] = [];
     const innerArgs: unknown[] = [];
     if (columns.has('org_id') && context.orgId !== undefined) {
-      innerTenants.push('(newer.org_id=? OR newer.org_id IS NULL)');
+      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL OR newer.org_id='')");
       innerArgs.push(context.orgId);
     }
     if (columns.has('region') && context.region !== undefined) {
-      innerTenants.push('(newer.region=? OR newer.region IS NULL)');
+      innerTenants.push("(newer.region=? OR newer.region IS NULL OR newer.region='')");
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(' AND ')}` : '';

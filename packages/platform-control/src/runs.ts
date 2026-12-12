@@ -154,9 +154,11 @@ export class RunRepository {
     model: ModelConfigSnapshot | null = null,
     workId: string | null = null,
     context: CreateRunOptions = {},
+    runId?: string,
   ): RunRecord {
     const { deferDispatch = false, ...recordContext } = context;
-    const record = this.recordOf(app, input, model, workId, recordContext);
+    // PLT-01：调用方可在冻结前预生成 runId（Work 基线要把它记成来源 Run）；缺省仍由记录体自生成。
+    const record = this.recordOf(app, input, model, workId, recordContext, runId);
     return this.store.transaction(() => {
       // Same-Work admission is checked INSIDE the freeze transaction: a duplicate submission that
       // races an in-flight admit must see the first Run and refuse, so it can never cause a

@@ -443,6 +443,8 @@ var HttpKnowledgeAccess = class {
       authorization = `Bearer ${this.credentials.token}`;
     }
     const headers = { "content-type": "application/json" };
+    const correlationId = this.credentials.correlationId?.();
+    if (correlationId !== void 0) headers["x-correlation-id"] = correlationId;
     if (authorization !== void 0) headers.authorization = authorization;
     if (principal) {
       headers["x-dsh-subject"] = principal.actorId;

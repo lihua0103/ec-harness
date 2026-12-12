@@ -1,0 +1,48 @@
+{
+  "schema": "dsh.store-layout/1",
+  "capturedAt": "2026-12-12",
+  "purpose": "STG-10 的 --layout 取证输入：现状布局里每个服务指向哪个物理库，以及可见的库文件清单",
+  "sourceNote": "按任务约束未读取 .runtime 下的真实目录/数据库，本布局全部由仓库可见证据推得（下述 evidence 字段给出出处）；磁盘现状（文件是否存在、大小、数据量）未核实，属于 STG-10-D3 的待核实部分。",
+  "services": [
+    {
+      "name": "control-service（常驻控制面，端口 3096）",
+      "storePath": ".runtime/platform-live/workbench-startup.sqlite",
+      "evidence": "scripts/migrate-control-store.cjs:4-9 记录 .runtime/platform-live/ 下三库并存，且 start-control.ps1 的 --store 指向 workbench-startup.sqlite；scripts/start-all-services.ps1:69-79 与 scripts/supervise-services.ps1:37-38 委托 .runtime 下脚本（本任务未读）"
+    },
+    {
+      "name": "knowledge-service（KnowledgeService 常驻权威）",
+      "storePath": ".runtime/dsh-home/platform/knowledge.sqlite",
+      "evidence": "packages/platform-knowledge/src/cordis.ts（插件内唯一实例按配置 storePath 打开）；DSH_HOME 未设时默认 .runtime/dsh-home（docs/DATA-KB-AUDIT-2026-11-26.md:21-22 记录该路径即本机知识权威库）"
+    },
+    {
+      "name": "control-service（隔离环境 native local/hosted）",
+      "storePath": ".runtime/dsh-home/platform/native-workbench.sqlite",
+      "evidence": "scripts/native-workbench-start.cjs:118、:152 以 --store 传入该文件名"
+    },
+    {
+      "name": "control-service（部署生成，outDir 默认 .runtime/workbench）",
+      "storePath": ".runtime/workbench/control.sqlite",
+      "evidence": "scripts/workbench-deployment.cjs:16（CONTROL_STORE_FILENAME='control.sqlite'）、:406（path.join(outDir, CONTROL_STORE_FILENAME)）、:63（outDir 默认 <仓库根>/.runtime/workbench）"
+    },
+    {
+      "name": "knowledge-service（部署生成，outDir 默认 .runtime/workbench）",
+      "storePath": ".runtime/workbench/knowledge/knowledge.sqlite",
+      "evidence": "scripts/workbench-deployment.cjs:394、:180 以 path.join(outDir,'knowledge','knowledge.sqlite') 写 knowledge-service.json"
+    }
+  ],
+  "storeFiles": [
+    ".runtime/platform-live/workbench-startup.sqlite",
+    ".runtime/dsh-home/platform/control.sqlite",
+    ".runtime/dsh-home/platform/knowledge.sqlite",
+    ".runtime/dsh-home/platform/native-workbench.sqlite",
+    ".runtime/workbench/control.sqlite",
+    ".runtime/workbench/knowledge/knowledge.sqlite",
+    "<dm-listing 插件数据目录>/tasks.sqlite"
+  ],
+  "notListed": [
+    {
+      "file": ".runtime/platform-live/workbench.sqlite",
+      "reason": "scripts/migrate-control-store.cjs:6-9 记录它曾存在（旧名、32MB），并说明迁移成功后由调用方删除；磁盘上是否仍在未核实（按约束未读 .runtime），故不列入 storeFiles，避免把未取证的文件当作现状。"
+    }
+  ]
+}

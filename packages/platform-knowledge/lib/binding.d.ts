@@ -164,7 +164,7 @@ export declare function isExpired(bind: Pick<KnowledgeBind, 'validUntil'>, nowMs
 export { SqliteAuthoritativeBindingRegistry, createSqliteAuthoritativeBindingRegistry, } from './binding/authoritative-binding-store.js';
 export type { KnowledgeBindingRecord, KnowledgeBindingStatus, RegisterKnowledgeBindingInput, } from './binding/authoritative-binding-schema.js';
 /** KNW-03：Work 基线登记与投影校验内核，控制面经本入口接线。 */
-export { WorkBaselineError, recordWorkBaseline, getWorkBaseline, listWorkBaselineBindings, resolveRoleBinding, verifyProjectionIntegrity, resolveEdcAuthority, } from './baseline/work-baseline.js';
+export { WorkBaselineError, recordWorkBaseline, getWorkBaseline, listWorkBaselineBindings, resolveRoleBinding, verifyProjectionIntegrity, projectionOfWorkBaseline, projectionDigestOf, resolveEdcAuthority, } from './baseline/work-baseline.js';
 export type { WorkBaselineInput, WorkBaseline, WorkBaselineBindingInput, WorkBaselineBinding, WorkBaselineProjection, ProjectionIntegrityResult, EdcAuthority, } from './baseline/work-baseline.js';
 export declare class BindingRegistry {
     private readonly binds;

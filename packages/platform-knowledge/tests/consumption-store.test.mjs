@@ -45,7 +45,7 @@ test('v20: 全新库 user_version=20 且消费两张表齐备', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-consumption-fresh-'));
   const db = new DatabaseSync(createKnowledgeDb(root));
   try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 20);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 21);
     const names = db
       .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('revision_lifecycles','consumption_licenses') ORDER BY name")
       .all()
@@ -80,7 +80,7 @@ test('v20: v17 旧库（无消费两表）重开自动升到 20 且既有数据�
   try {
     const reader = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 20);
+      assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 21);
       const names = reader
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('revision_lifecycles','consumption_licenses') ORDER BY name")
         .all()

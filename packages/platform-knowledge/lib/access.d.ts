@@ -549,6 +549,8 @@ export interface HttpKnowledgeAccessOptions {
     serviceToken?: string;
     /** /receipt/apply 凭据：必须是签发时分配的 validator 执行实例（issuedTo 匹配由服务端裁决）。 */
     validatorToken?: string;
+    /** SM-05 / OPS-01：出站追踪 ID 取数（缺省不发送）——只放请求头，不改变主体与凭据语义。 */
+    correlationId?: () => string | undefined;
 }
 /** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
  *  主体放转发头不放请求体；服务端（headerIdentityAuthenticator）从连接派生主体与租户。

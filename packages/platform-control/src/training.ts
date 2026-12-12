@@ -9,6 +9,8 @@
  *  TrainingProject: DRAFT → REGISTERED → BASELINE_FROZEN → ACTIVE → (SUSPENDED ⇄ ACTIVE) → CLOSED | ABORTED
  *  TrainingRound:   PENDING → READY → RUNNING → REVIEW → ACCEPTED | INVALID | ABORTED（R0..R5 各一轮）
  *  RunArm:          PLANNED → BOUND → DISPATCHED → TERMINATED → SCORED
+ *  NOT_RUN（TRN-03）：未执行或交证缺项时的终态，轮次与臂都可落；它既不是通过也不是失败，
+ *  不接受评分、不进 ACCEPTED，下游闸按「未通过」自然阻断。
  *  前置闸（§3.2 约束）：R1←R0 ACCEPTED；R2←R1 结构验收 PASS；R3←R2 过程审计已出；
  *  R4←R3 分类 100% + H-09 部署门；R5←候选已激活发布 + H-06/H-07。
  *  INVALID 轮不进收敛曲线（台账标记 excludedFromCurve）；基线变化 = 另起新列（baselineVersion+1），
@@ -17,8 +19,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type TrainingProjectState = 'DRAFT' | 'REGISTERED' | 'BASELINE_FROZEN' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED' | 'ABORTED';
-export type TrainingRoundState = 'PENDING' | 'READY' | 'RUNNING' | 'REVIEW' | 'ACCEPTED' | 'INVALID' | 'ABORTED';
-export type ArmState = 'PLANNED' | 'BOUND' | 'DISPATCHED' | 'TERMINATED' | 'SCORED';
+export type TrainingRoundState = 'PENDING' | 'READY' | 'RUNNING' | 'REVIEW' | 'ACCEPTED' | 'INVALID' | 'NOT_RUN' | 'ABORTED';
+export type ArmState = 'PLANNED' | 'BOUND' | 'DISPATCHED' | 'TERMINATED' | 'SCORED' | 'NOT_RUN';
 export type RoundKind = 'R0' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5';
 export type ArmMode = 'OFF' | 'ON';
 
@@ -91,6 +93,8 @@ export interface RunArm {
   modelRuntimeBundleDigest?: string;
   /** FR-004 冻结项：评分器版本（脚本 digest），双臂必须相同。 */
   scorerVersion?: string;
+  /** TRN-03：NOT_RUN 落库原因码（未执行/缺证）；其他状态不写。 */
+  notRunReason?: string;
 }
 
 /** R3 六分类（需求书 FR-009：项目特例/业务误判/工具Bug/评分Bug/模板问题/可迁移方法）。
@@ -130,6 +134,66 @@ export interface ClassificationItemInput {
   now?: string;
 }
 
+/** 交证缺项的稳定原因码：缺任一项时轮次只能 NOT_RUN（不得判 PASS，也不得判 FAIL）。 */
+export const ROUND_ATTESTATION_INCOMPLETE = 'TRAINING_ROUND_ATTESTATION_INCOMPLETE';
+
+/** 交证字段键（缺项清单按此顺序逐条列出，前端与测试共用同一口径）。 */
+export const ROUND_ATTESTATION_FIELDS = [
+  'armInputDigests.off',
+  'armInputDigests.on',
+  'executionEnvironment',
+  'masterIsolation',
+  'scoreDenominator',
+  'conclusion',
+] as const;
+export type RoundAttestationField = typeof ROUND_ATTESTATION_FIELDS[number];
+
+/** 轮次交证（TRN-03）：两臂输入摘要、执行环境、母本隔离标记、评分分母与结论。
+ *  需求原文「四项均按原票取证；任一未跑标 NOT_RUN 并阻断相应验收」，缺证不可认定达到 90%。 */
+export interface RoundAttestation {
+  /** 两臂输入摘要：OFF 臂与 ON 臂各一份（同一输入清单的指纹）。 */
+  armInputDigests?: { off?: string; on?: string };
+  /** 执行环境标识（节点/环境名）。 */
+  executionEnvironment?: string;
+  /** 母本隔离标记：只有 ISOLATED 算交证齐备（SHARED 等于未隔离）。 */
+  masterIsolation?: 'ISOLATED' | 'SHARED';
+  /** 评分分母（参与评分的样本数）。 */
+  scoreDenominator?: number;
+  /** 本轮结论（人读文本，按原票判据写）。 */
+  conclusion?: string;
+}
+
+/** 空白判定：台账来自 JSON，字段缺失时是 undefined，先判类型。 */
+const isBlankText = (value: unknown): boolean => typeof value !== 'string' || value.trim() === '';
+
+/** 交证缺项清单：空数组 = 齐备可判 PASS；逐项按 ROUND_ATTESTATION_FIELDS 顺序列出。 */
+export function attestationMissingOf(attestation: RoundAttestation | undefined): RoundAttestationField[] {
+  const missing: RoundAttestationField[] = [];
+  const digests = attestation?.armInputDigests;
+  if (isBlankText(digests?.off)) missing.push('armInputDigests.off');
+  if (isBlankText(digests?.on)) missing.push('armInputDigests.on');
+  if (isBlankText(attestation?.executionEnvironment)) missing.push('executionEnvironment');
+  if (attestation?.masterIsolation !== 'ISOLATED') missing.push('masterIsolation');
+  const denominator = attestation?.scoreDenominator;
+  if (typeof denominator !== 'number' || !Number.isInteger(denominator) || denominator <= 0) {
+    missing.push('scoreDenominator');
+  }
+  if (isBlankText(attestation?.conclusion)) missing.push('conclusion');
+  return missing;
+}
+
+/** 轮次交证的判定结论：齐备 = PASS；缺项 = NOT_RUN（阻断，既不是通过也不是失败）。 */
+export interface RoundAttestationVerdict {
+  roundId: string;
+  verdict: 'PASS' | 'NOT_RUN';
+  /** 缺项清单；PASS 时为空数组。 */
+  missing: RoundAttestationField[];
+  /** 判定后的轮次状态（缺项时已落 NOT_RUN）。 */
+  state: TrainingRoundState;
+  /** 缺项时的稳定原因码。 */
+  reasonCode?: typeof ROUND_ATTESTATION_INCOMPLETE;
+}
+
 export interface TrainingRound {
   roundId: string;
   projectId: string;
@@ -149,6 +213,10 @@ export interface TrainingRound {
   processAuditDone?: boolean;
   /** 判无效标记：不进收敛曲线，产物按轮归档不删除（§3.3）。 */
   excludedFromCurve?: boolean;
+  /** TRN-03 交证：缺项时该轮只能落 NOT_RUN（不改 PASS/FAIL 语义）。 */
+  attestation?: RoundAttestation;
+  /** TRN-03：NOT_RUN 的原因（未执行/缺证清单）；其他状态不写。 */
+  notRunReason?: string;
   stopEvents: string[];
   ledgerRef?: string;
   createdAt: string;
@@ -172,21 +240,26 @@ const PROJECT_TRANSITIONS: Record<TrainingProjectState, TrainingProjectState[]> 
   ABORTED: [],
 };
 const ROUND_TRANSITIONS: Record<TrainingRoundState, TrainingRoundState[]> = {
-  PENDING: ['READY', 'ABORTED'],
-  READY: ['RUNNING', 'ABORTED'],
-  RUNNING: ['REVIEW', 'ABORTED'],
-  REVIEW: ['ACCEPTED', 'INVALID'],
+  PENDING: ['READY', 'NOT_RUN', 'ABORTED'],
+  READY: ['RUNNING', 'NOT_RUN', 'ABORTED'],
+  RUNNING: ['REVIEW', 'NOT_RUN', 'ABORTED'],
+  REVIEW: ['ACCEPTED', 'INVALID', 'NOT_RUN'],
   ACCEPTED: [],
   INVALID: [],
+  NOT_RUN: [],
   ABORTED: [],
 };
 const ARM_TRANSITIONS: Record<ArmState, ArmState[]> = {
-  PLANNED: ['BOUND'],
-  BOUND: ['DISPATCHED'],
-  DISPATCHED: ['TERMINATED'],
+  PLANNED: ['BOUND', 'NOT_RUN'],
+  BOUND: ['DISPATCHED', 'NOT_RUN'],
+  DISPATCHED: ['TERMINATED', 'NOT_RUN'],
   TERMINATED: ['SCORED'],
   SCORED: [],
+  NOT_RUN: [],
 };
+
+/** 可交证的轮次状态（未终态）；终态轮次（ACCEPTED/INVALID/ABORTED/NOT_RUN）拒判。 */
+const ROUND_OPEN_STATES: readonly TrainingRoundState[] = ['PENDING', 'READY', 'RUNNING', 'REVIEW'];
 
 export class TrainingError extends Error {
   constructor(readonly code: string) { super(code); }
@@ -604,6 +677,74 @@ export class TrainingLedger {
     r.stopEvents.push(event);
     this.save();
     return r;
+  }
+
+  // ── TRN-03 交证与 NOT_RUN ────────────────────────────────────────
+  /** 只读：当前交证的缺项清单（空 = 齐备）。 */
+  roundAttestationMissing(roundId: string): RoundAttestationField[] {
+    return attestationMissingOf(this.round(roundId).attestation);
+  }
+
+  /** 落交证并判定：两臂输入摘要、执行环境、母本隔离标记、评分分母与结论齐备 → PASS；
+   *  缺任一项 → 轮次落 NOT_RUN 终态并记 acceptance.attestation=NOT_RUN，返回缺项清单。
+   *  NOT_RUN 既不算通过也不算失败：不写 FAIL、不设 excludedFromCurve（那是 INVALID 的口径），
+   *  下游闸按「非 PASS / 非 ACCEPTED」自然阻断。只有未终态的轮次可交证（PENDING/READY/RUNNING/
+   *  REVIEW）；已 ACCEPTED/INVALID/ABORTED/NOT_RUN 一律拒判（零写入）——缺证轮不能事后补成 PASS。 */
+  roundAttest(roundId: string, attestation: RoundAttestation): RoundAttestationVerdict {
+    const r = this.round(roundId);
+    if (!ROUND_OPEN_STATES.includes(r.state)) {
+      throw new TrainingError(`TRAINING_ROUND_ATTESTATION_CLOSED:${r.state}`);
+    }
+    r.attestation = {
+      ...(attestation.armInputDigests !== undefined ? { armInputDigests: { ...attestation.armInputDigests } } : {}),
+      ...(attestation.executionEnvironment !== undefined ? { executionEnvironment: attestation.executionEnvironment } : {}),
+      ...(attestation.masterIsolation !== undefined ? { masterIsolation: attestation.masterIsolation } : {}),
+      ...(attestation.scoreDenominator !== undefined ? { scoreDenominator: attestation.scoreDenominator } : {}),
+      ...(attestation.conclusion !== undefined ? { conclusion: attestation.conclusion } : {}),
+    };
+    const missing = attestationMissingOf(r.attestation);
+    if (missing.length === 0) {
+      r.acceptance['attestation'] = 'PASS';
+      this.save();
+      return { roundId, verdict: 'PASS', missing, state: r.state };
+    }
+    if (!ROUND_TRANSITIONS[r.state].includes('NOT_RUN')) {
+      throw new TrainingError(`TRAINING_ROUND_TRANSITION_INVALID:${r.state}->NOT_RUN`);
+    }
+    r.acceptance['attestation'] = 'NOT_RUN';
+    r.notRunReason = `${ROUND_ATTESTATION_INCOMPLETE}:${missing.join(',')}`;
+    r.state = 'NOT_RUN';
+    this.save();
+    return { roundId, verdict: 'NOT_RUN', missing, state: r.state, reasonCode: ROUND_ATTESTATION_INCOMPLETE };
+  }
+
+  /** 未执行即落 NOT_RUN（不伪造交证）：记原因码，轮次转 NOT_RUN 终态。 */
+  roundMarkNotRun(roundId: string, reason: string): TrainingRound {
+    const r = this.round(roundId);
+    if (r.state !== 'NOT_RUN') {
+      if (!ROUND_TRANSITIONS[r.state].includes('NOT_RUN')) {
+        throw new TrainingError(`TRAINING_ROUND_TRANSITION_INVALID:${r.state}->NOT_RUN`);
+      }
+      r.state = 'NOT_RUN';
+    }
+    r.notRunReason = reason;
+    this.save();
+    return { ...r, arms: r.arms.map((arm) => ({ ...arm })) };
+  }
+
+  /** 臂级 NOT_RUN：未执行或缺证的臂落 NOT_RUN 终态；此后不得评分（armScore 只接受 TERMINATED）。 */
+  armMarkNotRun(armId: string, reason: string): RunArm {
+    const arm = this.data.rounds.flatMap((r) => r.arms).find((a) => a.armId === armId);
+    if (!arm) throw new TrainingError('TRAINING_ARM_NOT_FOUND');
+    if (arm.state !== 'NOT_RUN') {
+      if (!ARM_TRANSITIONS[arm.state].includes('NOT_RUN')) {
+        throw new TrainingError(`TRAINING_ARM_TRANSITION_INVALID:${arm.state}->NOT_RUN`);
+      }
+      arm.state = 'NOT_RUN';
+    }
+    arm.notRunReason = reason;
+    this.save();
+    return { ...arm };
   }
   roundGet(roundId: string): TrainingRound { return { ...this.round(roundId), arms: this.round(roundId).arms.map((a) => ({ ...a })) }; }
   roundList(projectId?: string): TrainingRound[] {

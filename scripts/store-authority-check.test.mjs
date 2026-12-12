@@ -1,6 +1,6 @@
 // store-authority-check 自测：合成登记表的通过/失败路径、未决如实上报、布局校验，
-// 以及对真实登记表跑一次（当前 authority/writable 留空 → 不通过且有 PENDING，
-// 这是如实反映「已登记，未收口」的现状，不是缺陷）。写法参考 scripts/plan-ledger.test.mjs。
+// 以及对真实登记表跑一次（D1/D2 已定案，登记层 R1–R6 全部 PASS；常驻服务指向哪一份库属
+// 布局问题，由 --layout 取证，不在登记表规则里）。写法参考 scripts/plan-ledger.test.mjs。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -119,11 +119,23 @@ test('布局：服务指向权威库 → 通过；指向非权威库或未登记
     JSON.stringify(badFile.findings));
 });
 
-test('真实登记表：当前有未决项 → 不通过且存在 PENDING（如实反映现状）', () => {
+test('真实登记表：登记层 R1–R6 全部 PASS（D1 已定案，无未决）', () => {
   const raw = JSON.parse(readFileSync(join(ROOT, 'evidence', 'wp-02', 'store-authorities.json'), 'utf8'));
   const r = checkRegistry(raw);
-  assert.equal(r.ok, false, '当前登记表 authority/writable 留空，应当不通过');
-  const pending = r.findings.filter((f) => f.level === 'PENDING');
-  assert.ok(pending.length > 0, '应存在 PENDING');
-  assert.ok(pending.some((f) => f.rule === 'R5'), '应包含 R5 的逐份未决清单');
+  const bad = r.findings.filter((f) => f.level !== 'PASS').map((f) => `${f.rule}:${f.level}:${f.message}`).join('\n');
+  assert.equal(r.ok, true, `真实登记表应全部 PASS，实际未通过项：\n${bad}`);
+  // 未决只允许以 pendingDecisions 形式存在（如 D3 常驻服务指向），且必须写明状态，不能悄悄变成"已收口"。
+  const undecided = (raw.pendingDecisions ?? []).filter((d) => d.status !== 'decided');
+  assert.ok(undecided.every((d) => typeof d.id === 'string' && typeof d.question === 'string'),
+    `未决决策必须带 id 与 question：${JSON.stringify(undecided)}`);
+});
+
+test('真实登记表：权威库文件名与架构规范名一致（control.sqlite / knowledge.sqlite）', () => {
+  const raw = JSON.parse(readFileSync(join(ROOT, 'evidence', 'wp-02', 'store-authorities.json'), 'utf8'));
+  for (const klass of ['control', 'knowledge']) {
+    const authoritative = raw.stores.filter((s) => s.class === klass && s.authority === true);
+    assert.equal(authoritative.length, 1, `${klass} 类应恰有一份权威`);
+    assert.equal(authoritative[0].file, `${klass}.sqlite`, `${klass} 类权威应是规范名`);
+    assert.equal(authoritative[0].writable, true);
+  }
 });

@@ -22,6 +22,7 @@ import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identit
 import { dirname, join } from 'node:path';
 import { DEFAULT_DECISION_SWITCHES, resolveControlPgUrl, resolveKnowledgeStorePath, resolveStorePath, validateConfig, type Config } from './config.js';
 import { PlatformError } from './registry.js';
+import { currentCorrelation } from './observability.js';
 import { claimKnowledgeStoreOwnership } from './knowledge-ownership.js';
 import { regionReplicaAdmit } from './enterprise/region-topology.js';
 import type { PgConnection } from './pg/pg-connection.js';
@@ -353,6 +354,8 @@ export function configureControlService(service: PlatformControlService, config:
         ...(config.knowledgeServiceValidatorToken !== undefined
           ? { validatorToken: config.knowledgeServiceValidatorToken }
           : {}),
+        // SM-05 / OPS-01：按当前请求的追踪 ID 出站，知识服务在同一 ID 下记账。
+        correlationId: () => currentCorrelation()?.correlationId,
       }),
     );
     // 混合装配（常驻权威服务 + 本地只读快照源）：交互面（偏好/话题/发布/审核代理）走认证 HTTP，
@@ -387,6 +390,7 @@ export function configureControlService(service: PlatformControlService, config:
         ...(config.knowledgeServiceRouteToken !== undefined
           ? { serviceToken: config.knowledgeServiceRouteToken }
           : {}),
+        correlationId: () => currentCorrelation()?.correlationId,
       }),
     );
   }

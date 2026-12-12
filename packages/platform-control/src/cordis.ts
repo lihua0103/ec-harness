@@ -10,6 +10,7 @@ import { AuthorizationError, LocalOperatorPolicy, type Principal } from './polic
 import { devPrincipal } from './dev-accounts.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
+import { registerProcessCache } from './cache-registry.js';
 import { configureControlService, openControlStore, startControlRuntime, attachInProcessKnowledgeBinder, attachInProcessCrossRegionAdmission, attachInProcessCrossRegionBarrier } from './bootstrap.js';
 import { resolveRunBindingFile } from './knowledge-binding.js';
 import { TrainingLedger } from './training.js';
@@ -157,6 +158,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     // H01-01：文件回退按 runId 缓存并逐字校验——A 文件 + B 请求 → undefined，
     //  绝不跨 Run 串用；缓存不得绕过身份/scope/epoch/runId 校验。
     const fileBindingCache = new Map<string, { at: number; value: RunBindingResolution | undefined }>();
+    // ENT-04：把该缓存的清空函数登记到进程级登记表——资产退役清缓存时按此逐项执行。
+    registerProcessCache(() => fileBindingCache.clear());
     /** 文件回退缓存只做短时加速：绑定文件被重写/撤权后最多 30s 内必须重新读盘。 */
     const FILE_BINDING_TTL_MS = 30_000;
     const FILE_BINDING_CACHE_MAX = 512;

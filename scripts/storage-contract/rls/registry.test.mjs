@@ -46,11 +46,13 @@ const controlTables = extractTables(
     'collaboration/work-comment-schema.ts',
     'collaboration/work-share-store.ts',
     'cutover/rollback-window.ts',
+    'cutover/restore-drill.ts',
     'delivery/candidate-provenance-schema.ts',
     'delivery/delivery-facts-schema.ts',
     'delivery/handoff-schema.ts',
     'delivery/readiness-schema.ts',
     'enterprise/asset-catalog.ts',
+    'enterprise/asset-impact.ts',
     'enterprise/quota-governor.ts',
     'enterprise/region-topology.ts',
     'enterprise/release-compat-window.ts',
@@ -123,6 +125,17 @@ test('NEGATIVE_TEST_FILE_MISSING：负测清单里的文件不存在 → 违例'
   assert.equal(violations[0].rule, 'NEGATIVE_TEST_FILE_MISSING');
 });
 
+test('NEGATIVE_TEST_PATH_INVALID：绝对路径或跳出仓库根的负测路径 → 违例（防止填假路径）', () => {
+  for (const bad of ['C:/Windows/System32/drivers/etc/hosts', '../../outside.test.ts', '/etc/passwd', '  ', 42]) {
+    const { ok, violations } = checkRlsRegistry([entry('t', { rls: true, negativeTests: [bad] })], ['t']);
+    assert.equal(ok, false, `${JSON.stringify(bad)} 应判违例`);
+    assert.deepEqual(violations.map((v) => v.rule), ['NEGATIVE_TEST_PATH_INVALID'], JSON.stringify(violations));
+  }
+  // 仓库内相对路径（文件存在）仍然通过，规则不是把正常路径也拦掉。
+  const okEntry = entry('t', { rls: true, negativeTests: ['scripts/storage-contract/rls/registry-check.mjs'] });
+  assert.deepEqual(checkRlsRegistry([okEntry], ['t']), { ok: true, violations: [] });
+});
+
 test('DUPLICATE_ENTRY：同一表名登记多条 → 一条违例', () => {
   const { ok, violations } = checkRlsRegistry([entryKnown(), entry('known', { rls: false, reason: '重复条目' })], ['known']);
   assert.equal(ok, false);
@@ -153,6 +166,41 @@ test('静态对账：控制面登记表与源码 CREATE TABLE 一一对应（双
 test('静态对账：知识库登记表与源码 CREATE TABLE 一一对应（双向）', () => {
   assert.deepEqual(RLS_REGISTRY.knowledge.map((entryItem) => entryItem.table).sort(), knowledgeTables);
 });
+
+/** 从 PG 建库脚本里取 tenant_tables 数组的表名（PG 上真正 ENABLE ROW LEVEL SECURITY 的那批）。 */
+function pgTenantTables(relativeFile) {
+  const text = readFileSync(join(REPO_ROOT, relativeFile), 'utf8');
+  const start = text.indexOf('tenant_tables text[] := array[');
+  assert.ok(start >= 0, `${relativeFile} 里找不到 tenant_tables 数组`);
+  const block = text.slice(start, text.indexOf('];', start));
+  return [...block.matchAll(/'([a-z_][a-z0-9_]*)'/g)].map((match) => match[1]).sort();
+}
+
+for (const [storeKind, ddl] of [
+  ['control', 'packages/platform-control/pg/rls-policies.sql'],
+  ['knowledge', 'packages/platform-knowledge/pg/rls-policies.sql'],
+]) {
+  test(`静态对账：PG DDL 里启用 RLS 的表（${storeKind}）必须登记为 rls=true（双向）`, () => {
+    const ddlTables = pgTenantTables(ddl);
+    const registered = RLS_REGISTRY[storeKind].filter((entryItem) => entryItem.rls).map((entryItem) => entryItem.table).sort();
+    assert.ok(ddlTables.length > 0, `${ddl} 的 tenant_tables 不应为空`);
+    assert.deepEqual(registered.filter((table) => !ddlTables.includes(table)), [],
+      `${storeKind}：登记为 rls=true 但 PG DDL 没启用的表`);
+    assert.deepEqual(ddlTables.filter((table) => !registered.includes(table)), [],
+      `${storeKind}：PG DDL 已启用 RLS 但登记表未标 rls=true 的表（新增表漏登记即失败）`);
+  });
+
+  test(`负测路径齐备：${storeKind} 每个 rls=true 条目都有仓库内负测文件`, () => {
+    const enabled = RLS_REGISTRY[storeKind].filter((entryItem) => entryItem.rls);
+    assert.ok(enabled.length > 0, `${storeKind} 应有启用 RLS 的登记条目`);
+    for (const entryItem of enabled) {
+      assert.ok(Array.isArray(entryItem.negativeTests) && entryItem.negativeTests.length > 0,
+        `${entryItem.table} 缺少 negativeTests`);
+    }
+    assert.deepEqual(checkRlsRegistry(enabled, enabled.map((entryItem) => entryItem.table)), { ok: true, violations: [] },
+      '启用行的负测路径必须全部存在且是仓库内相对路径');
+  });
+}
 
 /** 合法的未启用条目夹具。 */
 function entryKnown() {

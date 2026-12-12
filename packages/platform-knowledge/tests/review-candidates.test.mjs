@@ -108,16 +108,16 @@ test('H03-04：插件过滤收窄——options.pluginId 只列该插件候选', 
   }
 });
 
-test('H03-04 租户闸：同 id 跨租户直写失败关闭（KNOWLEDGE_TENANT_CONFLICT，不静默覆盖）', () => {
+test('H03-04 租户闸：同 id 同修订跨租户各自成行（v21/STG-08），互不覆盖、跨租户读不到', () => {
   const { service, close } = makeService();
   try {
     service.capture(ctx(), receiptSeed('k-review-5'));
-    assert.throws(
-      () => service.capture(ctx({ orgId: 'other' }), receiptSeed('k-review-5')),
-      /KNOWLEDGE_TENANT_CONFLICT/,
-    );
-    // 原租户记录不受影响（仍是 revision 1）。
+    // STG-08：修订主键含租户命名空间后，第二个租户写同名同修订号不再撞键，也不静默覆盖第一条。
+    service.capture(ctx({ orgId: 'other' }), receiptSeed('k-review-5'));
     assert.equal(service.get(ctx(), 'k-review-5').revision, 1);
+    assert.equal(service.get(ctx({ orgId: 'other' }), 'k-review-5').revision, 1);
+    // 跨租户读不到：既没有行的租户拿不到别人的行，与不存在不可区分。
+    assert.throws(() => service.get(ctx({ orgId: 'third-party' }), 'k-review-5'), /KNOWLEDGE_NOT_FOUND/);
   } finally {
     close();
   }

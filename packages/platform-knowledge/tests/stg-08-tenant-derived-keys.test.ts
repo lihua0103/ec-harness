@@ -42,7 +42,9 @@ test('STG-08：新库四张派生表主键前置 org_id，region NOT NULL DEFAUL
     store.close();
     const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 20);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 21);
+      // v21：修订主键含租户命名空间（两个租户写同名同修订号各自成行）。
+      assert.deepEqual(pkColumns(db, 'knowledge_revisions'), ['org_id', 'region', 'id', 'revision']);
       for (const table of DERIVED_TABLES) {
         const pk = pkColumns(db, table);
         assert.equal(pk[0], 'org_id', `${table}: 主键第一列必须是 org_id（实际 ${pk.join(',')}）`);
@@ -91,6 +93,74 @@ test('STG-08：两个租户同 id/同自然键的数据互不覆盖', () => {
         const rows = db.prepare(`SELECT org_id FROM ${table} ORDER BY org_id`).all() as unknown as Array<{ org_id: string }>;
         assert.deepEqual(rows.map((row) => row.org_id), ['tenant-a', 'tenant-b'], `${table}: 同键数据应按租户各留一行`);
       }
+    } finally {
+      db.close();
+    }
+  });
+});
+
+/** 合成候选：normalizeDraft 能接受的最小共享记录（按租户与标题区分）。 */
+function tenantDraft(knowledgeId: string, orgId: string, region: string, title: string) {
+  return {
+    knowledgeId,
+    scope: 'shared' as const,
+    kind: 'technical_method' as const,
+    title,
+    problemSignal: '合成信号',
+    cause: '合成原因',
+    method: `${title}正文`,
+    scenarios: ['场景A'],
+    edc: [],
+    topics: ['synthetic'],
+    preconditions: [],
+    notApplicable: [],
+    counterexamples: [],
+    sources: [],
+    claims: [],
+    orgId,
+    region,
+  };
+}
+
+test('STG-08：两个租户写同名知识 ID 且同修订号都成功，各自按租户读回正确，跨租户读不到', () => {
+  withRoot((root) => {
+    const path = join(root, 'knowledge.sqlite');
+    const store = new KnowledgeStore(path);
+    try {
+      const first = store.insert(tenantDraft('k-shared-name', 'tenant-a', 'r-a', '甲方法'), 0);
+      const second = store.insert(tenantDraft('k-shared-name', 'tenant-b', 'r-b', '乙方法'), 0);
+      assert.equal(first.revision, 1, '租户 A 的首个修订号是 1');
+      assert.equal(second.revision, 1, '同名知识在租户 B 也从修订号 1 起，不与 A 撞键');
+      // 各自按租户读回自己那一行（正文不串）。
+      assert.equal(store.get('k-shared-name', 1, { orgId: 'tenant-a', region: 'r-a' })?.title, '甲方法');
+      assert.equal(store.get('k-shared-name', 1, { orgId: 'tenant-b', region: 'r-b' })?.title, '乙方法');
+      assert.equal(store.get('k-shared-name', undefined, { orgId: 'tenant-b', region: 'r-b' })?.title, '乙方法');
+      // 跨租户读不到：第三个租户没有该知识，也不许拿到别人的行。
+      assert.equal(store.get('k-shared-name', 1, { orgId: 'tenant-c', region: 'r-c' }), undefined);
+      assert.equal(store.scoped('demo', undefined, { orgId: 'tenant-c', region: 'r-c' }).length, 0);
+      // 同租户各自可见一条（scope=shared 对同租户可见）。
+      assert.deepEqual(
+        store.scoped('demo', undefined, { orgId: 'tenant-a', region: 'r-a' }).map((row) => row.title),
+        ['甲方法'],
+      );
+      // 第二个租户写新修订长在它自己的命名空间里，不影响 A。
+      const advanced = store.insert(tenantDraft('k-shared-name', 'tenant-b', 'r-b', '乙方法 v2'), 1);
+      assert.equal(advanced.revision, 2);
+      assert.equal(store.get('k-shared-name', undefined, { orgId: 'tenant-a', region: 'r-a' })?.revision, 1);
+      assert.equal(store.get('k-shared-name', undefined, { orgId: 'tenant-b', region: 'r-b' })?.revision, 2);
+    } finally {
+      store.close();
+    }
+    const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+    try {
+      const rows = db
+        .prepare("SELECT org_id, region, id, revision FROM knowledge_revisions WHERE id='k-shared-name' ORDER BY org_id, revision")
+        .all() as unknown as Array<{ org_id: string; region: string; id: string; revision: number }>;
+      assert.deepEqual(
+        rows.map((row) => [row.org_id, row.region, row.revision]),
+        [['tenant-a', 'r-a', 1], ['tenant-b', 'r-b', 1], ['tenant-b', 'r-b', 2]],
+        '同名知识按租户命名空间各自成行（主键含 org_id/region）',
+      );
     } finally {
       db.close();
     }
@@ -164,11 +234,26 @@ test('STG-08：v18 旧库迁移后行数保留、租户按修订回填、审计�
     } finally {
       store.close();
     }
-    // 迁移必须幂等：以 v19 再次打开不应重建表或丢行。
+    // 迁移必须幂等：以当前版本再次打开不应重建表或丢行。
     new KnowledgeStore(path).close();
     const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
     try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 20);
+      assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), 21);
+      assert.deepEqual(pkColumns(db, 'knowledge_revisions'), ['org_id', 'region', 'id', 'revision']);
+      // v21 无损升级：原列值如实保留——有归属的沿用，归属不明的 NULL 行进「未声明」隔离命名空间，
+      // 绝不推定为某个租户（尤其不能变成 'default' 冒充归属）。
+      const revisions = db
+        .prepare('SELECT org_id, region, id FROM knowledge_revisions ORDER BY id')
+        .all() as unknown as Array<{ org_id: string; region: string; id: string }>;
+      assert.deepEqual(
+        revisions.map((row) => [row.id, row.org_id, row.region]),
+        [['legacy-shared', '', ''], ['legacy-tenant', 'acme', 'eu']],
+        '旧修订行不丢、非空租户原样沿用、归属不明的行落未声明命名空间',
+      );
+      const isolated = db
+        .prepare("SELECT value FROM knowledge_audit_meta WHERE key='knowledge_revisions_unscoped_isolated'")
+        .get() as unknown as { value: string } | undefined;
+      assert.equal(Number(isolated?.value), 1, '归属不明而被隔离的行数留在审计元数据里供运维处置');
       for (const table of DERIVED_TABLES) assert.equal(pkColumns(db, table)[0], 'org_id');
       const events = db.prepare('SELECT org_id, region, sequence FROM knowledge_events ORDER BY sequence').all() as unknown as Array<{
         org_id: string;

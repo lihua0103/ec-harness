@@ -60,7 +60,9 @@ import { applyAssetCatalogSchema } from './enterprise/asset-catalog.js';
 import { applySloTargetsSchema } from './enterprise/slo-targets.js';
 import { applyReleaseCompatSchema } from './enterprise/release-compat-window.js';
 import { applyRollbackWindowSchema } from './cutover/rollback-window.js';
+import { applyRestoreDrillSchema } from './cutover/restore-drill.js';
 import { applyRetentionPolicySchema } from './ops/retention-policy.js';
+import { applyAssetImpactSchema } from './enterprise/asset-impact.js';
 import { applyIntegrationConnectorSchema } from './integration/connector-store.js';
 import { applyIntegrationWriteLedgerSchema } from './integration/pg-write-ledger.js';
 import { applyRegionTopologySchema } from './enterprise/region-topology.js';
@@ -1037,14 +1039,19 @@ function applyLevel9(db: DatabaseSync): void {
   )`);
 }
 
-/** 第 10 级整体入口：schema 收口（FAL-10 发布撤回水位 + 回退窗口、保留策略、集成连接器与外部写入台账）。
- *  五个 apply 均为 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
+/** 第 10 级整体入口：schema 收口（FAL-10 发布撤回水位 + 回退窗口、演练登记、保留策略、
+ *  集成连接器与外部写入台账、资产影响处置动作）。
+ *  各 apply 均为 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
 function applyLevel10(db: DatabaseSync): void {
   applyReleaseWithdrawalSchema(db);
   applyRollbackWindowSchema(db);
+  // OPS-03：写切换放行闸的演练登记（新环境须有「演练通过」记录才允许切写）。
+  applyRestoreDrillSchema(db);
   applyRetentionPolicySchema(db);
   applyIntegrationConnectorSchema(db);
   applyIntegrationWriteLedgerSchema(db);
+  // ENT-04：资产退役/换版的影响清单逐项处置动作（挂起/清缓存/待重做各留一行）。
+  applyAssetImpactSchema(db);
   // PLT-13 / PRJ-07：原先懒建的两张表（幂等 UNKNOWN 审计行、用户当前项目偏好）收进第 10 级建表源。
   applyLazyCreatedTables(db);
 }
