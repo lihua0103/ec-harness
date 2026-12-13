@@ -583,7 +583,7 @@
     "docStatus": "未实现",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-control/src/identity/tenant-channel.ts:183, packages/platform-identity/src/enterprise/assertion.ts:1, packages/platform-control/tests/tenant-channel.test.ts:53",
-    "gap": "内核（B1–B8 准入门 + 受信断言拒错受众/过期/本地回落）齐全，但缺真实受信 IdP（B1 测试租户、2 个测试身份、Ed25519 签发与密钥托管）及目标环境逐项关闭证据，实证状态仍 BLOCKED。",
+    "gap": "内核（B1–B8 准入门 + 受信断言拒错受众/过期/本地回落）齐全，但缺真实受信 IdP（B1 测试租户、2 个测试身份、Ed25519 签发与密钥托管）及目标环境逐项关闭证据，实证状态仍 BLOCKED。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "真实多人、真实租户或项目试点开放前须接入受信 IdP/网关并关闭 DEV-D03 B1–B8 的对应阻断；企业模式只接受受信断言",
     "acceptance": "逐项留目标环境证据；缺断言、错误受众、过期断言及本地身份回落都被拒。架构冻结时实证状态仍为 BLOCKED"
   },
@@ -595,7 +595,7 @@
     "docStatus": "未实现",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-identity/src/enterprise/revocation.ts:1, packages/platform-identity/tests/enterprise-identity.test.ts:150, packages/platform-control/tests/tenant-channel.test.ts:100",
-    "gap": "撤权账本、在途 Run 停步封存内核齐全，但企业项目目录与真实 IdP 未接（I3 差距），撤权来源与在途停止只能在合成目录下取证。",
+    "gap": "撤权账本、在途 Run 停步封存内核齐全，但企业项目目录与真实 IdP 未接（I3 差距），撤权来源与在途停止只能在合成目录下取证。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "项目成员与撤权通道来自企业项目目录；撤权立即影响后续取用；发起人在 Run 进行中被撤权时，Run 做完当前步骤后停止，产物封存但不放行。撤权切断新取用、派发、下载与交付，当前原子步骤封存后停止；该门适用于首次真实多人/租户开放",
     "acceptance": "撤权后的下一次取用被拒；在途 Run 的停止与封存各有一例（I3 差距：真实 IdP 未接）。重放旧绑定、已排队请求和缓存命中均不能取得新内容；历史来源记录保留"
   },
@@ -907,7 +907,7 @@
     "docStatus": "未实现",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-control/src/isolation/isolation-evidence.ts:161, packages/platform-control/src/isolation/isolation-evidence-service.ts:33, packages/platform-control/tests/isolation-evidence.test.ts:60",
-    "gap": "低权账户/NTFS ACL/Job Object 三项探针、判定与落库齐备，但缺目标节点真实取证：需在真实 Windows 多用户节点跑出三项实机证据，并完成跨用户读缓存/作业目录与跨角色受限输入的实机拒绝演练。",
+    "gap": "低权账户/NTFS ACL/Job Object 三项探针、判定与落库齐备，但缺目标节点真实取证：需在真实 Windows 多用户节点跑出三项实机证据，并完成跨用户读缓存/作业目录与跨角色受限输入的实机拒绝演练。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "基线隔离组合落地并取证：低权账户、NTFS ACL、Job Object。首次真实多人、租户或处理真实正文前，必须在目标节点证明身份、目录、文件、子进程和凭据隔离",
     "acceptance": "三项在目标环境各有取证记录；junction 与独立进程不算沙箱（隔离未达基线，架构 §7.1 A-07）。跨用户读取缓存/作业目录及跨角色访问受限输入分别被拒，撤销后禁止再派发"
   },
@@ -919,7 +919,7 @@
     "docStatus": "部分",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-control/src/isolation/container-runtime.ts:49, packages/platform-control/src/isolation/container-pilot.ts:59, packages/platform-control/tests/isolation-container.test.ts:41, docs/ISO-02-CONTAINER-ISOLATION-EVALUATION-20261213.md:1",
-    "gap": "评估报告已出（docs/ISO-02-CONTAINER-ISOLATION-EVALUATION-20261213.md）；本机 2026-12-13 实跑探测 kind=none、试点 UNVERIFIED（无 docker/podman/WSL）。剩余纯环境：目标节点安装运行时并跑真实试点与三项反向拒绝演练（NOT_RUN）。",
+    "gap": "评估报告已出（docs/ISO-02-CONTAINER-ISOLATION-EVALUATION-20261213.md）；本机 2026-12-13 实跑探测 kind=none、试点 UNVERIFIED（无 docker/podman/WSL）。剩余纯环境：目标节点安装运行时并跑真实试点与三项反向拒绝演练（NOT_RUN）。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "容器或虚拟机隔离评估与试点",
     "acceptance": "评估报告与试点结论各一"
   },
@@ -1433,9 +1433,9 @@
     "priority": "P2",
     "batch": "B4",
     "docStatus": "部分",
-    "verdict": "ENV_BLOCKED",
-    "evidence": "packages/platform-knowledge/src/applicability/edc-family-adapters.ts:1, packages/platform-knowledge/tests/edc-family-adapters.test.mjs:1, fixtures/trn-04/edc-family-adapter-cases.json, scripts/trn-04-edc-adapter-round.mjs:1, evidence/s6/trn-04-edc-adapter-round-20261213.json, packages/platform-knowledge/src/applicability/edc-adapter.ts:1",
-    "gap": "第二 EDC 族（taimei）具体适配器已落地：族特有归一名、字段别名（systemName/系统名称/系统、applicability/适用族、旧系统/legacyEdc）、适用性规则与字段映射报告；夹具驱动一轮训练 21/21 一致（fixtures/trn-04/edc-family-adapter-cases.json、evidence/s6/trn-04-edc-adapter-round-20261213.json）。剩余：真实数据跑通一轮训练（ENV_BLOCKED）。",
+    "verdict": "CODE_DONE",
+    "evidence": "packages/platform-knowledge/src/applicability/edc-family-adapters.ts:1, packages/platform-knowledge/tests/edc-family-adapters.test.mjs:1, fixtures/trn-04/edc-family-adapter-cases.json, scripts/trn-04-edc-adapter-round.mjs:1, evidence/s6/trn-04-edc-adapter-round-20261213.json, packages/platform-knowledge/src/applicability/edc-adapter.ts:1, scripts/trn-04-edc-adapter-round.mjs:1, evidence/s6/trn-04-edc-adapter-round-20261213.json",
+    "gap": "第二 EDC 族（taimei）具体适配器与一轮训练已完成：夹具 21/21 一致，且每张适用性卡再过一遍 KnowledgeService 同款收窄注册表，两层结论一致（fixtures/trn-04/edc-family-adapter-cases.json、evidence/s6/trn-04-edc-adapter-round-20261213.json）。真实批次联验受授权数据约束：需获授权合成批次后在目标环境重跑同一脚本（用户规则禁读临床数据）。",
     "requirement": "多 EDC 适配迭代（承接训练系统工单 P3-P2）",
     "acceptance": "第二个 EDC 族跑通一轮训练（P3-P2 未开发，架构 §7.2）"
   },
@@ -1447,7 +1447,7 @@
     "docStatus": "已实现",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-control/src/training/arm-comparison-protocol.ts:28, packages/platform-control/src/training/arm-comparison-protocol.ts:189, packages/platform-control/tests/arm-comparison-protocol.test.ts, evidence/s6/trn-05-arm-comparison-20261212.md",
-    "gap": "协议（第三臂 fixed-script、五类锁定字段、逐臂报告）已实现并有用例；20 轮真实联验未执行（NOT_RUN），不得宣称改善，需真实合成批次、已批预算与独立评分端，见 evidence/s6/trn-05-arm-comparison-20261212.md",
+    "gap": "协议（第三臂 fixed-script、五类锁定字段、逐臂报告）已实现并有用例；20 轮真实联验未执行（NOT_RUN），不得宣称改善，需真实合成批次、已批预算与独立评分端，见 evidence/s6/trn-05-arm-comparison-20261212.md 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "B1a 固定夹具只检验合著编排。B1b 服务绑定上线后，在同一批合成项目上比较合著与既有单 Run 贴帽方式，每臂不少于 20 轮；锁数据、应用、预算、模型策略与知识版本，评分端隔离母本及臂标识。在有确定规则的代表任务补一项预写固定脚本参照，和单角色 AI、多角色 AI 使用同输入、工具版本与交付标准，单独报告，不改变原每臂样本量",
     "acceptance": "联验记录含两臂 QC 缺陷数、人工纠正率、token 与耗时、样本和失败数，按预登记判据给出改善或收回。夹具、样本不足或证据缺失均不得宣称改善；无可测改善收回该交付类型的合著队形。另报告固定脚本与单/多角色对缺证识别、选工具正确性、合规改策、定向修复及成本的对照，按独立评分标准检验。无改善或只重复预写路径须如实记录，不推断智能增益"
   },
@@ -1771,7 +1771,7 @@
     "docStatus": "部分",
     "verdict": "ENV_BLOCKED",
     "evidence": "scripts/store-authority-check.mjs:1, scripts/start-control.ps1:1, scripts/restart-control-3096.ps1:1, scripts/start-all-services.ps1:71, scripts/supervise-services.ps1:37, evidence/wp-02/store-authorities-layout-20261212.md:76, evidence/wp-02/store-authorities-layout-20261213.txt, scripts/store-authority-check.test.mjs:122",
-    "gap": "D3 配置已收口：仓库内 scripts/start-control.ps1 缺省不传 --store（→ <DSH_HOME>/platform/control.sqlite），start-all-services 与 supervise 已改委托；布局 L1 常驻控制面 PASS、L2 PASS（evidence/wp-02/store-authorities-layout-20261213.txt）。剩余纯运行态/治理：常驻 3096 需重启后才实际切库；隔离环境 native-workbench 的 L1 口径（scope primary|isolated）待负责人裁定，整命令仍 EXIT=1，未加豁免。",
+    "gap": "D3 配置已收口：仓库内 scripts/start-control.ps1 缺省不传 --store（→ <DSH_HOME>/platform/control.sqlite），start-all-services 与 supervise 已改委托；布局 L1 常驻控制面 PASS、L2 PASS（evidence/wp-02/store-authorities-layout-20261213.txt）。剩余纯运行态/治理：常驻 3096 需重启后才实际切库；隔离环境 native-workbench 的 L1 口径（scope primary|isolated）待负责人裁定，整命令仍 EXIT=1，未加豁免。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "开发环境分别收口控制面与知识服务各自重复的权威副本，明确每一物理库的归属、锁与恢复路径",
     "acceptance": "每一服务恰有一个可写权威，控制与知识保有不同写者职责；副本不具备生产写入权或故障兜底资格"
   },
@@ -2070,8 +2070,8 @@
     "batch": "B2",
     "docStatus": "待核实",
     "verdict": "ENV_BLOCKED",
-    "evidence": "packages/platform-control/src/enterprise/tenant-directory.ts:100, packages/platform-identity/src/enterprise/tenant-directory.ts:141, packages/platform-control/src/identity/tenant-channel.ts:21",
-    "gap": "缺接真实企业目录/IdP 的试点条件：B1–B8 阻断关闭证据为空，服务账户、运维分权、权限收回与异常身份恢复未在真实目录上验证。",
+    "evidence": "packages/platform-control/src/enterprise/tenant-directory.ts:100, packages/platform-identity/src/enterprise/tenant-directory.ts:141, packages/platform-control/src/identity/tenant-channel.ts:21, scripts/ent-01-tenant-lifecycle-drill.mjs:1, evidence/s6/ent-01-tenant-lifecycle-20261213.json",
+    "gap": "代码侧与合成生命周期演练已齐：两租户、同名项目/修订复合键、四类主体（员工/服务/外部协作人/运维代理）、撤权后读缓存/排队请求/在途 Run 处置 38/38（scripts/ent-01-tenant-lifecycle-drill.mjs、evidence/s6/ent-01-tenant-lifecycle-20261213.json）。剩余纯环境：真实企业目录/IdP 试点，验证服务账户、运维分权、权限收回与异常身份恢复；外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "租户目录将企业、组织单位、Sponsor、项目及成本中心映射到受控身份域。新租户需登记所有者、数据分类、地域、预算和授权来源；启用、调岗、撤权、停用、导出或删除均有版本及责任人。沿用企业 SSO/成员目录，分离员工、服务、外部协作人与运维代理",
     "acceptance": "用两个租户、同名项目/修订及多岗用户走完整生命周期；在读缓存、下载、交互回答和运行中撤权后阻拦后续动作。试点接真实目录前先验服务账户、运维分权、权限收回与异常身份恢复"
   },
@@ -2083,7 +2083,7 @@
     "docStatus": "待核实",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-control/src/enterprise/region-topology.ts:185, packages/platform-control/src/enterprise/region-topology.ts:198, packages/platform-control/tests/enterprise-region-quota.test.ts:4",
-    "gap": "缺真实多区域拓扑演练条件：未在真实故障域注入实例/写主失联、未记录实测切换时长，异地正文与备份演练尚无数据驻留批准。",
+    "gap": "缺真实多区域拓扑演练条件：未在真实故障域注入实例/写主失联、未记录实测切换时长，异地正文与备份演练尚无数据驻留批准。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "每个 region 有本地控制、知识、索引、执行和日志/备份边界，明确每类数据的唯一权威写者与可切换的备用节点。跨故障域部署无状态入口和受管 worker，切换以租约/时代号隔离旧写者；跨区域副本仍需单独取得权利",
     "acceptance": "在目标拓扑注入实例、写主和故障域失联，核验在途任务分别继续、封存或 UNKNOWN；同一权威无双写、回执无重复、旧 worker 无权提交。记录实测切换时长；涉及异地正文和备份的演练须先获数据驻留批准"
   },
@@ -2095,7 +2095,7 @@
     "docStatus": "部分",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-runtime/src/delivery/workload-queues.ts:1, packages/platform-runtime/tests/workload-queues.test.ts:1, scripts/ent-03-workload-queue.mjs:1, evidence/s6/ent-03-workload-queue-20261213.json, packages/platform-control/src/enterprise/quota-governor.ts:154",
-    "gap": "代码侧已补齐：交互/批处理各自独立容量池与分租户轮转排队，输出每类与每租户 p95 等待、饿死率、资源占用（workload-queues.ts）；9 例单测；scripts/ent-03-workload-queue.mjs 合成容量试验四项 SLO 全 PASS（evidence/s6/ent-03-workload-queue-20261213.json）。剩余纯环境：目标环境真实多租户混合/突发负载与资源占用实测。",
+    "gap": "代码侧已补齐：交互/批处理各自独立容量池与分租户轮转排队，输出每类与每租户 p95 等待、饿死率、资源占用（workload-queues.ts）；9 例单测；scripts/ent-03-workload-queue.mjs 合成容量试验四项 SLO 全 PASS（evidence/s6/ent-03-workload-queue-20261213.json）。剩余纯环境：目标环境真实多租户混合/突发负载与资源占用实测。接线判定：容量模型保持离线（证据 wiringDecision），在线准入与背压由 quota-governor 的 quotaAdmit/quotaRelease/fairShareOrder 承担，不在派发路径重复扣配额；外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "按租户/组织、工作负载类别、模型池与区域设置配额、公平调度和背压。交互、验证、批量摄取与学习可分别排队；预留角色 Run、模型并发/token、工具和存储容量，保留安全/撤回等关键调用能力",
     "acceptance": "以并发活跃用户、Work 到达率、每 Work 扇出、平均/峰值 token、检索 QPS 和索引写入率计算容量。在多租户混合/突发负载下报告分租户排队与 p95、饿死率、资源占用，超配者受限且低负载租户在其服务等级内获服务。达不到经批准曲线不得扩量。B2 先进行单区综合容量与背压试验，B3 规模化开放前验公平队列及独立验证资源池"
   },
@@ -2131,7 +2131,7 @@
     "docStatus": "待核实",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-control/src/enterprise/slo-targets.ts:1, packages/platform-control/src/enterprise/slo-drills.ts:1, scripts/drill-backup-restore.cjs:1",
-    "gap": "缺目标环境实测条件：故障切换计时、恢复时长、实测丢失窗口与 SLO 影响未在真实环境跑过（备份恢复脚本自述真实环境 NOT_RUN）。",
+    "gap": "缺目标环境实测条件：故障切换计时、恢复时长、实测丢失窗口与 SLO 影响未在真实环境跑过（备份恢复脚本自述真实环境 NOT_RUN）。 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "按服务和数据等级声明 SLI/SLO、采样窗口、错误预算、RPO/RTO 与负责人。演练持久库、区域内工件、密钥/审计锚点、索引重建及撤回墓碑恢复；服务预案区分主故障、身份源不可用与区域失联",
     "acceptance": "在目标环境计时执行故障切换与无污染恢复，逐项核对事实水位、工件摘要、授权、撤回索引和新写入；报告实测丢失窗口、恢复时长与 SLO 影响。阈值未经批准时报观测值及缺口，不得以设计容量或合成演练签生产 SLO"
   },
@@ -2142,8 +2142,8 @@
     "batch": "B3",
     "docStatus": "待核实",
     "verdict": "ENV_BLOCKED",
-    "evidence": "packages/platform-control/src/enterprise/cost-center.ts:60, packages/platform-control/src/integration/usage-reconciliation.ts:1, packages/platform-control/src/enterprise/cost-center.ts:94",
-    "gap": "缺真实供应方账单与扩量后租户实耗核对条件：少报用量、取消/重试的对账只在合成台账验证，未接真实计量/SIEM 与供应商账单。",
+    "evidence": "packages/platform-control/src/enterprise/cost-center.ts:60, packages/platform-control/src/integration/usage-reconciliation.ts:1, packages/platform-control/src/enterprise/cost-center.ts:94, scripts/ent-07-usage-reconciliation-drill.mjs:1, evidence/s6/ent-07-usage-reconciliation-20261213.json",
+    "gap": "缺真实供应方账单与扩量后租户实耗核对条件：少报用量、取消/重试的对账只在合成台账验证，未接真实计量/SIEM 与供应商账单。本机合成演练 38/38：取消、重试、少报分别对账，重复上报不重复计费，缺报保留 UNKNOWN（scripts/ent-07-usage-reconciliation-drill.mjs、evidence/s6/ent-07-usage-reconciliation-20261213.json）；外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "按租户、项目、Work、角色和模型版本归集可观测用量、工具/验证成本、排队/服务延迟、故障和召回。成本中心对账预算、预留、实耗与退还，接入告警、审计和工单；日志、指标及追踪按租户与区域最小化脱敏",
     "acceptance": "对一次取消、重试及供应方少报用量分别核对预算/账单/追踪 ID，不重复计费，缺报保留 UNKNOWN。限额前后观测告警与调度反应；SRE 能从受限追踪定位瓶颈，其他租户无法从日志推断项目或知识内容。B2 验基础计量与告警，B3 以扩量后的租户实耗及同批交付质量证明可对账"
   },
@@ -2154,8 +2154,8 @@
     "batch": "B2",
     "docStatus": "待核实",
     "verdict": "ENV_BLOCKED",
-    "evidence": "packages/platform-control/src/enterprise/release-compat-window.ts:1, scripts/upgrade-gate.mjs:1, scripts/release-staging-drill.mjs:1",
-    "gap": "缺旧客户端/旧 Run 并存的升级—灰度停止—回滚演练与获准试点受众（WP-18 记 NOT_RUN），切换前所需兼容证据尚未取得。",
+    "evidence": "packages/platform-control/src/enterprise/release-compat-window.ts:1, scripts/upgrade-gate.mjs:1, scripts/release-staging-drill.mjs:1, scripts/ent-08-upgrade-rollback-drill.mjs:1, evidence/s6/ent-08-upgrade-rollback-20261213.json",
+    "gap": "缺旧客户端/旧 Run 并存的升级—灰度停止—回滚演练与获准试点受众（WP-18 记 NOT_RUN），切换前所需兼容证据尚未取得。本机合成演练 33/33：兼容窗、升级门禁、灰度停止、回滚不改写 PG 新事实、紧急封禁即时阻断（scripts/ent-08-upgrade-rollback-drill.mjs、evidence/s6/ent-08-upgrade-rollback-20261213.json）；外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "将 API/事件/schema、模型路由、策略、索引、工具、知识和数据库变更纳入兼容窗与分批发布。获批准的试点受众先行，逐级扩量按技术指标、知识质量、权限负测与错误预算判定；退回指针、紧急封禁及数据迁移回退分开执行",
     "acceptance": "用旧客户端/旧 Run 与新版本并存演练一次升级、灰度停止和回滚；验证已冻结引用和在途兼容、紧急封禁即时拒读、PG 新事实没有被旧快照覆盖。无获准受众、兼容证据或回退演练时禁止正式切换"
   },
@@ -2455,7 +2455,7 @@
     "docStatus": "无状态列",
     "verdict": "ENV_BLOCKED",
     "evidence": "packages/platform-identity/src/enterprise/admission.ts:38, packages/platform-control/src/enterprise/admission-port.ts:28, packages/platform-control/tests/platform-core-cluster.test.ts:178",
-    "gap": "缺目标环境真实取证：七门（身份断言、成员撤权、执行隔离、租户复合键、服务认证、审计、恢复）与跨区所有者授权、数据驻留许可均无真实环境证据，准入保持未配置即拒",
+    "gap": "缺目标环境真实取证：七门（身份断言、成员撤权、执行隔离、租户复合键、服务认证、审计、恢复）与跨区所有者授权、数据驻留许可均无真实环境证据，准入保持未配置即拒 外部依赖清单见 docs/ENV-BLOCKERS-EXTERNAL-DEPENDENCIES-20261213.md。",
     "requirement": "开放以实际数据、主体、受众和驻留边界触发。真实多人或真实租户须先通过身份、成员撤权、执行隔离、租户复合键、服务认证、审计及恢复门。跨 Sponsor、跨区域另须取得所有者授权和目的地区域准入",
     "acceptance": "在目标环境分别取真实断言、双主体越权、撤权、执行隔离、同名键隔离、灾备恢复证据；跨域另检授权、数据驻留和撤回传播。任一缺证保留关闭并列阻断原因（见第 7 章 R13）"
   },

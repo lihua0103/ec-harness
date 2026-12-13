@@ -82,6 +82,24 @@ const evidence = {
   capturedAt: '2026-12-13',
   scope: '本机合成容量试验：验证分队列与指标输出；不是目标环境实测，不能替代 ENT-03 的环境取证。',
   synthetic: true,
+  wiringDecision: {
+    status: 'OFFLINE_CAPACITY_MODEL',
+    reason:
+      'workload-queues.ts 是确定性离散事件容量模型：输入为已捕获的到达/服务时长轨迹，输出 p95、饿死率与占用；'
+      + '没有在线 enqueue/release 入口，也不读时钟。在线准入与背压已由 enterprise/quota-governor.ts 的'
+      + ' quotaAdmit/quotaRelease（含 WORKLOAD 维度）与 fairShareOrder 提供，撤回另有独立预留通道。',
+    onlineAdmission: [
+      'packages/platform-control/src/enterprise/quota-governor.ts:154 quotaAdmit',
+      'packages/platform-control/src/enterprise/quota-governor.ts:185 quotaRelease',
+      'packages/platform-control/src/enterprise/quota-governor.ts:197 fairShareOrder',
+      'packages/platform-runtime/src/delivery/recall-channel.ts:13 RECALL_CHANNEL_RESERVE',
+    ],
+    notWiredBecause: [
+      '在线派发没有工作负载类别字段：outbox/Run 记录需先增加类别与策略来源（产品与 schema 决策），不是本轮代码缺口。',
+      '若在派发路径再扣一次 token/并发，会与 quota_usage 记账重复，形成双重配额。',
+      '验收要求的是容量计算与混合/突发负载下的分租户排队与指标报告；模型层输出已满足，目标环境用同一脚本重跑取实测。',
+    ],
+  },
   scenario: {
     tenants: TENANTS,
     interactiveItems: items.filter((entry) => entry.workload === 'interactive').length,

@@ -1,0 +1,313 @@
+{
+  "schema": "dsh.ent-08.upgrade-rollback-drill/1",
+  "capturedAt": "2026-12-13",
+  "scope": "本机合成演练：旧客户端/旧 Run 与新版本并存下的升级、灰度停止与回滚；临时 PG 库，非目标环境，不能替代 ENT-08 的环境取证。",
+  "synthetic": true,
+  "fixture": {
+    "app": "app-x",
+    "fromVersion": "1.0.0",
+    "toVersion": "2.0.0",
+    "releaseDigest": "sha256:fixture-release-v2",
+    "frozenRefs": [
+      "run-old-1",
+      "release:app-x:1.0.0"
+    ],
+    "database": "ent08_<random>（演练后删除）",
+    "defaultPointer": "node:sqlite :memory:"
+  },
+  "totals": {
+    "checks": 33,
+    "passed": 33,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "兼容窗初始 OPEN",
+      "expected": "OPEN",
+      "actual": "OPEN",
+      "ok": true
+    },
+    {
+      "name": "窗内旧客户端可读",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "窗外旧客户端拒读",
+      "expected": false,
+      "actual": false,
+      "ok": true
+    },
+    {
+      "name": "窗口未开时拒读",
+      "expected": false,
+      "actual": false,
+      "ok": true
+    },
+    {
+      "name": "冻结引用原文可回读",
+      "expected": [
+        "run-old-1",
+        "release:app-x:1.0.0"
+      ],
+      "actual": [
+        "run-old-1",
+        "release:app-x:1.0.0"
+      ],
+      "ok": true
+    },
+    {
+      "name": "升级门禁放行",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "缺回退演练被拒",
+      "expected": "APP_UPGRADE_GATE_BLOCKED",
+      "actual": "APP_UPGRADE_GATE_BLOCKED",
+      "ok": true
+    },
+    {
+      "name": "回退演练过期被拒",
+      "expected": [
+        "rollback-drill:ROLLBACK_DRILL_STALE"
+      ],
+      "actual": [
+        "rollback-drill:ROLLBACK_DRILL_STALE"
+      ],
+      "ok": true
+    },
+    {
+      "name": "摘要不一致被拒",
+      "expected": [
+        "regression:REGRESSION_RUN_NOT_PASSED"
+      ],
+      "actual": [
+        "regression:REGRESSION_RUN_NOT_PASSED"
+      ],
+      "ok": true
+    },
+    {
+      "name": "升级置指针成功",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "升级后指针为 v2",
+      "expected": "app-x:2.0.0",
+      "actual": "app-x:2.0.0",
+      "ok": true
+    },
+    {
+      "name": "升级缺门禁被拒",
+      "expected": "RELEASE_POINTER_GATES_FAILED",
+      "actual": "RELEASE_POINTER_GATES_FAILED",
+      "ok": true
+    },
+    {
+      "name": "灰度初始 PENDING",
+      "expected": "PENDING",
+      "actual": "PENDING",
+      "ok": true
+    },
+    {
+      "name": "指标达标可扩量",
+      "expected": {
+        "advance": true,
+        "action": "ADVANCE"
+      },
+      "actual": {
+        "advance": true,
+        "action": "ADVANCE"
+      },
+      "ok": true
+    },
+    {
+      "name": "延迟越线暂停",
+      "expected": {
+        "advance": false,
+        "action": "PAUSE",
+        "refusal": "RELEASE_ROLLOUT_LATENCY_OVER_TARGET"
+      },
+      "actual": {
+        "advance": false,
+        "action": "PAUSE",
+        "refusal": "RELEASE_ROLLOUT_LATENCY_OVER_TARGET"
+      },
+      "ok": true
+    },
+    {
+      "name": "错误率越线暂停",
+      "expected": {
+        "advance": false,
+        "action": "PAUSE",
+        "refusal": "RELEASE_ROLLOUT_ERROR_RATE_OVER_CEILING"
+      },
+      "actual": {
+        "advance": false,
+        "action": "PAUSE",
+        "refusal": "RELEASE_ROLLOUT_ERROR_RATE_OVER_CEILING"
+      },
+      "ok": true
+    },
+    {
+      "name": "错误预算不足回滚",
+      "expected": {
+        "advance": false,
+        "action": "ROLLBACK",
+        "refusal": "RELEASE_ROLLOUT_ERROR_BUDGET_EXHAUSTED"
+      },
+      "actual": {
+        "advance": false,
+        "action": "ROLLBACK",
+        "refusal": "RELEASE_ROLLOUT_ERROR_BUDGET_EXHAUSTED"
+      },
+      "ok": true
+    },
+    {
+      "name": "观察期未满不扩量",
+      "expected": {
+        "advance": false,
+        "action": "HOLD",
+        "refusal": "RELEASE_ROLLOUT_OBSERVATION_PENDING"
+      },
+      "actual": {
+        "advance": false,
+        "action": "HOLD",
+        "refusal": "RELEASE_ROLLOUT_OBSERVATION_PENDING"
+      },
+      "ok": true
+    },
+    {
+      "name": "灰度停止状态落库",
+      "expected": "PAUSED",
+      "actual": "PAUSED",
+      "ok": true
+    },
+    {
+      "name": "回滚状态落库",
+      "expected": "ROLLED_BACK",
+      "actual": "ROLLED_BACK",
+      "ok": true
+    },
+    {
+      "name": "回滚置指针成功",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "回滚后指针为 v1",
+      "expected": "app-x:1.0.0",
+      "actual": "app-x:1.0.0",
+      "ok": true
+    },
+    {
+      "name": "兼容窗状态未被回滚覆盖",
+      "expected": "OPEN",
+      "actual": "OPEN",
+      "ok": true
+    },
+    {
+      "name": "兼容窗冻结引用未被回滚覆盖",
+      "expected": "[\"run-old-1\",\"release:app-x:1.0.0\"]",
+      "actual": "[\"run-old-1\",\"release:app-x:1.0.0\"]",
+      "ok": true
+    },
+    {
+      "name": "灰度回滚状态未被回滚覆盖",
+      "expected": "ROLLED_BACK",
+      "actual": "ROLLED_BACK",
+      "ok": true
+    },
+    {
+      "name": "灰度阈值未被回滚覆盖",
+      "expected": [
+        10,
+        60000,
+        0.2
+      ],
+      "actual": [
+        10,
+        60000,
+        0.2
+      ],
+      "ok": true
+    },
+    {
+      "name": "安全级封禁阻断全部请求类型",
+      "expected": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "actual": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "ok": true
+    },
+    {
+      "name": "封禁只命中被禁版本",
+      "expected": false,
+      "actual": false,
+      "ok": true
+    },
+    {
+      "name": "封禁写审计一条",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "封禁记录原因与操作者",
+      "expected": [
+        "drill-safety-hold",
+        "release-manager"
+      ],
+      "actual": [
+        "drill-safety-hold",
+        "release-manager"
+      ],
+      "ok": true
+    },
+    {
+      "name": "旧 Run 冻结引用仍可读（窗内）",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "撤销兼容窗后旧客户端拒读",
+      "expected": false,
+      "actual": false,
+      "ok": true
+    },
+    {
+      "name": "撤销后新版本仍为回滚目标 v1",
+      "expected": "app-x:1.0.0",
+      "actual": "app-x:1.0.0",
+      "ok": true
+    }
+  ],
+  "targetEnv": {
+    "status": "ENV_BLOCKED",
+    "reason": "缺获准试点受众与真实旧客户端/旧 Run 流量：真实切换需在目标环境用真实客户端并存演练，并由发布负责人批准受众。",
+    "requires": [
+      "获准试点受众",
+      "真实旧客户端与在途旧 Run",
+      "目标环境发布台账与观测指标",
+      "紧急封禁的重启后持久化台账"
+    ]
+  }
+}

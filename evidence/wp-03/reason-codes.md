@@ -1,8 +1,8 @@
 # 失败原因码集中登记（FAL-14）
 
 - schema：dsh.reason-code-registry/1
-- 生成时间：2026-12-13T00:45:10.349Z
-- gitHead：b6e4749f33d12f786551df77daf784a22075bfa3
+- 生成时间：2026-12-13T02:34:32.582Z
+- gitHead：fabb29274e5265d72b5441b2dd0401c19bd2874d
 - 扫描范围：packages/*/src, plugins/*/src
 - 不同码总数：1472（65 个已登记于 G0 §3；G0 表中代码未出现 29 个）
 

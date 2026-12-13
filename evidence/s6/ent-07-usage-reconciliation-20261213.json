@@ -1,0 +1,309 @@
+{
+  "schema": "dsh.ent-07.usage-reconciliation-drill/1",
+  "capturedAt": "2026-12-13",
+  "scope": "本机合成演练：取消、重试与供应方少报的用量/预算/追踪 ID 对账；不含真实供应商账单与 SIEM，不能替代 ENT-07 的 B3 环境取证。",
+  "synthetic": true,
+  "fixture": {
+    "tenantId": "tenant-a",
+    "projectId": "PROJ-ALPHA",
+    "works": [
+      "work-w1",
+      "work-w2",
+      "work-w3",
+      "work-w4",
+      "work-w5"
+    ],
+    "now": "2026-12-13T00:00:00.000Z"
+  },
+  "totals": {
+    "checks": 38,
+    "passed": 38,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "首次上报入库",
+      "expected": "INSERTED",
+      "actual": "INSERTED",
+      "ok": true
+    },
+    {
+      "name": "同一摘要重复上报判同",
+      "expected": "SAME",
+      "actual": "SAME",
+      "ok": true
+    },
+    {
+      "name": "重复上报不新增行",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "同号不同摘要判冲突",
+      "expected": "USAGE_REPORT_IDEMPOTENCY_CONFLICT",
+      "actual": "USAGE_REPORT_IDEMPOTENCY_CONFLICT",
+      "ok": true
+    },
+    {
+      "name": "冲突不写第二行",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "冲突不改首见摘要",
+      "expected": "efcfa7e2098b6222f0bf0d8df8a7e2c25c6d03f1c765ca5dd2ee4946a84508f2",
+      "actual": "efcfa7e2098b6222f0bf0d8df8a7e2c25c6d03f1c765ca5dd2ee4946a84508f2",
+      "ok": true
+    },
+    {
+      "name": "工作用量状态",
+      "expected": "REPORTED",
+      "actual": "REPORTED",
+      "ok": true
+    },
+    {
+      "name": "工作用量报告数",
+      "expected": 2,
+      "actual": 2,
+      "ok": true
+    },
+    {
+      "name": "输入 token 合计",
+      "expected": 110,
+      "actual": 110,
+      "ok": true
+    },
+    {
+      "name": "输出 token 合计",
+      "expected": 55,
+      "actual": 55,
+      "ok": true
+    },
+    {
+      "name": "验证成本合计",
+      "expected": 25,
+      "actual": 25,
+      "ok": true
+    },
+    {
+      "name": "按角色计数",
+      "expected": [
+        {
+          "roleId": "DM",
+          "reportCount": 1
+        },
+        {
+          "roleId": "PM",
+          "reportCount": 1
+        }
+      ],
+      "actual": [
+        {
+          "roleId": "DM",
+          "reportCount": 1
+        },
+        {
+          "roleId": "PM",
+          "reportCount": 1
+        }
+      ],
+      "ok": true
+    },
+    {
+      "name": "追踪 ID 保留",
+      "expected": [
+        "run-1",
+        "r-gw-1"
+      ],
+      "actual": [
+        "run-1",
+        "r-gw-1"
+      ],
+      "ok": true
+    },
+    {
+      "name": "取消后用量状态",
+      "expected": "PARTIAL",
+      "actual": "PARTIAL",
+      "ok": true
+    },
+    {
+      "name": "取消后合计不填 0",
+      "expected": null,
+      "actual": null,
+      "ok": true
+    },
+    {
+      "name": "取消后报告数仍可见",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "重试报告重复上报判同",
+      "expected": "SAME",
+      "actual": "SAME",
+      "ok": true
+    },
+    {
+      "name": "重试后对平",
+      "expected": "RECONCILED",
+      "actual": "RECONCILED",
+      "ok": true
+    },
+    {
+      "name": "重试次数单列",
+      "expected": 2,
+      "actual": 2,
+      "ok": true
+    },
+    {
+      "name": "重试后上报合计",
+      "expected": 17,
+      "actual": 17,
+      "ok": true
+    },
+    {
+      "name": "重试后实耗合计",
+      "expected": 17,
+      "actual": 17,
+      "ok": true
+    },
+    {
+      "name": "少报判差异",
+      "expected": "DISCREPANCY",
+      "actual": "DISCREPANCY",
+      "ok": true
+    },
+    {
+      "name": "少报上报合计",
+      "expected": 180,
+      "actual": 180,
+      "ok": true
+    },
+    {
+      "name": "少报实耗合计",
+      "expected": 200,
+      "actual": 200,
+      "ok": true
+    },
+    {
+      "name": "少报差异指向供应方",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "缺报保留 UNKNOWN",
+      "expected": "UNKNOWN",
+      "actual": "UNKNOWN",
+      "ok": true
+    },
+    {
+      "name": "缺报列出来源",
+      "expected": [
+        "supplier"
+      ],
+      "actual": [
+        "supplier"
+      ],
+      "ok": true
+    },
+    {
+      "name": "缺报合计为 null",
+      "expected": [
+        null,
+        null,
+        null
+      ],
+      "actual": [
+        null,
+        null,
+        null
+      ],
+      "ok": true
+    },
+    {
+      "name": "零报告为 UNKNOWN",
+      "expected": "UNKNOWN",
+      "actual": "UNKNOWN",
+      "ok": true
+    },
+    {
+      "name": "零报告合计为 null",
+      "expected": null,
+      "actual": null,
+      "ok": true
+    },
+    {
+      "name": "预算对账用量不重复计",
+      "expected": 2000,
+      "actual": 2000,
+      "ok": true
+    },
+    {
+      "name": "超预算判定",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "告警超出金额",
+      "expected": 1000,
+      "actual": 1000,
+      "ok": true
+    },
+    {
+      "name": "同账期重复对账不重复告警",
+      "expected": null,
+      "actual": null,
+      "ok": true
+    },
+    {
+      "name": "告警台账只有一条",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "审计事件只有一条",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "审计事件带告警 ID",
+      "expected": "cost-center-over-budget:cc-1:2026-12",
+      "actual": "cost-center-over-budget:cc-1:2026-12",
+      "ok": true
+    },
+    {
+      "name": "无预算不臆造差异",
+      "expected": [
+        null,
+        false
+      ],
+      "actual": [
+        null,
+        false
+      ],
+      "ok": true
+    }
+  ],
+  "notCovered": [
+    "真实供应商账单与 SIEM 接入（B3）",
+    "扩量后租户实耗与同批交付质量证明",
+    "真实取消/重试流量下的计费链路"
+  ],
+  "targetEnv": {
+    "status": "ENV_BLOCKED",
+    "reason": "缺真实供应方账单与 SIEM：少报、取消与重试只在合成台账核对，B3 需接真实计量与账单。",
+    "requires": [
+      "供应商账单导出与对账接口",
+      "SIEM/计量流水",
+      "扩量后租户实耗数据"
+    ]
+  }
+}

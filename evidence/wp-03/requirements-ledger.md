@@ -1,6 +1,6 @@
 # 需求证据台账（plan-ledger）
 
-由 `scripts/plan-ledger.mjs build` 机器生成，不要手改。生成时间：2026-12-13T00:46:16.682Z；git HEAD：`b6e4749f33d12f786551df77daf784a22075bfa3`。
+由 `scripts/plan-ledger.mjs build` 机器生成，不要手改。生成时间：2026-12-13T02:34:33.714Z；git HEAD：`fabb29274e5265d72b5441b2dd0401c19bd2874d`。
 
 ## 文档输入
 

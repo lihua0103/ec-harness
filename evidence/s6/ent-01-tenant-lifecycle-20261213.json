@@ -1,0 +1,365 @@
+{
+  "schema": "dsh.ent-01.tenant-lifecycle-drill/1",
+  "capturedAt": "2026-12-13",
+  "scope": "本机合成演练：两租户、同名项目/修订、多岗用户与四类主体走完整生命周期；不是企业目录试点，不能替代 ENT-01 的环境取证。",
+  "synthetic": true,
+  "fixture": {
+    "tenants": [
+      "tenant-a",
+      "tenant-b"
+    ],
+    "project": "PROJ-ALPHA",
+    "revision": "R1",
+    "subjects": [
+      {
+        "subjectId": "emp-01",
+        "roles": [
+          "DM",
+          "PM"
+        ],
+        "kind": "employee"
+      },
+      {
+        "subjectId": "svc-01",
+        "roles": [
+          "service"
+        ],
+        "kind": "service"
+      },
+      {
+        "subjectId": "ext-01",
+        "roles": [
+          "external-collaborator"
+        ],
+        "kind": "external"
+      },
+      {
+        "subjectId": "ops-01",
+        "roles": [
+          "ops-agent"
+        ],
+        "kind": "ops"
+      }
+    ],
+    "lifecycle": [
+      "enable",
+      "transfer",
+      "revoke",
+      "disable",
+      "export",
+      "delete"
+    ],
+    "now": "2026-12-13T00:00:00.000Z"
+  },
+  "totals": {
+    "checks": 38,
+    "passed": 38,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "name": "租户 A 初始版本",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "租户 B 初始版本",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "重复登记被拒",
+      "expected": "TENANT_ALREADY_REGISTERED",
+      "actual": "TENANT_ALREADY_REGISTERED",
+      "ok": true
+    },
+    {
+      "name": "缺授权来源被拒",
+      "expected": "TENANT_REGISTRATION_INCOMPLETE",
+      "actual": "TENANT_REGISTRATION_INCOMPLETE",
+      "ok": true
+    },
+    {
+      "name": "同名项目/修订的复合键不同",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "复合键含租户维度",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "A 的外部项目绑定只属 A",
+      "expected": [
+        "ext-a-001"
+      ],
+      "actual": [
+        "ext-a-001"
+      ],
+      "ok": true
+    },
+    {
+      "name": "B 的外部项目绑定只属 B",
+      "expected": [
+        "ext-b-001"
+      ],
+      "actual": [
+        "ext-b-001"
+      ],
+      "ok": true
+    },
+    {
+      "name": "重绑保留历史且末条为当前",
+      "expected": [
+        "ext-a-001",
+        "ext-a-002"
+      ],
+      "actual": [
+        "ext-a-001",
+        "ext-a-002"
+      ],
+      "ok": true
+    },
+    {
+      "name": "未登记租户不能绑定",
+      "expected": "TENANT_NOT_REGISTERED",
+      "actual": "TENANT_NOT_REGISTERED",
+      "ok": true
+    },
+    {
+      "name": "A 早于重登记时刻的 Work 仍归旧工作区",
+      "expected": "fs-a-1",
+      "actual": "fs-a-1",
+      "ok": true
+    },
+    {
+      "name": "A 重登记后的 Work 归新工作区",
+      "expected": "fs-a-2",
+      "actual": "fs-a-2",
+      "ok": true
+    },
+    {
+      "name": "B 工作区不受 A 重登记影响",
+      "expected": "fs-b-1",
+      "actual": "fs-b-1",
+      "ok": true
+    },
+    {
+      "name": "工作区缺节点被拒",
+      "expected": "WORKSPACE_REGISTRATION_INVALID",
+      "actual": "WORKSPACE_REGISTRATION_INVALID",
+      "ok": true
+    },
+    {
+      "name": "六次变更后版本为 7",
+      "expected": 7,
+      "actual": 7,
+      "ok": true
+    },
+    {
+      "name": "生命周期审计六条",
+      "expected": [
+        "enable",
+        "transfer",
+        "revoke",
+        "disable",
+        "export",
+        "delete"
+      ],
+      "actual": [
+        "enable",
+        "transfer",
+        "revoke",
+        "disable",
+        "export",
+        "delete"
+      ],
+      "ok": true
+    },
+    {
+      "name": "审计逐次记版本 2..7",
+      "expected": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "actual": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "ok": true
+    },
+    {
+      "name": "审计留责任人",
+      "expected": true,
+      "actual": true,
+      "ok": true
+    },
+    {
+      "name": "未登记租户不能变更",
+      "expected": "TENANT_NOT_REGISTERED",
+      "actual": "TENANT_NOT_REGISTERED",
+      "ok": true
+    },
+    {
+      "name": "非法动作被拒",
+      "expected": "TENANT_CHANGE_INVALID",
+      "actual": "TENANT_CHANGE_INVALID",
+      "ok": true
+    },
+    {
+      "name": "employee 授权事件入库",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "service 授权事件入库",
+      "expected": 2,
+      "actual": 2,
+      "ok": true
+    },
+    {
+      "name": "external 授权事件入库",
+      "expected": 3,
+      "actual": 3,
+      "ok": true
+    },
+    {
+      "name": "ops 授权事件入库",
+      "expected": 4,
+      "actual": 4,
+      "ok": true
+    },
+    {
+      "name": "四类主体授权后均可取用",
+      "expected": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "actual": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "ok": true
+    },
+    {
+      "name": "撤权前一刻仍可取用",
+      "expected": "NO_ERROR",
+      "actual": "NO_ERROR",
+      "ok": true
+    },
+    {
+      "name": "撤权生效即拒取用",
+      "expected": "ACCESS_REVOKED",
+      "actual": "ACCESS_REVOKED",
+      "ok": true
+    },
+    {
+      "name": "撤权前排队请求仍被拒",
+      "expected": "ACCESS_REVOKED",
+      "actual": "ACCESS_REVOKED",
+      "ok": true
+    },
+    {
+      "name": "撤权后读缓存命中仍被拒",
+      "expected": "ACCESS_REVOKED",
+      "actual": "ACCESS_REVOKED",
+      "ok": true
+    },
+    {
+      "name": "撤权不影响其他主体",
+      "expected": [
+        true,
+        true,
+        true
+      ],
+      "actual": [
+        true,
+        true,
+        true
+      ],
+      "ok": true
+    },
+    {
+      "name": "重新授予后恢复取用",
+      "expected": "NO_ERROR",
+      "actual": "NO_ERROR",
+      "ok": true
+    },
+    {
+      "name": "撤权事件历史永久保留",
+      "expected": 3,
+      "actual": 3,
+      "ok": true
+    },
+    {
+      "name": "在途 Run 撤权处置",
+      "expected": {
+        "stopAfterCurrentStep": true,
+        "sealArtifacts": true,
+        "release": false
+      },
+      "actual": {
+        "stopAfterCurrentStep": true,
+        "sealArtifacts": true,
+        "release": false
+      },
+      "ok": true
+    },
+    {
+      "name": "未撤权 Run 照常继续",
+      "ok": true
+    },
+    {
+      "name": "账本撤权后取用被拒",
+      "expected": "ACCESS_REVOKED",
+      "actual": "ACCESS_REVOKED",
+      "ok": true
+    },
+    {
+      "name": "账本撤权前取用不受影响",
+      "expected": "NO_ERROR",
+      "actual": "NO_ERROR",
+      "ok": true
+    },
+    {
+      "name": "账本缓存命中不豁免",
+      "expected": "ACCESS_REVOKED",
+      "actual": "ACCESS_REVOKED",
+      "ok": true
+    },
+    {
+      "name": "账本来源历史保留",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    }
+  ],
+  "targetEnv": {
+    "status": "ENV_BLOCKED",
+    "reason": "真实企业目录/IdP 试点未接：服务账户、运维分权、权限收回与异常身份恢复需在真实目录上验证。",
+    "requires": [
+      "企业 SSO/成员目录测试租户",
+      "B1 测试身份与受信签发",
+      "撤权事件通道上线",
+      "试点项目与获准受众"
+    ]
+  }
+}
