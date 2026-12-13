@@ -5,8 +5,10 @@
  *   control.sqlite（0 字节，从未使用）
  *   workbench.sqlite（旧，32MB，含 55 works / 505 runs / 5747 审计）
  *   workbench-startup.sqlite（旧，585KB，含 12-07 单日 3 works）
- * 服务实际读 workbench-startup.sqlite（`start-control.ps1` 的 --store 指向它），
- * 与架构规定的规范名 control.sqlite 不符，且数据源不清。
+ * 历史上服务实际读 workbench-startup.sqlite（旧 `start-control.ps1` 的 --store 指向它），
+ * 与架构规定的规范名 control.sqlite 不符，且数据源不清。2026-12-13 起仓库内
+ * `scripts/start-control.ps1` 改走规范默认（<DSH_HOME>/platform/control.sqlite），
+ * 常驻进程需按停机窗口重启后才实际切到新库。
  *
  * 本脚本按用户裁定执行：**只迁移系统配置数据（应用发布与模型配置），其余业务数据全部丢弃**，
  * 目标库用当前代码 schema（v7）新建，旧库由调用方在迁移成功后删除。

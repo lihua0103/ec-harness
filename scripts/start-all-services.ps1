@@ -68,7 +68,7 @@ if (-not $NoModels) {
 if (-not $NoWorkbench) {
   Start-IfMissing 'DSH 控制面 3096' 3096 {
     Start-Process -WindowStyle Hidden -WorkingDirectory $Root -FilePath $Pwsh `
-      -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root '.runtime\start-control.ps1') `
+      -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'scripts\start-control.ps1') `
       -RedirectStandardOutput (Join-Path $LogDir 'control-3096.out.log') `
       -RedirectStandardError (Join-Path $LogDir 'control-3096.err.log') | Out-Null
   }

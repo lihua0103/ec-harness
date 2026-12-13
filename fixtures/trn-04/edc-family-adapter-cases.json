@@ -1,0 +1,238 @@
+{
+  "schema": "dsh.trn-04.edc-adapter-fixture/1",
+  "round": "TRN-04-R1",
+  "note": "全部为合成 EDC 记录与合成项目上下文，不含任何真实项目、受试者或临床数据。用于夹具驱动的一轮适配器一致性训练，不是真实数据联验。",
+  "cases": [
+    {
+      "id": "t-01-zh-field-family-declaration",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-01",
+        "systemName": "太美 EDC",
+        "applicability": ["太美"],
+        "title": "合成记录：访视窗口核查"
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH", "unmapped": ["title"] }
+    },
+    {
+      "id": "t-02-en-alias-declaration",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-02",
+        "systemName": "Taimei",
+        "applicability": "Taimei EDC"
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "t-03-wildcard",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-03",
+        "systemName": "太美",
+        "applicability": ["any"]
+      },
+      "expect": { "kept": true, "reason": "WILDCARD_ANY" }
+    },
+    {
+      "id": "t-04-cross-family-declaration",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-04",
+        "systemName": "太美",
+        "applicability": ["rave"]
+      },
+      "expect": { "kept": false, "reason": "EDC_NOT_APPLICABLE" }
+    },
+    {
+      "id": "t-05-legacy-alias-only",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-05",
+        "systemName": "太美",
+        "旧系统": "太美 EDC"
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "t-06-legacy-other-family",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-06",
+        "systemName": "太美",
+        "旧系统": "Rave"
+      },
+      "expect": { "kept": false, "reason": "EDC_NOT_APPLICABLE" }
+    },
+    {
+      "id": "t-07-declaration-legacy-conflict",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-07",
+        "systemName": "太美",
+        "applicability": ["太美"],
+        "旧系统": "Rave"
+      },
+      "expect": { "kept": false, "reason": "EDC_DECLARATION_CONFLICT" }
+    },
+    {
+      "id": "t-08-no-declaration-no-legacy",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-08",
+        "systemName": "太美"
+      },
+      "expect": { "kept": false, "reason": "LEGACY_EMPTY_UNKNOWN" }
+    },
+    {
+      "id": "t-09-project-family-unknown",
+      "family": "taimei",
+      "project": { "edcFamily": null },
+      "record": {
+        "id": "rec-t-09",
+        "systemName": "太美",
+        "applicability": ["taimei"]
+      },
+      "expect": { "kept": false, "reason": "PROJECT_EDC_UNKNOWN_NON_WILDCARD" }
+    },
+    {
+      "id": "t-10-project-family-unknown-wildcard",
+      "family": "taimei",
+      "project": { "edcFamily": null },
+      "record": {
+        "id": "rec-t-10",
+        "systemName": "太美",
+        "applicability": ["any"]
+      },
+      "expect": { "kept": true, "reason": "WILDCARD_ANY" }
+    },
+    {
+      "id": "t-11-family-marker-mismatch",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-11",
+        "systemName": "Rave",
+        "applicability": ["taimei"]
+      },
+      "expect": { "error": "EDC_ADAPTER_FAMILY_MISMATCH" }
+    },
+    {
+      "id": "t-12-unknown-family-value",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-12",
+        "systemName": "太美",
+        "applicability": ["Veeva"]
+      },
+      "expect": { "error": "EDC_ADAPTER_FAMILY_VALUE_UNKNOWN" }
+    },
+    {
+      "id": "t-13-cn-field-names",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-13",
+        "系统名称": "太美",
+        "适用族": ["太美"]
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "t-14-mixed-field-names",
+      "family": "taimei",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-t-14",
+        "系统": "太美",
+        "legacyEdc": "Taimei"
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "r-01-rave-alias-declaration",
+      "family": "rave",
+      "project": { "edcFamily": "rave" },
+      "record": {
+        "id": "rec-r-01",
+        "system": "Medidata Rave",
+        "appliesTo": ["Rave EDC"]
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "r-02-rave-edit-checks-legacy",
+      "family": "rave",
+      "project": { "edcFamily": "rave" },
+      "record": {
+        "id": "rec-r-02",
+        "system": "Rave",
+        "legacyEdc": "Edit Checks Rave"
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "r-03-rave-declares-rave-project-zelta",
+      "family": "rave",
+      "project": { "edcFamily": "zelta" },
+      "record": {
+        "id": "rec-r-03",
+        "system": "medidata rave",
+        "applies_to": ["rave"]
+      },
+      "expect": { "kept": false, "reason": "EDC_NOT_APPLICABLE" }
+    },
+    {
+      "id": "r-04-rave-declares-rave-project-taimei",
+      "family": "rave",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-r-04",
+        "system": "Rave",
+        "appliesTo": ["rave"]
+      },
+      "expect": { "kept": false, "reason": "EDC_NOT_APPLICABLE" }
+    },
+    {
+      "id": "r-05-no-family-marker",
+      "family": "rave",
+      "project": { "edcFamily": "rave" },
+      "record": {
+        "id": "rec-r-05",
+        "appliesTo": ["rave"]
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    },
+    {
+      "id": "r-06-rave-legacy-other-project",
+      "family": "rave",
+      "project": { "edcFamily": "taimei" },
+      "record": {
+        "id": "rec-r-06",
+        "system": "Rave",
+        "legacyEdc": "Rave EDC"
+      },
+      "expect": { "kept": false, "reason": "EDC_NOT_APPLICABLE" }
+    },
+    {
+      "id": "r-07-rave-snake-case-fields",
+      "family": "rave",
+      "project": { "edcFamily": "rave" },
+      "record": {
+        "id": "rec-r-07",
+        "edc_system": "Rave",
+        "applies_to": ["rave"]
+      },
+      "expect": { "kept": true, "reason": "FAMILY_MATCH" }
+    }
+  ]
+}

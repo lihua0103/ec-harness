@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-09T07:08:24.575Z",
-  "gitHead": "51e71702f18b43bd42ab3ad354ab8efe3fd67c59",
+  "generatedAt": "2026-12-13T00:46:26.169Z",
+  "gitHead": "b6e4749f33d12f786551df77daf784a22075bfa3",
   "entries": [
     {
       "file": "plugins/dm-dvp/scripts/release-lib.mjs",

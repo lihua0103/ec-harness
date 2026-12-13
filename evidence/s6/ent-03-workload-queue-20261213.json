@@ -1,0 +1,3680 @@
+{
+  "schema": "dsh.ent-03-workload-queue/1",
+  "capturedAt": "2026-12-13",
+  "scope": "本机合成容量试验：验证分队列与指标输出；不是目标环境实测，不能替代 ENT-03 的环境取证。",
+  "synthetic": true,
+  "scenario": {
+    "tenants": [
+      "t-alpha",
+      "t-beta",
+      "t-gamma",
+      "t-delta"
+    ],
+    "interactiveItems": 270,
+    "batchItems": 240,
+    "horizonMs": 120000,
+    "policy": {
+      "classes": {
+        "interactive": {
+          "concurrencySlots": 6,
+          "tokenBudget": 100000,
+          "maxInflightPerTenant": 2
+        },
+        "batch": {
+          "concurrencySlots": 3,
+          "tokenBudget": 200000,
+          "maxInflightPerTenant": 1
+        }
+      },
+      "starvationMs": {
+        "interactive": 1500,
+        "batch": 5000
+      },
+      "horizonMs": 120000
+    },
+    "slo": {
+      "interactiveP95Ms": 1500,
+      "batchP95Ms": 15000,
+      "interactiveStarvationRate": 0.02,
+      "batchStarvationRate": 0.2
+    }
+  },
+  "result": {
+    "dispatched": [
+      {
+        "id": "i-t-alpha-0",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-0",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-0",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-0",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-1",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 1500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-1",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 1550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-1",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 1600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-1",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 1650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-2",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 2500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-2",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 2550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-2",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 2600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-2",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 2650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-3",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 3500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-3",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 3550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-3",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 3600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-3",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 3650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-4",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 4500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-4",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 4550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-4",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 4600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-4",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 4650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-5",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 5500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-5",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 5550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-5",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 5600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-5",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 5650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-6",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 6500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-6",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 6550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-6",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 6600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-6",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 6650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-7",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 7500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-7",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 7550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-7",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 7600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-7",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 7650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-8",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 8500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-8",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 8550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-8",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 8600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-8",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 8650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-9",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 9500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-9",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 9550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-9",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 9600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-9",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 9650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-10",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 10500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-10",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 10550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-10",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 10600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-10",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 10650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-11",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 11500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-11",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 11550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-11",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 11600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-11",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 11650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-12",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 12500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-12",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 12550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-12",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 12600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-12",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 12650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-13",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 13500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-13",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 13550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-13",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 13600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-13",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 13650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-14",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 14500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-14",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 14550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-14",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 14600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-14",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 14650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-15",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 15500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-15",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 15550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-15",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 15600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-15",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 15650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-16",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 16500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-16",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 16550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-16",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 16600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-16",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 16650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-17",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 17500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-17",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 17550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-17",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 17600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-17",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 17650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-18",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 18500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-18",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 18550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-18",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 18600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-18",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 18650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-19",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 19500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-19",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 19550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-19",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 19600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-19",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 19650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-20",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 20500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-20",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 20550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-20",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 20600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-20",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 20650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-21",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 21500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-21",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 21550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-21",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 21600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-21",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 21650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-22",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 22500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-22",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 22550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-22",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 22600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-22",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 22650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-23",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 23500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-23",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 23550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-23",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 23600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-23",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 23650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-24",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 24500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-24",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 24550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-24",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 24600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-24",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 24650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-25",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 25500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-25",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 25550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-25",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 25600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-25",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 25650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-26",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 26500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-26",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 26550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-26",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 26600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-26",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 26650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-27",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 27500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-27",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 27550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-27",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 27600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-27",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 27650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-28",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 28500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-28",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 28550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-28",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 28600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-28",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 28650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-29",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 29500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-29",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 29550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-29",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 29600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-29",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 29650,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-0",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30000,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-1",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30000,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-10",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30120,
+        "waitMs": 120
+      },
+      {
+        "id": "burst-11",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30120,
+        "waitMs": 120
+      },
+      {
+        "id": "burst-12",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30240,
+        "waitMs": 240
+      },
+      {
+        "id": "burst-13",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30240,
+        "waitMs": 240
+      },
+      {
+        "id": "burst-14",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30360,
+        "waitMs": 360
+      },
+      {
+        "id": "burst-15",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30360,
+        "waitMs": 360
+      },
+      {
+        "id": "burst-16",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30480,
+        "waitMs": 480
+      },
+      {
+        "id": "burst-17",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30480,
+        "waitMs": 480
+      },
+      {
+        "id": "i-t-beta-30",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 30550,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-18",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30600,
+        "waitMs": 600
+      },
+      {
+        "id": "burst-19",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30600,
+        "waitMs": 600
+      },
+      {
+        "id": "i-t-gamma-30",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 30600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-30",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 30650,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-2",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30720,
+        "waitMs": 720
+      },
+      {
+        "id": "burst-20",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30720,
+        "waitMs": 720
+      },
+      {
+        "id": "burst-21",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30840,
+        "waitMs": 840
+      },
+      {
+        "id": "burst-22",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30840,
+        "waitMs": 840
+      },
+      {
+        "id": "burst-23",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30960,
+        "waitMs": 960
+      },
+      {
+        "id": "burst-24",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 30960,
+        "waitMs": 960
+      },
+      {
+        "id": "burst-25",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31080,
+        "waitMs": 1080
+      },
+      {
+        "id": "burst-26",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31080,
+        "waitMs": 1080
+      },
+      {
+        "id": "burst-27",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31200,
+        "waitMs": 1200
+      },
+      {
+        "id": "burst-28",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31200,
+        "waitMs": 1200
+      },
+      {
+        "id": "burst-29",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31320,
+        "waitMs": 1320
+      },
+      {
+        "id": "burst-3",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31320,
+        "waitMs": 1320
+      },
+      {
+        "id": "burst-4",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31440,
+        "waitMs": 1440
+      },
+      {
+        "id": "burst-5",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31440,
+        "waitMs": 1440
+      },
+      {
+        "id": "i-t-beta-31",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 31550,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-6",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31560,
+        "waitMs": 1560
+      },
+      {
+        "id": "burst-7",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31560,
+        "waitMs": 1560
+      },
+      {
+        "id": "i-t-gamma-31",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 31600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-31",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 31650,
+        "waitMs": 0
+      },
+      {
+        "id": "burst-8",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31680,
+        "waitMs": 1680
+      },
+      {
+        "id": "burst-9",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31680,
+        "waitMs": 1680
+      },
+      {
+        "id": "i-t-alpha-30",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31800,
+        "waitMs": 1300
+      },
+      {
+        "id": "i-t-alpha-31",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 31800,
+        "waitMs": 300
+      },
+      {
+        "id": "i-t-alpha-32",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 32500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-32",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 32550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-32",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 32600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-32",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 32650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-33",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 33500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-33",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 33550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-33",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 33600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-33",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 33650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-34",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 34500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-34",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 34550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-34",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 34600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-34",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 34650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-35",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 35500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-35",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 35550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-35",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 35600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-35",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 35650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-36",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 36500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-36",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 36550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-36",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 36600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-36",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 36650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-37",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 37500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-37",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 37550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-37",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 37600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-37",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 37650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-38",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 38500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-38",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 38550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-38",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 38600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-38",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 38650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-39",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 39500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-39",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 39550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-39",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 39600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-39",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 39650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-40",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 40500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-40",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 40550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-40",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 40600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-40",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 40650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-41",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 41500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-41",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 41550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-41",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 41600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-41",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 41650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-42",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 42500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-42",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 42550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-42",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 42600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-42",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 42650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-43",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 43500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-43",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 43550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-43",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 43600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-43",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 43650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-44",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 44500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-44",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 44550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-44",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 44600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-44",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 44650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-45",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 45500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-45",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 45550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-45",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 45600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-45",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 45650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-46",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 46500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-46",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 46550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-46",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 46600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-46",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 46650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-47",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 47500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-47",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 47550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-47",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 47600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-47",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 47650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-48",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 48500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-48",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 48550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-48",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 48600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-48",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 48650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-49",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 49500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-49",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 49550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-49",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 49600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-49",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 49650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-50",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 50500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-50",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 50550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-50",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 50600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-50",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 50650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-51",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 51500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-51",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 51550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-51",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 51600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-51",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 51650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-52",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 52500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-52",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 52550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-52",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 52600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-52",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 52650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-53",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 53500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-53",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 53550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-53",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 53600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-53",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 53650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-54",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 54500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-54",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 54550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-54",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 54600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-54",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 54650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-55",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 55500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-55",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 55550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-55",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 55600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-55",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 55650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-56",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 56500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-56",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 56550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-56",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 56600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-56",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 56650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-57",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 57500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-57",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 57550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-57",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 57600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-57",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 57650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-58",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 58500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-58",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 58550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-58",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 58600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-58",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 58650,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-alpha-59",
+        "tenantId": "t-alpha",
+        "workload": "interactive",
+        "startAt": 59500,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-beta-59",
+        "tenantId": "t-beta",
+        "workload": "interactive",
+        "startAt": 59550,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-gamma-59",
+        "tenantId": "t-gamma",
+        "workload": "interactive",
+        "startAt": 59600,
+        "waitMs": 0
+      },
+      {
+        "id": "i-t-delta-59",
+        "tenantId": "t-delta",
+        "workload": "interactive",
+        "startAt": 59650,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-alpha-0",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 0,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-0",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 30,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-0",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 60,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-0",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-1",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 1000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-1",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 1030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-1",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 1060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-1",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 1400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-2",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 2000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-2",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 2030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-2",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 2060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-2",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 2400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-3",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 3000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-3",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 3030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-3",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 3060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-3",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 3400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-4",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 4000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-4",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 4030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-4",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 4060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-4",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 4400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-5",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 5000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-5",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 5030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-5",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 5060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-5",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 5400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-6",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 6000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-6",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 6030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-6",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 6060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-6",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 6400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-7",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 7000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-7",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 7030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-7",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 7060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-7",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 7400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-8",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 8000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-8",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 8030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-8",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 8060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-8",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 8400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-9",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 9000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-9",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 9030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-9",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 9060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-9",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 9400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-10",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 10000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-10",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 10030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-10",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 10060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-10",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 10400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-11",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 11000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-11",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 11030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-11",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 11060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-11",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 11400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-12",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 12000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-12",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 12030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-12",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 12060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-12",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 12400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-13",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 13000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-13",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 13030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-13",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 13060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-13",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 13400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-14",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 14000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-14",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 14030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-14",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 14060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-14",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 14400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-15",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 15000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-15",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 15030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-15",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 15060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-15",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 15400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-16",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 16000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-16",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 16030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-16",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 16060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-16",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 16400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-17",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 17000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-17",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 17030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-17",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 17060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-17",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 17400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-18",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 18000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-18",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 18030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-18",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 18060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-18",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 18400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-19",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 19000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-19",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 19030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-19",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 19060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-19",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 19400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-20",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 20000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-20",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 20030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-20",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 20060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-20",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 20400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-21",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 21000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-21",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 21030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-21",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 21060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-21",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 21400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-22",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 22000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-22",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 22030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-22",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 22060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-22",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 22400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-23",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 23000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-23",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 23030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-23",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 23060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-23",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 23400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-24",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 24000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-24",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 24030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-24",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 24060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-24",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 24400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-25",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 25000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-25",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 25030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-25",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 25060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-25",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 25400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-26",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 26000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-26",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 26030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-26",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 26060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-26",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 26400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-27",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 27000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-27",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 27030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-27",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 27060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-27",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 27400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-28",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 28000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-28",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 28030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-28",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 28060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-28",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 28400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-29",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 29000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-29",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 29030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-29",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 29060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-29",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 29400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-30",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 30000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-30",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 30030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-30",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 30060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-30",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 30400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-31",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 31000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-31",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 31030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-31",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 31060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-31",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 31400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-32",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 32000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-32",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 32030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-32",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 32060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-32",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 32400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-33",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 33000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-33",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 33030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-33",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 33060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-33",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 33400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-34",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 34000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-34",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 34030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-34",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 34060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-34",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 34400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-35",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 35000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-35",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 35030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-35",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 35060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-35",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 35400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-36",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 36000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-36",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 36030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-36",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 36060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-36",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 36400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-37",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 37000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-37",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 37030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-37",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 37060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-37",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 37400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-38",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 38000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-38",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 38030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-38",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 38060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-38",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 38400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-39",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 39000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-39",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 39030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-39",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 39060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-39",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 39400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-40",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 40000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-40",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 40030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-40",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 40060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-40",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 40400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-41",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 41000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-41",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 41030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-41",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 41060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-41",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 41400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-42",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 42000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-42",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 42030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-42",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 42060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-42",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 42400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-43",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 43000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-43",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 43030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-43",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 43060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-43",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 43400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-44",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 44000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-44",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 44030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-44",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 44060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-44",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 44400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-45",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 45000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-45",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 45030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-45",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 45060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-45",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 45400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-46",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 46000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-46",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 46030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-46",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 46060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-46",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 46400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-47",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 47000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-47",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 47030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-47",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 47060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-47",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 47400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-48",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 48000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-48",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 48030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-48",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 48060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-48",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 48400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-49",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 49000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-49",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 49030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-49",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 49060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-49",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 49400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-50",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 50000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-50",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 50030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-50",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 50060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-50",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 50400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-51",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 51000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-51",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 51030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-51",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 51060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-51",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 51400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-52",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 52000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-52",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 52030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-52",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 52060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-52",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 52400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-53",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 53000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-53",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 53030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-53",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 53060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-53",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 53400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-54",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 54000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-54",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 54030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-54",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 54060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-54",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 54400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-55",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 55000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-55",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 55030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-55",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 55060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-55",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 55400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-56",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 56000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-56",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 56030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-56",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 56060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-56",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 56400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-57",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 57000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-57",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 57030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-57",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 57060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-57",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 57400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-58",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 58000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-58",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 58030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-58",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 58060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-58",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 58400,
+        "waitMs": 310
+      },
+      {
+        "id": "b-t-alpha-59",
+        "tenantId": "t-alpha",
+        "workload": "batch",
+        "startAt": 59000,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-beta-59",
+        "tenantId": "t-beta",
+        "workload": "batch",
+        "startAt": 59030,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-gamma-59",
+        "tenantId": "t-gamma",
+        "workload": "batch",
+        "startAt": 59060,
+        "waitMs": 0
+      },
+      {
+        "id": "b-t-delta-59",
+        "tenantId": "t-delta",
+        "workload": "batch",
+        "startAt": 59400,
+        "waitMs": 310
+      }
+    ],
+    "pending": [],
+    "metrics": {
+      "classes": [
+        {
+          "workload": "interactive",
+          "dispatched": 270,
+          "pending": 0,
+          "p95WaitMs": 960,
+          "maxWaitMs": 1680,
+          "starvationRate": 0.014814814814814815,
+          "utilization": 0.045
+        },
+        {
+          "workload": "batch",
+          "dispatched": 240,
+          "pending": 0,
+          "p95WaitMs": 310,
+          "maxWaitMs": 310,
+          "starvationRate": 0,
+          "utilization": 0.26666666666666666
+        }
+      ],
+      "perTenant": [
+        {
+          "tenantId": "t-alpha",
+          "dispatched": 150,
+          "pending": 0,
+          "p95WaitMs": 1320,
+          "starvationRate": 0.02666666666666667
+        },
+        {
+          "tenantId": "t-beta",
+          "dispatched": 120,
+          "pending": 0,
+          "p95WaitMs": 0,
+          "starvationRate": 0
+        },
+        {
+          "tenantId": "t-delta",
+          "dispatched": 120,
+          "pending": 0,
+          "p95WaitMs": 310,
+          "starvationRate": 0
+        },
+        {
+          "tenantId": "t-gamma",
+          "dispatched": 120,
+          "pending": 0,
+          "p95WaitMs": 0,
+          "starvationRate": 0
+        }
+      ]
+    }
+  },
+  "verdict": {
+    "interactiveP95": "PASS",
+    "batchP95": "PASS",
+    "interactiveStarvation": "PASS",
+    "batchStarvation": "PASS"
+  },
+  "targetEnv": {
+    "status": "ENV_BLOCKED",
+    "reason": "真实多租户混合/突发负载与资源占用需在目标环境实测。",
+    "command": "node scripts/ent-03-workload-queue.mjs --out <证据路径>"
+  }
+}

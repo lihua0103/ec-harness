@@ -1,7 +1,7 @@
 {
   "schema": "dsh.reason-code-registry/1",
-  "generatedAt": "2026-12-12T16:33:29.533Z",
-  "gitHead": "3c43a3f4712accff06dfc0ce53a8846edb823334",
+  "generatedAt": "2026-12-13T00:45:10.349Z",
+  "gitHead": "b6e4749f33d12f786551df77daf784a22075bfa3",
   "scope": [
     "packages/*/src",
     "plugins/*/src"
@@ -26563,6 +26563,19 @@
       ]
     },
     {
+      "code": "WORKLOAD_QUEUE_INPUT_INVALID",
+      "inG0Table": true,
+      "semantics": "工作量队列输入非法：类别容量/饿死阈值/窗口或条目字段不合法（ENT-03）",
+      "http": "400",
+      "sources": [
+        {
+          "file": "packages/platform-runtime/src/delivery/workload-queues.ts",
+          "line": 93,
+          "form": "error-arg"
+        }
+      ]
+    },
+    {
       "code": "WORKSPACE_ACTIVE_RUN_EXISTS",
       "inG0Table": false,
       "semantics": null,
@@ -27010,6 +27023,10 @@
     "COMPLETION_PROOF_MISSING",
     "CUTOVER_RESTORE_DRILL_REQUIRED",
     "DEFECT_PATTERN_NOT_RECURRING",
+    "EDC_ADAPTER_FAMILY_MISMATCH",
+    "EDC_ADAPTER_FAMILY_VALUE_UNKNOWN",
+    "EDC_ADAPTER_FIELD_INVALID",
+    "EDC_ADAPTER_NOT_IMPLEMENTED",
     "FINALIZATION_CONFLICT",
     "KNOWLEDGE_REGION_WATERMARK_UNTRUSTED",
     "KNOWLEDGE_RELEASE_UNAVAILABLE",

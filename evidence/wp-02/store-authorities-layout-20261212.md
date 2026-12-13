@@ -59,3 +59,18 @@ L2：7 个库文件名全部在登记表里，没有登记表之外的库文件�
 - 旧名 `workbench.sqlite` 是否仍存在。
 
 以上要么由负责人授权读 `.runtime`，要么由运维在停机窗口执行 §3 的收口步骤时一并取证。
+
+## 5. 2026-12-13 收口复核（D3 配置已改）
+
+- 变更：新增仓库内 `scripts/start-control.ps1`（缺省不传 `--store`，落到 `config.ts` 的
+  `CONTROL_STORE_FILENAME=control.sqlite`）；`scripts/start-all-services.ps1:69-79` 与
+  `scripts/supervise-services.ps1:37` 改为委托该脚本及 `scripts/restart-control-3096.ps1`。
+  布局输入 `store-layout-20261212.json` 的常驻控制面条目改为 `.runtime/dsh-home/platform/control.sqlite`。
+- 复核命令：`node scripts/store-authority-check.mjs --layout evidence/wp-02/store-layout-20261212.json`
+- 原始输出：`evidence/wp-02/store-authorities-layout-20261213.txt`
+- 结果：**L1 常驻控制面 PASS**（指向 `control.sqlite` → `control-canonical`，authority=true、writable=true）；
+  L2 PASS。整命令仍 `STORE_AUTHORITY_CHECK_EXIT=1`，唯一 FAIL 是隔离环境
+  `native-workbench.sqlite` 的规则口径问题（§3.3，需负责人就 `scope: primary|isolated` 拍板），
+  **本次没有为它加豁免或改登记表**。
+- 运行态未核实：常驻进程 3096 需重启后才实际切到新库；重启后按本文件 §3 步骤 ④ 重跑并留回执。
+

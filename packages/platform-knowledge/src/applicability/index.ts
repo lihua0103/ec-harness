@@ -14,6 +14,19 @@ export {
   type EdcAdapterRegistry,
 } from './edc-adapter.js';
 export {
+  EDC_CONCRETE_ADAPTER_SPECS,
+  EdcFamilyAdapterError,
+  createConcreteAdapterRegistry,
+  createConcreteEdcAdapter,
+  type ConcreteEdcAdapter,
+  type ConcreteEdcAdapterRegistry,
+  type EdcAdaptedFilterResult,
+  type EdcAdaptedRecord,
+  type EdcFamilyAdapterSpec,
+  type EdcFamilyRecord,
+  type EdcFieldMapping,
+} from './edc-family-adapters.js';
+export {
   narrowByEdc,
   filterKnowledgeByEdc,
   type EdcApplicabilityCard,

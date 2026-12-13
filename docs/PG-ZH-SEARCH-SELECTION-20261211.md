@@ -255,3 +255,60 @@ V2（植入行典型长度，检验召回是否靠“最短行”侥幸）：
 node scripts/pg-schema/zh-bigram.mjs         # 自动建库 eczh_bigram、灌合成语料、建索引、跑 V1/V2 各 3 轮
 node scripts/check-development-standard.mjs  # 开发规范门禁
 ```
+
+## 10. 第三候选：PostgreSQL 内置全文检索（方案 E）实测（2026-12-13）
+
+- 脚本：`scripts/pg-schema/zh-simple-fts.mjs`；独立自建库 `eczh_fts`（未触碰任何项目库）；语料、查询集与植入行与第 3 节同源同种子（30 000 行 + 30 条植入行 = 30 030 行），全部为合成文本。
+- 方案定义：`to_tsvector('simple', body)` 表达式 GIN 索引 + `body @@ plainto_tsquery('simple', q)`；top20 按 `ts_rank_cd(...)` 排序。不依赖任何扩展。
+- 环境同第 1 节：PostgreSQL 18.3 / `server_encoding=UTF8` / `datcollate=datctype=Chinese (Simplified)_China.936`。索引 `docs_body_fts` = **552 kB**。
+
+### 10.1 分词探针（原文）
+
+| 探针 | 实测输出 |
+| --- | --- |
+| `to_tsvector('simple','受试者访视记录已归档')` | `'受试者访视记录已归档':1` |
+| `to_tsvector('simple','不良事件：不良事件相关记录已归档，研究者确认。')` | `'不良事件':1 '不良事件相关记录已归档':2 '研究者确认':3` |
+| `plainto_tsquery('simple','访视')` | `'访视'` |
+| `plainto_tsquery('simple','不良事件')` | `'不良事件'` |
+
+即内置 `simple` 配置只按标点把整句切成 token，不做中文分词；自然句子里的「访视」「受试」不会成为独立词元。
+
+### 10.2 实测表（每类 10 条查询 × 3 轮取中位）
+
+列说明：truth_avg=ILIKE 真值命中行数均值（相关集合大小）；fts_avg=FTS 命中行数均值；relevant_recall=fts_avg/truth_avg（相关集合召回）；top20_recall=top20 是否含植入目标行。
+
+| 类 | 方案 | 查询数 | truth_avg | fts_avg | relevant_recall | top20_recall | count_ms | top20_ms | 排序一致性 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 单字 | E | 10 | 13817.1 | 1.0 | **0.0%** | 100% | 0.09 | 0.11 | 100% |
+| 双字 | E | 10 | 13001.0 | 1.0 | **0.0%** | 100% | 0.08 | 0.11 | 100% |
+| 三字+ | E | 10 | 5951.1 | 1.0 | **0.0%** | 100% | 0.09 | 0.11 | 100% |
+
+延迟分位（top20 路径，30 查询合并）：p50 **0.11 ms**、p95 **0.16 ms**、max 0.54 ms。EXPLAIN 佐证：过滤走 `Bitmap Index Scan on docs_body_fts`；top20 排序走 Sort + Bitmap Heap Scan。
+
+### 10.3 判定：否决
+
+- **相关集合召回 0.0%**：三类查询都只有 1 行命中（植入行本身），自然语料里的中文子串全部漏检。
+- top20_recall 100% 是因为每类只有这 1 条候选，**不代表相关性能力**；不能据此宣称达标。
+- 延迟 0.11–0.16 ms 远低于预算，但召回不成立，速度无意义。方案 E 不采用。
+
+### 10.4 三候选的两字词召回对照（合并第 9 节与本节）
+
+| 候选 | 两字词相关集合召回 | top20 延迟 p95 | 判定 |
+| --- | --- | --- | --- |
+| A `pg_trgm` | 0%（trigram 最小 3 字符，1–2 字过滤不到，自然序 top20 取不到目标） | 23.06 ms | 不达标 |
+| D 自建 bigram（`body_bigrams`/`body_chars` GIN） | **候选集 100%**（V2 top20 相关性 0%，按「候选集 + 高亮」降级口径交付） | 1.16 ms（V2 双字） | **采用** |
+| E PG 内置 `tsvector('simple')` | 0%（按标点切整句，不做中文分词） | 0.16 ms | 否决 |
+
+`pg_bigm` / `zhparser` / `PGroonga` 在本机 PG 不可安装，仍无实测；保留为「可安装这些扩展的环境须用同一脚本同口径复测」的待办，不以估算代替。
+
+### 10.5 编码与 locale
+
+本次实测的环境值（`UTF8` + `Chinese (Simplified)_China.936`）已写入[平台运行手册 §14 部署合同](PLATFORM-OPERATIONS-RUNBOOK.md)（STG-06）。换 locale 或编码须重跑 `bench-zh-search.mjs`、`zh-bigram.mjs`、`zh-simple-fts.mjs` 并重新落证据，不得沿用本报告数字。
+
+### 10.6 复现（内置 FTS）
+
+```
+node scripts/pg-schema/zh-simple-fts.mjs      # 自建库 eczh_fts，灌同一合成语料、建 GIN、跑 3 轮
+node scripts/check-development-standard.mjs   # 开发规范门禁
+```
+

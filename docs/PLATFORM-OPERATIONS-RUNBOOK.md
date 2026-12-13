@@ -168,3 +168,37 @@ worker:
 
 - 子进程模式下取消会终止整棵进程树，并只在观察到真实退出后结算；超时未退出记 UNKNOWN。
 - 子进程提问通过平台收件箱往返，不依赖终端；未回答的问题随运行终止失效。
+
+## 14. PostgreSQL 中文检索部署合同（STG-06）
+
+本节把中文检索选型的数据库编码、locale 与索引要求固定为部署验收项；实测依据见
+[PG 中文检索三方案选型报告](PG-ZH-SEARCH-SELECTION-20261211.md) §9–§10（合成语料，2026-12-11/13 实测）。
+
+### 14.1 编码与 locale（初始化时固定）
+
+| 项 | 合同值 | 验收方式 |
+| --- | --- | --- |
+| `server_encoding` | `UTF8`（唯一允许值） | `select current_setting('server_encoding')` 必须等于 `UTF8` |
+| `lc_collate` / `lc_ctype` | 建库时显式指定并登记；本机实测基线为 `Chinese (Simplified)_China.936`（Windows PG 18.3） | `select datcollate, datctype from pg_database where datname = current_database()` |
+| 变更处置 | 任一项变化即视为新基线：必须用同一脚本重跑三份实测并重新落证据，不得沿用旧报告数字 | 变更记录 + 新证据路径 |
+
+`initdb` 后 `lc_collate`/`lc_ctype` 不能原地修改；需要变更时新建集群/库并迁移，按 STG-05 回补事实。
+
+### 14.2 索引与依赖
+
+- 1–2 字检索采用应用层 bigram/字符列 GIN 精确过滤：`body_bigrams`、`body_chars`（见 `scripts/pg-schema/zh-bigram.mjs` 的 DDL）。
+- 三字及以上沿用 `gin(body gin_trgm_ops)` + `ILIKE`；不依赖 `pg_bigm`、`zhparser`、`PGroonga`。
+- 如后续环境安装了上述扩展，必须用 `bench-zh-search.mjs` / `zh-bigram.mjs` / `zh-simple-fts.mjs` 同口径复测后再改选型；未复测不得以扩展名称宣称能力。
+- 检索响应口径：top20 延迟预算 p50 ≤ 30 ms、p95 ≤ 120 ms（NFR-01）；1–2 字按「候选集 + 高亮 + 是否更多」呈现，不承诺 top20 相关性。
+
+### 14.3 部署核对命令
+
+```bash
+# 编码与 locale
+psql -c "select current_setting('server_encoding'), datcollate, datctype from pg_database where datname = current_database()"
+# 复测（各自建独立合成库，不触碰项目库）
+node scripts/pg-schema/bench-zh-search.mjs
+node scripts/pg-schema/zh-bigram.mjs
+node scripts/pg-schema/zh-simple-fts.mjs
+```
+

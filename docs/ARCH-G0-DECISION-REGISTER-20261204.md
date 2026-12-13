@@ -120,6 +120,11 @@
 | `TRAINING_ROUND_ATTESTATION_INCOMPLETE` | 轮次交证缺项（两臂输入摘要/执行环境/母本隔离/评分分母/结论）（TRN-03） | 409 |
 | `ROUND_ATTESTATION_INCOMPLETE` | 轮次交证缺项的内核码（与 TRAINING_ 前缀同义，供内核直出）（TRN-03） | 409 |
 | `ARM_COMPARISON_LOCK_MISSING` | 臂比较缺数据/应用/预算/模型策略/知识版本锁定字段（TRN-05） | 400 |
+| `WORKLOAD_QUEUE_INPUT_INVALID` | 工作量队列输入非法：类别容量/饿死阈值/窗口或条目字段不合法（ENT-03） | 400 |
+| `EDC_ADAPTER_FAMILY_MISMATCH` | 族适配器收到声明为其他族的记录（TRN-04） | 422 |
+| `EDC_ADAPTER_FIELD_INVALID` | 族记录字段类型不符（适用族/旧值须为字符串或字符串数组）（TRN-04） | 400 |
+| `EDC_ADAPTER_FAMILY_VALUE_UNKNOWN` | 族声明值不在本族别名与九族注册表内，拒写不猜（TRN-04） | 422 |
+| `EDC_ADAPTER_NOT_IMPLEMENTED` | 请求的 EDC 族尚无具体适配器（TRN-04） | 501 |
 
 ## 4. 签署与生效
 

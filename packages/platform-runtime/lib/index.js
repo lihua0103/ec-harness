@@ -4679,6 +4679,192 @@ function scheduleFair(snapshot, policy) {
   };
 }
 
+// src/delivery/workload-queues.ts
+var WorkloadQueueError = class extends Error {
+  constructor(code, message) {
+    super(message ?? code);
+    this.code = code;
+  }
+  code;
+};
+var CLASS_ORDER = ["interactive", "batch"];
+var fail3 = (detail) => {
+  throw new WorkloadQueueError("WORKLOAD_QUEUE_INPUT_INVALID", detail);
+};
+var isNonNegativeInteger2 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+var isNonNegativeNumber2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+var isWorkloadClass = (value) => value === "interactive" || value === "batch";
+var assertInputValid = (items, policy) => {
+  for (const workload of CLASS_ORDER) {
+    const capacity = policy.classes?.[workload];
+    if (capacity === void 0) fail3(`\u7F3A\u5C11\u7C7B\u522B\u5BB9\u91CF: ${workload}`);
+    if (!isNonNegativeInteger2(capacity.concurrencySlots)) {
+      fail3(`\u7C7B\u522B ${workload} \u5E76\u53D1\u69FD\u975E\u6CD5: ${String(capacity.concurrencySlots)}`);
+    }
+    if (!isNonNegativeNumber2(capacity.tokenBudget)) {
+      fail3(`\u7C7B\u522B ${workload} token \u9884\u7B97\u975E\u6CD5: ${String(capacity.tokenBudget)}`);
+    }
+    if (!isNonNegativeInteger2(capacity.maxInflightPerTenant)) {
+      fail3(`\u7C7B\u522B ${workload} \u5355\u79DF\u6237\u5728\u9014\u4E0A\u9650\u975E\u6CD5: ${String(capacity.maxInflightPerTenant)}`);
+    }
+    const starvationMs = policy.starvationMs?.[workload];
+    if (!isNonNegativeNumber2(starvationMs)) fail3(`\u7C7B\u522B ${workload} \u997F\u6B7B\u9608\u503C\u975E\u6CD5: ${String(starvationMs)}`);
+  }
+  if (!isNonNegativeNumber2(policy.horizonMs)) fail3(`\u6A21\u62DF\u7A97\u53E3\u975E\u6CD5: ${String(policy.horizonMs)}`);
+  for (const item of items) {
+    if (!isWorkloadClass(item.workload)) fail3(`\u6761\u76EE ${item.id} \u5DE5\u4F5C\u8D1F\u8F7D\u7C7B\u522B\u975E\u6CD5: ${String(item.workload)}`);
+    if (!isNonNegativeNumber2(item.enqueuedAt)) fail3(`\u6761\u76EE ${item.id} enqueuedAt \u975E\u6CD5: ${String(item.enqueuedAt)}`);
+    if (!isNonNegativeNumber2(item.serviceMs)) fail3(`\u6761\u76EE ${item.id} serviceMs \u975E\u6CD5: ${String(item.serviceMs)}`);
+    if (!isNonNegativeNumber2(item.cost)) fail3(`\u6761\u76EE ${item.id} cost \u975E\u6CD5: ${String(item.cost)}`);
+  }
+};
+var compareItems2 = (a, b) => {
+  if (a.enqueuedAt !== b.enqueuedAt) return a.enqueuedAt - b.enqueuedAt;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+};
+var percentile = (values, p) => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.min(sorted.length, Math.max(1, Math.ceil(p / 100 * sorted.length)));
+  return sorted[rank - 1];
+};
+var pickTenant = (state, capacity) => {
+  let best = null;
+  let bestSeq = Number.POSITIVE_INFINITY;
+  for (const [tenantId, queue] of state.queues) {
+    const head = queue[0];
+    if (head === void 0) continue;
+    if ((state.inflight.get(tenantId) ?? 0) >= capacity.maxInflightPerTenant) continue;
+    if (state.tokens < head.cost) continue;
+    const seq = state.lastServed.get(tenantId) ?? -1;
+    if (seq < bestSeq || seq === bestSeq && (best === null || tenantId < best)) {
+      best = tenantId;
+      bestSeq = seq;
+    }
+  }
+  return best;
+};
+function simulateClass(workload, items, capacity, policy) {
+  const horizon = policy.horizonMs;
+  const undelivered = [...items].sort(compareItems2);
+  const state = {
+    queues: /* @__PURE__ */ new Map(),
+    inflight: /* @__PURE__ */ new Map(),
+    lastServed: /* @__PURE__ */ new Map(),
+    running: [],
+    tokens: capacity.tokenBudget,
+    servedSeq: 0,
+    busyMs: 0,
+    dispatched: []
+  };
+  let nextIndex = 0;
+  let time = 0;
+  const enqueueDue = () => {
+    while (nextIndex < undelivered.length && undelivered[nextIndex].enqueuedAt <= time) {
+      const item = undelivered[nextIndex];
+      nextIndex += 1;
+      const queue = state.queues.get(item.tenantId);
+      if (queue === void 0) state.queues.set(item.tenantId, [item]);
+      else queue.push(item);
+    }
+  };
+  const retire = () => {
+    if (state.running.length === 0) return;
+    const active = [];
+    for (const run of state.running) {
+      if (run.endAt > time) {
+        active.push(run);
+        continue;
+      }
+      state.inflight.set(run.tenantId, Math.max(0, (state.inflight.get(run.tenantId) ?? 1) - 1));
+    }
+    state.running = active;
+  };
+  for (; ; ) {
+    enqueueDue();
+    retire();
+    for (; ; ) {
+      if (state.running.length >= capacity.concurrencySlots) break;
+      const tenantId = pickTenant(state, capacity);
+      if (tenantId === null) break;
+      const queue = state.queues.get(tenantId);
+      const item = queue?.shift();
+      if (queue === void 0 || item === void 0) break;
+      const startAt = time;
+      const waitMs = startAt - item.enqueuedAt;
+      state.tokens -= item.cost;
+      state.inflight.set(tenantId, (state.inflight.get(tenantId) ?? 0) + 1);
+      state.servedSeq += 1;
+      state.lastServed.set(tenantId, state.servedSeq);
+      state.running.push({ endAt: startAt + item.serviceMs, tenantId });
+      state.busyMs += Math.min(item.serviceMs, Math.max(0, horizon - startAt));
+      state.dispatched.push({ id: item.id, tenantId, workload, startAt, waitMs });
+      retire();
+    }
+    const nextDue = nextIndex < undelivered.length ? undelivered[nextIndex].enqueuedAt : Number.POSITIVE_INFINITY;
+    const nextEnd = state.running.length > 0 ? state.running.reduce((min, run) => Math.min(min, run.endAt), Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
+    const nextTime = Math.min(nextDue, nextEnd);
+    if (!Number.isFinite(nextTime) || nextTime > horizon || nextTime <= time) break;
+    time = nextTime;
+  }
+  const pending = [];
+  const remaining = [...state.queues.values()].flatMap((queue) => queue);
+  for (const item of [...remaining, ...undelivered.slice(nextIndex)].sort(compareItems2)) {
+    let reason;
+    if (item.enqueuedAt > horizon) reason = "HORIZON";
+    else if (state.tokens < item.cost) reason = "TOKEN_BUDGET";
+    else if ((state.inflight.get(item.tenantId) ?? 0) >= capacity.maxInflightPerTenant) reason = "TENANT_CAPACITY";
+    else reason = "CLASS_CAPACITY";
+    pending.push({ id: item.id, tenantId: item.tenantId, workload, reason });
+  }
+  state.dispatched.sort((a, b) => a.startAt !== b.startAt ? a.startAt - b.startAt : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const utilization = horizon > 0 && capacity.concurrencySlots > 0 ? Math.min(1, state.busyMs / (capacity.concurrencySlots * horizon)) : null;
+  return { dispatched: state.dispatched, pending, utilization };
+}
+var starvationRate = (dispatched, pending, thresholdMs) => {
+  const total = dispatched.length + pending.length;
+  if (total === 0) return null;
+  const starved = dispatched.filter((item) => item.waitMs > thresholdMs).length + pending.length;
+  return starved / total;
+};
+function scheduleWorkloads(items, policy) {
+  assertInputValid(items, policy);
+  const dispatched = [];
+  const pending = [];
+  const classes = [];
+  for (const workload of CLASS_ORDER) {
+    const classItems = items.filter((item) => item.workload === workload);
+    const result = simulateClass(workload, classItems, policy.classes[workload], policy);
+    dispatched.push(...result.dispatched);
+    pending.push(...result.pending);
+    const waits = result.dispatched.map((item) => item.waitMs);
+    classes.push({
+      workload,
+      dispatched: result.dispatched.length,
+      pending: result.pending.length,
+      p95WaitMs: percentile(waits, 95),
+      maxWaitMs: waits.length > 0 ? Math.max(...waits) : null,
+      starvationRate: starvationRate(result.dispatched, result.pending, policy.starvationMs[workload]),
+      utilization: result.utilization
+    });
+  }
+  const tenantIds = [...new Set(items.map((item) => item.tenantId))].sort();
+  const perTenant = tenantIds.map((tenantId) => {
+    const tenantDispatched = dispatched.filter((item) => item.tenantId === tenantId);
+    const tenantPending = pending.filter((item) => item.tenantId === tenantId);
+    const total = tenantDispatched.length + tenantPending.length;
+    const starved = tenantDispatched.filter((item) => item.waitMs > policy.starvationMs[item.workload]).length + tenantPending.length;
+    return {
+      tenantId,
+      dispatched: tenantDispatched.length,
+      pending: tenantPending.length,
+      p95WaitMs: percentile(tenantDispatched.map((item) => item.waitMs), 95),
+      starvationRate: total === 0 ? null : starved / total
+    };
+  });
+  return { dispatched, pending, metrics: { classes, perTenant } };
+}
+
 // src/delivery/recall-impact.ts
 var RecallImpactError = class extends Error {
   constructor(code, message) {
@@ -5002,9 +5188,9 @@ var RecoveryFenceError = class extends Error {
   }
   code;
 };
-var isNonNegativeInteger2 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+var isNonNegativeInteger3 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 function createRecoveryFence(input) {
-  if (!isNonNegativeInteger2(input.epoch)) {
+  if (!isNonNegativeInteger3(input.epoch)) {
     throw new RecoveryFenceError("RECOVERY_EPOCH_INVALID", `\u4EE3\u6B21\u5FC5\u987B\u4E3A\u975E\u8D1F\u6574\u6570: ${String(input.epoch)}`);
   }
   return {
@@ -5036,7 +5222,7 @@ function confirmWriterFenced(fence, writerId) {
   if (fence.fencedWriters.size === fence.writers.length) fence.phase = "RECOVERING";
 }
 function recordExternalCheck(fence, result) {
-  if (!isNonNegativeInteger2(result.unknownCount)) {
+  if (!isNonNegativeInteger3(result.unknownCount)) {
     throw new RecoveryFenceError("RECOVERY_FENCE_INCOMPLETE", `unknownCount \u5FC5\u987B\u4E3A\u975E\u8D1F\u6574\u6570: ${String(result.unknownCount)}`);
   }
   fence.externalChecked = result.checked;
@@ -5168,6 +5354,7 @@ export {
   SpotCheckError,
   THRESHOLD_REWRITE_PLACEHOLDER,
   ToolSurfaceError,
+  WorkloadQueueError,
   adjustedAutonomyLevel,
   advancePackage,
   applyInputChange,
@@ -5320,6 +5507,7 @@ export {
   scanForInjection,
   scanThresholdRewrites,
   scheduleFair,
+  scheduleWorkloads,
   sealHandoff,
   sealNextVersion,
   sealPackage,

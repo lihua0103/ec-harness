@@ -2,12 +2,12 @@
   "schema": "dsh.store-layout/1",
   "capturedAt": "2026-12-12",
   "purpose": "STG-10 的 --layout 取证输入：现状布局里每个服务指向哪个物理库，以及可见的库文件清单",
-  "sourceNote": "按任务约束未读取 .runtime 下的真实目录/数据库，本布局全部由仓库可见证据推得（下述 evidence 字段给出出处）；磁盘现状（文件是否存在、大小、数据量）未核实，属于 STG-10-D3 的待核实部分。",
+  "sourceNote": "按任务约束未读取 .runtime 下的真实目录/数据库，本布局全部由仓库可见证据推得（下述 evidence 字段给出出处）；磁盘现状（文件是否存在、大小、数据量）未核实。2026-12-13 收口：常驻控制面启动脚本已改走仓库内 scripts/start-control.ps1，缺省不传 --store，落到权威库 <DSH_HOME>/platform/control.sqlite；运行中的进程需重启后才实际切换，属于运行态待核实项。",
   "services": [
     {
       "name": "control-service（常驻控制面，端口 3096）",
-      "storePath": ".runtime/platform-live/workbench-startup.sqlite",
-      "evidence": "scripts/migrate-control-store.cjs:4-9 记录 .runtime/platform-live/ 下三库并存，且 start-control.ps1 的 --store 指向 workbench-startup.sqlite；scripts/start-all-services.ps1:69-79 与 scripts/supervise-services.ps1:37-38 委托 .runtime 下脚本（本任务未读）"
+      "storePath": ".runtime/dsh-home/platform/control.sqlite",
+      "evidence": "2026-12-13 收口：scripts/start-control.ps1 缺省不传 --store，api-cli.ts:61 回落到 config.ts:953-956 的 CONTROL_STORE_FILENAME=control.sqlite（DSH_HOME 未设时 <仓库根>/.runtime/dsh-home）；scripts/start-all-services.ps1:69-79 与 scripts/supervise-services.ps1:37 均委托该仓库内脚本。历史指向 workbench-startup.sqlite 的 .runtime/start-control.ps1 已不再是仓库入口；常驻进程重启前仍可能持旧库，属运行态待核实。"
     },
     {
       "name": "knowledge-service（KnowledgeService 常驻权威）",

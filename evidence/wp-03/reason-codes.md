@@ -1,10 +1,10 @@
 # 失败原因码集中登记（FAL-14）
 
 - schema：dsh.reason-code-registry/1
-- 生成时间：2026-12-12T16:33:29.533Z
-- gitHead：3c43a3f4712accff06dfc0ce53a8846edb823334
+- 生成时间：2026-12-13T00:45:10.349Z
+- gitHead：b6e4749f33d12f786551df77daf784a22075bfa3
 - 扫描范围：packages/*/src, plugins/*/src
-- 不同码总数：1471（64 个已登记于 G0 §3；G0 表中代码未出现 25 个）
+- 不同码总数：1472（65 个已登记于 G0 §3；G0 表中代码未出现 29 个）
 
 新增原因码必须先登记于 G0 登记册 §3，再用 `node scripts/reason-code-register.mjs build` 更新本清单。
 
@@ -1455,6 +1455,7 @@
 | `WORKER_TIMEOUT` | 否 |  |  | packages/platform-control/src/worker.ts:429 (error-arg) |
 | `WORKER_WORKSPACE_ACL_UNSAFE` | 否 |  |  | packages/platform-control/src/child-worker.ts:495 (error-arg) |
 | `WORKER_WORKSPACE_INVALID` | 否 |  |  | packages/platform-control/src/child-worker.ts:473 (error-arg)<br>packages/platform-control/src/worker.ts:738 (error-arg) |
+| `WORKLOAD_QUEUE_INPUT_INVALID` | 是 | 工作量队列输入非法：类别容量/饿死阈值/窗口或条目字段不合法（ENT-03） | 400 | packages/platform-runtime/src/delivery/workload-queues.ts:93 (error-arg) |
 | `WORKSPACE_ACTIVE_RUN_EXISTS` | 否 |  |  | packages/platform-control/src/runs.ts:169 (error-arg) |
 | `WORKSPACE_DIRECTORY_CHANGED` | 否 |  |  | packages/platform-control/src/child-worker.ts:478 (error-arg)<br>packages/platform-control/src/worker.ts:744 (error-arg) |
 | `WORKSPACE_DIRECTORY_INVALID` | 否 |  |  | packages/platform-control/src/projects.ts:138 (error-arg) |
@@ -1492,6 +1493,10 @@
 - `COMPLETION_PROOF_MISSING`
 - `CUTOVER_RESTORE_DRILL_REQUIRED`
 - `DEFECT_PATTERN_NOT_RECURRING`
+- `EDC_ADAPTER_FAMILY_MISMATCH`
+- `EDC_ADAPTER_FAMILY_VALUE_UNKNOWN`
+- `EDC_ADAPTER_FIELD_INVALID`
+- `EDC_ADAPTER_NOT_IMPLEMENTED`
 - `FINALIZATION_CONFLICT`
 - `KNOWLEDGE_REGION_WATERMARK_UNTRUSTED`
 - `KNOWLEDGE_RELEASE_UNAVAILABLE`

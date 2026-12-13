@@ -1,0 +1,16 @@
+PASS    R1  全部 7 份库的 class/file/pathSource/writerProcess/lock/recovery 齐备
+PASS    R2  control 类恰有一个权威：control-canonical
+PASS    R2  knowledge 类恰有一个权威：knowledge-canonical
+PASS    R3  全部 5 份非权威库均 writable===false 且 failover===false
+PASS    R4  control 类唯一可写库 control-canonical 即该类权威
+PASS    R4  knowledge 类唯一可写库 knowledge-canonical 即该类权威
+PASS    R4  plugin-local 类没有 writable===true 的库
+PASS    R5  没有 authority/writable 留空的库
+PASS    R6  control 与 knowledge 写者职责不同：『控制面进程写控制库（api-cli 拉起的 PlatformStore 是控制库唯一写者）』 / 『知识服务（KnowledgeService）是知识数据唯一写者，控制面对知识库只读』
+PASS    L1  服务 control-service（常驻控制面，端口 3096） 指向 control.sqlite → 权威且可写：control-canonical
+PASS    L1  服务 knowledge-service（KnowledgeService 常驻权威） 指向 knowledge.sqlite → 权威且可写：knowledge-canonical
+FAIL    L1  服务 control-service（隔离环境 native local/hosted） 指向 native-workbench.sqlite，匹配到 control-native(authority=false,writable=false)；没有任何一份同时 authority===true 且 writable===true
+PASS    L1  服务 control-service（部署生成，outDir 默认 .runtime/workbench） 指向 control.sqlite → 权威且可写：control-canonical
+PASS    L1  服务 knowledge-service（部署生成，outDir 默认 .runtime/workbench） 指向 knowledge.sqlite → 权威且可写：knowledge-canonical
+PASS    L2  storeFiles 里 7 个文件都已登记
+STORE_AUTHORITY_CHECK_EXIT=1

@@ -34,7 +34,7 @@ function Test-Port([int]$Port) {
 
 # 每个服务：端口集合 + 重启脚本 + 上次重启时间（初值 0，保证首次可立即重启）。
 $state = @{
-  control = @{ Ports = @(3096);        Script = (Join-Path $root '.runtime\restart-control-3096.ps1'); Last = [datetime]::MinValue }
+  control = @{ Ports = @(3096);        Script = (Join-Path $root 'scripts\restart-control-3096.ps1'); Last = [datetime]::MinValue }
   web     = @{ Ports = @(3095, 3098);  Script = (Join-Path $root '.runtime\restart-web-3095.ps1');    Last = [datetime]::MinValue }
 }
 
