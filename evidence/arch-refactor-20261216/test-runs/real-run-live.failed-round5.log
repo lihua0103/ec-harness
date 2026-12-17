@@ -1,0 +1,16 @@
+START 2026-12-16 11:19:49
+[isolated-pg] run=b4443179052d datadir=D:\ec-isolated-pg\run-b4443179052d\data port=31899
+[isolated-pg] command timeout 3600000
+未找到可保留的隔离环境目录：报告中无 environment.rootDir
+done
+[isolated-pg] host lease released run=b4443179052d
+[isolated-pg] cleanup outcome=removed run=b4443179052d
+END 2026-12-16 11:22:24 EXIT=1
+START 2026-12-16 11:25:39
+[isolated-pg] run=8a23a1a3a145 datadir=D:\ec-isolated-pg\run-8a23a1a3a145\data port=44045
+[isolated-pg] command timeout 3600000
+隔离环境已保留到证据目录：D:\project\company\ec-clinical-dsh\evidence\arch-refactor-20261216\test-runs\run-live-kept
+done
+[isolated-pg] host lease released run=8a23a1a3a145
+[isolated-pg] cleanup outcome=removed run=8a23a1a3a145
+END 2026-12-16 11:28:13 EXIT=1

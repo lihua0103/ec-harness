@@ -1,0 +1,72 @@
+{
+  "arm": "single",
+  "armLabel": "single-run-plain",
+  "scenarioId": "dvp.produce",
+  "formationId": null,
+  "formationKind": "plain-run",
+  "workId": "03db784e-2bf0-49dd-bca1-93f491214be3",
+  "formation": null,
+  "steps": [
+    {
+      "stepId": "single-run",
+      "roleId": null,
+      "runId": "6551d020-e225-4d19-a138-566bfa8afd6c",
+      "outcome": "RUNNING",
+      "startedAt": "2026-12-13T07:46:18.846Z",
+      "endedAt": "2026-12-13T07:46:20.238Z",
+      "runState": "RUNNING",
+      "finalResponsePreview": null
+    }
+  ],
+  "modelSelections": [
+    {
+      "provider": "zai-coding-cn",
+      "model": "glm-5.3-flash",
+      "selectionId": "model.glm-5.3-flash",
+      "source": "run.model"
+    }
+  ],
+  "wallMs": 483554,
+  "artifacts": [],
+  "usage": {
+    "status": "UNKNOWN",
+    "reportCount": 0,
+    "totals": null,
+    "byRole": [],
+    "byModel": []
+  },
+  "usageNote": null,
+  "usageEvents": [
+    "dispatch"
+  ],
+  "env": {
+    "knowledgePort": 4310,
+    "controlPort": 3197,
+    "controlBaseUrl": "http://127.0.0.1:3197",
+    "providerDeclared": "zai-coding-cn",
+    "modelDeclared": "glm-5.3-flash",
+    "providerEnvVar": "ZAI_CODING_CN_API_KEY",
+    "appId": "ec.dvp",
+    "appVersion": "0.3.31"
+  },
+  "outcome": {
+    "status": "timeout",
+    "reason": "单 Run 在 8 分钟内未到终态（状态序列 STARTING -> RUNNING）"
+  },
+  "notes": [
+    "POST formation(single-direct plan) HTTP 409 {\"ok\":false,\"code\":\"SCENARIO_REQUIRED_ROLE_MISSING\",\"detail\":\"clinical.qc\"}",
+    "队形级 single-direct 计划被 assertRoleBounds 拒绝，本臂实际是普通单 Run",
+    "拒绝原文：HTTP 409 {\"ok\":false,\"code\":\"SCENARIO_REQUIRED_ROLE_MISSING\",\"detail\":\"clinical.qc\"}"
+  ],
+  "formationAttempt": [
+    {
+      "planId": "plan-trn05-single-1797147978053-r1",
+      "status": 409
+    },
+    {
+      "body": "input+scenario+inputArtifacts",
+      "status": 201
+    }
+  ],
+  "roundAt": "2026-12-13T07:46:17.918Z"
+}

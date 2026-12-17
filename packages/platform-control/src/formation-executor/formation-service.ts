@@ -132,6 +132,18 @@ export interface FormationServiceDeps extends FormationPortsDeps {
   }): void;
   /** ORC-07：责任岗位的预检清单（只含已验证缺陷模式）；未注入时无预检项。 */
   defectPrecheckFor?(roleId: string): ReadonlyArray<{ patternId: string; kind: string; summary: string }>;
+  /** IDN-03：该队形发起人在所属企业项目是否已被撤权；返回 true 表示已撤权，泵应停止编排。
+   *  未注入时按「在册」处理，泵行为不变。 */
+  membershipRevokedOf?(workId: string, initiatedBy: string): boolean;
+  /** IDN-03：队形头行状态回写（STOPPED 为封存终态）；未注入时停编排例程只取消步骤、不封存头行。 */
+  formationStateUpdate?(formationId: string, state: string): boolean;
+  /** IDN-03：撤权派发失败时归还步骤认领槽（dispatchStepRuns 撤权路径用）；未注入时只计失败。 */
+  formationStepRelease?(formationId: string, stepId: string, runId: string): boolean;
+  /** IDN-03：读一个 Run 的当前状态（QUEUED 判定用）；未注入时按已派发处理，不取消。 */
+  runStateOf?(runId: string): string | undefined;
+  /** IDN-03：把仍处 QUEUED 的 Run 取消为 CANCELLED（revision 护栏 + run_events 留痕）；
+   *  未注入时跳过取消，只置步骤 CANCELLED。 */
+  runStateCancel?(runId: string, actorId: string): boolean;
   /** 队形执行开关（部署配置 formation.enabled）；关闭时所有入口零操作。 */
   enabled(): boolean;
 }
@@ -237,6 +249,34 @@ export function planRevisionDecision(
  *  参数：deps 为服务依赖。
  *  返回：start / get / pump / onRunTerminal 四个入口。 */
 export const createFormationService = (deps: FormationServiceDeps): FormationControlService => {
+  /** IDN-03：发起人撤权的停编排例程（对单个队形，一次且幂等）：PENDING 步骤置 CANCELLED；
+   *  已认领但 Run 仍未派发（QUEUED）的步骤，取消 Run、清空 active_run_id 并把步骤置 CANCELLED；
+   *  已派发（STARTING/RUNNING）与 UNKNOWN 的步骤做完当前步不动。全部步骤处置完把队形头行
+   *  置 STOPPED（封存终态：重新授权后不自动恢复）并留审计。已在 STOPPED 的队形直接跳过；
+   *  例程异常由调用方审计（FORMATION_STOPPED_FAILED），绝不影响 Run 终态迁移。 */
+  const stopFormationForRevocation = (snapshot: FormationSnapshot, actorId: string): void => {
+    const formation = snapshot.formation;
+    if (formation.state === 'STOPPED') return;
+    const formationId = formation.formationId;
+    const at = deps.now();
+    for (const step of snapshot.steps) {
+      if (step.state === 'PENDING') {
+        deps.formationStepUpdate(formationId, step.stepId, { state: 'CANCELLED', updatedAt: at });
+        continue;
+      }
+      const runId = step.activeRunId;
+      if (runId === undefined || deps.runStateOf?.(runId) !== 'QUEUED') continue;
+      deps.runStateCancel?.(runId, actorId);
+      // 生产接线不写 formation_step_claims，槽位只由步骤行的 active_run_id 表达，置 CANCELLED 时一并清空。
+      deps.formationStepUpdate(formationId, step.stepId, { state: 'CANCELLED', activeRunId: null, updatedAt: at });
+    }
+    deps.formationStateUpdate?.(formationId, 'STOPPED');
+    deps.audit(actorId, 'FORMATION_STOPPED_ACCESS_REVOKED', formationId, {
+      formationId,
+      workId: formation.workId,
+      initiatedBy: formation.initiatedBy,
+    });
+  };
   /** 显式入口：开关、两道活动约束、定计划、计划入库、建队形、审计一拍完成，返回队形视图。 */
   const start = (workId: string, input: FormationStartInput, principal: Principal): FormationView => {
     if (!deps.enabled()) throw new PlatformError('FORMATION_DISABLED');
@@ -459,8 +499,30 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     let failed = 0;
     for (const snapshot of snapshots) {
       const formationId = snapshot.formation.formationId;
+      // IDN-03：封存终态（STOPPED）的队形不再编排，重新授权也不自动恢复（恢复需显式重建队形）。
+      if (snapshot.formation.state === 'STOPPED') continue;
+      // IDN-03：发起人已被撤权的队形立即停止编排并封存；例程异常只审计 FORMATION_STOPPED_FAILED，
+      // 不中断本轮其他队形。未注入判定通道（membershipRevokedOf）时行为不变。
+      const initiatedBy = snapshot.formation.initiatedBy;
+      if (initiatedBy && deps.membershipRevokedOf?.(snapshot.formation.workId, initiatedBy) === true) {
+        try {
+          stopFormationForRevocation(snapshot, principal.actorId);
+        } catch (error) {
+          deps.audit(principal.actorId, 'FORMATION_STOPPED_FAILED', formationId, {
+            formationId,
+            workId: snapshot.formation.workId,
+            initiatedBy,
+            code: errorCodeOf(error),
+          });
+        }
+        continue;
+      }
       try {
-        const ports = createFormationPorts(deps, { initiator: initiatorOf(snapshot), principal });
+        const ports = {
+          ...createFormationPorts(deps, { initiator: initiatorOf(snapshot), principal }),
+          // IDN-03：撤权派发失败时归还步骤认领槽（端口可选，未注入则只计失败）。
+          ...(deps.formationStepRelease === undefined ? {} : { formationStepRelease: deps.formationStepRelease }),
+        };
         /** ORC-11：本次泵为待派发步骤算出的强制分段，随步骤 Run 输入冻结。 */
         let contextSegmentsByStep: Record<string, readonly unknown[]> | undefined;
         // FAL-09：预算耗尽即按内核顺序降级（先停会诊、再停第二轮自修、再停可降级供稿）。
@@ -678,20 +740,41 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
   };
 
   /** 步骤 Run 终态回写：普通 Run（无队形身份）直接返回；结算失败只审计，绝不向外抛
-   *  （回调跑在 Run 终态落库的同一事务里，不能影响状态迁移）。 */
+   *  （回调跑在 Run 终态落库的同一事务里，不能影响状态迁移）。IDN-03：结算成功后若发起人
+   *  已被撤权，对该队形执行停编排例程（幂等）；例程异常只审计 FORMATION_STOPPED_FAILED，
+   *  绝不影响 Run 终态迁移。 */
   const onRunTerminal = (record: RunRecord): void => {
     if (!deps.enabled()) return;
     const identity = formationIdentityOf(record);
     if (identity === undefined) return;
     if (deps.formationAttemptByRun(record.runId) === undefined) return;
+    let settled: 'SETTLED' | 'IGNORED';
     try {
-      onStepRunTerminal(createFormationPorts(deps), record.runId);
+      settled = onStepRunTerminal(createFormationPorts(deps), record.runId);
     } catch (error) {
       deps.audit('service:formation-executor', 'FORMATION_STEP_SETTLE_FAILED', record.runId, {
         runId: record.runId,
         formationId: identity.formationId,
         stepId: identity.stepId,
         attempt: identity.attempt,
+        code: errorCodeOf(error),
+      });
+      return;
+    }
+    if (settled !== 'SETTLED') return;
+    try {
+      const snapshot = deps.formationGet(identity.formationId);
+      const initiatedBy = snapshot?.formation.initiatedBy;
+      if (snapshot === undefined || !initiatedBy) return;
+      if (deps.membershipRevokedOf?.(snapshot.formation.workId, initiatedBy) === true) {
+        // 审计主体用队形发起人（本回调无 principal）；例程自身幂等，重复命中时静默跳过。
+        stopFormationForRevocation(snapshot, initiatedBy);
+      }
+    } catch (error) {
+      deps.audit('service:formation-executor', 'FORMATION_STOPPED_FAILED', identity.formationId, {
+        runId: record.runId,
+        formationId: identity.formationId,
+        stepId: identity.stepId,
         code: errorCodeOf(error),
       });
     }

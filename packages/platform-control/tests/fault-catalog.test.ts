@@ -1,9 +1,10 @@
 /** 异常处置目录（FAL-01）与失败决策器（FAL-05）：编目可查、未编目返回 undefined、
  *  三分支决策、超时边界与等待点出口全覆盖。用内存库，不接真实存储。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { applyFaultCatalogSchema } from '../src/fault/fault-catalog-schema.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   FAULT_CATALOG_V1,
   FAULT_CATEGORIES,
@@ -21,14 +22,14 @@ import {
 const T0 = '2026-01-01T00:00:00.000Z';
 
 /** 建内存库并只建 fault_catalog 一张表，调用方负责 close。 */
-const faultDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const faultDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyFaultCatalogSchema(db);
   return db;
 };
 
-test('catalog seeds and is readable back by code (FAL-01)', () => {
-  const db = faultDb();
+test('catalog seeds and is readable back by code (FAL-01)', (t) => {
+  const db = faultDb(t);
   try {
     const inserted = seedFaultCatalog(db, T0);
     assert.equal(inserted, FAULT_CATALOG_V1.length);
@@ -39,37 +40,37 @@ test('catalog seeds and is readable back by code (FAL-01)', () => {
     assert.equal(viewed.timeoutMs, null);
     assert.ok(viewed.breakMechanism.length > 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('an un-catalogued code returns undefined — contract missing (FAL-01)', () => {
-  const db = faultDb();
+test('an un-catalogued code returns undefined — contract missing (FAL-01)', (t) => {
+  const db = faultDb(t);
   try {
     seedFaultCatalog(db, T0);
     assert.equal(lookupDisposition(db, 'NOT_A_REGISTERED_CODE'), undefined);
     assert.equal(catalogEntryOf('NOT_A_REGISTERED_CODE'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('seeding twice is idempotent', () => {
-  const db = faultDb();
+test('seeding twice is idempotent', (t) => {
+  const db = faultDb(t);
   try {
     assert.equal(seedFaultCatalog(db, T0), FAULT_CATALOG_V1.length);
     assert.equal(seedFaultCatalog(db, T0), 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('attempts=0 → retry (FAL-05 retry-once first branch)', () => {
+test('attempts=0 → retry (FAL-05 retry-once first branch)', (t) => {
   const decision = decideStepFailure({ attempts: 0, stepId: 'step-1', failedRole: 'clinical.dm' });
   assert.deepEqual(decision, { action: 'retry' });
 });
 
-test('attempts=1 with a degradable role → degrade to that role', () => {
+test('attempts=1 with a degradable role → degrade to that role', (t) => {
   const decision = decideStepFailure({
     attempts: 1,
     stepId: 'step-2',
@@ -79,7 +80,7 @@ test('attempts=1 with a degradable role → degrade to that role', () => {
   assert.deepEqual(decision, { action: 'degrade', role: 'clinical.dm-lead' });
 });
 
-test('attempts=1 without a degradable role → mark-not-qc-passed', () => {
+test('attempts=1 without a degradable role → mark-not-qc-passed', (t) => {
   const noMap = decideStepFailure({ attempts: 1, stepId: 'step-3', failedRole: 'clinical.qc' });
   assert.deepEqual(noMap, { action: 'mark-not-qc-passed' });
   const otherStep = decideStepFailure({
@@ -91,7 +92,7 @@ test('attempts=1 without a degradable role → mark-not-qc-passed', () => {
   assert.deepEqual(otherStep, { action: 'mark-not-qc-passed' });
 });
 
-test('isStepTimedOut honours the boundary and disables non-positive timeouts', () => {
+test('isStepTimedOut honours the boundary and disables non-positive timeouts', (t) => {
   assert.equal(isStepTimedOut(1_000, 1_000, 0), false);
   assert.equal(isStepTimedOut(1_000, 1_000, -5), false);
   assert.equal(isStepTimedOut(1_000, 1_999, 1_000), false);
@@ -99,7 +100,7 @@ test('isStepTimedOut honours the boundary and disables non-positive timeouts', (
   assert.equal(isStepTimedOut(1_000, 2_001, 1_000), true);
 });
 
-test('every wait point has an exit and a break mechanism; lookup works (FAL-01)', () => {
+test('every wait point has an exit and a break mechanism; lookup works (FAL-01)', (t) => {
   assert.ok(WAIT_EXITS.length > 0);
   for (const item of WAIT_EXITS) {
     assert.ok(item.exit.length > 0, `${item.waitPoint} missing exit`);
@@ -109,7 +110,7 @@ test('every wait point has an exit and a break mechanism; lookup works (FAL-01)'
   assert.equal(waitExitOf('not.a.wait-point'), undefined);
 });
 
-test('the catalog covers registered codes and reports which category is thin', () => {
+test('the catalog covers registered codes and reports which category is thin', (t) => {
   // 编目条目必须唯一且类别在封闭枚举内：同码同类别只出现一次。
   const keys = FAULT_CATALOG_V1.map((entry) => `${entry.faultCode}/${entry.category}`);
   assert.equal(new Set(keys).size, keys.length);

@@ -1,7 +1,7 @@
 /** 控制面 schema 第 5 级（orchestration）：队形表补齐编排运行所需列，并新增编排计划与步骤尝试
  *  两张表。补列按 PRAGMA table_info 判断后逐条 ALTER，老库升级与新库建表走同一入口。
  *  DDL 风格与 store.ts 现有建表一致（CHECK 封闭状态域；STRICT 已去掉：SQLite 专有，PG 不支持）。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { applyAutonomySchema } from './autonomy-schema.js';
 
 /** 一条存量表补列：column 是目标列名，statement 是列缺失时执行的 ALTER 原文。 */
@@ -22,10 +22,12 @@ const FORMATION_ORCHESTRATION_COLUMNS: ColumnAddition[] = [
   { table: 'formations', column: 'cancel_requested', statement: 'ALTER TABLE formations ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0' },
 ];
 
-/** 列不存在才执行 ALTER；table_info 顺序即列序，存在与否只看列名。副作用：可能执行一条 ALTER TABLE。 */
-function addColumnIfMissing(db: DatabaseSync, entry: ColumnAddition): void {
-  const columns = db.prepare(`PRAGMA table_info(${JSON.stringify(entry.table)})`).all() as Array<{ name: string }>;
-  if (!columns.some((column) => column.name === entry.column)) db.exec(entry.statement);
+/** 列不存在才执行 ALTER；information_schema 顺序即列序，存在与否只看列名。副作用：可能执行一条 ALTER TABLE。 */
+function addColumnIfMissing(db: PgConnection, entry: ColumnAddition): void {
+  const columns = db
+    .prepare('SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?')
+    .all(entry.table) as Array<{ column_name: string }>;
+  if (!columns.some((column) => column.column_name === entry.column)) db.exec(entry.statement);
 }
 
 /** 编排计划与步骤尝试两张表、队形活动运行索引的 DDL 原文，由 applyOrchestrationSchema 执行。 */
@@ -63,14 +65,14 @@ export const ORCHESTRATION_SCHEMA_DDL = `
 
 /** 在事务内补 formations 编排列并建两张编排表与三条索引；已存在的列/表/索引跳过。
  *  副作用：可能执行 ALTER TABLE、CREATE TABLE、CREATE INDEX。 */
-export function applyOrchestrationSchema(db: DatabaseSync): void {
+export function applyOrchestrationSchema(db: PgConnection): void {
   for (const entry of FORMATION_ORCHESTRATION_COLUMNS) addColumnIfMissing(db, entry);
   db.exec(ORCHESTRATION_SCHEMA_DDL);
 }
 
 /** 第 5 级的整体入口：先编排表（补列/建表/建索引），再自治六表；顺序固定，前一步失败由阶梯回滚。
  *  副作用：可能执行 ALTER TABLE、CREATE TABLE、CREATE INDEX。 */
-export function applyLevel5Schema(db: DatabaseSync): void {
+export function applyLevel5Schema(db: PgConnection): void {
   applyOrchestrationSchema(db);
   applyAutonomySchema(db);
 }

@@ -1,7 +1,7 @@
 /** ISO-01 隔离取证服务：把三项探针接成可执行检查——collect() 真正调用探针、汇总三态结论并
  *  落库；list() 读回固定顺序的证据。没有探针的项既不算通过也不算失败，如实记 UNVERIFIED
  *  并在 evidence 里写明缺哪项能力。ISO-02 的容器试点复用同一张表，行名 container-pilot。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import {
   collectIsolationEvidenceStatus,
   isolationEvidenceList,
@@ -31,7 +31,7 @@ function verdictOf(name: IsolationEvidenceName, ok: boolean, evidence: string): 
 
 /** 创建取证服务。输入：库、探针工厂与时刻函数；collect 有写副作用（三行覆盖写），list 只读。 */
 export function createIsolationEvidenceService(input: {
-  db: DatabaseSync;
+  db: PgConnection;
   probes: () => IsolationProbes;
   now: () => string;
 }): IsolationEvidenceService {

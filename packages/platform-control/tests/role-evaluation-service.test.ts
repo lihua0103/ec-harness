@@ -1,8 +1,7 @@
 // TRN-01 角色 × 场景评测集服务：建/改/冻结的状态约束、未冻结不能评测、每次评测落一条运行记录、
 // 升档门只看最近一次结论、对外视图不含评分母本明文。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { applyRoleEvaluationSchema } from '../src/training/role-evaluation-schema.js';
 import {
@@ -20,6 +19,7 @@ import {
   type RoleEvaluationService,
 } from '../src/training/role-evaluation-service.js';
 import type { EvaluationCase, EvaluationRun } from '../src/training/evaluation-set.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
@@ -53,12 +53,12 @@ const runOf = (setId: string, caseId: string, arm: EvaluationRun['arm'], passed 
 /** 内存库 + 真实存储端口；时钟固定，便于断言时间戳。seen 可在用例中改写，模拟训练/开发看过的用例。
  *  now 可整体替换：传固定时刻即可模拟「同一毫秒内的两次评测」。getByRoleScenario 也可替换，
  *  用来绕过存在性预检查、直接撞唯一约束。 */
-function fixture(options: {
+function fixture(t: TestContext, options: {
   seen?: readonly string[];
   now?: () => string;
   getByRoleScenario?: (roleId: string, scenarioId: string) => ReturnType<typeof roleEvaluationSetGetByRoleScenario>;
 } = {}) {
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   applyRoleEvaluationSchema(db);
   let clock = 0;
   const service: RoleEvaluationService = createRoleEvaluationService({
@@ -88,8 +88,8 @@ const createInput = (patch: Record<string, unknown> = {}) => ({
   ...patch,
 });
 
-test('新建评测集为 DRAFT 修订 1，条目与阈值原样存下', () => {
-  const { db, service } = fixture();
+test('新建评测集为 DRAFT 修订 1，条目与阈值原样存下', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     assert.equal(created.state, 'DRAFT');
@@ -103,12 +103,12 @@ test('新建评测集为 DRAFT 修订 1，条目与阈值原样存下', () => {
     assert.equal(created.masterDigest, MASTER_DIGEST);
     assert.deepEqual(service.publicSetOf(stored!), created);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('同一角色 + 场景重复新建被拒，非法条目按内核失败码拒绝且不落库', () => {
-  const { db, service } = fixture();
+test('同一角色 + 场景重复新建被拒，非法条目按内核失败码拒绝且不落库', (t) => {
+  const { db, service } = fixture(t);
   try {
     service.createSet(createInput(), 'qc-lead');
     assert.throws(
@@ -126,12 +126,12 @@ test('同一角色 + 场景重复新建被拒，非法条目按内核失败码�
     assert.equal(roleEvaluationSetGetByRoleScenario(db, 'role-reviewer', 'scenario-s2'), undefined);
     assert.equal(roleEvaluationSetList(db).length, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('留出集命中训练/开发看过的用例时拒绝冻结', () => {
-  const { db, service, options } = fixture();
+test('留出集命中训练/开发看过的用例时拒绝冻结', (t) => {
+  const { db, service, options } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     options.seen = ['case-h1'];
@@ -142,12 +142,12 @@ test('留出集命中训练/开发看过的用例时拒绝冻结', () => {
     assert.equal(roleEvaluationSetGetById(db, created.setId)?.state, 'DRAFT');
     assert.equal(roleEvaluationSetGetById(db, created.setId)?.revision, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('修改条目抬升修订号，冻结后再改是开新修订而非拒绝', () => {
-  const { db, service } = fixture();
+test('修改条目抬升修订号，冻结后再改是开新修订而非拒绝', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     const edited = service.editSet(created.setId, {
@@ -184,12 +184,12 @@ test('修改条目抬升修订号，冻结后再改是开新修订而非拒绝',
     assert.equal(roleEvaluationSetGetById(db, created.setId)?.lockedAt, null);
     assert.equal(roleEvaluationSetGetById(db, created.setId)?.revision, 3);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('冻结后开新修订：升档门回到不放行，旧修订的评测记录仍可按集合列出', () => {
-  const { db, service } = fixture();
+test('冻结后开新修订：升档门回到不放行，旧修订的评测记录仍可按集合列出', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput({ minPassRate: 0.75 }), 'qc-lead');
     const locked = service.lockSet(created.setId, 1, 'qc-lead');
@@ -231,12 +231,12 @@ test('冻结后开新修订：升档门回到不放行，旧修订的评测记�
     assert.equal(finalRuns.length, 2);
     assert.equal(finalRuns[1].setRevision, 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('未冻结的评测集不能评测，抛内核码 EVALUATION_SET_NOT_LOCKED 且不落运行记录', () => {
-  const { db, service } = fixture();
+test('未冻结的评测集不能评测，抛内核码 EVALUATION_SET_NOT_LOCKED 且不落运行记录', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     assert.throws(
@@ -245,12 +245,12 @@ test('未冻结的评测集不能评测，抛内核码 EVALUATION_SET_NOT_LOCKED
     );
     assert.deepEqual(roleEvaluationRunListFor(db, created.setId), []);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('每次评测无论通过与否都落一条运行记录，verdict 原样保存', () => {
-  const { db, service } = fixture();
+test('每次评测无论通过与否都落一条运行记录，verdict 原样保存', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     const locked = service.lockSet(created.setId, 1, 'qc-lead');
@@ -277,12 +277,12 @@ test('每次评测无论通过与否都落一条运行记录，verdict 原样保
     assert.equal(after[1].passRate, 1);
     assert.deepEqual(JSON.parse(after[1].verdict), pass);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('通过后升档门放行，未评测或未通过都不放行', () => {
-  const { db, service } = fixture();
+test('通过后升档门放行，未评测或未通过都不放行', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput({ minPassRate: 0.75 }), 'qc-lead');
     assert.deepEqual(service.promotionGate('role-reviewer', 'scenario-s1'), { allowed: false });
@@ -305,12 +305,12 @@ test('通过后升档门放行，未评测或未通过都不放行', () => {
     ], 'qc-lead');
     assert.deepEqual(service.promotionGate('role-reviewer', 'scenario-s1'), { allowed: true, verdict: passed });
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('对外视图不返回评分母本明文，只给摘要与是否存在', () => {
-  const { db, service } = fixture();
+test('对外视图不返回评分母本明文，只给摘要与是否存在', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     const view = service.publicSetOf(roleEvaluationSetGetById(db, created.setId)!);
@@ -324,12 +324,12 @@ test('对外视图不返回评分母本明文，只给摘要与是否存在', ()
     assert.equal(view.cases[0].blindPairWith, 'case-t1');
     assert.deepEqual(view.holdoutCaseIds, ['case-h1']);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('三个写方法都返回公开视图：JSON 里不含评分母本引用', () => {
-  const { db, service } = fixture();
+test('三个写方法都返回公开视图：JSON 里不含评分母本引用', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     const edited = service.editSet(created.setId, {
@@ -349,12 +349,12 @@ test('三个写方法都返回公开视图：JSON 里不含评分母本引用', 
     }
     assert.deepEqual(locked, relocked);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('母本摘要取创建方声明值：引用相同、声明摘要不同的两套集合摘要不同；缺或形状不对抛 ROLE_EVALUATION_INPUT_INVALID', () => {
-  const { db, service } = fixture();
+test('母本摘要取创建方声明值：引用相同、声明摘要不同的两套集合摘要不同；缺或形状不对抛 ROLE_EVALUATION_INPUT_INVALID', (t) => {
+  const { db, service } = fixture(t);
   try {
     const first = service.createSet(createInput(), 'qc-lead');
     const second = service.createSet(
@@ -403,13 +403,13 @@ test('母本摘要取创建方声明值：引用相同、声明摘要不同的�
       isPlatformError('ROLE_EVALUATION_INPUT_INVALID'),
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('同一毫秒内连续评测两次：最近一次结论取第二次', () => {
+test('同一毫秒内连续评测两次：最近一次结论取第二次', (t) => {
   const fixedNow = '2026-01-01T00:00:00.000Z';
-  const { db, service } = fixture({ now: () => fixedNow });
+  const { db, service } = fixture(t, { now: () => fixedNow });
   try {
     const created = service.createSet(createInput({ minPassRate: 0.75 }), 'qc-lead');
     const locked = service.lockSet(created.setId, 1, 'qc-lead');
@@ -431,13 +431,13 @@ test('同一毫秒内连续评测两次：最近一次结论取第二次', () =>
     assert.deepEqual(service.latestVerdict('role-reviewer', 'scenario-s1'), second);
     assert.deepEqual(service.promotionGate('role-reviewer', 'scenario-s1'), { allowed: true, verdict: second });
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('绕过存在性预检查时撞唯一约束：转抛 ROLE_EVALUATION_SET_EXISTS', () => {
+test('绕过存在性预检查时撞唯一约束：转抛 ROLE_EVALUATION_SET_EXISTS', (t) => {
   // 预检查恒返回 undefined，模拟跨进程并发时另一个进程刚插入、本进程的预检查还没看到。
-  const { db, service } = fixture({ getByRoleScenario: () => undefined });
+  const { db, service } = fixture(t, { getByRoleScenario: () => undefined });
   try {
     roleEvaluationSetInsert(db, {
       setId: 'set-existing',
@@ -454,18 +454,19 @@ test('绕过存在性预检查时撞唯一约束：转抛 ROLE_EVALUATION_SET_EX
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
+    // 用 savepoint 隔离期望失败：唯一约束冲突回滚到保存点，外层事务不残留中止状态，后续查询照常。
     assert.throws(
-      () => service.createSet(createInput(), 'qc-lead'),
+      () => db.transaction(() => service.createSet(createInput(), 'qc-lead')),
       isPlatformError('ROLE_EVALUATION_SET_EXISTS'),
     );
     assert.equal(roleEvaluationSetList(db).length, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('用例缺 scoringKeyRef 字段时抛 EVALUATION_SET_KEY_MISSING，不是 TypeError', () => {
-  const { db, service } = fixture();
+test('用例缺 scoringKeyRef 字段时抛 EVALUATION_SET_KEY_MISSING，不是 TypeError', (t) => {
+  const { db, service } = fixture(t);
   try {
     const missing = [
       { caseId: 'case-h1', roleId: 'role-reviewer', scenarioId: 'scenario-s1', blindPairWith: 'case-t1' },
@@ -477,12 +478,12 @@ test('用例缺 scoringKeyRef 字段时抛 EVALUATION_SET_KEY_MISSING，不是 T
     );
     assert.equal(roleEvaluationSetList(db).length, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('evaluate 先校验 runs 是数组：传 null 抛 ROLE_EVALUATION_INPUT_INVALID，空数组照常判样本不足', () => {
-  const { db, service } = fixture();
+test('evaluate 先校验 runs 是数组：传 null 抛 ROLE_EVALUATION_INPUT_INVALID，空数组照常判样本不足', (t) => {
+  const { db, service } = fixture(t);
   try {
     const created = service.createSet(createInput(), 'qc-lead');
     const locked = service.lockSet(created.setId, 1, 'qc-lead');
@@ -498,6 +499,6 @@ test('evaluate 先校验 runs 是数组：传 null 抛 ROLE_EVALUATION_INPUT_INV
     assert.deepEqual(service.evaluate(locked.setId, [], 'qc-lead'), { ok: false, code: 'EVALUATION_LOW_SAMPLE' });
     assert.equal(roleEvaluationRunListFor(db, created.setId).length, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

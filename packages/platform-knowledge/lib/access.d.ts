@@ -16,6 +16,7 @@ import type { RunCitationFact } from './read-facts/citation-facts.js';
 import type { CoverageFact } from './read-facts/coverage-facts.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import type { LensReadResult } from './lens/lens-read-service.js';
+import type { OperatorAcceptanceInput, OperatorAcceptanceResult } from './operator-acceptance.js';
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
 export interface ReceiptOutcome {
     receiptDigest: string;
@@ -111,6 +112,7 @@ export interface KnowledgeAccess {
     learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
         status?: LearningCaseStatus;
         limit?: number;
+        caseId?: string;
     }): Promise<LearningCaseRecord[]>;
     learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
     proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
@@ -130,6 +132,9 @@ export interface KnowledgeAccess {
         state?: KnowledgeReleaseRecord['state'];
         limit?: number;
     }): Promise<KnowledgeReleaseRecord[]>;
+    /** 单读发布（§5 release.get，租户掩蔽：跨租户与不存在均按不存在返回 undefined）。
+     *  与 releasesList 复用同一内部 RPC，releaseId 互斥分流。 */
+    getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
     publishRelease(principal: KnowledgePrincipal, input: {
         pluginId: string;
         audience: string;
@@ -315,6 +320,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
     learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
         status?: LearningCaseStatus;
         limit?: number;
+        caseId?: string;
     }): Promise<LearningCaseRecord[]>;
     learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
     proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
@@ -334,6 +340,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         state?: KnowledgeReleaseRecord['state'];
         limit?: number;
     }): Promise<KnowledgeReleaseRecord[]>;
+    getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
     publishRelease(principal: KnowledgePrincipal, input: {
         pluginId: string;
         audience: string;
@@ -581,6 +588,9 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         knowledgeId: string;
         revision?: number;
     }): Promise<LensReadResult>;
+    /** 操作者证据验收转发：POST /acceptance/operator——operator 主体走转发头，规格与证据随请求体上行，
+     *  sha256 由服务端按规范化 JSON 计算；套件随请求临时注册、验收后注销，非 2xx 错误码原样带出。 */
+    operatorAcceptance(principal: KnowledgePrincipal, input: OperatorAcceptanceInput): Promise<OperatorAcceptanceResult>;
     private readonly baseUrl;
     private readonly credentials;
     constructor(baseUrl: string, credentials?: HttpKnowledgeAccessOptions | string);
@@ -618,6 +628,7 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
     learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
         status?: LearningCaseStatus;
         limit?: number;
+        caseId?: string;
     }): Promise<LearningCaseRecord[]>;
     learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
     proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
@@ -637,6 +648,9 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         state?: KnowledgeReleaseRecord['state'];
         limit?: number;
     }): Promise<KnowledgeReleaseRecord[]>;
+    /** 单读发布复用 /releases/list 内部 RPC（releaseId 互斥分流）；空结果按 null 传输、归还为
+     *  undefined；旧服务若按列表形状应答，拒按单条采信。 */
+    getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
     publishRelease(principal: KnowledgePrincipal, input: {
         pluginId: string;
         audience: string;

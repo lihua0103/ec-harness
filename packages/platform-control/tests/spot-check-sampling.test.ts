@@ -1,8 +1,7 @@
 // 抽检采样：三来源候选、比例 0/1 两端、同种子确定性、已采样去重、异常处置强制入选、
 // 重复采样不产生重复行、裁决与挂起的存储约束。库用内存 sqlite，先建三张来源表与两张抽检表。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import type { SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
@@ -23,13 +22,15 @@ import {
   type SpotCheckRecord,
 } from '../src/autonomy/spot-check-store.js';
 import { createSpotCheckService, type SpotCheckSampleResult } from '../src/autonomy/spot-check-service.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000).toISOString();
 
 /** 建内存库：三张来源表与两张抽检表；调用方负责 close。 */
-const memoryDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const memoryDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyDecisionSchema(db);
   applyAutonomySchema(db);
   applySpotCheckSchema(db);
@@ -38,7 +39,7 @@ const memoryDb = (): DatabaseSync => {
 
 /** 追加一条 A2/A3 决策审计；role/scenario 传 undefined 表示不参与同意率口径。 */
 const appendAudit = (
-  db: DatabaseSync,
+  db: PgConnection,
   patch: {
     level?: string;
     roleId?: string;
@@ -64,7 +65,7 @@ const appendAudit = (
 
 /** 插入一个已裁决的决定包；document 带 decision 与可选 autonomyLevel。 */
 const insertDecidedPackage = (
-  db: DatabaseSync,
+  db: PgConnection,
   packageId: string,
   patch: { outcome?: 'approve' | 'reject'; level?: string; createdAt?: string; decidedAt?: string } = {},
 ): void => {
@@ -94,7 +95,7 @@ const insertDecidedPackage = (
 
 /** 追加一条 AUTO_DISPOSITION 审计事件；document 里带对象 kind/id，供主题解析。 */
 const appendDisposition = (
-  db: DatabaseSync,
+  db: PgConnection,
   eventId: string,
   patch: { code?: string; level?: string; at?: string; objectKind?: string; objectId?: string } = {},
 ): void => {
@@ -120,7 +121,7 @@ const policy = (rateByLevel: SpotCheckPolicy['rateByLevel'], seed = 'spot-seed')
 
 /** 造服务：审计收集到内存数组，时钟取固定时刻。 */
 const serviceOf = (
-  db: DatabaseSync,
+  db: PgConnection,
   spotPolicy: SpotCheckPolicy,
   clock: { at?: string } = {},
 ): { service: ReturnType<typeof createSpotCheckService>; audits: unknown[] } => {
@@ -135,24 +136,24 @@ const serviceOf = (
 };
 
 /** 库内全部样本，按 source_kind、source_ref 排序。 */
-const samplesOf = (db: DatabaseSync): SpotCheckRecord[] => {
+const samplesOf = (db: PgConnection): SpotCheckRecord[] => {
   const rows = db.prepare('SELECT * FROM spot_checks ORDER BY source_kind, source_ref').all();
   return rows.map((row) => spotCheckGet(db, String(row.sample_id))!);
 };
 
-const rowCount = (db: DatabaseSync): number =>
+const rowCount = (db: PgConnection): number =>
   Number((db.prepare('SELECT COUNT(*) AS n FROM spot_checks').get() ?? { n: 0 }).n);
 
-test('the same seed and the same facts yield the same samples twice', () => {
-  const build = (): DatabaseSync => {
-    const db = memoryDb();
+test('the same seed and the same facts yield the same samples twice', (t) => {
+  const build = (t: TestContext): PgConnection => {
+    const db = memoryDb(t);
     for (let index = 0; index < 6; index += 1) {
       appendAudit(db, { createdAt: at(index), action: `action-${index}` });
     }
     return db;
   };
-  const first = build();
-  const second = build();
+  const first = build(t);
+  const second = build(t);
   try {
     const one = serviceOf(first, policy({ A2: 0.5, A3: 0.5 })).service.sample();
     const two = serviceOf(second, policy({ A2: 0.5, A3: 0.5 })).service.sample();
@@ -168,16 +169,16 @@ test('the same seed and the same facts yield the same samples twice', () => {
   }
 });
 
-test('rate 0 samples nothing from proportional candidates and rate 1 samples them all', () => {
-  const seedDb = (db: DatabaseSync): void => {
+test('rate 0 samples nothing from proportional candidates and rate 1 samples them all', (t) => {
+  const seedDb = (db: PgConnection): void => {
     // 不带角色/场景：同意率口径不生效；decidedAt 取 10 分钟，审阅时长不低于 2 分钟，避免 NFR-09 强制入选。
     appendAudit(db, { createdAt: at(0), action: 'a-0' });
     appendAudit(db, { createdAt: at(1), action: 'a-1' });
     insertDecidedPackage(db, 'pkg-1', { outcome: 'reject', decidedAt: at(600) });
     appendDisposition(db, 'evt-plain', { code: 'RUN_ORPHAN_RECONCILED', at: at(0) });
   };
-  const zero = memoryDb();
-  const full = memoryDb();
+  const zero = memoryDb(t);
+  const full = memoryDb(t);
   try {
     seedDb(zero);
     seedDb(full);
@@ -195,8 +196,8 @@ test('rate 0 samples nothing from proportional candidates and rate 1 samples the
   }
 });
 
-test('an already sampled source never enters the candidate pool again', () => {
-  const db = memoryDb();
+test('an already sampled source never enters the candidate pool again', (t) => {
+  const db = memoryDb(t);
   try {
     appendAudit(db, { createdAt: at(0), action: 'a-0' });
     const service = serviceOf(db, policy({ A2: 1, A3: 1 })).service;
@@ -206,12 +207,12 @@ test('an already sampled source never enters the candidate pool again', () => {
     assert.equal(second.sampled, 0);
     assert.equal(rowCount(db), 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('abnormal dispositions are always sampled with reason ABNORMAL_DISPOSITION even at rate 0', () => {
-  const db = memoryDb();
+test('abnormal dispositions are always sampled with reason ABNORMAL_DISPOSITION even at rate 0', (t) => {
+  const db = memoryDb(t);
   try {
     appendDisposition(db, 'evt-dead', { code: 'RUN_DISPATCH_DEAD_LETTERED', at: at(0) });
     appendDisposition(db, 'evt-plain', { code: 'RUN_ORPHAN_RECONCILED', at: at(1) });
@@ -223,12 +224,12 @@ test('abnormal dispositions are always sampled with reason ABNORMAL_DISPOSITION 
     assert.equal(rows[0]?.reason, 'ABNORMAL_DISPOSITION');
     assert.equal(rows[0]?.level, 'A3');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('all three sources contribute a sample and the stored columns match their origin', () => {
-  const db = memoryDb();
+test('all three sources contribute a sample and the stored columns match their origin', (t) => {
+  const db = memoryDb(t);
   try {
     const sequence = appendAudit(db, {
       level: 'A3',
@@ -269,12 +270,12 @@ test('all three sources contribute a sample and the stored columns match their o
     assert.equal(dispositionRow?.action, 'RUN_ORPHAN_RECONCILED');
     assert.equal(dispositionRow?.subject, 'run:run-1');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('repeated sample calls never write a duplicate row', () => {
-  const db = memoryDb();
+test('repeated sample calls never write a duplicate row', (t) => {
+  const db = memoryDb(t);
   try {
     appendAudit(db, { createdAt: at(0), action: 'a-0' });
     // decidedAt 取 10 分钟，审阅时长不低于 2 分钟，避免 NFR-09 强制入选干扰去重口径。
@@ -291,12 +292,12 @@ test('repeated sample calls never write a duplicate row', () => {
       0,
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a verdict may be written once from PENDING and a second write is refused', () => {
-  const db = memoryDb();
+test('a verdict may be written once from PENDING and a second write is refused', (t) => {
+  const db = memoryDb(t);
   try {
     appendAudit(db, { createdAt: at(0), action: 'a-0' });
     serviceOf(db, policy({ A2: 1, A3: 1 })).service.sample();
@@ -322,12 +323,12 @@ test('a verdict may be written once from PENDING and a second write is refused',
       (error: unknown) => error instanceof PlatformError && error.code === 'SPOT_CHECK_NOT_MISJUDGED',
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('holds are listed while active and released together by sample', () => {
-  const db = memoryDb();
+test('holds are listed while active and released together by sample', (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckHoldInsert(db, {
       holdId: 'hold-1', sampleId: 'sample-1', objectKind: 'RUN', objectId: 'run-1',
@@ -344,6 +345,6 @@ test('holds are listed while active and released together by sample', () => {
     assert.equal(spotCheckHoldListActive(db).length, 0);
     assert.equal(spotCheckHoldReleaseBySample(db, 'sample-1', at(20)), 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

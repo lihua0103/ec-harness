@@ -1,10 +1,9 @@
 /** 发现项回答的存储、映射与路由：回答只追加不覆盖，修订号即该发现项的最大 sequence；
  *  映射按分类/归属/档位给出条目，回答过期抛 ISSUE_REVISION_STALE 且零写入；
  *  路由用 node:http 最小适配层验证匹配、鉴权、写口透传与错误码到状态码的映射。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { RunRecord } from '../src/store.js';
@@ -20,6 +19,8 @@ import {
   type IssueRouteDeps,
 } from '../src/api-data/issue-answer-routes.js';
 import { typedErrorCode, typedErrorCodeStatus } from '../src/http-error-status.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const operator: Principal = { actorId: 'user:jia', kind: 'operator' };
 const AT = '2026-12-10T00:00:00.000Z';
@@ -28,8 +29,8 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 内存库 + run_findings + finding_answers 两张表；runs 表只用来满足报表表建索引的前置。 */
-function fixture(): DatabaseSync {
-  const db = new DatabaseSync(':memory:');
+function fixture(t: TestContext): PgConnection {
+  const db = openFixtureDb(t);
   createReleaseAndRunTables(db);
   createReportingTables(db);
   applyIssueAnswerSchema(db);
@@ -37,7 +38,7 @@ function fixture(): DatabaseSync {
 }
 
 /** 往 run_findings 里放一条发现项（生产里由 findingsReplace 整批写，这里只放单条）。 */
-function seedFinding(db: DatabaseSync, runId: string, finding: RunFinding): void {
+function seedFinding(db: PgConnection, runId: string, finding: RunFinding): void {
   db.prepare(
     'INSERT INTO run_findings(run_id,finding_key,kind,severity,summary,fields,created_at) VALUES(?,?,?,?,?,?,?)',
   ).run(runId, finding.key, finding.kind, finding.severity ?? null, finding.summary ?? null, null, AT);
@@ -52,7 +53,7 @@ const runRecord = (overrides: Partial<RunRecord> = {}): RunRecord => ({
   ...overrides,
 } as unknown as RunRecord);
 
-test('四类各一例：kind 命中类别名时分类与归属逐类正确', () => {
+test('四类各一例：kind 命中类别名时分类与归属逐类正确', (t) => {
   const findings: RunFinding[] = [
     { key: 'k-clar', kind: 'clarification' },
     { key: 'k-native', kind: 'native-authorization' },
@@ -72,7 +73,7 @@ test('四类各一例：kind 命中类别名时分类与归属逐类正确', () 
   ]);
 });
 
-test('未声明归 clarification 且 declared 为 false；声明映射命中则按声明分类', () => {
+test('未声明归 clarification 且 declared 为 false；声明映射命中则按声明分类', (t) => {
   const items = issuesOfRun({
     runId: 'run-1',
     workId: 'work-1',
@@ -86,7 +87,7 @@ test('未声明归 clarification 且 declared 为 false；声明映射命中则�
   assert.equal(items[1].declared, false);
 });
 
-test('档位由 severity 映射：error→A1、warning→A2、info 与缺省→A3', () => {
+test('档位由 severity 映射：error→A1、warning→A2、info 与缺省→A3', (t) => {
   const findings: RunFinding[] = [
     { key: 'k-e', kind: 'business-review', severity: 'error' },
     { key: 'k-w', kind: 'business-review', severity: 'warning' },
@@ -99,8 +100,8 @@ test('档位由 severity 映射：error→A1、warning→A2、info 与缺省→A
   assert.deepEqual(items.map((item) => item.eligibleForHumanDecision), [true, true, true, true]);
 });
 
-test('回答后修订号 +1、answers 列表带作答人与时刻', () => {
-  const db = fixture();
+test('回答后修订号 +1、answers 列表带作答人与时刻', (t) => {
+  const db = fixture(t);
   seedFinding(db, 'run-1', { key: 'k-1', kind: 'business-review', severity: 'error' });
   assert.equal(appendAnswer(db, {
     runId: 'run-1', findingKey: 'k-1', expectedRevision: 0, answer: '  同意入组  ', answeredBy: 'user:jia', answeredAt: AT,
@@ -116,8 +117,8 @@ test('回答后修订号 +1、answers 列表带作答人与时刻', () => {
   assert.deepEqual(items[0].answers, [{ sequence: 1, answer: '同意入组', answeredBy: 'user:jia', answeredAt: AT }]);
 });
 
-test('expectedRevision 过期抛 ISSUE_REVISION_STALE 且不写入', () => {
-  const db = fixture();
+test('expectedRevision 过期抛 ISSUE_REVISION_STALE 且不写入', (t) => {
+  const db = fixture(t);
   seedFinding(db, 'run-1', { key: 'k-1', kind: 'clarification' });
   appendAnswer(db, { runId: 'run-1', findingKey: 'k-1', expectedRevision: 0, answer: '第一答', answeredBy: 'user:jia', answeredAt: AT });
   assert.throws(
@@ -129,16 +130,16 @@ test('expectedRevision 过期抛 ISSUE_REVISION_STALE 且不写入', () => {
   assert.equal(grouped['k-1']?.[0].answer, '第一答');
 });
 
-test('finding 不存在抛 ISSUE_NOT_FOUND', () => {
-  const db = fixture();
+test('finding 不存在抛 ISSUE_NOT_FOUND', (t) => {
+  const db = fixture(t);
   assert.throws(
     () => appendAnswer(db, { runId: 'run-1', findingKey: 'missing', expectedRevision: 0, answer: 'x', answeredBy: 'user:jia', answeredAt: AT }),
     isPlatformError('ISSUE_NOT_FOUND'),
   );
 });
 
-test('空白回答抛 ISSUE_ANSWER_INVALID 且不写入', () => {
-  const db = fixture();
+test('空白回答抛 ISSUE_ANSWER_INVALID 且不写入', (t) => {
+  const db = fixture(t);
   seedFinding(db, 'run-1', { key: 'k-1', kind: 'clarification' });
   assert.throws(
     () => appendAnswer(db, { runId: 'run-1', findingKey: 'k-1', expectedRevision: 0, answer: '   ', answeredBy: 'user:jia', answeredAt: AT }),
@@ -147,7 +148,7 @@ test('空白回答抛 ISSUE_ANSWER_INVALID 且不写入', () => {
   assert.deepEqual(answersForRun(db, 'run-1'), {});
 });
 
-test('端口缺失时的退回形状：无回答、未声明、不编造负责人', () => {
+test('端口缺失时的退回形状：无回答、未声明、不编造负责人', (t) => {
   const items = issuesOfRun({
     runId: 'run-1',
     workId: 'work-1',
@@ -162,7 +163,7 @@ test('端口缺失时的退回形状：无回答、未声明、不编造负责�
   assert.equal(items[0].eligibleForTodo, false);
 });
 
-test('路由匹配：方法与路径形状逐段核对，key 解码', () => {
+test('路由匹配：方法与路径形状逐段核对，key 解码', (t) => {
   assert.deepEqual(matchIssueRoute('POST', ['api', 'runs', 'run-1', 'findings', 'k%201', 'answer']), {
     runId: 'run-1', findingKey: 'k 1',
   });
@@ -171,8 +172,8 @@ test('路由匹配：方法与路径形状逐段核对，key 解码', () => {
   assert.equal(matchIssueRoute('POST', ['api', 'works', 'run-1', 'findings', 'k-1', 'answer']), null);
 });
 
-test('路由透传：鉴权 run.review、写回答、返回同形条目；过期回答按 409 映射', async () => {
-  const db = fixture();
+test('路由透传：鉴权 run.review、写回答、返回同形条目；过期回答按 409 映射', async (t) => {
+  const db = fixture(t);
   seedFinding(db, 'run-1', { key: 'k-1', kind: 'business-review', severity: 'error' });
   const calls: string[] = [];
   const deps: IssueRouteDeps = {

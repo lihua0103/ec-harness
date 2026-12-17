@@ -12,11 +12,21 @@ import { listingSeeds } from '../src/knowledge-seeds.ts';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {createFixtureDatabase} from '../../../packages/platform-control/tests/pg-fixture.ts';
 
-test('real Cordis services mount and dispose tools/knowledge without changing ordinary tools',async()=>{
+// PG 注入夹具：经统一建库入口 createFixtureDatabase 在本轮隔离实例上建临时库（运行期零 DROP，
+// 库名由夹具先记入 pc-deferred-drops.txt 再灌 schema，套件结束后批量 DROP）；隔离运行器未启用时
+// 显式 skip——挂载合同测的是工具/技能注册与 dispose，不测存储后端本身。
+const SCHEMA=fileURLToPath(new URL('../../../packages/platform-knowledge/pg/knowledge-schema.sql',import.meta.url));
+
+test('real Cordis services mount and dispose tools/knowledge without changing ordinary tools',async(t)=>{
+  if(!process.env.EC_TEST_PG_RUN)return t.skip('隔离 PG 运行器未启用（EC_TEST_PG_RUN 缺失）：挂载合同显式跳过');
+  const {url:CONNECTION}=createFixtureDatabase({prefix:'ecpknw_',schemaFiles:[SCHEMA]});
   const ctx=new Context();
-  const root=await mkdtemp(join(tmpdir(),'listing-platform-integration-')),previousHome=process.env.DSH_HOME;
+  const root=await mkdtemp(join(tmpdir(),'listing-platform-integration-')),previousHome=process.env.DSH_HOME,previousPgUrl=process.env.KNOWLEDGE_PG_URL;
   process.env.DSH_HOME=root;
+  process.env.KNOWLEDGE_PG_URL=CONNECTION;
   try{
     // alpha.4 SystemPrompt needs the sessionProjections service chain, which this
     // bundle cannot resolve; the prompt is not what this test mounts Listing against.
@@ -28,6 +38,7 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
     ctx.provide('clinicalKnowledgeSafetyChecker',createApprovedAbstractionChecker(
       listingSeeds.map(seed=>({abstraction:seed.abstraction,topics:seed.topics})),
     ));
+    // PG-only：不传 storePath，缺省按权威存储工厂（KNOWLEDGE_PG_URL → PG）装配。
     await ctx.plugin(PlatformKnowledge,{reviewTools:true});
     const fiber=ctx.plugin(Plugin);await fiber;
     assert(ctx.tools.get('dm_listing_open_demo'));
@@ -51,6 +62,7 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
   }finally{
     await ctx.fiber.dispose();
     if(previousHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=previousHome;
+    if(previousPgUrl===undefined)delete process.env.KNOWLEDGE_PG_URL;else process.env.KNOWLEDGE_PG_URL=previousPgUrl;
     await rm(root,{recursive:true,force:true});
   }
 });

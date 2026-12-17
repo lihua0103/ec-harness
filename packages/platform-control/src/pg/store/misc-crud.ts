@@ -10,12 +10,12 @@
  *  - BIGINT 列（sequence/revision/count）经驱动回读为字符串，解码处统一 Number()；
  *  - `result.changes` 由 PgConnection.run 换算行数（rowCount）。 */
 import type { PgConnection } from '../pg-connection.js';
-import {
-  approvalRevisionOf, canonical,
-  type AppDefaultReleaseRecord, type AuditEntry, type InputBaselineRecord, type InteractionRecord,
-  type InteractionState, type ModelApprovalRecord, type ModelHealthRecord, type ModelHealthState,
-  type ProjectRecord, type ReleaseApprovalRecord, type ReleaseWithdrawalRecord, type RunRecord, type SpawnPermit, type SpawnPermitState,
-  type WorkspaceRecord, type WorkSessionBindingRecord,
+import { approvalRevisionOf, canonical } from '../../canonical.js';
+import type {
+  AppDefaultReleaseRecord, AuditEntry, InputBaselineRecord, InteractionRecord,
+  InteractionState, ModelApprovalRecord, ModelHealthRecord, ModelHealthState,
+  ProjectRecord, ReleaseApprovalRecord, ReleaseWithdrawalRecord, RunRecord, SpawnPermit, SpawnPermitState,
+  WorkspaceRecord, WorkSessionBindingRecord,
 } from '../../store.js';
 import { PlatformError } from '../../registry.js';
 
@@ -138,6 +138,15 @@ export function auditRowsForTarget(conn: PgConnection, target: string, limit = 1
   const rows = conn
     .prepare('SELECT * FROM audit_events WHERE target=? ORDER BY sequence ASC LIMIT ?')
     .all(target, limit) as Array<Record<string, unknown>>;
+  return rows.map(decodeAuditRow);
+}
+
+/** 按 action 读审计行（sequence 升序）：撤回水位对账从 RELEASE_WITHDRAWAL_WATERMARK_PENDING
+ *  行取持久候选队列用。只读。 */
+export function auditRowsByAction(conn: PgConnection, action: string, limit = 1000): AuditEntry[] {
+  const rows = conn
+    .prepare('SELECT * FROM audit_events WHERE action=? ORDER BY sequence ASC LIMIT ?')
+    .all(action, limit) as Array<Record<string, unknown>>;
   return rows.map(decodeAuditRow);
 }
 
@@ -271,34 +280,83 @@ export function runsBoundToRelease(conn: PgConnection, releaseId: string): strin
     .map((row) => String(row.run_id));
 }
 
-/** 发布撤回水位（FAL-10）：撤回时落一行；重复撤回覆盖时刻与原因，不产生第二行。 */
+/** 发布撤回水位的租户口径归一（R2）：org/region 缺省按 legacy/''（无租户遗留行与新库列默认一致）。 */
+const withdrawalScope = (orgId: string | undefined, region: string | undefined): [string, string] => [
+  orgId ?? 'legacy',
+  region ?? '',
+];
+
+/** 发布撤回水位（FAL-10）：撤回时按 (org,region,release) 落一行；重复撤回覆盖时刻与原因，
+ *  不产生第二行。跨 org 同 releaseId 各占一行，互不串扰。 */
 export function releaseWithdrawalUpsert(
   conn: PgConnection,
+  orgId: string | undefined,
+  region: string | undefined,
   releaseId: string,
   withdrawnAt: string,
   reason?: string,
 ): void {
+  const [org, reg] = withdrawalScope(orgId, region);
   conn
     .prepare(
-      'INSERT INTO release_withdrawals(release_id,withdrawn_at,reason) VALUES(?,?,?) ON CONFLICT (release_id) DO UPDATE SET withdrawn_at=excluded.withdrawn_at, reason=excluded.reason',
+      'INSERT INTO release_withdrawals(org_id,region,release_id,withdrawn_at,reason) VALUES(?,?,?,?,?) ON CONFLICT (org_id,region,release_id) DO UPDATE SET withdrawn_at=excluded.withdrawn_at, reason=excluded.reason',
     )
-    .run(releaseId, withdrawnAt, reason ?? null);
+    .run(org, reg, releaseId, withdrawnAt, reason ?? null);
 }
 
-/** 读一条发布撤回水位；没有撤回记录返回 undefined。只读。 */
+/** 读一条发布撤回水位（按租户范围精确匹配）；没有撤回记录返回 undefined。只读。 */
 export function releaseWithdrawalGet(
   conn: PgConnection,
+  orgId: string | undefined,
+  region: string | undefined,
   releaseId: string,
 ): ReleaseWithdrawalRecord | undefined {
+  const [org, reg] = withdrawalScope(orgId, region);
   const row = conn
-    .prepare('SELECT release_id, withdrawn_at, reason FROM release_withdrawals WHERE release_id=?')
-    .get(releaseId) as { release_id: string; withdrawn_at: string; reason: string | null } | undefined;
+    .prepare('SELECT release_id, withdrawn_at, reason FROM release_withdrawals WHERE org_id=? AND region=? AND release_id=?')
+    .get(org, reg, releaseId) as { release_id: string; withdrawn_at: string; reason: string | null } | undefined;
   if (row === undefined) return undefined;
   return {
     releaseId: String(row.release_id),
     withdrawnAt: String(row.withdrawn_at),
     ...(row.reason === null ? {} : { reason: String(row.reason) }),
   };
+}
+
+/** 读一条发布撤回水位并锁行（SELECT ... FOR UPDATE）：仅供交付事务内调用，与撤回水位写入
+ *  互斥，消除「撤回检查通过后撤回并发提交、交付仍送出」的竞态；无行返回 undefined 不阻断。 */
+export function releaseWithdrawalGetForUpdate(
+  conn: PgConnection,
+  orgId: string | undefined,
+  region: string | undefined,
+  releaseId: string,
+): ReleaseWithdrawalRecord | undefined {
+  const [org, reg] = withdrawalScope(orgId, region);
+  const row = conn
+    .prepare('SELECT release_id, withdrawn_at, reason FROM release_withdrawals WHERE org_id=? AND region=? AND release_id=? FOR UPDATE')
+    .get(org, reg, releaseId) as { release_id: string; withdrawn_at: string; reason: string | null } | undefined;
+  if (row === undefined) return undefined;
+  return {
+    releaseId: String(row.release_id),
+    withdrawnAt: String(row.withdrawn_at),
+    ...(row.reason === null ? {} : { reason: String(row.reason) }),
+  };
+}
+
+/** 列一个 org 的全部撤回水位（跨 region）；对账与巡检读口。只读。 */
+export function releaseWithdrawalListByOrg(
+  conn: PgConnection,
+  orgId: string | undefined,
+): Array<ReleaseWithdrawalRecord & { region: string }> {
+  const [org] = withdrawalScope(orgId, undefined);
+  return (conn
+    .prepare('SELECT region, release_id, withdrawn_at, reason FROM release_withdrawals WHERE org_id=? ORDER BY region, release_id')
+    .all(org) as Array<Record<string, unknown>>).map((row) => ({
+    releaseId: String(row.release_id),
+    withdrawnAt: String(row.withdrawn_at),
+    region: String(row.region),
+    ...(row.reason === null || row.reason === undefined ? {} : { reason: String(row.reason) }),
+  }));
 }
 
 // ── 交互 ────────────────────────────────────────────────────────────────────

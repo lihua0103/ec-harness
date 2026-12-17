@@ -1,14 +1,15 @@
 /** OPS-05：五类对象保留策略的 SQLite 内存库合同测试。
  *  覆盖：seed 幂等（跑两次仍五行）、默认期限与恢复路径齐全、到期计数只统计不删除、未知类别报错。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import type { Principal } from '../src/policy.js';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   RETENTION_DEFAULTS, RETENTION_OBJECT_CLASSES, applyRetentionPolicySchema, evaluateRetention,
   listRetentionPolicies, retentionDefaultsFor, seedRetentionPolicies,
@@ -19,8 +20,8 @@ const OLD = '2010-01-01T00:00:00.000Z';
 const FRESH = '2026-12-10T00:00:00.000Z';
 
 /** 内存库：只建到期计数用到的五张来源表（列集合与 schema-tables.ts 的相关列一致）。 */
-const memory = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const memory = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   db.exec(`
     CREATE TABLE audit_events(sequence INTEGER PRIMARY KEY, created_at TEXT NOT NULL);
     CREATE TABLE work_session_bindings(binding_id TEXT PRIMARY KEY, created_at TEXT NOT NULL);
@@ -36,7 +37,7 @@ const memory = (): DatabaseSync => {
 };
 
 /** 每张来源表各放一条过期、一条未过期，用于核对按类计数。 */
-const seedSourceRows = (db: DatabaseSync): void => {
+const seedSourceRows = (db: PgConnection): void => {
   db.prepare('INSERT INTO audit_events(sequence, created_at) VALUES(1, ?), (2, ?)').run(OLD, FRESH);
   db.prepare('INSERT INTO work_session_bindings(binding_id, created_at) VALUES(?, ?), (?, ?)').run('b-old', OLD, 'b-fresh', FRESH);
   db.prepare('INSERT INTO run_inputs(commit_id, created_at) VALUES(?, ?), (?, ?)').run('c-old', OLD, 'c-fresh', FRESH);
@@ -46,8 +47,8 @@ const seedSourceRows = (db: DatabaseSync): void => {
     .run('run', 'old.bin', OLD, 'run', 'fresh.bin', FRESH);
 };
 
-test('seed 幂等：跑两次仍是五行，期限与恢复路径齐全', () => {
-  const db = memory();
+test('seed 幂等：跑两次仍是五行，期限与恢复路径齐全', (t) => {
+  const db = memory(t);
   applyRetentionPolicySchema(db);
   applyRetentionPolicySchema(db);
   seedRetentionPolicies(db, NOW);
@@ -66,8 +67,8 @@ test('seed 幂等：跑两次仍是五行，期限与恢复路径齐全', () => 
   }
 });
 
-test('evaluateRetention 按类给出到期计数，只统计不删除', () => {
-  const db = memory();
+test('evaluateRetention 按类给出到期计数，只统计不删除', (t) => {
+  const db = memory(t);
   seedSourceRows(db);
   seedRetentionPolicies(db, NOW);
 
@@ -86,14 +87,14 @@ test('evaluateRetention 按类给出到期计数，只统计不删除', () => {
   }
 });
 
-test('未知类别报错 RETENTION_CLASS_UNKNOWN', () => {
+test('未知类别报错 RETENTION_CLASS_UNKNOWN', (t) => {
   assert.throws(
     () => retentionDefaultsFor('unknown_class'),
     (error: unknown) => error instanceof PlatformError && error.code === 'RETENTION_CLASS_UNKNOWN',
   );
 });
 
-test('OPS-05：控制面读写面——读幂等 seed、按类调整留审计、非法字段拒绝', async () => {
+test('OPS-05：控制面读写面——读幂等 seed、按类调整留审计、非法字段拒绝', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'ops05-retention-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, {
     requireArtifacts: false,
@@ -118,7 +119,7 @@ test('OPS-05：控制面读写面——读幂等 seed、按类调整留审计、
       900,
       '调整后读回新期限，其余类别不变',
     );
-    const audits = (service as unknown as { store: { db: DatabaseSync } }).store.db
+    const audits = (service as unknown as { store: { db: PgConnection } }).store.db
       .prepare("SELECT action FROM audit_events WHERE action='RETENTION_POLICY_UPDATED'").all();
     assert.equal(audits.length, 1, '调整留一条审计');
 

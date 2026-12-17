@@ -1,7 +1,7 @@
 /** 决策策略与决策审计的读写（decision-store）：全部函数收 db 参数，供 PlatformStore 一行委托。
  *  「同一 scope 至多一条 active」由 src/decision-schema.ts 的两条部分唯一索引在库内强制；
  *  多语句方法（decisionPolicyPut）不自带事务，必须在调用方事务内执行，两步之间不留中间可见状态。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** 策略作用域：global 全局至多一条 active，scenario 绑定单个场景、同场景至多一条 active。 */
 export type DecisionPolicyScope = 'global' | 'scenario';
@@ -79,7 +79,7 @@ const decodePolicyRow = (row: Record<string, unknown>): DecisionPolicyRecord => 
 /** 插入一条策略行；仅当新记录自身 status='active' 时，才把同 scope（scenario 范围还要同
  *  scenario_id）的旧 active 置 retired（新旧在同一调用方事务内完成，不违反部分唯一索引）；
  *  插入 retired 记录不动任何现役策略。不自带事务。副作用：至多改一行 status、插入一行。 */
-export function decisionPolicyPut(db: DatabaseSync, record: DecisionPolicyRecord): void {
+export function decisionPolicyPut(db: PgConnection, record: DecisionPolicyRecord): void {
   if (record.status === 'active') {
     db.prepare("UPDATE decision_policies SET status='retired' WHERE scope=? AND status='active' AND scenario_id IS ?")
       .run(record.scope, record.scenarioId ?? null);
@@ -94,7 +94,7 @@ export function decisionPolicyPut(db: DatabaseSync, record: DecisionPolicyRecord
 
 /** 读取该 scope 当前的 active 策略；没有返回 undefined。只读。 */
 export function decisionPolicyGetActive(
-  db: DatabaseSync,
+  db: PgConnection,
   scope: DecisionPolicyScope,
   scenarioId?: string,
 ): DecisionPolicyRecord | undefined {
@@ -105,24 +105,24 @@ export function decisionPolicyGetActive(
 }
 
 /** 追加一条决策审计事实，返回库内分配的 sequence。副作用：插入一行。 */
-export function decisionAuditAppend(db: DatabaseSync, record: DecisionAuditRecord): number {
-  const result = db
+export function decisionAuditAppend(db: PgConnection, record: DecisionAuditRecord): number {
+  const row = db
     .prepare(
       `INSERT INTO decision_audit(run_id,work_id,action,scenario_id,role_id,autonomy_level,rejected,reason,basis,policy_version,correlation_id,created_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
     )
-    .run(
+    .get(
       record.runId ?? null, record.workId ?? null, record.action, record.scenarioId ?? null,
       record.roleId ?? null, record.autonomyLevel, record.rejected ? 1 : 0, record.reason ?? null,
       record.basis, record.policyVersion ?? null, record.correlationId ?? null, record.createdAt,
     );
-  return Number(result.lastInsertRowid);
+  return Number(row?.sequence ?? 0);
 }
 
 /** 读取某 Run 某动作最近一条「未拒绝」的决策审计（供派发门回查创建时的人工批准事实）；
  *  没有返回 undefined。只读。 */
 export function decisionAuditLatestForRun(
-  db: DatabaseSync,
+  db: PgConnection,
   runId: string,
   action: string,
 ): DecisionAuditRecord | undefined {

@@ -1,0 +1,24 @@
+[isolated-pg] run=5efef5b73ac7 datadir=D:\ec-isolated-pg\run-5efef5b73ac7\data port=38157
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+✔ 个案开立后按目录核准提出公共候选：CANDIDATE 落库、个案转 PROPOSED (1986.8202ms)
+✔ 本套件验证种子候选（V 回执路径）：passed + CONTENT_CLAIMS → ACTIVE (1365.4834ms)
+✔ 绑定：ACTIVE 种子进入固定绑定快照，未激活候选被排除 (697.8044ms)
+✔ adoptionGate：资格不齐拒绝开案；可迁移资格过闸开案 (952.9052ms)
+✔ usage：运行知识使用入账并可按知识回读 (363.7481ms)
+✔ 跨 org：org-a 候选对 org-b 不可见；未声明租户的种子全租户可见 (1754.0533ms)
+✔ 撤回：REVOKED 后退出默认检索，不再可见 ACTIVE (1063.1078ms)
+✔ 全链 drain（PG 权威面）：个案→工厂挂套件提案→drain V-01/V-02 激活→发布绑定→检索→usage fact→撤回/跨 org 掩蔽 (12046.9553ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 36107.1184
+[pg-budget] databases=2 growthBytes=28315648 reclaimed=0 failed=0
+[isolated-pg] host lease released run=5efef5b73ac7
+[isolated-pg] cleanup outcome=removed run=5efef5b73ac7

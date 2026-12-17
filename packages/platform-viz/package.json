@@ -39,7 +39,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node ../../scripts/lib/run-tests-with-d-tmp.mjs tsx --test tests/*.test.ts",
     "verify": "npm run typecheck && npm run build && npm run test"
   }
 }

@@ -1,0 +1,171 @@
+[isolated-pg] run=7a0752f1e120 datadir=D:\ec-isolated-pg\run-7a0752f1e120\data port=38224
+[isolated-pg] command timeout 1800000
+✔ ① 新模板克隆兼容：无 store_identity 照常供给，重开走现存库校验仍过 (7364.8275ms)
+✖ ② 缺 knowledge_audit_meta：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存 (2060.6849ms)
+✖ ③ 缺 knowledge_events_prev_hash 索引：拒 KNOWLEDGE_PG_SCHEMA_MISSING (3190.2096ms)
+✖ ④ store_identity 在场：高于当前版本/非数字拒，低于当前按阶梯兼容放行 (3747.8751ms)
+✖ ⑤ 实例内多库缓存不串：好库缓存不顶替坏库拒绝，坏库拒绝不污染好库 (2739.8377ms)
+✖ ⑥ 缺 knowledge_revisions：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存不重灌 (2335.6455ms)
+✖ ⑦ store_identity 边界：恰在上限 v21 放行；仅 foreign store_kind 行拒 (2679.137ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 1
+ℹ fail 6
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24343.862
+
+✖ failing tests:
+
+test at packages\platform-knowledge\tests\pg-bootstrap-schema-guard.test.mjs:187:1
+✖ ② 缺 knowledge_audit_meta：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存 (2060.6849ms)
+  AssertionError [ERR_ASSERTION]: 缺必需表拒绝且二次仍拒（缓存未被污染）
+  + actual - expected
+  
+    [
+  +   '"[object Object]" is not valid JSON',
+  +   '"[object Object]" is not valid JSON'
+  -   'KNOWLEDGE_PG_SCHEMA_MISSING',
+  -   'KNOWLEDGE_PG_SCHEMA_MISSING'
+    ]
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-bootstrap-schema-guard.test.mjs:192:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ '"[object Object]" is not valid JSON', '"[object Object]" is not valid JSON' ],
+    expected: [ 'KNOWLEDGE_PG_SCHEMA_MISSING', 'KNOWLEDGE_PG_SCHEMA_MISSING' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages\platform-knowledge\tests\pg-bootstrap-schema-guard.test.mjs:196:1
+✖ ③ 缺 knowledge_events_prev_hash 索引：拒 KNOWLEDGE_PG_SCHEMA_MISSING (3190.2096ms)
+  AssertionError [ERR_ASSERTION]: 供给子进程失败：SyntaxError: "[object Object]" is not valid JSON
+      at JSON.parse (<anonymous>)
+      at assertJsonObjectString (file:///D:/ec-isolated-pg/run-7a0752f1e120/tmp/pg-bootstrap-guard-child-LMhThj/guard-no-index.mjs:7:23)
+      at file:///D:/ec-isolated-pg/run-7a0752f1e120/tmp/pg-bootstrap-guard-child-LMhThj/guard-no-index.mjs:15:3
+      at ModuleJob.run (node:internal/modules/esm/module_job:561:25)
+      at async node:internal/modules/esm/loader:647:26
+      at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+  
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-bootstrap-schema-guard.test.mjs:202:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages\platform-knowledge\tests\pg-bootstrap-schema-guard.test.mjs:206:1
+✖ ④ store_identity 在场：高于当前版本/非数字拒，低于当前按阶梯兼容放行 (3747.8751ms)
+  AssertionError [ERR_ASSERTION]: v22 子进程失败：SyntaxError: "[object Object]" is not valid JSON
+      at JSON.parse (<anonymous>)
+      at assertJsonObjectString (file:///D:/ec-isolated-pg/run-7a0752f1e120/tmp/pg-bootstrap-guard-child-LMhThj/guard-v22.mjs:7:23)
+      at file:///D:/ec-isolated-pg/run-7a0752f1e120/tmp/pg-bootstrap-guard-child-LMhThj/guard-v22.mjs:15:3
+      at ModuleJob.run (node:internal/modules/esm/module_job:561:25)
+      at async node:internal/modules/esm/loader:647:26
+      at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+  
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-bootstrap-schema-guard.test.mjs:215:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages\platform-knowledge\tests\pg-bootstrap-schema-guard.test.mjs:229:1
+✖ ⑤ 实例内多库缓存不串：好库缓存不顶替坏库拒绝，坏库拒绝不污染好库 (2739.8377ms)
+  AssertionError [ERR_ASSERTION]: 缓存按库隔离：坏库拒绝不串好库，好库缓存不顶替坏库校验
+  + actual - expected
+  
+    [
+      'ok',
+  +   '"[object Object]" is not valid JSON',
+  -   'KNOWLEDGE_PG_SCHEMA_MISSING',
+      'ok',
+  +   '"[object Object]" is not valid JSON'
+  -   'KNOWLEDGE_PG_SCHEMA_MISSING'
+    ]
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-bootstrap-schema-guard.test.mjs:252:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ 'ok', '"[object Object]" is not valid JSON', 'ok', '"[object Object]" is not valid JSON' ],
+    expected: [ 'ok', 'KNOWLEDGE_PG_SCHEMA_MISSING', 'ok', 'KNOWLEDGE_PG_SCHEMA_MISSING' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages\platform-knowledge\tests\pg-bootstrap-schema-guard.test.mjs:255:1
+✖ ⑥ 缺 knowledge_revisions：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存不重灌 (2335.6455ms)
+  AssertionError [ERR_ASSERTION]: 缺 revisions 拒绝且二次仍拒（缓存未被污染）
+  + actual - expected
+  
+    [
+  +   '"[object Object]" is not valid JSON',
+  +   '"[object Object]" is not valid JSON'
+  -   'KNOWLEDGE_PG_SCHEMA_MISSING',
+  -   'KNOWLEDGE_PG_SCHEMA_MISSING'
+    ]
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-bootstrap-schema-guard.test.mjs:262:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ '"[object Object]" is not valid JSON', '"[object Object]" is not valid JSON' ],
+    expected: [ 'KNOWLEDGE_PG_SCHEMA_MISSING', 'KNOWLEDGE_PG_SCHEMA_MISSING' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at packages\platform-knowledge\tests\pg-bootstrap-schema-guard.test.mjs:266:1
+✖ ⑦ store_identity 边界：恰在上限 v21 放行；仅 foreign store_kind 行拒 (2679.137ms)
+  AssertionError [ERR_ASSERTION]: v21 子进程失败：SyntaxError: "[object Object]" is not valid JSON
+      at JSON.parse (<anonymous>)
+      at assertJsonObjectString (file:///D:/ec-isolated-pg/run-7a0752f1e120/tmp/pg-bootstrap-guard-child-LMhThj/guard-v21.mjs:7:23)
+      at file:///D:/ec-isolated-pg/run-7a0752f1e120/tmp/pg-bootstrap-guard-child-LMhThj/guard-v21.mjs:15:3
+      at ModuleJob.run (node:internal/modules/esm/module_job:561:25)
+      at async node:internal/modules/esm/loader:647:26
+      at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+  
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-bootstrap-schema-guard.test.mjs:275:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+[isolated-pg] host lease released run=7a0752f1e120
+[isolated-pg] cleanup outcome=removed run=7a0752f1e120
+EXIT=1

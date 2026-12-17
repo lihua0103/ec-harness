@@ -1,12 +1,11 @@
 /** PostgreSQL 版「执行域 / Work-Session 绑定 / 提交意图」方法（domain-binding-submission.ts）的合同测试：
- *  连真实 PostgreSQL，用随机临时库（dbd_<随机>），用例前建库并应用 pg/control-schema.sql，跑完删库。
+ *  连隔离实例应用库的本例专属 schema（统一夹具 openFixtureSchemaUrl，默认灌 pg/control-schema.sql），
+ *  建一次、全部用例共用，运行期不删库。
  *  覆盖 14 个方法的读写、列表排序与三处 CAS（修订号 / 状态）冲突场景。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   bindingForSession,
   bindingInsert,
@@ -29,33 +28,9 @@ import type {
   WorkSessionBindingRecord,
 } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `dbd_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
-
 let conn: PgConnection;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const domainRecord = (
   domainId: string,
@@ -113,18 +88,11 @@ const submissionRecord = (
 });
 
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'domain-binding-submission'));
 });
 
 after(() => {
   conn?.close();
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
 });
 
 test('domainInsert / domainGet：插入后按 id 查回，字段一致', () => {

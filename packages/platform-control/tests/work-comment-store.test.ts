@@ -1,9 +1,10 @@
 // WB-09 工作评论持久化：建表可重复执行、工作内 seq 从 1 递增、插入校验、编辑按 edited_at 做乐观
 // 并发、撤回幂等且保留正文、列表按 seq 排序并分页。
+// 夹具改为回滚式：隔离运行器同一个库 + 私有 schema，每例事务回滚，不再逐例建库。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
+import { withRollbackFixture } from './pg-rollback-fixture.js';
 import {
   applyWorkCommentSchema,
   WORK_COMMENT_SCHEMA_ID,
@@ -35,23 +36,21 @@ const isPlatformError = (code: string) => (error: unknown) =>
 const isInvalidField = (field: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === 'WORK_COMMENT_INVALID' && error.message === field;
 
-test('schema 可重复执行且表名与标识固定', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('schema 可重复执行且表名与标识固定', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     applyWorkCommentSchema(db);
     assert.equal(WORK_COMMENT_SCHEMA_ID, 'dsh.work-comments/1');
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+    const tables = db.prepare(
+      'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name',
+    ).all()
       .map((row) => String(row.name));
     assert.ok(tables.includes('work_comments'));
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('同一工作内的 seq 从 1 起严格递增，读回与写入一致', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('同一工作内的 seq 从 1 起严格递增，读回与写入一致', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     const first = workCommentInsert(db, commentInput('c-1'));
     const second = workCommentInsert(db, commentInput('c-2'));
@@ -61,14 +60,11 @@ test('同一工作内的 seq 从 1 起严格递增，读回与写入一致', () 
     assert.equal(workCommentGet(db, 'c-missing'), undefined);
     // 不同工作各自从 1 开始编号。
     assert.equal(workCommentInsert(db, commentInput('c-4', { workId: 'work-2' })).seq, 1);
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('comment_id 重复插入抛 WORK_COMMENT_ALREADY_EXISTS 且不占号', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('comment_id 重复插入抛 WORK_COMMENT_ALREADY_EXISTS 且不占号', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     workCommentInsert(db, commentInput('c-1'));
     assert.throws(
@@ -77,14 +73,11 @@ test('comment_id 重复插入抛 WORK_COMMENT_ALREADY_EXISTS 且不占号', () =
     );
     assert.equal(workCommentListForWork(db, 'work-1').total, 1);
     assert.equal(workCommentInsert(db, commentInput('c-2')).seq, 2);
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('非法入参抛 WORK_COMMENT_INVALID 并带字段名，零写入', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('非法入参抛 WORK_COMMENT_INVALID 并带字段名，零写入', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     assert.throws(
       () => workCommentInsert(db, commentInput('c-1', { author: '' })),
@@ -103,14 +96,11 @@ test('非法入参抛 WORK_COMMENT_INVALID 并带字段名，零写入', () => {
       isInvalidField('body'),
     );
     assert.equal(workCommentListForWork(db, 'work-1').total, 0);
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('编辑按 expectedEditedAt 做乐观并发，过期的一方零写入', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('编辑按 expectedEditedAt 做乐观并发，过期的一方零写入', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     workCommentInsert(db, commentInput('c-1'));
     const first = workCommentEdit(
@@ -132,14 +122,11 @@ test('编辑按 expectedEditedAt 做乐观并发，过期的一方零写入', ()
     );
     assert.equal(second.body, '第二次修改');
     assert.equal(second.editedAt, '2026-01-03T00:00:00.000Z');
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('撤回后不能编辑，撤回幂等且保留正文', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('撤回后不能编辑，撤回幂等且保留正文', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     workCommentInsert(db, commentInput('c-1'));
     const withdrawn = workCommentWithdraw(db, 'c-1', '2026-01-04T00:00:00.000Z');
@@ -155,14 +142,11 @@ test('撤回后不能编辑，撤回幂等且保留正文', () => {
     assert.deepEqual(workCommentWithdraw(db, 'c-1', '2026-01-06T00:00:00.000Z'), withdrawn);
     assert.throws(() => workCommentWithdraw(db, 'c-missing', '2026-01-06T00:00:00.000Z'),
       isPlatformError('WORK_COMMENT_NOT_FOUND'));
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('列表按 seq 升序分页，total 忽略窗口', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('列表按 seq 升序分页，total 忽略窗口', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     for (const id of ['c-1', 'c-2', 'c-3']) workCommentInsert(db, commentInput(id));
     workCommentInsert(db, commentInput('other-1', { workId: 'work-2' }));
@@ -175,14 +159,11 @@ test('列表按 seq 升序分页，total 忽略窗口', () => {
     const empty = workCommentListForWork(db, 'work-1', 2, 2);
     assert.deepEqual(empty.items.map((item) => item.commentId), ['c-3']);
     assert.deepEqual(workCommentListForWork(db, 'work-missing'), { items: [], total: 0 });
-  } finally {
-    db.close();
-  }
+  });
 });
 
-test('越界分页参数抛 WORK_COMMENT_INVALID 并带字段名', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
+test('越界分页参数抛 WORK_COMMENT_INVALID 并带字段名', (t) => {
+  withRollbackFixture(t, 'pcr_work_comment', applyWorkCommentSchema, (db) => {
     applyWorkCommentSchema(db);
     assert.throws(
       () => workCommentListForWork(db, 'work-1', 0),
@@ -196,7 +177,5 @@ test('越界分页参数抛 WORK_COMMENT_INVALID 并带字段名', () => {
       () => workCommentListForWork(db, 'work-1', 50, -1),
       isInvalidField('offset'),
     );
-  } finally {
-    db.close();
-  }
+  });
 });

@@ -1,7 +1,7 @@
 /** 自主审计事实流的持久化（autonomy-audit-store）：autonomy_audit_events 只追加表的读写。
  *  sequence 由库内 AUTOINCREMENT 分配并保序，event_id 由 UNIQUE 去重；重复追加按幂等处理，
  *  不写第二行、返回既有行的 sequence。全部函数收 db 参数，供 PlatformStore 一行委托；不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { PlatformError } from './registry.js';
 
 /** 追加时的审计事实；event_id 是幂等键，可空事实列如实给 null。 */
@@ -92,35 +92,38 @@ export function basisColumnText(record: AutonomyAuditRecord): string | null {
 }
 
 /** 存量库补 basis 列；列已有则不动，重复执行无副作用。
- *  第 5 级阶梯不收敛，旧库靠首次写入时按需补列。 */
-const ensureBasisColumn = (db: DatabaseSync): void => {
-  const columns = db.prepare('PRAGMA table_info(autonomy_audit_events)').all() as Array<{ name: string }>;
-  if (!columns.some((column) => column.name === 'basis')) {
+ *  第 5 级阶梯不收敛，旧库靠首次写入时按需补列。
+ *  列探测用 information_schema（PG 无 PRAGMA，同 misc-crud.ts 的 revision 补列写法）。 */
+const ensureBasisColumn = (db: PgConnection): void => {
+  const columns = db
+    .prepare("SELECT 1 AS hit FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='autonomy_audit_events' AND column_name='basis'")
+    .all();
+  if (columns.length === 0) {
     db.exec('ALTER TABLE autonomy_audit_events ADD COLUMN basis TEXT');
   }
 };
 
 /** 追加一条审计事实，返回该事实的 sequence：新写入时为库内新分配的号，event_id 已存在时
  *  不写第二行、也不抛原始 UNIQUE 错误，返回既有行的 sequence（同一条事实重放幂等）。
- *  不自带事务。副作用：至多插一行并推进 AUTOINCREMENT。 */
-export function autonomyAuditAppend(db: DatabaseSync, record: AutonomyAuditRecord): number {
+ *  不自带事务。副作用：至多插一行。 */
+export function autonomyAuditAppend(db: PgConnection, record: AutonomyAuditRecord): number {
   ensureBasisColumn(db);
-  const result = db.prepare(
+  const inserted = db.prepare(
     `INSERT INTO autonomy_audit_events(event_id,trace_id,event_type,tenant_id,actor,action,autonomy_level,basis,outcome,at,document)
      VALUES(?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(event_id) DO NOTHING`,
-  ).run(
+     ON CONFLICT(event_id) DO NOTHING RETURNING sequence`,
+  ).get(
     record.eventId, record.traceId, record.eventType, record.tenantId, record.actor, record.action,
     record.autonomyLevel, basisColumnText(record), record.outcome, record.at, record.document,
-  );
-  if (Number(result.changes) === 1) return Number(result.lastInsertRowid);
+  ) as { sequence: unknown } | undefined;
+  if (inserted !== undefined) return Number(inserted.sequence);
   const existing = autonomyAuditGet(db, record.eventId);
   if (existing === undefined) throw new Error(`audit append lost the existing row for event_id=${record.eventId}`);
   return existing.sequence;
 }
 
 /** 按 event_id 读取一条审计事实；不存在返回 undefined。只读。 */
-export function autonomyAuditGet(db: DatabaseSync, eventId: string): AutonomyAuditRow | undefined {
+export function autonomyAuditGet(db: PgConnection, eventId: string): AutonomyAuditRow | undefined {
   const row = db.prepare('SELECT * FROM autonomy_audit_events WHERE event_id=?').get(eventId);
   return row ? decodeRow(row) : undefined;
 }
@@ -184,7 +187,7 @@ const buildWhere = (query: AutonomyAuditFilterQuery): { clause: string; values: 
  *  autonomy_level / basis 等值、at 闭区间）列出审计事实，按 sequence 倒序，最多 limit 条、
  *  可跳 offset 条；没有返回空数组。条件全部下推到 SQL。空串筛选等同未传；
  *  limit / offset 不合法抛 AUTONOMY_AUDIT_QUERY_INVALID。 */
-export function autonomyAuditList(db: DatabaseSync, query: AutonomyAuditQuery): AutonomyAuditRow[] {
+export function autonomyAuditList(db: PgConnection, query: AutonomyAuditQuery): AutonomyAuditRow[] {
   assertPage(query);
   const { clause, values } = buildWhere(query);
   const rows = db.prepare(
@@ -195,7 +198,7 @@ export function autonomyAuditList(db: DatabaseSync, query: AutonomyAuditQuery): 
 
 /** 同 autonomyAuditList 过滤条件下的总条数（不分页），没有命中返回 0。条件全部下推到 SQL，
  *  与列表共用同一 WHERE 拼装。只读。 */
-export function autonomyAuditCount(db: DatabaseSync, query: AutonomyAuditFilterQuery = {}): number {
+export function autonomyAuditCount(db: PgConnection, query: AutonomyAuditFilterQuery = {}): number {
   const { clause, values } = buildWhere(query);
   const row = db.prepare(`SELECT COUNT(*) AS count FROM autonomy_audit_events${clause}`).get(...values);
   return Number(row?.count ?? 0);

@@ -77,6 +77,14 @@ const CONTROL_FILE = 'domain-control.ndjson';
 export const DOMAIN_CONTROL_FILE = CONTROL_FILE;
 const delay = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
+/** 契约：每次调用现场读 EC_CLINICAL_WORKER_START_TIMEOUT_MS（不在模块加载期读死），解析为整数且
+ *  ≥1000 才生效；缺省、非数字、<1000 一律返回 undefined，交回调用方缺省值。 */
+function envWorkerStartTimeoutMs(): number | undefined {
+  const raw = process.env.EC_CLINICAL_WORKER_START_TIMEOUT_MS;
+  const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed >= 1000 ? parsed : undefined;
+}
+
 const packageRoot = (): string => resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Absolute path of the packaged native supervisor (built by scripts/build-job-supervisor.mjs). */
@@ -174,7 +182,7 @@ export class WindowsJobSupervisor {
       throw error;
     }
 
-    const timeout = this.config.startTimeoutMs ?? 15_000;
+    const timeout = this.config.startTimeoutMs ?? envWorkerStartTimeoutMs() ?? 15_000;
     const deadline = Date.now() + timeout;
     let targetPid = 0;
     while (Date.now() < deadline) {

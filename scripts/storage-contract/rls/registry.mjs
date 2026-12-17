@@ -12,17 +12,17 @@
  *  对账规则见 registry-check.mjs。 */
 
 const REASON_TENANT =
-  'SQLite 引擎无行级安全；现为单租户单库文件部署，隔离由库文件与进程边界承担；迁 PostgreSQL 时随租户键启用 RLS 并补跨租户读写被拒的负测（STG-12）';
+  '原 SQLite 引擎无行级安全（SQLite 已退役删除）；PostgreSQL 唯一存储后端随租户键启用 RLS 并补跨租户读写被拒的负测（STG-12）';
 const REASON_GLOBAL =
-  '全局登记数据，不按租户分行；访问受发布受众与授权策略约束；迁 PostgreSQL 时按需补 RLS';
+  '全局登记数据，不按租户分行；访问受发布受众与授权策略约束；PostgreSQL 唯一存储后端按需评估补 RLS';
 const REASON_AUDIT =
-  '只追加的审计与证据；写入只经服务内部路径，读取受审计检索授权约束；迁 PostgreSQL 时按租户列补 RLS';
+  '只追加的审计与证据；写入只经服务内部路径，读取受审计检索授权约束；PostgreSQL 唯一存储后端按租户列评估补 RLS';
 const REASON_COORD =
-  '内部协调队列与租约，只由服务主体读写、不面向租户查询；迁 PostgreSQL 时随租户键补 RLS';
+  '内部协调队列与租约，只由服务主体读写、不面向租户查询；PostgreSQL 唯一存储后端随租户键评估补 RLS';
 // task_state_* 的 owner 是插件侧会话标识（dm-listing 取 exec.agent.session.header.id，缺省 local-api），
-// 不是控制面的 org_id；表本身无 org_id 列，按插件 owner 分区，隔离由插件库文件与进程边界承担。
+// 不是控制面的 org_id；表本身无 org_id 列，按插件 owner 分区，隔离由插件命名空间与进程边界承担。
 const REASON_PLUGIN_OWNER =
-  '插件 task-outbox 摄取表，owner 是插件会话标识（session.header.id）而非 org_id；无 org_id 列不按租户分行，迁 PostgreSQL 补租户列后再评估 RLS';
+  '插件 task-outbox 摄取表，owner 是插件会话标识（session.header.id）而非 org_id；无 org_id 列不按租户分行，PostgreSQL 唯一存储后端补租户列后再评估 RLS';
 
 /** 未启用行级安全的登记条目（rls=false 必须带 reason）。 */
 const entry = (table, reason) => ({ table, rls: false, reason });
@@ -100,7 +100,8 @@ export const RLS_REGISTRY = {
     entry('external_handoffs', REASON_COORD),
     entry('outbox_messages', REASON_COORD),
     entry('recovery_fence', REASON_COORD),
-    entry('run_command_outbox', REASON_COORD),
+    // 2026-12-15 补登记：pg/rls-policies.sql tenant_tables 已对该表启用 RLS
+    rlsEntry('run_command_outbox', CONTROL_RLS_NEGATIVE_TEST),
     // 2026-12-12 补登记：PLT-13 幂等 UNKNOWN 审计行（无 org_id），与 run_command_outbox 同口径
     entry('command_outbox_idempotency_unknowns', REASON_COORD),
     entry('spot_check_holds', REASON_COORD),
@@ -140,16 +141,19 @@ export const RLS_REGISTRY = {
     rlsEntry('run_findings', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('run_inputs', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('run_interactions', CONTROL_RLS_NEGATIVE_TEST),
-    // ORC-11 运行上下文摘要：按 run_id 归属租户，只由服务内部写入
-    entry('run_context_summaries', REASON_AUDIT),
-    entry('project_profile_center_bindings', REASON_TENANT),
+    // ORC-11 运行上下文摘要：按 run_id 归属租户，只由服务内部写入（pg/rls-policies.sql tenant_tables 已启用）
+    rlsEntry('run_context_summaries', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('project_profile_center_bindings', CONTROL_RLS_NEGATIVE_TEST),
     // 批次2/3 新增的运行期证据表（懒建表）：均按 run/work 或角色归属，只由服务内部路径写入
-    entry('work_budget_extensions', REASON_AUDIT),
-    entry('work_cancellations', REASON_AUDIT),
+    // （work_budget_extensions / work_cancellations / consult_conclusions 已进 pg/rls-policies.sql tenant_tables）
+    rlsEntry('work_budget_extensions', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_cancellations', CONTROL_RLS_NEGATIVE_TEST),
     entry('autonomy_relaxations', REASON_AUDIT),
-    entry('consult_conclusions', REASON_AUDIT),
+    rlsEntry('consult_conclusions', CONTROL_RLS_NEGATIVE_TEST),
     entry('relay_handoffs', REASON_AUDIT),
     entry('defect_patterns', REASON_AUDIT),
+    // 2026-12-16 补登记：缺陷台账只追加审计证据，无 org_id 列（与 defect_patterns 同口径）
+    entry('defect_ledger', REASON_AUDIT),
     entry('deadlock_arbitrations', REASON_AUDIT),
     entry('revision_verifications', REASON_AUDIT),
     rlsEntry('runs', CONTROL_RLS_NEGATIVE_TEST),
@@ -170,6 +174,13 @@ export const RLS_REGISTRY = {
     // 2026-12-11 补登记（GAP RLS-01）：人工纠正按 run_id 归属租户；工作共享授予按 work_id 归属租户
     rlsEntry('run_corrections', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('work_shares', CONTROL_RLS_NEGATIVE_TEST),
+    // 2026-12-14 补登记：知识绑定域三张表进控制面建库脚本（CTL-RLS-01）。权威绑定自带 org_id，
+    // 基线两张按 work_id 归属租户（与 knowledge 段同两张表 KNW-03/PLT-01 同口径）
+    rlsEntry('knowledge_bindings', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_baselines', CONTROL_RLS_NEGATIVE_TEST),
+    rlsEntry('work_baseline_bindings', CONTROL_RLS_NEGATIVE_TEST),
+    // 2026-12-16 补登记：撤回申请进控制面建库脚本（pg/rls-policies.sql tenant_tables 已启用 RLS）
+    rlsEntry('recall_requests', CONTROL_RLS_NEGATIVE_TEST),
   ],
 
   knowledge: [
@@ -183,6 +194,8 @@ export const RLS_REGISTRY = {
     entry('knowledge_triage_decisions', REASON_GLOBAL),
     entry('taxonomy_bindings', REASON_GLOBAL),
     entry('taxonomy_terms', REASON_GLOBAL),
+    // 权威库握手元数据：key/value（schema_version/authority_id）库级元数据，无租户列，不按租户分行
+    entry('authority_store_meta', '权威库握手元数据（schema_version/authority_id），无租户列，不按租户分行'),
     // ── 审计与只追加证据 ──
     entry('knowledge_audit_anchors', REASON_AUDIT),
     entry('knowledge_audit_meta', REASON_AUDIT),
@@ -210,6 +223,12 @@ export const RLS_REGISTRY = {
     rlsEntry('knowledge_validation_tasks', KNOWLEDGE_RLS_NEGATIVE_TEST),
     // 2026-12-11 补登记（GAP RLS-01）：学习预算按 scope_id 作用域，只由服务主体读写
     entry('learning_budget', REASON_COORD),
+    // WP-A 服务面补齐：FAL-10 区域撤回水位（(org_id,region) upsert）与 KNW-23 检索调用账本（只追加），
+    //   只由知识服务主体读写，不面向租户查询（pg/rls-policies.sql coord_tables 同步登记）
+    entry('knowledge_region_watermarks', REASON_COORD),
+    entry('knowledge_retrieval_calls', REASON_COORD),
+    // KNW-12 知识绑定权威登记：与控制面共表，RLS 由控制面策略启用（registry.control 同表登记 rls=true），知识侧不重复建策略
+    entry('knowledge_bindings', 'KNW-12 知识绑定权威登记：与控制面共表，RLS 由控制面策略启用（registry.control 同表 rls=true）'),
     // ── 租户业务数据 ──
     rlsEntry('consumption_licenses', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('knowledge_asset_versions', KNOWLEDGE_RLS_NEGATIVE_TEST),

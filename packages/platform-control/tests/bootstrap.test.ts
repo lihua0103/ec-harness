@@ -9,12 +9,13 @@ import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor, type RunLaunch } from '../src/service.js';
 import { PlatformError } from '../src/registry.js';
 import { configureControlService, startControlRuntime } from '../src/bootstrap.js';
-import { readSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
+import { digest } from '@ec-clinical/platform-knowledge/schema';
 import { KnowledgeService } from '@ec-clinical/platform-knowledge';
 import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 import type { Config } from '../src/config.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
 
 const validatorPrincipal = { actorId: 'exec:bootstrap-suite', kind: 'validator' as const };
 const operator = (orgId?: string, region?: string): Principal => ({
@@ -41,6 +42,11 @@ const safeSeed = (id: string): SafeSeed => ({
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
+
+// PG 契约（2026-12-13）：知识门面库由 KnowledgeService(路径派生) 建库灌 schema，基础集群解析与
+// platform-knowledge pg/bootstrap.ts 一致；控制面快照源按同一集群 URL + 同一派生规则命中同一库。
+// 基址只认隔离守卫校验过的本轮实例（缺本轮标志或不一致在模块加载时直接抛错，绝无共享回退）。
+const knowledgePgUrl = requireIsolatedPg().url;
 
 /** A synthetic draft that declares a knowledge domain, so Run creation must demand a scope. */
 function knowledgeDraft(id = 'kn-app'): ReturnType<typeof draft> {
@@ -103,7 +109,7 @@ const setup = async (config: Config = {}, executor?: RunExecutor): Promise<Ctx> 
   await activate('other.method', 'other', 'eu');
   const service = new PlatformControlService(join(root, 'control.sqlite'), executor ?? null);
   // The fixture store is always the wired knowledge store; binding only reads knowledge-declaring apps.
-  configureControlService(service, { ...config, knowledgeStorePath: knowledgePath });
+  configureControlService(service, { ...config, knowledgeStorePath: knowledgePath, knowledgePgUrl });
   service.registerApp(knowledgeDraft(), operator());
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator());
   return { root, knowledgePath, service, knowledge };
@@ -115,17 +121,18 @@ const teardown = async (ctx: Ctx) => {
   await rm(ctx.root, { recursive: true, force: true });
 };
 
-test('hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only file port', async () => {
+test('hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot', async () => {
   const ctx = await setup({ knowledgeServiceUrl: 'http://127.0.0.1:4310' });
   try {
     const work = ctx.service.createWork(
       { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 't' },
       operator(),
     );
-    // knowledgeServiceUrl + knowledgeStorePath → 混合装配：Run 绑定必须继续走文件口（同一权威库
-    // 只读快照），而不是被 service 策略失败关闭——这是常驻权威服务拓扑下 Run 侧的存续路径。
+    // knowledgeServiceUrl + 知识 PG 门面（knowledgeStorePath 派生同一权威库）→ 混合装配：
+    // Run 绑定走只读 PG 快照，而不是被 service 策略失败关闭——常驻权威服务拓扑下 Run 侧的存续路径。
     const run = ctx.service.createWorkRun(work.workId, {}, operator());
-    assert.ok(run.runId, 'hybrid assembly must keep file-port bindings working');
+    assert.ok(run.runId, 'hybrid assembly must keep PG snapshot bindings working');
+    assert.ok(run.knowledge !== undefined, 'PG 快照源与知识服务同库口径，绑定如实命中 ACTIVE 知识');
   } finally {
     await teardown(ctx);
   }
@@ -137,7 +144,15 @@ test('service-only assembly defers run binding to the command queue (D14 async)'
   const knowledge = new KnowledgeService(knowledgePath, {});
   const service = new PlatformControlService(join(root, 'control.sqlite'), new IdleExecutor());
   try {
+    // service-only 部署形态 = 部署未声明知识 PG 基座；测试环境常驻的 KNOWLEDGE_PG_URL/
+    // EC_CLINICAL_PG_URL 在本用例内摘除，configure 完即恢复。
+    const previousKnowledgeUrl = process.env.KNOWLEDGE_PG_URL;
+    const previousClinicalUrl = process.env.EC_CLINICAL_PG_URL;
+    delete process.env.KNOWLEDGE_PG_URL;
+    delete process.env.EC_CLINICAL_PG_URL;
     configureControlService(service, { knowledgeServiceUrl: 'http://127.0.0.1:4310' });
+    if (previousKnowledgeUrl !== undefined) process.env.KNOWLEDGE_PG_URL = previousKnowledgeUrl;
+    if (previousClinicalUrl !== undefined) process.env.EC_CLINICAL_PG_URL = previousClinicalUrl;
     service.registerApp(knowledgeDraft(), operator());
     service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator());
     const work = service.createWork(
@@ -203,10 +218,12 @@ test('a trusted enterprise scope binds only its org/region records into the Run 
     assert.equal(bound.region, 'eu');
     assert.equal(bound.total, 1, 'the other org record must be filtered out of the binding');
     assert.deepEqual(bound.records?.map((r) => r.knowledgeId), ['acme.method']);
-    const expected = readSnapshot(ctx.knowledgePath, {
-      pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'acme', region: 'eu',
-    });
-    assert.equal(bound.snapshotDigest, expected?.snapshotDigest, 'binding digest must be recomputable from the store');
+    // 文件版快照只读口已随知识库 SQLite 快照面删除：按同一公式对绑定携带的修订集合复算摘要。
+    assert.equal(
+      bound.snapshotDigest,
+      digest({ context: { pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'acme', region: 'eu' }, records: bound.records ?? [] }),
+      'binding digest must be recomputable from the store',
+    );
   } finally {
     await teardown(ctx);
   }
@@ -241,6 +258,40 @@ test('an app without a knowledge domain never demands the enterprise scope', asy
     );
     const run = ctx.service.createWorkRun(work.workId, {}, operator());
     assert.equal(run.knowledge, undefined);
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('an enterprise deployment still binds its org to a no-knowledge-domain run without demanding a scope', async () => {
+  const ctx = await setup({ knowledgeScope: { mode: 'enterprise', orgId: 'acme' } });
+  try {
+    ctx.service.registerApp(draft('plain-app'), operator());
+    ctx.service.setDefaultRelease('plain-app', '1.0.0', { expectedRevision: null }, operator());
+    const work = ctx.service.createWork(
+      { projectId: 'SYN-001', appId: 'plain-app', appVersion: '1.0.0', title: 't' },
+      operator('acme'),
+    );
+    const run = ctx.service.createWorkRun(work.workId, {}, operator('acme'));
+    assert.equal(run.knowledge, undefined);
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('a no-knowledge-domain run is refused as escalation when the principal claims another org than the deployment', async () => {
+  const ctx = await setup({ knowledgeScope: { mode: 'enterprise', orgId: 'acme' } });
+  try {
+    ctx.service.registerApp(draft('plain-app'), operator());
+    ctx.service.setDefaultRelease('plain-app', '1.0.0', { expectedRevision: null }, operator());
+    const work = ctx.service.createWork(
+      { projectId: 'SYN-001', appId: 'plain-app', appVersion: '1.0.0', title: 't' },
+      operator(),
+    );
+    assert.throws(
+      () => ctx.service.createWorkRun(work.workId, {}, operator('other')),
+      isPlatformError('KNOWLEDGE_SCOPE_ESCALATION'),
+    );
   } finally {
     await teardown(ctx);
   }

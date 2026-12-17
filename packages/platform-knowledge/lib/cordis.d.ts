@@ -34,7 +34,8 @@ export interface ResolvedHttpConfig {
     serviceCredentials?: KnowledgeServiceCredentialConfig[];
 }
 export interface Config {
-    /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/knowledge.sqlite`. */
+    /** Absolute, or relative to `DSH_HOME`. 显式传入按该路径派生 PG 命名空间（KnowledgeStore 门面命名契约）；
+     *  缺省走权威存储工厂（PG：KNOWLEDGE_PG_URL / EC_CLINICAL_PG_URL），缺配置插件初始化显式失败。 */
     storePath?: string;
     /** H04-01：组织发布策略（生产部署必须显式给出，否则自动晋级/缩减保护不可达）。 */
     releasePolicy?: unknown;

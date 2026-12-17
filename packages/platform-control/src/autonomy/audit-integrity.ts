@@ -2,7 +2,7 @@
  *  状态如实带出。口径与 service.auditExport 一致：首链头是 64 个 0，每条
  *  sha256(prev + canonicalJson(entry))；本模块只读 audit_events，不写、不改、不自带事务。 */
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { AuditEntry } from '../store.js';
 
 /** 空链的起始链头：64 个 0，与导出实现同一常量口径。 */
@@ -94,7 +94,7 @@ export interface AuditIntegrity {
  *  链头比对，不等或链有断裂都令 chainConsistent 为 false；anchorConfirmed 缺省 false，当前没有
  *  库外锚点来源，调用方如实传 false。只读：不写库、不改行、不自带事务。 */
 export function auditIntegrityOf(
-  db: DatabaseSync,
+  db: PgConnection,
   options: { expectedHead?: string; anchorConfirmed?: boolean } = {},
 ): AuditIntegrity {
   let previous = GENESIS_HEAD;
@@ -103,7 +103,7 @@ export function auditIntegrityOf(
   const breaks: AuditChainBreak[] = [];
   const rows = db
     .prepare('SELECT * FROM audit_events ORDER BY sequence ASC')
-    .iterate() as NodeJS.Iterator<Record<string, unknown>>;
+    .all() as Array<Record<string, unknown>>;
   for (const raw of rows) {
     const entry = decodeRow(raw);
     if (lastSequence !== undefined) {

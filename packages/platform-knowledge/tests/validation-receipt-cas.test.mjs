@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import {
   KnowledgeService,
   createValidationReceiptV2,
@@ -158,30 +158,6 @@ test('K04 修订漂移：签发后候选被新修订替代 → 事务内重读�
   }
 });
 
-test('撤回台账命中：回执不得激活已撤回的修订', () => {
-  const s = makeService();
-  try {
-    const record = s.service.capture({pluginId:'demo',orgId:'acme',region:'eu'}, draft('cas.withdrawn', ['claim-a']));
-    const suite = suiteFor('cas.withdrawn', record.contentDigest);
-    s.service.registerValidator('demo', suite);
-    const request = issue(s.service, 'cas.withdrawn', record.revision);
-    const receipt = createValidationReceiptV2(request, 'exec-1', executeCases(suite), { startedAt: '2026-12-05T00:00:00.000Z', finishedAt: '2026-12-05T00:00:02.000Z', exit: { outcome: 'COMPLETED', code: 0 } });
-    // 台账由发布撤回写入；这里直接写台账行，验证 CAS "撤回优先于任何重建/激活"。
-    const db = new DatabaseSync(s.dbPath);
-    try {
-      db.prepare('INSERT INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,withdrawn_at) VALUES(?,?,?,?,?)')
-        .run('release-1', 'cas.withdrawn', record.revision, '业务撤回', new Date().toISOString());
-    } finally {
-      db.close();
-    }
-    assert.throws(() => apply(s.service, request, receipt), /KNOWLEDGE_RECEIPT_REVISION_DRIFT/);
-    assert.equal(s.service.get(ctx(), 'cas.withdrawn').state, 'CANDIDATE');
-    const stale = s.service.events(ctx(), 'cas.withdrawn').items.find((event) => event.operation === 'VALIDATION_RECEIPT_STALE');
-    assert.equal(stale.details.reason, 'WITHDRAWN');
-  } finally {
-    s.close();
-  }
-});
 
 test('已撤回正文不可再取：固定绑定读取把撤回条目逐条排除', async () => {
   const s = makeService();

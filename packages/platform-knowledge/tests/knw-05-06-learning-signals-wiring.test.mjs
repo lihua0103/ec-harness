@@ -73,8 +73,13 @@ test('同一事件重复投递不重复开立', () => {
 test('成功轮超 20% 预算不再开立；失败/QC/纠正不受预算影响', () => {
   // 容量 5 → 成功轮上限 floor(5×20%)=1。
   withService({ learningBudgetTotalCases: 5 }, (service) => {
-    project(service, 'run.succeeded', 'e-s1');
-    project(service, 'run.succeeded', 'e-s2');
+    const opened = project(service, 'run.succeeded', 'e-s1');
+    assert.equal(opened.reason, undefined, '预算内的成功轮照常开立，不带拒绝码');
+    const blocked = project(service, 'run.succeeded', 'e-s2');
+    // 超预算拒绝必须有可观测结果：显式 BUDGET_EXCEEDED 拒绝码，非重复、非成功结局。
+    assert.equal(blocked.reason, 'BUDGET_EXCEEDED', '超预算拒绝不得吞成 PENDING_ANALYSIS 成功结局');
+    assert.equal(blocked.duplicate, false);
+    assert.equal(blocked.knowledgeId, undefined);
     assert.equal(service.learningCases(context).length, 1, '第二条成功轮被预算闸阻断');
     project(service, 'run.failed', 'e-f1');
     project(service, 'qc.completed', 'e-q1');

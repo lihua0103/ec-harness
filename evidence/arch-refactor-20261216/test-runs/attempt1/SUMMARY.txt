@@ -1,0 +1,14 @@
+build | EXIT=0 | 2s
+tsc-platform-control | EXIT=0 | 19s
+tsc-platform-knowledge | EXIT=0 | 6s
+dev-standard | EXIT=0 | 3s
+scripts-unit | EXIT=1 | 3s
+scripts-verify-all-unit | EXIT=1 | 103s
+control-admission | EXIT=0 | 92s
+control-command-protocol | EXIT=0 | 39s
+control-withdrawal-recall | EXIT=0 | 237s
+control-observability | EXIT=0 | 175s
+control-recovery-budget | EXIT=0 | 250s
+knowledge-pg | EXIT=0 | 125s
+real-run-live | EXIT=1 | 701s
+ALL_DONE

@@ -1,7 +1,7 @@
 /** 编排计划的持久化（orchestration-plan-store）：orchestration_plans 表的读写。计划按
  *  (plan_id, version) 保存不可变版本，同一 work 只有 status='ACTIVE' 的最高版本参与调度。
  *  全部函数收 db 参数，供 PlatformStore 一行委托；多语句方法不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** 计划状态的封闭枚举：ACTIVE 参与调度，SUPERSEDED 被新版本取代，CONSERVATIVE 保守回退。 */
 export type OrchestrationPlanStatus = 'ACTIVE' | 'SUPERSEDED' | 'CONSERVATIVE';
@@ -62,7 +62,7 @@ const decodePlanRow = (row: Record<string, unknown>): OrchestrationPlanRecord =>
 
 /** 插入一版编排计划；主键 (plan_id, version) 重复由 UNIQUE 当场拒绝（原始 SqliteError 向上抛）。
  *  不自带事务。副作用：插一行。 */
-export function orchestrationPlanInsert(db: DatabaseSync, record: OrchestrationPlanRecord): void {
+export function orchestrationPlanInsert(db: PgConnection, record: OrchestrationPlanRecord): void {
   db.prepare(
     `INSERT INTO orchestration_plans(work_id,plan_id,version,parent_version,scenario_id,trigger_observation_ref,change_reason,status,digest,document,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -75,7 +75,7 @@ export function orchestrationPlanInsert(db: DatabaseSync, record: OrchestrationP
 
 /** 按 (plan_id, version) 取一版计划；不存在返回 undefined。只读。 */
 export function orchestrationPlanGet(
-  db: DatabaseSync,
+  db: PgConnection,
   planId: string,
   version: number,
 ): OrchestrationPlanRecord | undefined {
@@ -84,7 +84,7 @@ export function orchestrationPlanGet(
 }
 
 /** 某 work 当前参与调度的计划：status='ACTIVE' 中 version 最大的一条；没有返回 undefined。只读。 */
-export function orchestrationPlanActive(db: DatabaseSync, workId: string): OrchestrationPlanRecord | undefined {
+export function orchestrationPlanActive(db: PgConnection, workId: string): OrchestrationPlanRecord | undefined {
   const row = db
     .prepare("SELECT * FROM orchestration_plans WHERE work_id=? AND status='ACTIVE' ORDER BY version DESC LIMIT 1")
     .get(workId);
@@ -92,7 +92,7 @@ export function orchestrationPlanActive(db: DatabaseSync, workId: string): Orche
 }
 
 /** 某 work 的全部计划版本，按 version 升序（同版本按 plan_id 稳定排序）；没有返回空数组。只读。 */
-export function orchestrationPlanList(db: DatabaseSync, workId: string): OrchestrationPlanRecord[] {
+export function orchestrationPlanList(db: PgConnection, workId: string): OrchestrationPlanRecord[] {
   const rows = db
     .prepare('SELECT * FROM orchestration_plans WHERE work_id=? ORDER BY version, plan_id')
     .all(workId);
@@ -102,7 +102,7 @@ export function orchestrationPlanList(db: DatabaseSync, workId: string): Orchest
 /** 状态 CAS：仅当当前 status 等于 expected 时改为 status；返回是否改动一行。不自带事务。
  *  副作用：成功时改一行 status，失败时零写入。 */
 export function orchestrationPlanStatusSet(
-  db: DatabaseSync,
+  db: PgConnection,
   planId: string,
   version: number,
   status: OrchestrationPlanStatus,

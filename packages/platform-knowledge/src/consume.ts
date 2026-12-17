@@ -268,9 +268,18 @@ export class PinnedKnowledgeConsumer {
     const body = result as Record<string, unknown>;
     const meta = body.bind as { snapshotDigest?: unknown } | undefined;
     const evidence = body.evidence as { snapshot?: { digest?: unknown } } | undefined;
+    const metaDigest = meta?.snapshotDigest;
     const evidenceDigest = evidence?.snapshot?.digest;
-    // 服务端返回的检索证据必须与绑定固定集合同一摘要：线上被改动的响应不进入答案。
-    if (meta && typeof meta.snapshotDigest === 'string' && evidenceDigest !== undefined && evidenceDigest !== meta.snapshotDigest) {
+    // 服务端实际摘要格式：sha256 hex（64 位小写）。
+    const isDigest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+    // 服务端返回的检索证据必须与绑定固定集合同一摘要：缺失/格式不合法/不一致都不进入答案（legacy 同样校验）。
+    if (!isDigest(metaDigest) || !isDigest(evidenceDigest)) {
+      return consumeFailure(
+        'KNOWLEDGE_CONSUME_RESPONSE_INVALID',
+        '中心服务响应缺少合法的快照摘要证明（bind.snapshotDigest 与 evidence.snapshot.digest 必须齐备且为 sha256 hex）。',
+      );
+    }
+    if (metaDigest !== evidenceDigest) {
       return consumeFailure('KNOWLEDGE_BIND_STALE');
     }
     return { ok: true, applicable: true, mode: CONSUME_MODE, ...body };

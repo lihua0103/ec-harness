@@ -3,7 +3,7 @@
  *  KNW-OOO-02 的两种旧链形态（行篡改、锚点后截尾）无法经 store 写入口产生，由探针直接
  *  UPDATE/DELETE 构造后重开 store 校验；正常写入路径未被绕过。 */
 
-import { exec, firstError, iso, openStore, type ProbeResult } from './support.ts';
+import { createDb, dropDb, exec, firstError, iso, openStore, scalar, type ProbeResult } from './support.ts';
 
 /** KNW-OOO-01：同一 (id,revision,operation,details) 调两次 store.event()，按实测行数报（目标 1 行）。 */
 async function probeEventDedup(db: string): Promise<Omit<ProbeResult, 'id'>> {
@@ -25,27 +25,29 @@ async function probeEventDedup(db: string): Promise<Omit<ProbeResult, 'id'>> {
   }
 }
 
-/** KNW-OOO-02：篡改中间行、锚点后截尾两种旧链形态都必须让 verifyAuditChain 失败关闭。 */
+/** KNW-OOO-02：篡改中间行、锚点后截尾两种旧链形态都必须让 verifyAuditChain 失败关闭。
+ *  两种形态各自从干净链开始：篡改形态直接用探针刚建好的库（runProbe 建库即干净），
+ *  截尾形态另建一个独立测试库，不做无条件清表（运行期零 DELETE FROM 全表）。 */
 async function probeTamperAndReplay(db: string): Promise<Omit<ProbeResult, 'id'>> {
   const tamper = await tamperedChainForm(db);
-  const truncate = await truncatedTailForm(db);
+  const fresh = createDb('knw-ooo-02-trunc');
+  if (fresh.error) throw new Error(`截尾形态测试库未就绪：${fresh.error}`);
+  let truncate: Awaited<ReturnType<typeof truncatedTailForm>>;
+  try {
+    truncate = await truncatedTailForm(fresh.name);
+  } finally {
+    dropDb(fresh.name);
+  }
   const pass = !tamper.valid && tamper.breaks >= 1 && !truncate.valid && truncate.problems.includes('TRUNCATED_BELOW_ANCHOR');
   return {
     status: pass ? 'PASS' : 'GAP',
     observed: `篡改中段行（sequence=2 改 details）后 verifyAuditChain.chainValid=${tamper.valid}，断链 ${tamper.breaks} 处；锚点后截尾（5→${truncate.total} 行）后 chainValid=${truncate.valid}，问题码=[${truncate.problems.join(',')}]；两种形态均失败关闭`,
-    evidence: '两种旧链形态由探针用 psql 直接 UPDATE/DELETE 构造（行篡改与锚点后截尾都无法经 store 写入口产生），随后重开真实 store 实例调 verifyAuditChain；锚点行按 store.insertAuditAnchor 同口径写入（head_sequence/head_hash/total）',
+    evidence: '两种旧链形态由探针用 psql 直接 UPDATE/DELETE 构造（行篡改与锚点后截尾都无法经 store 写入口产生），各自在独立新建的测试库上进行、不清表复用，随后重开真实 store 实例调 verifyAuditChain；锚点行按 store.insertAuditAnchor 同口径写入（head_sequence/head_hash/total）',
   };
-}
-
-/** 清空审计链与元数据/锚点，让第二种形态从干净链开始（测试夹具，不经 store）。 */
-function resetAudit(db: string): void {
-  const outcome = exec(db, 'DELETE FROM knowledge_events; DELETE FROM knowledge_audit_meta; DELETE FROM knowledge_audit_anchors;');
-  if (outcome.status !== 0) throw new Error(`审计链清理失败：${firstError(outcome)}`);
 }
 
 /** 形态一：写 3 条事件后用 psql 改写中段行 details，重开 store 校验。 */
 async function tamperedChainForm(db: string): Promise<{ valid: boolean; breaks: number; problems: string[] }> {
-  resetAudit(db);
   const writer = openStore(db);
   try {
     for (let i = 1; i <= 3; i += 1) writer.event(`tamper.${i}`, 1, 'TAMPER_TARGET', { seq: i });
@@ -65,11 +67,10 @@ async function tamperedChainForm(db: string): Promise<{ valid: boolean; breaks: 
 
 /** 形态二：写 5 条事件并按 store 口径落持久锚点后用 psql 截尾，重开 store 校验。 */
 async function truncatedTailForm(db: string): Promise<{ valid: boolean; total: number; problems: string[] }> {
-  resetAudit(db);
   const writer = openStore(db);
   let anchor: { headSequence: number; headHash: string; total: number };
   try {
-    for (let i = 1; i <= 5; i += 1) writer.event(`trunc.${i}`, 1, 'TRUNCATE_TARGET', { seq: i });
+    for (let i = 1; i <= 5; i += 1) writer.event(`trunc.${i}`, 1, 'TAILCUT_TARGET', { seq: i });
     const exported = writer.auditExport();
     const head = exported[exported.length - 1];
     if (!head) throw new Error('截尾形态无链头');
@@ -83,8 +84,11 @@ async function truncatedTailForm(db: string): Promise<{ valid: boolean; total: n
      VALUES(${anchor.headSequence},'${anchor.headHash}',${anchor.total},'${iso()}','probe checkpoint')`,
   );
   if (inserted.status !== 0) throw new Error(`锚点写入失败：${firstError(inserted)}`);
-  // 截掉最后两行（sequence 是 IDENTITY，不能按固定序号删）。
+  // 截掉最后两行（sequence 是 IDENTITY，不能按固定序号删）。删除前先计数守卫：
+  // 独立一次性测试库内按明确 WHERE 范围计数，>100 或计数失败一律拒绝执行删除。
   const cutFrom = anchor.headSequence - 1;
+  const toRemove = scalar(db, `SELECT COUNT(*) AS n FROM knowledge_events WHERE sequence>=${cutFrom}`);
+  if (toRemove < 1 || toRemove > 100) throw new Error(`截尾范围计数异常（${toRemove} 行），拒绝删除`);
   const truncate = exec(db, `DELETE FROM knowledge_events WHERE sequence>=${cutFrom}`);
   if (truncate.status !== 0) throw new Error(`截尾失败：${firstError(truncate)}`);
   const store = openStore(db);

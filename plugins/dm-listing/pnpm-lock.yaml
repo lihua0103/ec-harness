@@ -57,6 +57,9 @@ importers:
       '@ec-clinical/platform-workbook':
         specifier: link:../../packages/platform-workbook
         version: link:../../packages/platform-workbook
+      '@ec-clinical/plugin-client-common':
+        specifier: link:../../packages/plugin-client-common
+        version: link:../../packages/plugin-client-common
       '@types/node':
         specifier: 22.20.1
         version: 22.20.1

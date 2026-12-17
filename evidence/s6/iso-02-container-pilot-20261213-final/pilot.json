@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "ms": 9218,
+  "body": {
+    "outcome": "FAIL",
+    "detail": "podman 试点未成功：podman 退出非零或超时（无网络/只读/非 root 最小负载）",
+    "evidenceRef": "isolation_evidence:container-pilot"
+  }
+}

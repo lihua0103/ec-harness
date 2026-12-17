@@ -6,6 +6,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseKnowledgeManifest } from './manifest.js';
+import { createKnowledgeAuthorityStore } from './authority-store.js';
 import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
 import { KnowledgeScopeBoundary, validateScopeDeclaration, type KnowledgeScopeDeclaration } from './scope.js';
@@ -59,7 +60,8 @@ export interface ResolvedHttpConfig {
   serviceCredentials?: KnowledgeServiceCredentialConfig[];
 }
 export interface Config {
-  /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/knowledge.sqlite`. */
+  /** Absolute, or relative to `DSH_HOME`. 显式传入按该路径派生 PG 命名空间（KnowledgeStore 门面命名契约）；
+   *  缺省走权威存储工厂（PG：KNOWLEDGE_PG_URL / EC_CLINICAL_PG_URL），缺配置插件初始化显式失败。 */
   storePath?: string;
   /** H04-01：组织发布策略（生产部署必须显式给出，否则自动晋级/缩减保护不可达）。 */
   releasePolicy?: unknown;
@@ -198,7 +200,8 @@ export function resolveHttpConfig(config: Config): ResolvedHttpConfig | undefine
 const validateConfig = (
   config: Config,
 ): {
-  storePath: string;
+  /** 显式声明的知识库文件路径（已按 DSH_HOME 解析）；缺省 = 未声明，走权威存储工厂（PG）。 */
+  storePath?: string;
   scopes: KnowledgeScopeDeclaration[];
   http?: ResolvedHttpConfig;
   consume?: KnowledgeConsumeConfig;
@@ -294,7 +297,8 @@ const validateConfig = (
     });
   }
   return {
-    storePath: config.storePath ? resolve(home, config.storePath) : resolve(home, 'platform', 'knowledge.sqlite'),
+    // WP-A：显式 storePath 才解析为命名空间派生路径；缺省由权威存储工厂按 PG 连接串装配。
+    ...(config.storePath !== undefined ? { storePath: resolve(home, config.storePath) } : {}),
     scopes: [...byPlugin.values()],
     ...(http !== undefined ? { http } : {}),
     ...(config.consume !== undefined ? { consume: config.consume } : {}),
@@ -437,7 +441,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   const installedChecker = ctx.get('clinicalKnowledgeSafetyChecker');
   const installedTopicVocabulary = ctx.get('clinicalKnowledgeTopicVocabulary');
   const manifest = parseKnowledgeManifest(JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')));
-  const service = new KnowledgeService(validated.storePath, {
+  // WP-A：显式 storePath → 按路径派生 PG 命名空间（KnowledgeStore 门面）；缺省 → 权威存储工厂（PG 连接串）。
+  // 工厂失败（如 AUTHORITY_STORE_PG_REQUIRED）让插件初始化显式失败，禁止吞错降级。
+  const service = new KnowledgeService(createKnowledgeAuthorityStore(
+    validated.storePath !== undefined ? { storePath: validated.storePath } : {},
+  ), {
     safetyChecker: typeof installedChecker === 'function' ? installedChecker : undefined,
     ...(installedTopicVocabulary && typeof installedTopicVocabulary.has === 'function'
       ? { topicVocabulary: installedTopicVocabulary }

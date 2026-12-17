@@ -18,7 +18,7 @@
 ### 持久运行
 
 - 创建运行冻结 appVersion、releaseDigest、planDigest、输入摘要与输入正文（≤1MB）。
-- 运行快照、revision、状态变更事件、actor 与审计持久化到 `$DSH_HOME/platform/control.sqlite`。
+- 运行快照、revision、状态变更事件、actor 与审计持久化到 PostgreSQL（原 `$DSH_HOME/platform/control.sqlite` 文件库已随 SQLite 退役删除；PostgreSQL 为唯一存储后端）。
 - 所有状态变更走 `RunLedger` + CAS revision；重启后从持久快照恢复。
 - 取消：QUEUED 直接 CANCELLED；STARTING/RUNNING 只持久 `cancelRequested`，监督器确认进程停止后
   `cancel-settled` 才 CANCELLED。
@@ -252,7 +252,7 @@ cd .runtime/worker-home/profiles/worker && pnpm install
 
 - `launch_attempts` 增加 `lease_owner`/`lease_expires_at`/`heartbeat_at`（增量迁移）。
 - 派发前持久化 launch intent 并带租约；`renewOpenLaunchLeases` 由同一控制进程的调度器续租
-  （SQLite 单写者假设；多进程部署必须替换为真实租约移交）。
+  （原 SQLite 单写者假设，SQLite 已退役删除；PostgreSQL 唯一存储后端下多进程部署由租约移交覆盖）。
 - `reconcileExpiredLaunches`：租约过期只说明“无人证明存活”，运行置 `UNKNOWN`（`LAUNCH_LEASE_EXPIRED`），
   不自动重启、不重发已消费输入；`reconcileOrphans` 同时清理残留租约。
 - 仍未实现：独立 PID/进程树终止证明（SDK 在同进程内运行）、多监督者租约移交、容器/VM 级隔离。
@@ -279,7 +279,7 @@ cd .runtime/worker-home/profiles/worker && pnpm install
 
 - `src/backup.ts`：`VACUUM INTO` 生成一致快照，复制封存产物并对整棵目录做摘要清单；
   `verifyBackup` 重算全部摘要；`restoreBackup` 先验证再暂存改名，失败不留半写库。
-- CLI：`npm run backup -- backup --store <control.sqlite> --out <dir> [--artifacts <dir>]`
+- CLI：`npm run backup -- backup --store <PG 命名空间> --out <dir> [--artifacts <dir>]`（原 `<control.sqlite>` 文件路径写法随 SQLite 退役废弃）
   以及 `verify` / `restore` 子命令。
 - 非空目标目录拒绝覆盖。
 
@@ -372,8 +372,8 @@ cd .runtime/worker-home/profiles/worker && pnpm install
 
 ### 本地安装自检
 
-- `src/doctor.ts` + `src/doctor-cli.ts`（`npm run doctor`）：检查 Node 版本、库目录可写、SQLite
-  `quick_check` 与 `application_id/user_version`、应用/工作/运行/Outbox/审批计数、Worker 路径/profile/
+- `src/doctor.ts` + `src/doctor-cli.ts`（`npm run doctor`）：检查 Node 版本、库目录可写、存储完整性自检（原 SQLite
+  `quick_check` 与 `application_id/user_version`，已随 SQLite 退役删除）、应用/工作/运行/Outbox/审批计数、Worker 路径/profile/
   runner/SDK、Rscript/Rterm 可用性；警告与失败分开，退出码反映是否有失败。
 - `PlatformStore.integrityCheck()`：SQLite `quick_check` + schema 身份，供 doctor 与运维复用。
 

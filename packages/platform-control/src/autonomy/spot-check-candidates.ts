@@ -7,7 +7,7 @@
  *    NFR-09：一次通过率高于 95% 或审阅时长低于 2 分钟的包标 forcedReason，由编排层直接入选。
  *  - 自动处置：AUTO_DISPOSITION 事件，档位取事件 level（缺失按 A3）；异常处置标 forcedReason，
  *    由编排层直接入选、不走比例。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { AutonomyLevel, SpotCandidate } from '@ec-clinical/platform-runtime';
 import type { SpotCheckSourceKind } from './spot-check-store.js';
 import { isAbnormalDisposition, type AutoDispositionCode } from './auto-disposition-recorder.js';
@@ -60,7 +60,7 @@ const parseRecord = (text: string): Record<string, unknown> | undefined => {
 };
 
 /** 同 (roleId, scenarioId) 最近 100 条决策审计里未拒绝的占比；两者缺一返回 undefined。 */
-function approvalRateOf(db: DatabaseSync, roleId: string | undefined, scenarioId: string | undefined): number | undefined {
+function approvalRateOf(db: PgConnection, roleId: string | undefined, scenarioId: string | undefined): number | undefined {
   if (roleId === undefined || scenarioId === undefined) return undefined;
   const row = db.prepare(
     'SELECT COUNT(*) AS total, SUM(CASE WHEN rejected=0 THEN 1 ELSE 0 END) AS approved FROM ('
@@ -73,7 +73,7 @@ function approvalRateOf(db: DatabaseSync, roleId: string | undefined, scenarioId
 }
 
 /** 决策审计来源：未拒绝的 A2/A3 行，按 created_at、sequence 升序，最多 limit 条。 */
-export function decisionAuditCandidates(db: DatabaseSync, limit: number): SpotCandidateBatch {
+export function decisionAuditCandidates(db: PgConnection, limit: number): SpotCandidateBatch {
   const rows = db.prepare(
     "SELECT a.sequence, a.run_id, a.work_id, a.action, a.scenario_id, a.role_id, a.autonomy_level, a.created_at"
     + ' FROM decision_audit a'
@@ -112,7 +112,7 @@ export function decisionAuditCandidates(db: DatabaseSync, limit: number): SpotCa
 
 /** 同场景最近 100 个已裁决包的同意占比：包正文 decision.outcome 为 approve 的比例；
  *  无已裁决包时返回 undefined。 */
-function packageApprovalRateOf(db: DatabaseSync, scenarioId: string): number | undefined {
+function packageApprovalRateOf(db: PgConnection, scenarioId: string): number | undefined {
   const rows = db.prepare(
     "SELECT document FROM decision_packages WHERE scenario_id=? AND status='DECIDED'"
     + ' ORDER BY created_at DESC, package_id DESC LIMIT 100',
@@ -130,7 +130,7 @@ function packageApprovalRateOf(db: DatabaseSync, scenarioId: string): number | u
 }
 
 /** 决定包来源：DECIDED 且未采样的包，按 created_at、package_id 升序，最多 limit 条。 */
-export function decisionPackageCandidates(db: DatabaseSync, limit: number): SpotCandidateBatch {
+export function decisionPackageCandidates(db: PgConnection, limit: number): SpotCandidateBatch {
   const rows = db.prepare(
     'SELECT p.package_id, p.run_id, p.work_id, p.scenario_id, p.subject, p.document, p.created_at'
     + ' FROM decision_packages p'
@@ -187,7 +187,7 @@ export function decisionPackageCandidates(db: DatabaseSync, limit: number): Spot
 
 /** 自动处置来源：AUTO_DISPOSITION 且未采样的事件，按 at、sequence 升序，最多 limit 条；
  *  异常处置标 forcedReason='ABNORMAL_DISPOSITION'，由编排层直接入选。 */
-export function autoDispositionCandidates(db: DatabaseSync, limit: number): SpotCandidateBatch {
+export function autoDispositionCandidates(db: PgConnection, limit: number): SpotCandidateBatch {
   const rows = db.prepare(
     'SELECT e.sequence, e.event_id, e.action, e.autonomy_level, e.at, e.document'
     + ' FROM autonomy_audit_events e'

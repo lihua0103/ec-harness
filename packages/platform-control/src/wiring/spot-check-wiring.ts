@@ -3,7 +3,7 @@
  *  读口按库内既有表就地实现；路由匹配、入参归一与响应形状仍在 spot-check-routes.ts，
  *  裁决与处置规则仍在 spot-check-misjudgment.ts，本模块不复制判定、不新建表。 */
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { buildDecisionPackage, type SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 import type { PlatformAction, Principal, ResourceScope } from '../policy.js';
 import { decisionPackageInsert } from '../decision-package-store.js';
@@ -24,7 +24,7 @@ import { spotCheckList } from '../autonomy/spot-check-store.js';
 
 /** 接线依赖：抽检库、策略取用、鉴权与时钟；其余端口由本模块按库内既有表实现。 */
 export interface SpotCheckWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   /** 每次采样现取策略：租户改比例后下一轮即生效。 */
   policyOf(): SpotCheckPolicy;
   /** 路由层鉴权：list/affected 走 spot-check.read，verdict/apply 走 spot-check.verdict。 */
@@ -60,7 +60,7 @@ const UNBOUND_RUN_ID = 'spot-check';
 
 /** 采样与处置共用的操作审计：写 audit_events，details 用规范化 JSON 落库。 */
 const auditOf = (
-  db: DatabaseSync,
+  db: PgConnection,
   now: () => string,
 ): ((actor: string, action: string, target: string, details: unknown) => void) =>
   (actor, action, target, details) => {
@@ -70,7 +70,7 @@ const auditOf = (
   };
 
 /** 按 Run 号批量读归属与状态；空列表不查库。只读。 */
-const runsOf = (db: DatabaseSync) =>
+const runsOf = (db: PgConnection) =>
   (runIds: readonly string[]): AffectedRunFact[] => {
     if (runIds.length === 0) return [];
     const marks = runIds.map(() => '?').join(',');
@@ -85,7 +85,7 @@ const runsOf = (db: DatabaseSync) =>
   };
 
 /** 按工作号批量读交付包；空列表不查库。只读。 */
-const packagesOf = (db: DatabaseSync) =>
+const packagesOf = (db: PgConnection) =>
   (workIds: readonly string[]): AffectedPackageFact[] => {
     if (workIds.length === 0) return [];
     const marks = workIds.map(() => '?').join(',');
@@ -101,7 +101,7 @@ const packagesOf = (db: DatabaseSync) =>
 
 /** 开 A1 包：按内核建包校验生成 PENDING 包并落库，返回包号；证据引用优先取计划，
  *  计划未给时退回指向该 Run 的可定位引用，构建错误原样透传。 */
-const openA1PackageOf = (db: DatabaseSync, now: () => string) =>
+const openA1PackageOf = (db: PgConnection, now: () => string) =>
   async (request: OpenA1PackageRequest, principal: Principal): Promise<{ packageId: string }> => {
     const createdAt = now();
     const runId = request.runId ?? UNBOUND_RUN_ID;

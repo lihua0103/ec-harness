@@ -1,0 +1,16 @@
+[isolated-pg] run=327e14cb819c datadir=D:\ec-isolated-pg\run-327e14cb819c\data port=41148
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+✔ F4 学习全链（PG 权威库）：个案→提案（含反例）→drain 激活→采用门→发布绑定→检索采用→使用账→撤回→租户隔离 (21909.2877ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 23391.9793
+[pg-budget] databases=2 growthBytes=28258304 reclaimed=0 failed=0
+[isolated-pg] host lease released run=327e14cb819c
+[isolated-pg] cleanup outcome=removed run=327e14cb819c

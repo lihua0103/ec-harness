@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createRunCommandProcessorPorts } from '../src/run-command/run-command-ports.js';
 import type { RunCommandRecord } from '../src/command-outbox-store.js';
 import { PlatformStore } from '../src/store.js';
+import { PlatformError } from '../src/registry.js';
 
 const now = '2026-01-01T00:00:10.000Z';
 
@@ -18,6 +19,7 @@ const commandRecord = (messageId: string, overrides: Partial<RunCommandRecord> =
   payloadDigest: 'a'.repeat(64),
   payload: '{}',
   expectedRevision: null,
+  tenantId: 'tenant-1',
   createdAt: '2026-01-01T00:00:00.000Z',
   ...overrides,
 });
@@ -26,7 +28,7 @@ const commandRecord = (messageId: string, overrides: Partial<RunCommandRecord> =
 function storeWithPorts() {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-run-command-ports-'));
   const store = new PlatformStore(join(dir, 'control.sqlite'));
-  return { dir, store, ports: createRunCommandProcessorPorts(store, { workerId: 'worker-1', leaseMs: 30_000 }) };
+  return { dir, store, ports: createRunCommandProcessorPorts(store, { workerId: 'worker-1', leaseMs: 30_000, tenantId: 'tenant-1' }) };
 }
 
 test('端口往返：入队、到期、领取、确认', () => {
@@ -78,6 +80,20 @@ test('端口往返：过期认领回收后消息重新到期', () => {
     const later = '2026-01-01T00:01:10.000Z';
     assert.equal(ports.reclaimExpired(later), 1);
     assert.deepEqual(ports.due(later, 10).map((message) => message.messageId), ['m-3']);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('缺租户拒绝：工厂未传 tenantId 抛 RUN_COMMAND_TENANT_REQUIRED', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-run-command-ports-'));
+  const store = new PlatformStore(join(dir, 'control.sqlite'));
+  try {
+    assert.throws(
+      () => createRunCommandProcessorPorts(store, { workerId: 'worker-1', leaseMs: 30_000 }),
+      (error: unknown) => error instanceof PlatformError && error.code === 'RUN_COMMAND_TENANT_REQUIRED',
+    );
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

@@ -1,0 +1,39 @@
+[isolated-pg] run=342a9608772a datadir=D:\ec-isolated-pg\run-342a9608772a\data port=29979
+[isolated-pg] command timeout 7200000
+生成隔离部署到临时目录 D:\ec-isolated-pg\run-342a9608772a\tmp\dsh-run-live-Zju3Jf
+等待知识权威服务健康 http://127.0.0.1:4310/health
+等待控制面健康 http://127.0.0.1:3197/api/health
+apps[0] 键名：{ appId: string, appVersion: string, state: string, descriptor: { accountability: {…}, appId: string, clinicalRoleTopicHints: {…}, defaultScenario: string, description: string, displayName: string, knowledgePluginId: string, materialRoles: […], resultTypes: […], version: string }, requiredCapabilities: [{…}], runtimeBundleDigest: string, planDigest: string, releaseDigest: string, createdAt: string }
+默认发布指针已设置 appId=ec.dvp version=0.3.31
+[ENV] 判定=PASS
+[budget] 动作 1/60：control GET /api/apps
+[APP] 判定=PASS
+[budget] 动作 2/60：control POST /api/projects
+[budget] 动作 3/60：control POST /api/projects/1c46a472-f35e-4982-99e9-1d44e62ec744/workspaces
+[budget] 动作 4/60：control POST /api/works
+[WORK] 判定=PASS（检出 2 个 .xlsx，按优先级（Data Validation Plan > _prepared-input > 任意）取基线：4-Data Validation Plan/02y97uu-2021-hkbp4_Data Validation Plan_V2.0_20230222（with test case）-脱敏.xlsx）
+[budget] 动作 5/60：control POST /api/works/697b0293-f586-431c-9618-33c22f3afa3f/runs
+运行已发起 runId=b69f1b10-1c67-4a3a-b73e-b2ca596531e5
+[R1] 判定=PASS
+[budget] 动作 6/60：knowledge /templates/register
+[budget] 动作 7/60：knowledge /templates/latest
+[budget] 动作 8/60：control GET /api/runs/b69f1b10-1c67-4a3a-b73e-b2ca596531e5/artifacts
+[budget] 动作 9/60：control GET /api/runs/b69f1b10-1c67-4a3a-b73e-b2ca596531e5/artifacts/dvp-candidate-EditChecks.csv/download
+[budget] 动作 10/60：control GET /api/runs/b69f1b10-1c67-4a3a-b73e-b2ca596531e5/artifacts/dvp-candidate-EditChecksRave.csv/download
+[budget] 动作 11/60：control GET /api/runs/b69f1b10-1c67-4a3a-b73e-b2ca596531e5/artifacts/dvp-candidate-ManualReview.csv/download
+[budget] 动作 12/60：control GET /api/runs/b69f1b10-1c67-4a3a-b73e-b2ca596531e5/artifacts/dvp-candidate-VersionHistory.csv/download
+[DIFF] 判定=PASS
+[budget] 动作 13/60：knowledge /learning/cases/list
+[budget] 动作 14/60：knowledge /learning/capture-safe
+capture-safe 带 topics 被拒（KNOWLEDGE_SAFETY_REJECTED），按无词表部署降级为不带 topics 重试一次
+[budget] 动作 15/60：knowledge /learning/capture-safe
+[CAPTURE] 判定=PASS
+[budget] 动作 16/60：knowledge /validation/tasks/drain
+[budget] 动作 17/60：knowledge /review/candidates
+[budget] 动作 18/60：knowledge /review/candidates/accept
+[ACCEPT] 判定=FAIL（验收未通过 HTTP 400（{"ok":false,"error":"KNOWLEDGE_REVIEW_EVIDENCE_REQUIRED"}；证据闸要求已安装套件或既有回执））
+汇总：共 9 步，PASS=6 FAIL=1 NOT_RUN=2
+JSON 报告已写入：D:/tmp/knowledge-loop-w5m.json
+现场已保留（临时目录与日志未清理，本轮服务子进程已停止：control pid=24712、knowledge pid=6100）：D:\ec-isolated-pg\run-342a9608772a\tmp\dsh-run-live-Zju3Jf；失败取证可查 control-plane.log：D:\ec-isolated-pg\run-342a9608772a\tmp\dsh-run-live-Zju3Jf\control-plane.log
+[isolated-pg] host lease released run=342a9608772a
+[isolated-pg] cleanup outcome=removed run=342a9608772a

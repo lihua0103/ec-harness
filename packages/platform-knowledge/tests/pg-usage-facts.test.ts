@@ -1,11 +1,11 @@
-// KNW-13/KNW-05 的 PG 域合同测试：连真实 PostgreSQL（临时库 knwuf_<随机>，测试后 drop）。
+// KNW-13/KNW-05 的 PG 域合同测试：连真实 PostgreSQL（统一建库入口 createFixtureDatabase 建 ecpknw_ 族临时库）。
 // 直接调 src/pg/store/usage-facts.ts 的三个域函数，连接取自 PgKnowledgeStore 下发的 conn 契约，
 // 覆盖七类落库、自然键幂等、预算闸阻断/放行与空集查询。夹具全部为合成数据。
 // 运行：node scripts/run-tests.mjs tests/pg-usage-facts.test.ts
 import test from 'node:test';
+import { isolatedPgTarget } from './deferred-drop.mjs';
+import { createFixtureDatabase } from '../../platform-control/tests/pg-fixture.ts';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PgKnowledgeStore } from '../src/pg/index.ts';
@@ -14,18 +14,12 @@ import { learningBudgetGate, usageFactRecord, usageFactsFor } from '../src/pg/st
 import type { UsageFact, UsageFactKind } from '../src/usage/usage-facts.ts';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PSQL = 'C:/Program Files/PostgreSQL/18/bin/psql.exe';
+// 隔离实例标记：集中校验包装器注入的真实 PG 配置（绝不回落硬编码 PSQL 路径/缺省口令）。
+const PG = isolatedPgTarget();
+const PG_READY = PG !== null;
+const SKIP_REASON = '只在隔离自建实例运行（EC_TEST_PG_RUN 未设置）';
 const SCHEMA = join(PACKAGE_ROOT, 'pg', 'knowledge-schema.sql');
 const PG_MODULE = join(PACKAGE_ROOT, '..', 'platform-control', 'node_modules', 'pg');
-const DATABASE = `knwuf_${randomBytes(4).toString('hex')}`;
-const CONNECTION = `postgresql://postgres:123456@127.0.0.1:5432/${DATABASE}`;
-const env = { ...process.env, PGPASSWORD: '123456' };
-
-function psql(args: string[]): string {
-  const result = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', ...args], { env, encoding: 'utf8' });
-  assert.equal(result.status, 0, `psql ${args.join(' ')} failed: ${result.stderr}`);
-  return result.stdout;
-}
 
 function fact(overrides: Partial<UsageFact> = {}): UsageFact {
   return {
@@ -48,19 +42,19 @@ let store: PgKnowledgeStore;
 let conn: PgKnowledgeConn;
 
 test.before(() => {
-  psql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`]);
-  psql(['-d', 'postgres', '-c', `CREATE DATABASE ${DATABASE}`]);
-  psql(['-d', DATABASE, '-f', SCHEMA]);
-  store = new PgKnowledgeStore({ connectionString: CONNECTION, pgModulePath: PG_MODULE, auditRetryLimit: 10 });
+  if (!PG_READY) return;
+  // 统一建库入口：建库 + 灌 schema + 记账延迟删库一次完成（运行期零 DROP）。
+  const { url: DATABASE_URL } = createFixtureDatabase({ prefix: 'ecpknw_', schemaFiles: [SCHEMA] });
+  store = new PgKnowledgeStore({ connectionString: DATABASE_URL, pgModulePath: PG_MODULE, auditRetryLimit: 10 });
   conn = (store as unknown as { conn: PgKnowledgeConn }).conn;
 });
 
 test.after(() => {
   store?.close();
-  psql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`]);
 });
 
-test('七类事实落库，usageFactsFor 按 Run 读回修订与观测状态', () => {
+test('七类事实落库，usageFactsFor 按 Run 读回修订与观测状态', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const kinds: UsageFactKind[] = [
     'RECALLED',
     'CANDIDATE_SELECTED',
@@ -86,7 +80,8 @@ test('七类事实落库，usageFactsFor 按 Run 读回修订与观测状态', (
   assert.deepEqual(usageFactsFor(conn, 'run-unknown')[0]?.observation, { observed: false });
 });
 
-test('重复写幂等：同 fact_id 与同自然键都不新增行', () => {
+test('重复写幂等：同 fact_id 与同自然键都不新增行', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const before = count();
   assert.equal(usageFactRecord(conn, fact({ factId: 'idem-1', runId: 'run-idem' })), true);
   assert.equal(usageFactRecord(conn, fact({ factId: 'idem-1', runId: 'run-idem' })), false);
@@ -97,7 +92,8 @@ test('重复写幂等：同 fact_id 与同自然键都不新增行', () => {
   assert.deepEqual(usageFactsFor(conn, 'run-idem').map((item) => item.factId), ['idem-1']);
 });
 
-test('预算闸：20% 上限阻断、归还后放行，快照口径与 SQLite 一致', () => {
+test('预算闸：20% 上限阻断、归还后放行，快照口径与 SQLite 一致', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const gate = learningBudgetGate(conn, { scopeId: 'tenant|region|plugin', totalCases: 10, now: () => '2026-12-11T00:00:00.000Z' });
   assert.deepEqual(gate.snapshot(), {
     scopeId: 'tenant|region|plugin',
@@ -121,7 +117,8 @@ test('预算闸：20% 上限阻断、归还后放行，快照口径与 SQLite �
   assert.equal(reopened.snapshot().capPct, 20);
 });
 
-test('空集查询返回空数组；空白 Run ID 拒绝', () => {
+test('空集查询返回空数组；空白 Run ID 拒绝', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   assert.deepEqual(usageFactsFor(conn, 'run-absent'), []);
   assert.throws(() => usageFactsFor(conn, '  '), /USAGE_FACT_INVALID/);
 });

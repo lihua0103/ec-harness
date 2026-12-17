@@ -7,11 +7,13 @@
  *  - `json_extract(col, '$.key')` → `(col::jsonb)->>'key'`；
  *  - SQLite `sqlite_master` 存在性探测 → PostgreSQL `to_regclass(...)`。 */
 import { PgConnection } from '../pg-connection.js';
-import { canonical, decodeCursor, encodeCursor, type ArtifactRecord, type InputCommit, type InputState, type RunRecord } from '../../store.js';
+import { canonical, decodeCursor, encodeCursor } from '../../canonical.js';
+import type { ArtifactRecord, InputCommit, InputState, RunRecord } from '../../store.js';
 import type { RunEvent, RunSnapshot } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../../registry.js';
 import type { RunFinding } from '../../service.js';
 import type { ReadReceipt } from '../../controlled-files.js';
+import { runCommandList as runCommandListShared } from '../../command-outbox-store.js';
 import type { RunCommandMessage } from '../../command-outbox-store.js';
 
 /** 与 PgPlatformStore.decodeRun 同口径的行解码（本文件独立函数，无法复用私有方法）。 */
@@ -261,37 +263,10 @@ export function queuedRuns(conn: PgConnection, limit: number): RunRecord[] {
   return rows.map((row) => decodeRun(row));
 }
 
-/** 与 delivery-outbox 的 decodeRunCommandRow 同口径（该函数未导出，本文件独立解码）。 */
-const decodeRunCommandRow = (row: Record<string, unknown>): RunCommandMessage => ({
-  messageId: String(row.message_id),
-  kind: String(row.kind),
-  runId: String(row.run_id),
-  idempotencyKey: String(row.idempotency_key),
-  payloadVersion: Number(row.payload_version),
-  payloadDigest: String(row.payload_digest),
-  payload: String(row.payload),
-  state: String(row.state) as RunCommandMessage['state'],
-  attempts: Number(row.attempts),
-  nextAttemptAt: String(row.next_attempt_at),
-  claimedBy: row.claimed_by === null || row.claimed_by === undefined ? null : String(row.claimed_by),
-  claimExpiresAt: row.claim_expires_at === null || row.claim_expires_at === undefined
-    ? null
-    : String(row.claim_expires_at),
-  claimEpoch: Number(row.claim_epoch),
-  lastError: row.last_error === null || row.last_error === undefined ? null : String(row.last_error),
-  expectedRevision: row.expected_revision === null || row.expected_revision === undefined
-    ? null
-    : Number(row.expected_revision),
-  createdAt: String(row.created_at),
-  updatedAt: String(row.updated_at),
-});
-
-/** 某运行的全部命令消息，按 created_at、message_id 升序；没有返回空数组。只读。 */
+/** 某运行的全部命令消息，按 created_at、message_id 升序；没有返回空数组。与共享合同模块
+ *  同一 SQL 与单源解码（W3 起带租户/效果结果的行原样还原）。只读。 */
 export function runCommandList(conn: PgConnection, runId: string): RunCommandMessage[] {
-  const rows = conn
-    .prepare('SELECT * FROM run_command_outbox WHERE run_id=? ORDER BY created_at, message_id')
-    .all(runId) as Array<Record<string, unknown>>;
-  return rows.map((row) => decodeRunCommandRow(row));
+  return runCommandListShared(conn, runId);
 }
 
 export function runCounts(conn: PgConnection): Record<string, number> {

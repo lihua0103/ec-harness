@@ -1,0 +1,75 @@
+[isolated-pg] run=0f00e010d54a datadir=D:\ec-isolated-pg\run-0f00e010d54a\data port=39402
+[isolated-pg] command timeout 1800000
+(node:29320) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 12 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:29320) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 12 error listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:29320) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 12 close listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:29320) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 12 finish listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+✔ PG 守卫：目标在备份之后写过事实 → BACKUP_STALE_OVER_NEW_FACTS，目标不动 (3472.8791ms)
+✔ PG 守卫：写者租约仍被持有 → RESTORE_WRITER_ACTIVE；显式接管 → 放行并记 owner_dead (7383.1679ms)
+✔ PG 守卫：目标旧且租约已释放 → 放行，内容摘要一致、代次递增 (6861.981ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:13.490Z","engine":"postgresql","enabled":false}
+✔ ① 实例化成功：构造函数连库并可用 (7.9035ms)
+✔ ② runInsert + runByIdempotencyKey 回读 (9.8454ms)
+✔ ③ transaction 提交与回滚 (7.2485ms)
+✔ ④ 嵌套 savepoint 内层回滚外层保留 (4.081ms)
+✔ ⑤ outboxEnqueue + outboxClaim + outboxComplete 全流程 (8.7129ms)
+✔ ⑥ outboxClaim 并发：SKIP LOCKED 跳过他人未提交行锁，多进程不重复认领 (4642.8389ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:19.933Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:20.919Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:22.311Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:23.122Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:24.008Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:25.290Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:19:26.320Z","engine":"postgresql","enabled":true}
+(node:30380) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 22 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ ⑦ audit 写入后可读；并发 audit 不产生 sequence 冲突 (1163.4126ms)
+✔ ⑧ dispatchClaimAcquire 同 runId 第二次失败 (4.4914ms)
+✔ ⑨ projectLedgerOpenIdempotent 同键异体抛 IDEMPOTENCY_KEY_CONFLICT (8.6082ms)
+✔ ⑩ 带 writerLease 构造不再抛 WRITER_LEASE_LOST (927.2843ms)
+✔ ⑪ 租约被持期间第二实例开库抛 WRITER_LEASE_HELD，交接不新增 (1290.6854ms)
+✔ ⑫ TTL 过期后新实例接管：epoch+1，handoff reason=owner_dead (1822.4745ms)
+✔ ⑬ close 释放租约：owner 清空、released_at 落库、handoff reason=released (1263.122ms)
+✔ ⑭ 过期被接管后旧实例事务写抛 WRITER_LEASE_LOST (1684.4822ms)
+✔ ① outboxForRun / outboxCounts：按 run 取最新一条，计数转数字 (12.3272ms)
+✔ ② outboxPark：只改 PENDING 行、不动 attempts；非 PENDING 与不存在返回 false (9.6261ms)
+✔ ③ outboxRelease 退回认领预算，outboxRetry 记错误并重新到期 (3.0218ms)
+✔ ④ outboxDeadLetter 转 DEAD；outboxRearmByLastError 只复位同因死信并返回行数 (7.2892ms)
+✔ ⑤ spawnPermit 生命周期：grant/读回/consume CAS/重复消费/revoke/abort/expire (14.1729ms)
+✔ ⑥ spawnPermitConsume 用错 epoch 应失败：代次落后于已装栅栏的 GRANTED 许可不可消费 (3.5906ms)
+✔ ⑦ spawnPermit 并发：两条连接同时申请同一 launch，恰一个成功 (883.5094ms)
+✔ ⑧ runCommandEnqueue 幂等入队；runCommandDead 按 kind 取死信 (13.1135ms)
+✔ ⑨ usageReportInsert 判 INSERTED/SAME/CONFLICT；两个读口按序返回 (11.8976ms)
+✔ ⑩ packagesByState：按 created_at 升序取指定状态，body 解码且不臆造 version (30.9207ms)
+✔ ① knowledgeOutboxClaim：领取到期 PENDING，分配 token/epoch、递增 attempts (21.5654ms)
+✔ ② knowledgeOutboxComplete：token 匹配才生效，重复完结返回 false (5.5414ms)
+✔ ③ knowledgeOutboxRetry：token 匹配回 PENDING，last_error 截断 2000 (7.8168ms)
+✔ ④ knowledgeOutboxDeadLetter + knowledgeOutboxReplayDead：DEAD 重放回 PENDING 且预算清零 (5.3335ms)
+✔ ⑤ knowledgeUsageEnqueue：ON CONFLICT DO NOTHING 幂等 (3.5214ms)
+✔ ⑥ knowledgeUsageClaim：领取到期行并返回 payload/attempts (4.7768ms)
+✔ ⑦ knowledgeUsageComplete：CLAIMED→DONE (1.9224ms)
+✔ ⑧ knowledgeUsageRetry：attempts+1 且回 PENDING (3.7308ms)
+✔ ⑨ knowledgeUsageDeadLetter：CLAIMED→DEAD (2.8606ms)
+✔ ⑩ evaluationSetInsert + evaluationSetGet 回读 body (2.7874ms)
+✔ ⑪ evaluationSetsByApp：appId 过滤与 undefined 全量、created_at 升序 (2.2608ms)
+✔ ⑫ evaluationSetUpdate：state/body/updated_at 更新 (3.1798ms)
+✔ ⑬ evaluationRunInsert + evaluationRunGet 回读 body (3.8312ms)
+✔ ⑭ evaluationRunsBySet：created_at 降序 (1.7698ms)
+✔ ⑮ learningEpisodeClaim：PENDING_ANALYSIS 可领，epoch+1 且扣预算 (6.7092ms)
+✔ ⑯ learningEpisodeClaim：预算耗尽返回 BUDGET_EXHAUSTED (2.8951ms)
+✔ ⑰ learningEpisodeAdvance：epoch 匹配推进，陈旧 epoch 被拒 (4.506ms)
+✔ ⑱ learningEpisodeReclaimExpired：只回收真正过期的 LEASED 行 (3.5427ms)
+✔ ⑲ epoch 围栏：回收后旧持有者凭旧 epoch 结算被拒 (5.9887ms)
+✔ ⑳ knowledgeOutboxClaim 并发：两连接同时认领不重复 (907.8855ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49044.4952
+[isolated-pg] host lease released run=0f00e010d54a
+[isolated-pg] cleanup outcome=removed run=0f00e010d54a
+EXIT=0

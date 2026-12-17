@@ -11,7 +11,7 @@ import type { LearningCaseSourceEvent, LearningCaseStatus, KnowledgeReleaseRecor
 import type { SourceRegistration } from './sources/registry.js';
 import type { ValidationReceiptV2 } from './validation-protocol.js';
 import type { KnowledgeContext } from './schema.js';
-import { readSnapshot } from './snapshot-readonly.js';
+import { operatorAcceptance } from './operator-acceptance.js';
 
 export type KnowledgeAuthenticator = (request: IncomingMessage) => KnowledgePrincipal | Promise<KnowledgePrincipal>;
 
@@ -183,6 +183,8 @@ const ROUTE_FORBIDDEN_CODES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   ['/taxonomy/terms', new Set(['KNOWLEDGE_TAXONOMY_NOT_ALLOWED'])],
   // PRJ-05：项目档案更正是 operator 治理动作——主体种类不足按治理面语义回 403。
   ['/project-profile/corrections', new Set(['KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED'])],
+  // PRJ-02/04：项目档案抽取登记是 operator/service 治理动作——主体种类不足按治理面语义回 403。
+  ['/project-profile/registrations', new Set(['KNOWLEDGE_PROFILE_REGISTER_NOT_ALLOWED'])],
   // FAL-10：区域可信撤回水位是 operator/service 治理动作——主体种类不足按治理面语义回 403。
   ['/revocation/watermark', new Set(['KNOWLEDGE_VALIDATION_FORBIDDEN'])],
 ]);
@@ -290,6 +292,8 @@ const ROUTES: Record<string, RouteCall> = {
     service.learningCases(contextFrom(principal, body), {
       ...(typeof body.status === 'string' ? { status: body.status as LearningCaseStatus } : {}),
       ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
+      // caseId 透传单条核验；非字符串（含 null）由 learningCases 按既有 KNOWLEDGE_ID_INVALID 拒绝。
+      ...(body.caseId !== undefined ? { caseId: body.caseId as string } : {}),
     }),
   '/learning/cases/dispose': (service, principal, body) =>
     service.learningCaseDispose(
@@ -363,12 +367,20 @@ const ROUTES: Record<string, RouteCall> = {
     service.resolveRevalidation(contextFrom(principal, body), String(body.requestId ?? ''), principal);
     return { ok: true };
   },
-  '/releases/list': (service, principal, body) =>
-    service.releasesList(principal, {
+  '/releases/list': (service, principal, body) => {
+    // 单读与列表复用同一内部 RPC：releaseId 与列表参数互斥，混合即拒（不猜意图）；
+    // 空结果以 null 传输（JSON 不保留 undefined 键），客户端把 null 归还为 undefined。
+    if (body.releaseId !== undefined) {
+      if (typeof body.releaseId !== 'string' || body.pluginId !== undefined || body.state !== undefined || body.limit !== undefined)
+        throw new Error('RELEASE_LOOKUP_INPUT_MIXED');
+      return service.getRelease(principal, body.releaseId) ?? null;
+    }
+    return service.releasesList(principal, {
       pluginId: String(body.pluginId ?? ''),
       ...(typeof body.state === 'string' ? { state: body.state as KnowledgeReleaseRecord['state'] } : {}),
       ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
-    }),
+    });
+  },
   '/releases/publish': (service, principal, body) =>
     service.publishRelease(principal, {
       pluginId: String(body.pluginId ?? ''),
@@ -409,6 +421,9 @@ const ROUTES: Record<string, RouteCall> = {
       String(body.candidateId ?? ''),
       Number(body.expectedRevision ?? 0),
     ),
+  // 操作者证据验收：按调用方提交的规格与证据临时构建验证套件、执行、落回执；仅 operator 主体，
+  // 请求体不得自报身份字段；套件随请求注册、验收后即注销，不绕过 requireApprovedValidators。
+  '/acceptance/operator': (service, principal, body) => operatorAcceptance(service, principal, body),
   '/snapshot/resolve': (service, principal, body) => {
     const raw = body as Record<string, unknown>;
     const context: KnowledgeContext = {
@@ -419,7 +434,7 @@ const ROUTES: Record<string, RouteCall> = {
     };
     if (raw.orgId !== undefined && raw.orgId !== principal.orgId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
     if (raw.region !== undefined && raw.region !== principal.region) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
-    return readSnapshot(service.storePath, context);
+    return service.readOnlySnapshot(context);
   },
   // D11 中心知识固定绑定（服务间路由，走服务凭据；不挂员工入口）。
   '/binding/bind': (service, principal, body) => {
@@ -697,6 +712,27 @@ const ROUTES: Record<string, RouteCall> = {
       region: String(body.region ?? ''),
       watermark: Number(body.watermark),
     }),
+  // PRJ-02/04：项目档案抽取登记——operator/service 治理动作；actor 取连接身份，请求体不得自报。
+  '/project-profile/registrations': (service, principal, body) => {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_PROFILE_REGISTER_NOT_ALLOWED');
+    if (
+      !body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.projectId !== 'string' || !body.projectId.trim() ||
+      typeof body.inputDigest !== 'string' || !/^[a-f0-9]{64}$/.test(body.inputDigest) ||
+      typeof body.protocolVersion !== 'string' || !body.protocolVersion.trim() ||
+      typeof body.alsVersion !== 'string' || !body.alsVersion.trim() ||
+      body.document === null || typeof body.document !== 'object' || Array.isArray(body.document) ||
+      body.actor !== undefined
+    )
+      throw new Error('KNOWLEDGE_PROFILE_REGISTER_INVALID');
+    return service.registerProfileExtraction(principal, {
+      projectId: body.projectId,
+      inputDigest: body.inputDigest,
+      protocolVersion: body.protocolVersion,
+      alsVersion: body.alsVersion,
+      document: body.document as Parameters<KnowledgeService['registerProfileExtraction']>[1]['document'],
+    });
+  },
 };
 
 export interface KnowledgeServiceServerOptions {

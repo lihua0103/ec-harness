@@ -168,6 +168,15 @@ export interface RunDetail {
   knowledge?: RunKnowledgeBinding;
   /** WB-08：控制面带出的运行目录事实（工作/执行/输出目录）；仅作展示引用，不作授权依据。 */
   workspace?: { directory: string; executionDirectory?: string; outputDirectory?: string };
+  /** WB-08：run 级执行环境事实（节点/位置/工作目录/资料引用/输出路径）；仅展示引用。
+   *  位置是执行主机实际路径，输出路径含该 Run 自己的子目录；缺工作空间时为 null。 */
+  environment?: {
+    node: string;
+    location: string | null;
+    workDirectory: string | null;
+    materialReferences: string[];
+    outputPath: string | null;
+  };
 }
 
 /** WB-08 `GET /api/execution-environment` 的执行环境事实；控制面未提供该路由时读取为 null。
@@ -307,6 +316,48 @@ export interface DeliveryPackageFactsView {
   facts: DeliveryFactsView;
   completeness: DeliveryFactsCompletenessView;
   records: DeliveryFactRecordView[];
+}
+
+/** 缺陷引用（DLV-05）：程序、规则、环境版本三类，可任缺；三类全空控制面按无效缺陷拒绝。 */
+export interface RecallDefectRef {
+  programRef?: string;
+  ruleRefs?: string[];
+  environmentVersion?: string;
+}
+
+/** 一个受影响交付物：matchedBy 记命中的缺陷引用；runId 缺失如实为 null。 */
+export interface ImpactedDeliveryView {
+  deliveryId: string;
+  runId: string | null;
+  recipients: string[];
+  matchedBy: string[];
+  alreadyWithdrawn: boolean;
+}
+
+/** `POST /api/recalls/impact` 的响应：受影响交付、Run、接收对象，以及证据不足（unknown）
+ *  与受影响但接收对象未登记（unaddressed）的交付 id 清单。 */
+export interface RecallImpactView {
+  defectKey: string;
+  impacted: ImpactedDeliveryView[];
+  impactedRuns: string[];
+  recipients: string[];
+  unknown: string[];
+  unaddressed: string[];
+}
+
+/** I18-02：区域驻留计划——五类处理面（deployment/backup/log/index/model-processing）的
+ *  允许落位区域，加 KNW-25 获准副本区域清单。 */
+export interface RegionResidencyPlanView {
+  surfaces: Record<string, string[]>;
+  approvedCopyRegions: string[];
+}
+
+/** 一条取证记录：某区域某处理面的允许落位集合与本区自洽性（不自洽即计划矛盾）。 */
+export interface RegionResidencyEvidenceItemView {
+  region: string;
+  surface: string;
+  allowedRegions: string[];
+  selfCompliant: boolean;
 }
 
 /** 抽检样本的状态：待裁决、裁决为正确、裁决为误判；裁决由控制面记录，工作台只读。 */
@@ -1158,6 +1209,31 @@ export class WorkbenchApi {
   /** `GET /api/delivery-packages/:id/facts`：四轴事实、逐轴完备性与登记记录（裸对象，无总体结论）。 */
   deliveryPackageFacts(packageId: string, signal?: AbortSignal): Promise<DeliveryPackageFactsView> {
     return this.call('GET', `/api/delivery-packages/${encodeURIComponent(packageId)}/facts`, undefined, signal) as Promise<DeliveryPackageFactsView>;
+  }
+
+  /** DLV-05：缺陷召回影响查询（只读）——按程序/规则/环境版本三类引用追受影响交付、Run 与接收对象。 */
+  recallImpact(defect: RecallDefectRef, signal?: AbortSignal): Promise<RecallImpactView> {
+    return this.call('POST', '/api/recalls/impact', { defect }, signal) as Promise<RecallImpactView>;
+  }
+
+  /** DLV-05：缺陷召回派发——先算影响面再经专用撤回通道入队（不走普通队列）；发起租户必填。 */
+  requestRecall(defect: RecallDefectRef, dispatch: { tenantId: string; requestId?: string }, signal?: AbortSignal): Promise<RecallImpactView> {
+    return this.call('POST', '/api/recalls/request', { defect, dispatch }, signal) as Promise<RecallImpactView>;
+  }
+
+  /** I18-02：区域驻留计划写入（平台负责人）；形状校验在控制面完成。 */
+  residencyPlanPut(plan: RegionResidencyPlanView, signal?: AbortSignal): Promise<RegionResidencyPlanView> {
+    return this.call('POST', '/api/residency/plan', { plan }, signal) as Promise<RegionResidencyPlanView>;
+  }
+
+  /** I18-02：区域驻留计划读取；未写入时 plan 为 null。 */
+  residencyPlan(signal?: AbortSignal): Promise<{ plan: RegionResidencyPlanView | null }> {
+    return this.call('GET', '/api/residency/plan', undefined, signal) as Promise<{ plan: RegionResidencyPlanView | null }>;
+  }
+
+  /** I18-02：多区域 × 五面取证（各自落盘、缓存、备份及处理位置的自洽性）。 */
+  residencyEvidence(regions: string[], signal?: AbortSignal): Promise<{ items: RegionResidencyEvidenceItemView[] }> {
+    return this.call('POST', '/api/residency/evidence', { regions }, signal) as Promise<{ items: RegionResidencyEvidenceItemView[] }>;
   }
 
   /** `GET /api/spot-checks`：按状态/来源筛选抽检样本，分页显式给出总数；工作台只读。 */

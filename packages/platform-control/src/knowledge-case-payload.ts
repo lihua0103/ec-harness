@@ -7,7 +7,20 @@
 
 export type KnowledgeCaseKind =
   | 'run.failed' | 'run.unknown' | 'qc.completed'
-  | 'decision.approved' | 'revision.manual_edited' | 'review.commented';
+  | 'decision.approved' | 'revision.manual_edited' | 'review.commented' | 'run.succeeded';
+
+/** WP-B：correction / review.commented 信号的受控语义段——note 是有界文本（≤2000、trim 非空），
+ *  evidence 是不可变证据引用（身份与摘要，仍走 id/摘要形态）。终态 run 事件不带本段。 */
+export interface KnowledgeCaseEventSemantics {
+  note: string;
+  evidence: {
+    runId: string;
+    correctionId?: string;
+    reviewId?: string;
+    artifactDigest?: string;
+    inputDigest?: string;
+  };
+}
 
 export interface KnowledgeCaseEvent {
   eventId: string;
@@ -19,21 +32,27 @@ export interface KnowledgeCaseEvent {
   projectId?: string;
   inputDigest?: string;
   artifactDigest?: string;
+  /** WP-B：payload 契约版本；v2 起允许携带 semantics 段。缺省视为 v1 旧形状（兼容存量）。 */
+  payloadVersion?: 2;
+  semantics?: KnowledgeCaseEventSemantics;
 }
 
 export const KNOWLEDGE_CASE_PAYLOAD_INVALID = 'KNOWLEDGE_CASE_PAYLOAD_INVALID';
+export const KNOWLEDGE_CASE_NOTE_INVALID = 'KNOWLEDGE_CASE_NOTE_INVALID';
+export const KNOWLEDGE_CASE_EVIDENCE_INVALID = 'KNOWLEDGE_CASE_EVIDENCE_INVALID';
 
 const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'eventId', 'contributor', 'projectionVersion', 'kind', 'runId', 'pluginId', 'projectId', 'inputDigest', 'artifactDigest',
+  'payloadVersion', 'semantics',
 ]);
 const REQUIRED_KEYS = ['eventId', 'contributor', 'projectionVersion', 'kind', 'runId', 'pluginId'] as const;
 const KINDS: ReadonlySet<string> = new Set([
   'run.failed', 'run.unknown', 'qc.completed',
-  'decision.approved', 'revision.manual_edited', 'review.commented',
+  'decision.approved', 'revision.manual_edited', 'review.commented', 'run.succeeded',
 ]);
 
 /** 投影到知识事件合同的 kind：run.unknown 折叠为 run.failed（同一去重键与处置），
- *  其余 5 类原样透传，不猜测、不合并。 */
+ *  其余各类（含 KNW-05 的 run.succeeded）原样透传，不猜测、不合并。 */
 export function projectKnowledgeCaseKind(kind: KnowledgeCaseKind): KnowledgeCaseKind {
   return kind === 'run.unknown' ? 'run.failed' : kind;
 }
@@ -42,22 +61,58 @@ export function projectKnowledgeCaseKind(kind: KnowledgeCaseKind): KnowledgeCase
 const boundedIdentifier = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
 
-/** 严格解析：任何不符返回 undefined；调用方据此拒绝，不猜测、不补默认值。 */
-export function parseKnowledgeCaseEvent(raw: unknown): KnowledgeCaseEvent | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const value = raw as Record<string, unknown>;
-  if (Object.keys(value).some((key) => !ALLOWED_KEYS.has(key))) return undefined;
-  if (REQUIRED_KEYS.some((key) => value[key] === undefined)) return undefined;
-  if (!boundedIdentifier(value.eventId) || !boundedIdentifier(value.runId) || !boundedIdentifier(value.pluginId)) return undefined;
-  if (value.projectId !== undefined && !boundedIdentifier(value.projectId)) return undefined;
-  if (value.inputDigest !== undefined && !boundedIdentifier(value.inputDigest)) return undefined;
-  if (value.artifactDigest !== undefined && !boundedIdentifier(value.artifactDigest)) return undefined;
-  if (value.contributor !== 'platform-control' || value.projectionVersion !== 'l01-case/1') return undefined;
-  if (typeof value.kind !== 'string' || !KINDS.has(value.kind)) return undefined;
-  return value as unknown as KnowledgeCaseEvent;
+/** WP-B：semantics.evidence 的可选引用键（全部仍是 id/摘要形态）。 */
+const EVIDENCE_KEYS = ['correctionId', 'reviewId', 'artifactDigest', 'inputDigest'] as const;
+
+/** WP-B：semantics 段校验界——合法返回 undefined，不符返回具体错误码
+ *  （note 界 → KNOWLEDGE_CASE_NOTE_INVALID；evidence 引用界/与顶层 runId 不一致 → KNOWLEDGE_CASE_EVIDENCE_INVALID；
+ *  形状本身不符 → KNOWLEDGE_CASE_PAYLOAD_INVALID）。parse 与 assert 共用同一判定。 */
+function semanticsViolation(semantics: unknown, topRunId: string): string | undefined {
+  if (!semantics || typeof semantics !== 'object' || Array.isArray(semantics)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  const value = semantics as Record<string, unknown>;
+  if (Object.keys(value).some((key) => key !== 'note' && key !== 'evidence')) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (typeof value.note !== 'string' || value.note.length > 2000 || value.note.trim() === '') {
+    return KNOWLEDGE_CASE_NOTE_INVALID;
+  }
+  const evidence = value.evidence;
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return KNOWLEDGE_CASE_EVIDENCE_INVALID;
+  const record = evidence as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== 'runId' && !EVIDENCE_KEYS.includes(key as typeof EVIDENCE_KEYS[number]))) {
+    return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  }
+  if (!boundedIdentifier(record.runId) || record.runId !== topRunId) return KNOWLEDGE_CASE_EVIDENCE_INVALID;
+  if (EVIDENCE_KEYS.some((key) => record[key] !== undefined && !boundedIdentifier(record[key]))) {
+    return KNOWLEDGE_CASE_EVIDENCE_INVALID;
+  }
+  return undefined;
 }
 
-/** 不符即抛：入队与落库两处共用同一个错误码。 */
+/** 逐项校验：合法返回 undefined，不符返回首个错误码（parse 与 assert 共用同一判定，绝无分支漂移）。 */
+function payloadViolation(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  const value = raw as Record<string, unknown>;
+  if (Object.keys(value).some((key) => !ALLOWED_KEYS.has(key))) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (REQUIRED_KEYS.some((key) => value[key] === undefined)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (!boundedIdentifier(value.eventId) || !boundedIdentifier(value.runId) || !boundedIdentifier(value.pluginId)) {
+    return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  }
+  if (value.projectId !== undefined && !boundedIdentifier(value.projectId)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (value.inputDigest !== undefined && !boundedIdentifier(value.inputDigest)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (value.artifactDigest !== undefined && !boundedIdentifier(value.artifactDigest)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (value.contributor !== 'platform-control' || value.projectionVersion !== 'l01-case/1') return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (typeof value.kind !== 'string' || !KINDS.has(value.kind)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (value.payloadVersion !== undefined && value.payloadVersion !== 2) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (value.semantics !== undefined) return semanticsViolation(value.semantics, String(value.runId));
+  return undefined;
+}
+
+/** 严格解析：任何不符返回 undefined；调用方据此拒绝，不猜测、不补默认值。 */
+export function parseKnowledgeCaseEvent(raw: unknown): KnowledgeCaseEvent | undefined {
+  return payloadViolation(raw) === undefined ? (raw as unknown as KnowledgeCaseEvent) : undefined;
+}
+
+/** 不符即抛，且带具体错误码（note / evidence 各有专码）；入队与落库两处共用同一判定。 */
 export function assertKnowledgeCaseEvent(raw: unknown): asserts raw is KnowledgeCaseEvent {
-  if (!parseKnowledgeCaseEvent(raw)) throw new Error(KNOWLEDGE_CASE_PAYLOAD_INVALID);
+  const violation = payloadViolation(raw);
+  if (violation !== undefined) throw new Error(violation);
 }

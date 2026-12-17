@@ -1,7 +1,7 @@
 /** WB-07 / ENT-07 用量报告的持久化（usage-report-store）：usage_reports 一张表的读写。
  *  按 Work + 来源 + report_id 幂等：摘要相同视为重复上报，摘要不同视为冲突，都不写第二行。
  *  全部函数收 db 参数，供服务层一行委托；不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** usage_reports 一行的内存形态；payload 是上报正文的规范 JSON 原文。 */
 export interface UsageReportRecord {
@@ -61,7 +61,7 @@ const decodeRow = (row: Record<string, unknown>): UsageReportRecord => ({
  *  并发同号时由复合主键裁决：ON CONFLICT DO NOTHING 让第二条写入静默落空，
  *  再回查该键的摘要判同/判冲突，不向调用方抛原生 SQLITE_CONSTRAINT。 */
 export function usageReportInsert(
-  db: DatabaseSync,
+  db: PgConnection,
   record: UsageReportRecord,
 ): 'INSERTED' | 'SAME' | 'CONFLICT' {
   const inserted = db.prepare(
@@ -82,7 +82,7 @@ export function usageReportInsert(
 }
 
 /** 某 Work 的全部用量报告，按 reported_at、report_id 升序；没有返回空数组。只读。 */
-export function usageReportsForWork(db: DatabaseSync, workId: string): UsageReportRecord[] {
+export function usageReportsForWork(db: PgConnection, workId: string): UsageReportRecord[] {
   const rows = db.prepare(
     'SELECT * FROM usage_reports WHERE work_id=? ORDER BY reported_at, report_id',
   ).all(workId);
@@ -92,7 +92,7 @@ export function usageReportsForWork(db: DatabaseSync, workId: string): UsageRepo
 /** 某项目的一页用量报告，按 received_at、report_id 降序，跳过前 offset 条、最多 limit 条；
  *  没有返回空数组。offset 让调用方能翻页读全，不被单页截断。只读。 */
 export function usageReportsForProject(
-  db: DatabaseSync,
+  db: PgConnection,
   projectId: string,
   limit = USAGE_REPORT_PAGE_SIZE,
   offset = 0,

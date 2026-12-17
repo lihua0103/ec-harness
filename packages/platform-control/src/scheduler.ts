@@ -4,7 +4,8 @@
  *  1. renew launch leases for in-process workers (an expired lease triggers reconciliation);
  *  2. reconcile launches whose lease already expired (UNKNOWN, never a silent retry);
  *  3. pump formations, process queued run.bind-knowledge commands and close dead-lettered ones;
- *  4. claim due outbox messages and dispatch their runs, with backoff and dead-lettering.
+ *  4. claim due outbox messages and dispatch their runs, with backoff and dead-lettering;
+ *  5. claim persisted recall requests and publish their impact (audit + business-review/A1 findings).
  *
  *  Overlapping ticks are skipped rather than queued, so a slow dispatch never doubles a run.
  */
@@ -22,11 +23,16 @@ export interface SchedulerOptions {
   spotCheck?: Pick<SpotCheckService, 'sample'>;
   /** 单轮每个抽检来源的读取上限；缺省取采样服务的默认值。 */
   spotCheckBatchSize?: number;
+  /** WP-C：学习个案自动复盘泵（部署显式开启时注入）；缺省时拍内该步为无操作。 */
+  knowledgeReview?: { poll(): Promise<{ scanned: number; dispatched: number }> };
 }
 
 export class RunScheduler {
   private timer?: NodeJS.Timeout;
   private ticking = false;
+  /** W4 召回拍错误日志降频：同错误码 60s 内只记一次 error（避免逐拍重复刷屏）。 */
+  private recallFailureLogCode = '';
+  private recallFailureLogAt = 0;
   constructor(
     private readonly service: PlatformControlService,
     private readonly intervalMs: number,
@@ -176,6 +182,61 @@ export class RunScheduler {
       if (validated.claimed > 0) {
         metrics.counter('platform_scheduler_tick_knowledge_validation', undefined, validated.claimed);
         logger.debug('scheduler.knowledge_validation', validated);
+      }
+      // WP-C 学习个案自动复盘泵：拉 PENDING 个案 + 泵重试/预算暂存（部署显式开启才注入）。
+      if (this.options.knowledgeReview !== undefined) {
+        try {
+          const reviewed = await this.options.knowledgeReview.poll();
+          if (reviewed.dispatched > 0) {
+            metrics.counter('platform_scheduler_tick_knowledge_review', undefined, reviewed.dispatched);
+            logger.debug('scheduler.knowledge_review', reviewed);
+          }
+        } catch (error) {
+          metrics.counter('platform_scheduler_tick_failed');
+          logger.error('scheduler.knowledge_review_failed', {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        }
+      }
+      // R2 撤回水位对账拍：补写权威已撤回但本地缺水位的发布撤回水位（幂等）；单拍失败不阻断后面的拍。
+      try {
+        const reconciled = await this.service.reconcileReleaseWithdrawals(this.principal);
+        if (reconciled.reconciled > 0 || reconciled.backfilled > 0) {
+          metrics.counter(
+            'platform_scheduler_tick_release_withdrawal_reconcile',
+            undefined,
+            reconciled.reconciled + reconciled.backfilled,
+          );
+          logger.debug('scheduler.release_withdrawal_reconcile', reconciled);
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        logger.error('scheduler.release_withdrawal_reconcile_failed', {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+        });
+      }
+      // W4 召回请求消费拍：领取持久化的召回请求，发布影响清单审计与业务复核/A1 待办（成功置
+      // DONE，失败超限落 DEAD）；单拍失败不阻断后面的拍。
+      try {
+        const published = this.service.publishRecallRequests(this.principal, {
+          limit: this.options.batchSize ?? 1,
+        });
+        if (published.claimed > 0) {
+          metrics.counter('platform_scheduler_tick_recall_requests', undefined, published.claimed);
+          logger.debug('scheduler.recall_requests', published);
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        // 真异常才记 error，且同错误码 60s 内只记一次（空拍静默，不逐拍刷屏）。
+        const code = error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN';
+        const now = Date.now();
+        if (code !== this.recallFailureLogCode || now - this.recallFailureLogAt >= 60_000) {
+          this.recallFailureLogCode = code;
+          this.recallFailureLogAt = now;
+          logger.error('scheduler.recall_requests_failed', {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        }
       }
     } catch (error) {
       metrics.counter('platform_scheduler_tick_failed');

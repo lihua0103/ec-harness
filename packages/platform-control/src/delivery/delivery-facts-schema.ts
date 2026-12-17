@@ -4,7 +4,7 @@
  *  (package_id, axis, sequence)。轴名封闭在四个取值里，state 是各轴自己的状态文本，
  *  detail 存该轴的证据段（受众发布的 released / revision，以及可空的 evidenceRef / note）。
  *  DDL 风格与 delivery/handoff-schema 一致，重复执行无副作用。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
 export const DELIVERY_FACT_SCHEMA_ID = 'dsh.delivery-facts/1';
@@ -39,6 +39,6 @@ export const DELIVERY_FACT_SCHEMA_DDL = `
 
 /** 执行两张表的 CREATE TABLE IF NOT EXISTS 与按轴索引。副作用：可能建表、建索引；
  *  重复执行无副作用。 */
-export function applyDeliveryFactsSchema(db: DatabaseSync): void {
+export function applyDeliveryFactsSchema(db: PgConnection): void {
   db.exec(DELIVERY_FACT_SCHEMA_DDL);
 }

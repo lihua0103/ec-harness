@@ -29,6 +29,7 @@ import type { RunCitationFact } from './read-facts/citation-facts.js';
 import type { CoverageFact } from './read-facts/coverage-facts.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import type { LensReadResult } from './lens/lens-read-service.js';
+import type { OperatorAcceptanceInput, OperatorAcceptanceResult } from './operator-acceptance.js';
 import { SERVICE_ROUTES } from './http.js';
 
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
@@ -97,7 +98,7 @@ export interface KnowledgeAccess {
   learningCases(
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
-    options?: { status?: LearningCaseStatus; limit?: number },
+    options?: { status?: LearningCaseStatus; limit?: number; caseId?: string },
   ): Promise<LearningCaseRecord[]>;
   learningCaseDispose(
     principal: KnowledgePrincipal,
@@ -120,6 +121,9 @@ export interface KnowledgeAccess {
     principal: KnowledgePrincipal,
     input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
   ): Promise<KnowledgeReleaseRecord[]>;
+  /** 单读发布（§5 release.get，租户掩蔽：跨租户与不存在均按不存在返回 undefined）。
+   *  与 releasesList 复用同一内部 RPC，releaseId 互斥分流。 */
+  getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
   publishRelease(
     principal: KnowledgePrincipal,
     input: {
@@ -273,7 +277,7 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   ) {
     return Promise.resolve(this.service.learningCaseOpen(context, input));
   }
-  learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number }) {
+  learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number; caseId?: string }) {
     return Promise.resolve(this.service.learningCases(context, options));
   }
   learningCaseDispose(
@@ -299,6 +303,9 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
   ) {
     return Promise.resolve(this.service.releasesList(principal, input));
+  }
+  getRelease(principal: KnowledgePrincipal, releaseId: string) {
+    return Promise.resolve(this.service.getRelease(principal, releaseId));
   }
   publishRelease(
     principal: KnowledgePrincipal,
@@ -533,6 +540,11 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       body: { knowledgeId: input.knowledgeId, ...(input.revision !== undefined ? { revision: input.revision } : {}) },
     });
   }
+  /** 操作者证据验收转发：POST /acceptance/operator——operator 主体走转发头，规格与证据随请求体上行，
+   *  sha256 由服务端按规范化 JSON 计算；套件随请求临时注册、验收后注销，非 2xx 错误码原样带出。 */
+  operatorAcceptance(principal: KnowledgePrincipal, input: OperatorAcceptanceInput): Promise<OperatorAcceptanceResult> {
+    return this.call<OperatorAcceptanceResult>('/acceptance/operator', { principal, body: input });
+  }
   private readonly baseUrl: string;
   private readonly credentials: HttpKnowledgeAccessOptions;
   constructor(baseUrl: string, credentials: HttpKnowledgeAccessOptions | string = {}) {
@@ -628,7 +640,7 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       body: { context, ...input },
     });
   }
-  learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number }) {
+  learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number; caseId?: string }) {
     return this.call<LearningCaseRecord[]>('/learning/cases/list', { principal, body: { context, ...options } });
   }
   learningCaseDispose(
@@ -658,6 +670,14 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
   ) {
     return this.call<KnowledgeReleaseRecord[]>('/releases/list', { principal, body: input });
+  }
+  /** 单读发布复用 /releases/list 内部 RPC（releaseId 互斥分流）；空结果按 null 传输、归还为
+   *  undefined；旧服务若按列表形状应答，拒按单条采信。 */
+  getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined> {
+    return this.call<KnowledgeReleaseRecord | null>('/releases/list', { principal, body: { releaseId } }).then((result) => {
+      if (Array.isArray(result)) throw new Error('RELEASE_LOOKUP_LIST_UNEXPECTED');
+      return result ?? undefined;
+    });
   }
   publishRelease(
     principal: KnowledgePrincipal,

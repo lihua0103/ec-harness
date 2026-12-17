@@ -1,0 +1,254 @@
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:40.018Z","engine":"postgresql","enabled":false}
+✖ 默认配置经规范路径派生知识门面库：快照源与知识服务同库口径（不落 SQLite 文件） (40635.6414ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:40.900Z","engine":"postgresql","enabled":false}
+✖ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (39172.3575ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:24.960Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (43921.1871ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:07.006Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (41713.3455ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:37.098Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (30129.4515ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:56:07.345Z","engine":"postgresql","enabled":false}
+✖ a trusted enterprise scope binds only its org/region records into the Run snapshot (30846.6658ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:56:33.031Z","engine":"postgresql","enabled":false}
+✖ local mode keeps the explicit standalone binding without tenant claims (25161.0825ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:56:55.697Z","engine":"postgresql","enabled":false}
+✔ an app without a knowledge domain never demands the enterprise scope (22943.8074ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:57:09.710Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:57:10.736Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (14341.5616ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:57:18.091Z","engine":"postgresql","enabled":false}
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (7208.4706ms)
+✖ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (3.6589ms)
+✔ ② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒 (12.2569ms)
+✖ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (0.6768ms)
+✖ the control bundle mounts its tools and service without a worker executor (151.1088ms)
+✖ bundle config is validated and allowedApps restricts the local operator (57.2548ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:17.404Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: work-run 创建接线场景/风险/幂等键，响应与审计对同一事实可见；默认值按 D20 语义判定 (13970.3831ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:58.937Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: 重试入口接线相同参数；重试是新 Run，场景准入与幂等键同样生效 (41172.6432ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:37.887Z","engine":"postgresql","enabled":false}
+✔ D26/service: 重试幂等键跨 Work 去重；重试判定失败不落 Run、审计记录拒绝事实 (39275.3702ms)
+✖ D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参数，对账与冻结清单只读开放 (262.5949ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:17.719Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:01.936Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:03.256Z","engine":"postgresql","enabled":false}
+✔ W4/R5: only sealed deliverables can request a review, and the request freezes a server-built immutable manifest (59655.0049ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:23.855Z","engine":"postgresql","enabled":false}
+✔ W4/R5: a decision binds the exact target digest — wrong or missing target never takes effect, and only one decision wins (21242.5982ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:57.130Z","engine":"postgresql","enabled":false}
+✔ W4/R5: audit traces a decision back to the exact artifact digests it judged (33122.7309ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:14.674Z","engine":"postgresql","enabled":false}
+✔ W4/R5: an approval never carries over to a different deliverable manifest (18197.6768ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:29.706Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:30.939Z","engine":"postgresql","enabled":false}
+✔ W4/R5: legacy run-only records keep their existing facts and never match a manifest (15167.266ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:48.374Z","engine":"postgresql","enabled":false}
+✔ DVP sealing requires human approval of the exact deliverable manifest (18082.1848ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:59.132Z","engine":"postgresql","enabled":false}
+✔ W4/R5: execution, sealing and review stay three separate displays (10751.9437ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:56:13.346Z","engine":"postgresql","enabled":false}
+✔ W4/R5: the decision API requires the bound target digest and keeps honest status codes (15596.3045ms)
+✔ supervisor control file exposes live accounting and accepts a restart-style takeover (2105.9688ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:31.157Z","engine":"postgresql","enabled":false}
+✔ reconcileOrphans reads the control file: drained settles by evidence, alive stays RUNNING (22624.0902ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:16.646Z","engine":"postgresql","enabled":false}
+✔ operator takeover: drained settles by evidence; alive honors terminate-file; unbound refuses (45884.63ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:56.404Z","engine":"postgresql","enabled":false}
+✔ cancel-requested takeover settles CANCELLED, and the HTTP evidence route reflects state (39139.4382ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:53:30.803Z","engine":"postgresql","enabled":false}
+✔ config.assetAdmission reaches the service and refuses an unapproved asset (22427.0031ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:13.976Z","engine":"postgresql","enabled":false}
+✔ without config.assetAdmission the service keeps prior behavior (admit all) (43499.6201ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:11.608Z","engine":"postgresql","enabled":false}
+✔ an APPROVED, in-region, allowed-provider model asset is admitted (24752.5186ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:54:39.312Z","engine":"postgresql","enabled":false}
+✔ an unapproved asset is refused with ASSET_NOT_APPROVED (27743.8696ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:07.628Z","engine":"postgresql","enabled":false}
+✔ an asset in another region is refused with ASSET_REGION_MISMATCH (28095.0299ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:28.020Z","engine":"postgresql","enabled":false}
+✔ an asset from a disallowed provider is refused with ASSET_PROVIDER_NOT_ALLOWED (20387.8567ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:36.658Z","engine":"postgresql","enabled":false}
+✔ an unregistered asset is refused with ASSET_CATALOG_NOT_FOUND (8678.6802ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:58.213Z","engine":"postgresql","enabled":false}
+✔ without assetAdmission the resolved route keeps prior behavior (admit all) (21616.6433ms)
+✔ ENT-04：影响清单形状非法时拒绝登记（非法 kind / 非数组 / 空 id） (3.5922ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:04.441Z","engine":"postgresql","enabled":false}
+✔ ENT-04：退役资产时逐项处置——停止在途 Run、清缓存、记待重做 (47030.1629ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:15.585Z","engine":"postgresql","enabled":false}
+✖ FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交付包与接收者，并落撤回水位 (33663.7598ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T03:55:49.634Z","engine":"postgresql","enabled":false}
+✖ FAL-10：未撤回的发布影响面为空，交付出口不受撤回水位影响 (33944.3014ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 32
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 260153.4275
+
+✖ failing tests:
+
+test at tests\bootstrap-knowledge-default.test.ts:53:1
+✖ 默认配置经规范路径派生知识门面库：快照源与知识服务同库口径（不落 SQLite 文件） (40635.6414ms)
+  AssertionError [ERR_ASSERTION]: 规范路径派生同一门面库：默认配置与知识服务同库口径，快照如实绑定
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\bootstrap-knowledge-default.test.ts:97:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\bootstrap.test.ts:118:1
+✖ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (39172.3575ms)
+  AssertionError [ERR_ASSERTION]: PG 快照源与知识服务同库口径，绑定如实命中 ACTIVE 知识
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\bootstrap.test.ts:129:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\bootstrap.test.ts:201:1
+✖ a trusted enterprise scope binds only its org/region records into the Run snapshot (30846.6658ms)
+  AssertionError [ERR_ASSERTION]: knowledge-declaring app must bind a snapshot
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\bootstrap.test.ts:210:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\bootstrap.test.ts:226:1
+✖ local mode keeps the explicit standalone binding without tenant claims (25161.0825ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(bound)
+  
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\bootstrap.test.ts:235:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests\control-pg-wiring.test.ts:36:1
+✖ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (3.6589ms)
+  Error: 必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。
+      at openControlStore (D:\project\company\ec-clinical-dsh\packages\platform-control\src\bootstrap.ts:69:11)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\control-pg-wiring.test.ts:37:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'CONTROL_STORE_PG_REQUIRED'
+  }
+
+test at tests\control-pg-wiring.test.ts:62:1
+✖ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (0.6768ms)
+  Error: 必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。
+      at openControlStore (D:\project\company\ec-clinical-dsh\packages\platform-control\src\bootstrap.ts:69:11)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\control-pg-wiring.test.ts:63:18)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    code: 'CONTROL_STORE_PG_REQUIRED'
+  }
+
+test at tests\cordis.test.ts:14:1
+✖ the control bundle mounts its tools and service without a worker executor (151.1088ms)
+  Error: 必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。
+      at openControlStore (D:\project\company\ec-clinical-dsh\packages\platform-control\src\bootstrap.ts:69:11)
+      at new apply (D:\project\company\ec-clinical-dsh\packages\platform-control\src\cordis.ts:84:24)
+      at Fiber.execute (file:///D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/vendor/cordis/lib/index.js:385:24)
+      at file:///D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/vendor/cordis/lib/index.js:460:34
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\cordis.test.ts:25:23)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    code: 'CONTROL_STORE_PG_REQUIRED'
+  }
+
+test at tests\cordis.test.ts:62:1
+✖ bundle config is validated and allowedApps restricts the local operator (57.2548ms)
+  Error: 必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。
+      at openControlStore (D:\project\company\ec-clinical-dsh\packages\platform-control\src\bootstrap.ts:69:11)
+      at new apply (D:\project\company\ec-clinical-dsh\packages\platform-control\src\cordis.ts:84:24)
+      at Fiber.execute (file:///D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/vendor/cordis/lib/index.js:385:24)
+      at file:///D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/vendor/cordis/lib/index.js:460:34
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\cordis.test.ts:78:23)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    code: 'CONTROL_STORE_PG_REQUIRED'
+  }
+
+test at tests\d26-entry-wiring.test.ts:281:1
+✖ D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参数，对账与冻结清单只读开放 (262.5949ms)
+  Error: 必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。
+      at openControlStore (D:\project\company\ec-clinical-dsh\packages\platform-control\src\bootstrap.ts:69:11)
+      at new apply (D:\project\company\ec-clinical-dsh\packages\platform-control\src\cordis.ts:84:24)
+      at Fiber.execute (file:///D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/vendor/cordis/lib/index.js:385:24)
+      at file:///D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/vendor/cordis/lib/index.js:460:34
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\d26-entry-wiring.test.ts:292:23)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    code: 'CONTROL_STORE_PG_REQUIRED'
+  }
+
+test at tests\fal-10-withdrawal-impact.test.ts:145:1
+✖ FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交付包与接收者，并落撤回水位 (33663.7598ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - '6e0683d5-6fd5-44a4-ac22-e2d8909dff46'
+  
+      at setup (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\fal-10-withdrawal-impact.test.ts:128:10)
+      at async TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\fal-10-withdrawal-impact.test.ts:146:15)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: '6e0683d5-6fd5-44a4-ac22-e2d8909dff46',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\fal-10-withdrawal-impact.test.ts:181:1
+✖ FAL-10：未撤回的发布影响面为空，交付出口不受撤回水位影响 (33944.3014ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - 'a302bb75-ade6-4428-b081-e5fb243db39c'
+  
+      at setup (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\fal-10-withdrawal-impact.test.ts:128:10)
+      at async TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\fal-10-withdrawal-impact.test.ts:182:15)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: 'a302bb75-ade6-4428-b081-e5fb243db39c',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+EXIT=1

@@ -10,7 +10,8 @@ import { PlatformControlService, runKnowledgeOf, type RunExecutor, type RunKnowl
 import { knowledgeServiceBinder, attachInProcessKnowledgeBinder } from '../src/bootstrap.js';
 import { PlatformError } from '../src/registry.js';
 import type { PlatformStore } from '../src/store.js';
-import { KnowledgeService } from '@ec-clinical/platform-knowledge';
+import { KnowledgeService, type KnowledgePrincipal } from '@ec-clinical/platform-knowledge';
+import { runScenarioOf } from '../src/scenarios/scenario-match.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 
@@ -339,5 +340,162 @@ test('KT-0e: an explicit development-double choice is not overridden by the in-p
     assert.equal(run.knowledge, undefined, 'development-double 无源时如实缺省，不假装已绑定');
   } finally {
     await teardown(ctx);
+  }
+});
+
+// ── D14/D20：绑定请求与 Run 冻结共用同一权威场景 ─────────────────────────────
+/** service 策略 + 生产绑定器（bootstrap 的 knowledgeServiceBinder）+ 企业范围：场景断言经
+ *  权威侧 getBinding 读真实绑定 scope（Run 记录体的知识投影不含 scope，权威态才是绑定范围）。 */
+const scenarioCtx = async (): Promise<Ctx> => {
+  const ctx = await setup('service');
+  ctx.service.setKnowledgeScope({ mode: 'enterprise', orgId: 'acme', region: 'eu' });
+  ctx.service.setKnowledgeBinder(knowledgeServiceBinder(ctx.knowledge));
+  return ctx;
+};
+const enterpriseOf = (id: string): Principal => ({
+  actorId: `user:${id}`, kind: 'operator', orgId: 'acme', region: 'eu',
+});
+const failForRetry = (service: PlatformControlService, runId: string): void => {
+  service.fail(runId, service.getRun(runId, operator).snapshot.revision, 'MANUAL', serviceActor);
+};
+const authorityScopeOf = (
+  knowledge: KnowledgeService,
+  principal: KnowledgePrincipal,
+  bindId: string,
+): { scenario?: string } => knowledge.getBinding(principal, { bindId }).scope;
+
+test('D14/D20: a declared scenario scopes the authoritative binding like the frozen Run fact', async () => {
+  const ctx = await scenarioCtx();
+  const enterprise = enterpriseOf('d14-declared');
+  try {
+    const run = ctx.service.createWorkRun(ctx.workId, {}, enterprise, { scenario: 'dvp.produce' });
+    assert.equal(run.snapshot.state, 'QUEUED', '创建即返回，绑定交给命令');
+    const applied = await ctx.service.processRunCommands(serviceActor);
+    assert.equal(applied.done, 1, '绑定命令一次写回');
+    const frozen = runScenarioOf(ctx.service.getRun(run.runId, operator));
+    assert.deepEqual(
+      { id: frozen?.id, match: frozen?.match },
+      { id: 'dvp.produce', match: 'declared' },
+      'Run 冻结同一权威场景事实',
+    );
+    const bound = runKnowledgeOf(ctx.service.getRun(run.runId, operator));
+    assert.ok(bound?.bindId, '知识应用真实绑定');
+    assert.equal(
+      authorityScopeOf(ctx.knowledge, enterprise, bound.bindId).scenario,
+      'dvp.produce',
+      '权威绑定按声明场景圈定范围',
+    );
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('D14/D20: an undeclared scenario stays out of the binding scope (no invented default)', async () => {
+  const ctx = await scenarioCtx();
+  const enterprise = enterpriseOf('d14-undeclared');
+  try {
+    const run = ctx.service.createWorkRun(ctx.workId, {}, enterprise);
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).done, 1);
+    const bound = runKnowledgeOf(ctx.service.getRun(run.runId, operator));
+    assert.ok(bound?.bindId);
+    assert.equal(
+      authorityScopeOf(ctx.knowledge, enterprise, bound.bindId).scenario,
+      undefined,
+      '未声明场景不进绑定范围',
+    );
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('D14/D26: retry reads the original frozen scenario; a newly declared scenario must not reuse it', async () => {
+  const ctx = await scenarioCtx();
+  const enterprise = enterpriseOf('d14-retry');
+  try {
+    const first = ctx.service.createWorkRun(ctx.workId, {}, enterprise, { scenario: 'dvp.produce' });
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).done, 1);
+    failForRetry(ctx.service, first.runId);
+    // 未声明重试：绑定读原 Run 冻结的同一场景字段，冻结体原样沿用。
+    const inherited = ctx.service.retryRun(first.runId, enterprise);
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).done, 1);
+    const inheritedFact = runScenarioOf(ctx.service.getRun(inherited.runId, operator));
+    assert.deepEqual(
+      { id: inheritedFact?.id, match: inheritedFact?.match },
+      { id: 'dvp.produce', match: 'declared' },
+      '未声明重试保留原场景冻结',
+    );
+    const inheritedBound = runKnowledgeOf(ctx.service.getRun(inherited.runId, operator));
+    assert.ok(inheritedBound?.bindId, '重试取得自己的绑定');
+    const inheritedScope = authorityScopeOf(ctx.knowledge, enterprise, inheritedBound.bindId).scenario;
+    assert.equal(inheritedScope, 'dvp.produce', '重试沿用原冻结场景绑定');
+    assert.equal(inheritedFact?.id, inheritedScope, '冻结体与绑定取值一致');
+    failForRetry(ctx.service, inherited.runId);
+    // 调用方显式换场景：绑定到新范围，不拿旧绑定；冻结体同步换新。
+    const switched = ctx.service.retryRun(first.runId, enterprise, { scenario: 'dvp.revise' });
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).done, 1);
+    const switchedFact = runScenarioOf(ctx.service.getRun(switched.runId, operator));
+    const switchedBound = runKnowledgeOf(ctx.service.getRun(switched.runId, operator));
+    assert.ok(switchedBound?.bindId, '换场景重试仍取得绑定');
+    const switchedScope = authorityScopeOf(ctx.knowledge, enterprise, switchedBound.bindId).scenario;
+    assert.equal(switchedScope, 'dvp.revise', '新声明场景绑定到新范围');
+    assert.deepEqual(
+      { id: switchedFact?.id, match: switchedFact?.match },
+      { id: 'dvp.revise', match: 'declared' },
+      '显式换场景的冻结体换新且为声明匹配',
+    );
+    assert.equal(switchedFact?.id, switchedScope, '显式换场景时冻结体与绑定取值一致');
+    assert.notEqual(switchedBound.bindId, inheritedBound.bindId, '不同场景不共用同一绑定');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('D14/D20: two runs of one work with different declared scenarios never collide on one binding key', async () => {
+  const ctx = await scenarioCtx();
+  const enterprise = enterpriseOf('d14-cross');
+  try {
+    const first = ctx.service.createWorkRun(ctx.workId, {}, enterprise, { scenario: 'dvp.produce' });
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).done, 1);
+    failForRetry(ctx.service, first.runId);
+    const second = ctx.service.createWorkRun(ctx.workId, {}, enterprise, { scenario: 'dvp.revise' });
+    await ctx.service.processRunCommands(serviceActor);
+    const secondBound = runKnowledgeOf(ctx.service.getRun(second.runId, operator));
+    assert.ok(secondBound?.bindId, '换场景的新 Run 仍取得自己的绑定（不因绑定幂等键撞车而失败关闭）');
+    assert.equal(second.snapshot.state, 'QUEUED');
+    assert.equal(
+      authorityScopeOf(ctx.knowledge, enterprise, secondBound.bindId).scenario,
+      'dvp.revise',
+      '第二个 Run 按自己的场景绑定',
+    );
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('D14/FR-004: an authorized OFF arm freezes no binding and queues no bind command', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-d14-off-arm-'));
+  const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor(), undefined, {
+    experimentPolicy: { mode: 'required', trainingArmIds: ['arm-off'] },
+    trainingArmLookup: (armId) =>
+      armId === 'arm-off' ? { knowledgeMode: 'OFF' as const, state: 'PLANNED' } : undefined,
+  });
+  try {
+    service.registerApp(knowledgeDraft(), operator);
+    service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
+    const work = service.createWork(
+      { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 'off-arm' },
+      operator,
+    );
+    const run = service.createWorkRun(work.workId, {}, operator, {
+      knowledgeMode: 'OFF',
+      trainingArmId: 'arm-off',
+    });
+    assert.equal(run.snapshot.state, 'QUEUED');
+    assert.equal(storeOf(service).runCommandList(run.runId).length, 0, 'OFF 臂不入队绑定命令');
+    const tick = await service.processRunCommands(serviceActor);
+    assert.equal(tick.done + tick.retried + tick.dead, 0, '没有绑定命令可处理');
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

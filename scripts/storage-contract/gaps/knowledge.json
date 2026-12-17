@@ -2,6 +2,6 @@
   {
     "id": "KNW-WR-02",
     "owner": "待排",
-    "basis": "不适用：SQLite 退役、PG writer-lease 覆盖。用户裁定 SQLite 直接退役、PostgreSQL 为唯一生产存储（ADR-0007 决策 D4 的 M4「PostgreSQL 成为唯一写者」与 M5「删除 SQLite 路径与只读文件快照」），故 SQLite 侧不再新增写权交接记录机制，本条探针在 knowledge-sqlite 上不适用（SQLite 现状仅由文件锁物理强制同一时刻一个写事务，KNW-WR-01 已实测成立）。写者更替在 PG 由 writer-lease 覆盖：packages/platform-knowledge/src/pg/pg-knowledge-store.ts 的 writer_lease 单行租约（owner、epoch、acquired_at、expires_at、released_at，接管时 SELECT ... FOR UPDATE 串行）与 writer_handoffs 交接记录（from_owner、to_owner、epoch、reason、at）。登记保留是因为 gaps/knowledge.json 由两引擎共用（scripts/storage-contract/lib/judge.mjs 按域装载），移除会让 knowledge-sqlite 的 GAP 变成「未登记」FAIL。"
+    "basis": "不适用：SQLite 退役、PG writer-lease 覆盖。用户裁定 SQLite 直接退役、PostgreSQL 为唯一生产存储（ADR-0007 决策 D4 的 M4「PostgreSQL 成为唯一写者」与 M5「删除 SQLite 路径与只读文件快照」），故 SQLite 侧不再新增写权交接记录机制，本条探针在 knowledge-sqlite 上不适用（SQLite 现状仅由文件锁物理强制同一时刻一个写事务，KNW-WR-01 已实测成立）。写者更替在 PG 由 writer-lease 覆盖：packages/platform-knowledge/src/pg/pg-knowledge-store.ts 的 writer_lease 单行租约（owner、epoch、acquired_at、expires_at、released_at，接管时 SELECT ... FOR UPDATE 串行）与 writer_handoffs 交接记录（from_owner、to_owner、epoch、reason、at）。登记保留是因为 gaps/knowledge.json 由两引擎共用（scripts/storage-contract/lib/judge.mjs 按域装载），移除会让 knowledge-sqlite 的 GAP 变成「未登记」FAIL。2026-12-13 SQLite 退役后 knowledge-sqlite 适配器已删除（本条转为历史登记），KNW-WR-02 由 knowledge-pg 实测覆盖（参考结果 PASS）。"
   }
 ]

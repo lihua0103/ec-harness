@@ -5,7 +5,7 @@ import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import { join } from 'node:path';
 import { PlatformControlService, type ControlStatus } from './service.js';
 import { PlatformError } from './registry.js';
-import { projectKnowledgeCaseKind } from './knowledge-case-payload.js';
+import { toLearningCaseSourceEvent } from './learning/case-source-event.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
 import { devPrincipal } from './dev-accounts.js';
 import { RunError } from '@ec-clinical/platform-runtime';
@@ -225,15 +225,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // 学习个案现产出 6 类信号（另含 run.unknown / decision.approved / revision.manual_edited /
     // review.commented）：run.unknown 仍投影为 run.failed（同一去重键与处置），其余 5 类原样透传，
     // 不折叠；复核决定仍投影为 qc.completed，program.revised / business.clarified 由既有入口产生。
-    const knowledgeKind = projectKnowledgeCaseKind(event.kind);
-    const sourceEvent = {
-      eventId: event.eventId,
-      contributor: event.contributor,
-      projectionVersion: event.projectionVersion,
-      kind: knowledgeKind,
-      runId: event.runId,
-      ...(event.inputDigest !== undefined ? { inputDigest: event.inputDigest } : {}),
-    };
+    const sourceEvent = toLearningCaseSourceEvent(event);
     if (knowledge) {
       return knowledge.captureFromProjection(context, {
         event: sourceEvent,

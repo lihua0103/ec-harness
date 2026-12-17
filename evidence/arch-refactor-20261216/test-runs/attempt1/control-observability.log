@@ -1,0 +1,56 @@
+[isolated-pg] run=cbc057a95bc1 datadir=D:\ec-isolated-pg\run-cbc057a95bc1\data port=40978
+[isolated-pg] command timeout 1800000
+✔ FAL-12：运行中网关重派复位为 QUEUED，保留代次并清掉旧 launch (11.9458ms)
+✔ FAL-12：已失败/未知或已取消的 Run 不走网关重派 (1.6504ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:18.140Z","engine":"postgresql","enabled":false}
+✔ FAL-12：网关失败先按退避排重派，次数用完才落 Failed(MODEL_GATEWAY_UNAVAILABLE) (16236.8787ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:24.727Z","engine":"postgresql","enabled":false}
+✔ developmentDouble=true keeps a launch alive without executionDomain and artifact declarations (21108.3701ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:37.580Z","engine":"postgresql","enabled":false}
+✔ without the development-double marker a missing artifact declaration stays fail-closed (10443.9643ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:45.739Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:35:46.463Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T01:35:47.196Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T01:35:47.201Z","source":"exit_scope","runId":"87e5af6a-472e-4cbd-b5a2-906ce8b81717","launchId":"worker-87e5af6a-472e-4cbd-b5a2-906ce8b81717-3b9e0ea9-656f-45dc-966c-83ea43cc1910","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T01:35:47.227Z","runId":"87e5af6a-472e-4cbd-b5a2-906ce8b81717","launchId":"worker-87e5af6a-472e-4cbd-b5a2-906ce8b81717-3b9e0ea9-656f-45dc-966c-83ea43cc1910","reason":"WORKER_CLEANUP_UNPROVEN:WORKER_TREE_EXIT_UNPROVEN"}
+✔ DSH_DEVELOPMENT_DOUBLE='1' wires the exemption through configureControlService (9563.7162ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:30.901Z","engine":"postgresql","enabled":false}
+✔ the child executor runs a real process, seals artifacts and records the process identity (29766.1634ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:43.494Z","engine":"postgresql","enabled":false}
+✔ a child question round-trips through the platform inbox and back over stdio (11194.248ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:51.400Z","engine":"postgresql","enabled":false}
+✔ cancel terminates the child process tree and only then settles as CANCELLED (8239.7112ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:58.393Z","engine":"postgresql","enabled":false}
+✔ a missing runner fails the launch instead of reporting success (5963.1906ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:36:07.538Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T01:36:09.183Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T01:36:09.193Z","source":"exit_scope","runId":"2b489fb4-24b0-4af9-a2da-372e61ddbbd9","launchId":"worker-2b489fb4-24b0-4af9-a2da-372e61ddbbd9-11e5a686-b8a2-4fb9-a40a-8dfa5f543708","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T01:36:09.197Z","runId":"2b489fb4-24b0-4af9-a2da-372e61ddbbd9","launchId":"worker-2b489fb4-24b0-4af9-a2da-372e61ddbbd9-11e5a686-b8a2-4fb9-a40a-8dfa5f543708","reason":"WORKER_CLEANUP_UNPROVEN:WORKER_TREE_EXIT_UNPROVEN"}
+✔ a child launch without OS domain supervision or injected proof stays UNKNOWN (10716.1298ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:36:16.374Z","engine":"postgresql","enabled":false}
+✔ the managed child entrance refuses a plan without an installed-artifact declaration (7277.0869ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:36:23.422Z","engine":"postgresql","enabled":false}
+✔ a partial artifact declaration cannot verify only the plugins it lists (7233.7679ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:19.400Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"exit_scope_development_double_exempt","at":"2026-12-16T01:35:19.846Z","runId":"65cd1850-2817-4c98-bcb6-913f2b58d492","launchId":"worker-65cd1850-2817-4c98-bcb6-913f2b58d492-039e873c-7a65-4d53-af46-1c6058bb51cc"}
+✔ W6 豁免：developmentDouble=true + required + runtime-process scope → 正常终态，不落 UNKNOWN (16830.2771ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:30.945Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T01:35:31.232Z","source":"exit_scope","runId":"69b0df06-6b2c-4e89-a3eb-ecabef7799a1","launchId":"worker-69b0df06-6b2c-4e89-a3eb-ecabef7799a1-0758c401-08a7-44ee-85fe-d1ea9577d882","code":"EXIT_SCOPE_INSUFFICIENT"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T01:35:31.244Z","runId":"69b0df06-6b2c-4e89-a3eb-ecabef7799a1","launchId":"worker-69b0df06-6b2c-4e89-a3eb-ecabef7799a1-0758c401-08a7-44ee-85fe-d1ea9577d882","reason":"EXIT_SCOPE_INSUFFICIENT:"}
+✔ W6 基线：developmentDouble=false（缺省）+ required + runtime-process scope → 仍 UNKNOWN（EXIT_SCOPE_INSUFFICIENT） (11325.3312ms)
+✔ failureFindingKindOf：失败原因码按前缀映射发现 kind (1.4321ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:24.683Z","engine":"postgresql","enabled":false}
+✔ W6/W5：failed 收口落 findings / fail 事件 / attempts detail (21835.9925ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:35:37.543Z","engine":"postgresql","enabled":false}
+✔ W6/W5：直连 runs.apply 的 fail 也落失败原因发现（不经 service 失败收口） (12564.4899ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 94944.6875
+[isolated-pg] host lease released run=cbc057a95bc1
+[isolated-pg] cleanup outcome=removed run=cbc057a95bc1
+EXIT=0

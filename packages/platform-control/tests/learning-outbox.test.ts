@@ -1,12 +1,15 @@
 /** ADR-0005 D2 / T04：学习个案捕获——FAILED/UNKNOWN 终态先持久入队（受限键集合，只有标识与摘要），
  *  泵投递给 sink（幂等、退避重试、死信 PAYLOAD_SHAPE_INVALID、人工重放 + 审计）；
- *  SUCCEEDED/CANCELLED/无知识插件不入队；知识投递失败永不改业务 Run 状态。 */
+ *  sink 确切 reason=BUDGET_EXCEEDED（KNW-06 超预算不开立）→ 死信不计 done、不自动重试、审计 reason 固定；
+ *  SUCCEEDED(非复盘自身)入队 run.succeeded 经真实 outbox 投递；CANCELLED/复盘自身/无知识插件不入队；
+ *  知识投递失败永不改业务 Run 状态。 */
 import test from 'node:test';
+import { PgConnection } from '../src/pg/pg-connection.js';
+import { facadePgUrlForStore } from '../src/store.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformControlService, type KnowledgeCaptureEvent, type RunExecutor, type RunOutcome } from '../src/service.js';
 import { configureControlService } from '../src/bootstrap.js';
 import { KnowledgeService } from '@ec-clinical/platform-knowledge';
@@ -143,7 +146,7 @@ const terminalRun = async (service: PlatformControlService, appId = 'kn-app'): P
 };
 
 const rowsIn = (dbPath: string): Array<Record<string, unknown>> => {
-  const db = new DatabaseSync(dbPath);
+  const db = new PgConnection(facadePgUrlForStore(dbPath));
   try {
     return db.prepare('SELECT * FROM knowledge_capture_outbox ORDER BY created_at').all() as Array<Record<string, unknown>>;
   } finally {
@@ -200,12 +203,38 @@ test('FAILED 且绑定知识的运行终态恰好入队一行；payload 只有�
   }
 });
 
-test('SUCCEEDED / CANCELLED / 未绑定知识的运行不入队', async () => {
+test('SUCCEEDED 且绑定知识的运行入队 run.succeeded 并经真实 outbox 投递；复盘自身/未绑定不入队', async () => {
   const succeeded = await setup(outcomeOf('succeeded'));
   try {
+    const delivered: Array<{ event: KnowledgeCaptureEvent; context: Record<string, unknown> }> = [];
+    succeeded.service.setKnowledgeCaptureSink((input) => {
+      delivered.push(input);
+    });
     const runId = await terminalRun(succeeded.service);
     assert.equal(succeeded.service.getRun(runId, operator).snapshot.state, 'SUCCEEDED');
-    assert.equal(rowsIn(succeeded.dbPath).length, 0, 'SUCCEEDED 不产生学习个案');
+    const rows = rowsIn(succeeded.dbPath);
+    assert.equal(rows.length, 1, 'SUCCEEDED(非复盘) 恰好一条学习个案');
+    assert.equal(rows[0].kind, 'run.succeeded');
+    assert.equal(rows[0].event_id, `${runId}:terminal`);
+    assert.equal((JSON.parse(String(rows[0].payload)) as { kind: string }).kind, 'run.succeeded');
+    // 经真实 outbox 到 sink：首拍交付，重拍不复活、不重复（幂等重投）。
+    const first = await succeeded.service.drainKnowledgeCaptureOutbox();
+    assert.equal(first.claimed, 1);
+    assert.equal(first.done, 1);
+    const second = await succeeded.service.drainKnowledgeCaptureOutbox();
+    assert.equal(second.claimed, 0, 'DONE 消息不复活、不重复交付');
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].event.kind, 'run.succeeded');
+    assert.equal(delivered[0].event.runId, runId);
+    assert.equal(delivered[0].context.projectId, 'SYN-001');
+    assert.equal(rowsIn(succeeded.dbPath).filter((r) => r.state === 'DONE').length, 1);
+    // 复盘自身（input.kind='knowledge-review'）终态成功不入队（防学习→复盘→学习递归）。
+    const reviewRun = succeeded.service.createRun('kn-app', '1.0.0',
+      { kind: 'knowledge-review', schemaVersion: 1, launchId: 'kreview:SYN-001:1' }, operator,
+      { idempotencyKey: 'kreview:SYN-001:1' });
+    await succeeded.service.dispatchRun(reviewRun.runId, reviewRun.snapshot.revision, supervisor);
+    assert.equal(await waitFor(succeeded.service, reviewRun.runId), 'SUCCEEDED');
+    assert.equal(rowsIn(succeeded.dbPath).length, 1, '复盘自身 SUCCEEDED 不产生学习个案');
     // 无知识插件的应用同样不入队（即使终态是 FAILED）。
     const noKnowledge = await setup(outcomeOf('failed'));
     try {
@@ -244,9 +273,9 @@ test('CANCELLED 终态不入队（学习个案只来自 FAILED/UNKNOWN）', asyn
       await service.cancelRun(run.runId, revision, operator);
       const state = await waitFor(service, run.runId);
       assert.equal(state, 'CANCELLED');
-      const db = new DatabaseSync(dbPath);
+      const db = new PgConnection(facadePgUrlForStore(dbPath));
       try {
-        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM knowledge_capture_outbox').get()?.n, 0, 'CANCELLED 不产生学习个案');
+        assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM knowledge_capture_outbox').get()?.n), 0, 'CANCELLED 不产生学习个案');
       } finally {
         db.close();
       }
@@ -335,7 +364,7 @@ test('payload 键集合超出允许集（篡改多出一个键）→ 死信 PAYL
       delivered.push(event);
     });
     await terminalRun(ctx.service);
-    const db = new DatabaseSync(ctx.dbPath);
+    const db = new PgConnection(facadePgUrlForStore(ctx.dbPath));
     try {
       const pending = db.prepare("SELECT message_id, payload FROM knowledge_capture_outbox WHERE state='PENDING'").get() as
         | { message_id: string; payload: string }
@@ -356,6 +385,88 @@ test('payload 键集合超出允许集（篡改多出一个键）→ 死信 PAYL
     assert.ok(audit, '拦截留审计');
     assert.equal((audit?.details as { reason?: string }).reason, 'PAYLOAD_SHAPE_INVALID');
     assert.equal(JSON.stringify(audit?.details).includes('SYNTHETIC_TAMPER_MARKER'), false, '拦截记录不含被拦原文');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('sink 返回确切 reason=BUDGET_EXCEEDED → 死信不计 done、不自动重试；审计 reason 固定；正常 PENDING_ANALYSIS 仍完成', async () => {
+  const ctx = await setup(outcomeOf('failed'));
+  try {
+    let budgetCalls = 0;
+    // 真实返回形状：KNW-06 超预算不开立——outcome 不变、reason=稳定拒绝码（knowledge service 超预算分支）。
+    ctx.service.setKnowledgeCaptureSink(() => {
+      budgetCalls++;
+      return { outcome: 'PENDING_ANALYSIS', reason: 'BUDGET_EXCEEDED' };
+    });
+    const budgetRunId = await terminalRun(ctx.service);
+    const drained = await ctx.service.drainKnowledgeCaptureOutbox();
+    assert.equal(drained.dead, 1, '预算明确拒绝 → 死信');
+    assert.equal(drained.done, 0, '不计交付完成（不假交付）');
+    assert.equal(drained.retried, 0, '不自动重试');
+    const dead = rowsIn(ctx.dbPath).find((row) => row.state === 'DEAD');
+    assert.equal(dead?.last_error, 'BUDGET_EXCEEDED', '死信原因固定，不透传下游任意文本');
+    const audit = ctx.service.audit(0, 50, operator).items.find((entry) => entry.action === 'KNOWLEDGE_CAPTURE_DEAD_LETTERED');
+    assert.ok(audit, '死信留审计');
+    assert.equal((audit?.details as { reason?: string }).reason, 'BUDGET_EXCEEDED');
+    assert.equal(ctx.service.getRun(budgetRunId, operator).snapshot.state, 'FAILED', '不改业务 Run 状态');
+    const idle = await ctx.service.drainKnowledgeCaptureOutbox();
+    assert.equal(idle.claimed, 0, '死信不重泵');
+    assert.equal(budgetCalls, 1, '死信后不再投递');
+    // 不影响下一普通消息：正常 PENDING_ANALYSIS（无拒绝码）照常交付完成。
+    const delivered: KnowledgeCaptureEvent[] = [];
+    ctx.service.setKnowledgeCaptureSink(({ event }) => {
+      delivered.push(event);
+      return { outcome: 'PENDING_ANALYSIS' };
+    });
+    const normalRunId = await terminalRun(ctx.service);
+    const next = await ctx.service.drainKnowledgeCaptureOutbox();
+    assert.equal(next.claimed, 1);
+    assert.equal(next.done, 1, '正常 PENDING_ANALYSIS 仍交付完成');
+    assert.equal(next.dead, 0);
+    assert.equal(delivered[0].runId, normalRunId);
+    assert.equal(rowsIn(ctx.dbPath).filter((row) => row.state === 'DONE').length, 1);
+    assert.equal(rowsIn(ctx.dbPath).filter((row) => row.state === 'DEAD').length, 1, '预算拒绝那条保持死信');
+    // reason 非确切 BUDGET_EXCEEDED 不触发死信（其他文本按既有交付语义完成，不入死信分支）。
+    ctx.service.setKnowledgeCaptureSink(() => ({ outcome: 'PENDING_ANALYSIS', reason: 'BUDGET_EXCEEDED-X' }));
+    await terminalRun(ctx.service);
+    const last = await ctx.service.drainKnowledgeCaptureOutbox();
+    assert.equal(last.done, 1, 'reason 非确切 BUDGET_EXCEEDED 仍交付完成');
+    assert.equal(last.dead, 0);
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('BUDGET_EXCEEDED 死信走 CAS：结算前租约被接管（claim_token 失配）→ 不冒认死信、STALE_CLAIM 审计、不自动重试', async () => {
+  const ctx = await setup(outcomeOf('failed'));
+  try {
+    ctx.service.setKnowledgeCaptureSink(() => {
+      // 模拟 A 结算前租约已被他人接管：改写行上 claim_token，使 A 认领时拿到的 token 失配（CAS 不过）。
+      const db = new PgConnection(facadePgUrlForStore(ctx.dbPath));
+      try {
+        const claimed = db.prepare("SELECT message_id FROM knowledge_capture_outbox WHERE state='CLAIMED'").get() as
+          | { message_id: string }
+          | undefined;
+        assert.ok(claimed, '泵已认领待投递行');
+        db.prepare('UPDATE knowledge_capture_outbox SET claim_token=? WHERE message_id=?')
+          .run('stale-claim-rotated', claimed.message_id);
+      } finally {
+        db.close();
+      }
+      return { outcome: 'PENDING_ANALYSIS', reason: 'BUDGET_EXCEEDED' };
+    });
+    await terminalRun(ctx.service);
+    const drained = await ctx.service.drainKnowledgeCaptureOutbox();
+    assert.equal(drained.dead, 0, 'CAS 失配不冒认死信');
+    assert.equal(drained.done, 0, '预算拒绝仍不是交付');
+    assert.equal(drained.retried, 0, '不自动重试');
+    const rows = rowsIn(ctx.dbPath);
+    assert.equal(rows.filter((row) => row.state === 'DEAD').length, 0, '不落 DEAD（不覆盖他人认领）');
+    assert.equal(rows.filter((row) => row.state === 'DONE').length, 0, '不假交付 DONE');
+    const audits = ctx.service.audit(0, 50, operator).items;
+    assert.ok(audits.some((entry) => entry.action === 'KNOWLEDGE_CAPTURE_STALE_CLAIM'), 'CAS 失配留 STALE_CLAIM 审计');
+    assert.equal(audits.some((entry) => entry.action === 'KNOWLEDGE_CAPTURE_DEAD_LETTERED'), false, '不写死信审计');
   } finally {
     await teardown(ctx);
   }

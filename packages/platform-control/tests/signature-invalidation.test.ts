@@ -1,12 +1,13 @@
 // 旧签署失效：五类失效事件各追加一条失效行、重复调用幂等、最新一条已是拒绝行时不写、
 // 读口四态、按事件列出失效行、入参校验。库用内存库，先建 decision_audit 表。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { decisionAuditAppend } from '../src/decision-store.js';
 import { auditBasisCodes } from '../src/decision-gate.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   SIGNATURE_INVALIDATION_EVENTS,
   decisionBasisState,
@@ -20,14 +21,14 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 建内存库并只建决策两张表；调用方负责 close。 */
-const memoryDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const memoryDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyDecisionSchema(db);
   return db;
 };
 
 /** 追加一条未拒绝的决策审计（被失效的基线行），返回其 sequence。 */
-const appendBasis = (db: DatabaseSync, patch: { runId?: string; action?: string } = {}): number =>
+const appendBasis = (db: PgConnection, patch: { runId?: string; action?: string } = {}): number =>
   decisionAuditAppend(db, {
     runId: patch.runId ?? 'run-1',
     workId: 'work-1',
@@ -51,15 +52,15 @@ const invalidationInput = (patch: Partial<DecisionInvalidationInput> = {}): Deci
   ...patch,
 });
 
-const auditCount = (db: DatabaseSync): number =>
+const auditCount = (db: PgConnection): number =>
   Number((db.prepare('SELECT COUNT(*) AS n FROM decision_audit').get() ?? { n: 0 }).n);
 
-const rowOf = (db: DatabaseSync, sequence: number): Record<string, unknown> =>
+const rowOf = (db: PgConnection, sequence: number): Record<string, unknown> =>
   db.prepare('SELECT * FROM decision_audit WHERE sequence=?').get(sequence) as Record<string, unknown>;
 
-test('五类失效事件各写一行失效行，码、被取代行与复制列齐全', () => {
+test('五类失效事件各写一行失效行，码、被取代行与复制列齐全', (t) => {
   for (const spec of SIGNATURE_INVALIDATION_EVENTS) {
-    const db = memoryDb();
+    const db = memoryDb(t);
     try {
       const basisSequence = appendBasis(db);
       const sequence = invalidateDecisionBasis(
@@ -86,13 +87,13 @@ test('五类失效事件各写一行失效行，码、被取代行与复制列�
       assert.ok(codes.includes('ACTOR:operator.a'));
       assert.equal(auditCount(db), 2);
     } finally {
-      db.close();
+      closeFixtureDb(db);
     }
   }
 });
 
-test('可选事实按 KEY:value 落进 basis', () => {
-  const db = memoryDb();
+test('可选事实按 KEY:value 落进 basis', (t) => {
+  const db = memoryDb(t);
   try {
     appendBasis(db);
     const sequence = invalidateDecisionBasis(
@@ -111,12 +112,12 @@ test('可选事实按 KEY:value 落进 basis', () => {
     assert.ok(codes.includes('GENERATION:2'));
     assert.ok(codes.includes('EFFECTIVE_SEQUENCE:41'));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('重复调用幂等：已失效后不再写行，返回 null', () => {
-  const db = memoryDb();
+test('重复调用幂等：已失效后不再写行，返回 null', (t) => {
+  const db = memoryDb(t);
   try {
     appendBasis(db);
     assert.notEqual(invalidateDecisionBasis(db, invalidationInput()), null);
@@ -124,12 +125,12 @@ test('重复调用幂等：已失效后不再写行，返回 null', () => {
     assert.equal(second, null);
     assert.equal(auditCount(db), 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('最新一条已是拒绝行时不写失效行', () => {
-  const db = memoryDb();
+test('最新一条已是拒绝行时不写失效行', (t) => {
+  const db = memoryDb(t);
   try {
     appendBasis(db);
     decisionAuditAppend(db, {
@@ -144,12 +145,12 @@ test('最新一条已是拒绝行时不写失效行', () => {
     assert.equal(invalidateDecisionBasis(db, invalidationInput()), null);
     assert.equal(auditCount(db), 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('没有基线行时抛 DECISION_BASIS_NOT_FOUND 且零写入', () => {
-  const db = memoryDb();
+test('没有基线行时抛 DECISION_BASIS_NOT_FOUND 且零写入', (t) => {
+  const db = memoryDb(t);
   try {
     assert.throws(
       () => invalidateDecisionBasis(db, invalidationInput()),
@@ -157,12 +158,12 @@ test('没有基线行时抛 DECISION_BASIS_NOT_FOUND 且零写入', () => {
     );
     assert.equal(auditCount(db), 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('读口四态：NONE / VALID / REJECTED / INVALIDATED', () => {
-  const db = memoryDb();
+test('读口四态：NONE / VALID / REJECTED / INVALIDATED', (t) => {
+  const db = memoryDb(t);
   try {
     assert.deepEqual(decisionBasisState(db, 'run-1', 'run.dispatch'), { state: 'NONE' });
 
@@ -194,12 +195,12 @@ test('读口四态：NONE / VALID / REJECTED / INVALIDATED', () => {
     assert.equal(invalidated.invalidatedAt, '2026-01-02T00:00:00.000Z');
     assert.equal(invalidated.supersedes, basisSequence);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('按事件列出失效行：只列该事件、按 sequence 倒序、受 limit 约束', () => {
-  const db = memoryDb();
+test('按事件列出失效行：只列该事件、按 sequence 倒序、受 limit 约束', (t) => {
+  const db = memoryDb(t);
   try {
     appendBasis(db, { runId: 'run-a' });
     appendBasis(db, { runId: 'run-b' });
@@ -221,12 +222,12 @@ test('按事件列出失效行：只列该事件、按 sequence 倒序、受 lim
     assert.equal(listInvalidatedByEvent(db, 'REASSIGNED').length, 0);
     assert.throws(() => listInvalidatedByEvent(db, 'CANCELLED', 0), isPlatformError('DECISION_INVALIDATION_INPUT_INVALID'));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('入参校验：必填缺失与清单外事件都抛 DECISION_INVALIDATION_INPUT_INVALID 且零写入', () => {
-  const db = memoryDb();
+test('入参校验：必填缺失与清单外事件都抛 DECISION_INVALIDATION_INPUT_INVALID 且零写入', (t) => {
+  const db = memoryDb(t);
   try {
     appendBasis(db);
     const missing: Array<Partial<DecisionInvalidationInput>> = [
@@ -253,11 +254,11 @@ test('入参校验：必填缺失与清单外事件都抛 DECISION_INVALIDATION_
     assert.equal(auditCount(db), 1);
     assert.equal(decisionBasisState(db, 'run-1', 'run.dispatch').state, 'VALID');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('封闭清单固定为五类事件且 reason 码唯一', () => {
+test('封闭清单固定为五类事件且 reason 码唯一', (t) => {
   assert.deepEqual(
     SIGNATURE_INVALIDATION_EVENTS.map((spec) => spec.event),
     ['CANCELLED', 'REASSIGNED', 'SOURCE_NEW_VERSION', 'EXPLICIT_REPLACEMENT', 'FORCED'],

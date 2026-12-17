@@ -1,13 +1,12 @@
 /** pg/store 交接台账 / 问题台账 / 恢复代次栅栏 7 个方法的 PostgreSQL 合同测试：
- *  连真实 PostgreSQL 临时库（hir_<随机>），用例前建库并应用 pg/control-schema.sql，结束后删库。
+ *  连隔离实例应用库的本例专属 schema（统一夹具 openFixtureSchemaUrl，默认灌 pg/control-schema.sql），
+ *  建一次、全部用例共用，运行期不删库。
  *  覆盖 src/pg/store/handoff-issue-recovery.ts 的 handoffUpsert / handoffGet / handoffsForWork /
  *  issueLedgerGet / issueLedgerSave / recoveryEpochCurrent / recoveryFenceInstall。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   handoffGet, handoffsForWork, handoffUpsert, issueLedgerGet, issueLedgerSave,
   recoveryEpochCurrent, recoveryFenceInstall,
@@ -16,14 +15,6 @@ import type { HandoffRow } from '../src/delivery/handoff-store.js';
 import type { IssueLedger } from '@ec-clinical/platform-runtime';
 import type { FenceInstallReport } from '../src/recovery/epoch-fence.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `hir_${randomBytes(4).toString('hex')}`;
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const NOW = '2026-01-01T00:00:00.000Z';
 const T1 = '2026-01-01T00:00:10.000Z';
 const T2 = '2026-01-01T00:00:20.000Z';
@@ -56,27 +47,11 @@ const rowCount = (table: string): number => {
 };
 
 before(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  conn = new PgConnection(DB_URL);
-  conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'handoff-issue-recovery'));
 });
 
 after(() => {
-  try {
-    conn?.close();
-  } finally {
-    const admin = new PgConnection(connectionString('postgres'));
-    try {
-      admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    } finally {
-      admin.close();
-    }
-  }
+  conn?.close();
 });
 
 test('① handoffUpsert：新建返回 0，handoffGet 逐字段回读，handoffsForWork 按 created_at、handoff_id 升序', () => {

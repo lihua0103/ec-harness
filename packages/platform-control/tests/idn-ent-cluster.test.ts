@@ -11,7 +11,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage } from 'node:http';
 import {
   generatePostMappingExpiryDecision,
@@ -36,6 +35,7 @@ import { PlatformControlService } from '../src/service.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
 import type { Principal } from '../src/policy.js';
 import type { ConnectorDescriptor } from '../src/integration/connector-contract.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const MAPPING: TransitionalPostMapping = parseTransitionalPostMapping({
   schema: 'dsh.post-mapping/1',
@@ -47,7 +47,7 @@ const MAPPING: TransitionalPostMapping = parseTransitionalPostMapping({
 const BEFORE = Date.parse('2026-12-09T00:00:00.000Z');
 const AFTER = Date.parse('2026-12-11T00:00:00.000Z');
 
-test('IDN-01 未到期不生成决定包，到期生成 A1 人工分派包并带审计事件', () => {
+test('IDN-01 未到期不生成决定包，到期生成 A1 人工分派包并带审计事件', (t) => {
   assert.equal(postMappingExpiryDecision(MAPPING, BEFORE), null);
   const decision = postMappingExpiryDecision(MAPPING, AFTER);
   assert.ok(decision !== null);
@@ -58,7 +58,7 @@ test('IDN-01 未到期不生成决定包，到期生成 A1 人工分派包并带
   assert.equal(decision.createdAt, new Date(AFTER).toISOString());
 });
 
-test('IDN-01 过期决定包生成幂等：同一映射重放 created=false，不产生第二个审计', () => {
+test('IDN-01 过期决定包生成幂等：同一映射重放 created=false，不产生第二个审计', (t) => {
   const seen = new Set<string>();
   const first = generatePostMappingExpiryDecision(MAPPING, AFTER, seen);
   const replay = generatePostMappingExpiryDecision(MAPPING, AFTER, seen);
@@ -84,7 +84,7 @@ const PRESENTATION = {
 };
 const AT = '2026-12-11T00:00:00.000Z';
 
-test('IDN-04 统一验身：合法调用通过，伪造区域/不可见项目/已撤回均拒绝，两侧审计带同一决策号', () => {
+test('IDN-04 统一验身：合法调用通过，伪造区域/不可见项目/已撤回均拒绝，两侧审计带同一决策号', (t) => {
   const ok = verifyServiceCall({ presentation: PRESENTATION, trust: TRUST, request: { purpose: 'run-bind', at: AT } });
   assert.equal(ok.accepted, true);
   assert.match(ok.decisionId, /^[a-f0-9]{64}$/, 'accepted calls carry an authorization decision id');
@@ -117,7 +117,7 @@ test('IDN-04 统一验身：合法调用通过，伪造区域/不可见项目/�
   assert.equal(revoked.decisionId, wrongRegion.decisionId, 'constraint outcomes share the decision facts');
 });
 
-test('IDN-04 失败关闭入口抛 403 语义错误码，未通过时不返回调用身份', () => {
+test('IDN-04 失败关闭入口抛 403 语义错误码，未通过时不返回调用身份', (t) => {
   assert.throws(
     () => assertServiceCallAllowed({
       presentation: { ...PRESENTATION, audience: 'other' }, trust: TRUST, request: { purpose: 'run-bind', at: AT },
@@ -142,7 +142,7 @@ type KnowledgeVerifier = (input: {
   request: { purpose: string; at: string };
 }) => { accepted: boolean; code?: string };
 
-test('IDN-06 知识凭据表现真实验签：受众/用途/有效期/委托逐项拒绝', async () => {
+test('IDN-06 知识凭据表现真实验签：受众/用途/有效期/委托逐项拒绝', async (t) => {
   // 知识包的 http 入口不在 package exports 内（它是服务内部面），测试动态取源码验证；
   // 生产路径由启动层直接装配该入口。路径片段拼接避免触发包边界静态扫描。
   const specifier = ['..', '..', 'platform-knowledge', 'src', 'http.ts'].join('/');
@@ -161,7 +161,7 @@ const TIGHT_ACL = [
   '        BUILTIN\\Administrators:(OI)(CI)(F)',
 ].join('\r\n');
 
-test('ISO-01 三态取证：缺探针记 UNVERIFIED 并给原因，三项全过才 ok', () => {
+test('ISO-01 三态取证：缺探针记 UNVERIFIED 并给原因，三项全过才 ok', (t) => {
   const probes: IsolationProbes = { ntfsAcl: () => judgeNtfsAcl(TIGHT_ACL) };
   const partial = collectIsolationEvidenceStatus(probes, AT);
   assert.equal(partial.ok, false);
@@ -172,8 +172,8 @@ test('ISO-01 三态取证：缺探针记 UNVERIFIED 并给原因，三项全过�
   assert.equal(partial.items[2].verdict, 'UNVERIFIED');
 });
 
-test('ISO-01 取证服务真跑探针、落库并读回三态结论', () => {
-  const db = new DatabaseSync(':memory:');
+test('ISO-01 取证服务真跑探针、落库并读回三态结论', (t) => {
+  const db = openFixtureDb(t);
   applyIsolationSchema(db);
   const service = createIsolationEvidenceService({
     db,
@@ -186,7 +186,7 @@ test('ISO-01 取证服务真跑探针、落库并读回三态结论', () => {
   assert.equal(listed.length, 3);
   assert.equal(listed.find((item) => item.name === 'ntfs-acl')?.verdict, 'PASS');
   assert.equal(listed.find((item) => item.name === 'job-object')?.verdict, 'UNVERIFIED');
-  db.close();
+  closeFixtureDb(db);
 });
 
 const connector = (patch: Partial<ConnectorDescriptor> = {}): ConnectorDescriptor => ({
@@ -204,7 +204,7 @@ const connector = (patch: Partial<ConnectorDescriptor> = {}): ConnectorDescripto
   ...patch,
 });
 
-test('ENT-05 方向/外部确认封闭枚举，出站缺幂等键拒绝，合法声明通过', () => {
+test('ENT-05 方向/外部确认封闭枚举，出站缺幂等键拒绝，合法声明通过', (t) => {
   assert.deepEqual(validateConnector(connector()), { ok: true });
   const badDirection = validateConnector(connector({ direction: 'sideways' as never }));
   assert.equal(badDirection.ok, false);
@@ -213,10 +213,11 @@ test('ENT-05 方向/外部确认封闭枚举，出站缺幂等键拒绝，合法
   assert.ok(badConfirmation.ok === false && badConfirmation.codes.includes('INTEGRATION_CONFIRMATION_INVALID'));
   const noKey = validateConnector(connector({ idempotencyKey: '' }));
   assert.ok(noKey.ok === false && noKey.codes.includes('INTEGRATION_IDEMPOTENCY_REQUIRED'));
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   db.exec(`CREATE TABLE integration_connectors(
     connector_id TEXT PRIMARY KEY, direction TEXT NOT NULL, purpose TEXT NOT NULL, data_boundary TEXT NOT NULL,
     idempotency_key TEXT NOT NULL, external_confirmation TEXT NOT NULL, compensation TEXT,
+    kind TEXT, approved_targets TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL, registered_at TEXT NOT NULL)`);
   const store = createPgConnectorStore(db);
   assert.throws(
@@ -224,10 +225,10 @@ test('ENT-05 方向/外部确认封闭枚举，出站缺幂等键拒绝，合法
     (error: unknown) => error instanceof PlatformError && error.code === 'INTEGRATION_CONNECTOR_INVALID',
   );
   assert.equal(store.register(connector()).idempotencyKey, 'audit-event-id');
-  db.close();
+  closeFixtureDb(db);
 });
 
-test('ENT-06 演练登记/查询与三类预案；未执行的演练必须给原因', () => {
+test('ENT-06 演练登记/查询与三类预案；未执行的演练必须给原因', (t) => {
   const registry = createSloDrillRegistry();
   const drill = registry.recordDrill({
     drillId: 'drill-1', serviceId: 'knowledge', scenario: 'dependency-failure',
@@ -251,7 +252,7 @@ test('ENT-06 演练登记/查询与三类预案；未执行的演练必须给原
   assert.equal(registry.listPlans('knowledge').length, 3);
 });
 
-test('ENT-07 用量×单价对预算，超阈写审计且同账期只告警一次', () => {
+test('ENT-07 用量×单价对预算，超阈写审计且同账期只告警一次', (t) => {
   const audit: Array<Record<string, unknown>> = [];
   const ledger = createCostCenterLedger((event) => audit.push(event), () => AT);
   ledger.recordBudget({ costCenterId: 'cc-1', period: '2026-12', budgetCents: 4_000 });
@@ -269,7 +270,7 @@ test('ENT-07 用量×单价对预算，超阈写审计且同账期只告警一�
   assert.equal(ledger.alerts('cc-1').length, 1);
 });
 
-test('ENT-07 未登记预算只报用量，不伪造超阈', () => {
+test('ENT-07 未登记预算只报用量，不伪造超阈', (t) => {
   const ledger = createCostCenterLedger();
   ledger.recordUsage({ entryId: 'u-1', costCenterId: 'cc-2', period: '2026-12', quantity: 2, unitPriceCents: 300 });
   const result = ledger.reconcile('cc-2', '2026-12', AT);
@@ -279,9 +280,9 @@ test('ENT-07 未登记预算只报用量，不伪造超阈', () => {
   assert.equal(result.alert, null);
 });
 
-test('ISO-01/ENT-06/ENT-07 路由：取证查询、演练登记、成本对账告警可查', async () => {
+test('ISO-01/ENT-06/ENT-07 路由：取证查询、演练登记、成本对账告警可查', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'platform-idn-ent-'));
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   applyIsolationSchema(db);
   const service = new PlatformControlService(join(root, 'control.sqlite'));
   const operator: Principal = { actorId: 'dev:idn-ent-operator', kind: 'operator' };
@@ -332,7 +333,7 @@ test('ISO-01/ENT-06/ENT-07 路由：取证查询、演练登记、成本对账�
   } finally {
     await api.close();
     service.close();
-    db.close();
+    closeFixtureDb(db);
     await rm(root, { recursive: true, force: true });
   }
 });

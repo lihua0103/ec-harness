@@ -2,7 +2,7 @@
  *  JSON 文档存一行；revision 做乐观并发，updated_at 记最后写入时刻。STRICT 已去掉（SQLite 专有，
  *  PG 不支持），DDL 风格与
  *  autonomy-schema 一致。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 问题台账表的 DDL 原文（app_id 即主键），由 applyIssueLedgerSchema 执行。 */
 export const ISSUE_LEDGER_SCHEMA_DDL = `
@@ -16,6 +16,6 @@ export const ISSUE_LEDGER_SCHEMA_DDL = `
 `;
 
 /** 执行问题台账表的 CREATE TABLE IF NOT EXISTS。副作用：可能建表。 */
-export function applyIssueLedgerSchema(db: DatabaseSync): void {
+export function applyIssueLedgerSchema(db: PgConnection): void {
   db.exec(ISSUE_LEDGER_SCHEMA_DDL);
 }

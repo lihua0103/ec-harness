@@ -1,7 +1,7 @@
 /** 缺陷模式的持久化装配（ORC-07）：候选/验证/预检都复用 review/defect-pattern.ts 的纯内核，
  *  这里只负责落库、累加同类发生次数与按岗位读预检清单。状态迁移仍只经内核函数，
  *  不在这里另写一套判定。一张表 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import {
   precheckListFor,
@@ -33,7 +33,7 @@ export interface DefectPatternRow {
 }
 
 /** 建表：同一责任岗位 + 同发现键只留一行（发生次数累加）。 */
-export function applyDefectPatternSchema(db: DatabaseSync): void {
+export function applyDefectPatternSchema(db: PgConnection): void {
   db.exec(`CREATE TABLE IF NOT EXISTS defect_patterns(
     pattern_id TEXT PRIMARY KEY,
     finding_key TEXT NOT NULL,
@@ -83,7 +83,7 @@ const candidateOf = (row: DefectPatternRow): DefectPatternCandidate => ({
 /** 提出候选：同一责任岗位 + 同发现键的候选累加发生次数并返回既有行；否则落一行新候选。
  *  形状校验由内核 proposeDefectPattern 完成（DEFECT_PATTERN_INPUT_INVALID）。不自带事务。 */
 export function defectPatternPropose(
-  db: DatabaseSync,
+  db: PgConnection,
   input: {
     findingKey: string;
     kind: string;
@@ -97,9 +97,10 @@ export function defectPatternPropose(
   if (typeof input.proposedBy !== 'string' || !input.proposedBy.trim()) {
     throw new PlatformError('DEFECT_PATTERN_INVALID', 'proposedBy');
   }
+  // rowid 在 PG 无对应物：改用 pattern_id 列定序（主键，与插入序等价的确定序列）。
   const existing = db.prepare(
     `SELECT * FROM defect_patterns WHERE owner_role_id=? AND finding_key=? AND state='CANDIDATE'
-     ORDER BY proposed_at ASC, rowid ASC LIMIT 1`,
+     ORDER BY proposed_at ASC, pattern_id ASC LIMIT 1`,
   ).get(candidate.ownerRoleId, candidate.findingKey);
   if (existing !== undefined) {
     db.prepare('UPDATE defect_patterns SET occurrences=occurrences+1, source_run_id=? WHERE pattern_id=?')
@@ -119,7 +120,7 @@ export function defectPatternPropose(
 }
 
 /** 按编号读一行；没有返回 undefined。只读。 */
-export function defectPatternOf(db: DatabaseSync, patternId: string): DefectPatternRow | undefined {
+export function defectPatternOf(db: PgConnection, patternId: string): DefectPatternRow | undefined {
   const row = db.prepare('SELECT * FROM defect_patterns WHERE pattern_id=?').get(patternId);
   return row === undefined ? undefined : decode(row as Record<string, unknown>);
 }
@@ -127,7 +128,7 @@ export function defectPatternOf(db: DatabaseSync, patternId: string): DefectPatt
 /** 验证/驳回：只允许 CANDIDATE 可决；接受时发生次数必须达到阈值（同类反复出现方得验证），
  *  自证与空备注由内核 verifyCandidate 拒绝。返回更新后的行；不自带事务。 */
 export function defectPatternDecide(
-  db: DatabaseSync,
+  db: PgConnection,
   input: { patternId: string; verifierRoleId: string; accepted: boolean; note: string; at: string },
 ): DefectPatternRow {
   const current = defectPatternOf(db, input.patternId);
@@ -152,7 +153,7 @@ export function defectPatternDecide(
 }
 
 /** 某责任岗位的预检清单：只收已验证模式，走内核 precheckListFor（按接受时间升序）。只读。 */
-export function defectPrecheckForRole(db: DatabaseSync, roleId: string): PrecheckItem[] {
+export function defectPrecheckForRole(db: PgConnection, roleId: string): PrecheckItem[] {
   const rows = db.prepare(
     "SELECT * FROM defect_patterns WHERE owner_role_id=? AND state='VERIFIED'",
   ).all(roleId).map((row) => decode(row as Record<string, unknown>));

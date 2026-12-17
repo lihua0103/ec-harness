@@ -1,0 +1,26 @@
+[isolated-pg] run=a7a761c5e496 datadir=D:\ec-isolated-pg\run-a7a761c5e496\data port=44758
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+✔ real Cordis services mount and dispose tools/knowledge without changing ordinary tools (12684.5265ms)
+✔ real question service dispatches trusted answers and rejects cancelled requests (9.2149ms)
+✔ reported plugin version follows the shipped package.json instead of a hardcoded copy (2.9798ms)
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+✔ learning case opens with semantics and dedupes by (event, hypothesis) key (255.8834ms)
+✔ proposal goes through captureSafeAbstract with sourceCaseId and lists the case (2313.3312ms)
+✔ drain validates with the installed listing suite and activates via V-02 CAS (2700.6357ms)
+✔ published release binds to the run; retrieval and declared-EDC filter both admit it (3062.2381ms)
+✔ adoptionGate passes a fully eligible decision and rejects each missing gate (1.2283ms)
+✔ usage facts ledger keeps recalled, cited and final-outcome facts for the run (484.197ms)
+✔ withdraw degrades old runs, empties new bindings and is not revived by re-publication (5470.4619ms)
+✔ cross-org contexts cannot see the knowledge, the case or the bindings (347.2436ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20410.9807
+[pg-budget] databases=3 growthBytes=39755776 reclaimed=0 failed=0
+[isolated-pg] host lease released run=a7a761c5e496
+[isolated-pg] cleanup outcome=removed run=a7a761c5e496

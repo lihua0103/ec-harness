@@ -1,0 +1,39 @@
+{
+  "capturedAt": "2026-12-13T04:44:48.883Z",
+  "platform": {
+    "os": "win32",
+    "release": "10.0.26200",
+    "arch": "x64"
+  },
+  "runtime": {
+    "kind": "podman",
+    "clientVersion": "podman version 5.4.2",
+    "serverVersion": null,
+    "connection": "podman 远程客户端默认连接 iso02 → 本机 QEMU 虚拟机内的 podman 服务"
+  },
+  "pilotCommandMs": 9049,
+  "pilot": {
+    "outcome": "FAIL",
+    "detail": "podman 试点未成功：podman 退出非零或超时（无网络/只读/非 root 最小负载）",
+    "evidenceRef": "isolation_evidence:container-pilot"
+  },
+  "evidenceRows": [
+    {
+      "evidence_name": "container-pilot",
+      "ok": "0",
+      "evidence": "podman 试点未成功：podman 退出非零或超时（无网络/只读/非 root 最小负载）",
+      "measured_at": "2026-12-13T04:44:48.387Z"
+    }
+  ],
+  "scratchDbs": {
+    "control": "iso02_6db691f2",
+    "knowledge": "iso02k_6db691f2"
+  },
+  "controlPlanePort": 3297,
+  "adminPrivilege": false,
+  "limitations": [
+    "容器运行时是本机 QEMU 虚拟机内的 podman（iso02 连接），不是生产/目标节点上的运行时",
+    "控制面以本地开发主体（dev principal）免请求头调用端点，未经过真实身份与授权链路",
+    "未验证系统防火墙层的网络出站白名单，只验证了容器内 --network none 无法出站这一层"
+  ]
+}

@@ -1,0 +1,136 @@
+[isolated-pg] run=2fdcbed9a0db datadir=D:\ec-isolated-pg\run-2fdcbed9a0db\data port=32359
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+✖ 个案开立后按目录核准提出公共候选：CANDIDATE 落库、个案转 PROPOSED (0.4492ms)
+✖ 本套件验证种子候选（V 回执路径）：passed + CONTENT_CLAIMS → ACTIVE (0.0481ms)
+✖ 绑定：ACTIVE 种子进入固定绑定快照，未激活候选被排除 (0.0287ms)
+✖ adoptionGate：资格不齐拒绝开案；可迁移资格过闸开案 (0.0298ms)
+✖ usage：运行知识使用入账并可按知识回读 (0.0497ms)
+✖ 跨 org：org-a 候选对 org-b 不可见；未声明租户的种子全租户可见 (0.0384ms)
+✖ 撤回：REVOKED 后退出默认检索，不再可见 ACTIVE (0.0314ms)
+✖ 全链 drain（PG 权威面）：个案→工厂挂套件提案→drain V-01/V-02 激活→发布绑定→检索→usage fact→撤回/跨 org 掩蔽 (0.027ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 0
+ℹ fail 8
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2995.4508
+
+✖ failing tests:
+
+test at tests\knowledge-learning-chain.test.ts:81:1
+✖ 个案开立后按目录核准提出公共候选：CANDIDATE 落库、个案转 PROPOSED (0.4492ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:105:1
+✖ 本套件验证种子候选（V 回执路径）：passed + CONTENT_CLAIMS → ACTIVE (0.0481ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:115:1
+✖ 绑定：ACTIVE 种子进入固定绑定快照，未激活候选被排除 (0.0287ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:125:1
+✖ adoptionGate：资格不齐拒绝开案；可迁移资格过闸开案 (0.0298ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:146:1
+✖ usage：运行知识使用入账并可按知识回读 (0.0497ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:157:1
+✖ 跨 org：org-a 候选对 org-b 不可见；未声明租户的种子全租户可见 (0.0384ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:165:1
+✖ 撤回：REVOKED 后退出默认检索，不再可见 ACTIVE (0.0314ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knowledge-learning-chain.test.ts:172:1
+✖ 全链 drain（PG 权威面）：个案→工厂挂套件提案→drain V-01/V-02 激活→发布绑定→检索→usage fact→撤回/跨 org 掩蔽 (0.027ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-participants\tests\knowledge-learning-chain.test.ts:58:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+[pg-budget] databases=2 growthBytes=25260032 reclaimed=0 failed=0
+[isolated-pg] host lease released run=2fdcbed9a0db
+[isolated-pg] cleanup outcome=removed run=2fdcbed9a0db

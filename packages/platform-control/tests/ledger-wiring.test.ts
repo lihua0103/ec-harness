@@ -2,13 +2,14 @@
  *  覆盖：本批发现项按业务键归并成问题、重复投递幂等；没有台账时 issue/observations
  *  返回空而不是编造；业务键声明非法抛既有 APP_ISSUE_BUSINESS_KEYS_INVALID；
  *  未登记的发现项不入账。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { RunFinding } from '../src/service.js';
 import { applyIssueLedgerSchema } from '../src/review/issue-ledger-schema.js';
 import { createLedgerWiring, type LedgerWiring } from '../src/wiring/ledger-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
@@ -22,11 +23,11 @@ const finding = (key: string, patch: Partial<RunFinding> = {}): RunFinding => ({
 });
 
 /** 内存库 + 接线；findings 与 policy 由用例给出，调用方负责 close。 */
-function fixture(options: {
+function fixture(t: TestContext, options: {
   findings?: Record<string, RunFinding[]>;
   policy?: Record<string, Record<string, readonly string[]>>;
-} = {}): { db: DatabaseSync; wiring: LedgerWiring } {
-  const db = new DatabaseSync(':memory:');
+} = {}): { db: PgConnection; wiring: LedgerWiring } {
+  const db = openFixtureDb(t);
   applyIssueLedgerSchema(db);
   const findings = options.findings ?? {};
   const policy = options.policy ?? {};
@@ -38,8 +39,8 @@ function fixture(options: {
   return { db, wiring };
 }
 
-test('本批发现项按业务键归并成问题，重复投递幂等且不重复落库', () => {
-  const { db, wiring } = fixture({
+test('本批发现项按业务键归并成问题，重复投递幂等且不重复落库', (t) => {
+  const { db, wiring } = fixture(t, {
     findings: {
       'run-1': [finding('AE.S01')],
       'run-2': [finding('AE.S01')],
@@ -70,22 +71,22 @@ test('本批发现项按业务键归并成问题，重复投递幂等且不重�
     assert.equal(repeat.duplicate, true);
     assert.equal(wiring.observations('app-1', issueId).length, 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('没有台账时 issue 与 observations 返回空，不编造记录', () => {
-  const { db, wiring } = fixture();
+test('没有台账时 issue 与 observations 返回空，不编造记录', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     assert.equal(wiring.issue('app-none', 'issue-1'), undefined);
     assert.deepEqual(wiring.observations('app-none', 'issue-1'), []);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('业务键声明非法抛既有 APP_ISSUE_BUSINESS_KEYS_INVALID，合法声明原样解析', () => {
-  const { db, wiring } = fixture();
+test('业务键声明非法抛既有 APP_ISSUE_BUSINESS_KEYS_INVALID，合法声明原样解析', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     assert.deepEqual(wiring.parseBusinessKeys(undefined), []);
     assert.deepEqual(wiring.parseBusinessKeys(['subject', 'visit']), ['subject', 'visit']);
@@ -93,12 +94,12 @@ test('业务键声明非法抛既有 APP_ISSUE_BUSINESS_KEYS_INVALID，合法声
     assert.throws(() => wiring.parseBusinessKeys(['']), isPlatformError('APP_ISSUE_BUSINESS_KEYS_INVALID'));
     assert.throws(() => wiring.parseBusinessKeys([1]), isPlatformError('APP_ISSUE_BUSINESS_KEYS_INVALID'));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('本批没有发现项时不建问题，台账保持空', () => {
-  const { db, wiring } = fixture({ policy: { 'app-1': { AE_DISCREPANCY: ['subject'] } } });
+test('本批没有发现项时不建问题，台账保持空', (t) => {
+  const { db, wiring } = fixture(t, { policy: { 'app-1': { AE_DISCREPANCY: ['subject'] } } });
   try {
     const recorded = wiring.recordRunBatch({
       appId: 'app-1', runId: 'run-empty', observedAt: '2026-01-01T00:00:00.000Z',
@@ -107,6 +108,6 @@ test('本批没有发现项时不建问题，台账保持空', () => {
     assert.equal(recorded.duplicate, false);
     assert.equal(wiring.issue('app-1', 'issue-1'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

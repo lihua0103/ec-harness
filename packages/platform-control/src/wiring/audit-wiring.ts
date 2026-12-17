@@ -2,7 +2,7 @@
  *  再把路由请求转给入口。只做装配与转调，不读库、不做判定；鉴权动作仍由路由按 'audit.read'
  *  发起，本模块不旁路。completeness 端口在路由合同之外多带 corrupted（还原不了的损坏行数），
  *  total / ratio 口径不变。http.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { Principal, ResourceScope } from '../policy.js';
 import { listOperationAudit } from '../autonomy/operation-audit-query.js';
 import { auditIntegrityOf } from '../autonomy/audit-integrity.js';
@@ -18,7 +18,7 @@ import {
 
 /** 工厂依赖：库句柄、鉴权函数与时钟；鉴权签名与路由端口同口径，原样透传。 */
 export interface AuditWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   authorize(principal: Principal, action: 'audit.read', resource?: ResourceScope): void;
   now(): string;
 }

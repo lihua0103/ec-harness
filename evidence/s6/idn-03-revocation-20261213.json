@@ -1,0 +1,674 @@
+{
+  "meta": {
+    "startedAt": "2026-12-13T08:29:54.579Z",
+    "scenario": "dvp.produce",
+    "subject": "dev:admin",
+    "platformDevAccountEnvSet": false,
+    "pid": 25612,
+    "node": "v24.23.0"
+  },
+  "strictPreflight": {
+    "ok": true,
+    "count": 0,
+    "rounds": 1
+  },
+  "builds": [
+    {
+      "package": "platform-control",
+      "ok": true
+    },
+    {
+      "package": "platform-knowledge",
+      "ok": true
+    }
+  ],
+  "env": {
+    "rootDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-L75DsG",
+    "defaultRelease": {
+      "appId": "ec.dvp",
+      "version": "0.3.31"
+    },
+    "knowledgeDbName": "idn03k_26024dbb",
+    "controlDbName": "idn03_8810817a"
+  },
+  "work": {
+    "projectId": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+    "workspaceId": "ac1411e1-942c-4b00-880b-9a5450d8ed10",
+    "workId": "3d73c5c3-64d6-4591-9c15-2ed72e817c56",
+    "appId": "ec.dvp",
+    "appVersion": "0.3.31",
+    "workspaceDirectory": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-L75DsG\\workspace",
+    "goal": "合成探针目标：基于工作空间内的合成 DVP 检查单与核查规则清单（fixtures/s1-pilot/dvp 合成夹具），产出 DVP 候选工作簿、规则诊断与用例候选，全部为合成数据。",
+    "fixturesCopied": [
+      "als-structure-sample.json",
+      "protocol-structure-reference.json",
+      "protocol-synthetic.json",
+      "rule-expectations.json",
+      "template-structure-placeholder.json"
+    ]
+  },
+  "formation": {
+    "startStatus": 201,
+    "view": {
+      "scenarioId": "dvp.produce",
+      "planId": "plan-form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f",
+      "planVersion": 1,
+      "maxConcurrency": 4,
+      "degradable": [
+        [
+          "contribute-1",
+          "clinical.dm-lead"
+        ],
+        [
+          "contribute-2",
+          "clinical.dm-programmer"
+        ],
+        [
+          "contribute-3",
+          "clinical.dm-programmer"
+        ],
+        [
+          "contribute-4",
+          "clinical.dm-programmer"
+        ],
+        [
+          "contribute-5",
+          "clinical.dm-programmer"
+        ]
+      ],
+      "cancelRequested": false,
+      "steps": [
+        {
+          "stepId": "contribute-1",
+          "roleId": "clinical.dm",
+          "kind": "contribution",
+          "dependsOn": [
+            "lead"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "contribute-2",
+          "roleId": "clinical.dbd",
+          "kind": "contribution",
+          "dependsOn": [
+            "lead"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "contribute-3",
+          "roleId": "clinical.dbd",
+          "kind": "contribution",
+          "dependsOn": [
+            "lead"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "contribute-4",
+          "roleId": "clinical.stats",
+          "kind": "contribution",
+          "dependsOn": [
+            "lead"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "contribute-5",
+          "roleId": "clinical.medical",
+          "kind": "contribution",
+          "dependsOn": [
+            "lead"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "integrate",
+          "roleId": "clinical.dm-programmer",
+          "kind": "integration",
+          "dependsOn": [
+            "contribute-1",
+            "contribute-2",
+            "contribute-3",
+            "contribute-4",
+            "contribute-5"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "lead",
+          "roleId": "clinical.dm-programmer",
+          "kind": "lead",
+          "dependsOn": [],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        },
+        {
+          "stepId": "review",
+          "roleId": "clinical.qc",
+          "kind": "review",
+          "dependsOn": [
+            "integrate"
+          ],
+          "state": "PENDING",
+          "activeRunId": null,
+          "attempts": 0,
+          "outputRevision": null,
+          "inputRevision": null,
+          "degradedTo": null,
+          "escalationLevel": null
+        }
+      ],
+      "degradations": [],
+      "resolutions": []
+    },
+    "formationId": "form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f",
+    "initiatedBy": "dev:admin"
+  },
+  "snapshots": [
+    {
+      "phase": "v1-active",
+      "snapshot": {
+        "source": "idn03-drill",
+        "capturedAt": "2026-12-13T08:30:40.641Z",
+        "projects": [
+          {
+            "projectId": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+            "members": [
+              {
+                "subjectId": "dev:admin",
+                "state": "active",
+                "effectiveAt": "2026-12-13T08:30:38.641Z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "phase": "v2-revoked",
+      "snapshot": {
+        "source": "idn03-drill",
+        "capturedAt": "2026-12-13T08:30:44.296Z",
+        "projects": [
+          {
+            "projectId": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+            "members": [
+              {
+                "subjectId": "dev:admin",
+                "state": "revoked",
+                "effectiveAt": "2026-12-13T08:30:42.296Z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "phase": "v3-active-regrant",
+      "snapshot": {
+        "source": "idn03-drill",
+        "capturedAt": "2026-12-13T08:39:41.728Z",
+        "projects": [
+          {
+            "projectId": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+            "members": [
+              {
+                "subjectId": "dev:admin",
+                "state": "active",
+                "effectiveAt": "2026-12-13T08:39:40.727Z"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "runs": [
+    {
+      "runId": "fs-19abe68303d67d3f55076fcd7d849610",
+      "goal": "",
+      "state": "UNKNOWN",
+      "states": [
+        "RUNNING",
+        "UNKNOWN"
+      ],
+      "terminalAt": "2026-12-13T08:39:40.773Z",
+      "stateAtRevoke": "STARTING"
+    }
+  ],
+  "sealAttempts": [
+    {
+      "phase": "blocked",
+      "runId": "fs-19abe68303d67d3f55076fcd7d849610",
+      "status": 409,
+      "code": "ACCESS_REVOKED",
+      "state": null,
+      "packageId": null,
+      "detail": "3d73c5c3-64d6-4591-9c15-2ed72e817c56",
+      "responseKeys": [
+        "ok",
+        "code",
+        "detail"
+      ]
+    },
+    {
+      "phase": "released",
+      "runId": "fs-19abe68303d67d3f55076fcd7d849610",
+      "status": 409,
+      "code": "DELIVERY_PACKAGE_NOT_SUCCEEDED",
+      "state": null,
+      "packageId": null,
+      "detail": "UNKNOWN",
+      "responseKeys": [
+        "ok",
+        "code",
+        "detail"
+      ]
+    }
+  ],
+  "raw": {
+    "membershipEvents": [
+      {
+        "sequence": "1",
+        "event_id": "directory:e1d2337688a60384054a8e092b9aa0b4",
+        "kind": "granted",
+        "project_id": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+        "subject_id": "dev:admin",
+        "effective_at": "2026-12-13T08:30:38.641Z",
+        "source": "idn03-drill"
+      },
+      {
+        "sequence": "2",
+        "event_id": "directory:6d8cb1341e4edd286480cececce4e6a1",
+        "kind": "revoked",
+        "project_id": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+        "subject_id": "dev:admin",
+        "effective_at": "2026-12-13T08:30:42.296Z",
+        "source": "idn03-drill"
+      },
+      {
+        "sequence": "3",
+        "event_id": "directory:3bb5ba2184691f5fe77c2e296e31070d",
+        "kind": "granted",
+        "project_id": "7e038e8b-b3d7-4687-87a6-e8bcd393e707",
+        "subject_id": "dev:admin",
+        "effective_at": "2026-12-13T08:39:40.727Z",
+        "source": "idn03-drill"
+      }
+    ],
+    "formationRows": [
+      {
+        "formation_id": "form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f",
+        "work_id": "3d73c5c3-64d6-4591-9c15-2ed72e817c56",
+        "state": "STOPPED",
+        "initiated_by": "dev:admin",
+        "created_at": "2026-12-13T08:30:41.528Z",
+        "updated_at": "2026-12-13T08:30:45.466Z"
+      }
+    ],
+    "auditRows": [
+      {
+        "sequence": "24",
+        "actor": "service:scheduler",
+        "action": "FORMATION_STOPPED_ACCESS_REVOKED",
+        "target": "form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f",
+        "details": "{\"formationId\":\"form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f\",\"initiatedBy\":\"dev:admin\",\"workId\":\"3d73c5c3-64d6-4591-9c15-2ed72e817c56\"}",
+        "created_at": "2026-12-13T08:30:45.467Z"
+      }
+    ],
+    "pumpFailedAtWindow": [],
+    "pumpFailed": [],
+    "stepRunCreated": [
+      {
+        "sequence": "13",
+        "actor": "dev:admin",
+        "action": "FORMATION_STEP_RUN_CREATED",
+        "target": "fs-19abe68303d67d3f55076fcd7d849610",
+        "details": "{\"appId\":\"ec.dvp\",\"appVersion\":\"0.3.31\",\"attempt\":1,\"catalogDigest\":\"a51f8a88d3a397ba43b52839fdf8583d0d09b9680238462536b9c8423c3fd273\",\"formationId\":\"form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f\",\"inputDigest\":\"bab7ba1f471be1a2cfab053a5e2c72b3bd8568a4fc11e824d12d0f6f362aa143\",\"modelAdapter\":\"pi-ai\",\"modelRoute\":\"zai-coding-cn/glm-5.3-flash\",\"modelSelectionId\":\"model.glm-5.3-flash\",\"modelSelectionSource\":\"catalog-default\",\"planDigest\":\"259a4205d8d2cdf1b31e078a8b3026f3f5bcb8e4b473ec6ae4408faa1c52767a\",\"releaseDigest\":\"a80b6cf51cb26f210e699bb0e3c21775e06853b724c23e3e6e6e785f42721155\",\"roleId\":\"clinical.dm-programmer\",\"stepId\":\"lead\",\"workId\":\"3d73c5c3-64d6-4591-9c15-2ed72e817c56\"}",
+        "created_at": "2026-12-13T08:30:43.253Z"
+      }
+    ],
+    "auditActions": [
+      {
+        "action": "APP_DEFAULT_RELEASE_SET",
+        "count": "1"
+      },
+      {
+        "action": "APP_RELEASE_REGISTERED",
+        "count": "4"
+      },
+      {
+        "action": "FORMATION_STARTED",
+        "count": "1"
+      },
+      {
+        "action": "FORMATION_STARTED_WITH_OPTIONAL_GAPS",
+        "count": "1"
+      },
+      {
+        "action": "FORMATION_STEP_RUN_CREATED",
+        "count": "1"
+      },
+      {
+        "action": "FORMATION_STOPPED_ACCESS_REVOKED",
+        "count": "1"
+      },
+      {
+        "action": "INPUT_BASELINE_APPENDED",
+        "count": "1"
+      },
+      {
+        "action": "MODEL_CATALOG_REGISTERED",
+        "count": "1"
+      },
+      {
+        "action": "PROJECT_CREATED",
+        "count": "1"
+      },
+      {
+        "action": "RUN_CLINICAL_ROLE_SELECTION_ABSENT",
+        "count": "1"
+      },
+      {
+        "action": "RUN_DISPATCH",
+        "count": "1"
+      },
+      {
+        "action": "RUN_INPUT_FROZEN",
+        "count": "1"
+      },
+      {
+        "action": "RUN_INPUT_MANIFEST_ABSENT",
+        "count": "1"
+      },
+      {
+        "action": "RUN_KNOWLEDGE_BINDING_FILE_MODE",
+        "count": "1"
+      },
+      {
+        "action": "RUN_KNOWLEDGE_BOUND",
+        "count": "1"
+      },
+      {
+        "action": "RUN_READ_BOUNDARY_NOT_ENFORCED",
+        "count": "1"
+      },
+      {
+        "action": "RUN_RECONCILE_AUTOMATIC",
+        "count": "1"
+      },
+      {
+        "action": "RUN_RECONCILE_UNKNOWN",
+        "count": "1"
+      },
+      {
+        "action": "RUN_ROLE_CREDENTIAL_ISSUED",
+        "count": "1"
+      },
+      {
+        "action": "RUN_STARTED",
+        "count": "1"
+      },
+      {
+        "action": "RUN_TERMINAL_LEARNING_CLOSURE",
+        "count": "1"
+      },
+      {
+        "action": "RUN_UNKNOWN",
+        "count": "1"
+      },
+      {
+        "action": "RUN_WORKER_ASSEMBLY_NOT_CONFIGURED",
+        "count": "1"
+      },
+      {
+        "action": "RUN_WORKER_EXIT_UNPROVEN",
+        "count": "1"
+      },
+      {
+        "action": "WORK_CREATED",
+        "count": "1"
+      },
+      {
+        "action": "WORKSPACE_CREATED",
+        "count": "1"
+      }
+    ]
+  },
+  "cleanup": {
+    "stopped": true,
+    "listeners": {},
+    "rootDirRemoved": true,
+    "dbs": [
+      {
+        "dropped": true,
+        "skipped": false,
+        "db": "idn03_8810817a"
+      },
+      {
+        "dropped": true,
+        "skipped": false,
+        "db": "idn03k_26024dbb"
+      }
+    ],
+    "residualDbs": [],
+    "ownedDirRemoved": true
+  },
+  "error": null,
+  "dialectIssue": false,
+  "finishedAt": "2026-12-13T08:40:04.900Z",
+  "steps": [
+    {
+      "at": "2026-12-13T08:30:30.138Z",
+      "phase": "pg-scratch",
+      "detail": "控制库 idn03_8810817a 知识库 idn03k_26024dbb 已建"
+    },
+    {
+      "at": "2026-12-13T08:30:30.645Z",
+      "phase": "env",
+      "detail": "生成隔离部署到临时目录 C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-run-live-L75DsG"
+    },
+    {
+      "at": "2026-12-13T08:30:32.497Z",
+      "phase": "env",
+      "detail": "等待知识权威服务健康 http://127.0.0.1:4310/health"
+    },
+    {
+      "at": "2026-12-13T08:30:33.222Z",
+      "phase": "env",
+      "detail": "等待控制面健康 http://127.0.0.1:3197/api/health"
+    },
+    {
+      "at": "2026-12-13T08:30:36.358Z",
+      "phase": "env",
+      "detail": "apps[0] 键名：{ appId: string, appVersion: string, state: string, descriptor: { accountability: {…}, appId: string, clinicalRoleTopicHints: {…}, defaultScenario: string, description: string, displayName: string, knowledgePluginId: string, materialRoles: […], resultTypes: […], version: string }, requiredCapabilities: [{…}], runtimeBundleDigest: string, planDigest: string, releaseDigest: string, createdAt: string }"
+    },
+    {
+      "at": "2026-12-13T08:30:36.438Z",
+      "phase": "env",
+      "detail": "默认发布指针已设置 appId=ec.dvp version=0.3.31"
+    },
+    {
+      "at": "2026-12-13T08:30:40.464Z",
+      "phase": "env",
+      "detail": "formation.enabled=true 已补写并重启控制面（同一 store）"
+    },
+    {
+      "at": "2026-12-13T08:30:40.527Z",
+      "phase": "work",
+      "detail": "合成夹具已复制进工作空间：als-structure-sample.json, protocol-structure-reference.json, protocol-synthetic.json, rule-expectations.json, template-structure-placeholder.json"
+    },
+    {
+      "at": "2026-12-13T08:39:40.773Z",
+      "phase": "run-terminal",
+      "detail": "Run fs-19abe68303d67d3f55076fcd7d849610 终态等待：到终态 UNKNOWN（observed=RUNNING→UNKNOWN）"
+    }
+  ],
+  "stateAtRevoke": {
+    "fs-19abe68303d67d3f55076fcd7d849610": "STARTING"
+  },
+  "assertions": [
+    {
+      "id": "PRE-STRICT",
+      "desc": "platform-knowledge/src 下 STRICT; 计数为 0",
+      "expected": "count=0",
+      "observed": "count=0",
+      "pass": true
+    },
+    {
+      "id": "PRE-BUILD",
+      "desc": "platform-control 与 platform-knowledge lib 重建退出码 0",
+      "expected": "both ok",
+      "observed": "platform-control:ok,platform-knowledge:ok",
+      "pass": true
+    },
+    {
+      "id": "ENV-UP",
+      "desc": "知识权威 4310 与控制面 3197 健康且队形开关已开",
+      "expected": "healthy",
+      "observed": "healthy",
+      "pass": true
+    },
+    {
+      "id": "WORK-SETUP",
+      "desc": "建项目/工作空间/工作成功",
+      "expected": "projectId+workId",
+      "observed": "projectId=7e038e8b-b3d7-4687-87a6-e8bcd393e707 workId=3d73c5c3-64d6-4591-9c15-2ed72e817c56",
+      "pass": true
+    },
+    {
+      "id": "GRANT-EVENT-INITIAL",
+      "desc": "快照 v1 同步产出 dev:admin 的 granted 事件",
+      "expected": "granted event present",
+      "observed": "present",
+      "pass": true
+    },
+    {
+      "id": "FORMATION-START",
+      "desc": "POST formation(scenarioId=dvp.produce) 返回 2xx",
+      "expected": "HTTP 201",
+      "observed": "HTTP 201",
+      "pass": true
+    },
+    {
+      "id": "FORMATION-INITIATOR",
+      "desc": "队形 initiated_by 与目录快照主体一致（本地替身 dev:admin）",
+      "expected": "dev:admin",
+      "observed": "dev:admin",
+      "pass": true
+    },
+    {
+      "id": "INFLIGHT-WINDOW",
+      "desc": "撤权前 ≥1 条 fs-* 步骤 Run 已建未终（QUEUED/PENDING/STARTING/RUNNING）",
+      "expected": ">=1 in-flight",
+      "observed": "1 in-flight of 1 step runs",
+      "pass": true
+    },
+    {
+      "id": "REVOKE-EVENT",
+      "desc": "membership_channel_events 出现 dev:admin 的 revoked 事件",
+      "expected": "revoked event present",
+      "observed": "present",
+      "pass": true
+    },
+    {
+      "id": "FORMATION-STOPPED",
+      "desc": "队形被封存为 STOPPED",
+      "expected": "STOPPED",
+      "observed": "STOPPED",
+      "pass": true
+    },
+    {
+      "id": "RUN-TERMINAL",
+      "desc": "撤权后 QUEUED/PENDING Run → CANCELLED，STARTING/RUNNING 做完到终态",
+      "expected": "rules hold",
+      "observed": "runs=1 queuedCancelled=true(0) runningFinished=true(1)",
+      "pass": true
+    },
+    {
+      "id": "AUDIT-ROW",
+      "desc": "audit_events 有 FORMATION_STOPPED_ACCESS_REVOKED 且 details 带 workId/initiatedBy",
+      "expected": "row with details",
+      "observed": "target=form-ee7e4b55-77d3-4550-8cc7-66ca85860c7f detailsOk=true",
+      "pass": true
+    },
+    {
+      "id": "SEAL-BLOCKED",
+      "desc": "撤权后封包被拦（HTTP 409 + code=ACCESS_REVOKED）",
+      "expected": "409 ACCESS_REVOKED",
+      "observed": "409 ACCESS_REVOKED",
+      "pass": true
+    },
+    {
+      "id": "REGRANT-EVENT",
+      "desc": "重新授权产出比 revoked 更晚生效的 granted 事件",
+      "expected": "granted event later than revoked",
+      "observed": "present",
+      "pass": true
+    },
+    {
+      "id": "SEAL-GATE-OPENED",
+      "desc": "重新授权后封包不再被撤权门拦截（code≠ACCESS_REVOKED）",
+      "expected": "gate opened",
+      "observed": "409 DELIVERY_PACKAGE_NOT_SUCCEEDED",
+      "pass": true
+    },
+    {
+      "id": "SEAL-SEALED",
+      "desc": "重新授权后封包 SEALED，或到达 run 侧结构校验（DELIVERY_PACKAGE_NOT_SUCCEEDED，代码依据 packages/platform-control/src/service.ts:4057）",
+      "expected": "201 SEALED or DELIVERY_PACKAGE_NOT_SUCCEEDED",
+      "observed": "409 DELIVERY_PACKAGE_NOT_SUCCEEDED detail=UNKNOWN",
+      "pass": true
+    },
+    {
+      "id": "FORMATION-NOT-RESUMED",
+      "desc": "重新授权后队形保持 STOPPED 不自动恢复",
+      "expected": "still STOPPED",
+      "observed": "STOPPED",
+      "pass": true
+    }
+  ]
+}

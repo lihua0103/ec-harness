@@ -2,7 +2,7 @@
  *  本文件只建表；读写口在 scenario-catalog.ts。DDL 风格与其它 schema 文件一致
  *  （CHECK 封闭状态域 + 复合主键；STRICT 已去掉：SQLite 专有，PG 不支持），全部 CREATE TABLE IF NOT EXISTS，
  *  重复执行无副作用。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** 两张表的 DDL 原文（含一条查询索引），由 applyScenarioCatalogSchema 执行。 */
 export const SCENARIO_CATALOG_SCHEMA_DDL = `
@@ -31,6 +31,6 @@ export const SCENARIO_CATALOG_SCHEMA_DDL = `
 `;
 
 /** 在事务内执行两张表的 CREATE TABLE IF NOT EXISTS 与查询索引。副作用：可能建表建索引。 */
-export function applyScenarioCatalogSchema(db: DatabaseSync): void {
+export function applyScenarioCatalogSchema(db: PgConnection): void {
   db.exec(SCENARIO_CATALOG_SCHEMA_DDL);
 }

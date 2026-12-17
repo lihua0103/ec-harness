@@ -72,7 +72,7 @@ test('the same trusted event delivered twice yields one case and one projection 
     });
     assert.equal(legacy.outcome, 'CANDIDATE');
     withLegacyStore(path, (store) =>
-      assert.throws(() => store.recordProjection(legacy), /UNIQUE|PRIMARY|constraint/i),
+      assert.throws(() => store.recordProjection(legacy), (error) => error.code === '23505'),
     );
     assert.equal(service.listProjections(ctx).length, 2, '重复投递不得产生新台账行');
   } finally {

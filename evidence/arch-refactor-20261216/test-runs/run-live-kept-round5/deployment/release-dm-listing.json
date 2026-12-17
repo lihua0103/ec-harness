@@ -1,0 +1,203 @@
+{
+  "clinicalRoles": {
+    "version": "1",
+    "roles": [
+      {
+        "id": "clinical.dbd",
+        "version": "1.0.0",
+        "topics": [
+          "database-design",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.database-design"
+        ],
+        "priority": 100,
+        "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.dm",
+        "version": "1.0.0",
+        "topics": [
+          "review",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.review",
+          "clinical.data-management"
+        ],
+        "priority": 100,
+        "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.medical",
+        "version": "1.0.0",
+        "topics": [
+          "medical-review",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.medical-review"
+        ],
+        "priority": 100,
+        "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.pm",
+        "version": "1.0.0",
+        "topics": [
+          "project-management",
+          "delivery"
+        ],
+        "capabilities": [
+          "clinical.project-management"
+        ],
+        "priority": 100,
+        "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.stats",
+        "version": "1.0.0",
+        "topics": [
+          "analysis",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.statistics",
+          "clinical.review"
+        ],
+        "priority": 100,
+        "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      }
+    ],
+    "requirements": [
+      {
+        "pluginId": "dm-listing",
+        "id": "clinical.dbd",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "dm-listing",
+        "id": "clinical.dm",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "dm-listing",
+        "id": "clinical.medical",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "dm-listing",
+        "id": "clinical.stats",
+        "version": "1.0.0"
+      }
+    ],
+    "digest": "8ef2c7a7373b51f2000927ebe1cd17576f4ad839c863867b3d1cca17f1fbeaf9"
+  },
+  "descriptor": {
+    "appId": "ec.listing",
+    "version": "0.2.12",
+    "displayName": "Listing 开发与复跑",
+    "description": "根据项目需求、ALS 和数据开发或修改 Listing 程序，检查结果，并在更换数据后继续同一项工作。",
+    "listingTypes": [
+      "Manual",
+      "Medical",
+      "PK",
+      "Report"
+    ],
+    "materialRoles": [
+      "需求说明",
+      "ALS / 数据结构",
+      "数据批次",
+      "已有程序（可选）"
+    ],
+    "resultTypes": [
+      "程序",
+      "Listing 结果",
+      "检查证据"
+    ],
+    "knowledgePluginId": "dm-listing",
+    "clinicalRoleTopicHints": {
+      "als_form_visit_matrix": [
+        "database-design",
+        "data-management"
+      ],
+      "protocol_schedule_table": [
+        "review",
+        "data-management"
+      ],
+      "listing_output": [
+        "review",
+        "analysis"
+      ],
+      "summary_report": [
+        "project-management",
+        "delivery"
+      ]
+    },
+    "defaultScenario": "listing.produce",
+    "accountability": {
+      "businessOwner": "clinical.dm",
+      "capabilityLimits": [
+        "输入限于需求说明、ALS/数据结构、数据批次与已有程序",
+        "输出限于程序、Listing 结果与检查证据",
+        "开发与修改、换批复跑沿用同一 Listing 工作的定义"
+      ],
+      "acceptanceSamples": [
+        "plugins/dm-listing/tests/core.test.ts",
+        "plugins/dm-listing/tests/integration.test.ts",
+        "plugins/dm-listing/tests/comparison.test.ts"
+      ]
+    }
+  },
+  "requiredCapabilities": [
+    {
+      "capabilityId": "ec.listing.develop",
+      "version": "1.0.0"
+    }
+  ],
+  "providers": [
+    {
+      "capabilityId": "ec.listing.develop",
+      "version": "1.0.0",
+      "pluginId": "ec-clinical-dm-listing",
+      "pluginVersion": "0.2.12",
+      "artifactDigest": "bcf802da755f61ad96bc171014273a717e94a791b78de7306a9e7567412335f9",
+      "protocolVersion": "1",
+      "inputSchemaVersion": "1",
+      "outputSchemaVersion": "1",
+      "dependencies": []
+    }
+  ],
+  "runtimeBundleDigest": "d0c1ba63738d20fd36520c15725c8ff3c770affb01cca1ad2bc9c9a748878d84"
+}

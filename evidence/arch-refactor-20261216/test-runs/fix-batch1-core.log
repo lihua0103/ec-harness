@@ -1,0 +1,89 @@
+[isolated-pg] run=d3ad91136c40 datadir=D:\ec-isolated-pg\run-d3ad91136c40\data port=42213
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:09.256Z","engine":"postgresql","enabled":false}
+✔ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (16648.8223ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:17.545Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (6791.8623ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:28.333Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (11722.9353ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:42.524Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (14022.1292ms)
+[pg-budget] databases=7 growthBytes=173625344 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:52.963Z","engine":"postgresql","enabled":false}
+✔ a trusted enterprise scope binds only its org/region records into the Run snapshot (11399.1199ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:04.604Z","engine":"postgresql","enabled":false}
+✔ local mode keeps the explicit standalone binding without tenant claims (11462.5295ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:16.236Z","engine":"postgresql","enabled":false}
+✔ an app without a knowledge domain never demands the enterprise scope (10969.7129ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:27.205Z","engine":"postgresql","enabled":false}
+✔ an enterprise deployment still binds its org to a no-knowledge-domain run without demanding a scope (11075.0888ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:37.908Z","engine":"postgresql","enabled":false}
+✔ a no-knowledge-domain run is refused as escalation when the principal claims another org than the deployment (10338.384ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:40.549Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:40.943Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:16:40.957Z","source":"host_restarted","runId":"7747b453-6c9d-4e49-83f1-4d374d247af1","launchId":"worker-7747b453-6c9d-4e49-83f1-4d374d247af1-69840252-ea4c-4e9a-b638-36123951276b"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:16:40.970Z","runId":"7747b453-6c9d-4e49-83f1-4d374d247af1","launchId":"worker-7747b453-6c9d-4e49-83f1-4d374d247af1-69840252-ea4c-4e9a-b638-36123951276b","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (2120.8377ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:16:42.732Z","engine":"postgresql","enabled":false}
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (1730.6874ms)
+✔ 全字段齐备的夹具：八段全 PRESENT，completeness.missing 为空 (3.7165ms)
+✔ 八段各一条缺项夹具得到规定的状态与原因码 (3.7627ms)
+✔ 缺项段的 completeness 只列非 PRESENT 的段，保持 1–8 顺序 (0.3241ms)
+✔ roles 的 judgmentRevision 按 roleId 对上，对不上为 null (0.3295ms)
+✔ 降级异常记录只列 degradedTo 非空的步骤，且始终给出 (0.3166ms)
+✔ provenanceGate 四种：全 PRESENT 授予、要求段缺项不授予、记录不存在不授予、不要求的段缺项仍授予 (1.0546ms)
+✔ 装配证据只有对象而四个摘要不齐时不算 PRESENT，按派发与否落到 NOT_RUN 或 UNKNOWN (0.2371ms)
+✔ 对象字段留成 undefined 时不抛 TypeError，按该段规则给状态 (0.3321ms)
+✔ NaN 与无穷不算已给：attempt 与 consumedThrough 按未观察到处理 (0.2439ms)
+✔ 登记后可按候选重建来源链；同键重复登记 revision 递增并覆盖 body (2313.4633ms)
+✔ 来源事实取不到抛 RUN_NOT_FOUND；未登记抛 NOT_FOUND；未授权先抛 (816.5611ms)
+✔ matchCandidateProvenanceRoute：方法与路径分段决定 op，非本路由返回 null (0.3402ms)
+✔ 路由：200 透传来源链、未授权抛错、没有记录抛 NOT_FOUND、路径参数解码失败按入参非法 (646.2861ms)
+✔ 登记在调用方已开的事务里沿用其事务、不报错，出错时原始错误不被回滚错误盖掉 (978.3007ms)
+✔ revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象 (1566.06ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:14:59.350Z","engine":"postgresql","enabled":false}
+✔ 未注入候选修订来源时，绑定不存在的修订仍成功落库 (3870.9605ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:03.085Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定已登记修订的发现通过校验并落库 (3495.0017ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:15:06.404Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库 (3217.6675ms)
+✔ schema 模式：默认策略返回应用库连接串 + 唯一 options search_path，schema 为 ecctlx_p_ + 24 hex (5.9132ms)
+✔ schema 模式：:memory: 派生 ecctlx_p_mem_<uuid12>_<pid> 随机 schema (4.8164ms)
+✔ clone 模式：EC_TEST_CONTROL_FACADE=clone 回到派生库名，连接串不带 query (2.6496ms)
+✔ clone 模式：EC_TEST_CONTROL_FACADE 非法取值按 schema 处理，不抛错 (1.6854ms)
+✔ 显式绑定：EC_CLINICAL_PG_DB_MAP 命中时结果与原 clone 路径一致 (0.4653ms)
+✔ 非测试进程（无任何测试信号）放行：生产直连行为不变，不校验不读盘 (2.4807ms)
+✔ 测试进程缺本轮运行器 env：拒绝（fail-closed，绝不连共享 PG） (1.2835ms)
+✔ NODE_TEST_CONTEXT / --test / 测试文件入口任一信号都按测试进程处理 (1.3458ms)
+✔ 连接串指向别的实例/端口/库：拒绝连接覆盖 (2.4394ms)
+✔ 管理库 postgres 也是本轮合法目标 (1.1343ms)
+✔ PlatformStore 派生控制库（CONTROL_DB_PREFIX 前缀）本轮放行；同 host:port 族外库名仍拒绝 (0.7672ms)
+✔ 旧宽前缀库名（ecctl_ 开头的测试自建库族）随围栏收窄一并拒绝 (0.4616ms)
+✔ query 只允许单个 options=-c search_path=<合同内 schema 名>，其余一律拒绝 (2.6596ms)
+✔ 本轮 URL + 三标记同轮：放行（含合法 search_path） (0.6378ms)
+✔ search_path 合法形状逐一放行：门面稳定 schema、门面 :memory: schema、夹具 schema (0.9193ms)
+✔ search_path 非合同形状一律拒绝：public、族外前缀 ecctls_、门面位数不对、两个 query 参数 (0.6169ms)
+✔ 归属标记串轮 / host lease 串轮或缺失 / 身份标记目录不属于本轮：一律拒绝 (0.872ms)
+✔ PgConnection：自定义 mock bridge 不受围栏影响（构造行为不变） (0.3211ms)
+✔ PgConnection：测试进程真实 bridge 在构造（连库）之前即被拦截，不产生 worker (8.3091ms)
+✔ 两个并行夹具的同名表互不可见，各自只读到自己的行 (2883.6987ms)
+✔ 事务型失败回滚零残留；提交型失败收尾只记回收候选不删除，哨兵原样、物理库相对基线不删 (3936.6661ms)
+✔ 提交型夹具重开同一库仍能读到，重建连接 current_schema 仍是目标，事务型重开被拒 (2067.4632ms)
+✔ 语句异常后仍能 close 并入回收候选；归属漂移在 close 上抛且候选已记账 (2145.6314ms)
+✔ 延迟删库清单写失败必须上抛：记账丢失=资源泄漏，不得静默吞错 (1.1327ms)
+✔ schema 作用域连接串以 ?options= 查询收尾，连上即目标 schema 且默认 DDL 已灌入 (5539.6522ms)
+✔ schemaFiles 传空数组建空 schema：连上即目标 schema 且表数为 0 (1324.6101ms)
+✔ 统一物理库入口：本轮库族随机名可直接连上，返回连接串与库名一致 (3317.481ms)
+ℹ tests 56
+ℹ suites 0
+ℹ pass 56
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 118217.3551
+[pg-budget] databases=12 growthBytes=305176576 reclaimed=0 failed=0
+[isolated-pg] host lease released run=d3ad91136c40
+[isolated-pg] cleanup outcome=removed run=d3ad91136c40

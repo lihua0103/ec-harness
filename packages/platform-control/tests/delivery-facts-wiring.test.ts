@@ -2,16 +2,16 @@
  *  存在性适配器。覆盖：未匹配路径返回 null；匹配路径返回 { status, body }；
  *  facts.get 的逐轴完备性与响应无总体结论字段；byAxis 缺 state 抛 DELIVERY_FACT_QUERY_INVALID；
  *  fromPackageGet 只映射 packageId 与 state。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { DeliveryPackageState } from '../src/store.js';
 import { applyDeliveryFactsSchema } from '../src/delivery/delivery-facts-schema.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   createDeliveryFactsWiring,
   fromPackageGet,
@@ -24,14 +24,12 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 临时目录里自建库 + 两个合成交付包；now 每次前进一秒，鉴权动作记下来备查。 */
-const openWiring = (states: Record<string, DeliveryPackageState> = {}): {
+const openWiring = (t: TestContext, states: Record<string, DeliveryPackageState> = {}): {
   wiring: DeliveryFactsWiring;
-  root: string;
   actions: string[];
   close(): void;
 } => {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-delivery-facts-wiring-'));
-  const db = new DatabaseSync(join(root, 'facts.sqlite'));
+  const db = openFixtureDb(t, 'dfw');
   applyDeliveryFactsSchema(db);
   const packages = new Map<string, DeliveryPackageState>([
     ['pkg-1', states['pkg-1'] ?? 'SEALED'],
@@ -52,19 +50,17 @@ const openWiring = (states: Record<string, DeliveryPackageState> = {}): {
   });
   return {
     wiring,
-    root,
     actions,
     close: () => {
-      db.close();
-      rmSync(root, { recursive: true, force: true });
+      closeFixtureDb(db);
     },
   };
 };
 
 const bodyOf = (value: unknown) => async () => value;
 
-test('未匹配路径返回 null，匹配路径返回 { status, body }', async () => {
-  const opened = openWiring();
+test('未匹配路径返回 null，匹配路径返回 { status, body }', async (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     // 不是交付事实路由：方法与路径都不匹配，返回 null 交回挂接方。
@@ -98,8 +94,8 @@ test('未匹配路径返回 null，匹配路径返回 { status, body }', async (
   }
 });
 
-test('facts.get 逐轴完备性，响应不含总体结论字段', async () => {
-  const opened = openWiring();
+test('facts.get 逐轴完备性，响应不含总体结论字段', async (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     await wiring.handle(
@@ -138,8 +134,8 @@ test('facts.get 逐轴完备性，响应不含总体结论字段', async () => {
   }
 });
 
-test('byAxis 缺 state 抛 DELIVERY_FACT_QUERY_INVALID，给 state 时返回分页', async () => {
-  const opened = openWiring();
+test('byAxis 缺 state 抛 DELIVERY_FACT_QUERY_INVALID，给 state 时返回分页', async (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     await wiring.handle(
@@ -165,7 +161,7 @@ test('byAxis 缺 state 抛 DELIVERY_FACT_QUERY_INVALID，给 state 时返回分�
   }
 });
 
-test('fromPackageGet 只映射 packageId 与 state，未命中保持 undefined', () => {
+test('fromPackageGet 只映射 packageId 与 state，未命中保持 undefined', (t) => {
   // 记录带其余列（store 的 packageGet 形状），适配器只取两列。
   const records: Record<string, { packageId: string; state: DeliveryPackageState; workId: string }> = {
     'pkg-1': { packageId: 'pkg-1', state: 'WITHDRAWN', workId: 'w-1' },

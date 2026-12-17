@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
 import { listOperationAudit } from '../src/autonomy/operation-audit-query.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 /** 建一个带 schema 的临时库并开一条独立读写连接；测试结束由调用方清理。 */
-async function fixture(t: any): Promise<{ db: DatabaseSync }> {
+async function fixture(t: any): Promise<{ db: PgConnection }> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-operation-audit-'));
   const path = join(root, 'control.sqlite');
   const store = new PlatformStore(path);
-  const db = new DatabaseSync(path, { allowExtension: false });
+  const db = store.db;
   t.after(() => {
-    db.close();
+    
     store.close();
     return rm(root, { recursive: true, force: true });
   });
@@ -22,13 +22,13 @@ async function fixture(t: any): Promise<{ db: DatabaseSync }> {
 }
 
 /** 追加一条审计行：action / target / details 由调用方指定，序号由库内 AUTOINCREMENT 分配。 */
-const appendAudit = (db: DatabaseSync, action: string, target: string, details: unknown = {}): void => {
+const appendAudit = (db: PgConnection, action: string, target: string, details: unknown = {}): void => {
   db.prepare('INSERT INTO audit_events(actor,action,target,details,created_at) VALUES(?,?,?,?,?)')
     .run('clinical.dm', action, target, JSON.stringify(details), '2026-12-10T00:00:00.000Z');
 };
 
 /** 三个动作、两个目标交错的六行夹具：序号 1..6 依次为下面三组循环两轮。 */
-const seedMixed = (db: DatabaseSync): void => {
+const seedMixed = (db: PgConnection): void => {
   appendAudit(db, 'PROJECT_CREATED', 'project-a');
   appendAudit(db, 'PROJECT_CREATED', 'project-b');
   appendAudit(db, 'APP_RELEASED', 'project-a');

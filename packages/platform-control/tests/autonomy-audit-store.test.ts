@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   autonomyAuditAppend,
   autonomyAuditGet,
@@ -32,7 +32,7 @@ test('appending an audit fact returns increasing sequences and null columns stay
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         const first = autonomyAuditAppend(db, auditRecord('evt-1'));
         const second = autonomyAuditAppend(db, auditRecord('evt-2', { tenantId: 'tenant-1' }));
@@ -42,7 +42,7 @@ test('appending an audit fact returns increasing sequences and null columns stay
         assert.deepEqual(autonomyAuditGet(db, 'evt-1'), { ...auditRecord('evt-1'), sequence: first });
         assert.equal(autonomyAuditGet(db, 'evt-missing'), undefined);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -58,15 +58,15 @@ test('a replayed event_id writes no second row and returns the existing sequence
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         const first = autonomyAuditAppend(db, auditRecord('evt-1', { outcome: 'allowed' }));
         const replay = autonomyAuditAppend(db, auditRecord('evt-1', { outcome: 'denied' }));
         assert.equal(replay, first);
         assert.equal(autonomyAuditGet(db, 'evt-1')?.outcome, 'allowed');
-        assert.equal(db.prepare('SELECT COUNT(*) AS count FROM autonomy_audit_events').get()?.count, 1);
+        assert.equal(Number(db.prepare('SELECT COUNT(*) AS count FROM autonomy_audit_events').get()?.count), 1);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -82,7 +82,7 @@ test('listing orders by sequence descending and filters at as a closed interval'
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         autonomyAuditAppend(db, auditRecord('evt-early', { at: '2026-01-01T00:00:00.000Z' }));
         autonomyAuditAppend(db, auditRecord('evt-mid', { at: '2026-01-02T00:00:00.000Z' }));
@@ -102,7 +102,7 @@ test('listing orders by sequence descending and filters at as a closed interval'
           ['evt-late', 'evt-mid'],
         );
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -118,7 +118,7 @@ test('listing by trace and event type narrows to matching facts', () => {
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         autonomyAuditAppend(db, auditRecord('evt-1', { traceId: 'trace-1', eventType: 'AUTONOMY_DECISION' }));
         autonomyAuditAppend(db, auditRecord('evt-2', { traceId: 'trace-1', eventType: 'STOP_RAISED' }));
@@ -132,7 +132,7 @@ test('listing by trace and event type narrows to matching facts', () => {
         );
         assert.deepEqual(autonomyAuditList(db, { eventType: 'NONE', limit: 10 }), []);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();

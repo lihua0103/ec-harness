@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
 import {
   orchestrationPlanActive,
@@ -15,7 +14,6 @@ import {
 } from '../src/orchestration-plan-store.js';
 
 /** 独立写连接：PlatformStore 负责建表，模块函数直接收这条连接。 */
-const writable = (path: string): DatabaseSync => new DatabaseSync(path, { allowExtension: false });
 
 const planRecord = (
   version: number,
@@ -40,7 +38,7 @@ test('plans round-trip with nullable columns and list in ascending version order
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       orchestrationPlanInsert(db, planRecord(2, { parentVersion: 1, changeReason: '扩半步' }));
       orchestrationPlanInsert(db, planRecord(1));
@@ -55,7 +53,7 @@ test('plans round-trip with nullable columns and list in ascending version order
       assert.deepEqual(orchestrationPlanList(db, 'work-1').map((plan) => plan.version), [1, 2]);
       assert.deepEqual(orchestrationPlanList(db, 'work-absent'), []);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -68,7 +66,7 @@ test('the active plan is the highest ACTIVE version and ignores other statuses',
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       orchestrationPlanInsert(db, planRecord(1, { status: 'SUPERSEDED' }));
       orchestrationPlanInsert(db, planRecord(2));
@@ -79,7 +77,7 @@ test('the active plan is the highest ACTIVE version and ignores other statuses',
       assert.equal(orchestrationPlanActive(db, 'work-2')?.version, 9);
       assert.equal(orchestrationPlanActive(db, 'work-absent'), undefined);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -92,13 +90,13 @@ test('a duplicate (planId, version) is rejected by the primary key', () => {
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       orchestrationPlanInsert(db, planRecord(1));
       assert.throws(() => orchestrationPlanInsert(db, planRecord(1)), /UNIQUE/);
       assert.equal(orchestrationPlanList(db, 'work-1').length, 1);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -111,7 +109,7 @@ test('status CAS only applies when the current status equals the expectation', (
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       orchestrationPlanInsert(db, planRecord(1));
       // 期望值不符（当前 ACTIVE，期望 SUPERSEDED）时不改，返回 false。
@@ -124,7 +122,7 @@ test('status CAS only applies when the current status equals the expectation', (
       assert.equal(orchestrationPlanStatusSet(db, 'plan-1', 1, 'ACTIVE', 'ACTIVE'), false);
       assert.equal(orchestrationPlanStatusSet(db, 'plan-1', 2, 'ACTIVE', 'ACTIVE'), false);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {

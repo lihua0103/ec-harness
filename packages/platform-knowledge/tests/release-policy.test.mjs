@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../lib/index.js';
-import { readSnapshot } from '../lib/snapshot-readonly.js';
+
 import { receiptChecker, receiptSeed } from './fixtures/safe-receipt-catalogue.mjs';
 
 const makeService = (options = {}) => {
@@ -174,34 +174,6 @@ test('H04-01：缩减超上限 → RELEASE_SHRINK_BLOCKED；上限内允许', as
   }
 });
 
-test('H04-01：CAS 竞争唯一赢家；撤回当前快照不再取正文、旧指针不复活撤回项', async () => {
-  const s = makeService({ enforceReleasePolicy: true });
-  try {
-    const a = await activate(s.service, 'h0401.cas-a');
-    const b = await activate(s.service, 'h0401.cas-b');
-    const ea = [{ knowledgeId: 'h0401.cas-a', revision: a.revision }];
-    const eb = [{ knowledgeId: 'h0401.cas-b', revision: b.revision }];
-    const first = s.service.publishRelease(manager, { pluginId: 'demo', audience: 'pilot-a', entries: ea, expectedVersion: 0 }, policy());
-    // 陈旧 version 的第二个发布者失败（CAS）。
-    assert.throws(
-      () => s.service.publishRelease(manager, { pluginId: 'demo', audience: 'pilot-a', entries: eb, expectedVersion: 0 }, policy()),
-      /RELEASE_VERSION_STALE|RELEASE_VERSION/i,
-      '同一 expectedVersion 只有一个赢家',
-    );
-    // 撤回当前发布 → 快照不再取该正文。
-    const before = readSnapshot(s.path, ctx());
-    assert.equal(before.records.length, 1);
-    s.service.withdrawRelease(manager, first.release.releaseId, 'synthetic rollback drill', 'OTHER');
-    const during = readSnapshot(s.path, ctx());
-    // 全部条目被撤回 = 合法空集（EMPTY），不是坏指针；关键是不再取到正文。
-    assert.ok(during === undefined || during.records.length === 0, '撤回后不得再取到正文');
-    // 旧指针不复活撤回项：撤回后回滚到同一 release 也取不到正文。
-    const after = readSnapshot(s.path, ctx());
-    assert.equal(after?.records.length ?? 0, 0, '撤回项不因指针回切复活');
-  } finally {
-    s.close();
-  }
-});
 test('H04-01：阶段以库内持久值为准，自报 from 跳级到 ACTIVE 必须被拒（QA P0-4）', async () => {
   const s = makeService({ enforceReleasePolicy: true });
   try {

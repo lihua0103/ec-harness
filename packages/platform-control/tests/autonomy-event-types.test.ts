@@ -1,8 +1,7 @@
 // AUT-10：四类自主审计事件（自动放行、自动激活、自动升档、自动降级）的写入与按类型检索；
 // 未知 type 被统一写入器拒绝且零写入。落库复用既有 autonomy_audit_events 只追加表。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import {
   AUTONOMY_DECISION_EVENT_TYPES,
@@ -12,11 +11,13 @@ import {
   type AutonomyEventPayload,
 } from '../src/autonomy/autonomy-audit-events.js';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const AT = '2026-12-11T00:00:00.000Z';
 
-const db = (): DatabaseSync => {
-  const connection = new DatabaseSync(':memory:');
+const db = (t: TestContext): PgConnection => {
+  const connection = openFixtureDb(t);
   applyAutonomySchema(connection);
   return connection;
 };
@@ -33,15 +34,15 @@ const payload = (traceId: string): AutonomyEventPayload => ({
   object: { kind: 'run', id: 'run-1', version: 'rev-1' },
 });
 
-test('四类事件类型封闭清单与运行时枚举一致', () => {
+test('四类事件类型封闭清单与运行时枚举一致', (t) => {
   assert.deepEqual(
     [...AUTONOMY_DECISION_EVENT_TYPES],
     ['AUTO_RELEASE', 'AUTO_ACTIVATION', 'AUTO_UPGRADE', 'AUTO_DOWNGRADE'],
   );
 });
 
-test('recordAutonomyEvent 对四类各写入一条，并可按类型逐条查回', () => {
-  const connection = db();
+test('recordAutonomyEvent 对四类各写入一条，并可按类型逐条查回', (t) => {
+  const connection = db(t);
   try {
     for (const type of AUTONOMY_DECISION_EVENT_TYPES) {
       const sequence = recordAutonomyEvent(connection, type, payload(`trace:${type}`), 'runtime-agent-1');
@@ -56,12 +57,12 @@ test('recordAutonomyEvent 对四类各写入一条，并可按类型逐条查回
       assert.deepEqual(rows[0]!.event.evidenceRefs, ['artifact:dvp-candidate@rev-1']);
     }
   } finally {
-    connection.close();
+    closeFixtureDb(connection);
   }
 });
 
-test('四类合计检索返回全部四条，且与按类型检索同口径', () => {
-  const connection = db();
+test('四类合计检索返回全部四条，且与按类型检索同口径', (t) => {
+  const connection = db(t);
   try {
     for (const type of AUTONOMY_DECISION_EVENT_TYPES) {
       recordAutonomyEvent(connection, type, payload(`trace:${type}`), 'runtime-agent-1');
@@ -73,12 +74,12 @@ test('四类合计检索返回全部四条，且与按类型检索同口径', ()
       [...AUTONOMY_DECISION_EVENT_TYPES].sort(),
     );
   } finally {
-    connection.close();
+    closeFixtureDb(connection);
   }
 });
 
-test('未知 type 被 recordAutonomyEvent 拒绝且零写入', () => {
-  const connection = db();
+test('未知 type 被 recordAutonomyEvent 拒绝且零写入', (t) => {
+  const connection = db(t);
   try {
     assert.throws(
       () => recordAutonomyEvent(connection, 'AUTO_DISPOSITION', payload('trace:bad'), 'runtime-agent-1'),
@@ -90,18 +91,18 @@ test('未知 type 被 recordAutonomyEvent 拒绝且零写入', () => {
     );
     assert.equal(countAutonomyDecisionEvents(connection), 0);
   } finally {
-    connection.close();
+    closeFixtureDb(connection);
   }
 });
 
-test('同一事件重放不写第二行，返回既有 sequence', () => {
-  const connection = db();
+test('同一事件重放不写第二行，返回既有 sequence', (t) => {
+  const connection = db(t);
   try {
     const first = recordAutonomyEvent(connection, 'AUTO_RELEASE', payload('trace:1'), 'runtime-agent-1');
     const replay = recordAutonomyEvent(connection, 'AUTO_RELEASE', payload('trace:1'), 'runtime-agent-1');
     assert.equal(replay, first);
     assert.equal(countAutonomyDecisionEvents(connection, 'AUTO_RELEASE'), 1);
   } finally {
-    connection.close();
+    closeFixtureDb(connection);
   }
 });

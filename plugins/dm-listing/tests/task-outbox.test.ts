@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readFile,unlink} from 'node:fs/promises';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {TaskStore} from '../src/storage.ts';
+import {TaskStore,resetTaskStoreCache} from '../src/storage.ts';
 import {TaskStateOutbox,TASK_STATE_KIND} from '../src/task-outbox.ts';
 
 test('task state changes are journaled as outbox events',async()=>{
@@ -31,7 +31,8 @@ test('a lost cache is rebuilt from the journal and stays owner-scoped',async()=>
     first.save('task-1',1,'v2','UPDATE');
     first.save('task-2',0,'other','CREATE');
     first.close();
-    for(const suffix of ['','-wal','-shm']) await unlink(join(root,`tasks.sqlite${suffix}`)).catch(()=>{});
+    // 旧版此处删除 tasks.sqlite/-wal/-shm 文件；PG 缓存改为清空派生命名空间两张表，由下次构造从工件重建。
+    resetTaskStoreCache(root);
     const rebuilt=new TaskStore(root,'owner-a');
     const other=new TaskStore(root,'owner-b');
     try{

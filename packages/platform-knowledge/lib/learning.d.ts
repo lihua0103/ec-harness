@@ -1,6 +1,18 @@
 import type { HygieneHits } from './hygiene.js';
 import type { KnowledgeForm } from './consumption/form-promotion.js';
 export type LearningCaseStatus = 'PENDING' | 'NO_REUSABLE' | 'PROPOSED' | 'CONFLICT';
+/** WP-B：correction / review.commented 信号的受控语义段（与控制面事件合同同界：
+ *  note ≤2000 且 trim 非空；evidence.runId 必须与来源事件顶层 runId 一致）。 */
+export interface LearningCaseEventSemantics {
+    note: string;
+    evidence: {
+        runId: string;
+        correctionId?: string;
+        reviewId?: string;
+        artifactDigest?: string;
+        inputDigest?: string;
+    };
+}
 /** 个案来源事件：与投影台账同一套标识（真实事件，不由模型自报）。 */
 export interface LearningCaseSourceEvent {
     eventId: string;
@@ -9,6 +21,12 @@ export interface LearningCaseSourceEvent {
     kind: 'run.failed' | 'run.unknown' | 'program.revised' | 'qc.completed' | 'business.clarified' | 'run.succeeded' | 'decision.approved' | 'revision.manual_edited' | 'review.commented';
     runId: string;
     inputDigest?: string;
+    /** 制品摘要（控制面事件有则随行；历史来源无此键，行为不变）。 */
+    artifactDigest?: string;
+    /** WP-B：payload 契约版本（v2 起允许 semantics 段）；缺省视为 v1 旧形状。 */
+    payloadVersion?: number;
+    /** WP-B：受控语义段；不参与开案幂等键，仅随个案留痕。 */
+    semantics?: LearningCaseEventSemantics;
 }
 export interface LearningCaseProposal {
     knowledgeId: string;

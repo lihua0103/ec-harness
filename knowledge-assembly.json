@@ -27,6 +27,12 @@
       "owner": "dm-viz 维护者"
     },
     {
+      "path": "plugins/edc-build",
+      "pluginId": "edc-build",
+      "class": "managed",
+      "owner": "edc-build 维护者"
+    },
+    {
       "path": "packages/platform-control",
       "pluginId": "ec-platform-control",
       "class": "managed",
@@ -43,6 +49,11 @@
       "pluginId": "ec-platform-workbench",
       "class": "managed",
       "owner": "工作台负责人"
+    },
+    {
+      "path": "packages/plugin-client-common",
+      "class": "library",
+      "reason": "纯库：业务插件共享的客户端纯函数（入口适用规则等），按源码编译进各插件客户端产物，无独立装配身份"
     },
     {
       "path": "packages/platform-identity",

@@ -1,0 +1,15 @@
+[isolated-pg] run=ca7f83cfa5b1 datadir=D:\ec-isolated-pg\run-ca7f83cfa5b1\data port=28900
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+env names: EC_CLINICAL_PG_URL, EC_TEST_PG_RUN, PGDATABASE, PGHOST, PGPASSWORD, PGPORT, PGUSER, PG_BIN, PG_PSQL_BIN, PG_TEST_ADMIN_DATABASE, PG_TEST_DATABASE, PG_TEST_HOST, PG_TEST_PASSWORD, PG_TEST_PORT, PG_TEST_USER
+cwd: D:\project\company\ec-clinical-dsh
+A search_path: "ecctls_probe_uglmvqoz"
+A current_schema: ecctls_probe_uglmvqoz rows: 1
+B search_path: "\"$user\", public"
+B t_probe in public: 0
+server: 18.3
+non-template databases: 2
+PROBE DONE
+[pg-budget] databases=1 growthBytes=167936 reclaimed=0 failed=0
+[isolated-pg] host lease released run=ca7f83cfa5b1
+[isolated-pg] cleanup outcome=removed run=ca7f83cfa5b1

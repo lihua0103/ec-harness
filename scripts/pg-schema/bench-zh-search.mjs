@@ -7,8 +7,14 @@
 //   A: gin(body gin_trgm_ops) + body ILIKE '%q%'
 //   B: gin(body gin_trgm_ops) + ILIKE candidate set ordered by similarity() top20
 //   C: no index + body ILIKE '%q%' full scan (control)
-// pg_bigm / zhparser are not installed and cannot be built on this Windows PG,
-// so they are only reported from the extension probe, not benchmarked.
+// pg_bigm / PGroonga / zhparser cannot be installed on this Windows PG (no
+// prebuilt packages; zhparser/scws need a source build), so they stay
+// probe-reported only: EXT probe + BLOCKED section with the concrete blocker.
+// They are never benchmarked and never estimated.
+// The CONTRACT section measures server_encoding/datcollate/datctype on the
+// connected database and fixes them into the deployment contract
+// (docs/PLATFORM-OPERATIONS-RUNBOOK.md §14.1, STG-06); without a DB the
+// section degrades to source=contract-default and fabricates nothing.
 //
 // Usage: node scripts/pg-schema/bench-zh-search.mjs
 // Env: PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE (defaults localhost/5432/postgres/123456/eczh_bench)
@@ -46,6 +52,17 @@ const QUERIES = {
     '方案偏离', '受试者入组', '筛选失败', '随访计划', '合并用药记录',
   ],
 };
+
+// STG-06 deployment-contract baseline: the values fixed in
+// docs/PLATFORM-OPERATIONS-RUNBOOK.md §14.1; drift against them is reported,
+// never silently accepted.
+const CONTRACT_BASELINE = { server_encoding: 'UTF8', datcollate: 'Chinese (Simplified)_China.936', datctype: 'Chinese (Simplified)_China.936' };
+const BLOCKED_CANDIDATES = [
+  ['pg_bigm', 'Windows PG 无预编译包，需源码编译（选型报告 §2）'],
+  ['pgroonga', '需另装 Windows 构建，本机未安装（选型报告 §2/§10.4）'],
+  ['zhparser', '需源码编译 scws+zhparser，Windows PG 无预编译包（选型报告 §2）'],
+];
+const CONTRACT_DOC = 'docs/PLATFORM-OPERATIONS-RUNBOOK.md §14.1';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -163,7 +180,16 @@ explain (costs off) select id from docs where body ilike '%不良事件%' order 
 
 // ---------- execute ----------
 const envOut = runSql("select version() || ' | ' || current_setting('server_encoding') || ' | ' || datcollate || ' | ' || datctype from pg_database where datname = current_database()");
-const extOut = runSql("select string_agg(name || '=' || default_version, ', ' order by name) from pg_available_extensions where name in ('pg_trgm','zhparser','scws','unaccent','btree_gin','pg_bigm')");
+const extOut = runSql("select string_agg(name || '=' || default_version, ', ' order by name) from pg_available_extensions where name in ('pg_trgm','zhparser','scws','unaccent','btree_gin','pg_bigm','pgroonga')");
+// Deployment contract fields (STG-06): measured on the connected database;
+// degrade to source=contract-default with no fabricated values if unavailable.
+const contractOut = (() => {
+  try {
+    return runSql("select current_setting('server_encoding') || '|' || datcollate || '|' || datctype from pg_database where datname = current_database()");
+  } catch {
+    return '';
+  }
+})();
 const setupOut = runPsql(join(dir, 'setup.sql'));
 const corpusLine = (setupOut.match(/^CORPUS\|.*$/m) ?? [''])[0];
 
@@ -261,6 +287,7 @@ for (const plan of PLANS) {
 const out = [];
 out.push(`ENV|${envOut.replace(/\s+/g, ' ')}`);
 out.push(`EXT|${extOut}`);
+out.push(...contractSection(extOut, contractOut));
 out.push(corpusLine);
 out.push(indexLine);
 out.push('TABLE|class|plan|queries|avg_hits|count_ms|top20_ms|recall|order_consistency');
@@ -277,4 +304,39 @@ function explainOutClean(s) {
     .filter((l) => /Scan|Sort|Limit/.test(l))
     .map((l) => l.trim())
     .join(' / ');
+}
+
+function parseExtAvail(avail) {
+  const map = new Map();
+  for (const part of avail.split(',')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) map.set(part.slice(0, idx).trim(), part.slice(idx + 1).trim());
+  }
+  return map;
+}
+
+function contractSection(extAvail, measured) {
+  const lines = [];
+  const [se, collate, ctype] = measured.split('|').map((x) => x.trim());
+  if (se && collate && ctype) {
+    lines.push(`CONTRACT|server_encoding=${se}|datcollate=${collate}|datctype=${ctype}|source=measured-conn`);
+    const drift = Object.entries(CONTRACT_BASELINE).filter(([k, v]) => ({ server_encoding: se, datcollate: collate, datctype: ctype })[k] !== v);
+    if (!drift.length) {
+      lines.push(`CONTRACT-CONCLUSION|编码与 locale 已固定写入部署合同：${CONTRACT_DOC}（server_encoding=${se} / datcollate=${collate} / datctype=${ctype}）；任一项变化即新基线，须按变更处置重跑三份实测并重新落证据`);
+    } else {
+      lines.push(`CONTRACT-CONCLUSION|实测值偏离合同基线（${drift.map(([k, v]) => `${k}: 实测=${({ server_encoding: se, datcollate: collate, datctype: ctype })[k]}, 合同=${v}`).join('; ')}）：按 ${CONTRACT_DOC} 变更处置重跑三份实测并更新合同后，方可宣称「已固定写入」`);
+    }
+  } else {
+    lines.push('CONTRACT|status=DEGRADED|source=contract-default|reason=no-db 或 pg_database 查询不可用，未实测');
+    lines.push(`CONTRACT-CONCLUSION|降级：无实测值，不得冒充；合同值见 ${CONTRACT_DOC}`);
+  }
+  const extMap = parseExtAvail(extAvail);
+  const parts = BLOCKED_CANDIDATES.map(([name, reason]) => {
+    const v = extMap.get(name);
+    return v
+      ? `${name}=available:${v}（可安装；若采用须用同一脚本同口径复测后才能改选型）`
+      : `${name}=blocked:探测未列入 pg_available_extensions——${reason}（未实测）`;
+  });
+  lines.push(`BLOCKED|${parts.join('|')}`);
+  return lines;
 }

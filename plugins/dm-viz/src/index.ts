@@ -41,8 +41,10 @@ import {
   VIZ_TOPICS,
   VIZ_TOPIC_MAP,
 } from './knowledge-seeds.js';
+import { canonical } from '@ec-clinical/platform-knowledge/schema';
 import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
 import type {} from '@ec-clinical/platform-knowledge/cordis';
+import { vizAcceptanceSuite } from './knowledge-validators.js';
 
 export const name = 'ec-clinical-dm-viz';
 export const inject = ['tools', 'skills', 'clinicalKnowledge'];
@@ -76,7 +78,8 @@ function parseJson<T>(text: string, code: string): T {
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new VizError(code, text.slice(0, 40));
+    // D2: never echo raw input — detail carries only a deterministic length, matching VizError's no-raw-values contract.
+    throw new VizError(code, `invalid JSON (length=${text.length})`);
   }
 }
 
@@ -255,6 +258,11 @@ export function apply(ctx: Context): void {
   } catch (error) {
     vizSeedState = { version: VIZ_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
   }
+  // Activation requires an installed suite; model JSON cannot register or replace validators.
+  // Degraded knowledge surfaces without a validator registry keep the plugin mounted; the
+  // validate tool then fails closed (KNOWLEDGE_VALIDATOR_NOT_REGISTERED) instead of running.
+  if (typeof knowledge.registerValidator === 'function')
+    ctx.effect(() => knowledge.registerValidator(VIZ_PLUGIN_ID, vizAcceptanceSuite));
   ctx.tools.register(
     defineTool({
       name: 'dm_viz_methods',
@@ -358,6 +366,75 @@ export function apply(ctx: Context): void {
         return run(() =>
           knowledge.events({ pluginId: VIZ_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
         );
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'dm_viz_knowledge_validate',
+      description:
+        '对 CANDIDATE 方法知识做技术自检：逐例运行本插件已注册验收套件（dm-viz.acceptance-suite 的固定正/反/边界用例），'
+        + '只回报逐例结果、套件覆盖绑定状态与测试是否全过。本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
+        + '不接受模型自带用例——validatorId 只能选已注册套件，caseIds 只能选该套件内的用例 ID，套件外用例一律拒绝。',
+      parameters: {
+        knowledgeId: { ...required, description: '知识 ID（须为本插件可见的 CANDIDATE）。' },
+        revision: { type: 'number', required: true, description: '知识修订号。' },
+        validatorId: { ...required, description: '已注册验证器 ID；只接受本插件已安装套件，未注册目标拒绝。' },
+        caseIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选：只跑该套件内的这些用例 ID；出现套件外用例一律拒绝，不运行任何用例。',
+        },
+      },
+      output,
+      async execute(args) {
+        return run(async () => {
+          // 服务端只认已注册套件：目标声明必须命中安装面，用例只能来自套件固定代码。
+          if (args.validatorId !== vizAcceptanceSuite.id || !knowledge.validatorIds(VIZ_PLUGIN_ID).includes(vizAcceptanceSuite.id))
+            throw new VizError('KNOWLEDGE_VALIDATOR_NOT_REGISTERED', `本插件只安装了 ${vizAcceptanceSuite.id}`);
+          const suiteCaseIds = vizAcceptanceSuite.cases.map((testCase) => testCase.id);
+          const selected = args.caseIds ?? suiteCaseIds;
+          if (!selected.length || selected.some((caseId) => !suiteCaseIds.includes(caseId)))
+            throw new VizError('KNOWLEDGE_CASES_FOREIGN', '用例必须来自已注册套件；不接受模型自带用例。');
+          let record;
+          try {
+            record = knowledge.get({ pluginId: VIZ_PLUGIN_ID }, args.knowledgeId, args.revision);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            if (message.startsWith('KNOWLEDGE_'))
+              throw new VizError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
+            throw error;
+          }
+          // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
+          if (record.state !== 'CANDIDATE')
+            throw new VizError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
+          const cases = vizAcceptanceSuite.cases.filter((testCase) => selected.includes(testCase.id));
+          const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
+          for (const testCase of cases) {
+            try {
+              // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
+              const actual = await vizAcceptanceSuite.execute(structuredClone(record), structuredClone(testCase));
+              results.push({ id: testCase.id, group: testCase.group, passed: canonical(actual) === canonical(testCase.expected) });
+            } catch {
+              results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
+            }
+          }
+          const testsPassed = results.every((result) => result.passed);
+          const coverageBound =
+            vizAcceptanceSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
+          return {
+            ok: true,
+            knowledgeId: args.knowledgeId,
+            revision: args.revision,
+            validatorId: vizAcceptanceSuite.id,
+            validatorVersion: vizAcceptanceSuite.version,
+            results,
+            testsPassed,
+            coverageBound,
+            activation: 'NOT_ATTEMPTED',
+            note: '技术自检：只运行已注册套件用例，不激活、不写回执。激活走操作者侧证据验收或验证者通道。',
+          };
+        });
       },
     }),
   );

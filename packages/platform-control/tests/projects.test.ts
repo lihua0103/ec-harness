@@ -60,6 +60,10 @@ test('workspace registration rejects missing projects, relative paths and unavai
       service.createWorkspace({ projectId: project.projectId, name: 'x', directory: root, outputDirectory: join(root, '..', 'outside') }, operator),
       code('WORKSPACE_OUTPUT_OUTSIDE'),
     );
+    await assert.rejects(
+      service.createWorkspace({ projectId: project.projectId, name: 'x', directory: root, executionDirectory: './exec' }, operator),
+      code('WORKSPACE_EXECUTION_PATH_INVALID'),
+    );
     assert.throws(() => service.createProject({ name: ' ' }, operator), code('PROJECT_INPUT_INVALID'));
   } finally {
     service.close();

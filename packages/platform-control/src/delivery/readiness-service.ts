@@ -7,7 +7,7 @@
  *  由本服务以原因 NOT_RECEIVED 并进 uncovered，避免没收到也能判就绪。
  *  动作名收在本模块（'delivery.read' / 'work.delivery'），两者已在 PlatformAction 里。
  *  http.ts 与 service.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import {
   assessReadiness,
   type ReadinessCounts,
@@ -86,7 +86,7 @@ export interface ReadinessView {
 
 /** 就绪服务的依赖：库、Work 归属、鉴权与时钟，由调用方注入。 */
 export interface ReadinessServiceDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   /** Work 归属：取不到返回 null；生产可直接接 PlatformStore 的 Work 读取。 */
   workAppOf(workId: string): { appId: string } | null;
   authorize(principal: Principal, action: ReadinessAction): void;

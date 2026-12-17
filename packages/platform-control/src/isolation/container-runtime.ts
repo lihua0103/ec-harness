@@ -17,16 +17,28 @@ export interface ContainerRuntimeProbe {
   reason?: string;
 }
 
-/** 默认执行器：5s 超时、隐藏窗口、stdin 关闭；失败（ENOENT/超时/非零退出）一律返回 undefined。 */
+/** 契约：每次调用现场读 EC_CLINICAL_CONTAINER_EXEC_TIMEOUT_MS（不在模块加载期读死），解析为整数且 ≥1000 才生效；缺省、非数字、<1000 一律回落 5000。 */
+function resolveContainerExecTimeoutMs(): number {
+  const raw = process.env.EC_CLINICAL_CONTAINER_EXEC_TIMEOUT_MS;
+  const parsed = raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed >= 1000 ? parsed : 5_000;
+}
+
+/** 默认执行器：超时取 resolveContainerExecTimeoutMs()（缺省 5s）、隐藏窗口、stdin 关闭；失败（ENOENT/超时/非零退出）一律返回 undefined。 */
 export function defaultContainerRuntimeRunner(file: string, args: readonly string[]): string | undefined {
+  const timeoutMs = resolveContainerExecTimeoutMs();
   try {
     return execFileSync(file, [...args], {
       encoding: 'utf8',
-      timeout: 5_000,
+      timeout: timeoutMs,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-  } catch {
+  } catch (error) {
+    // 超时失败行为不变（仍返回 undefined）：错误类型/码不动，只在消息里补实际超时毫秒与环境变量名，便于排查调参。
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+      error.message = `${error.message}（容器命令 ${file} 在 ${String(timeoutMs)}ms 超时被掐断；远程运行时偏慢可调大环境变量 EC_CLINICAL_CONTAINER_EXEC_TIMEOUT_MS）`;
+    }
     return undefined;
   }
 }

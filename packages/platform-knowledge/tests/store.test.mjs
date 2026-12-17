@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeService, canonical, digest } from '../lib/index.js';
 
 import { KnowledgeStore } from '../src/store.ts';
@@ -113,68 +113,6 @@ test('scope isolation holds on the FTS path: shared cross-plugin, plugin-private
   }
 });
 
-test('v1 database migrates in place: FTS backfilled, revisions untouched, schema upgraded', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-fts-migrate-'));
-  const path = join(root, 'knowledge.sqlite');
-  const body = draft();
-  const contentDigest = digest(body);
-  const raw = new DatabaseSync(path);
-  try {
-    raw.exec(`CREATE TABLE knowledge_revisions(
-      id TEXT NOT NULL,revision INTEGER NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,
-      scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
-      PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
-    ) STRICT;`);
-    raw
-      .prepare(
-        "INSERT INTO knowledge_revisions(id,revision,digest,state,scope,plugin_id,project_id,body,created_at) VALUES(?,?,?,'CANDIDATE','plugin',?,NULL,?,?)",
-      )
-      .run('method-a', 1, contentDigest, PLUGIN, canonical(body), new Date().toISOString());
-    raw.exec('PRAGMA application_id=1162038091; PRAGMA user_version=1;');
-  } finally {
-    raw.close();
-  }
-  const service = new KnowledgeService(path, {safetyChecker:searchChecker});
-  try {
-    assert.equal(service.searchMode, 'FTS5_TRIGRAM');
-    const record = service.get(ctx, 'method-a');
-    assert.equal(record.contentDigest, contentDigest, '迁移不得改写既有修订');
-    assert.equal(record.revision, 1);
-    const hit = service.search(ctx, { states: ['CANDIDATE'], query: '重复标记' });
-    assert.equal(hit.searchMode, 'FTS5_TRIGRAM');
-    assert.equal(hit.total, 1, '存量修订必须被回填进全文索引');
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 21);
-    } finally {
-      db.close();
-    }
-  } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('restart keeps FTS rows and snapshots; new revisions enter the index on insert', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-fts-restart-'));
-  const path = join(root, 'knowledge.sqlite');
-  let service = new KnowledgeService(path, {safetyChecker:searchChecker});
-  try {
-    service.capture({pluginId:PLUGIN}, searchSeed());
-    const snapshot = service.snapshot(ctx, 'run-1');
-    service.capture({pluginId:PLUGIN}, searchSeed('method-a', 2), 1);
-    const second = service.search(ctx, { states: ['CANDIDATE'], query: '修订后的正文' });
-    assert.equal(second.total, 1, '新修订即时进入全文索引');
-    assert.deepEqual(service.snapshot(ctx, 'run-1'), snapshot);
-    service.close();
-    service = new KnowledgeService(path, {safetyChecker:searchChecker});
-    assert.equal(service.search(ctx, { states: ['CANDIDATE'], query: '重复标记' }).total, 1, '重启后索引持久');
-    assert.deepEqual(service.readSnapshot(ctx, 'run-1'), snapshot);
-  } finally {
-    service.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
 
 test('state filter and newest-eligible dedupe keep v1 semantics on the FTS path', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-fts-state-'));

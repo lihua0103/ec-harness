@@ -8,6 +8,18 @@ let client = null;
 let inTransaction = false;
 let queue = Promise.resolve();
 
+// 对齐 SQLite 时代的数值列契约（INTEGER/COUNT(*) 返回 number）：pg 默认把 int8/numeric
+// 解析成字符串。这里按 OID 设置类型解析：|v| > 2^53-1（超出 JS 安全整数范围）时保留字符串，
+// 避免精度丢失；其余转 JS number。store 解码层的 Number() 对 number 输入幂等，不受影响。
+const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
+function parsePgNumber(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || Math.abs(parsed) > MAX_SAFE_INTEGER) return value;
+  return parsed;
+}
+pg.types.setTypeParser(20, parsePgNumber); // int8 / BIGINT（含 COUNT(*)）
+pg.types.setTypeParser(1700, parsePgNumber); // numeric
+
 function serializeError(error) {
   return {
     message: error instanceof Error ? error.message : String(error),

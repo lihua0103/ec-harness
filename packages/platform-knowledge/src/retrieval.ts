@@ -12,7 +12,8 @@
 import { createHash } from 'node:crypto';
 import type { KnowledgeRecord } from './schema.js';
 import {
-  filterKnowledgeByEdc,
+  narrowByEdc,
+  type EdcApplicabilityReason,
   type EdcFilterResult,
   type EdcProjectContext,
 } from './applicability/edc-narrowing.js';
@@ -27,23 +28,34 @@ export interface EdcDeclaredRecord {
   cardMeta?: { appliesTo?: { edcFamilies?: readonly string[] } };
 }
 
+/** KNW-01：单条记录的声明适用性判定（cardMeta.appliesTo 声明优先）。未声明或 project 为 null
+ *  （本次检索无 EDC 上下文）时原样放行，行为与未接线前一致；排除保留 narrowByEdc 原因。
+ *  档案收窄扫描（profile-narrowing）逐条复用同一判定，保证三路径口径一致。 */
+export function declaredEdcVerdict(
+  record: EdcDeclaredRecord,
+  project: EdcProjectContext | null,
+): { applicable: true } | { applicable: false; reason: EdcApplicabilityReason } {
+  if (project === null || record.cardMeta?.appliesTo === undefined) return { applicable: true };
+  const result = narrowByEdc({ appliesTo: record.cardMeta.appliesTo }, project);
+  return result.applicable ? { applicable: true } : { applicable: false, reason: result.reason };
+}
+
 /** KNW-01：按卡片 appliesTo 声明收窄检索结果（声明优先、族内优先、any 通配）。
  *  未声明 appliesTo 的记录原样保留，旧式 edc 标签收窄仍在档案收窄处生效；
- *  project 为 null（本次检索无 EDC 上下文）时原样返回，行为与未接线前一致。 */
+ *  逐条判定与 declaredEdcVerdict 同口径；project 为 null（本次检索无 EDC 上下文）时原样返回，
+ *  行为与未接线前一致。 */
 export function filterDeclaredEdc<T extends EdcDeclaredRecord>(
   records: readonly T[],
   project: EdcProjectContext | null,
 ): EdcFilterResult<T> {
-  if (project === null) return { kept: [...records], excluded: [] };
-  const declared = records
-    .filter((record) => record.cardMeta?.appliesTo !== undefined)
-    .map((record) => ({ record, appliesTo: record.cardMeta!.appliesTo! }));
-  const result = filterKnowledgeByEdc(declared, project);
-  const kept = new Set(result.kept.map((entry) => entry.record));
-  return {
-    kept: records.filter((record) => record.cardMeta?.appliesTo === undefined || kept.has(record)),
-    excluded: result.excluded.map((entry) => ({ record: entry.record.record, reason: entry.reason })),
-  };
+  const kept: T[] = [];
+  const excluded: { record: T; reason: EdcApplicabilityReason }[] = [];
+  for (const record of records) {
+    const verdict = declaredEdcVerdict(record, project);
+    if (verdict.applicable) kept.push(record);
+    else excluded.push({ record, reason: verdict.reason });
+  }
+  return { kept, excluded };
 }
 
 /** Run 的输入工件清单：只含类型标签与摘要，不含文件名、路径或任何正文。 */

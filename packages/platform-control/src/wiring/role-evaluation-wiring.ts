@@ -1,7 +1,7 @@
 /** 角色评测（TRN-01）的接线层：把库、鉴权与时钟装成评测集服务与路由依赖，再把路由请求转给
  *  role-evaluation-routes.ts 的入口。只做装配与转调，不读库、不做判定；鉴权动作仍由路由按
  *  'evaluation.read' / 'evaluation.manage' 发起，本模块不旁路。http.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { PlatformAction, Principal } from '../policy.js';
 import { createRoleEvaluationService } from '../training/role-evaluation-service.js';
 import {
@@ -22,7 +22,7 @@ import {
 
 /** 工厂依赖：库句柄、鉴权函数与时钟；鉴权签名与路由依赖同口径，原样透传。 */
 export interface RoleEvaluationWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   authorize(principal: Principal, action: PlatformAction): void;
   now(): string;
 }

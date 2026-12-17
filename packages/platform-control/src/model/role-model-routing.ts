@@ -4,7 +4,7 @@
  *  模型与模型族（员工选模型是另一类操作，不在这里）。复核角色的模型族必须与写作角色不同，
  *  否则抛 MODEL_REVIEW_SAME_FAMILY；没有显式指定复核模型时由 routeForReviewer 标「同族审阅」，
  *  不静默当成异族。纯函数，不读库、不读时钟。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 目录里的一个模型条目：模型标识与它所属的模型族。 */
@@ -77,7 +77,7 @@ export function routeForReviewer(
 
 /** 写入一条角色路由（按 role_id 覆盖）；调用方自带事务。副作用：写一行。 */
 export function roleModelRoutingUpsert(
-  db: DatabaseSync,
+  db: PgConnection,
   input: { roleId: string; modelId: string; family: string; updatedAt: string },
 ): void {
   db.prepare(
@@ -87,7 +87,7 @@ export function roleModelRoutingUpsert(
 }
 
 /** 读出全部角色路由，按 role_id 排序；空表返回空数组。 */
-export function roleModelRoutingList(db: DatabaseSync): Array<{ roleId: string; modelId: string; family: string; updatedAt: string }> {
+export function roleModelRoutingList(db: PgConnection): Array<{ roleId: string; modelId: string; family: string; updatedAt: string }> {
   const rows = db.prepare('SELECT role_id, model_id, family, updated_at FROM role_model_routing ORDER BY role_id').all() as Array<
     Record<string, unknown>
   >;

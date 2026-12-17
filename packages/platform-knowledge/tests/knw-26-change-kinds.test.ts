@@ -7,9 +7,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { KnowledgeService, KnowledgeStore } from '../src/index.ts';
-import { registerSource } from '../src/sources/registry.ts';
+import { registerSource } from '../src/pg/store/sources.ts';
 import { registerProfileExtraction } from '../src/profile/register.ts';
 import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 import { legacyDraft, withLegacyStore } from './fixtures/legacy-store.mjs';
@@ -160,7 +159,7 @@ test('KNW-26：项目输入协议换版对已存在知识记 INPUT_PROTOCOL_CHAN
   const root = mkdtempSync(join(tmpdir(), 'pk-knw26-kinds-'));
   const path = join(root, 'knowledge.sqlite');
   const store = new KnowledgeStore(path);
-  const db = new DatabaseSync(path);
+  const conn = store.getConnection();
   try {
     const seeded = store.insert(legacyDraft({
       knowledgeId: 'knw26c.protocol',
@@ -177,9 +176,9 @@ test('KNW-26：项目输入协议换版对已存在知识记 INPUT_PROTOCOL_CHAN
       document: profileDocument(),
       actor: 'extractor-1',
     };
-    registerProfileExtraction(db, base, store);
+    registerProfileExtraction(conn, base, store);
     assert.equal(store.impactIndexList({ knowledgeId: 'knw26c.protocol' }).length, 0, '首次登记不触发');
-    registerProfileExtraction(db, { ...base, inputDigest: 'b'.repeat(64), protocolVersion: 'v4.0' }, store);
+    registerProfileExtraction(conn, { ...base, inputDigest: 'b'.repeat(64), protocolVersion: 'v4.0' }, store);
     const rows = store.impactIndexList({ knowledgeId: 'knw26c.protocol' });
     assert.equal(rows.length, 1, '换版只记一条影响');
     assert.equal(rows[0].changeKind, 'INPUT_PROTOCOL_CHANGED');
@@ -191,7 +190,6 @@ test('KNW-26：项目输入协议换版对已存在知识记 INPUT_PROTOCOL_CHAN
       [['knw26c.protocol', seeded.revision, 'OUTDATED', 'INPUT_PROTOCOL_CHANGED']],
     );
   } finally {
-    db.close();
     store.close();
     rmSync(root, { recursive: true, force: true });
   }
@@ -245,19 +243,19 @@ test('KNW-26：文控源换版对已链接知识记 SOURCE_CHANGED 并复用重�
     const writeContext = { pluginId: 'demo', orgId: 'acme', region: 'eu' };
     const captured = service.capture(writeContext, safeSeed('knw26c.source'));
     service.linkKnowledgeToSource(captured.knowledgeId, captured.revision, 'src-knw26c-doc', 1);
-    const db = new DatabaseSync(service.storePath);
     const store = new KnowledgeStore(service.storePath);
+    const conn = store.getConnection();
     try {
       assert.deepEqual(store.knowledgeLinkedToSource('src-knw26c-doc'), [
         { knowledgeId: captured.knowledgeId, revision: captured.revision },
       ]);
-      assert.deepEqual(registerSource(db, sourceOf(1), 'doc-control', store), {
+      assert.deepEqual(registerSource(conn, sourceOf(1), 'doc-control', store), {
         sourceId: 'src-knw26c-doc',
         revision: 1,
         created: true,
       });
       assert.equal(store.impactIndexList({ knowledgeId: captured.knowledgeId }).length, 0, '首次登记不触发');
-      assert.equal(registerSource(db, sourceOf(2), 'doc-control', store).created, true);
+      assert.equal(registerSource(conn, sourceOf(2), 'doc-control', store).created, true);
       const rows = store.impactIndexList({ knowledgeId: captured.knowledgeId });
       assert.equal(rows.length, 1, '换版只记一条影响');
       assert.equal(rows[0].changeKind, 'SOURCE_CHANGED');
@@ -272,7 +270,6 @@ test('KNW-26：文控源换版对已链接知识记 SOURCE_CHANGED 并复用重�
       const operations = store.recentEvents(captured.knowledgeId, 0, 50).map((event) => event.operation);
       assert.ok(operations.includes('REVALIDATION_REQUESTED'), '重评请求写入既有 REVALIDATION_REQUESTED 事件');
     } finally {
-      db.close();
       store.close();
     }
   } finally {
@@ -286,16 +283,15 @@ test('KNW-26：未被链接的知识不受文控源换版影响', () => {
   try {
     const writeContext = { pluginId: 'demo', orgId: 'acme', region: 'eu' };
     const captured = service.capture(writeContext, safeSeed('knw26c.source-unlinked'));
-    const db = new DatabaseSync(service.storePath);
     const store = new KnowledgeStore(service.storePath);
+    const conn = store.getConnection();
     try {
-      registerSource(db, sourceOf(1), 'doc-control', store);
-      registerSource(db, sourceOf(2), 'doc-control', store);
+      registerSource(conn, sourceOf(1), 'doc-control', store);
+      registerSource(conn, sourceOf(2), 'doc-control', store);
       assert.deepEqual(store.knowledgeLinkedToSource('src-knw26c-doc'), []);
       assert.equal(store.impactIndexList({ knowledgeId: captured.knowledgeId }).length, 0);
       assert.equal(store.revalidationList(undefined, 'OPEN').length, 0);
     } finally {
-      db.close();
       store.close();
     }
   } finally {
@@ -310,18 +306,17 @@ test('KNW-26：重复换版幂等——同一 knowledge@revision 不追加影响
     const writeContext = { pluginId: 'demo', orgId: 'acme', region: 'eu' };
     const captured = service.capture(writeContext, safeSeed('knw26c.source-idempotent'));
     service.linkKnowledgeToSource(captured.knowledgeId, captured.revision, 'src-knw26c-doc', 1);
-    const db = new DatabaseSync(service.storePath);
     const store = new KnowledgeStore(service.storePath);
+    const conn = store.getConnection();
     try {
-      registerSource(db, sourceOf(1), 'doc-control', store);
-      registerSource(db, sourceOf(2), 'doc-control', store);
-      registerSource(db, sourceOf(3), 'doc-control', store);
+      registerSource(conn, sourceOf(1), 'doc-control', store);
+      registerSource(conn, sourceOf(2), 'doc-control', store);
+      registerSource(conn, sourceOf(3), 'doc-control', store);
       assert.equal(store.impactIndexList({ knowledgeId: captured.knowledgeId }).length, 1);
       assert.equal(store.revalidationList(undefined, 'OPEN').length, 1);
       const operations = store.recentEvents(captured.knowledgeId, 0, 50).map((event) => event.operation);
       assert.equal(operations.filter((operation) => operation === 'REVALIDATION_REQUESTED').length, 1);
     } finally {
-      db.close();
       store.close();
     }
   } finally {

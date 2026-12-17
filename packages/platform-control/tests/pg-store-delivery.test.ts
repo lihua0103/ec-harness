@@ -1,14 +1,14 @@
-/** PG 版「交付 / 出站」存储函数的合同测试：连真实 PostgreSQL（测试库 ecpgdlv_test），
- *  覆盖 delivery-outbox.ts 的 20 个函数。每个用例前重建库并应用 pg/control-schema.sql；
- *  spawnPermit 并发用两个子进程（各自一条连接）制造真并发。 */
+/** PG 版「交付 / 出站」存储函数的合同测试：连隔离实例的应用库（本例专属 schema，before 经统一夹具入口创建），
+ *  覆盖 delivery-outbox.ts 的 20 个函数；spawnPermit 并发用两个子进程（各自一条连接，同一 schema 连接串）制造真并发。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   outboxCounts, outboxDeadLetter, outboxForRun, outboxPark, outboxRearmByLastError, outboxRelease,
   outboxRetry, packagesByState, runCommandDead, runCommandEnqueue, spawnPermit, spawnPermitAbort,
@@ -18,14 +18,9 @@ import {
 import type { RunCommandRecord } from '../src/command-outbox-store.js';
 import type { UsageReportRecord } from '../src/integration/usage-report-store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgdlv_test';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
+/** 本例专属 schema 的连接串：文件级 before 经统一夹具入口创建（默认灌 pg/control-schema.sql），
+ *  运行期不 DROP（隔离实例停止时统一回收）；主连接与子进程用同一串（带 options 落同例 schema）。 */
+let DB_URL = '';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const LATER = '2026-01-01T00:05:00.000Z';
@@ -34,22 +29,6 @@ const MODULE_URL = pathToFileURL(join(process.cwd(), 'src/pg/store/delivery-outb
 
 let conn: PgConnection;
 let tmp: string;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
@@ -102,14 +81,14 @@ const commandRecord = (messageId: string, idempotencyKey: string, kind = 'run.ca
 });
 
 before(() => {
-  resetDatabase();
+  DB_URL = openFixtureSchemaUrl(undefined, 'delivery');
   conn = new PgConnection(DB_URL);
   tmp = mkdtempSync(join(tmpdir(), 'pg-dlv-'));
 });
 
 after(() => {
   conn?.close();
-  rmSync(tmp, { recursive: true, force: true });
+  if (tmp) rmSync(tmp, { recursive: true, force: true });
 });
 
 test('① outboxForRun / outboxCounts：按 run 取最新一条，计数转数字', () => {
@@ -206,6 +185,7 @@ test('⑦ spawnPermit 并发：两条连接同时申请同一 launch，恰一个
   const go = join(tmp, 'go');
   writeFileSync(script, `
 import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { PgConnection } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'src/pg/pg-connection.js')).href)};
 import { spawnPermitGrant } from ${JSON.stringify(MODULE_URL)};
 const conn = new PgConnection(${JSON.stringify(DB_URL)});

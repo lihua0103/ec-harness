@@ -233,8 +233,9 @@ export function createAdmissionLedger(): AdmissionLedger {
 }
 
 /** One gate is evidenced when a non-empty `evidenceRef` taken no later than `now` exists; it
- *  passes only if at least one usable item marks it passed. Anything else is missing or failed. */
-function evaluateGates(evidence: readonly GateEvidence[], now: number): readonly AdmissionDenialCode[] {
+ *  passes only if at least one usable item marks it passed. Anything else is missing or failed.
+ *  导出供发布准入取证（PLT-12）在产物侧复算判定。 */
+export function evaluateGates(evidence: readonly GateEvidence[], now: number): readonly AdmissionDenialCode[] {
   const reasons: AdmissionDenialCode[] = [];
   for (const gate of ADMISSION_GATES) {
     const usable = evidence.filter(

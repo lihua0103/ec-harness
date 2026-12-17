@@ -1,13 +1,12 @@
-/** 旧 SQLite 风格事务模块在 PgConnection 上的合同测试：连真实 PostgreSQL（测试库 ecpglegacytxn_test_<pid>_<随机>），
- *  每个用例前重建库并应用 pg/control-schema.sql。覆盖 issue-answer-store 的 inTransaction、
+/** 旧 SQLite 风格事务模块在 PgConnection 上的合同测试：连隔离实例的应用库，每个用例前经统一夹具入口
+ *  换新本例专属 schema 并灌 pg/control-schema.sql（运行期零 DROP）。覆盖 issue-answer-store 的 inTransaction、
  *  spot-check-store 的 withTransaction（含嵌套保存点）、candidate-provenance-store 的 open/own 判定。
  *  这三个模块一行未改，靠 PgConnection 的 isTransaction 与 exec 事务语句识别在 PG 上工作。 */
 import test, { before, after } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { answersForRun, appendAnswer } from '../src/api-data/issue-answer-store.js';
 import {
   spotCheckGet, spotCheckInsert, withTransaction, type SpotCheckRecord,
@@ -17,75 +16,29 @@ import type {
   ProvenanceRecord, ProvenanceSegment, ProvenanceSegmentName,
 } from '../src/delivery/candidate-provenance-model.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-/** 库名每次运行唯一：固定库名在并发跑文件或上一次残留时会撞 pg_database_datname_index，
- *  或建库后被别的进程删掉。后缀带 pid 便于清理核对。 */
-const randomSuffix = (): string => Math.random().toString(36).slice(2, 8);
-const TEST_DB = `ecpglegacytxn_test_${process.pid}_${randomSuffix()}`;
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
+/** 本例专属 schema 的连接串：每次 resetDatabase 经统一夹具入口换新（默认灌 pg/control-schema.sql，
+ *  运行期零 DROP）；主连接与 fromFreshConnection 的验证连接用同一串。 */
+let DB_URL = '';
 
-/** 三个旧模块的参数类型是 DatabaseSync；运行时传 PgConnection（与 PgPlatformStore.db 同一断言方式）。 */
-const legacyDb = (conn: PgConnection): DatabaseSync => conn as unknown as DatabaseSync;
+/** 三个旧模块的参数类型是 PgConnection；运行时传 PgConnection（与 PgPlatformStore.db 同一断言方式）。 */
+const legacyDb = (conn: PgConnection): PgConnection => conn as unknown as PgConnection;
 
 let conn: PgConnection;
 
-/** DROP/CREATE DATABASE 的残留容错：目标库仍有会话（55006）、同名库已存在（42P04）、
- *  并发建同名库（23505）各重试一次；其余错误原样抛出。 */
-const TRANSIENT_DDL_CODES = new Set(['55006', '42P04', '23505']);
-
-const recreateDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-        admin.exec(`CREATE DATABASE ${TEST_DB}`);
-        return;
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (attempt > 0 || code === undefined || !TRANSIENT_DDL_CODES.has(code)) throw error;
-      }
-    }
-  } finally {
-    admin.close();
-  }
-};
-
-const dropDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } catch {
-    // 清理容错：残留会话让 DROP 失败时留库不影响下次运行（库名每次唯一）。
-  } finally {
-    admin.close();
-  }
-};
-
-const resetDatabase = (): void => {
-  recreateDatabase();
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
+/** 每个用例前换新本例专属 schema：统一夹具入口建 schema 并灌 pg/control-schema.sql，运行期零 DROP。 */
+const resetDatabase = (t: TestContext | undefined): void => {
+  DB_URL = openFixtureSchemaUrl(t, 'legacy-txn');
   conn = new PgConnection(DB_URL);
 };
 
 before(() => {
-  resetDatabase();
+  resetDatabase(undefined);
 });
 
 after(() => {
   conn?.close();
-  dropDatabase();
 });
 
 /** 新连接确认已提交落盘（与当前连接的事务状态无关）。 */
@@ -130,7 +83,7 @@ const provenanceRecord = (runId: string, artifactName: string): ProvenanceRecord
 /** candidate-provenance 的构造期 DDL 是 SQLite 专有的 `) STRICT`；PG 无此语法（解析期报错）。
  *  表本身已由 pg/control-schema.sql 建好，这里只在本模块的建表语句上去掉 STRICT 后缀，
  *  让「事务行为」可以被验证；该 DDL 缺口在回报中单列，不属于本次可改范围。 */
-const provenanceDb = (conn: PgConnection): DatabaseSync => ({
+const provenanceDb = (conn: PgConnection): PgConnection => ({
   exec: (sql: string): void => {
     conn.exec(sql.replace(/\)\s*STRICT\s*;?\s*$/i, ')'));
   },
@@ -138,7 +91,7 @@ const provenanceDb = (conn: PgConnection): DatabaseSync => ({
   get isTransaction(): boolean {
     return conn.isTransaction;
   },
-} as unknown as DatabaseSync);
+} as unknown as PgConnection);
 
 /** 写一行 run_findings，供 appendAnswer 的存在性检查使用。 */
 const seedFinding = (runId: string, findingKey: string): void => {
@@ -148,8 +101,8 @@ const seedFinding = (runId: string, findingKey: string): void => {
 
 // ---------------------------------------------------------------- issue-answer-store
 
-test('issue-answer-store：inTransaction 正常提交，数据持久且 isTransaction 回 false', () => {
-  resetDatabase();
+test('issue-answer-store：inTransaction 正常提交，数据持久且 isTransaction 回 false', (t) => {
+  resetDatabase(t);
   try {
     seedFinding('run-a', 'F-1');
     const db = legacyDb(conn);
@@ -173,8 +126,8 @@ test('issue-answer-store：inTransaction 正常提交，数据持久且 isTransa
   }
 });
 
-test('issue-answer-store：inTransaction 回调内抛错，ROLLBACK 后数据不落库且连接可继续用', () => {
-  resetDatabase();
+test('issue-answer-store：inTransaction 回调内抛错，ROLLBACK 后数据不落库且连接可继续用', (t) => {
+  resetDatabase(t);
   try {
     seedFinding('run-b', 'F-1');
     const db = legacyDb(conn);
@@ -203,8 +156,8 @@ test('issue-answer-store：inTransaction 回调内抛错，ROLLBACK 后数据不
 
 // ---------------------------------------------------------------- spot-check-store
 
-test('spot-check-store：withTransaction 正常提交，数据持久且 isTransaction 回 false', () => {
-  resetDatabase();
+test('spot-check-store：withTransaction 正常提交，数据持久且 isTransaction 回 false', (t) => {
+  resetDatabase(t);
   try {
     const db = legacyDb(conn);
     const result = withTransaction(db, () => {
@@ -223,8 +176,8 @@ test('spot-check-store：withTransaction 正常提交，数据持久且 isTransa
   }
 });
 
-test('spot-check-store：withTransaction 回调抛错，ROLLBACK 后不落库', () => {
-  resetDatabase();
+test('spot-check-store：withTransaction 回调抛错，ROLLBACK 后不落库', (t) => {
+  resetDatabase(t);
   try {
     const db = legacyDb(conn);
     assert.throws(
@@ -245,8 +198,8 @@ test('spot-check-store：withTransaction 回调抛错，ROLLBACK 后不落库', 
   }
 });
 
-test('spot-check-store：嵌套 withTransaction 内层抛错只回滚内层，外层数据仍在', () => {
-  resetDatabase();
+test('spot-check-store：嵌套 withTransaction 内层抛错只回滚内层，外层数据仍在', (t) => {
+  resetDatabase(t);
   try {
     const db = legacyDb(conn);
     withTransaction(db, () => {
@@ -276,8 +229,8 @@ test('spot-check-store：嵌套 withTransaction 内层抛错只回滚内层，�
   }
 });
 
-test('spot-check-store：嵌套 withTransaction 内层成功，外层提交后内外层数据都落库', () => {
-  resetDatabase();
+test('spot-check-store：嵌套 withTransaction 内层成功，外层提交后内外层数据都落库', (t) => {
+  resetDatabase(t);
   try {
     const db = legacyDb(conn);
     withTransaction(db, () => {
@@ -299,8 +252,8 @@ test('spot-check-store：嵌套 withTransaction 内层成功，外层提交后�
 
 // ---------------------------------------------------------------- candidate-provenance-store
 
-test('candidate-provenance-store：open 后 register 自开事务并提交，数据持久且 revision 递增', () => {
-  resetDatabase();
+test('candidate-provenance-store：open 后 register 自开事务并提交，数据持久且 revision 递增', (t) => {
+  resetDatabase(t);
   try {
     const store = openCandidateProvenanceStore(provenanceDb(conn));
     const first = store.register('run-p', 'candidate.json', provenanceRecord('run-p', 'candidate.json'), 'system', NOW);
@@ -318,8 +271,8 @@ test('candidate-provenance-store：open 后 register 自开事务并提交，数
   }
 });
 
-test('candidate-provenance-store：已在外层事务内时 own=false，不自开事务且随外层回滚', () => {
-  resetDatabase();
+test('candidate-provenance-store：已在外层事务内时 own=false，不自开事务且随外层回滚', (t) => {
+  resetDatabase(t);
   try {
     const store = openCandidateProvenanceStore(provenanceDb(conn));
     assert.throws(

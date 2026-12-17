@@ -21,7 +21,7 @@
 
 ### 2.1 检索层（`packages/platform-knowledge`）
 
-`KnowledgeService.search` 每次先 `store.scoped()` 把该插件全部修订正文取回、逐条 `JSON.parse` + `normalizeDraft` + `canonical` 序列化，再做 Unicode 子串匹配（`service.ts:163-201`、`store.ts:108-116`）。实测（合成 20 字段中文方法，`node:sqlite`）：
+`KnowledgeService.search` 每次先 `store.scoped()` 把该插件全部修订正文取回、逐条 `JSON.parse` + `normalizeDraft` + `canonical` 序列化，再做 Unicode 子串匹配（`service.ts:163-201`、`store.ts:108-116`）。实测（合成 20 字段中文方法，`node:sqlite`，该引擎已随 SQLite 退役删除；现为 PostgreSQL 唯一存储后端）：
 
 | 记录数 | 命中查询 | 未命中查询 | 首屏 100 条 | 末页 100 条 | 批量写入 |
 |---|---|---|---|---|---|
@@ -29,9 +29,9 @@
 | 5 000 | 321 ms | 284 ms | 279 ms | 276 ms | 16.7 s |
 | 20 000 | 1 868 ms | 1 852 ms | 1 612 ms | 1 504 ms | 67 s |
 
-未命中与命中同代价（无索引，等于全量解码）。SQLite 只有主键索引：`knowledge_revisions(id,revision)`，`plugin_id/scope/state` 均未建索引，`knowledge_fts`/`knowledge_tags` 两表在合同中规划、代码中不存在。另：`snapshot()` 按 100 条分页遍历全库（`service.ts:330-356`），20 000 条时单次快照约 200 次查询 ≈ 5 分钟。
+未命中与命中同代价（无索引，等于全量解码）。当时的 SQLite 只有主键索引（SQLite 已退役删除，现为 PG 唯一存储后端）：`knowledge_revisions(id,revision)`，`plugin_id/scope/state` 均未建索引，`knowledge_fts`/`knowledge_tags` 两表在合同中规划、代码中不存在。另：`snapshot()` 按 100 条分页遍历全库（`service.ts:330-356`），20 000 条时单次快照约 200 次查询 ≈ 5 分钟。
 
-同时确认：`node:sqlite` 的 **FTS5 与 trigram 分词可用**（本轮以 `CREATE VIRTUAL TABLE ... USING fts5` / `tokenize='trigram'` 实测成功），中文全文检索不需要引入新依赖或独立搜索集群。
+同时确认：`node:sqlite` 的 **FTS5 与 trigram 分词可用**（本轮以 `CREATE VIRTUAL TABLE ... USING fts5` / `tokenize='trigram'` 实测成功；SQLite 已退役删除，中文全文检索由 PG 侧实现承接），中文全文检索不需要引入新依赖或独立搜索集群。
 
 ### 2.2 沉淀覆盖（每插件矩阵）
 
@@ -58,7 +58,7 @@
 
 因此 listing 的知识无论跑多少次验证器都只能得到 `TOOL_REGRESSION_ONLY`。dm-dvp 只有 `changemark.format` 具备完整 claim+coverage，其余 5 条方法正文（模板四层、fire-when 方言、方案抽取、UAT 边界、用例设计）同样永远停在 CANDIDATE。
 
-线上库实测：`.runtime/dsh-home/platform/knowledge.sqlite` 共 **11 条修订，全部 CANDIDATE，0 条 validation，0 条 snapshot，11 条事件**。即“验证—激活—快照”这条主链路在真实库里从未跑通过一次。
+线上库实测（当时 SQLite 库，已随 SQLite 退役删除）：`.runtime/dsh-home/platform/knowledge.sqlite` 共 **11 条修订，全部 CANDIDATE，0 条 validation，0 条 snapshot，11 条事件**。即“验证—激活—快照”这条主链路在真实库里从未跑通过一次。
 
 ### 2.4 学习闭环
 
@@ -92,4 +92,4 @@
 
 ## 6. 本轮未验证项
 
-未运行 `scripts/verify-all.cjs` 全仓门禁；未改动任何源码；未在真实 DSH 装配中复测检索；20 000 条压力数据为合成构造，不代表真实方法正文分布。已运行：`dm-listing` 知识定向测试 13/13、`dm-dvp` 知识定向测试 6/6、SQLite FTS5/trigram 可用性探测、容量延迟压测。
+未运行 `scripts/verify-all.cjs` 全仓门禁；未改动任何源码；未在真实 DSH 装配中复测检索；20 000 条压力数据为合成构造，不代表真实方法正文分布。已运行：`dm-listing` 知识定向测试 13/13、`dm-dvp` 知识定向测试 6/6、SQLite FTS5/trigram 可用性探测（SQLite 已退役删除）、容量延迟压测。

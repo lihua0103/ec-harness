@@ -1,0 +1,51 @@
+[isolated-pg] run=6cde55544905 datadir=D:\ec-isolated-pg\run-6cde55544905\data port=27575
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=3 growthBytes=41091072 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:46:45.363Z","engine":"postgresql","enabled":false}
+✔ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (14860.0784ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:46:52.970Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (5898.907ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:47:02.494Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (10536.8544ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:47:13.319Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (10538.1335ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:47:23.605Z","engine":"postgresql","enabled":false}
+✔ a trusted enterprise scope binds only its org/region records into the Run snapshot (11087.6672ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:47:34.719Z","engine":"postgresql","enabled":false}
+✔ local mode keeps the explicit standalone binding without tenant claims (11147.4114ms)
+[pg-budget] databases=16 growthBytes=284340224 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:47:46.399Z","engine":"postgresql","enabled":false}
+✔ an app without a knowledge domain never demands the enterprise scope (11030.9927ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:47:57.251Z","engine":"postgresql","enabled":false}
+✔ an enterprise deployment still binds its org to a no-knowledge-domain run without demanding a scope (10597.7695ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:07.006Z","engine":"postgresql","enabled":false}
+✔ a no-knowledge-domain run is refused as escalation when the principal claims another org than the deployment (9815.3256ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:09.795Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:10.245Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T08:48:10.261Z","source":"host_restarted","runId":"585e48fb-3eca-4065-96fa-d513604670e0","launchId":"worker-585e48fb-3eca-4065-96fa-d513604670e0-eb40c2c0-dee8-42ab-8f25-9fe5ec691cce"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T08:48:10.270Z","runId":"585e48fb-3eca-4065-96fa-d513604670e0","launchId":"worker-585e48fb-3eca-4065-96fa-d513604670e0-eb40c2c0-dee8-42ab-8f25-9fe5ec691cce","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (2357.4903ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:12.315Z","engine":"postgresql","enabled":false}
+(node:23184) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 12 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (2022.7657ms)
+✔ revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象 (710.5425ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:15.994Z","engine":"postgresql","enabled":false}
+✔ 未注入候选修订来源时，绑定不存在的修订仍成功落库 (2261.0834ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:18.516Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定已登记修订的发现通过校验并落库 (2510.5877ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:48:21.160Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库 (2599.2327ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 111263.6072
+[pg-budget] databases=26 growthBytes=482213888 reclaimed=0 failed=0
+[isolated-pg] host lease released run=6cde55544905
+[isolated-pg] cleanup outcome=removed run=6cde55544905
+EXIT=0

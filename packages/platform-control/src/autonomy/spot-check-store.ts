@@ -1,7 +1,7 @@
 /** 抽检样本与误判挂起的持久化（spot-check-store）：spot_checks 与 spot_check_holds 两张表的读写。
  *  「同一来源只采一次」由 UNIQUE(source_kind, source_ref) 在库内强制；裁决只允许从 PENDING 迁移。
  *  全部函数收 db 参数，供 PlatformStore 一行委托；多语句方法不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 样本来源种类：决策审计行、决定包、自动处置审计事件。 */
@@ -134,7 +134,7 @@ const decodeHoldRow = (row: Record<string, unknown>): SpotCheckHoldRecord => ({
 let savepointSeq = 0;
 
 /** 契约：在一个写事务里执行 action，已在事务中时改用保存点；失败回滚并原样抛出异常。 */
-export function withTransaction<T>(db: DatabaseSync, action: () => T): T {
+export function withTransaction<T>(db: PgConnection, action: () => T): T {
   if (db.isTransaction) {
     savepointSeq += 1;
     const savepoint = `spot_check_sp_${savepointSeq}`;
@@ -161,7 +161,7 @@ export function withTransaction<T>(db: DatabaseSync, action: () => T): T {
 }
 
 /** 只读快照：多条 SELECT 看到同一状态；已在事务中时直接复用外层事务。 */
-function withSnapshot<T>(db: DatabaseSync, action: () => T): T {
+function withSnapshot<T>(db: PgConnection, action: () => T): T {
   if (db.isTransaction) return action();
   db.exec('BEGIN');
   try {
@@ -176,7 +176,7 @@ function withSnapshot<T>(db: DatabaseSync, action: () => T): T {
 
 /** 插入一条抽检样本；sample_id 重复或同一来源重复采样由主键与唯一约束当场拒绝。
  *  不自带事务。副作用：插一行。 */
-export function spotCheckInsert(db: DatabaseSync, record: SpotCheckRecord): void {
+export function spotCheckInsert(db: PgConnection, record: SpotCheckRecord): void {
   db.prepare(
     `INSERT INTO spot_checks(sample_id,source_kind,source_ref,run_id,work_id,action,level,role_id,scenario_id,
        subject,reason,sampled_at,status,verdict_by,verdict_at,verdict_note,plan_json,applied_at)
@@ -189,14 +189,14 @@ export function spotCheckInsert(db: DatabaseSync, record: SpotCheckRecord): void
 }
 
 /** 按 sample_id 读取一条样本；不存在返回 undefined。只读。 */
-export function spotCheckGet(db: DatabaseSync, sampleId: string): SpotCheckRecord | undefined {
+export function spotCheckGet(db: PgConnection, sampleId: string): SpotCheckRecord | undefined {
   const row = db.prepare('SELECT * FROM spot_checks WHERE sample_id=?').get(sampleId);
   return row ? decodeRow(row) : undefined;
 }
 
 /** 该来源是否已被采过样；用于适配器跳过已采样行。只读。 */
 export function spotCheckExists(
-  db: DatabaseSync,
+  db: PgConnection,
   sourceKind: SpotCheckSourceKind,
   sourceRef: string,
 ): boolean {
@@ -208,7 +208,7 @@ export function spotCheckExists(
 /** 按状态分页列出样本，按 sampled_at、sample_id 升序；limit/offset 必填。
  *  total 是忽略窗口的命中总数。只读。 */
 export function spotCheckListByStatus(
-  db: DatabaseSync,
+  db: PgConnection,
   status: SpotCheckStatus,
   limit: number,
   offset: number,
@@ -232,7 +232,7 @@ export interface SpotCheckListFilter {
 
 /** 按可选状态与来源分页列出样本，按 sampled_at、sample_id 升序；total 是忽略窗口的命中总数。
  *  items 与 total 在同一个事务里读，取同一快照。只读。 */
-export function spotCheckList(db: DatabaseSync, filter: SpotCheckListFilter): SpotCheckPage {
+export function spotCheckList(db: PgConnection, filter: SpotCheckListFilter): SpotCheckPage {
   const where: string[] = [];
   const args: Array<string | number> = [];
   if (filter.status !== undefined) {
@@ -257,7 +257,7 @@ export function spotCheckList(db: DatabaseSync, filter: SpotCheckListFilter): Sp
 
 /** 写入裁决：只允许从 PENDING 迁移；命中 0 行时重读，行不存在抛 SPOT_CHECK_NOT_FOUND、
  *  已裁决抛 SPOT_CHECK_ALREADY_VERDICTED。不自带事务。副作用：至多改一行。 */
-export function spotCheckVerdict(db: DatabaseSync, sampleId: string, verdict: SpotCheckVerdict): SpotCheckRecord {
+export function spotCheckVerdict(db: PgConnection, sampleId: string, verdict: SpotCheckVerdict): SpotCheckRecord {
   const result = db.prepare(
     "UPDATE spot_checks SET status=?, verdict_by=?, verdict_at=?, verdict_note=?, plan_json=?"
     + " WHERE sample_id=? AND status='PENDING'",
@@ -275,7 +275,7 @@ export function spotCheckVerdict(db: DatabaseSync, sampleId: string, verdict: Sp
  *  行不存在抛 SPOT_CHECK_NOT_FOUND、状态不符抛 SPOT_CHECK_NOT_MISJUDGED。
  *  appliedSummaryJson 给出时一并写入处置汇总列。不自带事务。副作用：至多改一行。 */
 export function spotCheckMarkApplied(
-  db: DatabaseSync,
+  db: PgConnection,
   sampleId: string,
   appliedAt: string,
   appliedSummaryJson?: string,
@@ -296,7 +296,7 @@ export function spotCheckMarkApplied(
 
 /** 写入角色×场景的档位上限覆盖：同键整行替换（后一次降档覆盖前一次）。
  *  不自带事务。副作用：至多插一行或改一行。 */
-export function autonomyOverridePut(db: DatabaseSync, record: AutonomyOverrideRecord): void {
+export function autonomyOverridePut(db: PgConnection, record: AutonomyOverrideRecord): void {
   db.prepare(
     `INSERT INTO autonomy_overrides(role_id,scenario_id,max_level,sample_id,reason,created_at)
      VALUES(?,?,?,?,?,?)
@@ -308,7 +308,7 @@ export function autonomyOverridePut(db: DatabaseSync, record: AutonomyOverrideRe
 
 /** 按角色×场景读取档位上限覆盖；没有返回 undefined。只读。 */
 export function autonomyOverrideOf(
-  db: DatabaseSync,
+  db: PgConnection,
   roleId: string,
   scenarioId: string,
 ): AutonomyOverrideRecord | undefined {
@@ -326,7 +326,7 @@ export function autonomyOverrideOf(
 }
 
 /** 插入一条挂起记录；hold_id 重复由主键当场拒绝。不自带事务。副作用：插一行。 */
-export function spotCheckHoldInsert(db: DatabaseSync, record: SpotCheckHoldRecord): void {
+export function spotCheckHoldInsert(db: PgConnection, record: SpotCheckHoldRecord): void {
   db.prepare(
     'INSERT INTO spot_check_holds(hold_id,sample_id,object_kind,object_id,status,created_at,released_at)'
     + ' VALUES(?,?,?,?,?,?,?)',
@@ -337,7 +337,7 @@ export function spotCheckHoldInsert(db: DatabaseSync, record: SpotCheckHoldRecor
 }
 
 /** 全部生效中的挂起，按 created_at、hold_id 升序；没有返回空数组。只读。 */
-export function spotCheckHoldListActive(db: DatabaseSync): SpotCheckHoldRecord[] {
+export function spotCheckHoldListActive(db: PgConnection): SpotCheckHoldRecord[] {
   const rows = db.prepare("SELECT * FROM spot_check_holds WHERE status='ACTIVE' ORDER BY created_at, hold_id")
     .all();
   return rows.map((row) => decodeHoldRow(row));
@@ -345,7 +345,7 @@ export function spotCheckHoldListActive(db: DatabaseSync): SpotCheckHoldRecord[]
 
 /** 按对象查生效中的挂起；没有返回空数组。只读。 */
 export function spotCheckHoldFindActive(
-  db: DatabaseSync,
+  db: PgConnection,
   objectKind: SpotCheckHoldObjectKind,
   objectId: string,
 ): SpotCheckHoldRecord[] {
@@ -359,7 +359,7 @@ export function spotCheckHoldFindActive(
 /** 按样本整体解除挂起，返回本次解除的条数；已是 RELEASED 的行不再改动。
  *  不自带事务。副作用：至多改多行。 */
 export function spotCheckHoldReleaseBySample(
-  db: DatabaseSync,
+  db: PgConnection,
   sampleId: string,
   releasedAt: string,
 ): number {

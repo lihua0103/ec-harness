@@ -1,0 +1,59 @@
+[isolated-pg] run=4b8d73cd01c1 datadir=D:\ec-isolated-pg\run-4b8d73cd01c1\data port=25040
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:24.420Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:28.009Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:31.975Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:36.030Z","engine":"postgresql","enabled":false}
+✔ 操作审计列表：返回 { items, total }，条目只带工作台合同字段 (7537.9623ms)
+✔ completeness：total 含损坏行，corrupted 为数字且按损坏行数计 (3599.7215ms)
+✔ integrity：返回结构完整的五个字段，锚点如实为未确认 (3949.7075ms)
+✔ 无 audit.read 的主体：四个 op 都抛授权错误，未匹配路径返回 null (4040.5612ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:22.231Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:22.728Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:26.801Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:30.830Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:35.927Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:38.456Z","engine":"postgresql","enabled":false}
+✔ ① 派生确定性：持久路径稳定库名不带 pid，:memory: 每次随机 (1.881ms)
+✔ ② 同路径写后重开读回：两个不共享的连接命中同一稳定库 (6219.529ms)
+✔ ③ 不同路径隔离：另一路径的稳定库看不到本路径写入 (8205.187ms)
+✔ ④ 旧 PID 候选拒绝：在场即要求显式绑定，绝不静默新建 (2239.7111ms)
+✔ ⑤ 显式绑定：EC_CLINICAL_PG_DB_MAP 命中旧库；非法名/缺库拒绝 (5133.5408ms)
+✔ ⑥ win32 大小写归一：D:\x 与 d:\x 派生同一稳定库 (0.4071ms)
+✔ ⑦ 非 win32 保持大小写敏感：D:\x 与 d:\x 派生不同库 (0.132ms)
+✔ ⑧ 同一 path 两次解析一致：resolve 幂等、派生名稳定 (0.1823ms)
+✔ 非测试进程（无任何测试信号）放行：生产直连行为不变，不校验不读盘 (2.5839ms)
+✔ 测试进程缺本轮运行器 env：拒绝（fail-closed，绝不连共享 PG） (1.1357ms)
+✔ NODE_TEST_CONTEXT / --test / 测试文件入口任一信号都按测试进程处理 (0.4981ms)
+✔ 连接串指向别的实例/端口/库：拒绝连接覆盖 (1.3142ms)
+✔ 管理库 postgres 也是本轮合法目标 (4.6017ms)
+✔ PlatformStore 派生控制库（CONTROL_DB_PREFIX 前缀）本轮放行；同 host:port 族外库名仍拒绝 (0.7543ms)
+✔ query 只允许单个 options=-c search_path=<合法标识符>，其余一律拒绝 (1.0538ms)
+✔ 本轮 URL + 三标记同轮：放行（含合法 search_path） (0.5334ms)
+✔ 归属标记串轮 / host lease 串轮或缺失 / 身份标记目录不属于本轮：一律拒绝 (0.8448ms)
+✔ PgConnection：自定义 mock bridge 不受围栏影响（构造行为不变） (0.5236ms)
+✔ PgConnection：测试进程真实 bridge 在构造（连库）之前即被拦截，不产生 worker (0.6402ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:22.176Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:25.539Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:29.166Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:34:33.872Z","engine":"postgresql","enabled":false}
+✔ 端口往返：入队、到期、领取、确认 (5311.8342ms)
+✔ 端口往返：重试到 DEAD 且死信按 kind 可查 (3328.5182ms)
+✔ 端口往返：过期认领回收后消息重新到期 (3640.5416ms)
+✔ 缺租户拒绝：工厂未传 tenantId 抛 RUN_COMMAND_TENANT_REQUIRED (4648.7821ms)
+✔ 空白租户在工厂即拒绝：未触事务，绝不空租户绕过 (2.8302ms)
+✔ 五个端口都在短事务内参数化设 app.org_id，且同步收尾不悬挂 (2.2311ms)
+✔ claim 的 workerId 与租约缺省补齐保持原语义 (0.7628ms)
+✔ 上下文已被别的租户占据即拒绝：内部调用零执行、事务回滚 (0.7531ms)
+✔ 返回消息不属目标租户即拒绝（含旧无归属行），事务回滚不透出 (1.7017ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 23298.5137
+[isolated-pg] host lease released run=4b8d73cd01c1
+[isolated-pg] cleanup outcome=removed run=4b8d73cd01c1
+EXIT=0

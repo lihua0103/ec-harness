@@ -1,14 +1,14 @@
 /** 交接接线层用例：内存库上装真实台账端口与真实服务，经 createHandoffWiring 的 handle 调路由，
  *  覆盖未命中返回 null、新建与按 id 读取的成功路径、动作鉴权失败、以及对 Work 无访问权时按
  *  HANDOFF_NOT_FOUND 拒绝（不泄露存在性）。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { applyExternalHandoffSchema } from '../src/delivery/handoff-schema.js';
 import { handoffGet, handoffUpsert, handoffsForWork } from '../src/delivery/handoff-store.js';
 import { createHandoffWiring } from '../src/wiring/handoff-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const principal: Principal = { actorId: 'op-1', kind: 'operator' };
 const blocked: Principal = { actorId: 'blocked', kind: 'operator' };
@@ -20,8 +20,8 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 一套内存库 + 真实台账端口 + 接线；now 固定，newId 顺序编号。 */
-const openWiring = () => {
-  const db = new DatabaseSync(':memory:');
+const openWiring = (t: TestContext) => {
+  const db = openFixtureDb(t);
   applyExternalHandoffSchema(db);
   let idSeq = 0;
   const wiring = createHandoffWiring({
@@ -39,11 +39,11 @@ const openWiring = () => {
       if (actor.actorId === 'outsider') throw new PlatformError('WORK_NOT_AUTHORIZED', workId);
     },
   });
-  return { wiring, db, close: () => db.close() };
+  return { wiring, db, close: () => closeFixtureDb(db) };
 };
 
-test('不是交接路由时返回 null', async () => {
-  const opened = openWiring();
+test('不是交接路由时返回 null', async (t) => {
+  const opened = openWiring(t);
   try {
     const result = await opened.wiring.handle(
       'GET', ['api', 'works'], new URLSearchParams(), async () => undefined, principal,
@@ -54,8 +54,8 @@ test('不是交接路由时返回 null', async () => {
   }
 });
 
-test('新建交接回 201，按 id 读取回 200 且视图结构正确', async () => {
-  const opened = openWiring();
+test('新建交接回 201，按 id 读取回 200 且视图结构正确', async (t) => {
+  const opened = openWiring(t);
   try {
     const created = await opened.wiring.handle(
       'POST',
@@ -84,8 +84,8 @@ test('新建交接回 201，按 id 读取回 200 且视图结构正确', async (
   }
 });
 
-test('动作鉴权失败原样抛出，不落库', async () => {
-  const opened = openWiring();
+test('动作鉴权失败原样抛出，不落库', async (t) => {
+  const opened = openWiring(t);
   try {
     await assert.rejects(
       opened.wiring.handle(
@@ -103,8 +103,8 @@ test('动作鉴权失败原样抛出，不落库', async () => {
   }
 });
 
-test('动作鉴权通过但无权访问该 Work：按 HANDOFF_NOT_FOUND 拒绝', async () => {
-  const opened = openWiring();
+test('动作鉴权通过但无权访问该 Work：按 HANDOFF_NOT_FOUND 拒绝', async (t) => {
+  const opened = openWiring(t);
   try {
     await assert.rejects(
       opened.wiring.handle(

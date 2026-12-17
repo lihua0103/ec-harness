@@ -20,6 +20,19 @@ values ('platform-control', 11, now())
 on conflict (store_kind) do update
   set schema_version = greatest(store_identity.schema_version, excluded.schema_version);
 
+-- Idempotent cluster-level role creation (same as rls-policies.sql); must precede any grant to ec_app.
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'ec_app') then
+    create role ec_app nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_control_writer') then
+    create role ec_control_writer nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_ops') then
+    create role ec_ops nologin nosuperuser bypassrls;
+  end if;
+end $$;
+
 -- 单一写者（D2）：只有控制面写角色能写标识表
 revoke all on store_identity from public;
 grant select on store_identity to ec_app;

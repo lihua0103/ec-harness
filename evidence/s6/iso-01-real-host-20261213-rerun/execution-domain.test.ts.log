@@ -1,0 +1,13 @@
+✔ the native job supervisor reports the OS domain accounting for a real process tree (1416.8089ms)
+✔ the supervisor starts its target when the control path exceeds MAX_PATH (1772.2885ms)
+✔ the child executor settles only after the OS proves the whole domain stopped (3921.983ms)
+✔ a declared execution domain without a helper refuses the launch before anything starts (364.4429ms)
+✔ the packaged helper path is the reproducible build output (0.5037ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9122.0199

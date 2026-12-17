@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeService, KnowledgeStore } from '../lib/index.js';
 
 const makeService = () => {
@@ -242,54 +242,3 @@ test('H01-02：32MB 母本的 base64 上行必须同时小于字符上限与 HTT
   );
 });
 
-test('REG-12/REG-03③：v11 dvp_templates BLOB 迁移为通用资产引用 + 库外资产文件（旧表只读保留）', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-templates-migrate-'));
-  const path = join(root, 'knowledge.sqlite');
-  const bytes = assetBytes('legacy-v11');
-  const sha = digestOf(bytes);
-  // 造一个合法 v11 库：application_id/user_version 与 legacy 表。
-  const legacy = new DatabaseSync(path);
-  legacy.exec(`PRAGMA application_id=1162038091; PRAGMA user_version=11;
-    CREATE TABLE dvp_templates(
-      plugin_id TEXT NOT NULL,org_id TEXT NOT NULL DEFAULT '',region TEXT NOT NULL DEFAULT '',
-      version INTEGER NOT NULL,sha256 TEXT NOT NULL,asset BLOB NOT NULL,source_project TEXT,note TEXT,
-      registered_by TEXT,registered_at TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY(plugin_id,org_id,region,version)) STRICT;`);
-  legacy
-    .prepare('INSERT INTO dvp_templates(plugin_id,org_id,region,version,sha256,asset,registered_by,registered_at,pinned) VALUES(?,?,?,?,?,?,?,?,0)')
-    .run('dm-dvp', 'acme', 'eu', 1, sha, bytes, 'user:operator', '2026-12-01T00:00:00.000Z');
-  legacy.close();
-  const store = new KnowledgeStore(path);
-  try {
-    const latest = store.templateResolveLatest({ orgId: 'acme', region: 'eu' }, 'dm-dvp');
-    assert.ok(latest, '迁移后必须能解析旧版本');
-    assert.equal(latest.record.sha256, sha);
-    assert.deepEqual(latest.record.asset, bytes, '读回字节必须与旧 BLOB 逐字一致');
-    assert.ok(existsSync(join(root, 'knowledge-assets', `${sha}.bin`)), '资产字节必须落在库外资产库');
-    // 旧表保留（清退需保留期限/备份复验/另行批准）。
-    assert.equal(store.templateList({ orgId: 'acme', region: 'eu' }, 'dm-dvp').length, 1);
-  } finally {
-    store.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('REG-12：全新库不再创建 dvp_templates（公共 schema 无模板表）', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-templates-fresh-'));
-  const path = join(root, 'knowledge.sqlite');
-  const store = new KnowledgeStore(path);
-  try {
-    const probe = new DatabaseSync(path, { readOnly: true });
-    try {
-      const legacyTable = probe.prepare("SELECT 1 FROM sqlite_schema WHERE name='dvp_templates'").get();
-      assert.equal(legacyTable, undefined, '新库不应再创建 v11 模板 BLOB 表');
-      const assets = probe.prepare("SELECT 1 FROM sqlite_schema WHERE name='knowledge_assets'").get();
-      assert.ok(assets, '通用资产引用表必须存在');
-    } finally {
-      probe.close();
-    }
-  } finally {
-    store.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});

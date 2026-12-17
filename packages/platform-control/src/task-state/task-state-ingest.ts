@@ -2,7 +2,7 @@
  *  接进控制面。事件按 message_id 幂等落 task_state_events；投影 task_state_latest 只前进不回退。
  *  全部函数收 db 参数，不自带长期状态；写路径在同一事务内完成。 */
 import { readFileSync } from 'node:fs';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 插件侧的事件 kind 常量，与 plugins/dm-listing/src/task-outbox.ts 的 TASK_STATE_KIND 对齐。 */
 export const TASK_STATE_EVENT_KIND = 'task.state';
@@ -73,11 +73,12 @@ export function parseTaskStateEvent(line: string): TaskStateEvent | undefined {
  *  更大时覆盖，旧事件回放不会把投影改回去。不自带事务（调用方或本模块的批量入口负责）。
  *  参数：db 为控制面连接；event 为已校验的事件。
  *  返回：'inserted' 表示新落一行，'duplicate' 表示已存在且零写入。 */
-export function ingestTaskStateEvent(db: DatabaseSync, event: TaskStateEvent): 'inserted' | 'duplicate' {
+export function ingestTaskStateEvent(db: PgConnection, event: TaskStateEvent): 'inserted' | 'duplicate' {
   const result = db
     .prepare(
-      `INSERT OR IGNORE INTO task_state_events(message_id,task_id,owner,revision,operation,payload,created_at)
-       VALUES(?,?,?,?,?,?,?)`,
+      `INSERT INTO task_state_events(message_id,task_id,owner,revision,operation,payload,created_at)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(message_id) DO NOTHING`,
     )
     .run(event.messageId, event.taskId, event.owner, event.revision, event.operation, event.payload, event.createdAt);
   if (Number(result.changes) !== 1) return 'duplicate';
@@ -93,7 +94,7 @@ export function ingestTaskStateEvent(db: DatabaseSync, event: TaskStateEvent): '
  *  事务内完成，任一 SQL 失败整批回滚。
  *  参数：db 为控制面连接；lines 为 jsonl 行数组（空行忽略）。
  *  返回：落库条数与跳过明细。 */
-export function ingestTaskOutboxLines(db: DatabaseSync, lines: readonly string[]): TaskStateIngestResult {
+export function ingestTaskOutboxLines(db: PgConnection, lines: readonly string[]): TaskStateIngestResult {
   const result: TaskStateIngestResult = { inserted: 0, skipped: [] };
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -123,14 +124,14 @@ export function ingestTaskOutboxLines(db: DatabaseSync, lines: readonly string[]
 /** 用途：摄取一个 task-outbox.jsonl 文件（端到端入口）。文件缺失时由 readFileSync 抛 ENOENT。
  *  参数：db 为控制面连接；filePath 为插件产出的 jsonl 路径。
  *  返回：落库条数与跳过明细。 */
-export function ingestTaskOutboxFile(db: DatabaseSync, filePath: string): TaskStateIngestResult {
+export function ingestTaskOutboxFile(db: PgConnection, filePath: string): TaskStateIngestResult {
   return ingestTaskOutboxLines(db, readFileSync(filePath, 'utf8').split('\n'));
 }
 
 /** 用途：读投影里某 (owner, taskId) 的最新状态。只读。
  *  参数：db 为控制面连接；owner 与 taskId 定位一行。
  *  返回：投影行或 undefined。 */
-export function latestTaskState(db: DatabaseSync, owner: string, taskId: string): TaskStateLatest | undefined {
+export function latestTaskState(db: PgConnection, owner: string, taskId: string): TaskStateLatest | undefined {
   const row = db
     .prepare('SELECT owner,task_id,revision,payload,updated_at FROM task_state_latest WHERE owner=? AND task_id=?')
     .get(owner, taskId) as Record<string, unknown> | undefined;
@@ -147,7 +148,7 @@ export function latestTaskState(db: DatabaseSync, owner: string, taskId: string)
 /** 用途：某 (owner, taskId) 的全部事件，按 revision 升序。只读。
  *  参数：db 为控制面连接；owner 与 taskId 定位事件流。
  *  返回：事件数组；没有返回空数组。 */
-export function taskStateEvents(db: DatabaseSync, owner: string, taskId: string): TaskStateEvent[] {
+export function taskStateEvents(db: PgConnection, owner: string, taskId: string): TaskStateEvent[] {
   const rows = db
     .prepare(
       'SELECT message_id,task_id,owner,revision,operation,payload,created_at FROM task_state_events WHERE owner=? AND task_id=? ORDER BY revision ASC, message_id ASC',

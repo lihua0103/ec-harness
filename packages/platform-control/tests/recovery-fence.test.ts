@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { TestContext } from 'node:test';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import { PlatformError } from '../src/registry.js';
 import { CONTROL_SCHEMA_VERSION, PlatformStore } from '../src/store.js';
 import {
@@ -22,21 +23,20 @@ const T1 = '2026-01-01T00:00:20.000Z';
 const T2 = '2026-01-01T00:00:30.000Z';
 
 /** 临时控制面库：PlatformStore 建到最新级，第 7 级入口再执行一次以验证重复执行无副作用；db 是独立裸连接。 */
-function freshDb(): { dir: string; db: DatabaseSync; store: PlatformStore } {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-recovery-fence-'));
-  const store = new PlatformStore(join(dir, 'control.sqlite'));
-  const db = new DatabaseSync(join(dir, 'control.sqlite'));
+function freshDb(t: TestContext): { db: PgConnection; store: PlatformStore } {
+  const store = new PlatformStore(':memory:');
+  const db = store.db;
   applyLevel7Schema(db);
-  return { dir, db, store };
+  return { db, store };
 }
 
 /** 直接插一条 launch 行（store 的 attemptInsert 需要完整 LaunchAttempt 形状，这里只要最小列）。 */
-const insertLaunch = (db: DatabaseSync, launchId: string, runId: string, state: string): void => {
+const insertLaunch = (db: PgConnection, launchId: string, runId: string, state: string): void => {
   db.prepare('INSERT INTO launch_attempts(launch_id,run_id,fencing_token,state,started_at) VALUES(?,?,?,?,?)').run(launchId, runId, 100, state, T0);
 };
 
 /** 造一组在途行：outbox PENDING/CLAIMED/DONE、许可 GRANTED/CONSUMED、launch RUNNING/STARTING/SUCCEEDED。 */
-const seedInFlight = (store: PlatformStore, db: DatabaseSync): void => {
+const seedInFlight = (store: PlatformStore, db: PgConnection): void => {
   store.outboxEnqueue('run-a', T0);
   store.outboxEnqueue('run-b', T0);
   store.outboxClaim('worker-1', T1, 10, 60_000); // run-b → CLAIMED
@@ -51,23 +51,27 @@ const seedInFlight = (store: PlatformStore, db: DatabaseSync): void => {
 };
 
 type Row = Record<string, unknown>;
-const all = (db: DatabaseSync, sql: string): Row[] => db.prepare(sql).all() as Row[];
-const outboxRows = (db: DatabaseSync): Row[] =>
+const all = (db: PgConnection, sql: string): Row[] => db.prepare(sql).all() as Row[];
+const outboxRows = (db: PgConnection): Row[] =>
   all(db, 'SELECT message_id, state, last_error, recovery_epoch FROM outbox_messages ORDER BY message_id');
-const permitRows = (db: DatabaseSync): Row[] =>
+const permitRows = (db: PgConnection): Row[] =>
   all(db, 'SELECT permit_id, state, reason, recovery_epoch FROM spawn_permits ORDER BY permit_id');
-const launchRows = (db: DatabaseSync): Row[] =>
+const launchRows = (db: PgConnection): Row[] =>
   all(db, 'SELECT launch_id, state, recovery_epoch FROM launch_attempts ORDER BY launch_id');
-const fenceRow = (db: DatabaseSync): Row => all(db, 'SELECT * FROM recovery_fence')[0];
-const eventCount = (db: DatabaseSync): number =>
+const fenceRow = (db: PgConnection): Row => all(db, 'SELECT * FROM recovery_fence')[0];
+const eventCount = (db: PgConnection): number =>
   Number((db.prepare('SELECT COUNT(*) AS count FROM recovery_fence_events').get() as { count: number }).count);
-const tableNames = (db: DatabaseSync): string[] =>
-  (all(db, "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('recovery_fence','recovery_fence_events')")).map((row) => String(row.name));
-const columnNames = (db: DatabaseSync, table: string): string[] =>
-  (all(db, `PRAGMA table_info(${table})`)).map((row) => String(row.name));
+const tableNames = (db: PgConnection): string[] =>
+  all(db, "SELECT table_name AS name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('recovery_fence','recovery_fence_events')")
+    .map((row) => String(row.name));
+const columnNames = (db: PgConnection, table: string): string[] =>
+  db
+    .prepare('SELECT column_name AS name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?')
+    .all(table)
+    .map((row) => String(row.name));
 
-test('applyLevel7Schema 重复执行无副作用：三表有代次列、两张新表存在', () => {
-  const { dir, db, store } = freshDb();
+test('applyLevel7Schema 重复执行无副作用：三表有代次列、两张新表存在', (t) => {
+  const { db, store } = freshDb(t);
   try {
     assert.doesNotThrow(() => applyLevel7Schema(db));
     assert.doesNotThrow(() => applyLevel7Schema(db));
@@ -75,27 +79,29 @@ test('applyLevel7Schema 重复执行无副作用：三表有代次列、两张�
       assert.ok(columnNames(db, table).includes('recovery_epoch'), `${table} 缺 recovery_epoch`);
     }
     assert.deepEqual(tableNames(db).sort(), ['recovery_fence', 'recovery_fence_events']);
-    assert.equal(Number(db.prepare('PRAGMA user_version').get()!.user_version), CONTROL_SCHEMA_VERSION, '重复执行第 7 级不升 user_version');
+    // PG 门面库没有 user_version（权威版本随 control-schema.sql 内容进模板库名）；等价断言：
+    // 重复执行第 7 级除幂等 DDL 外不写任何东西——栅栏单行与事件账仍为空（写入只属于 installRecoveryFence）。
+    assert.equal(fenceRow(db), undefined, '重复执行第 7 级不得写栅栏单行');
+    assert.equal(eventCount(db), 0, '重复执行第 7 级不得追加事件账');
+    assert.ok(CONTROL_SCHEMA_VERSION >= 7, '第 7 级必须在当前控制面版本之内');
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('readRecoveryFence 没有行为 undefined；recoveryEpochOf 为 0', () => {
-  const { dir, db, store } = freshDb();
+test('readRecoveryFence 没有行为 undefined；recoveryEpochOf 为 0', (t) => {
+  const { db, store } = freshDb(t);
   try {
     assert.equal(readRecoveryFence(db), undefined);
     assert.equal(recoveryEpochOf(db), 0);
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('planFenceTransition 四种结果各一例；非法入参抛 RECOVERY_EPOCH_INVALID', () => {
+test('planFenceTransition 四种结果各一例；非法入参抛 RECOVERY_EPOCH_INVALID', (t) => {
   assert.equal(planFenceTransition(undefined, 3), 'FIRST_ADOPTION');
   assert.equal(planFenceTransition(4, 3), 'REGRESSED');
   assert.equal(planFenceTransition(3, 4), 'RECOVERY');
@@ -113,8 +119,8 @@ test('planFenceTransition 四种结果各一例；非法入参抛 RECOVERY_EPOCH
   }
 });
 
-test('FIRST_ADOPTION：在途行盖章为目标代次，无作废，stamped 计数正确', () => {
-  const { dir, db, store } = freshDb();
+test('FIRST_ADOPTION：在途行盖章为目标代次，无作废，stamped 计数正确', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     const report = installRecoveryFence(db, { authorityEpoch: 3, actor: 'user:op', now: T2, reason: 'first-adoption' });
@@ -136,7 +142,9 @@ test('FIRST_ADOPTION：在途行盖章为目标代次，无作废，stamped 计�
     for (const row of launchRows(db)) {
       assert.equal(Number(row.recovery_epoch), row.state === 'SUCCEEDED' ? 0 : 3, `launch ${String(row.launch_id)} 代次不对`);
     }
-    assert.deepEqual({ ...fenceRow(db) }, {
+    // BIGINT 列经 pg 驱动回读为字符串（pg-platform-store 头注），数值列统一 Number() 后比对。
+    const fence = fenceRow(db);
+    assert.deepEqual({ ...fence, fence_id: Number(fence.fence_id), installed_epoch: Number(fence.installed_epoch) }, {
       fence_id: 1,
       installed_epoch: 3,
       phase: 'SERVING',
@@ -150,14 +158,13 @@ test('FIRST_ADOPTION：在途行盖章为目标代次，无作废，stamped 计�
     assert.equal(Number(events[0].from_epoch), 0);
     assert.equal(Number(events[0].to_epoch), 3);
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('RECOVERY 3→4：旧代次在途外发物作废，launch 只收集，run_id 去重', () => {
-  const { dir, db, store } = freshDb();
+test('RECOVERY 3→4：旧代次在途外发物作废，launch 只收集，run_id 去重', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     installRecoveryFence(db, { authorityEpoch: 3, actor: 'user:op', now: T1 }); // 先首装到 3
@@ -185,21 +192,20 @@ test('RECOVERY 3→4：旧代次在途外发物作废，launch 只收集，run_i
     assert.equal(launches.l1.state, 'RUNNING', 'launch 状态只收集不改');
     assert.equal(launches.l3.state, 'STARTING', 'launch 状态只收集不改');
     assert.equal(launches.l2.state, 'SUCCEEDED');
-    assert.deepEqual(fenceRow(db).installed_epoch, 4);
+    assert.equal(Number(fenceRow(db).installed_epoch), 4);
     assert.equal(fenceRow(db).phase, 'SERVING');
     const events = all(db, 'SELECT * FROM recovery_fence_events ORDER BY sequence');
     assert.equal(events.length, 2);
     assert.equal(Number(events[1].to_epoch), 4);
     assert.equal(Number(events[1].from_epoch), 3);
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('REGRESSED 4→3：抛 RECOVERY_EPOCH_REGRESSED，库里什么都没改', () => {
-  const { dir, db, store } = freshDb();
+test('REGRESSED 4→3：抛 RECOVERY_EPOCH_REGRESSED，库里什么都没改', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     installRecoveryFence(db, { authorityEpoch: 4, actor: 'user:op', now: T1 }); // 首装到 4
@@ -216,14 +222,13 @@ test('REGRESSED 4→3：抛 RECOVERY_EPOCH_REGRESSED，库里什么都没改', (
     assert.deepEqual(outboxRows(db), outboxBefore, '拒绝时 outbox 不得变');
     assert.deepEqual(permitRows(db), permitsBefore, '拒绝时许可不得变');
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('NORMAL 4→4：幂等返回零计数报告，不写任何东西', () => {
-  const { dir, db, store } = freshDb();
+test('NORMAL 4→4：幂等返回零计数报告，不写任何东西', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     installRecoveryFence(db, { authorityEpoch: 4, actor: 'user:op', now: T1 }); // 首装到 4
@@ -240,13 +245,12 @@ test('NORMAL 4→4：幂等返回零计数报告，不写任何东西', () => {
     assert.deepEqual(fenceRow(db), fenceBefore, '幂等安装不得改栅栏行');
     assert.equal(eventCount(db), eventsBefore, '幂等安装不得追加事件');
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('recoveryPermitVerdict：无栅栏放行、同代次 SERVING 放行、旧回执只对账、其余拒绝', () => {
+test('recoveryPermitVerdict：无栅栏放行、同代次 SERVING 放行、旧回执只对账、其余拒绝', (t) => {
   const none: RecoveryFenceState | undefined = undefined;
   const serving: RecoveryFenceState = { installedEpoch: 3, phase: 'SERVING', installedAt: T2, actor: 'user:op' };
   const draining: RecoveryFenceState = { installedEpoch: 3, phase: 'DRAINING', installedAt: T2, actor: 'user:op' };
@@ -260,8 +264,8 @@ test('recoveryPermitVerdict：无栅栏放行、同代次 SERVING 放行、旧�
   assert.equal(recoveryPermitVerdict(fenced, 3, 'claim'), 'REJECT');
 });
 
-test('readRecoveryFence 原样读回 FENCED 阶段（库侧 CHECK 允许该相位）', () => {
-  const { dir, db, store } = freshDb();
+test('readRecoveryFence 原样读回 FENCED 阶段（库侧 CHECK 允许该相位）', (t) => {
+  const { db, store } = freshDb(t);
   try {
     db.prepare(
       'INSERT INTO recovery_fence(fence_id,installed_epoch,phase,installed_at,actor,reason) VALUES(1,5,?,?,?,NULL)',
@@ -273,24 +277,25 @@ test('readRecoveryFence 原样读回 FENCED 阶段（库侧 CHECK 允许该相�
       actor: 'user:op',
     });
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('作废报告与实改行一致：报告里的 run_id 只来自真正被作废的行', () => {
-  const { dir, db, store } = freshDb();
+test('作废报告与实改行一致：报告里的 run_id 只来自真正被作废的行', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     installRecoveryFence(db, { authorityEpoch: 3, actor: 'user:op', now: T1 }); // 先首装到 3
-    // 让 run-b 那一行在 UPDATE 时被跳过（等价于它已被别的连接改成不再匹配在途条件）：
+    // 让 run-b 那一行在 UPDATE 时被跳过（PG 口径：BEFORE UPDATE 行级触发器对该行 RETURN NULL 即跳过，
+    // 等价于 SQLite 的 RAISE(IGNORE)）：
     // 报告里就不该再出现它的 run_id，计数也要跟着少一个。run-b 只经 outbox 进报告，故可直接断言。
+    db.exec("CREATE FUNCTION pg_temp.skip_outbox_b() RETURNS trigger LANGUAGE plpgsql AS $tg$ BEGIN RETURN NULL; END $tg$;");
     db.exec(
-      "CREATE TEMP TRIGGER skip_outbox_b BEFORE UPDATE ON outbox_messages WHEN OLD.message_id='dispatch-run-b' BEGIN SELECT RAISE(IGNORE); END;",
+      "CREATE TRIGGER skip_outbox_b BEFORE UPDATE ON outbox_messages FOR EACH ROW WHEN (OLD.message_id='dispatch-run-b') EXECUTE FUNCTION pg_temp.skip_outbox_b();",
     );
     const report = installRecoveryFence(db, { authorityEpoch: 4, actor: 'user:op', now: T2, reason: 'restored' });
-    db.exec('DROP TRIGGER skip_outbox_b');
+    db.exec('DROP TRIGGER skip_outbox_b ON outbox_messages');
 
     assert.equal(report.outbox.superseded, 1);
     assert.deepEqual([...report.supersededRunIds].sort(), ['run-a', 'run-d']);
@@ -298,42 +303,43 @@ test('作废报告与实改行一致：报告里的 run_id 只来自真正被作
     assert.notEqual(outbox['dispatch-run-b'].state, 'DEAD', '被跳过的那行不得被报告成已作废');
     assert.equal(outbox['dispatch-run-a'].state, 'DEAD');
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('保存点已不存在时回滚失败不掩盖原始错误', () => {
-  const { dir, db, store } = freshDb();
+test('保存点已不存在时回滚失败不掩盖原始错误', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     installRecoveryFence(db, { authorityEpoch: 3, actor: 'user:op', now: T1 }); // 先首装到 3
-    // RAISE(ROLLBACK) 会回滚整个事务（含保存点），随后的 ROLLBACK TO 自己会抛 no such savepoint。
-    db.exec("CREATE TEMP TRIGGER block_permit_update BEFORE UPDATE ON spawn_permits BEGIN SELECT RAISE(ROLLBACK,'BLOCKED'); END;");
+    // plpgsql RAISE EXCEPTION 打断安装：原始错误必须原样抛出，不得被回滚清理的次生错误掩盖
+    //（SQLite 口径下该错误会连保存点一起回滚掉；PG 口径保存点仍在，回滚清理正常完成）。
+    db.exec("CREATE FUNCTION pg_temp.block_permit_update() RETURNS trigger LANGUAGE plpgsql AS $tg$ BEGIN RAISE EXCEPTION 'BLOCKED'; END $tg$;");
+    db.exec('CREATE TRIGGER block_permit_update BEFORE UPDATE ON spawn_permits FOR EACH ROW EXECUTE FUNCTION pg_temp.block_permit_update();');
     assert.throws(
       () => installRecoveryFence(db, { authorityEpoch: 4, actor: 'user:op', now: T2, reason: 'restored' }),
       (error: unknown) => error instanceof Error && error.message.includes('BLOCKED'),
       '应抛触发器给出的原始错误，而不是 no such savepoint',
     );
-    db.exec('DROP TRIGGER block_permit_update');
+    db.exec('DROP TRIGGER block_permit_update ON spawn_permits');
     // 连接仍可用，重试一次能正常安装。
     const report = installRecoveryFence(db, { authorityEpoch: 4, actor: 'user:op', now: T2, reason: 'restored' });
     assert.equal(report.toEpoch, 4);
     assert.equal(Number(fenceRow(db).installed_epoch), 4);
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });
 
-test('事务性：作废中途被触发器打断，前面的 UPDATE 全部回滚', () => {
-  const { dir, db, store } = freshDb();
+test('事务性：作废中途被触发器打断，前面的 UPDATE 全部回滚', (t) => {
+  const { db, store } = freshDb(t);
   try {
     seedInFlight(store, db);
     installRecoveryFence(db, { authorityEpoch: 3, actor: 'user:op', now: T1 }); // 首装到 3
-    db.exec("CREATE TEMP TRIGGER block_permit_update BEFORE UPDATE ON spawn_permits BEGIN SELECT RAISE(ABORT,'BLOCKED'); END;");
+    db.exec("CREATE FUNCTION pg_temp.block_permit_update() RETURNS trigger LANGUAGE plpgsql AS $tg$ BEGIN RAISE EXCEPTION 'BLOCKED'; END $tg$;");
+    db.exec('CREATE TRIGGER block_permit_update BEFORE UPDATE ON spawn_permits FOR EACH ROW EXECUTE FUNCTION pg_temp.block_permit_update();');
     const fenceBefore = fenceRow(db);
     const eventsBefore = eventCount(db);
     const outboxBefore = outboxRows(db);
@@ -347,10 +353,9 @@ test('事务性：作废中途被触发器打断，前面的 UPDATE 全部回滚
     assert.deepEqual(permitRows(db), permitsBefore, 'permit 行不得变');
     assert.deepEqual(fenceRow(db), fenceBefore, '栅栏行不得变');
     assert.equal(eventCount(db), eventsBefore, '事件账不得追加');
-    db.exec('DROP TRIGGER block_permit_update');
+    db.exec('DROP TRIGGER block_permit_update ON spawn_permits');
   } finally {
-    db.close();
     store.close();
-    rmSync(dir, { recursive: true, force: true });
+    store.close();
   }
 });

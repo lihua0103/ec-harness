@@ -1,8 +1,7 @@
 // 抽检误判处置：用内存库 + 假端口覆盖裁决、四步处置、幂等、受影响范围与解除挂起。
 // 先建 decision_audit、spot_checks、spot_check_holds、autonomy_overrides 与 autonomy_audit_events 五张表。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { validateAutonomyAuditEvent, type MisjudgmentPlan } from '@ec-clinical/platform-runtime';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
@@ -14,6 +13,8 @@ import type { Principal } from '../src/policy.js';
 import { decisionBasisState } from '../src/autonomy/signature-invalidation.js';
 import type { AutonomyAuditPorts } from '../src/autonomy/audit-recorder.js';
 import { createAutonomyAuditPorts } from '../src/autonomy/control-ports.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   autonomyOverrideOf,
   spotCheckGet,
@@ -35,8 +36,8 @@ const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000
 const principal: Principal = { actorId: 'qc.lead', kind: 'operator' };
 
 /** 建内存库：决策审计、自治审计与三张抽检表；调用方负责 close。 */
-const memoryDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const memoryDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyDecisionSchema(db);
   applyAutonomySchema(db);
   applySpotCheckSchema(db);
@@ -67,7 +68,7 @@ const sampleRecord = (patch: Partial<SpotCheckRecord> = {}): SpotCheckRecord => 
 });
 
 /** 追加一条放行依据，供回滚定位。 */
-const appendValidBasis = (db: DatabaseSync, runId = 'run-1', action = 'run.create'): void => {
+const appendValidBasis = (db: PgConnection, runId = 'run-1', action = 'run.create'): void => {
   decisionAuditAppend(db, {
     runId,
     workId: 'work-1',
@@ -91,7 +92,7 @@ interface FakeService {
 }
 
 const fakeService = (
-  db: DatabaseSync,
+  db: PgConnection,
   options: {
     runs?: AffectedRunFact[];
     packages?: AffectedPackageFact[];
@@ -127,15 +128,15 @@ const fakeService = (
 };
 
 /** 库内全部自治审计事件正文。 */
-const autonomyDocuments = (db: DatabaseSync): Array<Record<string, unknown>> =>
+const autonomyDocuments = (db: PgConnection): Array<Record<string, unknown>> =>
   (db.prepare('SELECT document FROM autonomy_audit_events ORDER BY sequence').all() as Array<{ document: string }>)
     .map((row) => JSON.parse(row.document) as Record<string, unknown>);
 
 const codeOf = (error: unknown): string =>
   error instanceof PlatformError ? error.code : '';
 
-test('a misjudged verdict opens an A1 package, suspends downstream, rolls back, downgrades and audits', async () => {
-  const db = memoryDb();
+test('a misjudged verdict opens an A1 package, suspends downstream, rolls back, downgrades and audits', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -204,12 +205,12 @@ test('a misjudged verdict opens an A1 package, suspends downstream, rolls back, 
     assert.equal(fake.audits[0]?.action, 'SPOT_CHECK_MISJUDGMENT_APPLIED');
     assert.equal(fake.audits[0]?.target, 'spot:DECISION_AUDIT:1');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a repeated apply neither reopens the package nor writes a second audit', async () => {
-  const db = memoryDb();
+test('a repeated apply neither reopens the package nor writes a second audit', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -229,12 +230,12 @@ test('a repeated apply neither reopens the package nor writes a second audit', a
     assert.equal(autonomyDocuments(db).length, 1);
     assert.equal(spotCheckHoldListActive(db).length, 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a correct verdict keeps the sample CORRECT and applies nothing', async () => {
-  const db = memoryDb();
+test('a correct verdict keeps the sample CORRECT and applies nothing', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord());
     const fake = fakeService(db);
@@ -248,12 +249,12 @@ test('a correct verdict keeps the sample CORRECT and applies nothing', async () 
     assert.equal(spotCheckHoldListActive(db).length, 0);
     assert.equal(autonomyDocuments(db).length, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a second verdict on an already judged sample is refused with the store code', async () => {
-  const db = memoryDb();
+test('a second verdict on an already judged sample is refused with the store code', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord());
     const service = createSpotCheckMisjudgmentService(fakeService(db).deps);
@@ -263,12 +264,12 @@ test('a second verdict on an already judged sample is refused with the store cod
       (error: unknown) => codeOf(error) === 'SPOT_CHECK_ALREADY_VERDICTED',
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a repeated misjudged verdict is refused and disposes nothing a second time', async () => {
-  const db = memoryDb();
+test('a repeated misjudged verdict is refused and disposes nothing a second time', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -292,12 +293,12 @@ test('a repeated misjudged verdict is refused and disposes nothing a second time
     assert.equal(autonomyDocuments(db).length, 1);
     assert.equal(spotCheckGet(db, 'spot:DECISION_AUDIT:1')?.status, 'MISJUDGED');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('concurrent applies on one sample open exactly one package', async () => {
-  const db = memoryDb();
+test('concurrent applies on one sample open exactly one package', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -316,12 +317,12 @@ test('concurrent applies on one sample open exactly one package', async () => {
     assert.equal(fake.opened.length, 1);
     assert.equal(fake.audits.length, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a misjudgment without a role or scenario refuses before writing anything', async () => {
-  const db = memoryDb();
+test('a misjudgment without a role or scenario refuses before writing anything', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord({ roleId: null }));
     const service = createSpotCheckMisjudgmentService(fakeService(db).deps);
@@ -331,12 +332,12 @@ test('a misjudgment without a role or scenario refuses before writing anything',
     );
     assert.equal(spotCheckGet(db, 'spot:DECISION_AUDIT:1')?.status, 'PENDING');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('affected lists the held runs and the packages of their works', async () => {
-  const db = memoryDb();
+test('affected lists the held runs and the packages of their works', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -361,12 +362,12 @@ test('affected lists the held runs and the packages of their works', async () =>
     assert.deepEqual(scope.runs.map((run) => run.runId), ['run-1', 'run-2']);
     assert.deepEqual(scope.packages.map((pkg) => pkg.packageId), ['pkg-a', 'pkg-b']);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('releaseHolds clears every active hold of the sample and audits once', async () => {
-  const db = memoryDb();
+test('releaseHolds clears every active hold of the sample and audits once', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord());
     const fake = fakeService(db);
@@ -383,12 +384,12 @@ test('releaseHolds clears every active hold of the sample and audits once', asyn
     assert.equal(spotCheckHoldListActive(db).length, 0);
     assert.equal(service.releaseHolds('spot:DECISION_AUDIT:1', 'qc.lead').released, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('affected shrinks once the holds are released', async () => {
-  const db = memoryDb();
+test('affected shrinks once the holds are released', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -416,12 +417,12 @@ test('affected shrinks once the holds are released', async () => {
     assert.deepEqual(scope.runs, []);
     assert.deepEqual(scope.packages, []);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('an unlocatable basis is recorded as SKIPPED instead of failing the whole disposal', async () => {
-  const db = memoryDb();
+test('an unlocatable basis is recorded as SKIPPED instead of failing the whole disposal', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord({ sourceRef: '9', runId: 'run-404', action: 'run.create' }));
     const fake = fakeService(db);
@@ -438,12 +439,12 @@ test('an unlocatable basis is recorded as SKIPPED instead of failing the whole d
     const learning = result.applied?.steps.find((step) => step.step === 'LEARNING_CASE');
     assert.equal(learning?.status, 'SKIPPED');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('a disposition sample without a locatable action records the rollback as SKIPPED', async () => {
-  const db = memoryDb();
+test('a disposition sample without a locatable action records the rollback as SKIPPED', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord({
       sampleId: 'spot:AUTO_DISPOSITION:evt-1',
@@ -462,12 +463,12 @@ test('a disposition sample without a locatable action records the rollback as SK
     assert.equal(rollback?.status, 'SKIPPED');
     assert.match(rollback?.detail ?? '', /source=AUTO_DISPOSITION/);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('apply refuses a sample that was never judged as misjudged', async () => {
-  const db = memoryDb();
+test('apply refuses a sample that was never judged as misjudged', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord());
     const service = createSpotCheckMisjudgmentService(fakeService(db).deps);
@@ -476,12 +477,12 @@ test('apply refuses a sample that was never judged as misjudged', async () => {
       (error: unknown) => codeOf(error) === 'SPOT_CHECK_NOT_MISJUDGED',
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('the plan is written in the kernel shape with the downgraded level', async () => {
-  const db = memoryDb();
+test('the plan is written in the kernel shape with the downgraded level', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord({ level: 'A3' }));
@@ -498,6 +499,6 @@ test('the plan is written in the kernel shape with the downgraded level', async 
     assert.deepEqual(plan.learningCase, { subject: 'run.create', rootCause: 'root', evidenceRefs: ['artifact:abc'] });
     assert.equal(autonomyOverrideOf(db, 'clinical.dm', 'scenario.a')?.maxLevel, 'A2');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

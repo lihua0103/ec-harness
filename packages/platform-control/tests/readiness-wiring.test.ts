@@ -1,12 +1,12 @@
 /** 就绪接线层用例：内存库上装真实就绪服务，经 createReadinessWiring 的 handle 调路由，覆盖
  *  未命中返回 null、条件登记与读取的成功路径、动作鉴权失败、以及 workGet 取不到 Work 时按
  *  READY_WORK_NOT_FOUND 拒绝。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { createReadinessWiring, fromWorkGet } from '../src/wiring/readiness-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const principal: Principal = { actorId: 'op-delivery', kind: 'operator' };
 const blocked: Principal = { actorId: 'blocked', kind: 'operator' };
@@ -17,8 +17,8 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 一套内存库 + 两个合成 Work + 接线；workGet 只给 { appId }，其余列不提供。 */
-const openWiring = () => {
-  const db = new DatabaseSync(':memory:');
+const openWiring = (t: TestContext) => {
+  const db = openFixtureDb(t);
   const works = new Map([['work-1', 'app-1'], ['work-2', 'app-2']]);
   const wiring = createReadinessWiring({
     db,
@@ -31,11 +31,11 @@ const openWiring = () => {
     },
     now: () => AT,
   });
-  return { wiring, db, close: () => db.close() };
+  return { wiring, db, close: () => closeFixtureDb(db) };
 };
 
-test('不是就绪路由时返回 null', async () => {
-  const opened = openWiring();
+test('不是就绪路由时返回 null', async (t) => {
+  const opened = openWiring(t);
   try {
     const result = await opened.wiring.handle(
       'GET', ['api', 'works'], new URLSearchParams(), async () => undefined, principal,
@@ -46,8 +46,8 @@ test('不是就绪路由时返回 null', async () => {
   }
 });
 
-test('登记条件回 201，按应用读取回 200，Work 就绪评估结构正确', async () => {
-  const opened = openWiring();
+test('登记条件回 201，按应用读取回 200，Work 就绪评估结构正确', async (t) => {
+  const opened = openWiring(t);
   try {
     const registered = await opened.wiring.handle(
       'POST',
@@ -82,8 +82,8 @@ test('登记条件回 201，按应用读取回 200，Work 就绪评估结构正�
   }
 });
 
-test('动作鉴权失败原样抛出', async () => {
-  const opened = openWiring();
+test('动作鉴权失败原样抛出', async (t) => {
+  const opened = openWiring(t);
   try {
     await assert.rejects(
       opened.wiring.handle(
@@ -100,8 +100,8 @@ test('动作鉴权失败原样抛出', async () => {
   }
 });
 
-test('workGet 取不到 Work 时按 READY_WORK_NOT_FOUND 拒绝', async () => {
-  const opened = openWiring();
+test('workGet 取不到 Work 时按 READY_WORK_NOT_FOUND 拒绝', async (t) => {
+  const opened = openWiring(t);
   try {
     await assert.rejects(
       opened.wiring.handle(
@@ -114,7 +114,7 @@ test('workGet 取不到 Work 时按 READY_WORK_NOT_FOUND 拒绝', async () => {
   }
 });
 
-test('fromWorkGet 把记录收窄成 appId，未命中返回 null', () => {
+test('fromWorkGet 把记录收窄成 appId，未命中返回 null', (t) => {
   const workAppOf = fromWorkGet((workId) => (workId === 'work-1' ? { appId: 'app-1', title: 't' } : undefined));
   assert.deepEqual(workAppOf('work-1'), { appId: 'app-1' });
   assert.equal(workAppOf('work-9'), null);

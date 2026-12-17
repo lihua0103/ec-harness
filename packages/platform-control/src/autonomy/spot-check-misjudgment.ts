@@ -3,7 +3,7 @@
  *  只依赖注入的最小端口（开包、审计、学习个案、受影响范围读口与时钟）与抽检库本身；
  *  不接调度拍、http、service、决策门与派发门，那些接线由后续任务完成。 */
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { planMisjudgment, type AutonomyLevel, type MisjudgmentPlan } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 import type { Principal, ResourceScope } from '../policy.js';
@@ -100,7 +100,7 @@ export interface AffectedScope {
 
 /** 处置依赖：库、鉴权、开包、两类审计、可选学习个案端口、受影响范围读口与时钟。 */
 export interface SpotCheckMisjudgmentDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   authorize(principal: Principal, action: SpotCheckMisjudgmentAction, resource?: ResourceScope): void;
   /** 开一个 A1 决定包；同一 Run 已有未决包时由接线方复用，返回包号。 */
   openA1Package(request: OpenA1PackageRequest, principal: Principal): Promise<{ packageId: string }>;
@@ -164,7 +164,7 @@ const summaryOf = (text: string | null): MisjudgmentApplied | undefined => {
 };
 
 /** 样本的挂起记录（含已解除的），按创建顺序；处置与受影响范围共用。只读。 */
-const holdsOfSample = (db: DatabaseSync, sampleId: string): Array<{
+const holdsOfSample = (db: PgConnection, sampleId: string): Array<{
   objectKind: SpotCheckHoldObjectKind;
   objectId: string;
   status: string;
@@ -180,14 +180,14 @@ const holdsOfSample = (db: DatabaseSync, sampleId: string): Array<{
 };
 
 /** 样本仍生效的挂起；已解除的不计入受影响范围。只读。 */
-const activeHoldsOfSample = (db: DatabaseSync, sampleId: string): Array<{
+const activeHoldsOfSample = (db: PgConnection, sampleId: string): Array<{
   objectKind: SpotCheckHoldObjectKind;
   objectId: string;
   status: string;
 }> => holdsOfSample(db, sampleId).filter((hold) => hold.status === 'ACTIVE');
 
 /** 已生效的同对象挂起是否存在；用于插入前去重。只读。 */
-const holdExists = (db: DatabaseSync, sampleId: string, objectKind: SpotCheckHoldObjectKind, objectId: string): boolean =>
+const holdExists = (db: PgConnection, sampleId: string, objectKind: SpotCheckHoldObjectKind, objectId: string): boolean =>
   db.prepare(
     "SELECT 1 AS hit FROM spot_check_holds WHERE sample_id=? AND object_kind=? AND object_id=? AND status='ACTIVE'",
   ).get(sampleId, objectKind, objectId) !== undefined;

@@ -7,7 +7,7 @@
  *
  *  本文件只给契约、阻断清单与判定函数；真实 SSO/目录适配器由部署提供，测试用内存替身。
  *  自带独立落库入口，不改 store.ts / projects.ts。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import { applyTenantChannelSchema } from './tenant-channel-schema.js';
 
@@ -149,12 +149,13 @@ export class InMemoryMembershipChannel implements MembershipChannelPort {
   }
 }
 
-/** IDN-03：撤权立即影响后续取用。若该主体在该项目有生效时刻不晚于 now 的撤销事件，
- *  且没有更晚的重新授予，则判定为已撤权。历史来源记录保留，判定只看时序。 */
-export function assertMembershipActive(
-  channel: MembershipChannelPort,
+/** IDN-03：不抛错的成员状态判定。通道未注入视为在册（无门禁）；其余规则与 assertMembershipActive
+ *  相同：生效时刻不晚于 now 的撤销事件且没有更晚的重新授予即判已撤权，只看时序。 */
+export function isMembershipActive(
+  channel: MembershipChannelPort | undefined,
   input: { projectId: string; subjectId: string; now: number },
-): void {
+): boolean {
+  if (channel === undefined) return true;
   let revokedAt: number | undefined;
   let grantedAt: number | undefined;
   for (const event of channel.events()) {
@@ -163,7 +164,16 @@ export function assertMembershipActive(
     if (event.kind === 'revoked') revokedAt = Math.max(revokedAt ?? -Infinity, event.effectiveAt);
     else grantedAt = Math.max(grantedAt ?? -Infinity, event.effectiveAt);
   }
-  if (revokedAt !== undefined && (grantedAt === undefined || revokedAt >= grantedAt)) {
+  return !(revokedAt !== undefined && (grantedAt === undefined || revokedAt >= grantedAt));
+}
+
+/** IDN-03：撤权立即影响后续取用。若该主体在该项目有生效时刻不晚于 now 的撤销事件，
+ *  且没有更晚的重新授予，则判定为已撤权。历史来源记录保留，判定只看时序。 */
+export function assertMembershipActive(
+  channel: MembershipChannelPort,
+  input: { projectId: string; subjectId: string; now: number },
+): void {
+  if (!isMembershipActive(channel, input)) {
     throw new PlatformError('ACCESS_REVOKED', `${input.subjectId}@${input.projectId}`);
   }
 }
@@ -213,7 +223,7 @@ interface EventRow {
 /** 身份接入的持久化入口：阻断关闭证据与成员撤权事件都落库，供准入前取证与历史回读。
  *  独立建表，不触碰控制面 store.ts。 */
 export class TenantChannelStore {
-  constructor(private readonly db: DatabaseSync) {
+  constructor(private readonly db: PgConnection) {
     applyTenantChannelSchema(db);
   }
 
@@ -255,13 +265,53 @@ export class TenantChannelStore {
     const rows = this.db
       .prepare('SELECT event_id, kind, project_id, subject_id, effective_at, source, document FROM membership_channel_events WHERE project_id = ? AND subject_id = ? ORDER BY sequence ASC')
       .all(projectId, subjectId) as unknown as EventRow[];
-    return rows.map((row) => ({
-      eventId: row.event_id,
-      kind: row.kind,
-      projectId: row.project_id,
-      subjectId: row.subject_id,
-      effectiveAt: Date.parse(row.effective_at),
-      source: row.source,
-    }));
+    return rows.map(toMembershipEvent);
+  }
+
+  /** 读回全部成员/撤权事件（跨项目跨主体），按写入顺序（sequence 升序）；给了 source 只读该来源，
+   *  供目录同步做差异比对。 */
+  history(source?: string): MembershipEvent[] {
+    const rows = (source === undefined
+      ? this.db.prepare('SELECT event_id, kind, project_id, subject_id, effective_at, source, document FROM membership_channel_events ORDER BY sequence ASC').all()
+      : this.db.prepare('SELECT event_id, kind, project_id, subject_id, effective_at, source, document FROM membership_channel_events WHERE source = ? ORDER BY sequence ASC').all(source)) as unknown as EventRow[];
+    return rows.map(toMembershipEvent);
+  }
+}
+
+/** 事件行 → MembershipEvent 的共用映射（historyOf 与 history 共用）。 */
+function toMembershipEvent(row: EventRow): MembershipEvent {
+  return {
+    eventId: row.event_id,
+    kind: row.kind,
+    projectId: row.project_id,
+    subjectId: row.subject_id,
+    effectiveAt: Date.parse(row.effective_at),
+    source: row.source,
+  };
+}
+
+/** 持久版成员通道（IDN-03）：事件经 TenantChannelStore 落库（SQLite/PG 同一表），append 落库
+ *  成功后广播给本实例的订阅者；events() 即落库历史，重启后仍可回读。 */
+export class PersistentMembershipChannel implements MembershipChannelPort {
+  private readonly listeners = new Set<MembershipEventHandler>();
+
+  constructor(private readonly store: TenantChannelStore) {}
+
+  subscribe(handler: MembershipEventHandler): () => void {
+    if (typeof handler !== 'function') throw new PlatformError('MEMBERSHIP_CHANNEL_INVALID', 'handler');
+    this.listeners.add(handler);
+    return () => {
+      this.listeners.delete(handler);
+    };
+  }
+
+  events(): readonly MembershipEvent[] {
+    return this.store.history();
+  }
+
+  /** 企业目录同步追加一个事件：先落库（event_id 唯一约束挡重复），成功后通知本实例的订阅者。 */
+  append(event: MembershipEvent): void {
+    this.store.appendEvent(event);
+    for (const listener of this.listeners) listener({ ...event });
   }
 }

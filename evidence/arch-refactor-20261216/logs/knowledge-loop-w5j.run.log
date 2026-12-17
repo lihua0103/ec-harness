@@ -1,0 +1,8 @@
+[isolated-pg] command timeout 5400000
+(node:18916) Warning: Accessing non-existent property 'MARKER_FILE' of module exports inside circular dependency
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:18916) Warning: Accessing non-existent property 'MARKER_OWNER' of module exports inside circular dependency
+[isolated-pg] run=57d832eeb193 datadir=D:\ec-isolated-pg\run-57d832eeb193\data port=22646
+[isolated-pg] host lease released run=57d832eeb193
+[isolated-pg] cleanup outcome=removed run=57d832eeb193
+[isolated-pg] 拒绝监视：D:\ec-isolated-pg\run-57d832eeb193 缺少本轮归属标记或 runId 不匹配（57d832eeb193）

@@ -1,6 +1,7 @@
-/** 企业级 P0 缺口合同测试（ENT-01/04/06/08）：连真实 PostgreSQL，只用临时库 ent_<随机>。
+/** 企业级 P0 缺口合同测试（ENT-01/04/06/08）：连隔离器本轮 PostgreSQL，只用随机唯一临时库。
  *
- *  用例前建库并应用 pg/identity.sql + pg/schema-ladder.sql（顺带验证阶梯可重放），测完删除。
+ *  用例前建库（无预删除）并应用 pg/identity.sql + pg/schema-ladder.sql（顺带验证阶梯可重放），
+ *  测完只记账延迟删库（运行期零 DROP）。
  *  覆盖：四张登记表 + 分批发布表建表成功、租户目录版本 CAS、资产准入、SLO 目标读出与面板口径、
  *  兼容窗区间判定与分批扩量判定。 */
 import test, { after, before } from 'node:test';
@@ -9,6 +10,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
 import { PlatformError } from '../src/registry.js';
 import {
   applyTenantDirectorySchema, tenantDirectoryGet, tenantDirectoryList, tenantDirectoryRegister,
@@ -28,14 +31,16 @@ import {
   RELEASE_GOVERNANCE_RLS_EXEMPTION,
 } from '../src/enterprise/release-compat-window.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const url = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
+// 任何连接前先过隔离守卫：缺本轮标志或不一致直接抛错，绝不回落连共享/普通 PG。
+const pg = requireIsolatedPg();
+const url = (database: string): string => {
+  const parsed = new URL(pg.url);
+  parsed.pathname = `/${encodeURIComponent(database)}`;
+  return parsed.toString();
+};
 const NOW = '2026-01-01T00:00:00.000Z';
 const SUFFIX = randomBytes(4).toString('hex');
-const TEST_DB = `ent_${SUFFIX}`;
+const TEST_DB = `ecctlx_ent_${SUFFIX}`;
 
 const PG_DIR = join(process.cwd(), 'pg');
 /** psql 元命令（\encoding）不是 SQL，驱动执行前逐行剔除。 */
@@ -44,14 +49,10 @@ const stripMeta = (path: string): string =>
 
 let conn: PgConnection;
 
-const admin = (sql: string): void => {
-  const client = new PgConnection(url('postgres'));
-  try { client.exec(sql); } finally { client.close(); }
-};
-
 before(() => {
-  admin(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  admin(`CREATE DATABASE ${TEST_DB}`);
+  // 运行期零 DROP：统一建库入口建库（随机唯一库名无预删除，并发套件下残余同名库由 CREATE
+  // 失败暴露并走人工回收），延迟删库记账随入口完成。
+  createFixtureDatabase({ prefix: 'ent', name: TEST_DB });
   conn = new PgConnection(url(TEST_DB));
   conn.exec(stripMeta(join(PG_DIR, 'identity.sql')));
   conn.exec(stripMeta(join(PG_DIR, 'schema-ladder.sql')));
@@ -59,7 +60,6 @@ before(() => {
 
 after(() => {
   try { conn.close(); } catch { /* 已关闭 */ }
-  try { admin(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`); } catch { /* 清理失败不掩盖测试结论 */ }
 });
 
 test('阶梯可重放：第二遍应用不报错，账本仍是 11 级', () => {

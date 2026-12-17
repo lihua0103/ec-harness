@@ -11,7 +11,8 @@ import { PlatformControlService, type RunExecutor, type RunKnowledgeBinder } fro
 import type { PlatformStore } from '../src/store.js';
 import { PlatformError } from '../src/registry.js';
 import { RunScheduler } from '../src/scheduler.js';
-import { BIND_KNOWLEDGE_KIND, encodeBindCommand } from '../src/run-command/bind-knowledge-handler.js';
+import { runScenarioOf } from '../src/scenarios/scenario-match.js';
+import { BIND_KNOWLEDGE_KIND, decodeBindCommand, encodeBindCommand } from '../src/run-command/bind-knowledge-handler.js';
 import { bindAttemptOf } from '../src/run-command/bind-attempt.js';
 import type { Principal } from '../src/policy.js';
 import { draft, withDescriptor } from './helpers.js';
@@ -130,6 +131,8 @@ const enqueueBindFor = (store: PlatformStore, runId: string, expectedRevision: n
     payloadDigest: encoded.payloadDigest,
     payload: encoded.payload,
     expectedRevision,
+    // 旧无归属 bind 被 claim 围栏（RUN_COMMAND_UNOWNED_BIND_GUARD_SQL）就地冻结：手工入队与生产路径一致带租户。
+    tenantId: 'default',
     createdAt: new Date().toISOString(),
   });
 };
@@ -220,7 +223,22 @@ test('同一 Run 重复入队不产生第二条绑定命令', async () => {
     const run = ctx.service.createWorkRun(ctx.workId, {}, operator);
     const store = storeOf(ctx.service);
     assert.equal(store.runCommandList(run.runId).length, 1, '创建只入队一条命令');
-    assert.equal(enqueueBindFor(store, run.runId, run.snapshot.revision), 'DUPLICATE', '幂等键命中不再插行');
+    // 幂等重发按首行原文重放：同键同文折算 DUPLICATE；异文会被意图判定抛 RUN_COMMAND_INTENT_CONFLICT。
+    const first = store.runCommandList(run.runId)[0];
+    assert.ok(first, '队首应有绑定命令');
+    const replay = store.runCommandEnqueue({
+      messageId: first.messageId,
+      kind: first.kind,
+      runId: first.runId,
+      idempotencyKey: first.idempotencyKey,
+      payloadVersion: first.payloadVersion,
+      payloadDigest: first.payloadDigest,
+      payload: first.payload,
+      expectedRevision: first.expectedRevision,
+      tenantId: first.tenantId,
+      createdAt: first.createdAt,
+    });
+    assert.equal(replay, 'DUPLICATE', '幂等键命中不再插行');
     assert.equal(store.runCommandList(run.runId).length, 1);
   } finally {
     await teardown(ctx);
@@ -356,6 +374,68 @@ test('绑定命令处理：网络不可达重试，绑定拒绝码透传与未�
     const run4 = ctx.service.createWorkRun(newWorkId(), {}, operator);
     await ctx.service.processRunCommands(serviceActor, { limit: 5 });
     assert.equal(ctx.service.getRun(run4.runId, operator).snapshot.reason, 'RUN_KNOWLEDGE_BINDING_EXPIRED');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+// ── D14/D20：绑定命令载荷与 Run 冻结共用同一权威场景 ─────────────────────────
+/** 用途：解码某 Run 队首绑定命令的请求体（命令入口 = 异步绑定路径的真实字段来源）。
+ *  参数：service 为控制面服务，runId 为目标 Run。
+ *  返回：decodeBindCommand 解出的载荷（request 含幂等键与可选场景）。 */
+const bindRequestOf = (service: PlatformControlService, runId: string) => {
+  const message = storeOf(service).runCommandList(runId)[0];
+  assert.ok(message, 'Run 应已入队绑定命令');
+  return decodeBindCommand(message).request;
+};
+
+test('绑定命令载荷：声明场景进请求与幂等键，未声明保持旧键形状且不带场景字段', async () => {
+  const ctx = await bindSetup();
+  try {
+    const declared = ctx.service.createWorkRun(ctx.workId, {}, operator, { scenario: 'dvp.produce' });
+    const declaredRequest = bindRequestOf(ctx.service, declared.runId);
+    assert.equal(declaredRequest.scenario, 'dvp.produce', '命令入口携带权威场景');
+    assert.equal(declaredRequest.idempotencyKey, `bind:work:${ctx.workId}:dvp.produce`, '幂等键按场景区分');
+    // 未声明：请求不带 scenario 字段，幂等键保持既有形状（向后兼容）。
+    const undeclaredWorkId = ctx.service.createWork(
+      { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: '无场景' },
+      operator,
+    ).workId;
+    const undeclared = ctx.service.createWorkRun(undeclaredWorkId, {}, operator);
+    const undeclaredRequest = bindRequestOf(ctx.service, undeclared.runId);
+    assert.equal(undeclaredRequest.scenario, undefined);
+    assert.ok(!('scenario' in undeclaredRequest), '未声明不伪造默认场景字段');
+    assert.equal(undeclaredRequest.idempotencyKey, `bind:work:${undeclaredWorkId}`, '旧键形状不变');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('重试绑定命令：继承原冻结场景，显式新场景换键不拿旧绑定', async () => {
+  const ctx = await bindSetup();
+  try {
+    const first = ctx.service.createWorkRun(ctx.workId, {}, operator, { scenario: 'dvp.produce' });
+    ctx.service.fail(first.runId, first.snapshot.revision, 'MANUAL', serviceActor);
+    const inherited = ctx.service.retryRun(first.runId, operator);
+    const inheritedRequest = bindRequestOf(ctx.service, inherited.runId);
+    assert.equal(inheritedRequest.scenario, 'dvp.produce', '重试读原 Run 冻结的同一场景字段');
+    assert.equal(inheritedRequest.idempotencyKey, `bind:retry:${first.runId}:dvp.produce`);
+    assert.deepEqual(
+      { id: runScenarioOf(inherited)?.id, match: runScenarioOf(inherited)?.match },
+      { id: 'dvp.produce', match: 'declared' },
+      '冻结体沿用原场景，与绑定请求一致',
+    );
+    ctx.service.fail(inherited.runId, ctx.service.getRun(inherited.runId, operator).snapshot.revision, 'MANUAL', serviceActor);
+    const switched = ctx.service.retryRun(first.runId, operator, { scenario: 'dvp.revise' });
+    const switchedRequest = bindRequestOf(ctx.service, switched.runId);
+    assert.equal(switchedRequest.scenario, 'dvp.revise', '显式新声明覆盖继承');
+    assert.equal(switchedRequest.idempotencyKey, `bind:retry:${first.runId}:dvp.revise`, '新场景换新键');
+    assert.equal(
+      runScenarioOf(switched)?.id,
+      switchedRequest.scenario,
+      '显式换场景时冻结体与绑定请求取值一致',
+    );
+    assert.notEqual(switchedRequest.idempotencyKey, inheritedRequest.idempotencyKey, '不跨场景重用绑定键');
   } finally {
     await teardown(ctx);
   }

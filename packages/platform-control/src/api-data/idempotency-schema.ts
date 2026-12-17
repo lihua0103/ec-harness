@@ -3,7 +3,7 @@
  *  （架构 §命令面幂等）。与 run_command_outbox 的 idempotency_key 列同风格，但语义不同：outbox 是
  *  命令队列（重复提交按既有 Run 拒绝），本表是创建命令的结果登记（同体返回原引用）。
  *  STRICT 已去掉（SQLite 专有，PG 不支持），DDL 风格与 issue-answer-schema 一致。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** idempotency_records 表的 DDL 原文，由 applyIdempotencySchema 执行。 */
 export const IDEMPOTENCY_SCHEMA_DDL = `
@@ -24,6 +24,6 @@ export const IDEMPOTENCY_SCHEMA_DDL = `
 `;
 
 /** 执行 idempotency_records 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表。 */
-export function applyIdempotencySchema(db: DatabaseSync): void {
+export function applyIdempotencySchema(db: PgConnection): void {
   db.exec(IDEMPOTENCY_SCHEMA_DDL);
 }

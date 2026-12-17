@@ -968,6 +968,34 @@ CREATE TABLE IF NOT EXISTS knowledge_triage_decisions(
     created_at TEXT NOT NULL
   );
 
+-- v21（STG-08 知识侧）：修订主键加租户命名空间——同 id 同修订跨租户各自成行、互不撞键。
+--   PG 主键列不可空，而 org_id/region 按 v21 口径保留 NULL=未声明命名空间（SQLite 口 PRIMARY KEY
+--   允许 NULL 且 NULL 互不相撞），故以 kr_namespace 唯一索引承载命名空间唯一性，并移除旧主键
+--   knowledge_revisions_pkey(id,revision)。放在 v20 级外，保证已记 v20 的库重放也补齐；
+--   按实际主键列判定后移除、CREATE UNIQUE INDEX IF NOT EXISTS，全部幂等，连跑两遍 exit 0。
+do $$
+begin
+  if not exists (select 1 from schema_migrations where version = 21) then
+    insert into schema_migrations(version, name, applied_at) values (21, 'stg-08-tenant-revision-namespace', now()::text);
+  end if;
+end $$;
+
+-- 移除旧主键：仅在现有主键仍是 (id,revision)（不含 org_id）时执行（幂等；无主键或已并入租户键则跳过）。
+do $$
+declare pk_name text;
+begin
+  select c.conname into pk_name from pg_constraint c
+    where c.conrelid = 'public.knowledge_revisions'::regclass and c.contype = 'p';
+  if pk_name is not null and not exists (
+    select 1 from pg_constraint c
+      where c.conrelid = 'public.knowledge_revisions'::regclass and c.contype = 'p' and pg_get_constraintdef(c.oid) like '%org_id%'
+  ) then
+    execute format('alter table public.knowledge_revisions drop constraint %I', pk_name);
+  end if;
+end $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS kr_namespace ON knowledge_revisions(org_id,region,id,revision);
+
 -- KNW-03 / PLT-01：Work 权威基线与角色上下文登记（work-baseline-schema.ts）。
 --   baseline_extra 以 JSON 列承载应用发布、运行包摘要、知识快照摘要、档案修订与路由版本，不升版本；
 --   放在 v20 级外，保证已记 v20 的库重放也补齐；CREATE TABLE / INDEX / ADD COLUMN 均幂等。
@@ -998,7 +1026,37 @@ CREATE TABLE IF NOT EXISTS work_baseline_bindings(
 CREATE INDEX IF NOT EXISTS work_baselines_lookup
     ON work_baselines(work_id, baseline_version);
 
--- 版本断言：期望知识库 schema_version = 20；应用层也可在连接后调用 assert_schema_version(20)。
+-- WP-A 服务面补齐：FAL-10 区域撤回水位（SQLite 口 revocation/watermark.ts 同表）与
+--   KNW-23 检索调用账本（SQLite 口 retrieval/retrieval-call-ledger.ts 同表）。
+--   域函数内另有幂等 CREATE TABLE IF NOT EXISTS（旧库由读写在应用时自补）；此处同形 DDL
+--   放在 v20 级外，保证已记 v20 的库重放也补齐。
+CREATE TABLE IF NOT EXISTS knowledge_region_watermarks(
+    org_id TEXT NOT NULL,
+    region TEXT NOT NULL,
+    watermark BIGINT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY(org_id, region)
+  );
+
+CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    bind_id TEXT NOT NULL DEFAULT '',
+    snapshot_digest TEXT NOT NULL,
+    query TEXT NOT NULL DEFAULT '',
+    filters TEXT NOT NULL DEFAULT '{}',
+    dictionary_version TEXT NOT NULL,
+    retrieval_version TEXT NOT NULL,
+    result_digest TEXT NOT NULL,
+    hits TEXT NOT NULL DEFAULT '[]',
+    loaded TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+  );
+
+CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);
+
+-- 版本断言：期望知识库 schema_version = 21；应用层也可在连接后调用 assert_schema_version(21)。
 create or replace function assert_schema_version(supported integer) returns void
   language plpgsql as $$
 declare current_version integer;
@@ -1012,8 +1070,8 @@ begin
   end if;
 end $$;
 
--- v20 阶梯把库标识抬到 20（identity.sql 已写 20，按「identity.sql → schema-ladder.sql」顺序执行后仍为 20）。
-update store_identity set schema_version = 20 where store_kind = 'platform-knowledge' and schema_version < 20;
+-- v21 阶梯把库标识抬到 21（identity.sql 先写 20，按「identity.sql → schema-ladder.sql」顺序执行后为 21）。
+update store_identity set schema_version = 21 where store_kind = 'platform-knowledge' and schema_version < 21;
 
 do $$
 declare current_version integer;
@@ -1022,8 +1080,21 @@ begin
   if current_version is null then
     raise exception 'PLATFORM_STORE_IDENTITY_MISSING';
   end if;
-  if current_version <> 20 then
-    raise exception 'PLATFORM_KNOWLEDGE_SCHEMA_VERSION_MISMATCH expected=20 actual=%', current_version;
+  if current_version <> 21 then
+    raise exception 'PLATFORM_KNOWLEDGE_SCHEMA_VERSION_MISMATCH expected=21 actual=%', current_version;
+  end if;
+end $$;
+
+-- Idempotent cluster-level role creation (same as rls-policies.sql); must precede any grant.
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'ec_app') then
+    create role ec_app nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_knowledge_writer') then
+    create role ec_knowledge_writer nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_ops') then
+    create role ec_ops nologin nosuperuser bypassrls;
   end if;
 end $$;
 

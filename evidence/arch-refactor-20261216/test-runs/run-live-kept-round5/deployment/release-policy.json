@@ -1,0 +1,8 @@
+{
+  "policyVersion": "managed-2026-12-16",
+  "approvedBy": "org:platform-deployment",
+  "allowAudienceRelease": true,
+  "allowDefaultPromote": true,
+  "maxShrinkRatio": 0.5,
+  "expiresAt": "2027-12-16T03:25:51.843Z"
+}

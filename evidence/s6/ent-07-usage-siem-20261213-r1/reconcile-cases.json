@@ -1,0 +1,65 @@
+{
+  "workId": "4583e962-6935-49e5-b27b-90a25bf59e3a",
+  "cases": [
+    {
+      "name": "reconciled-equal-usage",
+      "expectedStatus": "RECONCILED",
+      "actualStatus": "RECONCILED",
+      "httpStatus": 200,
+      "body": {
+        "workId": "4583e962-6935-49e5-b27b-90a25bf59e3a",
+        "status": "RECONCILED",
+        "reportedTotal": 66,
+        "actualTotal": 66,
+        "retryTotal": 0,
+        "missingSources": [],
+        "discrepancies": []
+      },
+      "matched": true
+    },
+    {
+      "name": "discrepancy-unequal-usage",
+      "expectedStatus": "DISCREPANCY",
+      "actualStatus": "DISCREPANCY",
+      "httpStatus": 200,
+      "body": {
+        "workId": "4583e962-6935-49e5-b27b-90a25bf59e3a",
+        "status": "DISCREPANCY",
+        "reportedTotal": 266,
+        "actualTotal": 66,
+        "retryTotal": 0,
+        "missingSources": [],
+        "discrepancies": [
+          "来源 gateway 上报用量 200 与实耗 0 不等"
+        ]
+      },
+      "submit": {
+        "httpStatus": 201,
+        "body": {
+          "outcome": "INSERTED",
+          "reportId": "ent07-drill-gateway-1"
+        }
+      },
+      "matched": true
+    },
+    {
+      "name": "unknown-missing-source",
+      "expectedStatus": "UNKNOWN",
+      "actualStatus": "UNKNOWN",
+      "httpStatus": 200,
+      "body": {
+        "workId": "4583e962-6935-49e5-b27b-90a25bf59e3a",
+        "status": "UNKNOWN",
+        "reportedTotal": null,
+        "actualTotal": null,
+        "retryTotal": null,
+        "missingSources": [
+          "ledger"
+        ],
+        "discrepancies": []
+      },
+      "matched": true
+    }
+  ],
+  "allMatched": true
+}

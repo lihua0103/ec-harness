@@ -19,6 +19,8 @@ import { IdentityError } from './errors.ts';
 export { IdentityError } from './errors.ts';
 export * from './assertion.ts';
 export * from './transport.ts';
+export * from './issuer.ts';
+export * from './revocation-source.ts';
 
 export interface IdentityAssertion {
   subject: string;

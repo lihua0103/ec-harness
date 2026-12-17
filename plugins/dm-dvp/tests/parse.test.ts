@@ -1,10 +1,11 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseDvpWorkbook, overviewDvpWorkbook, classifySheet, DvpError } from '../src/parse.js';
 import { makeWorkbook } from './fixtures/make-xlsx.js';
+// @ts-expect-error scripts/lib 下的 .mjs 模块无类型声明
+import { cleanupTempDir, createTempDir } from '../../../scripts/lib/test-temp-dir.mjs';
 
 const SHEETS = [
   { name: 'Cover', rows: [['CONFIDENTIAL_COVER_CANARY']] },
@@ -39,8 +40,15 @@ const SHEETS = [
   { name: 'Extra Notes', rows: [['UNKNOWN_CANARY']] },
 ];
 
+// 临时目录统一登记，文件跑完后由顶层 after 一次性清理（mkdtemp 在模块级辅助函数里，拿不到 t）。
+const tempDirectories: string[] = [];
+after(() => {
+  for (const directory of tempDirectories) cleanupTempDir(directory);
+});
+
 function withTempWorkbook(): string {
-  const directory = mkdtempSync(join(tmpdir(), 'dm-dvp-parse-'));
+  const directory = createTempDir('dm-dvp-parse-');
+  tempDirectories.push(directory);
   writeFileSync(join(directory, 'dvp.xlsx'), makeWorkbook(SHEETS));
   return directory;
 }
@@ -121,7 +129,8 @@ test('parse：规则 IR 完整解析、fire-when 结构化、变更标记与列�
 });
 
 test('实物列头回归：MR "Query Targeted Field" 抽取为 relatedFields，Dynamic 缺提示语行级诊断', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'dm-dvp-parse-alias-'));
+  const directory = createTempDir('dm-dvp-parse-alias-');
+  tempDirectories.push(directory);
   writeFileSync(join(directory, 'physical.xlsx'), makeWorkbook([
     { name: 'Manual Review', rows: [
       ['Unique ID', 'Form Name', 'Query Targeted Field', 'Report Description', 'Discrepancy Text Message', 'Logic'],

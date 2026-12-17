@@ -10,7 +10,7 @@
 
 import { spawnSync } from 'node:child_process';
 
-/** psql 可执行文件；与 scripts/pg-migrate 一样走环境变量覆盖，默认 PostgreSQL 18。 */
+/** psql 可执行文件；走环境变量覆盖，默认 PostgreSQL 18（原 scripts/pg-migrate 已随 SQLite 退役删除）。 */
 const PSQL_BIN = process.env.PSQL_BIN ?? 'C:\\Program Files\\PostgreSQL\\18\\bin\\psql.exe';
 const FIELD_SEPARATOR = '\u001f';
 

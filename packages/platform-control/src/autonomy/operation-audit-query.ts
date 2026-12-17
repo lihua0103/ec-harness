@@ -1,7 +1,7 @@
 /** 操作审计读口（按动作 / 目标筛选并分页）：只读 audit_events，按 sequence 倒序给一页与筛选后的
  *  总数。与 store.auditList 同口径的条目形状，多出 action / target 两个等值过滤。本模块不开库、
  *  不写行；筛选与分页参数全部下推到 SQL 并参数化。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { AuditEntry } from '../store.js';
 import type { AuditListPage } from './audit-routes.js';
 
@@ -63,7 +63,7 @@ const whereOf = (query: OperationAuditQuery): { clause: string; values: string[]
 
 /** 按 action / target 等值筛选后倒序分页，total 为筛选后的总数；items 与 total 在同一个只读
  *  事务里读出，是同一快照。空串条件等同未给。只读：不写库、不改行。 */
-export function listOperationAudit(db: DatabaseSync, query: OperationAuditQuery): AuditListPage {
+export function listOperationAudit(db: PgConnection, query: OperationAuditQuery): AuditListPage {
   const limit = pageLimit(query.limit);
   const offset = pageOffset(query.offset);
   const { clause, values } = whereOf(query);

@@ -1,8 +1,8 @@
 /** STG-02 B2 控制面 PostgreSQL 存储合同适配器（入口只做接线）。
  *
- *  运行方式（与 control-sqlite.ts 同形）：在 packages/platform-control 包根执行
+ *  运行方式：在 packages/platform-control 包根执行
  *    node node_modules/tsx/dist/cli.mjs <本文件绝对路径> <输出文件绝对路径>
- *  结果 JSON 写到 argv[2]，日志只走 stderr；每条合同一个独立测试库 ecctltest_*，跑完统一 DROP。
+ *  结果 JSON 写到 argv[2]，日志只走 stderr；每条合同一个独立测试库 ecctlx_*，跑完统一 DROP。
  *  另支持子进程模式：`<本文件> --pg-worker <kind> <库名> [args...]`，结果打一行 JSON 到 stdout
  *  （并发类合同的子进程复用本入口，见 control-pg/support.ts 的 runWorkerMode）。
  *  PG 连接参数取 PGHOST/PGPORT/PGUSER/PGPASSWORD，缺省 localhost:5432/postgres/123456。

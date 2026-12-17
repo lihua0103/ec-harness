@@ -1,7 +1,7 @@
 /** 工作评论的持久化（WB-09 协作的评论部分）：work_comments 一张表的读写。
  *  seq 是工作内从 1 起的序号，插入时在同一事务里取该工作当前最大值 + 1；edited_at 做乐观并发，
  *  撤回不删行、保留正文供审计。全部函数收 db 参数，供装配方一行委托；除插入自带事务外都不启用事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** work_comments 一行的内存形态；可空列没有值时不给字段（不补 null）。 */
@@ -88,7 +88,7 @@ function assertAuthor(value: string): void {
 }
 
 /** 按 comment_id 读取一条评论；不存在返回 undefined。只读。 */
-export function workCommentGet(db: DatabaseSync, commentId: string): WorkCommentRecord | undefined {
+export function workCommentGet(db: PgConnection, commentId: string): WorkCommentRecord | undefined {
   const row = db.prepare('SELECT * FROM work_comments WHERE comment_id=?').get(commentId);
   return row ? decodeRow(row) : undefined;
 }
@@ -96,7 +96,7 @@ export function workCommentGet(db: DatabaseSync, commentId: string): WorkComment
 /** 插入一条评论：seq 在同一事务内取该工作当前最大值 + 1（没有则为 1），comment_id 重复抛
  *  WORK_COMMENT_ALREADY_EXISTS，正文去首尾空白后入库。不校验工作是否存在——装配方须先查。
  *  副作用：插一行；失败时事务回滚、零写入。 */
-export function workCommentInsert(db: DatabaseSync, input: WorkCommentInsertInput): WorkCommentRecord {
+export function workCommentInsert(db: PgConnection, input: WorkCommentInsertInput): WorkCommentRecord {
   assertAuthor(input.author);
   const body = normalizeBody(input.body);
   db.exec('BEGIN IMMEDIATE');
@@ -104,7 +104,8 @@ export function workCommentInsert(db: DatabaseSync, input: WorkCommentInsertInpu
     if (db.prepare('SELECT 1 AS hit FROM work_comments WHERE comment_id=?').get(input.commentId) !== undefined) {
       throw new PlatformError('WORK_COMMENT_ALREADY_EXISTS', input.commentId);
     }
-    const counted = db.prepare('SELECT COALESCE(MAX(seq),0) AS maxSeq FROM work_comments WHERE work_id=?')
+    // 别名必须带双引号：PG 会把不带引号的 maxSeq 折叠成小写，读侧就拿不到值、seq 恒为 1。
+    const counted = db.prepare('SELECT COALESCE(MAX(seq),0) AS "maxSeq" FROM work_comments WHERE work_id=?')
       .get(input.workId);
     const seq = Number(counted?.maxSeq ?? 0) + 1;
     db.prepare(
@@ -129,7 +130,7 @@ export function workCommentInsert(db: DatabaseSync, input: WorkCommentInsertInpu
  *  不符抛 WORK_COMMENT_REVISION_STALE 且零写入；评论不存在抛 WORK_COMMENT_NOT_FOUND，
  *  已撤回抛 WORK_COMMENT_WITHDRAWN。返回更新后的记录。副作用：至多改一行。 */
 export function workCommentEdit(
-  db: DatabaseSync,
+  db: PgConnection,
   commentId: string,
   input: WorkCommentEditInput,
   editedAt: string,
@@ -145,7 +146,8 @@ export function workCommentEdit(
       `评论 ${commentId} 编辑时刻不符：期望 ${String(input.expectedEditedAt)}，实际 ${String(currentEditedAt)}`,
     );
   }
-  db.prepare('UPDATE work_comments SET body=?, edited_at=? WHERE comment_id=? AND edited_at IS ?')
+  // PG 里 IS 不能接参数，用 IS NOT DISTINCT FROM 保持与 SQLite 相同的 null 安全比较语义。
+  db.prepare('UPDATE work_comments SET body=?, edited_at=? WHERE comment_id=? AND edited_at IS NOT DISTINCT FROM ?')
     .run(body, editedAt, commentId, currentEditedAt);
   return workCommentGet(db, commentId) as WorkCommentRecord;
 }
@@ -153,7 +155,7 @@ export function workCommentEdit(
 /** 撤回一条评论：标记 withdrawn_at，正文保留；已撤回的原样返回（幂等）；评论不存在抛
  *  WORK_COMMENT_NOT_FOUND。返回撤回后的记录。副作用：至多改一行。 */
 export function workCommentWithdraw(
-  db: DatabaseSync,
+  db: PgConnection,
   commentId: string,
   withdrawnAt: string,
 ): WorkCommentRecord {
@@ -168,7 +170,7 @@ export function workCommentWithdraw(
 /** 某工作的评论，按 seq 升序分页；total 是忽略窗口后的命中总数。limit 必须 1..200、offset 必须
  *  ≥ 0 的整数，越界抛 WORK_COMMENT_INVALID（message 为越界字段名）。只读。 */
 export function workCommentListForWork(
-  db: DatabaseSync,
+  db: PgConnection,
   workId: string,
   limit = 50,
   offset = 0,

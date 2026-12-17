@@ -2,12 +2,12 @@
 // （创建 Run、派发 Run、批准发布、设默认发布）在事务内写决策审计、被拒时整体回滚，
 // 以及策略写入的版本回退拒绝。既有夹具照 tests/helpers.ts。
 import test from 'node:test';
+import { PgConnection } from '../src/pg/pg-connection.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_AUTONOMY_CATALOG,
   auditBasisCodes,
@@ -17,6 +17,7 @@ import {
 } from '../src/decision-gate.js';
 import { PlatformControlService, type RunExecutor, type RunLaunch } from '../src/service.js';
 import { PlatformError } from '../src/registry.js';
+import { facadePgUrlForStore } from '../src/store.js';
 import type { PlatformStore } from '../src/store.js';
 import type { DecisionAuditRecord } from '../src/decision-store.js';
 import type { DecisionPolicy } from '@ec-clinical/platform-runtime';
@@ -178,7 +179,7 @@ test('service: an operator-created run writes an accepted run.create decision au
   const dir = mkdtempSync(join(tmpdir(), 'dsh-decision-gate-'));
   const path = join(dir, 'control.sqlite');
   const service = new PlatformControlService(path, null, undefined, { requireArtifacts: false });
-  const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  const ro = new PgConnection(facadePgUrlForStore(path));
   try {
     const project = service.createProject({ name: '决策门项目' }, operator);
     service.registerApp(draft('gate-app'), operator);
@@ -189,7 +190,7 @@ test('service: an operator-created run writes an accepted run.create decision au
     const run = service.createWorkRun(work.workId, { goal: '决策门运行' }, operator);
     const row = ro.prepare('SELECT * FROM decision_audit WHERE run_id=? AND action=?').get(run.runId, 'run.create');
     assert.ok(row, 'run.create 决策审计行存在');
-    assert.equal(row.rejected, 0);
+    assert.equal(Number(row.rejected), 0);
   } finally {
     ro.close();
     service.close();
@@ -234,7 +235,7 @@ test('service: an operator release approval writes an accepted release.approve d
   const dir = mkdtempSync(join(tmpdir(), 'dsh-decision-gate-approve-'));
   const path = join(dir, 'control.sqlite');
   const service = new PlatformControlService(path, null, undefined, { requireArtifacts: false });
-  const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  const ro = new PgConnection(facadePgUrlForStore(path));
   try {
     service.registerApp(draft('gate-release'), operator);
     const app = service.getApp('gate-release', '1.0.0', operator);
@@ -243,7 +244,7 @@ test('service: an operator release approval writes an accepted release.approve d
     }, approver);
     const row = ro.prepare("SELECT * FROM decision_audit WHERE action='release.approve'").get();
     assert.ok(row, 'release.approve 决策审计行存在');
-    assert.equal(row.rejected, 0);
+    assert.equal(Number(row.rejected), 0);
     assert.equal(row.autonomy_level, 'A1');
   } finally {
     ro.close();
@@ -308,14 +309,14 @@ test('service: an app-level operator createRun audits run.create and a service p
   const root = await mkdtemp(join(tmpdir(), 'dsh-decision-gate-create-'));
   const path = join(root, 'control.sqlite');
   const service = new PlatformControlService(path, gateExecutor(), gatePolicy, { requireArtifacts: false });
-  const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  const ro = new PgConnection(facadePgUrlForStore(path));
   try {
     service.registerApp(draft('gate-create'), operator);
     service.setDefaultRelease('gate-create', '1.0.0', { expectedRevision: null }, operator);
     const run = service.createRun('gate-create', '1.0.0', { goal: '直接创建' }, operator);
     const created = ro.prepare('SELECT * FROM decision_audit WHERE run_id=? AND action=?').get(run.runId, 'run.create');
     assert.ok(created, '应用级创建也有 run.create 决策审计行');
-    assert.equal(created.rejected, 0);
+    assert.equal(Number(created.rejected), 0);
     assert.ok(auditBasisCodes(String(created.basis)).includes('HUMAN_APPROVED'), 'basis 含 HUMAN_APPROVED');
     const dispatched = await service.dispatchRun(run.runId, run.snapshot.revision, servicePrincipal);
     assert.equal(dispatched.snapshot.state, 'STARTING', '服务主体派发不被人工批准门拒绝');
@@ -330,7 +331,7 @@ test('service: a service-principal app-level createRun is refused with a persist
   const dir = mkdtempSync(join(tmpdir(), 'dsh-decision-gate-svc-'));
   const path = join(dir, 'control.sqlite');
   const service = new PlatformControlService(path, null, gatePolicy, { requireArtifacts: false });
-  const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  const ro = new PgConnection(facadePgUrlForStore(path));
   try {
     service.registerApp(draft('gate-svc'), operator);
     service.setDefaultRelease('gate-svc', '1.0.0', { expectedRevision: null }, operator);
@@ -340,11 +341,11 @@ test('service: a service-principal app-level createRun is refused with a persist
     );
     const row = ro.prepare("SELECT * FROM decision_audit WHERE action='run.create'").get();
     assert.ok(row, 'run.create 被拒审计在事务回滚后仍落库');
-    assert.equal(row.rejected, 1);
+    assert.equal(Number(row.rejected), 1);
     assert.equal(row.reason, 'HUMAN_APPROVAL_REQUIRED');
     const runs = ro.prepare('SELECT COUNT(*) AS n FROM runs').get();
     assert.ok(runs, 'runs 表可读');
-    assert.equal(runs.n, 0, '被拒创建不留下 Run 行');
+    assert.equal(Number(runs.n), 0, '被拒创建不留下 Run 行');
   } finally {
     ro.close();
     service.close();
@@ -356,7 +357,7 @@ test('service: an operator retry of a terminal run writes its own accepted run.c
   const dir = mkdtempSync(join(tmpdir(), 'dsh-decision-gate-retry-'));
   const path = join(dir, 'control.sqlite');
   const service = new PlatformControlService(path, null, gatePolicy, { requireArtifacts: false });
-  const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  const ro = new PgConnection(facadePgUrlForStore(path));
   try {
     service.registerApp(draft('gate-retry'), operator);
     service.setDefaultRelease('gate-retry', '1.0.0', { expectedRevision: null }, operator);
@@ -366,7 +367,7 @@ test('service: an operator retry of a terminal run writes its own accepted run.c
     assert.notEqual(retried.runId, first.runId);
     const row = ro.prepare('SELECT * FROM decision_audit WHERE run_id=? AND action=?').get(retried.runId, 'run.create');
     assert.ok(row, '重试的新 Run 有自己的 run.create 决策审计');
-    assert.equal(row.rejected, 0);
+    assert.equal(Number(row.rejected), 0);
     assert.ok(auditBasisCodes(String(row.basis)).includes('HUMAN_APPROVED'), 'basis 含 HUMAN_APPROVED');
   } finally {
     ro.close();
@@ -379,7 +380,7 @@ test('service: a service-principal retry is refused with a persisted rejected au
   const dir = mkdtempSync(join(tmpdir(), 'dsh-decision-gate-retry-svc-'));
   const path = join(dir, 'control.sqlite');
   const service = new PlatformControlService(path, null, gatePolicy, { requireArtifacts: false });
-  const ro = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  const ro = new PgConnection(facadePgUrlForStore(path));
   try {
     service.registerApp(draft('gate-retry-svc'), operator);
     service.setDefaultRelease('gate-retry-svc', '1.0.0', { expectedRevision: null }, operator);
@@ -396,7 +397,7 @@ test('service: a service-principal retry is refused with a persisted rejected au
     assert.equal(row.reason, 'HUMAN_APPROVAL_REQUIRED');
     const after = ro.prepare('SELECT COUNT(*) AS n FROM runs').get();
     assert.ok(after, 'runs 表可读');
-    assert.equal(after.n, before.n, '被拒重试不留下新 Run 行');
+    assert.equal(Number(after.n), Number(before.n), '被拒重试不留下新 Run 行');
   } finally {
     ro.close();
     service.close();

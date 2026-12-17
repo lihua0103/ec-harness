@@ -21,7 +21,7 @@ function isRepoRelativePath(value) {
 
 /**
  * 纯核对：entries 为登记条目数组（{ table, rls, reason? | negativeTests? }），
- * actualTables 为新建空库 sqlite_master 里的用户表名数组。
+ * actualTables 为新建空库实测的用户表名数组（PG 建库后查系统目录；原 SQLite 用 sqlite_master）。
  * 返回 { ok, violations }，每条违例是 { table, rule, detail }；
  * 规则码：TABLE_UNREGISTERED / ENTRY_STALE / ENABLED_WITHOUT_NEGATIVE_TEST /
  * NEGATIVE_TEST_PATH_INVALID / DISABLED_WITHOUT_REASON / NEGATIVE_TEST_FILE_MISSING /

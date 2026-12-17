@@ -1,14 +1,15 @@
-/** pg/store/knowledge-training.ts 合同测试：连真实 PostgreSQL（测试库 ecpgknw_test）。
+/** pg/store/knowledge-training.ts 合同测试：连隔离实例的应用库（本例专属 schema，before 经统一夹具入口创建）。
  *  覆盖知识 outbox 10 个 + 评估 6 个 + 学习个案 4 个方法的方言转换；
- *  并发认领 / epoch 围栏 / 过期回收用子进程或真实行锁验证。 */
+ *  并发认领 / epoch 围栏 / 过期回收用子进程或真实行锁验证（子进程用同一 schema 连接串）。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   evaluationRunGet,
   evaluationRunInsert,
@@ -33,14 +34,9 @@ import {
 } from '../src/pg/store/knowledge-training.js';
 import type { EvaluationRunRecord, EvaluationSetRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgknw_test';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
+/** 本例专属 schema 的连接串：文件级 before 经统一夹具入口创建（默认灌 control-schema.sql），
+ *  运行期不 DROP（隔离实例停止时统一回收）；主连接与子进程用同一串（带 options 落同例 schema）。 */
+let DB_URL = '';
 const NOW = '2026-01-01T00:00:00.000Z';
 const NODE = process.execPath;
 const TSX = join(process.cwd(), 'node_modules/tsx/dist/cli.mjs');
@@ -48,22 +44,6 @@ const SRC = (file: string): string => pathToFileURL(join(process.cwd(), 'src/pg'
 
 let conn: PgConnection;
 let tmp: string;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const runChild = (scriptPath: string, args: string[]): Promise<{ stdout: string; code: number | null }> =>
   new Promise((resolve) => {
@@ -116,14 +96,14 @@ const evaluationRun = (evaluationRunId: string, evaluationSetId: string, created
 });
 
 before(() => {
-  resetDatabase();
+  DB_URL = openFixtureSchemaUrl(undefined, 'knowledge-training');
   conn = new PgConnection(DB_URL);
   tmp = mkdtempSync(join(tmpdir(), 'pg-knw-'));
 });
 
 after(() => {
   conn?.close();
-  rmSync(tmp, { recursive: true, force: true });
+  if (tmp) rmSync(tmp, { recursive: true, force: true });
 });
 
 test('① knowledgeOutboxClaim：领取到期 PENDING，分配 token/epoch、递增 attempts', () => {
@@ -321,6 +301,7 @@ test('⑳ knowledgeOutboxClaim 并发：两连接同时认领不重复', async (
   const go = join(tmp, 'go');
   writeFileSync(claimer, `
 import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { PgConnection } from ${JSON.stringify(SRC('pg-connection.js'))};
 import { knowledgeOutboxClaim } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'src/pg/store/knowledge-training.js')).href)};
 const conn = new PgConnection(${JSON.stringify(DB_URL)});

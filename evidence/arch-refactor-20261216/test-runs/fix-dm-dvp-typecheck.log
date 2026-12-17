@@ -1,0 +1,306 @@
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 typecheck
+> tsc --noEmit
+
+TYPECHECK_EXIT=0
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 verify
+> npm run typecheck && npm run test && npm run build
+
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 typecheck
+> tsc --noEmit
+
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 test
+> node scripts/run-tests.mjs
+
+✔ card materializer maps visit applicability and preserves project values only in rules (4.5389ms)
+✔ visit applicability reports missing form visits and excludes optional fields (0.4237ms)
+✔ date-window keeps original unit and offsets (0.4628ms)
+✔ visit, form and field design emit deterministic coverage anchors (1.0941ms)
+✔ rule-design delegates universal patterns to coverage materializer (1.3071ms)
+✔ missing artifacts and conflicts are explicit (0.2006ms)
+✔ unknown evidence keys and malformed knowledge refs fail closed (0.5405ms)
+✔ Range 严格大于：正/恰边界/反三候选 (4.2063ms)
+✔ Range 含边界 >=：边界值本身是正例 (0.5684ms)
+✔ Missing：缺失触发 + 有值不触发 (0.2534ms)
+✔ 字段对比较：结构化识别但取值待项目数据（unresolved + structural） (2.839ms)
+✔ freeform 逻辑：CUSTOM_REQUIRES_MANUAL_CASES，不硬造用例 (0.693ms)
+✔ 缺 Logic：NO_LOGIC_PROVIDED (0.7123ms)
+✔ 复合 AND/OR/NOT：不拆成单比较候选，返回整规则 unresolved (0.8333ms)
+✔ totals 与固定纪律声明 (0.4735ms)
+✔ the entry shows without a bound application, for its own application, and hides for another one (1.7806ms)
+✔ the entry belongs to the application this plugin ships and lives on the composer control list (0.6715ms)
+✔ the platform hook arrives through hook-free layers, so a late root contribution cannot change hook order (0.2962ms)
+✔ the inserted prompt names only tools that really exist, and names the input capabilities (0.521ms)
+✔ dm_dvp_status reports exactly the registered tools and the shipped version (0.2934ms)
+✔ the skill text describes the input capabilities and the verbatim-return boundary (0.2709ms)
+✔ the package ships the browser half the web shell loads (0.1657ms)
+✔ 验收主用例：母本义务列形近但语义不同 → 生成列未落位 → 保真对最终文件报 ALL_EMPTY，通知一致 (78.2313ms)
+✔ 映射成功路径：义务列同名落位，PARTIAL/emptyKeys 按最终文件重算且与通知一致 (65.9606ms)
+✔ 最终页完全没有义务列：生成侧义务列合成 ALL_EMPTY 条目披露，不静默丢失 (43.6384ms)
+✔ 落盘字节独立复核：未落位义务列的单元格确无内联文本（不依赖同一读取器自证） (21.2807ms)
+✔ R6 回归：母本 Query Targeted Field 整列空 → REQUIRED_COLUMN_ALL_EMPTY，拒绝落盘且可重试 (26.7649ms)
+✔ R6 回归：母本 Discrepancy Text Message 整列空 → REQUIRED_COLUMN_ALL_EMPTY，拒绝落盘 (28.2175ms)
+✔ 整列空：四张规则页全报 ALL_EMPTY，notices 升级 FILL_COLUMN_ALL_EMPTY，emptyKeys 即待确认清单底稿 (166.9764ms)
+✔ 填满：全部 FILLED，不产 FILL_COLUMN notice (24.5068ms)
+✔ 部分空：PARTIAL 且 emptyKeys 只含缺失行；同页含说明行偏移与 sourceCells 透传两形态 (33.2945ms)
+✔ 空区/无数据行不产出报告；表头被覆盖为非义务列名时不误报 (102.2057ms)
+✔ 清单封闭形状解析：未知键硬拒、anchorId 去重、page/source/pattern 枚举校验 (5.3927ms)
+✔ 对账三分账：anchorRef 命中、id==ref 命中、锚漏写/锚外写分账正确 (2.671ms)
+✔ 量级护栏：已写/锚点 <50% 直接 FAIL；NA 页（无锚点）不参与 (2.8735ms)
+✔ T1 物化：pattern 锚点产出确定性规则 IR（带 anchorRef），未声明 pattern 的留在 unmaterialized (1.4028ms)
+✔ pageRulesFromSections：anchorRef 与 id 从写簿各区 IR 抽取（fieldLevel 用 fieldOid） (2.1276ms)
+✔ 写簿 coverage 门禁：护栏 FAIL 拒绝写盘；对账回执进 notices（锚漏写/锚外写逐条） (269.4248ms)
+✔ coverage 文件引用：相对 directory、越界拒绝；dm_dvp_coverage_plan 同款解析 (49.3538ms)
+✔ 模板注册表解析（缺陷 c）：resolveTemplate 注入时母本落缓存文件并回执指纹；注册表空显式失败 (90.4342ms)
+✔ the plugin re-export is the shared implementation, not a copy (1.7054ms)
+✔ the shared rule and the plugin re-export agree on the visibility matrix (0.2272ms)
+✔ structured：多词字段名 + 比较 + AND (6.9244ms)
+✔ structured：is missing / is not missing 归一为 NULL 比较 (3.1273ms)
+✔ structured：x not null、大小写不敏感、无空格紧排 (6.423ms)
+✔ structured：引号字符串与括号组、NOT (...) (0.5777ms)
+✔ 字段名 "Not Done"：词首 Not 按字段名处理而非逻辑非 (0.4592ms)
+✔ 数值 token 保留负号并识别前导小数点 (0.4756ms)
+✔ freeform：叙述式文本降级并给诊断，不硬拒 (0.2993ms)
+✔ freeform：单字段无比较降级 (0.3618ms)
+✔ 空逻辑与未闭合引号给出明确诊断 (0.9394ms)
+✔ dm-dvp mounts with the platform knowledge bundle and no dm-listing package (27981.9055ms)
+✔ dm-dvp source and package metadata contain no dm-listing dependency (43.1921ms)
+✔ scan lists protocols and workbooks recursively, counts the rest, and reports properties only (135.6589ms)
+✔ scan honours recursion and depth, skips tooling state, and never follows links (64.2191ms)
+✔ an oversized directory is truncated and says so (2087.435ms)
+✔ scan refuses what is not a directory and an invalid depth (7.7422ms)
+✔ an ALS workbook yields an inventory, then a whole sheet or a row window (72.1596ms)
+✔ Cover and Approval sheets are read with their original values in any workbook, and bad references are refused (44.9559ms)
+✔ a DVP template workbook is read through the generic tool too, including its Cover and unknown sheets (41.7789ms)
+✔ dynamic / version-history sheet names alone do not make a workbook a DVP template (17.9968ms)
+✔ reads stay inside the operator directory and explain legacy formats (47.3577ms)
+✔ inputPlan ranks inputs by named role: ALS/protocol first, aCRF on-demand, blank CRF not read (49.6604ms)
+✔ 模板注册表缓存不是可读输入：read_workbook 拒绝 .dvp-template-cache/registry-*.xlsx (21.4981ms)
+✔ a workbook whose name contains DVP is a reference workbook, never a template (DVP-04) (54.6356ms)
+✔ includeAlsSummary reads only sheet inventory plus the row-1 header per sheet (48.395ms)
+✔ 完整载荷通过形状门并携带 sourceCaseId/projectId 到达服务层（A5 死锁回归 + 缺陷 g 差异集合同） (48.2906ms)
+✔ 未知键仍被拒为 KNOWLEDGE_SAFE_SHAPE_INVALID，且不触达服务层 (26.058ms)
+✔ 缺陷 g：沉淀必带差异集 manifest——缺失/形状不符/空差异/attribution 不合逐一拒绝且不触达服务层 (150.3805ms)
+✔ sourceCaseId 与 projectId 为必填：缺失时不成功也不触达服务层 (23.1414ms)
+✔ title/topics 必填：缺失或空值拒绝为 KNOWLEDGE_SAFE_SHAPE_INVALID (35.8395ms)
+✔ topics/cardMeta 合法形状透传服务层（目录核准与封闭键校验在平台侧裁决） (59.4513ms)
+✔ topics/cardMeta 非法形状一律拒绝且不触达服务层（schema 层抛 ToolArgsError 或形状门结构化拒绝） (39.7523ms)
+✔ 缺陷 b：个案不可见时报错带 UUID 提示与可用 projectId 枚举 (50.3937ms)
+✔ 缺陷 b：枚举通道缺席或为空时错误仍可读（不掩盖原错误） (152.1137ms)
+✔ high-precision categories are detected; ordinary method text, URLs and hex digests are not (5.9143ms)
+✔ machine/personal identifiers are refused in any scope (0.7975ms)
+✔ a project code blocks cross-project (plugin) capture but is fine in project scope (0.2844ms)
+✔ capture scope follows projectId: given = project scope, blank = cross-project plugin scope (0.1905ms)
+✔ search summary labels unverified candidates instead of letting them pass as verified methods (0.2956ms)
+✔ F1 学习全链（PG）：semantics 开案→提案（含反例）→独立验证→激活→采用门→绑定→检索采用→使用账→撤回 (17770.7128ms)
+✔ dm_dvp_methods without runId fails parameter validation before touching the store (33525.3746ms)
+✔ dm_dvp_methods with an unknown runId returns the structured binding receipt (28306.5685ms)
+✔ dm_dvp_methods resolves the fixed set server-side per run and labels snapshotSource=run_binding (29463.7861ms)
+✔ dm_dvp_knowledge_validate is a technical self-check: full results, state unchanged, no receipts (28094.8148ms)
+✔ a freshly captured candidate self-checks with coverageBound=false and stays CANDIDATE (29198.9473ms)
+✔ dm_dvp_knowledge_validate refuses non-CANDIDATE records with a structured error (28226.9249ms)
+✔ dm_dvp_knowledge_validate with a missing revision returns a structured error (27714.474ms)
+✔ every fixed suite case executes and matches its expected value (29.7545ms)
+✔ coverage/evidence caseIds resolve to unique suite cases (2.3439ms)
+✔ unknown op throws UNSUPPORTED_VALIDATION_OP (0.815ms)
+✔ validator suite cases reproduce installed helpers: positive, negative, boundary (18.9913ms)
+✔ manifest seed declarations reconcile with SafeSeed source and topic mapping (3.6666ms)
+✔ contribution registration validates and unregisters (8229.3016ms)
+✔ SafeSeed import succeeds with the installed checker; every seed stays CANDIDATE (34210.7776ms)
+✔ wide template method stays CANDIDATE as tool regression; narrow fire-when claims activate (30061.1273ms)
+✔ change-mark and UAT narrow claims activate against the installed suite (29883.192ms)
+✔ missing checker fails closed; partial catalogue rejects the whole batch; stale draft binding stays inactive (14632.0603ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedState degradation (34223.4976ms)
+✔ deployment catalogue approves exactly the installed seeds (drift requires re-review) (7.6497ms)
+✔ 枚举值精确命中 (2.2009ms)
+✔ 别名与自然语言描述按关键词归类，不报错 (0.6949ms)
+✔ 没给或归不进去：检索全部主题并如实标记 (0.2829ms)
+✔ 工具参数不再用 enum/required 把校验挡在执行之前 (1.7354ms)
+✔ overview：先分类后读取，Cover 标记可读、未知 sheet 只记录存在 (182.9337ms)
+✔ classifySheet：名称分类规则 (0.4775ms)
+✔ parse：规则 IR 完整解析、fire-when 结构化、变更标记与列表拆分 (104.1324ms)
+✔ 实物列头回归：MR "Query Targeted Field" 抽取为 relatedFields，Dynamic 缺提示语行级诊断 (30.7066ms)
+✔ Cover/Approval 原值行列与 TEST CASE/DM/DBD 评审意见原值随解析结果返回 (52.1166ms)
+✔ limit 分页：返回截断、聚合覆盖全量 (59.6545ms)
+✔ 真分页：section + offset 可继续读取且不重不漏 (172.9487ms)
+✔ 目录边界：workbook 不在目录内、缺失、非 xlsx 都显式拒绝 (55.0622ms)
+✔ latin 字面串两页抽取 + window (30.6816ms)
+✔ stream 正文含 endobj/endstream 文本不截断对象或流 (6.4443ms)
+✔ FlateDecode 内容流解压 (17.8383ms)
+✔ 裸 deflate 流兜底回退（少数生产者省略 zlib 包裹） (8.0086ms)
+✔ Identity-H + bfchar CJK 十六进制串解码 (10.0156ms)
+✔ bfrange 范围映射 + TJ 数组与 kerning (15.8701ms)
+✔ TJ 大负 kern → 词间空格；小 kern 不触发 (9.0635ms)
+✔ 括号转义与嵌套括号字面串 (14.4478ms)
+✔ 加密 PDF 拒绝 (13.5294ms)
+✔ 无文本层 → NO_TEXT_LAYER + NEEDS_OCR (7.3549ms)
+✔ 缺 ToUnicode 字体：高字节 U+FFFD 占位并计数 (23.2915ms)
+✔ resources 在 Pages 节点的继承 (6.0323ms)
+✔ ObjStm 压缩页对象：对象号/偏移正确展开，不丢页 (18.5146ms)
+✔ 页树声明页数与可解析页数不一致：显式告警而非静默丢页 (6.3228ms)
+✔ 路径与窗口边界拒绝 (9.843ms)
+✔ 日期窗编制只采用当前 Run 内适用的已发布方法 (33.6173ms)
+✔ ① 快照内引用通过：retrieved/used 真、validated 恒 false（工具成功不等于已验证） (1.6179ms)
+✔ ② 越快照拒绝：knowledgeId 完全不在快照 → KNOWLEDGE_REF_NOT_IN_SNAPSHOT (0.814ms)
+✔ ③ 摘要不符拒绝：同 (id, revision) 携带不同 contentDigest → KNOWLEDGE_REF_DIGEST_MISMATCH (0.3602ms)
+✔ ④ 缺知识/缺证据/缺产物 gaps 逐条列出 (0.4443ms)
+✔ ⑤ 撤回修订标注：id 在快照、被引 revision 不在 → annotation 且不拒绝，事实标签如实为假 (0.3799ms)
+✔ ⑥ 矩阵摘要稳定：输入顺序打乱（含引用乱序与重复声明折叠）digest 不变 (0.833ms)
+✔ 封闭合同：未知键拒绝、非 hex64 摘要拒绝 (0.3772ms)
+✔ ⑦a fixture 落盘且 digest 与 buildReconciliationMatrix 复算一致 (6.3903ms)
+✔ ⑦b 工具级：platformControl 桩在 → telemetry QUEUED 且桩收到封闭形状 {runId, matrixDigest, rules} (6.4183ms)
+✔ ⑦c 工具级：platformControl 桩缺席 → telemetry UNAVAILABLE 且矩阵照常返回 (6.2034ms)
+✔ ⑦d 工具级：上报抛错 → telemetry UNAVAILABLE，不抛、矩阵照常返回 (15.1264ms)
+✔ ⑦e 工具级：快照绑定缺失/越快照引用按合同包装成结构化回执 (5.1345ms)
+✔ rave-steps：比较步骤与 Rave 算子映射 (3.2469ms)
+✔ rave-steps：AND 链 joiner、无混合标记 (1.0203ms)
+✔ rave-steps：AND/OR 混合嵌套标记 NEEDS_MANUAL_GROUPING (0.3774ms)
+✔ rave-steps：is missing / is not missing → IsMissing / IsPopulated (0.2648ms)
+✔ rave-steps：NOT(比较) 翻转算子并留痕 (0.2155ms)
+✔ rave-steps：复合 NOT 标记 NEEDS_MANUAL_REWRITE；freeform 不渲染 (0.2885ms)
+✔ generic-expression：结构化给归一化文本，absent 给 NO_LOGIC (0.2365ms)
+✔ totals 汇总与固定 notices (0.2802ms)
+✔ overview 只读名字（不读内容）："Edit Checks Rave" 仍标 crossField，解析时再按表头修正 (52.8254ms)
+✔ parse：名字像跨字段规则、表头是字段级规格的 sheet 归入 fieldLevel，规则不再为空 (33.7307ms)
+✔ 名字与表头一致的 sheet 不受影响 (16.0641ms)
+✔ parseChangeMark：动作/版本与裸版本 (4.027ms)
+✔ parseBool：模板布尔写法 (0.2297ms)
+✔ splitList：换行/分号/逗号，不按斜杠拆 (0.3419ms)
+✔ validateCrossFieldRule：完整规则无 issue，缺列逐项报 (0.33ms)
+✔ withLogicParse：合并 LOGIC 诊断前缀 (1.5222ms)
+✔ coerceRuleInput：宽容归一 + 拒绝非对象 (0.7087ms)
+✔ withLogicParse：完整校验必填项并去重已有诊断 (0.2446ms)
+✔ parseRulesJson：数组与 {crossField} 两种形态，垃圾输入显式报错 (0.4284ms)
+✔ validateDynamic：8 枚举全通过，越枚举/缺项记诊断不硬拒 (0.5254ms)
+✔ 默认 11 列布局：跳过生成侧 IsLog（母本无此列），IsRequired/QFD/QNC 落位 H/I/J (117.3141ms)
+✔ 默认母本映射：FEC J 乱码列与 MR E 列按位落位，不被语义对齐丢弃 (37.1858ms)
+✔ H02-02.1 知识通道无 templateLatest 且未显式模板 → TEMPLATE_UNRESOLVED，不写默认版文件 (28.9544ms)
+✔ H02-02.1b 知识通道无 templateLatest 但显式 useRegistry=false 恢复骨架路径，不拒绝 (32.2215ms)
+✔ H02-02.1c 显式 templatePath 走母本移植并写盘（不抛 TEMPLATE_UNRESOLVED） (30.6009ms)
+✔ H02-02.2 坏内容摘要（sha256 与读回字节不一致）→ TEMPLATE_DIGEST_MISMATCH，隔离拒写盘 (12.5129ms)
+✔ H02-02.2b 空模板资产 → TEMPLATE_ASSET_EMPTY (7.9389ms)
+✔ H02-02.2c 资产过长 → TEMPLATE_ASSET_TOO_LARGE (86.2609ms)
+✔ H02-02.2d 版本非法 → TEMPLATE_VERSION_INVALID (17.4014ms)
+✔ H02-02.2e 归属未知（sourceProject 缺失）→ TEMPLATE_UNRESOLVED，拒绝消费无归属模板 (13.9063ms)
+✔ H02-02.2f 固定引用失配（pinnedVersion 与解析版本不一致）→ TEMPLATE_PIN_MISMATCH (8.9914ms)
+✔ H02-02.2g pin 读回相同字节：registry sha256 与缓存/最终文件字节一致，写盘成功 (22.1781ms)
+✔ H02-02.3 仅提供受控资产库 templateLatest（按 pluginId 索引）时可正常消费模板，命中 DVP pluginId (22.6311ms)
+✔ H02-02.3b 仅有公共知识库 get（无 templateLatest）时拒绝，不从公共知识库按 dm-dvp ID 分支取模板 (3.7122ms)
+✔ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (6004.971ms)
+✔ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (4206.5451ms)
+✔ 必需规则页残留母本旧数据行 → TEMPLATE_DATA_RESIDUE_REFUSED 拒绝写盘、零产物 (45.4688ms)
+✔ templateIssues 中 MAPPING_FAILED / DATA_ROWS_CLEAR_FAILED 同样阻断写盘 (24.6916ms)
+✔ issues 统计口径注明：生成输入规则数，非最终文件规则数 (28.6448ms)
+✔ 母本移植：Version History 不继承母本历史行，写入本次运行记录 (63.7916ms)
+✔ 母本移植：治理页/表头逐字节保留，数据行克隆骨架逐格沿用 s= (3.8944ms)
+✔ 母本移植：Manual Review 说明行保留、表头语义探测、列对齐按表头不按位置 (3.324ms)
+✔ 母本移植：缺页/缺生成页如实回报，不整簿失败 (3.9389ms)
+✔ 母本移植：坏字节拒绝（TEMPLATE_NOT_XLSX） (7.3774ms)
+✔ 母本移植：同输入字节可复现（sha256 稳定） (9.5739ms)
+✔ writeDvpWorkbook 母本移植模式：回执与 UNMAPPED_GENERATED_SHEET 通知 (23.2913ms)
+✔ input 归一：templateMapping 非法形状硬拒（TEMPLATE_BAD_TEMPLATE_MAPPING） (17.01ms)
+✔ KT-0c 回执=最终文件：页清单/行数从落盘文件读回，治理页与数据页未映射分列 (31.581ms)
+✔ KT-0c 失败映射页剔除旧母本数据行并汇总 templateIssues；DATA_ROWS_CLEAR_FAILED 时写簿拒绝落盘（D6 + DVP-04） (21.1186ms)
+✔ an already-aborted exec signal makes a read tool reject with AbortError at the entry (28.1611ms)
+✔ cancellation after Workbook.open surfaces as an AbortError failure, not a {ok:false} envelope (61.0479ms)
+✔ known domain errors keep the structured {ok:false, code, detail} envelope (3.8721ms)
+✔ dm_dvp_methods has no snapshotJson parameter; service-binding errors return structured receipts (7.3808ms)
+✔ R6 contract: one successful write per workspace; a second write is refused even with overwrite, and a failed write does not consume the quota (144.8231ms)
+✔ REG-06: a blank runId is refused in-execute and never reaches the knowledge service (11.4674ms)
+✔ unknown errors propagate verbatim with their original identity instead of a bare code (3.1815ms)
+✔ readInputWorkbook rejects when the signal is already aborted after Workbook.open (15.1912ms)
+✔ parseDvpWorkbook honours an aborted signal after Workbook.open (18.1132ms)
+✔ KT-0h: 给出 runId 时读取留证上报，返回内容与不传 runId 逐字节一致（零判定） (54.6589ms)
+✔ 输入列头别名：字段级布尔列与 Manual Review Field Name 按模板列头键传入不被静默丢弃 (4.8396ms)
+✔ write→parse 往返：8 sheet、角色分类、各字段保真 (234.8551ms)
+✔ 写出边界：Cover 脚手架占位、UAT 三列留空、未知顶层键上报 (106.6446ms)
+✔ 键名宽容归一：别名落表、条目级未知键逐条上报、issues 归零 (52.4222ms)
+✔ 覆盖保护与目录边界 (35.8573ms)
+✔ 同输入字节可复现（固定 mtime） (46.0592ms)
+✔ Dynamic Type 枚举：越枚举计入 issues.dynamic 不静默，合法枚举零诊断 (25.5274ms)
+✔ bulk 写入：NDJSON/JSON 数组文件引用展开，BULK_SOURCE 回报，越界/坏行/缺文件拒绝 (52.235ms)
+✔ 模板差量配置（V6.0 形态）：approval-first、无 Query Type、Rave 页名、无 Programming 页、Subject Status/Matrix 页 (56.945ms)
+✔ Subject Status/Matrix 区有行时默认也生成对应页（无需 template 开关）；folrder 别名与 forms 文本分隔 (29.4606ms)
+✔ DXP 实物形态旋钮：Testcase 两列、ALS 14 列布局、MR note 行、尾词规范化 (79.3515ms)
+✔ fieldLevel bool 原值透传：源模板三列 raw 字面输出（消除 bool 归一残差） (44.7831ms)
+✔ 源模板原文通道：relatedFields 尾换行与 Dynamic extra 列逐字保留 (25.2635ms)
+✔ 源模板字段级尾列：ALS extra 按原序透传 (20.3844ms)
+✔ 旋钮非法值硬拒：fieldLevelLayout 非枚举、MR note 非字符串数组、尾词超长 (30.1082ms)
+✔ DXP r2 旋钮：testcase 值列、sheetHeaders 表头覆盖与 MR extra、version 风格 B 列、sheetOrder 重排 (20.5611ms)
+✔ dynamicSheetName renames the Dynamic sheet; the default name is unchanged (50.9245ms)
+✔ dynamicSheetName rejects the same illegal names as fieldLevelSheetName (3.8677ms)
+ℹ tests 217
+ℹ suites 0
+ℹ pass 217
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 210231.9138
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 build
+> node build.mjs
+
+DM DVP host/client bundle built.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+VERIFY_EXIT=0
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+STD_EXIT=0

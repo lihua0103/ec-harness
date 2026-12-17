@@ -109,7 +109,11 @@ test('个案打开按 (tenant, pluginId, eventId, hypothesisKey) 幂等；重复
     assert.equal(listed.length, 2);
     assert.deepEqual(listed.map((c) => c.caseId).sort(), [opened.case.caseId, second.caseId].sort());
     withLegacyStore(path, (store) => {
-      assert.throws(() => store.learningCaseInsert(opened.case), /UNIQUE|constraint/i, '同一幂等键不得写入第二个个案');
+      assert.throws(
+        () => store.learningCaseInsert(opened.case),
+        (error) => error.code === '23505',
+        '同一幂等键不得写入第二个个案',
+      );
       assert.equal(
         store.learningCaseByEventKey({ orgId: 'acme', region: 'eu' }, 'dm-dvp', 'run-42', 'missing-vs-na')?.caseId,
         opened.case.caseId,

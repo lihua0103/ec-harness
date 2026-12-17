@@ -36,6 +36,8 @@ export interface ModelCatalogEntry {
   adapter: string;
   adapterVersion?: string;
   enabled: boolean;
+  /** I18-02：部署声明的模型处理区域（模型驻留约束）；未声明则不参与异地路由判定。 */
+  region?: string;
   /** Required explanation when enabled is false. */
   unavailableReason?: string;
   verification: ModelVerification;
@@ -72,6 +74,8 @@ export interface ModelConfigSnapshot {
   model: string;
   adapter: string;
   adapterVersion?: string;
+  /** I18-02：冻结自目录条目的模型处理区域；条目未声明则缺省。 */
+  region?: string;
   catalogId: string;
   catalogDigest: string;
   runtimeBundleDigest: string;
@@ -343,6 +347,7 @@ export function snapshotSelection(
     model: entry.model,
     adapter: entry.adapter,
     ...(entry.adapterVersion !== undefined ? { adapterVersion: entry.adapterVersion } : {}),
+    ...(entry.region !== undefined ? { region: entry.region } : {}),
     catalogId: catalog.catalogId,
     catalogDigest: catalog.catalogDigest,
     runtimeBundleDigest: catalog.runtimeBundleDigest,

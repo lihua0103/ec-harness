@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { recordWorkBaseline, getWorkBaseline, listWorkBaselineBindings, verifyProjectionIntegrity } from '@ec-clinical/platform-knowledge/binding';
+import { PgConnection } from '../src/pg/pg-connection.js';
+import { recordWorkBaseline, getWorkBaseline, listWorkBaselineBindings, verifyProjectionIntegrity } from '../src/pg/store/knowledge-work-baseline.js';
 import { PlatformStore, type DeliveryPackageRecord, type RunRecord } from '../src/store.js';
 import { DeliveryPackageRepository } from '../src/delivery.js';
 import { pgWriterLeaseEnabled } from '../src/pg/pg-platform-store.js';
@@ -26,6 +26,8 @@ import { RunRepository } from '../src/runs.js';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
+import { closeFixtureDb, createFixtureDatabase, openFixtureDb } from './pg-fixture.js';
+import { requireIsolatedPg, type IsolatedPgConfig } from './isolated-pg-config.js';
 
 const HEX = (char: string) => char.repeat(64);
 const operator: Principal = { actorId: 'user:cluster', kind: 'operator' };
@@ -34,53 +36,7 @@ const isPlatformError = (code: string) => (error: unknown) =>
 
 const tempRoot = (prefix: string) => mkdtemp(join(tmpdir(), prefix));
 
-test('PLT-01：基线登记/读回五段（release、运行包、知识快照、档案修订、路由）并参与投影校验', () => {
-  const db = new DatabaseSync(':memory:');
-  try {
-    const recorded = recordWorkBaseline(db, {
-      workId: 'work-1',
-      sourceRunId: 'run-1',
-      edcDeclaration: 'EDC-A',
-      bindings: [{ roleId: 'clinical.dm', bindingRef: 'bind:1', context: { role: 'clinical.dm' } }],
-      createdAt: '2026-12-12T00:00:00.000Z',
-      release: { releaseId: 'rel-1', version: 2, manifestDigest: HEX('b') },
-      runPackageDigest: HEX('c'),
-      knowledgeSnapshotDigest: HEX('d'),
-      profileRevision: 3,
-      routing: { domain: 'clinical', node: 'edge-1' },
-    });
-    const read = getWorkBaseline(db, 'work-1');
-    assert.ok(read);
-    assert.deepEqual(read.release, { releaseId: 'rel-1', version: 2, manifestDigest: HEX('b') });
-    assert.equal(read.runPackageDigest, HEX('c'));
-    assert.equal(read.knowledgeSnapshotDigest, HEX('d'));
-    assert.equal(read.profileRevision, 3);
-    assert.deepEqual(read.routing, { domain: 'clinical', node: 'edge-1' });
-
-    const bindings = listWorkBaselineBindings(db, 'work-1').map((row) => ({
-      roleId: row.roleId, bindingRef: row.bindingRef, contextDigest: row.contextDigest,
-    }));
-    const projection = {
-      workId: recorded.workId,
-      baselineVersion: recorded.baselineVersion,
-      sourceRunId: recorded.sourceRunId,
-      edcDeclaration: recorded.edcDeclaration,
-      bindings,
-      release: recorded.release,
-      runPackageDigest: recorded.runPackageDigest,
-      knowledgeSnapshotDigest: recorded.knowledgeSnapshotDigest,
-      profileRevision: recorded.profileRevision,
-      routing: recorded.routing,
-    };
-    assert.deepEqual(verifyProjectionIntegrity(db, projection), { ok: true });
-    const mismatch = verifyProjectionIntegrity(db, { ...projection, profileRevision: 4 });
-    assert.equal(mismatch.ok ? '' : mismatch.code, 'PROJECTION_MISMATCH');
-  } finally {
-    db.close();
-  }
-});
-
-test('PLT-02：PG 存储写者租约默认开启，显式 false 才关闭', () => {
+test('PLT-02：PG 存储写者租约默认开启，显式 false 才关闭', (t) => {
   assert.equal(pgWriterLeaseEnabled({}), true);
   assert.equal(pgWriterLeaseEnabled({ writerLease: undefined }), true);
   assert.equal(pgWriterLeaseEnabled({ writerLease: true }), true);
@@ -88,7 +44,7 @@ test('PLT-02：PG 存储写者租约默认开启，显式 false 才关闭', () =
   assert.equal(pgWriterLeaseEnabled({ writerLease: false }), false);
 });
 
-test('PLT-10：交付包撤回落库受影响 Run + 同 Run 交付包 + 接收者清单', async () => {
+test('PLT-10：交付包撤回落库受影响 Run + 同 Run 交付包 + 接收者清单', async (t) => {
   const root = await tempRoot('plt10-');
   const store = new PlatformStore(join(root, 'control.sqlite'));
   try {
@@ -122,7 +78,7 @@ test('PLT-10：交付包撤回落库受影响 Run + 同 Run 交付包 + 接收�
   }
 });
 
-test('PLT-10：决定包撤回返回并落库影响面（受影响 Run + 同 Run 存活交付包 + 接收者）', async () => {
+test('PLT-10：决定包撤回返回并落库影响面（受影响 Run + 同 Run 存活交付包 + 接收者）', async (t) => {
   const root = await tempRoot('plt10-decision-');
   const service = new PlatformControlService(join(root, 'control.sqlite'));
   try {
@@ -175,7 +131,7 @@ test('PLT-10：决定包撤回返回并落库影响面（受影响 Run + 同 Run
   }
 });
 
-test('PLT-12：未配置准入一律拒绝；七门端口按无许可给出 ADMISSION_NO_GRANT', () => {
+test('PLT-12：未配置准入一律拒绝；七门端口按无许可给出 ADMISSION_NO_GRANT', (t) => {
   const unconfigured = createUnconfiguredAdmissionPort();
   const denied = unconfigured({});
   assert.equal(denied.admitted, false);
@@ -192,8 +148,8 @@ test('PLT-12：未配置准入一律拒绝；七门端口按无许可给出 ADMI
   assert.match(String(verdict.refusal), /ADMISSION_DENIED:ADMISSION_NO_GRANT/);
 });
 
-test('PLT-13：幂等键缺失或摘要不符落 UNKNOWN 并审计，不重放', () => {
-  const db = new DatabaseSync(':memory:');
+test('PLT-13：幂等键缺失或摘要不符落 UNKNOWN 并审计，不重放', (t) => {
+  const db = openFixtureDb(t);
   try {
     applyAutonomySchema(db);
     const record = (overrides: Partial<Parameters<typeof runCommandEnqueueChecked>[1]> = {}) => ({
@@ -213,11 +169,11 @@ test('PLT-13：幂等键缺失或摘要不符落 UNKNOWN 并审计，不重放',
     const pending = Number((db.prepare("SELECT count(*) AS n FROM run_command_outbox WHERE state='PENDING'").get() as { n: number }).n);
     assert.equal(pending, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('STG-10：同一知识库被存活进程持有时拒绝接管，进程已死才允许', async () => {
+test('STG-10：同一知识库被存活进程持有时拒绝接管，进程已死才允许', async (t) => {
   const root = await tempRoot('stg10-');
   try {
     const storePath = join(root, 'knowledge.sqlite');
@@ -239,7 +195,7 @@ test('STG-10：同一知识库被存活进程持有时拒绝接管，进程已�
   }
 });
 
-test('STG-11：重启后只续跑 RUNNING 且租约失效的 Run，位点取自 Run 正文', async () => {
+test('STG-11：重启后只续跑 RUNNING 且租约失效的 Run，位点取自 Run 正文', async (t) => {
   const root = await tempRoot('stg11-');
   const store = new PlatformStore(join(root, 'control.sqlite'));
   try {
@@ -270,7 +226,7 @@ test('STG-11：重启后只续跑 RUNNING 且租约失效的 Run，位点取自 
   }
 });
 
-test('STG-11：启动续跑幂等——复位后不再是候选，不重复复位也不重复写审计', async () => {
+test('STG-11：启动续跑幂等——复位后不再是候选，不重复复位也不重复写审计', async (t) => {
   const root = await tempRoot('stg11-requeue-');
   const service = new PlatformControlService(join(root, 'control.sqlite'));
   try {
@@ -301,7 +257,7 @@ test('STG-11：启动续跑幂等——复位后不再是候选，不重复复�
   }
 });
 
-test('STG-11：RUNNING+租约失效复位为 QUEUED 新 attempt，dispatchRun 可接受', async () => {
+test('STG-11：RUNNING+租约失效复位为 QUEUED 新 attempt，dispatchRun 可接受', async (t) => {
   const root = await tempRoot('stg11-reset-');
   const executor: RunExecutor = {
     kind: 'synthetic',
@@ -349,7 +305,7 @@ test('STG-11：RUNNING+租约失效复位为 QUEUED 新 attempt，dispatchRun �
   }
 });
 
-test('STG-11：同一 Work 已有其他活动 Run 时跳过复位并审计（RUN-01）', async () => {
+test('STG-11：同一 Work 已有其他活动 Run 时跳过复位并审计（RUN-01）', async (t) => {
   const root = await tempRoot('stg11-active-');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
   try {
@@ -395,7 +351,7 @@ test('STG-11：同一 Work 已有其他活动 Run 时跳过复位并审计（RUN
   }
 });
 
-test('OPS-01：错误率/延迟/队列积压三类告警与阈值', () => {
+test('OPS-01：错误率/延迟/队列积压三类告警与阈值', (t) => {
   const thresholds = alertThresholds({ errorRate: 0.05, latencyP95Ms: 2000, queueBacklog: 100 });
   const metrics = {
     counters: { 'platform_http_requests{route=x}': 100, 'platform_http_failures{route=x}': 10 },
@@ -411,7 +367,7 @@ test('OPS-01：错误率/延迟/队列积压三类告警与阈值', () => {
   }), []);
 });
 
-test('REL-01：注入岗位字典后应用登记缺 requiredRoles 即拒；有项时逐项校验', async () => {
+test('REL-01：注入岗位字典后应用登记缺 requiredRoles 即拒；有项时逐项校验', async (t) => {
   const root = await tempRoot('rel01-');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, {
     roleExists: () => true,
@@ -431,7 +387,7 @@ test('REL-01：注入岗位字典后应用登记缺 requiredRoles 即拒；有�
   }
 });
 
-test('REL-05：紧急封禁立即阻断派发并写审计', async () => {
+test('REL-05：紧急封禁立即阻断派发并写审计', async (t) => {
   const root = await tempRoot('rel05-');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
   try {
@@ -441,7 +397,7 @@ test('REL-05：紧急封禁立即阻断派发并写审计', async () => {
       { projectId: 'SYN-001', appId: 'listing', appVersion: '1.0.0', title: 'REL-05' }, operator,
     );
     const run = service.createWorkRun(work.workId, { goal: '等待派发' }, operator);
-    const ban = service.emergencyBanRelease('listing', '1.0.0', '安全事件', 'safety', operator);
+    const ban = await service.emergencyBanRelease('listing', '1.0.0', '安全事件', 'safety', operator);
     assert.equal(ban.safetyCancellation, true);
     assert.equal(service.emergencyBanList(operator).length, 1);
     const supervisor: Principal = { actorId: 'service:rel05', kind: 'service' };
@@ -458,7 +414,7 @@ test('REL-05：紧急封禁立即阻断派发并写审计', async () => {
   }
 });
 
-test('REL-05：封禁登记表按请求种类裁定（读取/派发阻断，未封禁放行）', () => {
+test('REL-05：封禁登记表按请求种类裁定（读取/派发阻断，未封禁放行）', (t) => {
   const registry = new EmergencyBanRegistry();
   registry.ban({ appId: 'listing', appVersion: '1.0.0', level: 'normal', reason: 'x', actor: 'a', at: '2026-12-12T00:00:00.000Z' });
   assert.equal(registry.verdict('listing', '1.0.0', 'read'), 'BLOCKED_FROZEN_FOR_AUDIT');
@@ -466,7 +422,7 @@ test('REL-05：封禁登记表按请求种类裁定（读取/派发阻断，未�
   assert.equal(registry.verdict('listing', '2.0.0', 'read'), 'ALLOWED');
 });
 
-test('PRJ-07：切换当前项目只写用户偏好', async () => {
+test('PRJ-07：切换当前项目只写用户偏好', async (t) => {
   const root = await tempRoot('prj07-');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
   try {
@@ -481,7 +437,7 @@ test('PRJ-07：切换当前项目只写用户偏好', async () => {
   }
 });
 
-test('WB-08：执行环境返回执行目录/节点/隔离方式，未取证如实标 UNVERIFIED', async () => {
+test('WB-08：执行环境返回执行目录/节点/隔离方式，未取证如实标 UNVERIFIED', async (t) => {
   const root = await tempRoot('wb08-');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
   try {
@@ -500,46 +456,116 @@ test('WB-08：执行环境返回执行目录/节点/隔离方式，未取证如�
   }
 });
 
-// ── 依赖真实 PostgreSQL 的用例：本机不可用则 skip，不伪造通过 ─────────────────────
-const PG_HOST = process.env.PG_TEST_HOST ?? '127.0.0.1';
-const PG_PORT = process.env.PG_TEST_PORT ?? '5432';
-const PG_USER = process.env.PG_TEST_USER ?? 'postgres';
-const PG_PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const pgUrl = (database: string): string =>
-  `postgresql://${PG_USER}:${encodeURIComponent(PG_PASSWORD)}@${PG_HOST}:${PG_PORT}/${database}`;
+// ── 依赖真实 PostgreSQL 的用例：隔离守卫先硬校验（任何探测/连接前取值，缺失/不一致直接
+// 抛错，不被 skip 吞掉、绝不回落连共享/普通 PG），实例不可用才 skip，不伪造通过 ──────────
+let pgConfig: IsolatedPgConfig | undefined;
+const isolatedPg = (): IsolatedPgConfig => {
+  if (pgConfig === undefined) pgConfig = requireIsolatedPg();
+  return pgConfig;
+};
+const pgUrl = (database: string): string => {
+  const url = new URL(isolatedPg().url);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+};
 
-const psqlPath = process.env.PG_PSQL ?? 'C:/Program Files/PostgreSQL/18/bin/psql.exe';
-const psqlEnv = { ...process.env, PGPASSWORD: PG_PASSWORD };
-const psqlProbe = spawnSync(psqlPath, ['-h', PG_HOST, '-U', PG_USER, '-d', 'postgres', '-tAc', 'select 1'], {
-  env: psqlEnv, encoding: 'utf8',
-});
-const PG_UNAVAILABLE = psqlProbe.error
-  ? `psql 不可用：${psqlProbe.error.message}`
-  : psqlProbe.status !== 0
-    ? `本地 PostgreSQL 连接失败：${(psqlProbe.stderr ?? '').trim()}`
-    : null;
+/** psql 二进制只认隔离运行器注入的 PG_PSQL_BIN，无共享安装目录回退；缺失即探测失败 → skip。 */
+const psqlPath = process.env.PG_PSQL_BIN ?? '';
+
+let pgUnavailableResult: string | null | undefined;
+const pgGuardProbe = (): string | null => {
+  if (pgUnavailableResult !== undefined) return pgUnavailableResult;
+  const pg = isolatedPg();
+  const env = { ...process.env, PGPASSWORD: pg.password };
+  const psqlProbe = spawnSync(psqlPath, ['-h', pg.host, '-U', pg.user, '-d', pg.adminDatabase, '-tAc', 'select 1'], {
+    env, encoding: 'utf8',
+  });
+  pgUnavailableResult = psqlProbe.error
+    ? `psql 不可用：${psqlProbe.error.message}`
+    : psqlProbe.status !== 0
+      ? `隔离实例连接失败：${(psqlProbe.stderr ?? '').trim()}`
+      : null;
+  return pgUnavailableResult;
+};
 
 const psql = (database: string, sql: string, file?: string): string => {
-  const args = ['-h', PG_HOST, '-U', PG_USER, '-d', database, '-v', 'ON_ERROR_STOP=1'];
+  const pg = isolatedPg();
+  const args = ['-h', pg.host, '-U', pg.user, '-d', database, '-v', 'ON_ERROR_STOP=1'];
   if (file !== undefined) args.push('-f', file);
   else args.push('-tAc', sql);
-  const result = spawnSync(psqlPath, args, { env: psqlEnv, encoding: 'utf8' });
+  const result = spawnSync(psqlPath, args, { env: { ...process.env, PGPASSWORD: pg.password }, encoding: 'utf8' });
   assert.equal(result.status, 0, `psql failed: ${(result.stderr ?? '').trim()}`);
   return result.stdout;
 };
 
+test('PLT-01：基线登记/读回五段（release、运行包、知识快照、档案修订、路由）并参与投影校验', (t) => {
+  const unavailable = pgGuardProbe();
+  if (unavailable) {
+    t.skip(unavailable);
+    return;
+  }
+  const database = `ecctlx_plt01_${randomBytes(4).toString('hex')}`;
+  // PgConnection 构造即急切连库：必须先建库再构造连接，否则构造直接抛 3D000（库不存在）。
+  // 运行期零 DROP：统一建库入口建库（随机唯一库名无预删除），延迟删库记账随入口完成。
+  createFixtureDatabase({ prefix: 'plt01', name: database });
+  const conn = new PgConnection(pgUrl(database));
+  try {
+    const recorded = recordWorkBaseline(conn, {
+      workId: 'work-1',
+      sourceRunId: 'run-1',
+      edcDeclaration: 'EDC-A',
+      bindings: [{ roleId: 'clinical.dm', bindingRef: 'bind:1', context: { role: 'clinical.dm' } }],
+      createdAt: '2026-12-12T00:00:00.000Z',
+      release: { releaseId: 'rel-1', version: 2, manifestDigest: HEX('b') },
+      runPackageDigest: HEX('c'),
+      knowledgeSnapshotDigest: HEX('d'),
+      profileRevision: 3,
+      routing: { domain: 'clinical', node: 'edge-1' },
+    });
+    const read = getWorkBaseline(conn, 'work-1');
+    assert.ok(read);
+    assert.deepEqual(read.release, { releaseId: 'rel-1', version: 2, manifestDigest: HEX('b') });
+    assert.equal(read.runPackageDigest, HEX('c'));
+    assert.equal(read.knowledgeSnapshotDigest, HEX('d'));
+    assert.equal(read.profileRevision, 3);
+    assert.deepEqual(read.routing, { domain: 'clinical', node: 'edge-1' });
+
+    const bindings = listWorkBaselineBindings(conn, 'work-1').map((row) => ({
+      roleId: row.roleId, bindingRef: row.bindingRef, contextDigest: row.contextDigest,
+    }));
+    const projection = {
+      workId: recorded.workId,
+      baselineVersion: recorded.baselineVersion,
+      sourceRunId: recorded.sourceRunId,
+      edcDeclaration: recorded.edcDeclaration,
+      bindings,
+      release: recorded.release,
+      runPackageDigest: recorded.runPackageDigest,
+      knowledgeSnapshotDigest: recorded.knowledgeSnapshotDigest,
+      profileRevision: recorded.profileRevision,
+      routing: recorded.routing,
+    };
+    assert.deepEqual(verifyProjectionIntegrity(conn, projection), { ok: true });
+    const mismatch = verifyProjectionIntegrity(conn, { ...projection, profileRevision: 4 });
+    assert.equal(mismatch.ok ? '' : mismatch.code, 'PROJECTION_MISMATCH');
+  } finally {
+    conn.close();
+  }
+});
+
 test('STG-07：PG 备份清单纳入角色/RLS 清单与库外审计锚点摘要', async (t) => {
-  if (PG_UNAVAILABLE) {
-    t.skip(PG_UNAVAILABLE);
+  const unavailable = pgGuardProbe();
+  if (unavailable) {
+    t.skip(unavailable);
     return;
   }
   const { pgBackupControlStore } = await import('../src/backup-pg.js');
-  const database = `plt07_${randomBytes(4).toString('hex')}`;
+  const database = `ecctlx_plt07_${randomBytes(4).toString('hex')}`;
   const root = await tempRoot('stg07-');
   const outDir = join(root, 'backup');
   try {
-    psql('postgres', `drop database if exists ${database} with (force)`);
-    psql('postgres', `create database ${database}`);
+    // 运行期零 DROP：统一建库入口建库（随机唯一库名无预删除），延迟删库记账随入口完成。
+    createFixtureDatabase({ prefix: 'plt07', name: database });
     psql(database, 'create table items (id integer primary key, name text not null)');
     psql(database, "insert into items values (1,'alpha')");
     const auditAnchorPath = join(root, 'audit-anchor.jsonl');
@@ -566,14 +592,14 @@ test('STG-07：PG 备份清单纳入角色/RLS 清单与库外审计锚点摘要
     const verified = await verifyBackup(outDir);
     assert.deepEqual(verified.problems, []);
   } finally {
-    try { psql('postgres', `drop database if exists ${database} with (force)`); } catch { /* cleanup best effort */ }
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test('STG-12：PG RLS 跨租户读写被拒（临时库，跑完 DROP）', async (t) => {
-  if (PG_UNAVAILABLE) {
-    t.skip(PG_UNAVAILABLE);
+test('STG-12：PG RLS 跨租户读写被拒（临时库，记账延迟删库）', async (t) => {
+  const unavailable = pgGuardProbe();
+  if (unavailable) {
+    t.skip(unavailable);
     return;
   }
   const packageRoot = resolve(import.meta.dirname, '..', '..', 'platform-knowledge');
@@ -583,13 +609,13 @@ test('STG-12：PG RLS 跨租户读写被拒（临时库，跑完 DROP）', async
     join(packageRoot, 'pg', 'schema-ladder.sql'),
     join(packageRoot, 'pg', 'rls-policies.sql'),
   ];
-  const database = `plt12rls_${randomBytes(4).toString('hex')}`;
+  const database = `ecctlx_plt12rls_${randomBytes(4).toString('hex')}`;
   const TS = "'2026-01-01T00:00:00Z'";
   const asTenant = (tenant: 'A' | 'B', sql: string): string => psql(database,
     `begin; select app.set_tenant('${tenant}'); set local role ec_knowledge_writer; ${sql}; commit;`);
   try {
-    psql('postgres', `drop database if exists ${database} with (force)`);
-    psql('postgres', `create database ${database}`);
+    // 运行期零 DROP：统一建库入口建库（随机唯一库名无预删除），延迟删库记账随入口完成。
+    createFixtureDatabase({ prefix: 'plt12rls', name: database });
     for (const file of schemaFiles) psql(database, '', file);
     const insert = `insert into public.knowledge_revisions (id, revision, digest, state, scope, plugin_id, body, created_at, org_id) values ('r1', 1, 'd1', 'CANDIDATE', 'project', 'p1', '{}', ${TS}, 'A')`;
     asTenant('A', insert);
@@ -601,6 +627,6 @@ test('STG-12：PG RLS 跨租户读写被拒（临时库，跑完 DROP）', async
     assert.deepEqual(numbers(visibleB), ['0']);
     assert.deepEqual(numbers(affectedB), ['0']);
   } finally {
-    try { psql('postgres', `drop database if exists ${database} with (force)`); } catch { /* cleanup best effort */ }
+    // 运行期零 DROP：延迟删库已由统一建库入口记账。
   }
 });

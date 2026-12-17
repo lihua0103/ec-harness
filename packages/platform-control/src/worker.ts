@@ -12,6 +12,8 @@ import type { ModelConfigSnapshot } from './models.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import { verifyInstalledArtifacts, verifyReleaseEnvelope, type ReleaseEnvelopeDeclarations } from './artifact-verify.js';
 import { knowledgeBindingArtifact } from './knowledge-binding.js';
+import { isKnowledgeReviewRun, KNOWLEDGE_REVIEW_PATCH_FILE, KNOWLEDGE_REVIEW_PATCH_YAML } from './scenarios/knowledge-review.js';
+import { composePatches } from './worker-patch-compose.js';
 import { assertDomainDispatch, type ExecutionDomain, type ExecutionDomainConfig } from './execution-domain.js';
 
 /** D15: where the deployment sealed its release envelope and where the bytes it sealed actually
@@ -775,11 +777,39 @@ export class DshProfileExecutor implements RunExecutor {
       await writeFile(bindingPatchPath, bindingArtifact.patchYaml, { mode: 0o600 });
       harnessPatches.push(bindingPatchPath);
     }
+    // WP-C 复盘派发腿：受管适配器建的复盘 Run（Run 记录体的封闭输入形状，见 isKnowledgeReviewRun）
+    // 随单投递 reviewTools patch——与知识绑定 patch 同通道，worker 宿主的 ec-platform-knowledge
+    // bundle 据此注册复盘技能。非复盘 Run 不投递（如实语义，绝不凭 kind 单键放行）。
+    if (isKnowledgeReviewRun(run)) {
+      const reviewPatchPath = join(jobDir, KNOWLEDGE_REVIEW_PATCH_FILE);
+      await writeFile(reviewPatchPath, KNOWLEDGE_REVIEW_PATCH_YAML, { mode: 0o600 });
+      harnessPatches.push(reviewPatchPath);
+    }
+    // upstream harness 对同 bundle id 的多份 patch 是整块替换（app-boot index.ts:636）——部署
+    // patch（scopes/storePath 等）会被随单 patch（runBindingFile/reviewTools）的 config 冲掉。
+    // 派发前把部署+随单的路径列表交给合并器按 id 键级深合并；无重复 id 时返回 null，照旧投递
+    // 原路径数组（零行为变化）。合并产物落 job 目录，随单投递单文件。
+    let harnessPatchFiles = harnessPatches;
+    let createConfig: WorkerConfig = this.config;
+    if (harnessPatches.length) {
+      const composed = await composePatches([...(this.config.patches ?? []), ...harnessPatches]);
+      if (composed) {
+        const composedPaths: string[] = [];
+        for (const [index, patchYaml] of composed.entries()) {
+          const composedPath = join(jobDir, index === 0 ? 'harness-patches-composed.yml' : `harness-patches-composed-${index + 1}.yml`);
+          await writeFile(composedPath, patchYaml, { mode: 0o600 });
+          composedPaths.push(composedPath);
+        }
+        // 合并产物已携带部署条目；抑制 config.patches，防止 factory 再把部署 patches 拼接一遍。
+        createConfig = { ...this.config, patches: undefined };
+        harnessPatchFiles = composedPaths;
+      }
+    }
     const harness = await this.factory.create(
-      this.config,
+      createConfig,
       run.runId,
       model,
-      { cwd, workspace, ...(harnessPatches.length ? { patches: harnessPatches } : {}), ...(onUserQuestion ? { onUserQuestion } : {}) },
+      { cwd, workspace, ...(harnessPatchFiles.length ? { patches: harnessPatchFiles } : {}), ...(onUserQuestion ? { onUserQuestion } : {}) },
     );
     // Keep ownership after a bounded observation fails; a late close can still supply evidence.
     let closing: Promise<void> | undefined;

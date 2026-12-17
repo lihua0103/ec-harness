@@ -4,7 +4,6 @@
  *  规范 JSON 复用 claims/claim-digest 的唯一出口 canonicalJson。
  */
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import { canonicalJson } from '../claims/claim-digest.js';
 import type { ActivationDecision, ConsumptionLicense, RevisionLifecycle } from './license.js';
 
@@ -70,61 +69,3 @@ export interface ConsumptionStore {
 }
 
 /** 建消费数据面读写面：语句在创建时预编译，行为与表结构（schema-consumption.ts）对应。 */
-export function createConsumptionStore(db: DatabaseSync): ConsumptionStore {
-  const putLifecycle = db.prepare(
-    `INSERT INTO revision_lifecycles(knowledge_id,revision,lifecycle,activation,decided_by,decision_ref,decided_at)
-     VALUES(?,?,?,?,?,?,?)
-     ON CONFLICT(knowledge_id,revision) DO UPDATE SET
-       lifecycle=excluded.lifecycle,activation=excluded.activation,
-       decided_by=excluded.decided_by,decision_ref=excluded.decision_ref,decided_at=excluded.decided_at`,
-  );
-  const getLifecycle = db.prepare('SELECT * FROM revision_lifecycles WHERE knowledge_id=? AND revision=?');
-  const hasLicense = db.prepare('SELECT 1 AS present FROM consumption_licenses WHERE license_id=?');
-  const insertLicense = db.prepare(
-    `INSERT INTO consumption_licenses(license_id,knowledge_id,revision,subject,role,purpose,region,project_id,not_before,not_after,document,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-  );
-  const listLicenses = db.prepare(
-    'SELECT * FROM consumption_licenses WHERE knowledge_id=? AND revision=? ORDER BY created_at, license_id',
-  );
-  return {
-    lifecyclePut(record: RevisionLifecycleRecord): void {
-      putLifecycle.run(
-        record.knowledgeId,
-        record.revision,
-        record.lifecycle,
-        record.activation === null ? null : canonicalJson(record.activation),
-        record.decidedBy,
-        record.decisionRef,
-        record.decidedAt,
-      );
-    },
-    lifecycleGet(knowledgeId: string, revision: number): RevisionLifecycleRecord | undefined {
-      const row = getLifecycle.get(knowledgeId, revision);
-      return row === undefined ? undefined : toLifecycleRecord(row);
-    },
-    licenseInsert(knowledgeId: string, license: ConsumptionLicense, createdAt: string): { licenseId: string; inserted: boolean } {
-      const document = canonicalJson(license);
-      const licenseId = licenseIdOf(document);
-      if (hasLicense.get(licenseId) !== undefined) return { licenseId, inserted: false };
-      insertLicense.run(
-        licenseId,
-        knowledgeId,
-        license.revision,
-        license.subject,
-        license.role,
-        license.purpose,
-        license.region,
-        license.projectId ?? null,
-        license.notBefore,
-        license.notAfter,
-        document,
-        createdAt,
-      );
-      return { licenseId, inserted: true };
-    },
-    licenseList(knowledgeId: string, revision: number): ConsumptionLicenseRecord[] {
-      return listLicenses.all(knowledgeId, revision).map(toLicenseRecord);
-    },
-  };
-}

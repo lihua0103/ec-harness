@@ -11,7 +11,8 @@
 --  * 全局登记 / 审计 / 内部协调表（25 张）：不建 org_id、不启用 RLS，原因入台账。
 --    其中 writer_lease / writer_handoffs / schema_migrations 由 schema-ladder.sql 建出，
 --    是全局单写者与迁移账本表，不含租户维度，按书面豁免登记。
---  * D11：knowledge_revisions 主键并入租户键 (org_id, id, revision)，PG 建表时落实；本文件只补列与策略。
+--  * D11：knowledge_revisions 租户命名空间唯一键 (org_id, region, id, revision)（v21/STG-08，PG 建表时以
+--    kr_namespace 唯一索引落实）；本文件只补列与策略。
 --  * D2 单一写者：知识库写权限只授给 ec_knowledge_writer 与 RLS 受限的 ec_app；控制写角色显式 REVOKE。
 --  * 幂等：可重复执行；表尚未建出时跳过。
 
@@ -119,7 +120,10 @@ declare
   ];
   coord_tables text[] := array[
     'knowledge_seed_imports', 'knowledge_seed_states', 'knowledge_validation_outcomes',
-    'knowledge_validation_task_requests', 'learning_budget'
+    'knowledge_validation_task_requests', 'learning_budget',
+    -- WP-A 服务面补齐：FAL-10 区域撤回水位（(org_id,region) upsert）与 KNW-23 检索调用账本（只追加），
+    --   只由知识服务主体读写，不面向租户查询（scripts/storage-contract/rls/registry.mjs 同步登记）
+    'knowledge_region_watermarks', 'knowledge_retrieval_calls'
   ];
   -- 全局单写者与迁移账本表（schema-ladder.sql 建出）：无 org_id，不按租户分行
   ledger_tables text[] := array[

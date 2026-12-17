@@ -1,0 +1,15 @@
+✔ pinTestTmpEnv：隔离运行器内（EC_TEST_PG_RUN）原样返回 env，不改 TMP (7.1306ms)
+✔ pinTestTmpEnv：裸跑时 TMP/TEMP/TMPDIR 统一钉到 D 盘临时根 (2.8825ms)
+✔ resolveTestTempRoot：win32 下 C 盘来源回落 D 盘根 (0.5669ms)
+✔ resolveTestTempRoot：优先 EC_TEST_TMP_ROOT (2.4858ms)
+✔ makeTempDir：创建目录并注册 after 清理回调 (1.9291ms)
+✔ makeTempDir：缺 t 或 t.after 抛 TypeError (0.6785ms)
+✔ createTempDir + cleanupTempDir：创建、幂等清理、不存在不抛 (1.2489ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 253.8872

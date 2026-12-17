@@ -1,0 +1,63 @@
+2026-12-16 22:04:32.853 CST [19556] LOG:  starting PostgreSQL 18.3 on x86_64-windows, compiled by msvc-19.44.35225, 64-bit
+2026-12-16 22:04:32.857 CST [19556] LOG:  listening on IPv4 address "127.0.0.1", port 23546
+2026-12-16 22:04:32.876 CST [19556] LOG:  listening on Unix socket "D:/ec-isolated-pg/run-40714e7bb338/tmp/.s.PGSQL.23546"
+2026-12-16 22:04:33.034 CST [16172] LOG:  database system was shut down at 2026-12-16 22:04:28 CST
+2026-12-16 22:04:33.055 CST [19556] LOG:  database system is ready to accept connections
+2026-12-16 22:05:28.658 CST [12584] ERROR:  relation "autonomy_audit_events" does not exist at character 13
+2026-12-16 22:05:28.658 CST [12584] STATEMENT:  INSERT INTO autonomy_audit_events(event_id,trace_id,event_type,tenant_id,actor,action,autonomy_level,basis,outcome,at,document)
+	       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+	       ON CONFLICT(event_id) DO NOTHING
+	       RETURNING sequence
+2026-12-16 22:06:27.824 CST [8620] LOG:  checkpoint starting: wal
+2026-12-16 22:06:44.980 CST [22196] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:07:17.142 CST [21380] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:07:17.143 CST [21380] FATAL:  connection to client lost
+2026-12-16 22:07:21.032 CST [23392] ERROR:  new row for relation "context_budgets" violates check constraint "context_budgets_segment_policy_check"
+2026-12-16 22:07:21.032 CST [23392] DETAIL:  Failing row contains (r, 10, bogus, t).
+2026-12-16 22:07:21.032 CST [23392] STATEMENT:  INSERT INTO context_budgets(role_id,max_tokens,segment_policy,updated_at) VALUES('r',10,'bogus','t')
+2026-12-16 22:09:37.728 CST [12960] ERROR:  duplicate key value violates unique constraint "formation_step_attempts_pkey"
+2026-12-16 22:09:37.728 CST [12960] DETAIL:  Key (formation_id, step_id, attempt)=(formation-1, draft, 1) already exists.
+2026-12-16 22:09:37.728 CST [12960] STATEMENT:  INSERT INTO formation_step_attempts(formation_id,step_id,attempt,run_id,outcome,claimed_at,settled_at) VALUES($1,$2,$3,$4,$5,$6,$7)
+2026-12-16 22:09:53.370 CST [200] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:09:53.370 CST [200] FATAL:  connection to client lost
+2026-12-16 22:09:55.692 CST [16828] ERROR:  duplicate key value violates unique constraint "formation_handoffs_formation_id_from_step_to_step_revision_key"
+2026-12-16 22:09:55.692 CST [16828] DETAIL:  Key (formation_id, from_step, to_step, revision)=(f-handoff, draft, review, r1) already exists.
+2026-12-16 22:09:55.692 CST [16828] STATEMENT:  INSERT INTO formation_handoffs(handoff_id,formation_id,from_step,to_step,run_id,artifact_digest,revision,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+2026-12-16 22:10:54.258 CST [22668] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:10:54.258 CST [22668] FATAL:  connection to client lost
+2026-12-16 22:11:55.387 CST [18640] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:11:55.387 CST [18640] FATAL:  connection to client lost
+2026-12-16 22:12:07.098 CST [18104] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:08.587 CST [18764] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:12.408 CST [19424] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:12.413 CST [8332] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:12.416 CST [3872] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:12.427 CST [21528] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:12.435 CST [15232] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:12:55.195 CST [2404] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:12:55.195 CST [2404] FATAL:  connection to client lost
+2026-12-16 22:13:08.475 CST [10700] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:08.475 CST [12584] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:08.475 CST [17512] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:08.506 CST [364] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:08.514 CST [15416] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:08.514 CST [11708] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:08.537 CST [23320] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:09.517 CST [3420] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:09.517 CST [3420] FATAL:  connection to client lost
+2026-12-16 22:13:55.646 CST [3812] LOG:  could not send data to client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 22:13:55.646 CST [3812] FATAL:  connection to client lost

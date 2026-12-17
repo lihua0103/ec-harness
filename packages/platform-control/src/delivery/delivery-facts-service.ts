@@ -6,7 +6,7 @@
  *  不给任何总体结论字段（技术验证、模型分数或成功率都不能替代业务裁定）。
  *  动作名收在本模块（'delivery.facts.read' / 'delivery.facts.record'），接线时并入 PlatformAction。
  *  http.ts 与 service.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import {
   DELIVERY_FACT_AXES,
   DELIVERY_TERMINAL_STATES,
@@ -97,7 +97,7 @@ const isTerminalPackageState = (state: DeliveryPackageState): boolean =>
 
 /** 交付事实服务的依赖：库、交付包存在性、鉴权与时钟，由调用方注入。 */
 export interface DeliveryFactsServiceDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   /** 交付包存在性：不存在返回 undefined，带 state 供写入门禁判终态；生产可直接接 PlatformStore.packageGet。 */
   packageOf(packageId: string): { packageId: string; state: DeliveryPackageState } | undefined;
   authorize(principal: Principal, action: DeliveryFactsAction): void;

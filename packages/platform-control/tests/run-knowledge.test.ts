@@ -6,8 +6,11 @@ import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
+import { bindKnowledgeSnapshotPg, resolveKnowledgeFacadeUrl } from '../src/bootstrap.js';
+import type { Config } from '../src/config.js';
 import { draft } from './helpers.js';
-import { computeSnapshotDigest, readSnapshot, KnowledgeService } from '@ec-clinical/platform-knowledge';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge';
+import { PgKnowledgeStore } from '@ec-clinical/platform-knowledge/pg';
 import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 import type { Principal } from '../src/policy.js';
 
@@ -45,6 +48,7 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
   const root = await mkdtemp(join(tmpdir(), 'platform-run-knowledge-'));
   const knowledgePath = join(root, 'knowledge.sqlite');
   const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor());
+  let knowledgeStore: PgKnowledgeStore | undefined;
   try {
     const release = draft('listing');
     release.descriptor.knowledgePluginId = 'dm-listing';
@@ -53,20 +57,18 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
     // 知识库先存在（空库）：0 条也是有效绑定；库不存在则如实缺省。
     const bootstrap = new KnowledgeService(knowledgePath);
     bootstrap.close();
-    service.setKnowledgeSnapshotSource((app, projectId) => {
-      const pluginId = app.draft.descriptor.knowledgePluginId;
-      if (!pluginId) return undefined;
-      const snapshot = readSnapshot(knowledgePath, { pluginId, projectId });
-      if (!snapshot) return undefined;
-      return {
-        snapshotDigest: snapshot.snapshotDigest,
-        total: snapshot.total,
-        pluginId,
-        projectId,
-        boundAt: new Date().toISOString(),
-        records: snapshot.records.map((record) => ({ ...record })),
-      };
-    });
+    // 文件版快照只读口已删：快照源走 PG 门面库（与 bootstrap 同一派生规则，同库口径）。
+    const facadeUrl = resolveKnowledgeFacadeUrl(
+      { knowledgeStorePath: knowledgePath } as Config,
+      process.env.KNOWLEDGE_PG_URL ?? process.env.EC_CLINICAL_PG_URL!,
+    );
+    assert.ok(facadeUrl, 'bootstrap KnowledgeService 已按同一路径建好门面库');
+    knowledgeStore = new PgKnowledgeStore({ connectionString: facadeUrl });
+    const snapshotStore = knowledgeStore;
+    service.setKnowledgeSnapshotSource((app, projectId, scope, options) =>
+      bindKnowledgeSnapshotPg(snapshotStore.getConnection(), app, projectId, scope, options),
+    );
+
     const work = service.createWork({ projectId: 'SYN-001', appId: 'listing', appVersion: '1.0.0', title: '知识绑定' }, operator);
     const run = service.createWorkRun(work.workId, {}, operator);
     assert.ok(run.knowledge, '声明知识域的应用必须绑定快照（0 条也是有效绑定）');
@@ -107,6 +109,7 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
     assert.equal(service.getRun(run.runId, operator).knowledge?.snapshotDigest, run.knowledge.snapshotDigest);
   } finally {
     service.close();
+    knowledgeStore?.close();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -126,14 +129,4 @@ test('apps without knowledgePluginId and services without a source stay unbound,
   }
 });
 
-test('the local snapshot source never writes the knowledge store', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'platform-run-knowledge-ro-'));
-  const knowledgePath = join(root, 'knowledge.sqlite');
-  const knowledge = new KnowledgeService(knowledgePath);
-  knowledge.close();
-  const before = statSync(knowledgePath).mtimeMs;
-  const snapshot = computeSnapshotDigest(knowledgePath, { pluginId: 'dm-listing', projectId: 'SYN-001' });
-  assert.ok(snapshot);
-  assert.equal(statSync(knowledgePath).mtimeMs, before, '只读摘要不得触发知识库写入');
-  await rm(root, { recursive: true, force: true });
-});
+

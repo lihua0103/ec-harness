@@ -5,7 +5,7 @@
  *  schema（DDL 与补列）在 recovery-fence-schema.ts，本文件只做读、判、装；
  *  启动路径、派发与回执路径的接线不在本文件。判定语义对齐
  *  platform-runtime/src/operations/recovery-fence.ts 的 checkPermit / redispatchDecision。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 栅栏阶段：SERVING 在役放行；DRAINING 已停发、FENCED 写入口已装栅栏、RECOVERING 核对与新代次
@@ -61,7 +61,7 @@ const requireText = (value: unknown, field: string): string => {
 };
 
 /** 读栅栏单行；没有行返回 undefined（库从未装过栅栏）。 */
-export function readRecoveryFence(db: DatabaseSync): RecoveryFenceState | undefined {
+export function readRecoveryFence(db: PgConnection): RecoveryFenceState | undefined {
   const row = db.prepare(`${FENCE_ROW}`).get() as Record<string, unknown> | undefined;
   if (!row) return undefined;
   return {
@@ -74,7 +74,7 @@ export function readRecoveryFence(db: DatabaseSync): RecoveryFenceState | undefi
 }
 
 /** 读已安装代次；没有栅栏行视为第 0 代（从未安装 = 从未恢复）。 */
-export function recoveryEpochOf(db: DatabaseSync): number {
+export function recoveryEpochOf(db: PgConnection): number {
   const row = db.prepare('SELECT installed_epoch FROM recovery_fence WHERE fence_id = 1').get() as
     | { installed_epoch: number }
     | undefined;
@@ -109,7 +109,7 @@ const idleReport = (fromEpoch: number | null, toEpoch: number): FenceInstallRepo
  *  调用点必须先开保存点：作废对象的读取与更新在同一保存点内完成，中途出错时读取到的
  *  supersededRunIds 一并作废。outbox 的 run_id 取自 UPDATE 自身的 RETURNING，不用先读后改，
  *  避免读到某行是 PENDING、更新时它已被别的连接改成 SENT 而让报告里留下没作废的 run_id。 */
-function supersedeStaleRows(db: DatabaseSync, authorityEpoch: number, now: string) {
+function supersedeStaleRows(db: PgConnection, authorityEpoch: number, now: string) {
   const staleLaunches = db
     .prepare("SELECT launch_id, run_id FROM launch_attempts WHERE state IN ('STARTING','RUNNING') AND recovery_epoch < ? ORDER BY launch_id")
     .all(authorityEpoch) as Array<{ launch_id: string; run_id: string }>;
@@ -135,7 +135,7 @@ function supersedeStaleRows(db: DatabaseSync, authorityEpoch: number, now: strin
 
 /** 首装盖章（FIRST_ADOPTION 路径）：把全部在途行的代次写成权威代次（视为本代次合法在途），
  *  不作废任何东西；终态行保持缺省 0。返回各项 stamped 计数。 */
-function stampInFlightRows(db: DatabaseSync, authorityEpoch: number) {
+function stampInFlightRows(db: PgConnection, authorityEpoch: number) {
   const outbox = db
     .prepare("UPDATE outbox_messages SET recovery_epoch=? WHERE state IN ('PENDING','CLAIMED')")
     .run(authorityEpoch);
@@ -150,7 +150,7 @@ function stampInFlightRows(db: DatabaseSync, authorityEpoch: number) {
 }
 
 /** 栅栏单行写入（UPSERT，首装插入、重装覆盖）+ 事件账追加，同一事务内完成。 */
-function recordFence(db: DatabaseSync, input: FenceInstallInput, report: FenceInstallReport): void {
+function recordFence(db: PgConnection, input: FenceInstallInput, report: FenceInstallReport): void {
   db.prepare(
     `INSERT INTO recovery_fence(fence_id,installed_epoch,phase,installed_at,actor,reason) VALUES(1,?,'SERVING',?,?,?)
      ON CONFLICT(fence_id) DO UPDATE SET installed_epoch=excluded.installed_epoch, phase=excluded.phase,
@@ -172,7 +172,7 @@ function recordFence(db: DatabaseSync, input: FenceInstallInput, report: FenceIn
  *  两者都在 SAVEPOINT 内完成（嵌套事务也成立，出错 ROLLBACK TO 后原样抛出），最后写
  *  栅栏单行与事件账。入参（actor/now/reason）在分支前统一校验，幂等路径不跳过校验。
  *  副作用：可能改写 outbox_messages / spawn_permits / 两张栅栏表。 */
-export function installRecoveryFence(db: DatabaseSync, input: FenceInstallInput): FenceInstallReport {
+export function installRecoveryFence(db: PgConnection, input: FenceInstallInput): FenceInstallReport {
   const authorityEpoch = input?.authorityEpoch;
   const installed = readRecoveryFence(db);
   const kind = planFenceTransition(installed?.installedEpoch, authorityEpoch);
@@ -195,24 +195,29 @@ export function installRecoveryFence(db: DatabaseSync, input: FenceInstallInput)
     openLaunches: { stamped: 0, supersededLaunchIds: [] },
     supersededRunIds: [],
   };
-  db.exec('SAVEPOINT install_recovery_fence');
-  try {
-    const outcome = kind === 'RECOVERY' ? supersedeStaleRows(db, authorityEpoch, now) : stampInFlightRows(db, authorityEpoch);
-    const merged: FenceInstallReport = { ...report, ...outcome };
-    recordFence(db, { authorityEpoch, actor, now, ...(reason === undefined ? {} : { reason }) }, merged);
-    db.exec('RELEASE install_recovery_fence');
-    return merged;
-  } catch (error) {
-    // SQLite 可能已因语句失败自动回滚掉整个保存点，此时 ROLLBACK TO 自己会抛「no such savepoint」；
-    // 回滚是尽力而为的清理，失败不得顶掉真正的原始错误。
+  // PG 的 SAVEPOINT 只在事务块内合法；裸连接进入时先开顶层事务（与 pg-connection.transaction() 的
+  // 「顶层 BEGIN/COMMIT、内层 SAVEPOINT」语义一致），已在事务里则保持原样。
+  const installWithinSavepoint = (): FenceInstallReport => {
+    db.exec('SAVEPOINT install_recovery_fence');
     try {
-      db.exec('ROLLBACK TO install_recovery_fence');
+      const outcome = kind === 'RECOVERY' ? supersedeStaleRows(db, authorityEpoch, now) : stampInFlightRows(db, authorityEpoch);
+      const merged: FenceInstallReport = { ...report, ...outcome };
+      recordFence(db, { authorityEpoch, actor, now, ...(reason === undefined ? {} : { reason }) }, merged);
       db.exec('RELEASE install_recovery_fence');
-    } catch {
-      // 保存点已不存在：原始错误照原样抛出。
+      return merged;
+    } catch (error) {
+      // SQLite 可能已因语句失败自动回滚掉整个保存点，此时 ROLLBACK TO 自己会抛「no such savepoint」；
+      // 回滚是尽力而为的清理，失败不得顶掉真正的原始错误。
+      try {
+        db.exec('ROLLBACK TO install_recovery_fence');
+        db.exec('RELEASE install_recovery_fence');
+      } catch {
+        // 保存点已不存在：原始错误照原样抛出。
+      }
+      throw error;
     }
-    throw error;
-  }
+  };
+  return db.isTransaction ? installWithinSavepoint() : db.transaction(installWithinSavepoint);
 }
 
 /** 外发物代次判定（纯函数），对应 platform-runtime recovery-fence.ts:112-115 checkPermit 语义：

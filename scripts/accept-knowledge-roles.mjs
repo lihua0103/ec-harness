@@ -174,7 +174,9 @@ const runCases = (suite) => suite.cases.map((c) => ({
     const dispose2 = service.registerValidator('p', suite2);
     try { await service.validate(ctx, 'pin.m', rec2.revision, 'accept-suite', validatorPrincipal); } finally { dispose2(); }
     const pinned = service.searchPinned(ctx, snapA, { limit: 100 });
-    const readOnly = readSnapshot(path, ctx);
+    const snapStore = new KnowledgeStore(path);
+    let readOnly;
+    try { readOnly = readSnapshot(snapStore.getConnection(), ctx); } finally { snapStore.close(); }
     const digestOk = verifySnapshotDigest(readOnly);
     const replayOk = pinned.items[0]?.revision === 1 && digestOk;
     // 重启后重放（新 service 实例读同一库）

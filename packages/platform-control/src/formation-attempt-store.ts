@@ -1,7 +1,7 @@
 /** 步骤尝试的持久化（formation-attempt-store）：formation_step_attempts 表的读写。每次领取步骤
  *  产生一条尝试，outcome 只在结算后写入且只写一次；run_id 索引供按运行回查尝试。
  *  全部函数收 db 参数，供 PlatformStore 一行委托；多语句方法不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** 尝试结局的封闭枚举；未结算时为 null。 */
 export type FormationAttemptOutcome = 'DONE' | 'FAILED' | 'UNKNOWN' | 'CANCELLED';
@@ -46,7 +46,7 @@ const decodeAttemptRow = (row: Record<string, unknown>): FormationStepAttemptRec
 
 /** 插入一次步骤尝试；主键 (formation_id, step_id, attempt) 重复由 UNIQUE 当场拒绝（原始
  *  SqliteError 向上抛）。不自带事务。副作用：插一行。 */
-export function formationAttemptInsert(db: DatabaseSync, record: FormationStepAttemptRecord): void {
+export function formationAttemptInsert(db: PgConnection, record: FormationStepAttemptRecord): void {
   db.prepare(
     'INSERT INTO formation_step_attempts(formation_id,step_id,attempt,run_id,outcome,claimed_at,settled_at) VALUES(?,?,?,?,?,?,?)',
   ).run(
@@ -58,7 +58,7 @@ export function formationAttemptInsert(db: DatabaseSync, record: FormationStepAt
 /** 结算一次尝试：只在 outcome 仍为 NULL 时写入 outcome 与 settledAt，返回是否改动一行；
  *  已结算或尝试不存在返回 false 且零写入。不自带事务。副作用：成功时改一行。 */
 export function formationAttemptSettle(
-  db: DatabaseSync,
+  db: PgConnection,
   formationId: string,
   stepId: string,
   attempt: number,
@@ -74,7 +74,7 @@ export function formationAttemptSettle(
 }
 
 /** 某队形的全部尝试，按 step_id、attempt 升序；没有返回空数组。只读。 */
-export function formationAttemptList(db: DatabaseSync, formationId: string): FormationStepAttemptRecord[] {
+export function formationAttemptList(db: PgConnection, formationId: string): FormationStepAttemptRecord[] {
   const rows = db
     .prepare('SELECT * FROM formation_step_attempts WHERE formation_id=? ORDER BY step_id, attempt')
     .all(formationId);
@@ -82,7 +82,7 @@ export function formationAttemptList(db: DatabaseSync, formationId: string): For
 }
 
 /** 按 run_id 索引取尝试；正常的 run 只对应一条尝试，没有返回 undefined。只读。 */
-export function formationAttemptByRun(db: DatabaseSync, runId: string): FormationStepAttemptRecord | undefined {
+export function formationAttemptByRun(db: PgConnection, runId: string): FormationStepAttemptRecord | undefined {
   const row = db.prepare('SELECT * FROM formation_step_attempts WHERE run_id=? LIMIT 1').get(runId);
   return row ? decodeAttemptRow(row) : undefined;
 }

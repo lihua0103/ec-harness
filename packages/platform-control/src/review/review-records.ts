@@ -1,6 +1,6 @@
 /** 复核留痕（ORC-05）：死锁仲裁一次一行、修订差异校验一次一行。判定都在纯内核，
  *  这里只落库；两张表 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 一次死锁仲裁的留痕。 */
@@ -32,7 +32,7 @@ export interface RevisionVerificationRecord {
 }
 
 /** 建表。 */
-export function applyReviewRecordsSchema(db: DatabaseSync): void {
+export function applyReviewRecordsSchema(db: PgConnection): void {
   db.exec(`CREATE TABLE IF NOT EXISTS deadlock_arbitrations(
     arbitration_id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL,
@@ -66,7 +66,7 @@ const requireText = (value: unknown, field: string): string => {
 };
 
 /** 落一条仲裁留痕；形状非法抛 REVIEW_RECORD_INVALID（零写入）。不自带事务。 */
-export function deadlockArbitrationInsert(db: DatabaseSync, record: DeadlockArbitrationRecord): void {
+export function deadlockArbitrationInsert(db: PgConnection, record: DeadlockArbitrationRecord): void {
   db.prepare(
     `INSERT INTO deadlock_arbitrations(arbitration_id,run_id,ruled_key,verdict,evidence_refs,remaining,
        ruled_by,ruled_at) VALUES(?,?,?,?,?,?,?,?)`,
@@ -83,7 +83,7 @@ export function deadlockArbitrationInsert(db: DatabaseSync, record: DeadlockArbi
 }
 
 /** 落一条修订校验留痕；形状非法抛 REVIEW_RECORD_INVALID（零写入）。不自带事务。 */
-export function revisionVerificationInsert(db: DatabaseSync, record: RevisionVerificationRecord): void {
+export function revisionVerificationInsert(db: PgConnection, record: RevisionVerificationRecord): void {
   db.prepare(
     `INSERT INTO revision_verifications(verification_id,work_id,run_id,finding_keys,original_ref,
        original_digest,revised_ref,revised_digest,change_note,changed_lines,verified_by,verified_at)
@@ -105,8 +105,9 @@ export function revisionVerificationInsert(db: DatabaseSync, record: RevisionVer
 }
 
 /** 读某 Run 的仲裁留痕（按时间升序）。只读。 */
-export function deadlockArbitrationsOf(db: DatabaseSync, runId: string): DeadlockArbitrationRecord[] {
-  const rows = db.prepare('SELECT * FROM deadlock_arbitrations WHERE run_id=? ORDER BY ruled_at ASC, rowid ASC').all(runId);
+export function deadlockArbitrationsOf(db: PgConnection, runId: string): DeadlockArbitrationRecord[] {
+  // rowid 在 PG 无对应物：改用 arbitration_id 列定序（主键，与插入序等价的确定序列）。
+  const rows = db.prepare('SELECT * FROM deadlock_arbitrations WHERE run_id=? ORDER BY ruled_at ASC, arbitration_id ASC').all(runId);
   return rows.map((row) => ({
     arbitrationId: String(row.arbitration_id),
     runId: String(row.run_id),

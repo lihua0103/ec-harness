@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
-import { PlatformStore, type ReleaseApprovalRecord } from '../src/store.js';
+import { PlatformStore, facadePgUrlForStore, type ReleaseApprovalRecord } from '../src/store.js';
+import { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:10.000Z';
 const T1 = '2026-01-01T00:00:20.000Z';
@@ -34,13 +34,15 @@ const approval = (patch: Partial<ReleaseApprovalRecord> = {}): ReleaseApprovalRe
 const isStale = (error: unknown): boolean =>
   error instanceof PlatformError && error.code === 'APP_APPROVAL_REVISION_STALE';
 
-test('句柄与库文件路径可读：db 可查询，storePath 等于传入路径', () => {
+test('句柄与库文件路径可读：db 可查询，storePath 等于传入路径派生的门面 URL', () => {
   const { dir, path, store } = freshStore();
   try {
-    assert.ok(store.db instanceof DatabaseSync);
+    assert.ok(store.db instanceof PgConnection);
     const row = store.db.prepare('SELECT 1 AS one').get() as { one: number };
     assert.equal(row.one, 1);
-    assert.equal(store.storePath, resolve(path));
+    // PG 时代 storePath 是由传入路径派生的门面连接串（同一路径恒同一库），且对暴露口隐去凭据（pg:// 前缀）。
+    const derived = new URL(facadePgUrlForStore(resolve(path)));
+    assert.equal(store.storePath, `pg://${derived.host}${derived.pathname}`);
     assert.equal(store.storePath, store.location);
   } finally {
     store.close();
@@ -135,7 +137,18 @@ test('撤销审批也按数字比对：state 变 REVOKED 且修订号加一', ()
 test('旧库无 revision 列：读口按缺省 1 返回不抛错，写入时幂等补列且不改阶梯版本号', () => {
   const { dir, store } = freshStore();
   try {
-    const versionBefore = Number((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    // 门面模板自带 revision 列；先删掉以模拟「存量库缺列」，幂等补列路径才能被真实走到。
+    store.db.exec('ALTER TABLE release_approvals DROP COLUMN revision');
+    // PG 门面库没有 user_version（版本随 control-schema.sql 内容进模板库名）；「不改阶梯版本号」
+    // 用等价断言表达：补列后列清单恰为补列前再加 revision 一列，无任何其他结构变动。
+    const approvalColumns = (): string[] =>
+      (
+        store.db
+          .prepare(
+            "SELECT column_name AS name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='release_approvals' ORDER BY ordinal_position",
+          )
+          .all() as Array<{ name: string }>
+      ).map((row) => String(row.name));
     const legacyBody = JSON.stringify({
       approvalId: 'approval-legacy',
       appId: 'legacy-app',
@@ -153,14 +166,17 @@ test('旧库无 revision 列：读口按缺省 1 返回不抛错，写入时幂�
       .run('legacy-app', '0.9.0', 'approval-legacy', 'f'.repeat(64), 'ACTIVE', legacyBody, T0, T0);
     const legacy = store.approvalGet('legacy-app', '0.9.0');
     assert.equal(legacy?.revision, 1);
-    const columnsBefore = store.db.prepare('PRAGMA table_info(release_approvals)').all() as Array<{ name: string }>;
-    assert.equal(columnsBefore.some((column) => column.name === 'revision'), false);
+    const columnsBefore = approvalColumns();
+    assert.equal(columnsBefore.includes('revision'), false);
     store.approvalPut(approval({ appId: 'legacy-app', appVersion: '0.9.0', releaseDigest: 'f'.repeat(64) }), 1);
-    const columnsAfter = store.db.prepare('PRAGMA table_info(release_approvals)').all() as Array<{ name: string }>;
-    assert.equal(columnsAfter.some((column) => column.name === 'revision'), true);
+    const columnsAfter = approvalColumns();
+    assert.equal(columnsAfter.includes('revision'), true);
     assert.equal(store.approvalGet('legacy-app', '0.9.0')?.revision, 2);
-    const versionAfter = Number((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    assert.equal(versionAfter, versionBefore);
+    assert.deepEqual(
+      columnsAfter.filter((column) => column !== 'revision'),
+      columnsBefore,
+      '幂等补列不得带来 revision 之外的任何结构变动',
+    );
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

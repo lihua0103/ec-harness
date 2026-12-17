@@ -4,11 +4,19 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
+import { facadePgUrlForStore } from '../src/store.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 
 const operator: Principal = { actorId: 'session:storage', kind: 'operator' };
+
+/** 与 PgPlatformStore 的存储位置标签同口径：连接串脱敏为 pg://host:port/db（不含凭据）。 */
+const pgLocationLabel = (connectionString: string): string => {
+  const url = new URL(connectionString);
+  const database = url.pathname.slice(1);
+  return `pg://${url.hostname}${url.port ? `:${url.port}` : ''}/${database}`;
+};
 
 test('storage facts state the real store path and name what backup does not cover (E0d)', async (t) => {
   const originalHome = process.env.DSH_HOME;
@@ -23,8 +31,8 @@ test('storage facts state the real store path and name what backup does not cove
   service.registerApp(draft(), operator);
   try {
     const facts = service.storageFacts(operator);
-    // The absolute on-disk location, not a relative promise that shifts with the CWD.
-    assert.equal(facts.controlStorePath, storePath);
+    // The real PG storage location label (derived from the same store path), not a relative promise that shifts with the CWD.
+    assert.equal(facts.controlStorePath, pgLocationLabel(facadePgUrlForStore(storePath)));
     assert.deepEqual(facts.backupCoverage, {
       controlStore: true,
       sealedArtifacts: true,
@@ -51,7 +59,10 @@ test('the workbench bootstrap carries the storage block so the UI can label it h
     const body = await response.json() as { storage?: { controlStorePath: string; backupCoverage?: Record<string, boolean> } };
     assert.equal(response.status, 200);
     assert.ok(body.storage, 'bootstrap must include the storage block');
-    assert.equal(body.storage.controlStorePath, join(root, 'control.sqlite'));
+    assert.equal(
+      body.storage.controlStorePath,
+      pgLocationLabel(facadePgUrlForStore(join(root, 'control.sqlite'))),
+    );
     assert.equal(body.storage.backupCoverage?.nativeSessionHomes, false);
   } finally {
     await api.close();

@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore, type AuditEntry } from '../src/store.js';
+import { facadePgUrlForStore, PlatformStore, type AuditEntry } from '../src/store.js';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
 import type { Principal } from '../src/policy.js';
 import { auditChainHead, auditIntegrityOf, verifyAuditChain } from '../src/autonomy/audit-integrity.js';
 import { draft } from './helpers.js';
+import { PgConnection } from '../src/pg/pg-connection.js';
 
 const GENESIS = '0'.repeat(64);
 const operator: Principal = { actorId: 'session:audit-integrity', kind: 'operator' };
@@ -50,20 +50,20 @@ const noopExecutor: RunExecutor = {
 };
 
 /** 建一个带 schema 的临时库并开一条独立读写连接；返回路径与连接，测试结束由调用方清理。 */
-async function fixture(t: any): Promise<{ path: string; db: DatabaseSync }> {
+async function fixture(t: any): Promise<{ path: string; db: PgConnection }> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-audit-integrity-'));
   const path = join(root, 'control.sqlite');
   const store = new PlatformStore(path);
-  const db = new DatabaseSync(path, { allowExtension: false });
+  const db = store.db;
   t.after(() => {
-    db.close();
+    
     store.close();
     return rm(root, { recursive: true, force: true });
   });
   return { path, db };
 }
 
-const appendAudit = (db: DatabaseSync, sequence: number): void => {
+const appendAudit = (db: PgConnection, sequence: number): void => {
   db.prepare('INSERT INTO audit_events(sequence,actor,action,target,details,created_at) VALUES(?,?,?,?,?,?)')
     .run(sequence, 'clinical.dm', 'PROJECT_CREATED', `project-${sequence}`, JSON.stringify({ sequence }), '2026-12-10T00:00:00.000Z');
 };
@@ -151,7 +151,7 @@ test('the computed head equals the service audit export head for the same entrie
   const root = await mkdtemp(join(tmpdir(), 'dsh-audit-integrity-service-'));
   const path = join(root, 'control.sqlite');
   const service = new PlatformControlService(path, noopExecutor);
-  const db = new DatabaseSync(path, { allowExtension: false });
+  const db = new PgConnection(facadePgUrlForStore(path));
   t.after(async () => {
     db.close();
     service.close();

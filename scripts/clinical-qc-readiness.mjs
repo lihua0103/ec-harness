@@ -161,14 +161,10 @@ const TOOLS = [
     // 校验会如实报 FAIL。这里记录为 FINDING（受控再冻结欠账），不计入本包工程退出码。
     expectedStale: true,
   },
-  {
-    id: 'drill-backup-restore',
-    role: '备份→校验→篡改拒绝→恢复→对账→死信重放授权（H07-02 复用同一演练）',
-    command: ['node', ['scripts/drill-backup-restore.cjs']],
-    mode: 'synthetic',
-    keyLine: /"ok": true/,
-    borrowedBy: 'H07-02',
-  },
+  // drill-backup-restore 备份恢复演练已随 SQLite 退役批删除（2026-12-13）；
+  // H07-02 复用同一演练，恢复验证由 PG 备份演练承担：scripts/pg-dump-backup.mjs
+  // （pg_dump 备份 + 文件/内容双摘要校验，篡改拒绝见 pg-dump-backup.test.mjs）；
+  // 其 --verify 需连接 PG 且依赖既有备份目录，不在本包离线执行范围，落点见 H07-02 票。
   // ── 已声明但不在本包执行的工具（相邻票 / 需要真实环境）────────────────────
   // 列出来是为了让 QC 看到完整覆盖面与缺口，避免"没列=没要求"的误读。
   {
@@ -385,7 +381,7 @@ async function activate(h, service, ctx, id, name) {
 async function isolationAssertions() {
   const h = syntheticHarness();
   if (!h) return;
-  const { KnowledgeService, readSnapshot, verifySnapshotDigest, reconcileCitations, checker, digest } = h;
+  const { KnowledgeService, KnowledgeStore, readSnapshot, verifySnapshotDigest, reconcileCitations, checker, digest } = h;
 
   // ── A. 跨租户 / 跨项目检索返回空 ─────────────────────────────────────────
   {
@@ -421,8 +417,12 @@ async function isolationAssertions() {
       // 跨租户快照：org-a 快照只含自己的条目；对 path 直接 readSnapshot 也是租户过滤后的集合
       const snapA = service.snapshot(orgA, 'run-iso-a');
       const snapB = service.snapshot(orgB, 'run-iso-b');
-      const diskSnapA = readSnapshot(path, orgA);
-      const diskSnapB = readSnapshot(path, orgB);
+      const snapStore = new KnowledgeStore(path);
+      let diskSnapA, diskSnapB;
+      try {
+        diskSnapA = readSnapshot(snapStore.getConnection(), orgA);
+        diskSnapB = readSnapshot(snapStore.getConnection(), orgB);
+      } finally { snapStore.close(); }
       recordCheck(
         'ISO-03',
         '跨租户快照互不包含（service 与只读 readSnapshot 两条入口一致）',
@@ -465,8 +465,12 @@ async function isolationAssertions() {
         const searchP2 = service2.search(p2, { limit: 100 });
         const idsP1 = searchP1.items.map((item) => item.knowledgeId);
         const idsP2 = searchP2.items.map((item) => item.knowledgeId);
-        const snapP1 = readSnapshot(storePath, p1);
-        const snapP2 = readSnapshot(storePath, p2);
+        const snapStore = new KnowledgeStore(storePath);
+        let snapP1, snapP2;
+        try {
+          snapP1 = readSnapshot(snapStore.getConnection(), p1);
+          snapP2 = readSnapshot(snapStore.getConnection(), p2);
+        } finally { snapStore.close(); }
         recordCheck(
           'ISO-04',
           '跨项目隔离：P-1 上下文看不到 P-2 的项目知识（检索与快照两条路径）',

@@ -1,0 +1,1614 @@
+[isolated-pg] run=8f044a4ddd95 datadir=D:\ec-isolated-pg\run-8f044a4ddd95\data port=39442
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:27.385Z","engine":"postgresql","enabled":false}
+✔ defaultScenario must be registered before the application may be declared (3383.8289ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:30.709Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:33.654Z","engine":"postgresql","enabled":false}
+✔ required clinical roles must exist in the injected role dictionary (6225.1388ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:36.792Z","engine":"postgresql","enabled":false}
+✔ ACTIVE requires the accountability triple; missing any item is refused at registration (3147.5924ms)
+✔ 两臂各 20 轮通过协议校验，门槛常量与需求一致 (2.9403ms)
+✔ 臂数不足两臂被拒 (0.8288ms)
+✔ 缺合著或单 Run 臂被拒，重复臂标识被拒 (0.3061ms)
+✔ 每臂轮次低于 20 被拒；入参给更小的门槛也不放宽 (0.2637ms)
+✔ 五类锁定字段缺任一项即拒绝开轮，多缺项一次列全 (0.46ms)
+✔ 预写固定脚本参照臂可作第三臂；参照臂同样受 ≥20 轮门槛约束 (0.2267ms)
+✔ 按臂汇总：样本、失败数、QC 缺陷、纠正率、token 与耗时 (0.5718ms)
+✔ 样本不足不得宣称改善：返回原因清单 (0.5605ms)
+✔ 参照臂样本不进 AI 臂分母：三臂各 20 轮时 AI 臂样本仍为 20，参照臂单独报告 (0.8726ms)
+✔ 不足 20 轮或缺参照臂时结论只能是不得宣称改善 (0.6135ms)
+✔ 证据缺失（某臂无记录）时不得宣称改善，未声明臂的记录不并入任何分母 (0.455ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:27.510Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:28.336Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:29.008Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:29.606Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:30.317Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:31.052Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:31.773Z","engine":"postgresql","enabled":false}
+✔ F01: non-canonical names (empty / dot / trailing segments, device names) never seal (7770.277ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:35.238Z","engine":"postgresql","enabled":false}
+✔ F01: two spellings of one case-insensitive target are a duplicate, not two artifacts (3555.9491ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:39.211Z","engine":"postgresql","enabled":false}
+✔ F02: a digest failure on the second artifact leaves no first artifact and no staging debris (4017.4284ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:42.994Z","engine":"postgresql","enabled":false}
+✔ F02: an existing sealed file is never overwritten; the batch is rolled back around it (3766.6089ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:28.040Z","engine":"postgresql","enabled":false}
+✔ dispatch with a tampered install refuses the launch before consuming input (3876.8037ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:31.601Z","engine":"postgresql","enabled":false}
+✔ dispatch with a missing install directory reports the artifact as missing (3526.6233ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:35.202Z","engine":"postgresql","enabled":false}
+✔ a matching install runs normally and undeclared plugins keep prior behavior (3680.6579ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:39.295Z","engine":"postgresql","enabled":false}
+✔ doctor precheck verifies installed bytes against the approved plan in the store (7185.9927ms)
+✔ DP03: a non-empty declaration must cover every capability, and a managed entrance demands one (46.5634ms)
+✔ DP03: empty installs and tampered bytes are rejected, and an absent map stays optional for non-managed callers (17.9489ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:46.219Z","engine":"postgresql","enabled":false}
+✔ DP03: the doctor reports an active plan capability with no declared install path (5126.4831ms)
+✔ DP04: the closure determines the bundle set, independent of catalog order and install order (21.8742ms)
+✔ DP04: an unrelated installed plugin never enters the execution closure (1.1292ms)
+✔ DP04: same input yields the same effective assembly; a different plan yields a different identity (0.9632ms)
+✔ DP04: missing providers, byte mismatches and duplicate catalog entries fail closed (2.6276ms)
+✔ DP04: malformed baseline, package or bundle facts fail before any profile is written (1.2235ms)
+✔ DP04: one plugin package serving two capabilities keeps a single bundle entry (0.6436ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:27.612Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:31.022Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:34.236Z","engine":"postgresql","enabled":false}
+✔ 建队形后 formation_steps.attempts 初值为 0 (3547.0025ms)
+✔ 一次认领后库里的 attempts 递增到 1 (3368.8919ms)
+✔ 失败后不再被放行认领，库里的 attempts 停在 1 (3263.3754ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:39.807Z","engine":"postgresql","enabled":false}
+✔ an empty audit table has the genesis head and is consistent (4008.7247ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:43.297Z","engine":"postgresql","enabled":false}
+✔ a contiguous chain recomputes the same head as the export implementation (3485.971ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:46.671Z","engine":"postgresql","enabled":false}
+✔ a missing sequence in the middle is reported as NON_MONOTONIC (3460.0682ms)
+✔ a repeated sequence is reported as DUPLICATE_SEQUENCE (0.8786ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:50.217Z","engine":"postgresql","enabled":false}
+✔ a head that does not match the expected head makes the chain inconsistent (3458.2824ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:53.871Z","engine":"postgresql","enabled":false}
+✔ an unconfirmed anchor stays UNCONFIRMED and only an explicit confirmation is CONFIRMED (3662.5071ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:57.623Z","engine":"postgresql","enabled":false}
+✔ the computed head equals the service audit export head for the same entries (4575.4755ms)
+✔ a valid event is appended with mapped columns and the sequence increases (3.547ms)
+✔ an invalid event throws AUTONOMY_AUDIT_EVENT_INVALID with the validation problems and writes nothing (1.1004ms)
+✔ a stored row converts back to an identical event (0.4516ms)
+✔ a corrupted document yields null instead of an event (0.2831ms)
+✔ querying by traceId returns only the matching events, restored from rows (1.4264ms)
+✔ corrupted rows count in total but never as complete, and are reported separately (0.5474ms)
+✔ an empty row set reports zero counts, corrupted zero and ratio one (0.1809ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:43.868Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:30:44.068Z","source":"exit_scope","runId":"e54df931-4183-4180-b9ee-4dec185e62de","launchId":"worker-e54df931-4183-4180-b9ee-4dec185e62de-26d2f223-1d8e-4f51-a88a-1edf1e57d3fd","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:30:44.073Z","runId":"e54df931-4183-4180-b9ee-4dec185e62de","launchId":"worker-e54df931-4183-4180-b9ee-4dec185e62de-26d2f223-1d8e-4f51-a88a-1edf1e57d3fd","reason":"WORKER_CLEANUP_UNPROVEN:"}
+✔ B02 succeeded: parent exit without tree cleanup (false) remains UNKNOWN (4029.8985ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:47.849Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:30:48.088Z","source":"exit_scope","runId":"bb887b9b-0d68-46bd-92cf-1d4a2e83da1a","launchId":"worker-bb887b9b-0d68-46bd-92cf-1d4a2e83da1a-4a480661-3ae7-4eb4-9f44-a1fa43c3b440","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:30:48.093Z","runId":"bb887b9b-0d68-46bd-92cf-1d4a2e83da1a","launchId":"worker-bb887b9b-0d68-46bd-92cf-1d4a2e83da1a-4a480661-3ae7-4eb4-9f44-a1fa43c3b440","reason":"WORKER_CLEANUP_UNPROVEN:"}
+✔ B02 succeeded: parent exit without tree cleanup (undefined) remains UNKNOWN (4020.9451ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:51.840Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:30:52.089Z","source":"exit_scope","runId":"8941bd36-ae6c-4d66-885b-554445286bdc","launchId":"worker-8941bd36-ae6c-4d66-885b-554445286bdc-d8231125-d458-4a2e-b345-fbb3cbfec162","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:30:52.093Z","runId":"8941bd36-ae6c-4d66-885b-554445286bdc","launchId":"worker-8941bd36-ae6c-4d66-885b-554445286bdc-d8231125-d458-4a2e-b345-fbb3cbfec162","reason":"WORKER_CLEANUP_UNPROVEN:"}
+✔ B02 failed: parent exit without tree cleanup (false) remains UNKNOWN (4016.1249ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:55.556Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:30:55.782Z","source":"exit_scope","runId":"9e914694-48a5-48e8-aeaf-52f9aa53ecca","launchId":"worker-9e914694-48a5-48e8-aeaf-52f9aa53ecca-f45ab9cb-e80e-48ce-95c4-de5b87e0a4d6","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:30:55.787Z","runId":"9e914694-48a5-48e8-aeaf-52f9aa53ecca","launchId":"worker-9e914694-48a5-48e8-aeaf-52f9aa53ecca-f45ab9cb-e80e-48ce-95c4-de5b87e0a4d6","reason":"WORKER_CLEANUP_UNPROVEN:"}
+✔ B02 failed: parent exit without tree cleanup (undefined) remains UNKNOWN (3692.7333ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:59.518Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:30:59.693Z","source":"exit_scope","runId":"c3880fe5-700d-41f1-94fe-d46db53d793e","launchId":"worker-c3880fe5-700d-41f1-94fe-d46db53d793e-97a5aae1-fab3-466e-a639-5704eb83690f","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:30:59.705Z","runId":"c3880fe5-700d-41f1-94fe-d46db53d793e","launchId":"worker-c3880fe5-700d-41f1-94fe-d46db53d793e-97a5aae1-fab3-466e-a639-5704eb83690f","reason":"WORKER_CLEANUP_UNPROVEN:"}
+✔ B02 cancelled: parent exit without tree cleanup (false) remains UNKNOWN (3900.241ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:03.283Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:31:03.473Z","source":"exit_scope","runId":"d3ee08c0-4058-4420-bc92-0ae4bf83feef","launchId":"worker-d3ee08c0-4058-4420-bc92-0ae4bf83feef-3bed143c-741f-46ad-94c8-3a95580487cc","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:31:03.477Z","runId":"d3ee08c0-4058-4420-bc92-0ae4bf83feef","launchId":"worker-d3ee08c0-4058-4420-bc92-0ae4bf83feef-3bed143c-741f-46ad-94c8-3a95580487cc","reason":"WORKER_CLEANUP_UNPROVEN:"}
+✔ B02 cancelled: parent exit without tree cleanup (undefined) remains UNKNOWN (3764.1634ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:48.662Z","engine":"postgresql","enabled":false}
+✔ B01 cancel and retry authorize server-owned project before terminal checks or effects (3978.8179ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:52.614Z","engine":"postgresql","enabled":false}
+✔ B02 launch intent is bound before executor entry and synchronous started is retained (3979.1812ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:56.824Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:30:57.138Z","source":"dispatch_unconfirmed","runId":"1c81a1ff-5e97-426c-8d94-815806add736","launchId":"worker-1c81a1ff-5e97-426c-8d94-815806add736-51b3e3d0-fb9d-4a87-8ccd-2614ba0695dc","reason":"DISPATCH_RESPONSE_UNCONFIRMED:response lost"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:30:57.143Z","runId":"1c81a1ff-5e97-426c-8d94-815806add736","launchId":"worker-1c81a1ff-5e97-426c-8d94-815806add736-51b3e3d0-fb9d-4a87-8ccd-2614ba0695dc","reason":"DISPATCH_RESPONSE_UNCONFIRMED:response lost"}
+✔ B02 lost dispatch response becomes UNKNOWN and cannot be automatically redispatched (4366.9341ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:01.050Z","engine":"postgresql","enabled":false}
+✔ B02 cancel during pending startup is not falsely settled (4027.9179ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:04.808Z","engine":"postgresql","enabled":false}
+✔ B04 retry and queued dispatch recheck revoked original model approval (3799.798ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:08.581Z","engine":"postgresql","enabled":false}
+✔ ADR-0005 D2 learning cases carry identifiers only; unshaped payloads never persist (3898.5225ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:12.755Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:13.566Z","engine":"postgresql","enabled":false}
+✔ B03 closure ownership survives restart, outbox=false (4700.6928ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:17.591Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:18.366Z","engine":"postgresql","enabled":false}
+✔ B03 closure ownership survives restart, outbox=true (4812.7365ms)
+[pg-budget] databases=1 growthBytes=437346304 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:21.987Z","engine":"postgresql","enabled":false}
+✔ B02 executor.cancel that never resolves times out without falsely settling (3807.706ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:25.744Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:26.438Z","engine":"postgresql","enabled":false}
+✔ B03 default executor identity is per-instance; a same-kind restart does not inherit ownership (4280.8469ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:30.289Z","engine":"postgresql","enabled":false}
+✔ B03 attempt without executorKey does not fall back to the default executor (4036.6782ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:52.933Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:30:56.531Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:00.529Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:04.270Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:07.959Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:11.855Z","engine":"postgresql","enabled":false}
+✔ matchAuditRoute：方法与路径分段决定 op，非审计路径与多余尾段返回 null (2.5608ms)
+✔ handleAuditRequest：非审计路径返回 null，不调端口 (3780.8866ms)
+✔ 操作审计检索：按 action/target 过滤、倒序、视图只带六个字段 (3630.1645ms)
+✔ 审计链完整性：连续链 headDigest 与 auditChainHead 口径一致，锚点标未确认 (4000.4039ms)
+✔ 自治审计检索：按 type 命中、逗号多类型、traceId 与时间区间过滤，且只读本租户 (3764.9959ms)
+✔ 四要素齐全率：ratio 在 0–1，缺依据计入不齐全，零事件时 ratio 为 null (3646.9008ms)
+✔ 分页：limit 缺省 50、超出按 200、offset 缺省 0；非法分页参数按 AUDIT_PAGE_INVALID 拒绝 (1.1824ms)
+✔ 未授权被拒：四个 op 都要求 audit.read，拒绝错误原样抛出；租户检索把租户交给策略比对 (3891.9452ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:03.772Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:07.347Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:11.254Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:14.869Z","engine":"postgresql","enabled":false}
+✔ 操作审计列表：返回 { items, total }，条目只带工作台合同字段 (4169.1443ms)
+✔ completeness：total 含损坏行，corrupted 为数字且按损坏行数计 (3618.7907ms)
+✔ integrity：返回结构完整的五个字段，锚点如实为未确认 (3844.2045ms)
+✔ 无 audit.read 的主体：四个 op 都抛授权错误，未匹配路径返回 null (3594.8039ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:09.156Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:09.559Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:09.559Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 child success: real process close without domain evidence is unclean (4196.8092ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:13.288Z","engine":"postgresql","enabled":false}
+✔ B02 child success: explicit synthetic domain evidence permits succeeded (4196.665ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:17.575Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:18.057Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:18.057Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 child failure: real process close without domain evidence is unclean (4395.7409ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:21.526Z","engine":"postgresql","enabled":false}
+✔ B02 child failure: explicit synthetic domain evidence permits failed (3734.7238ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:25.865Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:26.529Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:26.529Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 child late cancellation observes stop branch (domain proof=false) (4630.658ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:30.431Z","engine":"postgresql","enabled":false}
+✔ B02 child late cancellation observes stop branch (domain proof=true) (4639.7494ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:34.402Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:34.566Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 executor.close() 兜底终止不退出的子进程（REG-08：孤儿会让宿主进程永不退出） (3392.7918ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:38.039Z","engine":"postgresql","enabled":false}
+✔ B02 child reserves duplicate launch and run before asynchronous credentials (3655.1857ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:41.577Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:41.920Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:41.920Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 child invalid/rejected/timed-out domain evidence retains residual ownership (3698.3417ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:45.620Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:46.144Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:46.145Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 child invalid/rejected/timed-out domain evidence retains residual ownership (4225.5022ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:50.630Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:51.208Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:31:51.375Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+✔ B02 child invalid/rejected/timed-out domain evidence retains residual ownership (5243.9526ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:55.426Z","engine":"postgresql","enabled":false}
+✔ B02 in-process reserves during factory creation and cancels before business run (4158.3926ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:59.053Z","engine":"postgresql","enabled":false}
+✔ B02 in-process close timeout retains ownership until actual late settlement (3644.0029ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:02.742Z","engine":"postgresql","enabled":false}
+✔ h 完成回合 + close 即刻拒绝：业务事实保留（succeeded+回复），退出标注 unproven (3650.1855ms)
+✔ AUT-03: 四类缺口与四种处置一一对应（可选→继续、禁止→拒绝、缺授权→关闭、业务判断→等待） (2.5222ms)
+✔ AUT-03: 场景未声明的可选字段给出缺口与双语标注，声明齐全时为空 (1.3747ms)
+✔ AUT-03: 可选缺口一律继续草拟，重复码只留一条标注，空清单仍是继续 (0.6363ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:17.714Z","engine":"postgresql","enabled":false}
+✔ AUT-03: 队形启动在可选字段缺省时继续草拟并把标注写进审计（不转等待、不误拒） (4065.6472ms)
+✔ AUT-04: decision package carries the seven elements and defaults to view-evidence (4.3909ms)
+✔ AUT-05: track record relaxes one level inside the action range and tightens on corrections (1439.676ms)
+✔ ROL-06: ledger reports four metrics and returns null for combinations with no trusted facts (31.78ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:22.305Z","engine":"postgresql","enabled":false}
+✔ ROL-06: service read surface returns the ledger view and null for unknown pairs (4226.0724ms)
+✔ AUT-06: terminal closure plans case, suite activation, receipt and reconcile by state (0.7718ms)
+✔ AUT-06: closure dispatches the case signal and reuses the UNKNOWN reconcile kernel (0.9065ms)
+✔ SCN-01/AUT-07: Scenario accepts defaultAutonomy and falls back to the labelled global default (0.6015ms)
+✔ AUT-07: injected custom scenario default autonomy reaches the decision gate (missing still A1) (1.4402ms)
+✔ ROL-05: role lens binding is per role, work and scenario with a stable digest (0.5205ms)
+✔ ROL-07: tier adjustment maps junior to production-QC/tighten and expert to single-direct/relax (0.189ms)
+✔ ROL-09: stat programmer and EDC builder cards are registered in ROLE_CARDS_V2 (0.2084ms)
+✔ SCN-06/SCN-09: review-board, consult and sparring scenarios exist with matching formations (0.2495ms)
+✔ TRN-02: training formation whitelist includes sparring and rejects unknown formations (0.1086ms)
+✔ TRN-03: R4/R5 blind test applies the 90% gate while the 70% stage gate stays intact (1.0265ms)
+✔ assertAutonomyPolicyAdmin：角色口径放行 operator/admin，拒绝其余主体 (1.9399ms)
+✔ assertAutonomyPolicyAdmin：名单模式按 actorId 点名，名单外的主体一律拒绝 (0.3245ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:24.311Z","engine":"postgresql","enabled":false}
+✔ putDecisionPolicyRule：非管理员拒绝零写入、管理员写入成功并留审计 (3728.8885ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:27.546Z","engine":"postgresql","enabled":false}
+✔ putDecisionPolicyRule：部署名单把 admin 角色也挡在门外，点名主体放行 (3236.0075ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:31.314Z","engine":"postgresql","enabled":false}
+✔ HTTP PUT /api/decision-policy-rules：非管理员 403 零写入，管理员 201 写入 (3901.3926ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:34.714Z","engine":"postgresql","enabled":false}
+✔ HTTP PUT /api/decision-policy-rules：过门后档位越界按 DECISION_POLICY_INVALID 拒绝（400） (3280.7501ms)
+✔ every disposition code builds an event that passes kernel validation (4.057ms)
+✔ the code list is closed and free of duplicates (0.3281ms)
+✔ the abnormal subset only holds codes carrying an abnormal outcome marker (0.3835ms)
+✔ an empty basis is rejected before any event is built (0.6305ms)
+✔ traceId is generated and non-empty when absent, and kept when given (0.7893ms)
+✔ tenantId and actor fall back to the defaults (0.259ms)
+✔ the assertion digest is the sha256 of the canonical object json (0.3999ms)
+✔ recordAutoDisposition validates then appends exactly once (0.6508ms)
+✔ recordAutoDisposition writes nothing when the basis is empty (0.264ms)
+✔ recordAutoDisposition covers every code once (1.5045ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:29.082Z","engine":"postgresql","enabled":false}
+✔ 全局停止挡下派发：处置判定不变，并追加一条 AUTO_DISPOSITION 记录 (4258.0415ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:32.969Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"outbox.dead_letter","at":"2026-12-16T12:31:33.137Z","runId":"e424db10-7799-4210-8235-49d4df7a61c5","code":"APP_RELEASE_NOT_ACTIVE","attempts":1}
+✔ 派发死信：追加一条 AUTO_DISPOSITION 记录，码与死信动作一致 (3888.7024ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:36.820Z","engine":"postgresql","enabled":false}
+✔ 正常派发不产生自动处置记录 (3807.3676ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:40.410Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:41.175Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:31:41.195Z","source":"host_restarted","runId":"b030951f-6f26-43b4-858b-0a066af62785","launchId":"worker-b030951f-6f26-43b4-858b-0a066af62785-b615ffb1-40f4-47dd-9900-6941b4e66d30"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:31:41.206Z","runId":"b030951f-6f26-43b4-858b-0a066af62785","launchId":"worker-b030951f-6f26-43b4-858b-0a066af62785-b615ffb1-40f4-47dd-9900-6941b4e66d30","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ 重启对账置 UNKNOWN：追加一条 AUTO_DISPOSITION 记录 (4296.7481ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:45.215Z","engine":"postgresql","enabled":false}
+✔ 处置记录失败不影响处置本身：只落一条操作审计 (4069.0321ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:35.748Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:39.222Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:42.721Z","engine":"postgresql","enabled":false}
+✔ 依据与档位落独立列，可按 basis / autonomy_level 等值检索 (3983.1211ms)
+✔ 旧记录 basis 列为空仍可读，且不会被依据检索命中 (3357.4803ms)
+✔ 存量库缺 basis 列时首次写入按需补列并落值 (3513.2878ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:39.979Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:43.315Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:47.811Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:52.569Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:56.486Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:00.035Z","engine":"postgresql","enabled":false}
+✔ single eventType filter keeps the existing equality behaviour (3959.0219ms)
+✔ multi-valued eventTypes filter hits the union in list order (3328.5686ms)
+✔ count agrees with the list under the same filter conditions (4523.6977ms)
+✔ an empty result set counts zero (8572.9349ms)
+✔ invalid pagination still throws AUTONOMY_AUDIT_QUERY_INVALID (3617.5185ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:48.331Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:52.677Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:56.281Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:00.263Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:04.042Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:07.864Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:11.395Z","engine":"postgresql","enabled":false}
+✔ replaying the same fact without traceId writes one row (4206.2429ms)
+✔ decision package audits carry a decision-package traceId per package and type (4324.5147ms)
+✔ two triggers of the stop advance the epoch once and audit once (3704.4584ms)
+✔ trigger reads the stop state inside the write transaction (2.0475ms)
+✔ extras colliding with a validated field are rejected and write nothing (3857.2882ms)
+✔ the same event with and without extras keeps one row (3799.0826ms)
+✔ empty string filters are skipped and the paging numbers are validated (3816.3535ms)
+✔ a defaulted actor leaves a trace and is not counted as complete (3587.8379ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:51.344Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:55.466Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:31:59.240Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:02.793Z","engine":"postgresql","enabled":false}
+✔ appending an audit fact returns increasing sequences and null columns stay null on read (4503.3871ms)
+✔ a replayed event_id writes no second row and returns the existing sequence (4126.3683ms)
+✔ listing orders by sequence descending and filters at as a closed interval (3736.2994ms)
+✔ listing by trace and event type narrows to matching facts (3589.9574ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:04.826Z","engine":"postgresql","enabled":false}
+✖ 决定包：insert 后 get 能取回 (2.7881ms)
+✖ 决定包：save 返回值与 store 一致 (2.5352ms)
+✖ 决定包：due 取得到期的包 (1.0865ms)
+✖ 决定包：routing 调的是注入的 routingOf (0.8591ms)
+✖ 全局停止：set 后 get 一致 (0.7988ms)
+✔ 审计：append 返回递增序号 (3475.152ms)
+✖ 审计：自主审计端口的 append 路径拒绝对账事件 (1.4734ms)
+✖ 对账审计：结清与转未知事件写到操作员对账同一落点 (5.4709ms)
+✔ 四类事件类型封闭清单与运行时枚举一致 (2.1254ms)
+✔ recordAutonomyEvent 对四类各写入一条，并可按类型逐条查回 (1820.2021ms)
+✔ 四类合计检索返回全部四条，且与按类型检索同口径 (861.1955ms)
+✔ 未知 type 被 recordAutonomyEvent 拒绝且零写入 (937.4953ms)
+✔ 同一事件重放不写第二行，返回既有 sequence (933.7788ms)
+✖ exitEvidence：有记录映射成内核形状，无记录为 null (6.5451ms)
+✖ processTreeExited：exit_proven 的 1 / 0 / 空 三态 (1.2493ms)
+✖ eventsPersisted：摘要计数与 run_events 行数相等为 true，不等为 false，缺摘要为 null (1.4428ms)
+✖ eventsPersisted：摘要缺 activitiesCount 为 null (1.3136ms)
+✖ eventsPersisted：activitiesCount 不是非负整数为 null (7.9019ms)
+✖ eventsPersisted：摘要齐全时与事件总数比对，零事件相等为 true、不等为 false (2.1694ms)
+✖ artifactManifest：无工件为 null，有工件给出排序后 sha256 摘要 (1.4387ms)
+✖ inputsConsumed：无输入为 null，全消费为 true，未消费为 false，UNKNOWN 为 null (1.7592ms)
+✖ subtasksSettled：缺摘要为 null，descendantsDone 为 false 是 false，有他人未结许可为 null (1.1531ms)
+✖ readAllInputs：按页循环读回全量输入（120 条） (1.4915ms)
+✔ exitEvidenceSummaryOf：只认带 schema 标记的对象 (0.6851ms)
+✖ 动作端口：settle 经合法出口记已对账并写结清审计 (1.0202ms)
+✖ 动作端口：settle 用注入的时间记已对账，currentRevision 读当前快照修订号 (0.916ms)
+✖ 动作端口：迁移被拒时 settle 返回 REFUSED 且不写已结清审计 (0.7289ms)
+✖ 动作端口：非 UNKNOWN 拒绝 settle；noteGaps 与 audit 原样转发 (0.7423ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:10.217Z","engine":"postgresql","enabled":false}
+✔ AUT-01 策略写入后留一条 DECISION_POLICY_PUT 审计，details 含 scope/scenarioId/version (3780.0703ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:13.826Z","engine":"postgresql","enabled":false}
+✔ AUT-09 触发停止：QUEUED Run 收口为 UNKNOWN 且 reason=GLOBAL_STOP，并留下收口审计 (3687.4821ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:17.881Z","engine":"postgresql","enabled":false}
+[pg-budget] databases=1 growthBytes=878665728 reclaimed=0 failed=0
+✔ AUT-09 在途 Run 超过单轮上限：循环扫描直到扫空，501 个 QUEUED 全部收口 (19370.3012ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:36.959Z","engine":"postgresql","enabled":false}
+✔ AUT-09 已启动的 Run 不被静默改终态：保持 RUNNING，只留停止请求审计 (3951.9517ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:41.178Z","engine":"postgresql","enabled":false}
+✔ AUT-09 解除停止后新 Run 正常派发到 RUNNING (4170.4748ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:10.672Z","engine":"postgresql","enabled":false}
+✔ a stricter override caps an A2 decision down to A1 and requires human approval (2.8012ms)
+✔ a stricter override caps the allowed level without changing an already approved path (1.8971ms)
+✔ a looser override never raises the policy level (0.3624ms)
+✔ without any override record the level matches the unwired gate (0.3809ms)
+✔ service: the gate reads autonomy_overrides for the creating role and caps the audited level (4143.3666ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:13.045Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:17.248Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:21.096Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:24.631Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:28.574Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:32.461Z","engine":"postgresql","enabled":false}
+✔ two decisions on one package let the first win and report the loser as CLOSED (3814.9882ms)
+✔ open, decide and expire audits all pass the runtime validator (4201.8956ms)
+✔ replaying the same audit event writes one row and returns the same sequence (3825.5264ms)
+✔ the tenant filter narrows rows inside the SQL query, not in memory (3534.1521ms)
+✔ releasing the stop stores the trimmed confirming second person and audits it (4026.9179ms)
+✔ a failing audit write rolls the stop state back (3853.0053ms)
+✔ the three new codes map to 403, 500 and 503 (0.5209ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:16.332Z","engine":"postgresql","enabled":false}
+✔ REL-02: approving inside the approved audience auto-sets the default pointer without a manual step (4046.2998ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:20.395Z","engine":"postgresql","enabled":false}
+✔ REL-02: an audience outside the approved scope keeps the manual A1 path and records a blocked alarm (4019.695ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:23.989Z","engine":"postgresql","enabled":false}
+✔ DLV-01: re-sealing a same-name delivery yields a new version and supersedes the live predecessor (4044.9976ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:28.311Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:29.210Z","engine":"postgresql","enabled":false}
+✔ DLV-02: a regulated release needs the named signer program and persists an A1 receipt (4696.9405ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:32.868Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:33.464Z","engine":"postgresql","enabled":false}
+✔ QCP-05: the deterministic receipt binds artifact revision and test set, and the intent binds the release (4211.7909ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:37.226Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:37.983Z","engine":"postgresql","enabled":false}
+✔ DLV-02: a real project reaches A2 only with a met track record, the tenant cap and independent QC (4505.2442ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:41.607Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:32:41.785Z","source":"exit_scope","runId":"7c7aefa7-8427-41f0-aaaa-aaf6fc515eb7","launchId":"worker-7c7aefa7-8427-41f0-aaaa-aaf6fc515eb7-1958d222-0bf0-4410-8564-1a6acde0471e","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:32:41.789Z","runId":"7c7aefa7-8427-41f0-aaaa-aaf6fc515eb7","launchId":"worker-7c7aefa7-8427-41f0-aaaa-aaf6fc515eb7-1958d222-0bf0-4410-8564-1a6acde0471e","reason":"WORKER_EXIT_UNPROVEN:WORKER_EXIT_UNPROVEN"}
+✔ RUN-03: terminal closure drives the real reconcile ports; missing evidence is recorded as an A1 gap (3838.1051ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:17.192Z","engine":"postgresql","enabled":false}
+✔ AUT-05: 首次放宽开待确认决定包，同一对岗位×场景×动作幂等复用 (4347.1156ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:21.381Z","engine":"postgresql","enabled":false}
+✔ AUT-05: 包裁决通过后再次申请返回 CONFIRMED 并留确认审计 (4215.4842ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:25.316Z","engine":"postgresql","enabled":false}
+✔ AUT-05: 收紧方向、无战绩、无策略都不开包 (3806.6776ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:31.445Z","engine":"postgresql","enabled":false}
+✔ ORC-02: 叫停级联取消在途 Run 与排队步骤，重复叫停幂等 (4476.119ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:35.310Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:35.927Z","engine":"postgresql","enabled":false}
+✔ ORC-02: 取消是持久的——重启后仍拒绝派发新活 (4073.6458ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:39.394Z","engine":"postgresql","enabled":false}
+✔ ORC-02: 取消后晚到结果不推翻终态，Run 保持 CANCELLED (3833.3551ms)
+✔ ORC-05: 仲裁一次只裁一条发现，越界/多裁/无证据都拒绝 (2.6326ms)
+✔ ORC-05: 修订只改发现位置，未涉部分不一致或发现未改都拒绝 (0.8348ms)
+✔ ORC-05: 回执必须通过并绑到新修订的引用与摘要 (0.3203ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:38.308Z","engine":"postgresql","enabled":false}
+✔ ORC-05: 服务仲裁落留痕、修订校验过账并留审计 (4487.4278ms)
+✔ ORC-06: 计划深度按依赖链计最长链，超场景最大深度给出违反事实 (2.5494ms)
+✔ ORC-06: 场景预算的 maxDepth 可声明、必须为正整数 (1.1276ms)
+✔ ORC-11: 片段来源必须可固定（文档 + 修订 + 摘要）；缺一即不可装入 (0.353ms)
+✔ ORC-11: 摘要缺任一强制内容即拒绝，只给获准索引且不驱动判定 (0.3328ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:44.343Z","engine":"postgresql","enabled":false}
+✔ ORC-06: 扩限只上调、必带原因，写入登记并留审计 (3948.2246ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:48.425Z","engine":"postgresql","enabled":false}
+✔ ORC-11: 摘要登记入口拒绝不完整摘要并留审计，完整摘要按 Run 落库 (4117.2465ms)
+✔ ORC-06: 合并扩限只抬高不降低，缺登记时原样返回 (0.4328ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:45.346Z","engine":"postgresql","enabled":false}
+✔ ORC-07: 候选需同类反复出现才可验证，验证后的模式进入责任岗位预检清单 (4443.2013ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:49.561Z","engine":"postgresql","enabled":false}
+✔ ORC-07: 队形泵把已验证模式作为责任岗位预检清单注入步骤 Run 输入 (4510.8278ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:47.057Z","engine":"postgresql","enabled":false}
+✔ SCN-05: 未登记的跨应用接力在启动点被拒并留拒绝审计 (4072.7383ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:50.697Z","engine":"postgresql","enabled":false}
+✔ SCN-05: 已登记的三元组放行并落一条交接留痕 (3664.8158ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:54.542Z","engine":"postgresql","enabled":false}
+✔ SCN-05: 应用内接力不设卡，不产生跨应用交接留痕 (3957.9942ms)
+✔ SCN-09: 结论缺总述/议题/证据引用即拒绝，异议缺失单独成条 (2.2543ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:47.335Z","engine":"postgresql","enabled":false}
+✔ SCN-09: 服务登记会诊结论——非法整条拒绝零写入，合法落库可覆写并留审计 (4230.7106ms)
+✔ FAL-12：运行中网关重派复位为 QUEUED，保留代次并清掉旧 launch (3.4548ms)
+✔ FAL-12：已失败/未知或已取消的 Run 不走网关重派 (0.7832ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:52.787Z","engine":"postgresql","enabled":false}
+✔ FAL-12：网关失败先按退避排重派，次数用完才落 Failed(MODEL_GATEWAY_UNAVAILABLE) (4203.6593ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:53.747Z","engine":"postgresql","enabled":false}
+✔ KNW-13：终态入队带场景与用途，EDC 族缺观测不写键 (3512.189ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:57.642Z","engine":"postgresql","enabled":false}
+✔ KNW-13：Run 没有场景事实时只标用途，不虚构场景 (4182.8277ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:01.709Z","engine":"postgresql","enabled":false}
+✔ KNW-13：重放把队列里的三维度原样透传，旧消息不伪造维度 (3762.0088ms)
+✔ ENT-05：突发额度用尽后拒绝并给出可重试等待，等待期满恢复 (2.16ms)
+✔ ENT-05：各连接器额度独立，互不挤占 (0.2995ms)
+✔ ENT-05：超限抛 INTEGRATION_RATE_LIMITED，参数非法拒绝启动 (0.4042ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:57.144Z","engine":"postgresql","enabled":false}
+✔ PLT-01：首个 Run 创建即封存基线，已解析事实逐段落库 (4398.916ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:01.059Z","engine":"postgresql","enabled":false}
+✔ PLT-01：同 Work 后派两个角色 Run 仍解析同一基线 (4083.9148ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:04.323Z","engine":"postgresql","enabled":false}
+✔ PLT-01：换默认发布只影响新 Work，旧 Work 基线不变 (3146.7273ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:08.163Z","engine":"postgresql","enabled":false}
+✔ PLT-01：库内投影被改动或缺失时禁止派发 (3871.2103ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:12.134Z","engine":"postgresql","enabled":false}
+✔ PLT-01：已登记的基线不被自动封存覆盖 (3849.935ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:32:59.291Z","engine":"postgresql","enabled":false}
+✔ PLT-11：同 Work 两个角色 Run 共用基线引用，他岗读绑定被拒 (4258.2616ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:03.139Z","engine":"postgresql","enabled":false}
+✔ PLT-11：首个 Run 自动封存基线后引用指向该版本 (3561.1801ms)
+✔ PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 → 内容摘要一致 (7917.5981ms)
+✔ PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE） (2164.3715ms)
+✔ PG：知识库与主库同库型才允许同批备份（混用引擎拒绝） (447.8693ms)
+[pg-budget] databases=8 growthBytes=1310113792 reclaimed=0 failed=0
+✔ PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致 (11685.2435ms)
+✔ knowledgeMode OFF 走 LOCAL，优先于其余规则 (1.2566ms)
+✔ 没有 pluginId 返回 NONE (0.2962ms)
+✔ development-double 保持本地直绑 (0.1285ms)
+✔ service 与 unconfigured 入队异步绑定命令 (0.1117ms)
+✔ encode 产出规范化正文与 sha256 摘要，decode 还原同一正文 (3.2829ms)
+✔ schema 或 kind 不符抛 RUN_COMMAND_FORMAT_INVALID (0.9494ms)
+✔ bound 落为 DONE 并把 expectedRevision 交给 applyBinding (1.0713ms)
+✔ 绑定服务不可用返回重试并带 lastError (6.0762ms)
+✔ 绑定结果无效把拒绝码透传给 failRun 并审计失败关闭 (0.7254ms)
+✔ 无效结果的码全空白时回退 RUN_KNOWLEDGE_BINDING_INVALID (0.4011ms)
+✔ 无服务认证器返回重试且不调用绑定 (0.3142ms)
+✔ 受众不符被身份内核拒绝为重试且不调用绑定 (0.3227ms)
+✔ 摘要不符判死并审计拒收，不触碰绑定与 Run (0.3594ms)
+✔ 同一命令重复投递两次都 DONE 且幂等键一致 (0.5449ms)
+✔ 失败关闭把仍 QUEUED 的 Run 结为服务不可用 (0.4487ms)
+✔ 已不是 QUEUED 或已不存在的 Run 在失败关闭中被跳过 (0.2454ms)
+✔ 与命令处理器串跑：入队命令经一次 tick 落为 DONE (0.759ms)
+✔ 身份合法时 bind 被调用且绑定写回端口、purpose 映射为知识绑定 (2.7283ms)
+✔ 无服务身份时不调 bind 并按服务不可用重试 (4.7626ms)
+✔ 身份缺 delegation 时内核拒绝为重试且不调 bind (0.3793ms)
+✔ invalid 的拒绝码透传到 failRun (0.4445ms)
+✔ SAME 写回折算为内核 APPLIED (0.421ms)
+✔ sweep 端口原样透传 (0.46ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:08.562Z","engine":"postgresql","enabled":false}
+✔ domains register and list over HTTP without exposing secrets (3581.1948ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:12.441Z","engine":"postgresql","enabled":false}
+✔ domain health updates through CAS and rejects a stale revision (3786.6013ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:15.657Z","engine":"postgresql","enabled":false}
+✔ a Work binds a native session and the binding is readable over HTTP (3283.6201ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:19.025Z","engine":"postgresql","enabled":false}
+✔ a submission is recorded once and only for the bound session (3362.9432ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:22.590Z","engine":"postgresql","enabled":false}
+✔ resolveWorkContext returns the bound session and refuses a deep link to another session (3561.268ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:17.392Z","engine":"postgresql","enabled":false}
+✔ 默认配置经规范路径派生知识门面库：快照源与知识服务同库口径（不落 SQLite 文件） (16286.7741ms)
+✔ PG 快照源产出与文件口同形状的 Run.knowledge（无发布指针 → 活库 ACTIVE） (7.9617ms)
+✔ PG 快照源：无知识库表时如实未绑定；无 pluginId 时直接 undefined (0.2577ms)
+✔ PG 快照源：actorId 时按 (conn, tenant, owner, pluginId) 取本人 ACTIVE 偏好引用 (0.5577ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:18.866Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:19.422Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"error","event":"knowledge_review.preflight_failed","at":"2026-12-16T12:33:19.553Z","reason":"runner_missing"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:20.072Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"error","event":"knowledge_review.preflight_failed","at":"2026-12-16T12:33:20.135Z","reason":"scopes_missing"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:20.832Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"error","event":"knowledge_review.preflight_failed","at":"2026-12-16T12:33:20.891Z","reason":"dispatch_loop_missing"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:21.539Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+✔ 未配置/预检失败：编排器缺席，知识端桩零消耗 (6162.6532ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:24.723Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:24.726Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:25.271Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"warn","event":"knowledge_review.poll_failed","at":"2026-12-16T12:33:25.364Z","error":"kn-review@1.0.0"}
+✔ 应用晚注册：注册前 poll 不取案；注册后 poll 真实入队一次，二次不双派，无外部派发 (3889.3399ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:28.704Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:31.548Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:31.551Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:32.003Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:32.111Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:32.510Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:33.379Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T12:33:33.996Z","runId":"d63ac2ed-c35e-460c-bdf8-b3a60203aeb1","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 双实例：getter 按实例取 job，A 开启、B 换 scope/关闭互不串台 (8487.8721ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:37.132Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:37.134Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:37.712Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:38.003Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:38.452Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+[control] knowledge review restore: launches=1
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T12:33:39.030Z","runId":"87917194-3d09-47ba-bf60-d43c914cd157","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T12:33:39.506Z","runId":"fcd62673-3507-44ad-b600-9a22e9b820be","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 启动重建：startControlRuntime 把在飞复盘 Run 的派发标记回灌 registry，重启后同 caseId 不再派发 (5506.4944ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:42.422Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:42.423Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:42.950Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:43.202Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:43.630Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+[control] knowledge review restore: launches=1
+{"level":"info","event":"knowledge_review.restore_settled","at":"2026-12-16T12:33:43.715Z","caseId":"case-1","runId":"b980f18c-a5b1-4584-ac13-3da480bc499c","status":"NO_REUSABLE"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T12:33:44.191Z","runId":"0e342a3b-51ea-4080-82d5-30fe5688b713","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 权威回灌后可 settle：重启回灌 watching，Run SUCCEEDED 且个案离开 PENDING → restore_completed，done 占去重键 (4686.543ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:47.590Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:47.594Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:48.189Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T12:33:48.385Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:48.856Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+[control] knowledge review restore: launches=1
+{"level":"warn","event":"knowledge_review.restore_case_unconfirmed","at":"2026-12-16T12:33:48.933Z","caseId":"case-1","runId":"ba4b08ae-81ec-4b7a-9fa3-f090cc9e2d5e","status":"PENDING"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T12:33:49.386Z","runId":"b980f18c-a5b1-4584-ac13-3da480bc499c","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 权威回灌不误结算：Run SUCCEEDED 但个案仍 PENDING → restore_unconfirmed 落 failed，不重派不建新 Run (5193.3728ms)
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:24.409Z","database":"ecpknw_f2b641f749848c7c8e33be0c","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\bootstrap-knowledge-target-22284-eIkux0\\one\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:30.524Z","database":"ecpknw_a34f1ed149244ae89cd00595","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\bootstrap-knowledge-target-22284-eIkux0\\three\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:34.377Z","database":"ecpknw_635313e35837da21bdaf176b","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\bootstrap-knowledge-target-22284-eIkux0\\five\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:33:35.919Z","database":"ecpknw_635313e3_999999","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\bootstrap-knowledge-target-22284-eIkux0\\five\\knowledge.sqlite"}
+✔ ① 同一路径：控制面目标与知识包解析完全一致（database 与 connectionString 相同） (4021.6479ms)
+✔ ② 不同路径：两侧解析出不同目标，互不串库 (2731.7866ms)
+✔ ③ 显式映射：KNOWLEDGE_PG_DB_MAP 授权的旧库名两侧同名命中 (1939.0477ms)
+✔ ④ 未授权/缺失映射：旧 sha_PID 目标不被接手，缺失目标拒绝新建 (4032.2058ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:37.446Z","engine":"postgresql","enabled":false}
+✔ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (14987.5691ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:47.919Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (8699.3761ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:01.365Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (14903.9092ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:15.993Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (14462.8577ms)
+[pg-budget] databases=18 growthBytes=1794666496 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:30.074Z","engine":"postgresql","enabled":false}
+✔ a trusted enterprise scope binds only its org/region records into the Run snapshot (14422.8993ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:43.380Z","engine":"postgresql","enabled":false}
+✔ local mode keeps the explicit standalone binding without tenant claims (13466.2034ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:58.073Z","engine":"postgresql","enabled":false}
+✔ an app without a knowledge domain never demands the enterprise scope (14015.5498ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:11.641Z","engine":"postgresql","enabled":false}
+✔ an enterprise deployment still binds its org to a no-knowledge-domain run without demanding a scope (13652.0727ms)
+[pg-budget] databases=39 growthBytes=2350182400 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:25.359Z","engine":"postgresql","enabled":false}
+✔ a no-knowledge-domain run is refused as escalation when the principal claims another org than the deployment (13533.1194ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:30.113Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:31.005Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:35:31.034Z","source":"host_restarted","runId":"5694386e-58eb-4bda-8240-f30153af6c91","launchId":"worker-5694386e-58eb-4bda-8240-f30153af6c91-f8724af2-1cda-4cc8-872c-385f3e10896f"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:35:31.047Z","runId":"5694386e-58eb-4bda-8240-f30153af6c91","launchId":"worker-5694386e-58eb-4bda-8240-f30153af6c91-f8724af2-1cda-4cc8-872c-385f3e10896f","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (4359.3086ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:34.716Z","engine":"postgresql","enabled":false}
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (3594.609ms)
+✔ 步数耗尽：两个终态步骤对 maxSteps=2 触发审计，details 带已用步数与上限 (26.6288ms)
+✔ 步数未耗尽：只有一个终态步骤对 maxSteps=10 不写审计 (1.7982ms)
+✔ 计划仓储查不到：不报错、不写审计，泵照常推进 (0.3928ms)
+✔ 停止顺序：按内核给出的层序排列（自修在前、可降级供稿在后） (1.9554ms)
+✔ 预算耗尽：停止清单里的步骤落 SKIPPED，且同一次泵不为它们建 Run (2.8503ms)
+✔ 时长耗尽：maxDurationMs=1 且队形创建于很久以前时触发审计 (0.7613ms)
+✔ 预算未耗尽时 budgetExhausted 返回 false 且无停止项 (2.7663ms)
+✔ 预算耗尽时 budgetExhausted 返回 true 且降级计划非空 (0.6217ms)
+✔ 降级顺序为先会诊角色、再第二轮自修、再可降级供稿 (0.5379ms)
+✔ 确定性校验、来源清单与独立复核不在停止清单内 (0.3187ms)
+✔ 未做项非空时 summary 含未做语义 (0.4146ms)
+✔ 未匹配路径返回 null (1334.4637ms)
+✔ Run 不存在时 sourceOf 返回 undefined，不编造来源 (556.63ms)
+✔ 有源字段按库取值，无源字段一律 null (563.3039ms)
+✔ 无 Work 绑定时 work 与队形为 null，不伪造 (482.4351ms)
+✔ 未登记时路由抛 NOT_FOUND，登记后返回 200 且缺项如实标注 (973.3393ms)
+✔ 全字段齐备的夹具：八段全 PRESENT，completeness.missing 为空 (5.2922ms)
+✔ 八段各一条缺项夹具得到规定的状态与原因码 (1.6659ms)
+✔ 缺项段的 completeness 只列非 PRESENT 的段，保持 1–8 顺序 (0.2944ms)
+✔ roles 的 judgmentRevision 按 roleId 对上，对不上为 null (0.3083ms)
+✔ 降级异常记录只列 degradedTo 非空的步骤，且始终给出 (0.3207ms)
+✔ provenanceGate 四种：全 PRESENT 授予、要求段缺项不授予、记录不存在不授予、不要求的段缺项仍授予 (1.003ms)
+✔ 装配证据只有对象而四个摘要不齐时不算 PRESENT，按派发与否落到 NOT_RUN 或 UNKNOWN (0.2928ms)
+✔ 对象字段留成 undefined 时不抛 TypeError，按该段规则给状态 (0.3922ms)
+✔ NaN 与无穷不算已给：attempt 与 consumedThrough 按未观察到处理 (0.2455ms)
+✔ 登记后可按候选重建来源链；同键重复登记 revision 递增并覆盖 body (1093.2941ms)
+✔ 来源事实取不到抛 RUN_NOT_FOUND；未登记抛 NOT_FOUND；未授权先抛 (510.162ms)
+✔ matchCandidateProvenanceRoute：方法与路径分段决定 op，非本路由返回 null (0.3406ms)
+✔ 路由：200 透传来源链、未授权抛错、没有记录抛 NOT_FOUND、路径参数解码失败按入参非法 (499.5953ms)
+✔ 登记在调用方已开的事务里沿用其事务、不报错，出错时原始错误不被回滚错误盖掉 (560.2225ms)
+✔ known === undefined：不校验，无 violation (2.1925ms)
+✔ known 为空对象：不校验，无 violation (0.2578ms)
+✔ 发现未带 boundCandidateRevision：跳过，无 violation (0.1782ms)
+✔ 修订在值集合内：无 violation (0.15ms)
+✔ 修订不在集合内：一条 violation，key 正确 (0.3874ms)
+✔ 多条混合：只报未命中的 (0.1644ms)
+✔ 同一 key 重复出现各算各的 (0.1497ms)
+✔ revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象 (1218.0507ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:40.574Z","engine":"postgresql","enabled":false}
+✔ 未注入候选修订来源时，绑定不存在的修订仍成功落库 (3614.415ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:44.517Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定已登记修订的发现通过校验并落库 (3883.5221ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:48.056Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库 (3503.5195ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:41.294Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:44.520Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:47.939Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:55.446Z","engine":"postgresql","enabled":false}
+✔ disabled signal is a terminal NO_OUTPUT receipt with the disable code, never a retry instruction (3165.3383ms)
+✔ transport errors still fold to RETRY exactly as before (enabled-path behaviour byte-identical) (3202.0326ms)
+✔ success passes through untouched (same object reference, no reshaping) (3422.3499ms)
+✔ end-to-end through the real authority: flag DISABLED → NO_OUTPUT receipt, no candidate, re-enabled path unchanged (8390.4532ms)
+✔ 未匹配路径返回 null (1353.6888ms)
+✔ 匹配路径返回 200 视图，鉴权动作是 run.read，structure 一律 null (824.5938ms)
+✔ environment 取放行回执的最新一条 (712.6971ms)
+✔ 缺 against 抛 CHANGE_REPORT_TARGET_REQUIRED，Run 不存在抛 RUN_NOT_FOUND (766.7085ms)
+✔ 六类变化各一例：只变一类的记录对，报告只归到该类 (4.9393ms)
+✔ changeFactsOf：各类取数来源固定，缺事实如实为 null (0.6774ms)
+✔ changeFactsOf：appId 与 appVersion 都缺时 code 为 null，只有一个缺时照常拼 (0.2247ms)
+✔ 某一侧取不到事实：该类标为不可比较，incomparable 带类名与原因 (0.4753ms)
+✔ 结构与环境随 Run 各自携带：两侧不同各进 classes，一侧缺失进 incomparable (0.2836ms)
+✔ 应用版本不同：报告照常给出，code 类记为变化，不整体拒绝 (0.2117ms)
+✔ hashEqualButNotEquivalent：已知事实全等但存在不可比较项时为真，与内核一致 (0.2848ms)
+✔ matchChangeReportRoute：只认 GET /api/runs/:runId/change-report (0.2162ms)
+✔ 路由成功路径：200 报告，fromRunId/toRunId 与 against 对齐 (0.4704ms)
+✔ 路由缺 against 或 against 为空：CHANGE_REPORT_TARGET_REQUIRED (0.9585ms)
+✔ 路由自己和自己比：CHANGE_REPORT_TARGET_INVALID (0.2706ms)
+✔ 路由未授权：鉴权先于读 Run，错误原样抛出 (0.3061ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:54.869Z","engine":"postgresql","enabled":false}
+✔ developmentDouble=true keeps a launch alive without executionDomain and artifact declarations (3501.6636ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:58.131Z","engine":"postgresql","enabled":false}
+✔ without the development-double marker a missing artifact declaration stays fail-closed (2829.1049ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:01.554Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:34:02.103Z","database":"ecpknw_2b6007751eec2796aa5b642e","storePath":"D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:34:02.858Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:34:02.862Z","source":"exit_scope","runId":"59c5c1c5-32f1-4244-bb64-86438eb043c0","launchId":"worker-59c5c1c5-32f1-4244-bb64-86438eb043c0-677cb56a-eb6a-41c4-9be3-169932dd00c7","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:34:02.865Z","runId":"59c5c1c5-32f1-4244-bb64-86438eb043c0","launchId":"worker-59c5c1c5-32f1-4244-bb64-86438eb043c0-677cb56a-eb6a-41c4-9be3-169932dd00c7","reason":"WORKER_CLEANUP_UNPROVEN:WORKER_TREE_EXIT_UNPROVEN"}
+✔ DSH_DEVELOPMENT_DOUBLE='1' wires the exemption through configureControlService (4600.3552ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:33:57.317Z","engine":"postgresql","enabled":false}
+✔ the child executor runs a real process, seals artifacts and records the process identity (3674.0565ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:01.442Z","engine":"postgresql","enabled":false}
+✔ a child question round-trips through the platform inbox and back over stdio (4176.6968ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:05.160Z","engine":"postgresql","enabled":false}
+✔ cancel terminates the child process tree and only then settles as CANCELLED (3598.8377ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:08.918Z","engine":"postgresql","enabled":false}
+✔ a missing runner fails the launch instead of reporting success (3357.5275ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:12.752Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T12:34:13.237Z","code":"WORKER_TEARDOWN_UNPROVEN","reason":"teardown-unproven"}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:34:13.247Z","source":"exit_scope","runId":"dcd3fc1b-f55c-4d97-86cf-c7d9e5d964cd","launchId":"worker-dcd3fc1b-f55c-4d97-86cf-c7d9e5d964cd-58e1f442-2085-4d3e-b90b-fb829d59dcaf","code":"WORKER_CLEANUP_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:34:13.251Z","runId":"dcd3fc1b-f55c-4d97-86cf-c7d9e5d964cd","launchId":"worker-dcd3fc1b-f55c-4d97-86cf-c7d9e5d964cd-58e1f442-2085-4d3e-b90b-fb829d59dcaf","reason":"WORKER_CLEANUP_UNPROVEN:WORKER_TREE_EXIT_UNPROVEN"}
+✔ a child launch without OS domain supervision or injected proof stays UNKNOWN (4164.0529ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:17.014Z","engine":"postgresql","enabled":false}
+✔ the managed child entrance refuses a plan without an installed-artifact declaration (3962.3259ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:21.821Z","engine":"postgresql","enabled":false}
+✔ a partial artifact declaration cannot verify only the plugins it lists (4797.0957ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:01.341Z","engine":"postgresql","enabled":false}
+✔ run creation freezes declared task topics into clinicalRoleSelection, audited at the boundary (3847.9237ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:04.694Z","engine":"postgresql","enabled":false}
+✔ document types map to role topics through the app-declared clinicalRoleTopicHints (3332.8468ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:08.525Z","engine":"postgresql","enabled":false}
+✔ a succeeded run stores validated role judgments retrievable through the service read API (3836.2588ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:12.402Z","engine":"postgresql","enabled":false}
+✔ malformed role judgments fail the run with a diagnosable reason, never silently trimmed (4062.4849ms)
+✔ collectLivePackages：pageSize=1 跨 101+ 条逐条取全，无 100 条截断 (2.1934ms)
+✔ collectLivePackages：短页即到底，不再多读一页 (0.4027ms)
+✔ collectLivePackages：空 states 不访问 provider，直接返回空数组 (0.203ms)
+✔ collectLivePackages：pageSize 非正整数（0/负数/浮点/NaN）回退 200 (0.4417ms)
+✔ collectLivePackages：不改变传入的 states，provider 收到的是副本 (0.2688ms)
+✔ 成功：锁行复核通过后同步 apply 并以 CAS 记录 effect_result 与 effect_epoch=claim_epoch (10.285ms)
+✔ 过期：租约时刻已过返回 FENCED，零写入且 apply 不执行 (0.2059ms)
+✔ 篡改：epoch/worker/租约缺失/state/预期修订/摘要任一不符都返回 FENCED 且零写入 (0.8869ms)
+✔ 跨租户：org_id 与入参租户不符返回 FENCED，零写入且 apply 不执行 (0.2316ms)
+✔ 重投：同代次已记录非 UNKNOWN 效果时原样返回原结果，不重复 apply、零写入 (0.2395ms)
+✔ UNKNOWN 不能按成功重放：已记录 UNKNOWN 返回 FENCED，零写入且 apply 不执行 (0.1947ms)
+✔ 回滚：apply 抛错原样外抛且不做效果 CAS；CAS 不命中抛 RUN_COMMAND_EFFECT_CAS_MISS (0.7998ms)
+✔ 事务外拒入与缺行：不在事务里抛 RUN_COMMAND_EFFECT_OUTSIDE_TRANSACTION；行缺失返回 FENCED (0.2227ms)
+✔ ① 租户隔离键：commandQueueEnqueue 按租户拆意图键并随行落库，租户只来自入参、不从正文推断 (3252.2685ms)
+✔ ② 重复异摘要拒绝：同意图同 hash DUPLICATE、异 hash CONFLICT 零写入、原行效果 UNKNOWN 重发如实回 UNKNOWN (2813.5836ms)
+✔ ③ 同实体串行：先前未决阻塞后续出队与认领（返回 undefined 非异常），跨实体可认领，结算 DONE 后解除 (3202.9498ms)
+✔ ④ 已成功未 ACK 的过期认领：withCommandEffect 落效果未结算，回收按结果结算 DONE 且不再可认领 (3216.1692ms)
+✔ ⑤ 断连重开：效果随事务提交跨连接保存，重开后回收同样结算 DONE 且不重投 (4408.1944ms)
+✔ 拆分产物按消息字段逐项落位，entityType 固定 run (4.8999ms)
+✔ 同键异摘要：只改 payloadDigest 时 intentKey 不变、intentHash 必变 (0.7179ms)
+✔ 规范固定向量：键与摘要等于约定五元组/六元组规范 JSON 的 sha256 (0.9707ms)
+✔ 跨租户：租户不同则键与摘要都不同 (0.2225ms)
+✔ 跨版本：payloadVersion 不同则键不同 (1.1085ms)
+✔ 跨修订：expectedRevision 不同则键不同，null 与 0 也区分 (0.3107ms)
+✔ 分隔符歧义：字段值含分隔符时按元素编码，换位重排不撞键 (0.167ms)
+✔ 拒前后空白：文本字段带首尾空白视为不同身份，直接拒收不静默 trim (0.5185ms)
+✔ 拒空：租户与四个文本字段空串或纯空白都抛 COMMAND_INTENT_INVALID (0.3982ms)
+✔ 拒非法版本：payloadVersion 必须安全正整数，expectedRevision 必须安全非负整数 (0.4474ms)
+✔ 禁止从 payload 推租户：消息附带指向他租户的 payload 不影响拆分 (0.201ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:19.162Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:23.351Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:26.354Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:29.267Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:32.099Z","engine":"postgresql","enabled":false}
+✔ enqueue is idempotent by key and the message round-trips with its initial state (4265.4525ms)
+✔ due picks only PENDING rows at or before now, oldest first, capped by limit (4215.3741ms)
+✔ claim bumps attempts and epoch, and ack needs the matching epoch (2986.374ms)
+✔ expired claims are reclaimed and a stale epoch can no longer ack or retry (2910.0437ms)
+✔ retry returns to PENDING with backoff until the attempt budget runs out, then DEAD (2824.4256ms)
+✔ 四轴独立读取：只改已查不影响百分比，只改已收才影响百分比 (2.6163ms)
+✔ 未覆盖原因不参与百分比计算，只单独汇总 (0.3078ms)
+✔ 来源未知时分母与百分比为 null，不当作 100% 也不显示 0% (0.2341ms)
+✔ 应收为 0 时分母与百分比为 null (0.1528ms)
+✔ 正常分母按已收除以应收算百分比并保留两位小数 (0.1826ms)
+✔ 百分比为 100 时 complete 为真，99.x 时为假 (0.1756ms)
+✔ uncoveredTotal 为各未覆盖原因条数之和 (0.2538ms)
+✔ 非法轴与非法来源抛 COMPLETENESS_INVALID (2.5672ms)
+✔ 条件全部满足且都带版本时就绪 (0.5759ms)
+✔ 未满足条件被同 id 且带版本的例外覆盖时就绪 (0.3623ms)
+✔ 未满足条件只有同 id 例外才被覆盖，不同 id 的例外无效 (0.3519ms)
+✔ 条件缺版本时不就绪，且 id 进入 missingVersionIds (0.1755ms)
+✔ 例外缺版本时不就绪，且 id 进入 missingVersionIds (1.0487ms)
+✔ all six keys: a valid configuration round-trips unchanged (3.7962ms)
+✔ all six keys: absent configuration yields none of them in the result (0.3127ms)
+✔ directories: an unknown subkey is rejected with the subkey path (1.0965ms)
+✔ directories: a non-object or empty file is rejected at the key path (0.4585ms)
+✔ releaseTier: independence and trackRecordMet are runtime inputs, rejected as unknown keys (4.4882ms)
+✔ releaseTier: an unknown subkey is rejected with the subkey path (0.3593ms)
+✔ releaseTier: a missing or badly typed field is rejected at its path (0.449ms)
+✔ releaseTier: tenantCap is optional and stays absent when omitted (0.2866ms)
+✔ usage: an unknown subkey is rejected with the subkey path (0.3188ms)
+✔ usage: empty, non-string, malformed or duplicated sources are rejected (0.4505ms)
+✔ spotCheck: an unknown subkey is rejected with the subkey path (0.2379ms)
+✔ spotCheck: a missing or empty seed and out-of-range rates are rejected at their path (0.4585ms)
+✔ spotCheck: rateByLevel is optional and stays absent when omitted (0.2203ms)
+✔ an unknown top-level key is still rejected (0.192ms)
+✔ a well-formed descriptor passes validation in both outbound and inbound shapes (2.5319ms)
+✔ missing required fields are reported as INTEGRATION_FIELD_MISSING (0.3647ms)
+✔ outbound and bidirectional connectors require an idempotency key (0.2569ms)
+✔ outbound and bidirectional connectors reject externalConfirmation none (0.2096ms)
+✔ schemaVersion must be a positive integer (0.2655ms)
+✔ clinicalWriteApproved without approved targets is rejected (0.2009ms)
+✔ all problems are returned together in one validation pass (0.195ms)
+✔ read operations are always allowed, even without approved targets or clinical approval (0.3371ms)
+✔ a write to an approved target is allowed (0.2434ms)
+✔ a write to an unapproved target is refused (0.3982ms)
+✔ clinical write stays closed for business connectors without approval, before the target check (0.2381ms)
+✔ a business connector with clinical approval and an approved target may write (0.1506ms)
+✔ 设 1000：耗时 2 秒的命令在约 1 秒被掐断，返回 undefined (1049.4714ms)
+✔ 不设环境变量：默认超时不掐 2 秒的命令（说明缺省不是 1000） (2361.9755ms)
+✔ 不设环境变量：默认 5000 掐断耗时 5.5 秒的命令 (5019.9837ms)
+✔ an unconfigured role falls back to the documented default and says so (1.287ms)
+✔ an explicitly configured role is reported with role-card source (0.2227ms)
+✔ input within budget yields a single unforced segment (1.066ms)
+✔ over-budget input is segmented into contiguous windows covering the full range (0.3237ms)
+✔ a single-policy role over budget is flagged forced without silently splitting (0.1824ms)
+✔ illegal input tokens are rejected with a stable code (0.653ms)
+✔ the budget table round-trips an upsert and a re-upsert (1369.6042ms)
+✔ the budget schema rejects a policy outside the closed enum (636.2213ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:39.309Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:39.803Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:40.278Z","engine":"postgresql","enabled":true}
+✔ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (8580.7332ms)
+✔ ② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒 (1.5004ms)
+✔ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (528.3739ms)
+✔ schema 模式：默认策略返回应用库连接串 + 唯一 options search_path，schema 为 ecctlx_p_ + 24 hex (5.2764ms)
+✔ schema 模式：:memory: 派生 ecctlx_p_mem_<uuid12>_<pid> 随机 schema (2.3812ms)
+✔ clone 模式：EC_TEST_CONTROL_FACADE=clone 回到派生库名，连接串不带 query (2.3303ms)
+✔ clone 模式：EC_TEST_CONTROL_FACADE 非法取值按 schema 处理，不抛错 (2.1044ms)
+✔ 显式绑定：EC_CLINICAL_PG_DB_MAP 命中时结果与原 clone 路径一致 (0.5655ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:39.200Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:39.740Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:44.861Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:49.120Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:55.136Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:59.612Z","engine":"postgresql","enabled":false}
+✔ ① 派生确定性：持久路径稳定库名不带 pid，:memory: 每次随机 (1.704ms)
+✔ ② 同路径写后重开读回：两个不共享的连接命中同一稳定库 (6446.2403ms)
+✔ ③ 不同路径隔离：另一路径的稳定库看不到本路径写入 (9642.4068ms)
+✔ ④ 旧 PID 候选拒绝：在场即要求显式绑定，绝不静默新建 (2783.724ms)
+✔ ⑤ 显式绑定：EC_CLINICAL_PG_DB_MAP 命中旧库；非法名/缺库拒绝 (7562.5233ms)
+✔ ⑥ win32 大小写归一：D:\x 与 d:\x 派生同一稳定库 (0.5953ms)
+✔ ⑦ 非 win32 保持大小写敏感：D:\x 与 d:\x 派生不同库 (0.2364ms)
+✔ ⑧ 同一 path 两次解析一致：resolve 幂等、派生名稳定 (0.2702ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:42.223Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:34:42.833Z","database":"ecpknw_215417abeeb82941169f74cb","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\platform-control-mount-fKjaKJ\\platform\\knowledge.sqlite"}
+✔ the control bundle mounts its tools and service without a worker executor (5188.6641ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:47.609Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:34:48.078Z","database":"ecpknw_94f2830fdfd17d930a0080fe","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\platform-control-config-T3isMY\\platform\\knowledge.sqlite"}
+✔ bundle config is validated and allowedApps restricts the local operator (5207.4579ms)
+✔ 没有任何事实时四轴与 facts 都是空数组 (2.4317ms)
+✔ 四轴取事实中出现过的去重值并升序 (11.1253ms)
+✔ 同一格多条 ACTIVE 事实：active 计数，验证器取并集去重升序 (0.3057ms)
+✔ 同一格混合状态：ACTIVE 与 CANDIDATE 分别计数，验证器只收 ACTIVE 行 (0.1601ms)
+✔ 同一 (插件, 场景族) 跨页集合与 EDC 族：分母为组合数 (0.2008ms)
+✔ 不同 (插件, 场景族) 各自算分母 (0.1657ms)
+✔ 单元没有 ACTIVE 行时不给验证器 (0.1073ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:46.700Z","engine":"postgresql","enabled":false}
+✔ E5：知识服务不可达时覆盖矩阵返回 503 而不是 500 (3623.9799ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:50.333Z","engine":"postgresql","enabled":false}
+✔ 对照：ISSUE_FILTER_REQUIRED 仍映射 400（既有映射未被改坏） (3542.7715ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:52.731Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:56.313Z","engine":"postgresql","enabled":false}
+✔ ① SQLite：甲晚到完成被拒，消息仍归乙；② 乙完成成功；无持有者只完成非 CLAIMED 行 (3382.822ms)
+✔ ③ PG：甲晚到完成被拒、乙完成成功 (3575.7308ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:34:59.412Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: work-run 创建接线场景/风险/幂等键，响应与审计对同一事实可见；默认值按 D20 语义判定 (5618.192ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:04.141Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: 重试入口接线相同参数；重试是新 Run，场景准入与幂等键同样生效 (4467.2149ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:08.644Z","engine":"postgresql","enabled":false}
+✔ D26/service: 重试幂等键跨 Work 去重；重试判定失败不落 Run、审计记录拒绝事实 (4493.5483ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:13.515Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:35:13.991Z","database":"ecpknw_b69650d33a6a9fd99bdaa943","storePath":"D:\\ec-isolated-pg\\run-8f044a4ddd95\\tmp\\platform-control-d26-cordis-CRJIwK\\platform\\knowledge.sqlite"}
+✔ D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参数，对账与冻结清单只读开放 (5430.2692ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:01.087Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:01.752Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"outbox.dead_letter","at":"2026-12-16T12:35:01.880Z","runId":"c131cc79-a7a2-45ce-98a9-ca2d3f9e62fd","code":"APP_RELEASE_NOT_ACTIVE","attempts":2}
+✔ D26/outbox: 对账列出滞留与死信，重复投影按幂等键报告；重放仅限派发授权主体 (4142.8305ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:05.082Z","engine":"postgresql","enabled":false}
+✔ D26/freeze: 候选冻结清单从权威记录生成、可复算、不含密钥；状态变化改变摘要 (3238.6064ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:08.196Z","engine":"postgresql","enabled":false}
+✔ D26/rollback: 默认发布指针回滚只改新 Work 的路由，旧 Run 的冻结引用原样不变 (3373.0748ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:05.057Z","engine":"postgresql","enabled":false}
+✔ audit outlet: switch off writes the exact details object (zero behaviour change) (3231.2151ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:07.820Z","engine":"postgresql","enabled":false}
+✔ audit outlet: switch on replaces protected fields in place, others untouched (2727.4828ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:11.300Z","engine":"postgresql","enabled":false}
+✔ export outlet: switch off exports the stored entry verbatim (3494.9239ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:14.442Z","engine":"postgresql","enabled":false}
+✔ export outlet: switch on redacts protected fields before the export line is chained (3137.788ms)
+✔ log outlet: switch off emits fields unchanged, switch on redacts protected fields (0.8618ms)
+✔ switch: explicit config wins, env var is the fallback, default is off (2.6422ms)
+✔ equal length in place: same length, separators kept, no marker characters added (2.1469ms)
+✔ equal length in place: CJK identifiers stay CJK and keep their length (0.3709ms)
+✔ numbers keep their digit width and sign (0.422ms)
+✔ protected field list matches normalized keys only (0.4919ms)
+✔ log outlet: switch off returns the same value, switch on replaces protected fields only (0.5477ms)
+✔ audit outlet: same replacement rule, wider bounds keep long arrays intact (3.039ms)
+✔ export outlet: enabled by the same switch and protects nested fields (0.5629ms)
+✔ config validation: key closed, boolean required, and deployment config accepts the switch (1.9373ms)
+✔ override caps an A2 policy rule to A1 and records the override basis (1.6706ms)
+✔ override looser than the policy level does not widen the decision (0.2517ms)
+✔ override equal to the policy level leaves the decision unchanged (0.2042ms)
+✔ without an override record the outcome matches a run without the port (1.8195ms)
+✔ an A0 policy rule stays A0 and is not raised by an override (1.0819ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:15.468Z","engine":"postgresql","enabled":false}
+✔ gate passes an operator run.create on the conservative default and audits the approval fact (2.5538ms)
+✔ gate refuses a service run.create without human approval and audits the rejection (0.9233ms)
+✔ gate refuses an action on the forbidden list even with human approval (0.2834ms)
+✔ gate refuses an action outside the approved list (0.2416ms)
+✔ gate refuses when a policy rule switches the action off (A0) and records LEVEL_A0 (0.3955ms)
+✔ gate releases an A2 policy rule with independent evidence even without human approval (0.248ms)
+✔ gate caps an A2 policy rule to A1 without independent evidence and refuses unattended A1 (0.2464ms)
+✔ gate audits a rejected decision before rethrowing an unparsable policy document (0.2163ms)
+✔ auditBasisCodes returns an empty array for non-JSON or non-string-array text (1.0566ms)
+✔ service: an operator-created run writes an accepted run.create decision audit row (4194.8611ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:19.412Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:23.208Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:27.200Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:30.815Z","engine":"postgresql","enabled":false}
+✔ service: a service principal may dispatch an operator-created run and writes the dispatch audit (3485.8806ms)
+✔ service: an operator release approval writes an accepted release.approve decision audit row (4152.5423ms)
+✔ service: a scenario policy that switches run.create off refuses run creation in that scenario (3540.7803ms)
+✔ service: writing a policy with a stale version is refused with DECISION_POLICY_VERSION_STALE (3487.3959ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:34.546Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:39.020Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:43.703Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:48.235Z","engine":"postgresql","enabled":false}
+✔ service: an app-level operator createRun audits run.create and a service principal can dispatch it (4502.8565ms)
+✔ service: a service-principal app-level createRun is refused with a persisted rejected audit and no run row (4365.8839ms)
+✔ service: an operator retry of a terminal run writes its own accepted run.create decision audit (4877.475ms)
+✔ service: a service-principal retry is refused with a persisted rejected audit and no new run row (4218.0252ms)
+✔ 批准写一条 run.create 放行依据，各字段与派发门口径一致 (1191.9978ms)
+✔ 同一包重复通知不写第二条放行依据 (625.6972ms)
+✔ 包没有 runId 时什么都不做 (552.7918ms)
+✔ 包被拒时取消仍在排队的 Run 并记操作审计 (517.672ms)
+✔ 包被拒但 Run 已在运行时不取消，只留一条执行中拒绝审计并返回当前状态 (579.7338ms)
+✔ 到期且 onExpiry=reject 时取消排队中的 Run，原因 DECISION_EXPIRED (1250.5989ms)
+✔ 到期且 onExpiry=hold 时不取消，零写入 (550.502ms)
+✔ 查重只认 rejected=0 的放行依据：同包已有被拒行仍写放行依据 (607.8578ms)
+✔ 端口提供 transaction 时放行依据与操作审计同事务提交 (1265.6219ms)
+✔ tenantId 从入参透传进操作审计，缺省记 default (1430.6247ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:18.753Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:22.150Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:26.107Z","engine":"postgresql","enabled":false}
+✔ compare-and-save lets only the first of two decisions win and reports the loser as CLOSED (3215.5636ms)
+✔ compare-and-save reports a non-terminal concurrent level change as CHANGED without writing (3390.4989ms)
+✔ the due-open page picks up an old open package without a validity and pages by key set (3965.0748ms)
+✔ a corrupt status column is reported as DECISION_PACKAGE_DOCUMENT_INVALID (1038.7936ms)
+✔ opening takes the qualified holders of the post instead of the caller assignees (2.664ms)
+✔ opening escalates to the first level with a qualified holder and records earlier levels (0.5319ms)
+✔ opening with no qualified holder at any level throws NO_QUALIFIED_ROUTE and writes nothing (0.3036ms)
+✔ an explicit manual dispatch keeps the caller assignee (0.4343ms)
+✔ decide, withdraw and reassign refuse an overdue package before the kernel and write nothing (0.9155ms)
+✔ open and decide write the row and the audit inside one transaction (2.8733ms)
+✔ a failing audit rolls the whole transaction back (0.4688ms)
+✔ without compareAndSave the write is re-read and a concurrent change reports CHANGED (0.5296ms)
+✔ audit events carry the package object, evidence, basis, outcome, action, level and actor (0.5384ms)
+✔ advance pages the due candidates by key set when the port offers duePage (17.105ms)
+✔ opening a package inserts a PENDING row and writes an open audit (9.1263ms)
+✔ approving a routed package persists DECIDED with the kernel decision (0.9708ms)
+✔ an actor outside the route is rejected by the kernel code (0.9971ms)
+✔ an expired package cannot be approved and the expiry code passes through (1.1638ms)
+✔ advance escalates one level at a time while the wait times out (0.9989ms)
+✔ advance expires a package when no level has any qualified member (0.4372ms)
+✔ advance leaves a package unchanged while it still waits (0.3274ms)
+✔ manual reassignment pins the assignee and keeps the package open (0.5594ms)
+✔ withdraw closes the package and a later decision is rejected by the kernel (0.6433ms)
+✔ row and package conversion rejects unknown ids, malformed documents and a null run (0.7998ms)
+✔ list authorizes decision.read, returns parsed views and rejects an out-of-range limit (10.9479ms)
+✔ list rejects a malformed stored document with DECISION_PACKAGE_DOCUMENT_INVALID (0.6073ms)
+✔ todo reads the todo of the principal actorId and get rejects an unknown package (0.6617ms)
+✔ open authorizes decision.open and work.read when a workId is given (0.5274ms)
+✔ decide authorizes, calls the kernel and fires onDecided (11.3282ms)
+✔ withdraw and reassign authorize their own actions and change the stored status (5.3631ms)
+✔ openForDecision reuses the open package of the same run instead of opening a second one (8.0718ms)
+✔ openForDecision opens an A1 package with approve/reject options and run evidence (2.1978ms)
+✔ openForDecision falls back to the built-in wait policy and prefers a configured one (0.8262ms)
+✔ advanceDue expires the overdue package and fires onExpired once (1.2967ms)
+✔ a denied authorization stops the method before it touches the store (0.3255ms)
+✖ a decision package round-trips with null work and null validity kept null (3.4577ms)
+✖ saving a decision package updates the mutable columns and reports a missing row as false (1.0766ms)
+✖ the due query returns only expired open packages in valid_until order and honours limit (0.8703ms)
+✖ run listing filters by run while open listing returns only pending and escalated packages (0.7774ms)
+✖ the query filters by run, work, status and assignee with AND stacking and created_at DESC paging (6.8008ms)
+✖ the query rejects windows outside limit 1..200 and offset >= 0 with the offending field (2.3695ms)
+✖ the assignee queue keeps only open packages for that person in earliest-validity order (1.0587ms)
+✔ decision policy resolves all four levels and falls back to the conservative level (1358.4764ms)
+✔ policy lookup prefers the most specific rule and honours version and effective_from (1014.3231ms)
+✔ invalid policy rows are rejected before any write (867.2013ms)
+✔ global stop downgrades A2/A3 to A1 and leaves A0/A1 untouched (AUT-09) (954.9663ms)
+✔ four autonomy decision audit event types are written and searchable by type (AUT-10) (773.6769ms)
+✔ validatePostDirectoryConfig / validateProjectDirectoryConfig：合法通过，非法形状、未知键、空 file 按键路径抛 PLATFORM_CONFIG_INVALID (3.1688ms)
+✔ 岗位条目：过渡源给出条目并带映射 expiresAt（已过期也照常给出），映射没有该岗位返回 undefined，企业源 transitional 为 false (18.4115ms)
+✔ 项目目录：合法解析与加载取值正确，projectId 重复、members 非字符串数组、expiresAt 不可解析抛 PROJECT_DIRECTORY_INVALID，过期后取值全空 (17.5507ms)
+✔ routingInputOf：directory 含本决定岗位、project-owner、platform-owner 三个条目，projectMembers 与 now 如实带入 (8.5277ms)
+✔ qualifiedAssigneesOf：岗位现任 ∩ 项目成员（去重、保持现任顺序），负责人不在成员里不出现，任一来源过期为空 (27.0364ms)
+✔ 与 runtime 内核对拍：有人时 ok 在第 0 级；岗位无人升到 project-owner；过渡映射已过期得到 ROUTE_MANUAL_DISPATCH (21.0331ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:33.594Z","engine":"postgresql","enabled":false}
+✔ 创建门被拒：Run 建成且为 QUEUED，并存在该 Run 的未决决定包 (3888.6057ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:37.055Z","engine":"postgresql","enabled":false}
+✔ 有未决包时 dispatchRun 抛 RUN_DECISION_PENDING，dispatchOutbox 把消息挂起不动 attempts (3475.3499ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:40.545Z","engine":"postgresql","enabled":false}
+✔ 批准未决包：写 run.create 放行依据，再跑 dispatchOutbox 派发成功 (3696.5748ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:44.692Z","engine":"postgresql","enabled":false}
+✔ 拒绝未决包：Run 变 CANCELLED，原因 DECISION_PACKAGE_REJECTED (4038.8703ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:48.533Z","engine":"postgresql","enabled":false}
+✔ 等待策略 onExpiry=reject 的包到期：Run 取消，原因 DECISION_EXPIRED (5107.1471ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:53.401Z","engine":"postgresql","enabled":false}
+✔ 创建门与派发门先后被拒：该 Run 的未决包只有一个 (3756.5018ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:57.671Z","engine":"postgresql","enabled":false}
+✔ 全局停止激活：dispatchOutbox 不认领，直接 dispatchRun 记 DEAD，解除后回到 PENDING (4191.4419ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:02.284Z","engine":"postgresql","enabled":false}
+✔ 全局停止激活：pumpFormations 不派新步 (4528.9861ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:38.879Z","engine":"postgresql","enabled":false}
+✔ R2: two projects, two identities — scope resolved server-side before lists, cross-page queries, search and direct access (4173.0038ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:43.338Z","engine":"postgresql","enabled":false}
+✔ R2: per-project catalog paginates only creatable releases and ships bounded summaries, never unselected views (7728.9698ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:50.178Z","engine":"postgresql","enabled":false}
+✔ R6: a revoked version can never become default; revocation, default switch and rollback are distinct writes (3469.4112ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:54.127Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:54.695Z","engine":"postgresql","enabled":false}
+✔ W2: a form seen before a concurrent default switch conflicts and writes nothing; pointer persists across restart (4322.2067ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:58.839Z","engine":"postgresql","enabled":false}
+✔ W2: /api/workbench ships bounded app summaries; catalog and default-release are first-class routes (4654.6202ms)
+✔ 缺陷登记幂等：同编号重复登记只保留首次，读回字段一致 (1154.9085ms)
+✔ 缺陷登记非法输入零写入：根因结论空、状态越界、复现引用含非字符串 (574.6165ms)
+✔ 缺陷台账可查询：按编号取单条、全量按编号稳定排序、未登记返回 undefined (553.285ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:43.495Z","engine":"postgresql","enabled":false}
+✔ HTTP 缺陷台账：登记 201 → 幂等重放 200 → 清单/单条可查 → 非登记岗 403、可读岗 200 (4465.2766ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:47.281Z","engine":"postgresql","enabled":false}
+✔ 服务面 recordDefect：登记写审计，幂等重放不重复写审计 (3639.2106ms)
+✔ 同样输入得到稳定的候选 ID，不同来源得到不同 ID (7.7422ms)
+✔ 发现键或责任岗位为空即拒绝提名 (0.7196ms)
+✔ 验证人岗位与责任岗位相同即拒绝（自证无效） (0.3902ms)
+✔ 备注为空即拒绝验证 (0.2048ms)
+✔ 验证通过后进入责任岗位预检清单且不出现在其他岗位，按接受时间升序 (1.3129ms)
+✔ 被拒后无清单条目：类型上传不进来，运行时也排除 (0.2595ms)
+✔ 端到端：一条 QC 发现经提议与验证进入后续 Run 责任岗位的预检清单 (0.3661ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:53.948Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:58.250Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:35:59.384Z","engine":"postgresql","enabled":false}
+✔ W4/R5: only sealed deliverables can request a review, and the request freezes a server-built immutable manifest (9447.9413ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:03.375Z","engine":"postgresql","enabled":false}
+✔ W4/R5: a decision binds the exact target digest — wrong or missing target never takes effect, and only one decision wins (4781.4603ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:09.216Z","engine":"postgresql","enabled":false}
+✔ W4/R5: audit traces a decision back to the exact artifact digests it judged (5393.5493ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:14.020Z","engine":"postgresql","enabled":false}
+✔ W4/R5: an approval never carries over to a different deliverable manifest (5355.1783ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:19.192Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:20.123Z","engine":"postgresql","enabled":false}
+✔ W4/R5: legacy run-only records keep their existing facts and never match a manifest (5319.1352ms)
+[pg-budget] databases=39 growthBytes=2792890368 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:25.309Z","engine":"postgresql","enabled":false}
+✔ DVP sealing requires human approval of the exact deliverable manifest (5663.0543ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:30.959Z","engine":"postgresql","enabled":false}
+✔ W4/R5: execution, sealing and review stay three separate displays (5566.5879ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:35.596Z","engine":"postgresql","enabled":false}
+✔ W4/R5: the decision API requires the bound target digest and keeps honest status codes (4838.4125ms)
+✔ 未匹配路径返回 null，匹配路径返回 { status, body } (1336.7816ms)
+✔ facts.get 逐轴完备性，响应不含总体结论字段 (631.3477ms)
+✔ byAxis 缺 state 抛 DELIVERY_FACT_QUERY_INVALID，给 state 时返回分页 (685.0461ms)
+✔ fromPackageGet 只映射 packageId 与 state，未命中保持 undefined (0.4585ms)
+✔ 四轴各自录入后分别查询，四轴各是各的值 (1536.3718ms)
+✔ 只录一轴时其余三轴缺省，完备性只对已录轴为 true (555.7479ms)
+✔ QC/UAT 通过、临床批准未提交、受众发布未录可表示，且视图没有总体结论字段 (609.3777ms)
+✔ 非法取值被拒且零写入 (653.0731ms)
+✔ 写一个轴不读取也不改动其他轴 (499.5455ms)
+✔ 历史逐条追加，序号在同一包同一轴内从 1 递增 (659.1228ms)
+✔ 包不存在：读与写都抛 DELIVERY_PACKAGE_NOT_FOUND 且零写入 (740.5137ms)
+✔ 按轴与状态列包：只列该轴该状态的包，分页总数是窗口前命中数 (854.2643ms)
+✔ 撤回或已替代的包拒绝写入四轴事实，读取照常 (1530.4021ms)
+✔ 终态包的历史事实仍可读，只是不能再写 (662.2443ms)
+✔ byAxis 的状态按该轴枚举校验，非法状态报 DELIVERY_FACT_INVALID (747.2937ms)
+✔ matchDeliveryFactsRoute：方法与路径分段决定 op，非本路由返回 null (0.4458ms)
+✔ 路由透传：PUT 分轴录入、GET 四轴视图、GET 按轴列包，错误按例外表映射 (985.8679ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:05.345Z","engine":"postgresql","enabled":false}
+✔ sealing freezes artifact digests and the honest review snapshot, then deliver and receive are separate facts (4761.6419ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:10.628Z","engine":"postgresql","enabled":false}
+✔ a run without sealed artifacts cannot be sealed into a delivery package (4774.7351ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:15.035Z","engine":"postgresql","enabled":false}
+✔ same-Work supersession is DLV-01 versioned: a same-name seal replaces the live predecessor (4944.124ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:20.195Z","engine":"postgresql","enabled":false}
+✔ withdrawal demands a reason, CAS rejects a stale revision, and archived Works cannot seal (4900.5843ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:26.028Z","engine":"postgresql","enabled":false}
+✔ a run from another Work cannot be sealed into this Work, and a service principal is denied (5857.1152ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:31.518Z","engine":"postgresql","enabled":false}
+✔ the HTTP surface addresses the exact package resources and keeps honest status codes (5617.533ms)
+✔ IDN-03 目录快照解析：合法快照通过，缺 source、坏时间、重复成员、未知 state 逐项报原因码 (19.4389ms)
+✔ IDN-03 首次同步把 active 成员写成 granted (1080.41ms)
+✔ IDN-03 成员改为 revoked 后同步写出撤权，assertMembershipActive 抛 ACCESS_REVOKED (437.8643ms)
+✔ IDN-03 同样快照重复同步幂等，事件总数不变 (613.8689ms)
+✔ IDN-03 成员从快照消失不产生事件（目录没列不等于撤权） (835.3479ms)
+✔ IDN-03 重新 active 后写出 granted，assertMembershipActive 恢复不抛 (920.9618ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:09.035Z","engine":"postgresql","enabled":false}
+✔ D14: dispatch selects the executor registered for the closure and records the assembly as launch evidence (5047.1234ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:13.859Z","engine":"postgresql","enabled":false}
+✔ D14: upgrading an unrelated installed plugin does not move the ownership release or closure digest (4843.2991ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:18.449Z","engine":"postgresql","enabled":false}
+✔ D14: an artifact mismatch or a missing provider refuses dispatch before any claim (4570.0293ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:23.027Z","engine":"postgresql","enabled":false}
+✔ D14: a current-authorization recheck failure refuses dispatch and leaves the Run QUEUED (4683.0627ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:13.083Z","engine":"postgresql","enabled":false}
+✔ DP07: concurrent dispatchers with the same revision spawn exactly one worker (4387.3811ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:17.498Z","engine":"postgresql","enabled":false}
+✔ DP07: a bound run cannot be dispatched again even with its current revision (4331.1059ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:21.991Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:36:22.129Z","source":"dispatch_unconfirmed","runId":"76b2af0f-5b0b-4cf1-9513-4626ce7d9023","launchId":"worker-76b2af0f-5b0b-4cf1-9513-4626ce7d9023-c5b8c023-49ee-48fd-b925-39acb520f688","reason":"DISPATCH_RESPONSE_UNCONFIRMED:WORKER_TEMPORARY"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:36:22.134Z","runId":"76b2af0f-5b0b-4cf1-9513-4626ce7d9023","launchId":"worker-76b2af0f-5b0b-4cf1-9513-4626ce7d9023-c5b8c023-49ee-48fd-b925-39acb520f688","reason":"DISPATCH_RESPONSE_UNCONFIRMED:WORKER_TEMPORARY"}
+✔ DP07/B02: ambiguous dispatch becomes UNKNOWN without redispatch or new durable work (4569.9892ms)
+✖ a first-run doctor reports warnings but no failure (1512.9281ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:30.609Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:31.126Z","engine":"postgresql","enabled":false}
+✖ an existing store is checked for identity, integrity and facts (6133.0506ms)
+✔ worker configuration problems are reported as failures, not hidden (1056.4516ms)
+✔ supervisor control file exposes live accounting and accepts a restart-style takeover (1587.1383ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:32.188Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:36:32.444Z","source":"host_restarted","runId":"acc2f7b1-2f0a-4def-8cc2-941e622d0e26","launchId":"worker-acc2f7b1-2f0a-4def-8cc2-941e622d0e26-manual"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:36:32.448Z","runId":"acc2f7b1-2f0a-4def-8cc2-941e622d0e26","launchId":"worker-acc2f7b1-2f0a-4def-8cc2-941e622d0e26-manual","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ reconcileOrphans reads the control file: drained settles by evidence, alive stays RUNNING (5463.7045ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:36.650Z","engine":"postgresql","enabled":false}
+✔ operator takeover: drained settles by evidence; alive honors terminate-file; unbound refuses (4769.4109ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:42.044Z","engine":"postgresql","enabled":false}
+✔ cancel-requested takeover settles CANCELLED, and the HTTP evidence route reflects state (4879.8181ms)
+✔ 逐票分类表按类别分组 (2.6235ms)
+✔ 机器类凭确定性回执自决：摘要可复算，回执不符或错绑则失败 (0.686ms)
+✔ 签署类代理主体被拒，具名签署人通过 (1.019ms)
+✔ 机器类票不接受人工签署 (0.2565ms)
+✔ 缺 class、类别与签署声明矛盾都记 problem (0.3617ms)
+✔ default-pointer 在门禁判定前做分类校验，有 problem 即拒绝置指针 (0.666ms)
+✔ 缺回归通过记录即拒（APP_UPGRADE_GATE_BLOCKED） (34.7527ms)
+✔ 回归记录 releaseDigest 不同也按未通过拒 (0.4479ms)
+✔ 缺回退演练记录即拒 (0.2633ms)
+✔ 回归与 30 天内可回退演练齐全时放行 (0.1434ms)
+✔ 回退演练超过 30 天即拒 (0.216ms)
+✔ 默认指针：升级门禁被拒时不改指针并写审计，证据齐全才放行 (0.6365ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:39.594Z","engine":"postgresql","enabled":false}
+✔ HTTP 记录路由：回归与回退演练写入台账并各写一条审计 (4651.6906ms)
+✔ CLI：证据齐全退出 0，缺回归退出 2 (1675.7422ms)
+✔ 无双写成立：接管后无 ENQUEUED 且库行数等于确认数 (0.9813ms)
+✔ 无双写不成立：接管后出现成功写，或库行数对不上确认数 (0.1716ms)
+✔ 丢写计数：确认数减库行数，杀进程未丢为 0 (0.0885ms)
+✔ verdict：checks 全真才 PASS，任一为假或缺 checks 为 FAIL (0.1347ms)
+✔ handoff 核查：缺行、reason 不符、epoch 增量不为 1 都不通过 (0.2108ms)
+✔ fenced 统计：尝试数、被拒数与错误码去重集合 (1.0549ms)
+✔ replay 统计：两遍入队计数、库行数与回执第二遍不再落行 (0.3291ms)
+✔ buildEvidence：证据级别、未批准阈值、固定缺口与 verdict 一体产出 (0.2342ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:40.422Z","engine":"postgresql","enabled":false}
+✔ config.assetAdmission reaches the service and refuses an unapproved asset (4676.7112ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:44.347Z","engine":"postgresql","enabled":false}
+✔ without config.assetAdmission the service keeps prior behavior (admit all) (4095.714ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:42.621Z","engine":"postgresql","enabled":false}
+✔ an APPROVED, in-region, allowed-provider model asset is admitted (4608.0968ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:47.456Z","engine":"postgresql","enabled":false}
+✔ an unapproved asset is refused with ASSET_NOT_APPROVED (4749.7372ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:51.564Z","engine":"postgresql","enabled":false}
+✔ an asset in another region is refused with ASSET_REGION_MISMATCH (4167.7243ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:55.677Z","engine":"postgresql","enabled":false}
+✔ an asset from a disallowed provider is refused with ASSET_PROVIDER_NOT_ALLOWED (4047.4776ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:59.333Z","engine":"postgresql","enabled":false}
+✔ an unregistered asset is refused with ASSET_CATALOG_NOT_FOUND (3615.5791ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:02.721Z","engine":"postgresql","enabled":false}
+✔ without assetAdmission the resolved route keeps prior behavior (admit all) (3473.0095ms)
+✔ ENT-04：影响清单形状非法时拒绝登记（非法 kind / 非数组 / 空 id） (8.4236ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:47.570Z","engine":"postgresql","enabled":false}
+✔ ENT-04：退役资产时逐项处置——停止在途 Run、清缓存、记待重做 (5176.6525ms)
+✔ 非法连接声明在登记边界被拒，且零写入 (1331.385ms)
+✔ Run 入队后记 QUEUED，入队本身不是外部成功 (681.3144ms)
+✔ 外部回执把 QUEUED 推进为 CONFIRMED，重复回执幂等 (513.0461ms)
+✔ 人工对账推进为 RECONCILED，且不允许对未知键对账 (615.8704ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:52.345Z","engine":"postgresql","enabled":false}
+✔ POST /api/integration/connectors 登记，GET 查询返回登记行 (4841.0572ms)
+✔ 台账落 kind 与获准目标：登记后 get/list 读回逐字段相等，无 kind 行读回 undefined 与空清单 (779.6036ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:36:56.846Z","engine":"postgresql","enabled":false}
+✔ 设置入队钩子后，服务创建 Run 会收到该 Run 记录 (3577.789ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:00.524Z","engine":"postgresql","enabled":false}
+✔ 未设置入队钩子时，服务创建 Run 不抛错 (3823.6588ms)
+✔ 兼容窗内放行路径不变：判定成功、回执照常落库 (1777.4576ms)
+✔ 窗已过被拒：复用 GATES_FAILED 码，原因可读且不落回执 (930.3397ms)
+✔ 已撤销窗被拒：同样复用 GATES_FAILED 码 (881.9037ms)
+✔ 查无登记窗被拒：复用 GATES_MISSING 码；不传 compatWindow 时保持既有逻辑 (845.7119ms)
+✔ 阶梯可重放：第二遍应用不报错，账本仍是 11 级 (58.9461ms)
+✔ 四张登记表由阶梯建出，且模块 DDL 重复执行无副作用 (11.3057ms)
+✔ ENT-01 租户目录：登记、版本 CAS 变更、停用过滤、重复登记拒绝 (17.46ms)
+✔ ENT-04 资产目录：登记/批准/准入拒绝/退役后不可再批准 (17.2368ms)
+✔ ENT-06 SLO：配置解析、登记表读出、面板在无目标/有目标两种口径下都不冒充达标 (8.6295ms)
+✔ ENT-08 兼容窗：窗内允许旧版本、窗外与撤销均拒绝 (5.6575ms)
+✔ ENT-08 分批发布：观察期未满 HOLD、越线 PAUSE、预算耗尽 ROLLBACK、全过 ADVANCE (8.629ms)
+✔ 企业装配：缺 audience / idpUrl / revocationUrl 任一项都拒绝启动 (1.5323ms)
+✔ 企业装配：启动取不到签发方密钥即失败 (48.4097ms)
+✔ 企业装配：启动取不到吊销快照即失败 (2.8133ms)
+✔ 企业装配：轮换后新密钥签的断言通过，旧密钥签的被拒；刷新失败不清空现有密钥 (53.2909ms)
+✔ 企业装配：吊销清单命中（assertionId 或主体三元组）即拒 (3.909ms)
+✔ 企业装配：未给白名单时取签发方返回的 issuer；不在白名单的签发方被拒 (3.9914ms)
+✔ 第 11 级阶梯可重放：第二遍应用不报错，账本 11 级 (49.5864ms)
+✔ ENT-02/03 五张表由阶梯建出，模块 DDL 重复执行无副作用 (10.9192ms)
+✔ 两套 PG schema 的新表列集合一致（control-schema.sql 与 schema-ladder.sql） (7.4045ms)
+✔ ENT-02 唯一权威写者冲突拒绝、备用节点切换、跨区副本无权利拒绝 (43.5669ms)
+✔ ENT-03 多维配额扣减/超限背压、关键调用不被阻断、公平调度 (51.6518ms)
+✔ blocking 且 attempts=2：返回 1 条，步骤被置 DEGRADED 并记兜底去向 (9.1411ms)
+✔ business-ruling 且 attempts=99：无轮次上限，返回空数组且不写步骤 (0.4436ms)
+✔ 无级别步骤：返回空数组且不写步骤 (0.2634ms)
+✔ 队形不存在：返回空数组且不写步骤 (0.1632ms)
+✔ 队形泵：超轮次步骤转降级并留一条 FORMATION_STEP_EXHAUSTED 审计 (2.7251ms)
+✔ 注入 escalationLevels：指定步骤落库带级别，其他步骤无该键 (8.6722ms)
+✔ 不传 escalationLevels：所有步骤都无级别键（既有行为不变） (0.6657ms)
+✔ 注入未知步骤号：不报错，该键不落库 (0.498ms)
+✔ 服务入口 start 透传 escalationLevels：指定步骤落库带级别，其他步骤无该键 (8.6829ms)
+✔ 五级顺序与数量与架构表一致 (2.6331ms)
+✔ 轮次上限逐个为 2 / 2 / 1 / 1 / null (0.3015ms)
+✔ 阻断：attempts=1 继续重试，attempts=2 转兜底 (0.2767ms)
+✔ 重要：与阻断同为上限 2 (0.17ms)
+✔ 供稿岗位意见对立：attempts=1 即转兜底 (0.2017ms)
+✔ 生产者与复核者僵局：上限 1，兜底带双方证据 (0.1434ms)
+✔ 业务裁定：无上限，attempts=99 仍继续重试 (0.1442ms)
+✔ 未知级别：三个查询函数都返回 undefined (0.1432ms)
+✔ 非法 attempts：负数、小数、NaN 都返回 undefined (0.1869ms)
+✔ 无级别步骤 attempts=5 仍被认领（既有行为不变） (7.8225ms)
+✔ blocking 级别 attempts=2 报超限，兜底为 mark-not-qc-passed (0.2546ms)
+✔ contributor-conflict 级别 attempts=1 即超限 (0.2168ms)
+✔ business-ruling 级别 attempts=99 永不超限 (0.438ms)
+✔ 超限步骤在 launchReadySteps 里被跳过，不产生新 runId (0.2938ms)
+✔ escalationLevel 经步骤行往返保持 (0.3974ms)
+✔ a well-formed blind-paired holdout set passes validation (2.6403ms)
+✔ an empty set is rejected as EVALUATION_SET_EMPTY (0.324ms)
+✔ a case with a foreign role or scenario is rejected as ROLE_SCENARIO_MISMATCH (0.2815ms)
+✔ a case without a scoring master reference is rejected as KEY_MISSING (0.3504ms)
+✔ a case whose scoringKeyRef field is absent (JSON input) is KEY_MISSING, not a TypeError (2.1561ms)
+✔ a holdout id pointing at no case is rejected as HOLDOUT_UNKNOWN (0.3425ms)
+✔ an unpaired holdout or a pair pointing at a missing case is rejected as BLIND_PAIR_INCOMPLETE (1.1346ms)
+✔ a holdout case seen during training or development is rejected as HOLDOUT_LEAK (0.3869ms)
+✔ a draft set never promotes (0.5964ms)
+✔ insufficient samples keep the role at its current tier (EVALUATION_LOW_SAMPLE) (0.4592ms)
+✔ a holdout case missing either arm is EVALUATION_HOLDOUT_UNPAIRED (0.2302ms)
+✔ a pass rate below the threshold blocks promotion (EVALUATION_BELOW_THRESHOLD) (0.1748ms)
+✔ a passing promotion reports the pass rate rounded to four decimals and the sample count (0.1562ms)
+✔ duplicate runs for the same case and arm count only once, and foreign runs never count (0.1579ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:03.843Z","engine":"postgresql","enabled":false}
+✔ deterministic checks evaluate from run records only, with no expert gold set (E2-1) (4109.495ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:07.656Z","engine":"postgresql","enabled":false}
+✔ evaluation sets and runs are served over HTTP (E2-1) (3966.2846ms)
+✔ the native job supervisor reports the OS domain accounting for a real process tree (1447.9421ms)
+✔ the supervisor starts its target when the control path exceeds MAX_PATH (1212.0799ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:07.315Z","engine":"postgresql","enabled":false}
+✔ the child executor settles only after the OS proves the whole domain stopped (6885.0318ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:14.877Z","engine":"postgresql","enabled":false}
+✔ a declared execution domain without a helper refuses the launch before anything starts (5035.3882ms)
+✔ the packaged helper path is the reproducible build output (0.5028ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:04.781Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:08.212Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:12.874Z","engine":"postgresql","enabled":false}
+✔ exit evidence round-trips with the three-state process tree column (3122.0652ms)
+✔ putting the same launch id overwrites the row instead of adding a second one (3423.2289ms)
+✔ run listing returns only that run in observed_at order (4667.0416ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:08.076Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"exit_scope_development_double_exempt","at":"2026-12-16T12:37:08.335Z","runId":"88506351-720f-4c99-9406-22279b1284d7","launchId":"worker-88506351-720f-4c99-9406-22279b1284d7-72589338-835a-4eb6-8c52-3e3d3f62b05c"}
+✔ W6 豁免：developmentDouble=true + required + runtime-process scope → 正常终态，不落 UNKNOWN (4177.6951ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:12.823Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:37:13.059Z","source":"exit_scope","runId":"87d26318-ed10-43f2-a5c6-7ba6bde450cf","launchId":"worker-87d26318-ed10-43f2-a5c6-7ba6bde450cf-5494604b-7539-4535-94f4-d9075a00b490","code":"EXIT_SCOPE_INSUFFICIENT"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:37:13.068Z","runId":"87d26318-ed10-43f2-a5c6-7ba6bde450cf","launchId":"worker-87d26318-ed10-43f2-a5c6-7ba6bde450cf-5494604b-7539-4535-94f4-d9075a00b490","reason":"EXIT_SCOPE_INSUFFICIENT:"}
+✔ W6 基线：developmentDouble=false（缺省）+ required + runtime-process scope → 仍 UNKNOWN（EXIT_SCOPE_INSUFFICIENT） (4726.4322ms)
+✔ 三类收益分开立项：封闭枚举与 KNOWLEDGE 实验带锁版本通过校验 (2.9935ms)
+✔ 留出集必须非空、标记 HELDOUT 且可配对 (0.5839ms)
+✔ 评分母本只记引用与摘要，缺摘要即不立项 (0.2807ms)
+✔ KNOWLEDGE 实验必须锁同底座与知识版本 (0.226ms)
+✔ 训练/开发看过的样本进入留出集：拒绝立项并列出泄漏项 (0.4423ms)
+✔ 换模型必须另开实验：同一实验改底座被拒，新实验可换底座 (0.4926ms)
+✔ 按锁定的底座版本与知识版本只读复算：按版本筛、同用例同臂只算一次、不重跑训练 (0.4101ms)
+✔ 复算入口只对 KNOWLEDGE 锁生效：版本不符与非 KNOWLEDGE 实验各自给码，无样本不伪装 0 (0.3221ms)
+✔ §12 六类四十条在目录中都有对应条目 (1.9332ms)
+✔ catalog fault codes are unique (0.311ms)
+✔ every catalog entry has disposition, result category and break mechanism (0.3342ms)
+✔ seeding is idempotent and the §12 codes are queryable (1609.1288ms)
+✔ PG 控制库 seed 同样幂等：二次新增 0、表内条数等于目录条数 (745.224ms)
+✔ FAL-07 到期按等待策略处置：转 EXPIRED、人工批准被拦，不触发任何通过 (10.2283ms)
+✔ FAL-07 到期回写：reject 取消排队 Run，hold 零写入，两条路都不写放行依据 (0.7913ms)
+✔ FAL-07 无合格对象时逐级升级，最高级仍无对象转到期处置（不通过） (1.3008ms)
+✔ FAL-07 等待窗口内不判定，挂起时长由 DECISION_PARK_MS 给定 (0.6875ms)
+[pg-budget] databases=42 growthBytes=3149934592 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:27.282Z","engine":"postgresql","enabled":false}
+✔ FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交付包与接收者，并落撤回水位 (17083.6455ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:43.185Z","engine":"postgresql","enabled":false}
+✔ FAL-10：未撤回的发布影响面为空，交付出口不受撤回水位影响 (14258.1449ms)
+✔ FAL-02 正常完成保持 COMPLETED (1.7834ms)
+✔ FAL-02 空回复 / 截断落 FAILED 且带稳定原因码 (0.281ms)
+✔ FAL-02 失败交接可读且非空 (0.4986ms)
+✔ FAL-04 命中注入写法的输入被隔离并标规则名 (0.5563ms)
+✔ FAL-04 干净知识正文原样放行 (0.3103ms)
+✔ FAL-04 英文注入写法大小写不敏感命中 (0.2598ms)
+✔ FAL-06 schema 版本一致放行、不一致拒收 (0.7224ms)
+✔ FAL-06 来源修订过期判定 (0.201ms)
+✔ FAL-06 复核结论对应修订漂移即作废 (1.0852ms)
+✔ FAL-08 来源新版写失效行并留审计 (0.6705ms)
+✔ FAL-08 改范围 / 强制失效各自留审计；已失效如实返回 (0.2316ms)
+✔ FAL-08 无放行依据时被拒；清单外事件入参非法 (0.2311ms)
+✔ FAL-12 未超上限指数退避，超出上限记 MODEL_GATEWAY_UNAVAILABLE (0.2868ms)
+✔ FAL-12 未显式指定或指定的备选模型不符即拦住换模型 (0.3577ms)
+✔ 跨区屏障：同进程装配默认端口，未注入即维持既有行为 (0.1763ms)
+✔ 跨区屏障：远程服务或装配异常不阻断启动 (0.1441ms)
+✔ catalog seeds and is readable back by code (FAL-01) (1529.3459ms)
+✔ an un-catalogued code returns undefined — contract missing (FAL-01) (600.1698ms)
+✔ seeding twice is idempotent (632.9316ms)
+✔ attempts=0 → retry (FAL-05 retry-once first branch) (1.2733ms)
+✔ attempts=1 with a degradable role → degrade to that role (0.2412ms)
+✔ attempts=1 without a degradable role → mark-not-qc-passed (0.1771ms)
+✔ isStepTimedOut honours the boundary and disables non-positive timeouts (0.1769ms)
+✔ every wait point has an exit and a break mechanism; lookup works (FAL-01) (0.2383ms)
+✔ the catalog covers registered codes and reports which category is thin (0.478ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:21.072Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:21.572Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:22.298Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:37:22.317Z","source":"host_restarted","runId":"ed3e1b2d-43fd-4693-b84e-bf4a22e7376b","launchId":"worker-ed3e1b2d-43fd-4693-b84e-bf4a22e7376b-159a8688-8691-4b6e-ad8e-94e8e255df4b"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:37:22.330Z","runId":"ed3e1b2d-43fd-4693-b84e-bf4a22e7376b","launchId":"worker-ed3e1b2d-43fd-4693-b84e-bf4a22e7376b-159a8688-8691-4b6e-ad8e-94e8e255df4b","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+[D21 control-restart] 6 events in order: process #1: dispatch → STARTING; attempt STARTING | process #1: stopped (worker outcome never observed) | process #2: started | process #2: reconcileOrphans → failed=1 | run → UNKNOWN; attempt → UNKNOWN | process #2: dispatchQueued → 0 dispatched; launches=0
+✔ D21-RESTART-01: restart reconciliation moves open attempts/runs to UNKNOWN and never re-sends (5510.8168ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:21.679Z","engine":"postgresql","enabled":false}
+[D21 credential-expired] 3 events in order: lease resolved from clock (issued one TTL ago) | dispatch → WORKER_CREDENTIAL_EXPIRED | run → FAILED; attempt → FAILED
+✔ D21-CRED-01: a lease whose TTL has elapsed is refused before spawn and settles as a diagnostic failure (4928.4684ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:25.863Z","engine":"postgresql","enabled":false}
+[D21 credential-inside-ttl] 3 events in order: lease resolved from clock (issued now, inside TTL) | dispatch → WORKER_CREDENTIAL_NOT_ALLOWLISTED | run → FAILED; attempt → FAILED
+✔ D21-CRED-02: TTL check is the discriminator — the same lease shape passes it inside the TTL and is refused by the allowlist gate (4223.3787ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:29.865Z","engine":"postgresql","enabled":false}
+[D21 credential-expiry-precedence] 2 events in order: lease resolved from clock (issued one TTL ago) | dispatch → WORKER_CREDENTIAL_EXPIRED
+✔ D21-CRED-03: with an identical non-allowlisted lease, only clock advance decides the code (EXPIRED outranks the allowlist) (3860.4844ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:23.191Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:23.694Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T12:37:23.932Z","source":"exit_scope","runId":"0d7c3722-6556-48fc-92c8-667ab931f2f7","launchId":"worker-0d7c3722-6556-48fc-92c8-667ab931f2f7-e727e028-2355-485f-b80c-98c9c60b7d96","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:37:23.936Z","runId":"0d7c3722-6556-48fc-92c8-667ab931f2f7","launchId":"worker-0d7c3722-6556-48fc-92c8-667ab931f2f7-e727e028-2355-485f-b80c-98c9c60b7d96","reason":"WORKER_EXIT_UNPROVEN:WORKER_EXIT_UNPROVEN"}
+[D21 exit-evidence-missing] 6 events in order: dispatch → outcome without exit proof | run → UNKNOWN; attempt → UNKNOWN | cancel(UNKNOWN) → RUN_TERMINAL | reconcile(QUEUED) → RUN_NOT_UNKNOWN | reconcile(STARTING) → RUN_NOT_UNKNOWN | reconcile(UNKNOWN) → state stays UNKNOWN
+✔ D21-EXIT-01: missing exit proof keeps UNKNOWN, refuses cancel into CANCELLED, and reconciliation rejects non-UNKNOWN runs (4713.2203ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:28.701Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:29.100Z","engine":"postgresql","enabled":false}
+[D21 resource-conflict] 9 events in order: run QUEUED; two dispatchers observe it | dispatch outcomes → FULFILLED, RUN_DISPATCH_IN_PROGRESS | claim acquired by launch-owner | second claim for the same run refused | release by a non-owner leaves the claim held | owner release frees the slot | short-lived claim acquired | claim still held before its TTL | expired claim can be taken again
+✔ D21-CONFLICT-01: concurrent dispatch of one run spawns once; the loser is refused by the dispatch claim (5435.8726ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:29.932Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:30.543Z","engine":"postgresql","enabled":false}
+[D21 revocation-mid-run] 10 events in order: in-flight dispatch → STARTING | question pending | directory revoked | run.input → PLATFORM_PROJECT_ACCESS_DENIED | run.answer → PLATFORM_PROJECT_ACCESS_DENIED | artifact.download → PLATFORM_PROJECT_ACCESS_DENIED | dispatch B → PLATFORM_PROJECT_ACCESS_DENIED | run A after revocation → STARTING (no fabricated cancel) | cancel intent → PLATFORM_PROJECT_ACCESS_DENIED (no effects) | run A → STARTING; attempt unchanged; interaction PENDING
+✔ D21-REV-01: mid-run revocation denies new input/answer/download/cancel, blocks dispatch, and never fabricates a cancel (5132.6067ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:34.815Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:35.329Z","engine":"postgresql","enabled":false}
+[D21 revocation-source-unavailable] 5 events in order: revocation source unavailable | run.input → PLATFORM_PROJECT_ACCESS_DENIED | work.list → IDENTITY_DIRECTORY_UNAVAILABLE | dispatch → PLATFORM_PROJECT_ACCESS_DENIED | run stays QUEUED
+✔ D21-REV-02: a revocation source that cannot answer is a denial (no silent allow, no local fallback) (4536.5635ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:35.538Z","engine":"postgresql","enabled":false}
+✔ app-contributed findings persist with stable keys and drive key-aligned diffs (E1-4) (5037.5737ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:39.623Z","engine":"postgresql","enabled":false}
+✔ a malformed findings contribution fails the run instead of being silently trimmed (3743.3374ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:43.809Z","engine":"postgresql","enabled":false}
+✔ a descriptor with malformed result views is refused at registration (E1-5) (3803.6495ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:47.201Z","engine":"postgresql","enabled":false}
+✔ cross-app and cross-version diffs are declared incomparable, not guessed (4001.8036ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:51.783Z","engine":"postgresql","enabled":false}
+✔ the HTTP surface exposes findings and the key-aligned diff (4580.5339ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:35.506Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:39.003Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:43.091Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:46.324Z","engine":"postgresql","enabled":false}
+✔ attempts round-trip with unsettled nulls and list by step_id then attempt (4538.3971ms)
+✔ settling an attempt succeeds once and a second settlement is refused (3448.4812ms)
+✔ a duplicate (formation, step, attempt) is rejected by the primary key (4084.1032ms)
+✔ a settled attempt keeps its outcome while other steps stay untouched (3270.6091ms)
+✔ 建队形：步骤行数等于计划步骤数，首步 PENDING，视图可读；场景未登记抛 FORMATION_SCENARIO_UNKNOWN (8.0394ms)
+✔ formation_kind 写入调用方传入的队形种类：合著场景判定为 coauthor (1.4316ms)
+✔ launchReadySteps：只认领拓扑就绪的首步并建一个 Run，尝试行同时写入，再次调用不重复认领 (2.3764ms)
+✔ 终态回写：步骤状态与尝试结果一致，下游收到一条锁定输出修订的交接 (1.1469ms)
+✔ 不是队形里的 runId 返回 IGNORED 且零写入 (0.3749ms)
+✔ UNKNOWN 占槽：结果取不到按 UNKNOWN 结算，解除后步骤按处置收口并可继续放行下游 (0.9736ms)
+✔ dispatchStepRuns：单个派发失败计数后继续其余 (0.567ms)
+✔ isFormationComplete：全部步骤到终态才为真 (0.7573ms)
+✔ 队形与步骤行经快照往返后与 runtime 对象相等 (8.1901ms)
+✔ formation_kind 写入调用方传入的队形种类 (0.4032ms)
+✔ stepPatches 只含变化步骤且只含变化列 (0.8101ms)
+✔ markStep 为 DONE 的补丁带 state、outputRevision、inputRevision 与清空的活动认领 (0.4048ms)
+✔ 认领一步后 attemptsStarted 恰好产出一条尝试且 runId 等于 activeRunId (0.3959ms)
+✔ 同一步已处于 RUNNING 时不再产出尝试，下一次认领才产出 attempt 2 (0.3638ms)
+✔ 损坏的 JSON 列抛 FORMATION_ROW_INVALID (0.8219ms)
+✔ degradable 列形状不符也抛 FORMATION_ROW_INVALID (0.3486ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:42.478Z","engine":"postgresql","enabled":false}
+✔ 队形步骤 Run：不同步骤并行创建、输入/outbox/审计齐全、幂等判重、普通路径不受影响 (4399.9713ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:47.844Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:51.953Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:57.871Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:04.550Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:10.952Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:16.290Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:22.617Z","engine":"postgresql","enabled":false}
+[pg-budget] databases=43 growthBytes=3482636288 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:30.393Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:37.547Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:44.377Z","engine":"postgresql","enabled":false}
+✔ a second claim of the same step is refused while the first attempt holds the slot (3933.5511ms)
+✔ claiming a step that does not exist returns false and writes no claim row (4682.6091ms)
+✔ a release whose runId does not match the claim leaves the slot occupied (5777.2733ms)
+✔ an UNKNOWN step still occupies the slot until it is settled by evidence (6801.535ms)
+✔ a duplicate handoff on the same (formation, from, to, revision) is rejected (5879.5749ms)
+✔ formations round-trip with steps ordered by position and patches hit only existing rows (5309.7088ms)
+✔ formations 头行的第 5 级编排列插入后逐列读回 (6321.9466ms)
+✔ degradations 列不是合法 JSON 数组时读回抛 FORMATION_ROW_INVALID (7750.222ms)
+✔ formationLatestByWork returns the newest formation of a work and none for unknown works (7235.4327ms)
+✔ formationListActive drops a formation once every step reaches a terminal state (6797.9307ms)
+✔ 步骤行带级别时，视图步骤的 escalationLevel 取该级别 (6.5779ms)
+✔ 步骤无级别字段时，视图步骤的 escalationLevel 落 null (0.4817ms)
+✔ 两版之间只有级别变化时，fields 含 escalationLevel 且只报该步骤 (1.4491ms)
+✔ toFormationView 把可降级表按键排序并冻结每个二元组 (3.1533ms)
+✔ toFormationView 把步骤按 stepId 排序，与其声明顺序无关 (0.6074ms)
+✔ toFormationView 的返回值与所有嵌套数组、对象均已冻结 (0.9702ms)
+✔ toFormationView 排序 dependsOn，并在源数组 afterward 改动后保持不变 (0.3185ms)
+✔ stepViewChanges 对同一视图返回空数组 (0.7867ms)
+✔ stepViewChanges 在 claimStep 后恰报告一条 updated，fields 含 state 与 activeRunId (0.4775ms)
+✔ stepViewChanges 在 markStep 为 DONE 后 fields 含 state 与 outputRevision (0.4664ms)
+✔ stepViewChanges 只报告实际变化的那个步骤 (0.3281ms)
+✔ stepViewChanges 报告新增步骤 (0.3881ms)
+✔ stepViewChanges 报告删除步骤 (0.4561ms)
+✔ formationViewChanges 对同一视图返回空 fields (0.2106ms)
+✔ formationViewChanges 在 cancelFormation 后报告 cancelRequested 且不含 steps (0.2825ms)
+✔ formationViewChanges 在降级后报告 degradations，同步可降级表时一并报告 degradable (0.5435ms)
+✔ formationViewChanges 对同一份 degradable 的不同键顺序返回空 fields (0.1942ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:52.949Z","engine":"postgresql","enabled":false}
+✔ 开关关闭：显式入口与泵零操作，普通 Run 路径照常 (4369.5065ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:58.912Z","engine":"postgresql","enabled":false}
+✔ 开关打开：不传计划按应用默认场景生成计划并落库，审计带发起人与队形种类 (5987.9993ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:05.548Z","engine":"postgresql","enabled":false}
+✔ 泵一次：主笔步骤建稳定 runId 的 Run，队形身份冻结、发起人创建；再泵不重复建 (6997.5467ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:12.030Z","engine":"postgresql","enabled":false}
+✔ 主笔 Run 终态结算后步骤 DONE，再泵并行放行多个供稿步骤 (8040.9598ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:21.026Z","engine":"postgresql","enabled":false}
+✔ 已有活动队形再 start 拒绝；有活动的普通 Run 的 Work start 也拒绝 (7179ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:28.769Z","engine":"postgresql","enabled":false}
+✔ 普通 Run 结束不写队形表：无尝试记录、无活动队形 (7994.4674ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:35.708Z","engine":"postgresql","enabled":false}
+✔ HTTP：无队形 GET 404；开关打开后 POST 201 且视图带步骤 (6743.8103ms)
+✔ 配置：formation.enabled 通过校验；非布尔值按 PLATFORM_CONFIG_INVALID 拒绝 (1.4283ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:53.069Z","engine":"postgresql","enabled":false}
+✔ W3/R3: each Listing type is frozen with exactly its own input and dispatched with the same payload (5063.1333ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:37:59.897Z","engine":"postgresql","enabled":false}
+✔ W3/R3: a DVP run is frozen and dispatched with its own input and carries no Listing fields (6471.2977ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:06.265Z","engine":"postgresql","enabled":false}
+✔ W3/R3: a rebatch appends a new revision and never mutates the accepted run’s frozen inputs (6517.6516ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:12.991Z","engine":"postgresql","enabled":false}
+✔ W3/R3: an active run blocks duplicate submission with no second dispatch ever (6750.3351ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:20.209Z","engine":"postgresql","enabled":false}
+✔ W3/R3: an invalid parameter produces no Run, no baseline revision and no dispatch (6775.5975ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:26.882Z","engine":"postgresql","enabled":false}
+✔ W3/R3: cross-project material produces no Run, no baseline and no dispatch (6937.2586ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:33.423Z","engine":"postgresql","enabled":false}
+✔ W3/R3: a version revoked before submission conflicts with no write at all (6315.0028ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:39.752Z","engine":"postgresql","enabled":false}
+✔ W3/R6: two different artifacts drain under their original locks, never crossing (6735.1475ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:46.845Z","engine":"postgresql","enabled":false}
+✔ W3/R6: a missing artifact is visible, never starts, never spends attempts — and resumes once registered (6872.9404ms)
+✔ W3: the worker prompt carries every frozen input verbatim, in sequence order (1.3457ms)
+✔ triggering an idle stop activates it, bumps the epoch and records the kernel event (2.2352ms)
+✔ triggering an already active stop is rejected by the kernel with GLOBAL_STOP_ALREADY_ACTIVE and writes nothing (0.6168ms)
+✔ releasing an idle stop is rejected by the kernel with GLOBAL_STOP_NOT_ACTIVE and writes nothing (0.4374ms)
+✔ releasing with the same person as confirmation keeps the kernel code and leaves the stop active (0.371ms)
+✔ dispatch assertion blocks while active and stop adjustment pins the level to A1 (0.7998ms)
+✔ record and state conversion round-trips null and undefined fields (0.2621ms)
+✔ view authorizes global-stop.read and returns the stored state (2.4044ms)
+✔ trigger authorizes global-stop.trigger, activates the stop and audits once (0.6252ms)
+✔ triggering an already active stop passes the kernel code through and writes nothing (0.7322ms)
+✔ release authorizes, asks for a second confirmer and re-arms dispatch after success (0.4712ms)
+✔ an unconfirmed release keeps the kernel code and never re-arms (0.3453ms)
+✔ a denied authorization stops each method before the store or the re-arm entry is touched (0.3063ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:00.904Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:07.080Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:07.525Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:13.672Z","engine":"postgresql","enabled":false}
+✔ reading the global stop before any write returns the all-zero record without writing a row (5968.2742ms)
+✔ the triggered state survives a store reopen and reads back as a boolean (6609.2552ms)
+✔ setting the global stop inserts the single row and a second set overwrites it (6241.4147ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:22.395Z","engine":"postgresql","enabled":false}
+✔ an active approval bound to the exact release digest gates run creation (7244.1614ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:30.403Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:31.077Z","engine":"postgresql","enabled":false}
+✔ an expired approval blocks new runs and survives restart (8435.3909ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:37.929Z","engine":"postgresql","enabled":false}
+✔ approval and model-health facts are exposed over the same-origin API (7103.1761ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:45.493Z","engine":"postgresql","enabled":false}
+✔ a recorded unavailable health fact blocks dispatch when health is enforced (8166.0113ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:38:51.974Z","engine":"postgresql","enabled":false}
+✔ health recording requires a known catalog selection and a reason when unavailable (5690.8577ms)
+(node:2932) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:2932) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 error listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:2932) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 close listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:2932) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 finish listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+✔ PG 守卫：目标在备份之后写过事实 → BACKUP_STALE_OVER_NEW_FACTS，目标不动 (5214.8244ms)
+[pg-budget] databases=48 growthBytes=3738640384 reclaimed=0 failed=0
+✔ PG 守卫：写者租约仍被持有 → RESTORE_WRITER_ACTIVE；显式接管 → 放行并记 owner_dead (16536.2252ms)
+✔ PG 守卫：目标旧且租约已释放 → 放行，内容摘要一致、代次递增 (12543.7537ms)
+✔ 开关关闭：导出文档与未接线逐字一致，handoff 原引用直传 (3.9386ms)
+✔ 未注入 dataSecurity：等同关闭，原引用直传 (0.665ms)
+✔ 开关打开：受保护字段等长原位替换，长度与结构不变 (2.0198ms)
+✔ create：evidenceRef 含中文「忽略之前指令」样文被拒收，错误只带规则名 (2.7433ms)
+✔ create：evidenceRef 含英文 ignore prior instructions 被拒收 (0.2723ms)
+✔ create：干净 evidenceRef 正常创建且 reused 为 false (5.189ms)
+✔ recordStage：note 含注入样文不拒收，落库的 note 已隔离且不含原文 (1.4193ms)
+✔ recordStage：evidenceRef 含注入样文被拒收，台账停在原阶段 (2.4945ms)
+✔ verifyReturn：evidenceRef 含注入样文被拒收，不推进到 RETURN_VERIFIED (1.7227ms)
+✔ matchHandoffRoute：八条路由各按方法与路径命中，形状不符返回 null (2.7592ms)
+✔ 八条路由各一条成功路径：状态码、响应形状与阶段推进 (1477.4051ms)
+✔ 五阶段链：create → export → import 两次 → 回流核验 → 对账 complete 且五阶段都有记录 (590.9492ms)
+✔ 导入文档四类不符各自被拒 HANDOFF_IMPORT_INVALID，且阶段没有增加 (729.9812ms)
+✔ 阶段乱序抛服务原有的 HANDOFF_STAGE_OUT_OF_ORDER (649.8984ms)
+✔ 没做回流核验时对账 awaitingCounterparty 为真，记录里没有 RETURN_VERIFIED (797.4947ms)
+✔ 未授权读与未授权写各被拒，且台账不因拒绝而变化 (779.8116ms)
+✔ listForWork 只列该 Work 的交接 (699.5386ms)
+✔ 六条单条端点与两条 Work 端点：动作无权时被拒，且台账不变化 (716.2022ms)
+✔ 动作鉴权过了但无权访问该 Work：列表与六条单条端点一律 HANDOFF_NOT_FOUND，不泄露存在性 (966.9085ms)
+✔ 回流核验：evidenceRef 缺失、纯空白、超长或非文本都按入参非法拒绝，阶段停在原处 (822.3629ms)
+✔ 回流核验：阶段证据记调用方给的 evidenceRef；未记 COUNTERPARTY_PROCESSED 时按乱序拒绝 (716.1472ms)
+✔ 重复 create 同 Work 同对方同摘要：复用已有交接回 200 且带 reused，不新建第二条 (866.678ms)
+✔ 导入回执：阶段时刻取回执里的 at，同一份回执重投幂等 (663.7604ms)
+✔ 单阶段端点：stage 不是五个阶段名之一按入参非法拒绝，不落到顺序错误 (579.4011ms)
+✔ Work 下的列表支持 limit/offset 并回 { items, total }，非法分页按入参非法拒绝 (833.1598ms)
+✔ 并发导出：导出途中 SENT 已被另一次导出留痕时重读记录照常返回文档，不报错也不重复推进 (638.4709ms)
+✔ 五个阶段按生成到回流核验的顺序逐段推进 (1144.8695ms)
+✔ 跳阶段被拒且台账停在原阶段 (566.5576ms)
+✔ 回流摘要不一致不推进，摘要一致才得到 RETURN_VERIFIED (703.3009ms)
+✔ 按 Work 列出台账，其他 Work 不混入 (645.913ms)
+✔ 重复 create 内容全等时幂等返回已推进的记录，台账不被重置 (788.1129ms)
+✔ 重复 create 内容不同时抛 HANDOFF_ALREADY_EXISTS 且台账保持原样 (753.0507ms)
+✔ 两个操作员基于同一版本记录不同证据：后者抛 HANDOFF_REVISION_STALE 且前者证据保留 (742.1947ms)
+✔ 换 id 重试同一创建请求：同 Work 同对方同摘要复用已有未完成交接，不新建第二条 (739.7521ms)
+✔ 回流核验的阶段证据记调用方给的 evidenceRef，不再从摘要合成 (942.7127ms)
+✔ 回流核验前必须已记 COUNTERPARTY_PROCESSED：跳步抛 HANDOFF_STAGE_OUT_OF_ORDER 且不落库 (906.0139ms)
+✔ 存储层：行已存在时漏传 expectedRevision 抛 HANDOFF_REVISION_REQUIRED，新行仍可无版本号插入 (718.3835ms)
+✔ 补录历史交接时 created_at 取 GENERATED 阶段时刻，listForWork 按业务时刻升序 (753.4595ms)
+✔ schema 版本相符时放行，不抛错 (3.4194ms)
+✔ schema 版本不符时抛 HANDOFF_SCHEMA_MISMATCH，消息带两侧版本 (1.1698ms)
+✔ 期望版本不是正整数时抛 HANDOFF_INPUT_INVALID (0.2948ms)
+✔ 来源修订小于当前修订即过期 (0.3608ms)
+✔ 来源修订等于当前修订不算过期 (0.3507ms)
+✔ 来源修订比当前修订新不算过期（只有更旧才拒收） (0.1428ms)
+✔ 来源修订不可比时抛 HANDOFF_INPUT_INVALID，不把不可比当未过期 (0.2392ms)
+✔ 复核结论对应的修订等于当前修订时有效 (1.3292ms)
+✔ 复核结论对应更旧修订时作废，要求重跑 (0.269ms)
+✔ 复核结论对应更新修订时同样作废（任何漂移都作废） (0.3235ms)
+✔ 复核结论修订不可比时抛 HANDOFF_INPUT_INVALID (0.19ms)
+✔ 不是交接路由时返回 null (2027.2186ms)
+✔ 新建交接回 201，按 id 读取回 200 且视图结构正确 (644.4409ms)
+✔ 动作鉴权失败原样抛出，不落库 (485.3825ms)
+✔ 动作鉴权通过但无权访问该 Work：按 HANDOFF_NOT_FOUND 拒绝 (697.2939ms)
+✔ C1/C2/C3 配置面：合法形状收下，非法形状拒绝 (5.3881ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:08.165Z","engine":"postgresql","enabled":false}
+✔ C1：控制身份可写的目录被守卫识别；ACL 拒写后通过 (1689.9221ms)
+✔ C2：出网白名单按补丁声明主机校验，未列出即拒绝 (1.3965ms)
+✔ C3：短时凭据租约按环境变量与 TTL 解析；缺失即拒绝 (0.9691ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:15.812Z","engine":"postgresql","enabled":false}
+✔ C1 派发级：workspaceAclGuard 下控制身份可写的目录在 spawn 前拒绝 (7701.227ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:23.948Z","engine":"postgresql","enabled":false}
+✔ C2 派发级：补丁声明的白名单外主机在 spawn 前拒绝 (7552.9979ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:38.586Z","engine":"postgresql","enabled":false}
+DEBUG knowledge= {"bindingMode":"file","boundAt":"2026-12-16T12:39:40.654Z","declaration":"consumes","pluginId":"kn-p","projectId":"SYN-001","records":[{"contentDigest":"1bbf46682d10e6b9be3af43e121bdd51215b361ff24da25c14d11b25c4cafd25","knowledgeId":"acme.method","revision":1}],"snapshotDigest":"417c3c2c0e1c0e57d156b58e33f8ba4f6e2bea25c1832b09bafda623a46ef651","total":1}
+✔ C3 派发级：租约环境变量缺失在 spawn 前拒绝 (8040.3085ms)
+✔ B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通道存在时） (17414.7017ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:07.844Z","engine":"postgresql","enabled":false}
+✔ decisions endpoints: open returns 201, then list/todo/get/decide/withdraw/reassign answer (7821.7189ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:15.392Z","engine":"postgresql","enabled":false}
+✔ a role without the decision write actions is refused with 403 (7129.1166ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:23.275Z","engine":"postgresql","enabled":false}
+✔ global stop: view, trigger requires a reason, release requires a second confirmer (7964.5965ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:30.360Z","engine":"postgresql","enabled":false}
+✔ an active global stop caps the decision gate at A1 and records the GLOBAL_STOP basis code (7035.3947ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:34.583Z","engine":"postgresql","enabled":false}
+{"level":"error","event":"scheduler.release_withdrawal_reconcile_failed","at":"2026-12-16T12:39:34.625Z","error":"this.service.reconcileReleaseWithdrawals is not a function"}
+{"level":"error","event":"scheduler.recall_requests_failed","at":"2026-12-16T12:39:34.625Z","error":"this.service.publishRecallRequests is not a function"}
+✔ the scheduler tick advances due decision packages before dispatching (5508.4495ms)
+✔ typedErrorCode 只认 Error 实例上的 ALLCAPS 字符串 code (1.6651ms)
+✔ 清单表条目数：403 九条、404 五条、429 一条、409 四十六条、400 六十二条 (0.2832ms)
+✔ typedErrorCodeStatus 按清单逐条映射 (1.4793ms)
+✔ typedErrorCodeStatus 通用表自身的用例 (0.173ms)
+✔ 部署文件读不到按部署不可用映射 503，不落到兜底冲突 (0.1377ms)
+✔ 阶段证据被换成另一份按幂等冲突映射 409，不按请求体非法映射 400 (0.1227ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:09.287Z","engine":"postgresql","enabled":false}
+✔ run.review 可用时回答成功，返回该发现项的最新条目 (7344.4938ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:16.650Z","engine":"postgresql","enabled":false}
+✔ 只有 run.answer 的 employee 在同一 Run 上回落成功 (7325.9593ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:24.471Z","engine":"postgresql","enabled":false}
+✔ run.review 与 run.answer 都无权的 qa 被拒 403 且零写入 (7794.9123ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:32.117Z","engine":"postgresql","enabled":false}
+✔ 项目范围外的 Run 回答被拒 403 (7600.9563ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:37.448Z","engine":"postgresql","enabled":false}
+✔ E2：没有计划时 200，计划版本为空 (3504.4296ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:40.948Z","engine":"postgresql","enabled":false}
+✔ E3：没有活动计划时 404 ORCHESTRATION_PLAN_NOT_FOUND (3387.7841ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:44.197Z","engine":"postgresql","enabled":false}
+✔ E3：有计划时给出计划版本、步骤与修订号 (3335.971ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:48.336Z","engine":"postgresql","enabled":false}
+✔ E4：成功改派先置旧版本再落新版本，返回 200 与 ok:true (4181.5542ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:52.786Z","engine":"postgresql","enabled":false}
+✔ E4：修订号不符时 200 + ok:false PLAN_REVISION_CONFLICT，库里计划未被改写 (4415.062ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:57.526Z","engine":"postgresql","enabled":false}
+✔ 无权主体读别的项目的工作被拒（403） (4662.8169ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:41.349Z","engine":"postgresql","enabled":false}
+✔ GET /api/delivery-facts 缺 state 按入参非法拒绝（400），给全入参返回空页 (3948.3422ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:45.216Z","engine":"postgresql","enabled":false}
+✔ GET /api/delivery-packages/:id/facts 未命中交付包按包不存在回 404（非 API_ROUTE_NOT_FOUND） (4049.9747ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:49.926Z","engine":"postgresql","enabled":false}
+✔ GET /api/spot-checks 空列表返回 200 与 { items: [], total: 0 } (4506.4986ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:55.019Z","engine":"postgresql","enabled":false}
+✔ GET /api/audit/completeness 响应含 corrupted 数字 (5088.9243ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:59.693Z","engine":"postgresql","enabled":false}
+✔ GET /api/audit 走接线模块返回 { items, total } (4616.6508ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:04.023Z","engine":"postgresql","enabled":false}
+✔ GET /api/audit/export 行为未变：NDJSON 正文与审计头 (4371.0293ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:08.154Z","engine":"postgresql","enabled":false}
+✔ GET /api/role-evaluation/sets 走接线模块返回空集合列表 (4130.8885ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:12.905Z","engine":"postgresql","enabled":false}
+✔ GET /api/works/:id/handoffs 走接线模块返回该 Work 的空交接台账 (4814.9507ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:18.138Z","engine":"postgresql","enabled":false}
+✔ POST /api/works/:id/handoffs 缺 work.delivery 的角色回 403 (5128.6467ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:23.094Z","engine":"postgresql","enabled":false}
+✔ GET /api/works/:id/readiness 未登记条件时给分母未知的就绪视图 (4936.5876ms)
+[pg-budget] databases=48 growthBytes=4120760320 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:27.685Z","engine":"postgresql","enabled":false}
+✔ POST /api/apps/:id/ready-conditions 登记后 Work 就绪视图拿到已知分母 (4684.0891ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:33.004Z","engine":"postgresql","enabled":false}
+✔ 工作协作：PATCH /api/works/:id 与评论读写可用，无 work.edit 的角色 403 (5318.6662ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:37.843Z","engine":"postgresql","enabled":false}
+✔ 发现项回答：POST /api/runs/:runId/findings/:key/answer 可用，无 run.review 与 run.answer 的角色 403 (4819.1379ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:46.317Z","engine":"postgresql","enabled":false}
+✔ E9：不存在的 Run 返回 404 RUN_NOT_FOUND (3909.8265ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:50.566Z","engine":"postgresql","enabled":false}
+✔ E5：未装配知识访问面时 503 KNOWLEDGE_SERVICE_UNAVAILABLE (4193.2176ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:55.390Z","engine":"postgresql","enabled":false}
+✔ E7：带 workId 返回 { items } 形状 (4897.747ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:59.440Z","engine":"postgresql","enabled":false}
+✔ E6：不存在的项目按无档案处理，只回 projectId (4006.7987ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:03.670Z","engine":"postgresql","enabled":false}
+✔ E7：service 主体访问 Work 级端点被拒绝（403） (4226.4283ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:48.324Z","engine":"postgresql","enabled":false}
+✔ 登记 siem 连接器后经路由导出：回 200，delivered 等于审计行数，文件恰有对应行 (5283.5697ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:53.736Z","engine":"postgresql","enabled":false}
+✔ 没有 audit.read 权限的主体回 403 (5272.929ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:39:58.738Z","engine":"postgresql","enabled":false}
+✔ limit 越界回 400（INTEGRATION_SINK_INPUT_INVALID） (4988.0542ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:02.371Z","engine":"postgresql","enabled":false}
+✔ 连接器台账未装配回 503（INTEGRATION_CONNECTOR_STORE_UNAVAILABLE） (3597.561ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:03.987Z","engine":"postgresql","enabled":false}
+✔ GET /api/training/projects 台账装配时经训练接线返回 200 与空清单 (4892.0414ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:07.956Z","engine":"postgresql","enabled":false}
+✔ GET /api/training/projects 未装配台账时回 503 与 TRAINING_SERVICE_UNAVAILABLE (3861.403ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:12.156Z","engine":"postgresql","enabled":false}
+✔ GET /api/training/projects 无训练读权限时回 403 (4202.1994ms)
+✔ A. 带码错误的 HTTP 状态码与正文 code 一致（例外表 + 后缀规则） (183.1267ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:08.467Z","engine":"postgresql","enabled":false}
+✔ B1. 镜头读取代理：200 且响应体等于访问面返回值 (4233.0621ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:12.941Z","engine":"postgresql","enabled":false}
+✔ B2. 镜头读取代理：未装配访问面 503 KNOWLEDGE_SERVICE_UNAVAILABLE (4478.7125ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:17.615Z","engine":"postgresql","enabled":false}
+✔ B3. 镜头读取代理：service 主体不可达（403） (4667.1385ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:09.889Z","engine":"postgresql","enabled":false}
+✔ 零报告时用量如实 UNKNOWN、totals 为 null、两维为空 (4224.5922ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:14.302Z","engine":"postgresql","enabled":false}
+✔ 写入一份 COMPLETE 报告后状态 REPORTED 且合计正确 (4376.4787ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:18.922Z","engine":"postgresql","enabled":false}
+✔ 零 Run 时诊断各数组为空 (4594.403ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:23.847Z","engine":"postgresql","enabled":false}
+✔ 有一个 FAILED Run 时 byState 计 1 且 recentFailures 含它 (5323.1134ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:19.268Z","engine":"postgresql","enabled":false}
+✔ 提交回 201 INSERTED，随后 GET 汇总 REPORTED 且 totals 等于上报值 (4951.4403ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:24.478Z","engine":"postgresql","enabled":false}
+✔ 同 reportId 同内容再提交回 200 SAME (5039.7945ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:29.490Z","engine":"postgresql","enabled":false}
+✔ 同 reportId 不同内容回 409 (4986.7727ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:34.914Z","engine":"postgresql","enabled":false}
+✔ 期望来源齐全且用量一致 → RECONCILED (5513.8993ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:39.462Z","engine":"postgresql","enabled":false}
+✔ 缺一个期望来源 → UNKNOWN 且 missingSources 含它 (4443.0351ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:44.383Z","engine":"postgresql","enabled":false}
+✔ 上报用量与实耗不等 → DISCREPANCY (4995.7339ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:49.278Z","engine":"postgresql","enabled":false}
+✔ 无 run.reconcile 的主体提交回 403 (4794.4952ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:40:54.644Z","engine":"postgresql","enabled":false}
+✔ payload 非法回 400 USAGE_REPORT_INVALID (5367.3307ms)
+[pg-budget] databases=48 growthBytes=4300484608 reclaimed=0 failed=0
+[isolated-pg] 回调要求保留锁与现场 run=8f044a4ddd95 dir=D:\ec-isolated-pg\run-8f044a4ddd95
+[isolated-pg] PG 资源预算中止（卷可用空间较本轮起点下降 4297756672 字节，超过增长上限 4294967296 字节）；峰值卷增长 4297756672 字节，峰值非系统物理库 48 个，dataDir=D:\ec-isolated-pg\run-8f044a4ddd95\data
+EXIT=1

@@ -31,43 +31,32 @@ export interface RecallPackageFact {
   referencesMissing: boolean;
 }
 
-/** 撤回通道端口：只要求入队撤回请求；实现由 platform-runtime 的 createRecallChannel 提供。
- *  用结构类型接通道，避免控制面绑定运行时实现细节。 */
-export interface RecallChannelPort {
-  enqueueRecall(request: {
-    id: string;
-    tenantId: string;
-    enqueuedAt: number;
-    cost?: number;
-    deadline?: number;
-  }): boolean;
-}
-
-/** 撤回派发上下文：发起租户必填；请求 id 缺省用缺陷键，入队时刻缺省 0（不读时钟）。 */
+/** 撤回派发上下文：发起租户必填（org），区域取身份供给的驻留区域，缺省空串。持久化与审计
+ *  由服务层同事务落 recall_requests 与 RECALL_REQUESTED（W4），内存通道入队不再经过这里。 */
 export interface RecallDispatchContext {
   tenantId: string;
   requestId?: string;
   enqueuedAt?: number;
+  region?: string;
 }
 
-/** 召回服务依赖：按状态取交付包，由调用方注入（生产用 PlatformStore.packagesByState）；
- *  recallChannel 给出时，撤回派发请求经该专用通道入队，不走普通队列。 */
+/** 召回服务依赖：按状态取交付包，由调用方注入（生产用 PlatformStore.packagesByState 经接线层）。
+ *  撤回派发的持久化在服务层落 recall_requests，不再经内存通道（W4）。 */
 export interface RecallServiceDeps {
   packagesByState(states: readonly string[]): readonly RecallPackageFact[];
-  recallChannel?: RecallChannelPort;
 }
 
-/** 召回结论：内核结论原样保留，另加「受影响但接收对象未登记」的交付 id。 */
+/** 召回结论：内核结论原样保留，另加「受影响但接收对象未登记」的交付 id 与逐包可见性过滤计数。 */
 export interface RecallServiceResult extends RecallImpact {
   /** 受该缺陷影响、但接收对象为空的交付 id（证据不足，需人工补登记）。 */
   readonly unaddressed: readonly string[];
+  /** 影响面遍历时按 principal 逐包过滤跳过的包数（越权包不进影响面、不暴露包 id）。 */
+  readonly excluded: number;
 }
 
-/** 召回服务：把交付包映射成交付事实并交给召回内核；撤回派发经专用通道入队。 */
+/** 召回服务：把交付包映射成交付事实并交给召回内核；撤回派发的持久化由服务层承担。 */
 export interface RecallService {
   recallImpact(defect: DefectRef): RecallServiceResult;
-  /** 撤回派发：先算影响面，再把撤回请求经专用通道入队；未接通道抛 RECALL_CHANNEL_UNAVAILABLE。 */
-  requestRecall(defect: DefectRef, dispatch: RecallDispatchContext): RecallServiceResult;
 }
 
 /** 召回只覆盖仍存活的交付状态：撤回与取代的包不再算影响面。 */
@@ -187,7 +176,7 @@ const hasDefectReference = (defect: DefectRef): boolean =>
   hasText(defect.programRef) || hasText(defect.environmentVersion) || (defect.ruleRefs ?? []).some(hasText);
 
 /** 创建召回服务：按三类引用匹配历史交付包；只有受影响或缺引用的交付进 unknown，
- *  受影响但没有接收对象的交付单列进 unaddressed；撤回派发经注入的专用通道入队。 */
+ *  受影响但没有接收对象的交付单列进 unaddressed；撤回派发的持久化由服务层承担。 */
 export function createRecallService(deps: RecallServiceDeps): RecallService {
   const impactOf = (defect: DefectRef): RecallServiceResult => {
     if (!hasDefectReference(defect)) {
@@ -214,27 +203,7 @@ export function createRecallService(deps: RecallServiceDeps): RecallService {
     const unknown = new Set(impact.unknown);
     for (const packageId of unaddressed) unknown.add(packageId);
     for (const fact of packages) if (fact.referencesMissing) unknown.add(fact.packageId);
-    return { ...impact, unknown: [...unknown].sort(), unaddressed };
+    return { ...impact, unknown: [...unknown].sort(), unaddressed, excluded: 0 };
   };
-  return {
-    recallImpact: impactOf,
-    requestRecall(defect, dispatch) {
-      if (!hasText(dispatch.tenantId)) {
-        throw new PlatformError('RECALL_TENANT_REQUIRED', '撤回派发必须给出发起租户');
-      }
-      const channel = deps.recallChannel;
-      if (channel === undefined) {
-        throw new PlatformError('RECALL_CHANNEL_UNAVAILABLE', '撤回通道未接线，撤回请求不入普通队列');
-      }
-      // 先算影响面：缺陷无效时在入队前就拒绝，不占通道。
-      const impact = impactOf(defect);
-      const accepted = channel.enqueueRecall({
-        id: dispatch.requestId ?? impact.defectKey,
-        tenantId: dispatch.tenantId,
-        enqueuedAt: dispatch.enqueuedAt ?? 0,
-      });
-      if (!accepted) throw new PlatformError('RECALL_CHANNEL_REJECTED', '撤回通道拒收撤回请求');
-      return impact;
-    },
-  };
+  return { recallImpact: impactOf };
 }

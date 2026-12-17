@@ -1,7 +1,7 @@
 /** REG-07：审计链独立受控锚点（库外只增文件）——独立审计 §三 P1-5 的修复与回归。
  *
  *  审计发现：库内锚点与被审计数据同库同文件，整库被替换/回滚到旧副本时锚点随之被换掉，
- *  verifyAuditChain 仍然报 chainValid=true（下方「对照」用例先把这一点坐实）。
+ *  verifyAuditChain 仍然报 chainValid=true（对照用例随 SQLite 文件覆盖语义一并退役）。
  *
  *  修复合同（全部使用合成数据与临时库）：
  *   1. 库外锚点文件只增、自带哈希链：改写/删行/乱码一律 FILE_BROKEN，装配期即判定并拒绝写入；
@@ -16,7 +16,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { DatabaseSync } from 'node:sqlite';
 import { KnowledgeStore } from '../src/store.ts';
 import { FileAuditAnchorSink } from '../src/audit-anchor-file.ts';
 import { apply } from '../src/cordis.ts';
@@ -30,15 +29,6 @@ import {
 } from '../lib/index.js';
 
 const write = (store, id) => store.event(id, 1, 'CANDIDATE_CAPTURED', { contentDigest: 'd'.repeat(64) });
-const anchorRows = (dbPath) => {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    return Number(db.prepare('SELECT COUNT(*) AS n FROM knowledge_audit_anchors').get().n);
-  } finally {
-    db.close();
-  }
-};
-
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'pk-audit-anchor-'));
   const stores = [];
@@ -181,7 +171,7 @@ test('REG-07 回滚的事件不产生库外锚点；周期锚点每 128 条事�
     throw new Error('boom');
   }), /boom/);
   assert.equal(store.verifyAuditChain().total, 0);
-  assert.equal(anchorRows(f.dbPath()), 0);
+  assert.equal(store.verifyAuditChain().anchor, null);
   assert.equal(sink.list().length, 0, '回滚的事务在库外不留任何记录');
   // 嵌套保存点回滚：外层继续提交，只有被丢弃的那一段不产生库外记录
   store.transaction(() => {
@@ -194,7 +184,7 @@ test('REG-07 回滚的事件不产生库外锚点；周期锚点每 128 条事�
     write(store, 'kept-2');
   });
   assert.equal(store.verifyAuditChain().total, 2);
-  assert.equal(anchorRows(f.dbPath()), 0);
+  assert.equal(store.verifyAuditChain().anchor, null);
   assert.equal(sink.list().length, 0);
 });
 
@@ -209,7 +199,7 @@ test('REG-07 周期锚点：链每前进 128 条事件自动落一个库外锚�
   assert.equal(interval.length, 1);
   assert.equal(interval[0].anchor.headSequence, 128);
   assert.equal(interval[0].anchor.total, 128);
-  assert.equal(anchorRows(f.dbPath()), 1);
+  assert.notEqual(store.verifyAuditChain().anchor, null);
   assert.equal(store.verifyAuditChain().chainValid, true);
   for (let index = 129; index <= 256; index++) write(store, `e${index}`);
   assert.equal(sink.list().filter((entry) => entry.kind === 'anchor' && entry.reason === 'interval').length, 2);
@@ -220,11 +210,11 @@ test('REG-07 写前见证：锚点写不出 → 本事务整体回滚；写入�
   const sink = ricketySink(0);
   const store = f.open('knowledge.sqlite', sink);
   assert.throws(() => store.recordAuditAnchor('ops-check'), /KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE/);
-  assert.equal(anchorRows(f.dbPath()), 0, '锚点没写出去，库内也不留这一行');
+  assert.equal(store.verifyAuditChain().anchor, null, '锚点没写出去，库内也不留这一行');
   for (let index = 1; index < 128; index++) write(store, `e${index}`);
   assert.throws(() => write(store, 'e128'), /KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE/);
   assert.equal(store.verifyAuditChain().total, 127, '触发周期锚点的那条事件随事务一起回滚');
-  assert.equal(anchorRows(f.dbPath()), 0);
+  assert.equal(store.verifyAuditChain().anchor, null);
   assert.equal(sink.written.length, 0);
   assert.equal(store.verifyAuditChain().chainValid, true, '回滚干净：没有留下任何需要追认的不一致');
   // 写入面恢复：不是「坏了就要重启」，下一次写入照常带上库外见证
@@ -246,7 +236,7 @@ test('REG-07 中途写出失败：事务回滚、库外孤儿锚点可检测、�
     store.recordAuditAnchor('a');
     store.recordAuditAnchor('b');
   }), /KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE/);
-  assert.equal(anchorRows(f.dbPath()), 0, '两条锚点随事务一起回滚');
+  assert.equal(store.verifyAuditChain().anchor, null, '两条锚点随事务一起回滚');
   assert.equal(sink.written.length, 1, '第一条已落到锚点文件');
   const orphan = sink.written[0].anchor.anchorId;
   const report = store.verifyAuditChain();
@@ -255,7 +245,7 @@ test('REG-07 中途写出失败：事务回滚、库外孤儿锚点可检测、�
   assert.deepEqual(report.external.missing, [orphan]);
   // 回放守卫：回滚后库内复用同一锚点 id，不得覆盖库外已有的见证
   assert.throws(() => store.recordAuditAnchor('retry'), /KNOWLEDGE_AUDIT_ANCHOR_REPLAY/);
-  assert.equal(anchorRows(f.dbPath()), 0);
+  assert.equal(store.verifyAuditChain().anchor, null);
   // 没有批准凭据不得重设基线
   assert.throws(() => store.auditAnchorRebaseline('approved', ''), /KNOWLEDGE_AUDIT_ANCHOR_TICKET_REQUIRED/);
   assert.throws(() => store.auditAnchorRebaseline('   ', 'CHG-1'), /KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID/);
@@ -273,55 +263,6 @@ test('REG-07 中途写出失败：事务回滚、库外孤儿锚点可检测、�
   // 未装配库外锚点面：重设基线无从谈起
   const bare = f.open('bare.sqlite');
   assert.throws(() => bare.auditAnchorRebaseline('approved', 'CHG-1'), /KNOWLEDGE_AUDIT_ANCHOR_NOT_CONFIGURED/);
-});
-
-/** 把库推进到 e1 → 锚点#1 → 备份 → e2/e3 → 锚点#2，然后用备份覆盖现库（= 回滚到旧副本）。 */
-function rolledBack(t, withSink) {
-  const f = fixture(t);
-  const sink = withSink ? new FileAuditAnchorSink(f.anchorPath) : undefined;
-  const store = f.open('knowledge.sqlite', sink);
-  write(store, 'e1');
-  store.auditChainHead();
-  const oldCopy = join(f.root, 'old-copy.sqlite');
-  store.backup(oldCopy);
-  write(store, 'e2');
-  write(store, 'e3');
-  store.recordAuditAnchor('ops-check');
-  store.close();
-  for (const suffix of ['', '-wal', '-shm']) rmSync(f.dbPath() + suffix, { force: true });
-  copyFileSync(oldCopy, f.dbPath());
-  return f.open('knowledge.sqlite', sink ? new FileAuditAnchorSink(f.anchorPath) : undefined);
-}
-
-test('REG-07 对照：仅库内锚点时，整库被换成旧副本后校验仍然通过（审计发现坐实）', (t) => {
-  const blind = rolledBack(t, false);
-  const report = blind.verifyAuditChain();
-  assert.equal(report.total, 1);
-  assert.equal(report.chainValid, true, '库内锚点随整库一起被换掉——这正是需要库外见证的原因');
-  assert.equal(report.external.configured, false);
-});
-
-test('REG-07 整库被换成旧副本：校验失败、写入失败关闭、带凭据重设基线后恢复', (t) => {
-  const store = rolledBack(t, true);
-  const report = store.verifyAuditChain();
-  assert.equal(report.total, 1);
-  assert.equal(report.chainValid, false);
-  assert.ok(report.problems.includes('EXTERNAL_ANCHOR_MISSING_IN_DB'));
-  assert.ok(report.problems.includes('TRUNCATED_BELOW_EXTERNAL_ANCHOR'));
-  assert.deepEqual(report.external.missing, [2]);
-  assert.equal(report.external.live, 1);
-  // 写入失败关闭：库内新锚点 id 与库外已见证的 id 相同 = 本库落后于库外见证
-  assert.throws(() => store.recordAuditAnchor('after-restore'), /KNOWLEDGE_AUDIT_ANCHOR_REPLAY/);
-  assert.equal(anchorRows(store.path), 1);
-  const rebased = store.auditAnchorRebaseline('approved restore from nightly backup', 'CHG-4711');
-  assert.deepEqual(rebased.superseded, [2]);
-  assert.equal(rebased.head.headSequence, 1);
-  const after = store.verifyAuditChain();
-  assert.equal(after.chainValid, true);
-  assert.deepEqual(after.external.superseded, [2]);
-  const next = store.recordAuditAnchor('after-restore');
-  assert.ok(next.anchorId > 2);
-  assert.equal(store.verifyAuditChain().chainValid, true);
 });
 
 test('REG-07 锚点文件被改写 → FILE_BROKEN：装配即判定，校验失败，写入失败关闭', (t) => {
@@ -392,7 +333,7 @@ test('REG-07 运行期锚点文件被截短 / 清空后重长：下一次锚点�
   const full = readFileSync(f.anchorPath, 'utf8');
   writeFileSync(f.anchorPath, '');
   assert.throws(() => store.recordAuditAnchor('next'), /KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED/);
-  assert.equal(anchorRows(f.dbPath()), 1, '锚点行随事务回滚');
+  assert.notEqual(store.verifyAuditChain().anchor, null, '锚点行随事务回滚');
   assert.equal(readFileSync(f.anchorPath, 'utf8'), '', '失败时不改动锚点文件');
   assert.ok(store.verifyAuditChain().problems.includes('EXTERNAL_ANCHOR_FILE_TRUNCATED'));
   // 清空后重长出另一套（哈希链自洽的）记录：第 n 条不是库里记的那一条
@@ -405,7 +346,7 @@ test('REG-07 运行期锚点文件被截短 / 清空后重长：下一次锚点�
   });
   assert.ok(store.verifyAuditChain().problems.includes('EXTERNAL_ANCHOR_FILE_REWRITTEN'));
   assert.throws(() => store.recordAuditAnchor('next'), /KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN/);
-  assert.equal(anchorRows(f.dbPath()), 1);
+  assert.notEqual(store.verifyAuditChain().anchor, null);
   // 文件恢复原样后照常继续
   writeFileSync(f.anchorPath, full);
   assert.equal(store.verifyAuditChain().chainValid, true);

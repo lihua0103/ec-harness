@@ -1,27 +1,18 @@
 /** pg/store 运行命令发件箱 5 个调度方法的 PostgreSQL 合同测试：
- *  连真实 PostgreSQL 临时库（rc_<随机>），用例前建库并应用 pg/control-schema.sql，结束后删库。
+ *  连隔离实例应用库的本例专属 schema（统一夹具 openFixtureSchemaUrl，默认灌 pg/control-schema.sql），
+ *  建一次、全部用例共用，运行期不删库。
  *  覆盖 src/pg/store/run-command.ts 的 due/claim/ack/retry/reclaimExpired：
  *  到期过滤、单次领取（重复领取返回 undefined）、epoch 围栏、重试与死信、租约过期回收。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { runCommandEnqueue } from '../src/pg/store/delivery-outbox.js';
 import {
   runCommandAck, runCommandClaim, runCommandDue, runCommandReclaimExpired, runCommandRetry,
 } from '../src/pg/store/run-command.js';
 import type { RunCommandRecord } from '../src/command-outbox-store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `rc_${randomBytes(4).toString('hex')}`;
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const NOW = '2026-01-01T00:01:00.000Z';
 
 let conn: PgConnection;
@@ -44,27 +35,11 @@ const rowState = (messageId: string): { state: string; claimedBy: unknown; claim
     .get(messageId) as { state: string; claimedBy: unknown; claimExpiresAt: unknown };
 
 before(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  conn = new PgConnection(DB_URL);
-  conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'run-command'));
 });
 
 after(() => {
-  try {
-    conn?.close();
-  } finally {
-    const admin = new PgConnection(connectionString('postgres'));
-    try {
-      admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    } finally {
-      admin.close();
-    }
-  }
+  conn?.close();
 });
 
 test('① runCommandDue：只取 PENDING 且已到期，按 created_at、message_id 升序并受 limit 限制', () => {

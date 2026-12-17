@@ -1,58 +1,56 @@
-/** 控制存储 PG 接线（M5）：入口解析控制 PG URL 后构造 PgPlatformStore 注入 service；
- *  未配置且非生产时保持 SQLite；生产/部署装配缺 URL 拒绝启动。第三例走真实临时库做启动 smoke。 */
+/** 控制存储 PG 接线（M5）：openControlStore 按基础 URL + 门面派生库装 PgPlatformStore 注入 service；
+ *  基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）。第三例经门面库做启动 smoke。
+ *  DSH_HOME 全程钉在临时目录：门面库名由存储路径派生，不得落仓库 .runtime。 */
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PgConnection } from '../src/pg/pg-connection.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
 import { PlatformControlService } from '../src/service.js';
 import { openControlStore } from '../src/bootstrap.js';
 import { validateConfig } from '../src/config.js';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgctl_test';
+// 本套件测的就是门面克隆路径：在任何 store/service 构造之前显式切回，跑完恢复。
+process.env.EC_TEST_CONTROL_FACADE = 'clone';
+after(() => { delete process.env.EC_TEST_CONTROL_FACADE; });
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const OPERATOR: Principal = { actorId: 'operator:test', kind: 'operator' };
 
+// 自给自足的 PG 接线：经隔离守卫取本轮唯一连接参数（缺本轮标志或不一致直接抛错，绝不回落
+// 连共享/普通 PG），随机唯一名测试库经统一建库入口 before 自建（建库即记账延迟删库）。门面库仍由存储路径
+// 派生（store.ts facadePgUrlForStore 会替换连接串的库段），库段只提供同机坐标并作 PG 门禁；
+// openControlStore 已把解析出的控制 PG URL 作为显式基址（baseUrl）传入 PlatformStore。
+const pg = requireIsolatedPg();
+const connectionString = (database: string): string => {
+  const url = new URL(pg.url);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+};
+const DB_NAME = `ecctlx_wiring_${process.pid}_${randomBytes(3).toString('hex')}`;
+const DB_URL = connectionString(DB_NAME);
+
 let tmp = '';
+let previousHome: string | undefined;
 const tempDir = (): string => {
   if (!tmp) tmp = mkdtempSync(join(tmpdir(), 'control-pg-wiring-'));
   return tmp;
 };
 
-/** 用 tests/ 既有的 PG 辅助口径建临时库并应用控制面 schema。 */
 before(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const conn = new PgConnection(DB_URL);
-  try {
-    conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    conn.close();
-  }
+  previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = tempDir();
+  createFixtureDatabase({ prefix: 'wiring', name: DB_NAME });
 });
 
 after(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
+  if (previousHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousHome;
   if (tmp) rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -74,19 +72,10 @@ test('① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注�
   viaEnv.store?.close();
 });
 
-test('② 无 PG URL 且非生产时仍走 SQLite；生产/部署装配缺 URL 拒绝启动', () => {
-  const wiring = openControlStore(validateConfig({}), { env: {} });
-  assert.equal(wiring.store, undefined);
-  const service = new PlatformControlService(join(tempDir(), 'sqlite.sqlite'), null, undefined, {
-    artifactRoot: wiring.artifactRoot,
-  });
-  try {
-    assert.equal(service.audit(0, 10, OPERATOR).total, 0);
-  } finally {
-    service.close();
-  }
+test('② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒', () => {
   const refused = (error: unknown): boolean =>
     error instanceof PlatformError && error.code === 'CONTROL_STORE_PG_REQUIRED';
+  assert.throws(() => openControlStore(validateConfig({}), { env: {} }), refused);
   assert.throws(() => openControlStore(validateConfig({}), { env: { NODE_ENV: 'production' } }), refused);
   assert.throws(() => openControlStore(validateConfig({}), { deploymentConfigured: true, env: {} }), refused);
 });
@@ -101,7 +90,9 @@ test('③ PG 启动 smoke：构造 service、写一条、读回、关闭', () =>
   try {
     service.getStorePort().audit('operator:test', 'CONTROL_PG_SMOKE', 'smoke-1', { via: 'pg' });
     const page = service.audit(0, 10, OPERATOR);
-    assert.equal(page.total, 1);
+    // 本文件唯一一次 audit 写入就是上面这条（测试①②只构造不写审计，门面库由模板克隆而来、
+    // audit_events 为空），因此恰好 1 条。
+    assert.equal(Number(page.total), 1, 'smoke 审计恰好 1 条');
     assert.equal(page.items[0]?.action, 'CONTROL_PG_SMOKE');
   } finally {
     service.close();

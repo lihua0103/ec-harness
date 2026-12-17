@@ -19,17 +19,8 @@ export {
   profileRevision,
   type ProfileRevisionRecord,
   type ProfileRegistrationInput,
+  type ProfileRegistrationResult,
+  type ProfileImpactRecorder,
 } from './register.js';
-export {
-  applyCorrection,
-  profileAudit,
-  type ProfileCorrectionInput,
-  type ProfileCorrectionResult,
-  type ProfileAuditRow,
-} from './correction.js';
-export {
-  confirmProfile,
-  resolveRetrievalProfile,
-  type ProfileConfirmInput,
-  type RetrievalProfile,
-} from './confirm.js';
+export type { ProfileCorrectionInput, ProfileCorrectionResult } from './correction.js';
+export type { ProfileConfirmInput, RetrievalProfile } from './confirm.js';

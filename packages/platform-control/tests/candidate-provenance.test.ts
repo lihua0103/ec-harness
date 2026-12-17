@@ -2,9 +2,8 @@
  *  覆盖：全字段齐备时八段全 PRESENT 且 missing 为空；八段各一条缺项夹具得到规定的状态与原因码；
  *  roles 的 judgmentRevision 对得上与对不上两种；同键重复登记 revision 递增；provenanceGate 四种；
  *  路由 200 / 未授权抛错 / 没有记录抛 NOT_FOUND / 路径参数解码失败。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import {
@@ -22,6 +21,7 @@ import {
   matchCandidateProvenanceRoute,
 } from '../src/delivery/candidate-provenance-routes.js';
 import { openCandidateProvenanceStore } from '../src/delivery/candidate-provenance-store.js';
+import { closeFixtureDb, openFixtureDb, openFixtureDbCommitted } from './pg-fixture.js';
 
 const principal: Principal = { actorId: 'op-runs', kind: 'operator' };
 const denied: Principal = { actorId: 'denied', kind: 'service' };
@@ -89,7 +89,7 @@ const verdictOf = (source: ProvenanceSource, name: (typeof PROVENANCE_SEGMENTS)[
   return [status, reason];
 };
 
-test('全字段齐备的夹具：八段全 PRESENT，completeness.missing 为空', () => {
+test('全字段齐备的夹具：八段全 PRESENT，completeness.missing 为空', (t) => {
   const record = buildProvenance(fullSource(), 'candidate.json');
   assert.equal(record.runId, 'run-1');
   assert.equal(record.artifactName, 'candidate.json');
@@ -101,7 +101,7 @@ test('全字段齐备的夹具：八段全 PRESENT，completeness.missing 为空
   assert.deepEqual(record.completeness, { present: 8, total: 8, missing: [] });
 });
 
-test('八段各一条缺项夹具得到规定的状态与原因码', () => {
+test('八段各一条缺项夹具得到规定的状态与原因码', (t) => {
   const cases: Array<[string, ProvenanceSource, 'PRESENT' | 'UNKNOWN' | 'NOT_RUN', string | null]> = [
     ['workBaseline', patched({ workId: null }), 'NOT_RUN', 'WORK_NOT_BOUND'],
     ['workBaseline', patched({ work: null }), 'UNKNOWN', 'WORK_RECORD_MISSING'],
@@ -146,7 +146,7 @@ test('八段各一条缺项夹具得到规定的状态与原因码', () => {
   }
 });
 
-test('缺项段的 completeness 只列非 PRESENT 的段，保持 1–8 顺序', () => {
+test('缺项段的 completeness 只列非 PRESENT 的段，保持 1–8 顺序', (t) => {
   const record = buildProvenance(
     patched({ workId: null, appId: null, attempt: null }),
     'candidate.json',
@@ -160,7 +160,7 @@ test('缺项段的 completeness 只列非 PRESENT 的段，保持 1–8 顺序',
   ]);
 });
 
-test('roles 的 judgmentRevision 按 roleId 对上，对不上为 null', () => {
+test('roles 的 judgmentRevision 按 roleId 对上，对不上为 null', (t) => {
   const matched = segmentOf(fullSource(), 'roleBindings');
   assert.equal(matched.status, 'PRESENT');
   assert.deepEqual(matched.facts.roles, [
@@ -177,7 +177,7 @@ test('roles 的 judgmentRevision 按 roleId 对上，对不上为 null', () => {
   );
 });
 
-test('降级异常记录只列 degradedTo 非空的步骤，且始终给出', () => {
+test('降级异常记录只列 degradedTo 非空的步骤，且始终给出', (t) => {
   const present = segmentOf(fullSource(), 'reviewAndDegradation');
   assert.deepEqual(present.facts.degradations, {
     reasonCode: 'RUN_COMPLETED',
@@ -193,7 +193,7 @@ test('降级异常记录只列 degradedTo 非空的步骤，且始终给出', ()
   });
 });
 
-test('provenanceGate 四种：全 PRESENT 授予、要求段缺项不授予、记录不存在不授予、不要求的段缺项仍授予', () => {
+test('provenanceGate 四种：全 PRESENT 授予、要求段缺项不授予、记录不存在不授予、不要求的段缺项仍授予', (t) => {
   const full = buildProvenance(fullSource(), 'candidate.json');
   assert.deepEqual(provenanceGate(full, ['workBaseline', 'release']), { granted: true, blockedBy: [] });
 
@@ -222,7 +222,7 @@ test('provenanceGate 四种：全 PRESENT 授予、要求段缺项不授予、�
   );
 });
 
-test('装配证据只有对象而四个摘要不齐时不算 PRESENT，按派发与否落到 NOT_RUN 或 UNKNOWN', () => {
+test('装配证据只有对象而四个摘要不齐时不算 PRESENT，按派发与否落到 NOT_RUN 或 UNKNOWN', (t) => {
   const emptyAssembled = {} as ProvenanceSource['assembled'];
   assert.deepEqual(verdictOf(patched({ assembled: emptyAssembled }), 'runtimeBundle'),
     ['UNKNOWN', 'ASSEMBLY_EVIDENCE_MISSING']);
@@ -240,7 +240,7 @@ test('装配证据只有对象而四个摘要不齐时不算 PRESENT，按派发
   assert.deepEqual(verdictOf(partial, 'runtimeBundle'), ['UNKNOWN', 'ASSEMBLY_EVIDENCE_MISSING']);
 });
 
-test('对象字段留成 undefined 时不抛 TypeError，按该段规则给状态', () => {
+test('对象字段留成 undefined 时不抛 TypeError，按该段规则给状态', (t) => {
   const undefinedSource = {
     ...fullSource(),
     work: undefined,
@@ -270,7 +270,7 @@ test('对象字段留成 undefined 时不抛 TypeError，按该段规则给状�
   assert.equal(segmentOf(noRecords, 'inputCredentials').status, 'PRESENT');
 });
 
-test('NaN 与无穷不算已给：attempt 与 consumedThrough 按未观察到处理', () => {
+test('NaN 与无穷不算已给：attempt 与 consumedThrough 按未观察到处理', (t) => {
   assert.deepEqual(verdictOf(patched({ attempt: Number.NaN }), 'formationRun'),
     ['UNKNOWN', 'ATTEMPT_NOT_RECORDED']);
   assert.deepEqual(verdictOf(patched({ consumedThrough: Number.POSITIVE_INFINITY }), 'inputCredentials'),
@@ -278,12 +278,12 @@ test('NaN 与无穷不算已给：attempt 与 consumedThrough 按未观察到处
 });
 
 /** 内存库 + 一份齐备来源 + 服务；now 每次调用前进一秒，鉴权记下动作并拒绝 denied 主体。 */
-const openService = (): {
+const openService = (t: TestContext): {
   service: CandidateProvenanceService;
   actions: string[];
   close(): void;
 } => {
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   const actions: string[] = [];
   let tick = 0;
   const service = createCandidateProvenanceService({
@@ -295,11 +295,11 @@ const openService = (): {
     },
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
-  return { service, actions, close: () => db.close() };
+  return { service, actions, close: () => closeFixtureDb(db) };
 };
 
-test('登记后可按候选重建来源链；同键重复登记 revision 递增并覆盖 body', () => {
-  const opened = openService();
+test('登记后可按候选重建来源链；同键重复登记 revision 递增并覆盖 body', (t) => {
+  const opened = openService(t);
   try {
     const first = opened.service.register('run-1', 'candidate.json', 'system');
     assert.equal(first.revision, 1);
@@ -326,8 +326,8 @@ test('登记后可按候选重建来源链；同键重复登记 revision 递增�
   }
 });
 
-test('来源事实取不到抛 RUN_NOT_FOUND；未登记抛 NOT_FOUND；未授权先抛', () => {
-  const opened = openService();
+test('来源事实取不到抛 RUN_NOT_FOUND；未登记抛 NOT_FOUND；未授权先抛', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.register('run-missing', 'candidate.json', 'system'),
@@ -365,7 +365,7 @@ test('来源事实取不到抛 RUN_NOT_FOUND；未登记抛 NOT_FOUND；未授�
   }
 });
 
-test('matchCandidateProvenanceRoute：方法与路径分段决定 op，非本路由返回 null', () => {
+test('matchCandidateProvenanceRoute：方法与路径分段决定 op，非本路由返回 null', (t) => {
   assert.deepEqual(
     matchCandidateProvenanceRoute('GET', ['api', 'runs', 'run-1', 'artifacts', 'candidate.json', 'provenance']),
     { op: 'provenance.get', params: { runId: 'run-1', artifactName: 'candidate.json' } },
@@ -386,8 +386,8 @@ const request = (segments: readonly string[], who: Principal = principal) => ({
   principal: who,
 });
 
-test('路由：200 透传来源链、未授权抛错、没有记录抛 NOT_FOUND、路径参数解码失败按入参非法', async () => {
-  const opened = openService();
+test('路由：200 透传来源链、未授权抛错、没有记录抛 NOT_FOUND、路径参数解码失败按入参非法', async (t) => {
+  const opened = openService(t);
   try {
     opened.service.register('run-1', 'candidate.json', 'system');
 
@@ -453,8 +453,8 @@ test('路由：200 透传来源链、未授权抛错、没有记录抛 NOT_FOUND
   }
 });
 
-test('登记在调用方已开的事务里沿用其事务、不报错，出错时原始错误不被回滚错误盖掉', () => {
-  const db = new DatabaseSync(':memory:');
+test('登记在调用方已开的事务里沿用其事务、不报错，出错时原始错误不被回滚错误盖掉', (t) => {
+  const db = openFixtureDbCommitted(t);
   try {
     const store = openCandidateProvenanceStore(db);
     const record = buildProvenance(fullSource(), 'candidate.json');
@@ -477,6 +477,6 @@ test('登记在调用方已开的事务里沿用其事务、不报错，出错�
     // 回滚后同一连接仍可正常登记。
     assert.equal(store.register('run-1', 'bad.json', record, 'system', '2026-01-01T00:00:01.000Z').revision, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

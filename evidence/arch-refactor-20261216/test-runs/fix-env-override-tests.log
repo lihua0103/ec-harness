@@ -1,0 +1,33 @@
+[isolated-pg] run=b07c6ee94075 datadir=D:\ec-isolated-pg\run-b07c6ee94075\data port=20945
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:42.377Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:42.849Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:43.344Z","engine":"postgresql","enabled":true}
+✔ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (4439.3562ms)
+✔ ② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒 (1.1653ms)
+✔ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (501.3414ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:49.651Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T08:12:49.997Z","database":"ecpknw_31afe69576185a4dc27928fc","storePath":"D:\\ec-isolated-pg\\run-b07c6ee94075\\tmp\\platform-control-mount-veKOfQ\\platform\\knowledge.sqlite"}
+✔ the control bundle mounts its tools and service without a worker executor (3086.002ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:52.458Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T08:12:52.732Z","database":"ecpknw_f84cd83c85d55cc31fad8d5a","storePath":"D:\\ec-isolated-pg\\run-b07c6ee94075\\tmp\\platform-control-config-qBHpxX\\platform\\knowledge.sqlite"}
+✔ bundle config is validated and allowedApps restricts the local operator (2717.2591ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:56.897Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: work-run 创建接线场景/风险/幂等键，响应与审计对同一事实可见；默认值按 D20 语义判定 (1947.6354ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:12:59.538Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: 重试入口接线相同参数；重试是新 Run，场景准入与幂等键同样生效 (2639.0341ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:13:02.327Z","engine":"postgresql","enabled":false}
+✔ D26/service: 重试幂等键跨 Work 去重；重试判定失败不落 Run、审计记录拒绝事实 (2715.4867ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:13:04.814Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T08:13:05.230Z","database":"ecpknw_74a59d07d5c991d44015792c","storePath":"D:\\ec-isolated-pg\\run-b07c6ee94075\\tmp\\platform-control-d26-cordis-8VmDOI\\platform\\knowledge.sqlite"}
+✔ D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参数，对账与冻结清单只读开放 (2910.0065ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 29618.916
+[isolated-pg] host lease released run=b07c6ee94075
+[isolated-pg] cleanup outcome=removed run=b07c6ee94075

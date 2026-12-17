@@ -2,7 +2,7 @@
  *  与业务行同一次提交。同键同体返回原引用；同键异体由调用方抛 IDEMPOTENCY_KEY_CONFLICT（409），
  *  不触发副作用。 */
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { canonical } from '../store.js';
 import { IDEMPOTENCY_SCHEMA_DDL } from './idempotency-schema.js';
 
@@ -44,17 +44,17 @@ export function digestOf(body: unknown): string {
   return createHash('sha256').update(canonical(body), 'utf8').digest('hex');
 }
 
-const ensured = new WeakSet<DatabaseSync>();
+const ensured = new WeakSet<PgConnection>();
 /** 存量库补表：已宣称第 7 级的库不再重跑 base 步，首次用到本表时补一次（CREATE TABLE IF NOT EXISTS
  *  幂等，进程内每连接只尝试一次）。副作用：可能建表。 */
-function ensureSchema(db: DatabaseSync): void {
+function ensureSchema(db: PgConnection): void {
   if (ensured.has(db)) return;
   db.exec(IDEMPOTENCY_SCHEMA_DDL);
   ensured.add(db);
 }
 
 /** 按五段唯一键取已登记结果；无记录返回 null。只读。 */
-export function findIdempotent(db: DatabaseSync, scope: IdempotencyScope): IdempotentRecord | null {
+export function findIdempotent(db: PgConnection, scope: IdempotencyScope): IdempotentRecord | null {
   ensureSchema(db);
   const row = db
     .prepare(
@@ -69,7 +69,7 @@ export function findIdempotent(db: DatabaseSync, scope: IdempotencyScope): Idemp
 
 /** 登记一次已提交结果；同键已存在时保留先落的那一行（并发下第二个事务撞到唯一键不覆盖）。 */
 export function recordIdempotent(
-  db: DatabaseSync,
+  db: PgConnection,
   scope: IdempotencyScope,
   requestDigest: string,
   resultRef: string,

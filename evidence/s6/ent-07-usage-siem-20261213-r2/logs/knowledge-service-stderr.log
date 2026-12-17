@@ -1,0 +1,1 @@
+KNOWLEDGE_STORE_SQLITE_DEPRECATED: 显式 storePath 走遗留 SQLite 文件口（过渡）；生产应配置 PG 连接（knowledgePgUrl / KNOWLEDGE_PG_URL）。

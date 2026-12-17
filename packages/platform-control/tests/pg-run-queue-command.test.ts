@@ -1,44 +1,19 @@
 /** PostgreSQL 版 queuedRuns / runCommandList（run-artifacts 的派发队列扫描与命令列表）的合同测试：
- *  连真实 PostgreSQL（测试库 ecpgrunqueue_test），用例前重建库并应用 pg/control-schema.sql，
- *  覆盖「只取 QUEUED、按 created_at 升序、limit 生效」与「按 runId 升序返回、未知 runId 返回空数组」。 */
+ *  经统一夹具在应用库建本文件专属 schema（自动应用 pg/control-schema.sql），连接串由
+ *  search_path 指向该 schema，覆盖「只取 QUEUED、按 created_at 升序、limit 生效」与
+ *  「按 runId 升序返回、未知 runId 返回空数组」。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import type { RunRecord } from '../src/store.js';
 import type { RunCommandRecord } from '../src/command-outbox-store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgrunqueue_test';
 const NOW = '2026-01-01T00:00:00.000Z';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 
 const BARRIER = { inputsSettled: false, descendantsDone: false, artifactsRegistered: false, cleanedUp: false };
 
 let store: PgPlatformStore;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 /** workId 留空：runs_one_plain_active_per_work 唯一索引不允许同 Work 有两条 QUEUED。 */
 const runRecord = (runId: string, state: string, createdAt: string): RunRecord => ({
@@ -71,8 +46,7 @@ const commandRecord = (messageId: string, runId: string, createdAt: string): Run
 });
 
 before(() => {
-  resetDatabase();
-  store = new PgPlatformStore(DB_URL);
+  store = new PgPlatformStore(openFixtureSchemaUrl(undefined, 'run-queue-command'));
 });
 
 after(() => {

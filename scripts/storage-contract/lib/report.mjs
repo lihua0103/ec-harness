@@ -39,7 +39,7 @@ export function writeResultsFile(outPath, payload) {
 }
 
 /**
- * 为跑过的 SQLite 适配器写参考结果文件（dsh.storage-contract-reference/1）。
+ * 为跑过的适配器写参考结果文件（dsh.storage-contract-reference/1）。
  * 只收 PASS/GAP 两种实测终态；ERROR/NOT_RUN 不入参考（跑不出结论的合同不该被冻结）。
  */
 export function writeReferenceFile(referenceDir, name, rawRows, gitInfo) {

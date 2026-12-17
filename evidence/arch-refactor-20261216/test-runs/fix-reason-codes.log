@@ -1,0 +1,26 @@
+== reason-code-register build ==
+reason-code registry: 1547 distinct codes (141 in G0 §3, 28 G0-only) -> evidence/wp-03/reason-codes.json
+BUILD_EXIT=0
+== check ==
+hint: 28 G0 §3 code(s) not present in code (informational only): ALREADY_TERMINAL, ANSWER_SUBMISSION_UNKNOWN, ARM_COMPARISON_LOCK_MISSING, CANDIDATE_REVISION_CONFLICT, COMPLETION_FACTS_INCOMPLETE, COMPLETION_PROOF_MISSING, CUTOVER_RESTORE_DRILL_REQUIRED, DEFECT_PATTERN_NOT_RECURRING, EDC_ADAPTER_FAMILY_MISMATCH, EDC_ADAPTER_FAMILY_VALUE_UNKNOWN, EDC_ADAPTER_FIELD_INVALID, FINALIZATION_CONFLICT, KNOWLEDGE_REGION_WATERMARK_UNTRUSTED, KNOWLEDGE_RELEASE_UNAVAILABLE, LEDGER_SCOPE_DENIED, ORCHESTRATION_PLAN_DEPTH_EXCEEDED, POINTER_CONFLICT, RECEIPT_CONFLICT, RECOVERY_NOT_PROVEN, RELEASE_SHRINK_BLOCKED, RETRIEVAL_CALL_INVALID, ROUND_ATTESTATION_INCOMPLETE, STALE_INTERACTION, STALE_RECEIPT, TEMPLATE_FORBIDDEN, TRAINING_ROUND_ATTESTATION_INCOMPLETE, VALIDATION_SCOPE_INSUFFICIENT, VALIDATOR_UNAVAILABLE
+reason-code registry gate: PASS (1547 registered codes, 1547 scanned distinct codes)
+CHECK_EXIT=0
+== self-test ==
+✔ 两种登记写法被识别，其余位置的大写单词不算 (65.6363ms)
+✔ Error 构造第一参数含裸 new Error，且无下划线或非 Error 构造不算 (30.6959ms)
+✔ lib、node_modules、tests 目录与非登记扩展名整支跳过 (74.8429ms)
+✔ 无 src 的包目录与缺失的组目录不报错 (34.6267ms)
+✔ Run 失败/未知事件的 reason 字面量纳入清单（含跨行与模板串分支） (41.0968ms)
+✔ parseFailureCodeTable 解析 §3 表并按位拆分并列码 (1.2507ms)
+✔ parseFailureCodeTable 找不到 §3 表时返回空数组 (0.1704ms)
+✔ buildRegistry 按码排序、标注 G0 对照并收集 g0OnlyCodes (0.5796ms)
+✔ compareRegistry 区分清单外新增与过期条目，一致时双空 (0.4453ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 637.4074
+TEST_EXIT=0

@@ -3,7 +3,7 @@
  *  偏好表 user_project_preferences 以 actor 为主键，一台设备/一个操作员至多一个当前项目；
  *  项目必须已登记（存在性由调用方校验后传入 ensured=true）。写偏好不是项目状态变更，
  *  也不改 Work/Run 的 projectId，历史事实保持原样。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { USER_PROJECT_PREFERENCES_DDL } from '../schema-tables.js';
 
 export interface ProjectPreference {
@@ -13,13 +13,13 @@ export interface ProjectPreference {
 }
 
 /** 建偏好表；幂等。副作用：可能建表。 */
-export function applyProjectActivationSchema(db: DatabaseSync): void {
+export function applyProjectActivationSchema(db: PgConnection): void {
   db.exec(USER_PROJECT_PREFERENCES_DDL);
 }
 
 /** 写入当前项目偏好（覆盖同 actor 的旧值）；调用方须先确认项目存在。 */
 export function activateProject(
-  db: DatabaseSync,
+  db: PgConnection,
   input: { actorId: string; projectId: string; at: string },
 ): ProjectPreference {
   if (!input.actorId.trim() || !input.projectId.trim()) throw new Error('PROJECT_ACTIVATION_INPUT_INVALID');
@@ -33,7 +33,7 @@ export function activateProject(
 }
 
 /** 读当前项目偏好；未设置返回 undefined。只读。 */
-export function currentProjectPreference(db: DatabaseSync, actorId: string): ProjectPreference | undefined {
+export function currentProjectPreference(db: PgConnection, actorId: string): ProjectPreference | undefined {
   applyProjectActivationSchema(db);
   const row = db.prepare('SELECT actor_id, project_id, activated_at FROM user_project_preferences WHERE actor_id=?')
     .get(actorId) as { actor_id?: unknown; project_id?: unknown; activated_at?: unknown } | undefined;

@@ -22,6 +22,15 @@ const isPlatformError = (code: string) => (error: unknown) =>
 
 const operator: Principal = { actorId: 'user:fal10', kind: 'operator', orgId: 'acme', region: 'eu' };
 
+/** 知识库基础集群 URL：解析顺序镜像 platform-knowledge pg/bootstrap（KNOWLEDGE_PG_URL >
+ *  DATABASE_URL > 包内测试缺省 localhost:5432/postgres/123456），保证下面的显式 knowledgePgUrl
+ *  与同进程 KnowledgeService(知识库存储路径) 落在同一集群——快照源与知识服务同一权威门面库
+ *  （ecpknw_<sha256(绝对路径)前8>_<pid>，KnowledgeService 构造时已建库灌 schema 并记入
+ *  KNOWLEDGE_PG_DB_MAP，configureControlService 按同一路径派生命中同一库）。 */
+const KNOWLEDGE_PG_BASE_URL = process.env.KNOWLEDGE_PG_URL
+  ?? process.env.DATABASE_URL
+  ?? 'postgresql://postgres:123456@127.0.0.1:5432/postgres';
+
 /** 声明知识域的合成应用（与 learning binding 测试同一夹具形状）。 */
 function knowledgeDraft(id = 'kn-app'): ReturnType<typeof draft> {
   const base = draft(id);
@@ -107,7 +116,14 @@ const setup = async (config: Config = {}): Promise<Ctx> => {
   });
   await activate(knowledge, 'acme.method');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
-  configureControlService(service, { ...config, knowledgeStorePath: knowledgePath });
+  // KA11 PG-only：显式声明知识库 PG 连接 = 显式选择只读快照源（绑定策略 'development-double'，
+  // createWorkRun 走 LOCAL 同步绑定）；knowledgeStorePath 单独声明已不再触发文件口绑定，这里
+  // 保留它只作知识门面库的派生身份（与上面 KnowledgeService 同一路径命中同一 PG 库）。
+  configureControlService(service, {
+    ...config,
+    knowledgeStorePath: knowledgePath,
+    knowledgePgUrl: KNOWLEDGE_PG_BASE_URL,
+  });
   service.setKnowledgeAccess(new InProcessKnowledgeAccess(knowledge));
   service.registerApp(knowledgeDraft(), operator);
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
@@ -155,7 +171,7 @@ test('FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交�
 
     await ctx.service.knowledgeReleaseWithdraw(operator, ctx.releaseId, '关键结论退化');
     assert.ok(
-      ctx.service.getStorePort().releaseWithdrawalGet(ctx.releaseId),
+      ctx.service.getStorePort().releaseWithdrawalGet(operator.orgId, operator.region, ctx.releaseId),
       '撤回必须落一条撤回水位',
     );
 

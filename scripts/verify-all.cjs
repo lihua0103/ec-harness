@@ -3,6 +3,7 @@
 const { readdirSync, readFileSync, existsSync, statSync } = require('node:fs');
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
+const { withIsolatedPg } = require('./lib/isolated-pg.cjs');
 
 function supportedNode(version) {
   const [major, minor] = version.split('.').map(Number);
@@ -100,7 +101,7 @@ function discover(root) {
     ['scripts/verify-knowledge-golden.mjs', [], 'knowledge golden retrieval check'],
     ['scripts/verify-knowledge-coverage.mjs', [], 'knowledge agent coverage check'],
     ['scripts/verify-knowledge-coverage.test.mjs', [], 'knowledge coverage gate self-test'],
-    ['scripts/knowledge-retrieval-benchmark.mjs', ['--rows', '2000', '--repeat', '20', '--warmup', '5'], 'knowledge retrieval latency smoke (NFR-01)'],
+    ['scripts/knowledge-retrieval-benchmark.mjs', ['--rows', '2000', '--repeat', '20', '--warmup', '5', '--engine', 'pg'], 'knowledge retrieval latency smoke (NFR-01)'],
     ['scripts/i18n-coverage-check.mjs', [], 'i18n coverage gate (NFR-10)'],
     ['scripts/accept-knowledge-roles.mjs', [], 'knowledge acceptance by real roles'],
     ['scripts/dvp-eval-90.mjs', ['--selftest'], 'DVP 独立评分协议自测（评分端根 verify 门）'],
@@ -109,9 +110,8 @@ function discover(root) {
     ['scripts/verify-all.test.cjs', [], 'verification aggregator self-test'],
     ['scripts/storage-contract/judge.test.mjs', [], 'storage contract judge self-test'],
     ['scripts/storage-contract/rls/registry.test.mjs', [], 'storage contract RLS registry self-test'],
-    ['scripts/store-authority-check.test.mjs', [], 'store authority checker self-test (STG-10)'],
-    ['scripts/store-authority-check.mjs', [], 'store authority registry gate (STG-10)'],
     ['scripts/storage-contract/run.mjs', [], 'engine-agnostic storage contract suite (STG-02)'],
+    ['scripts/lib/owned-dir.test.mjs', [], 'owned-dir guard self-test'],
     ['scripts/setup-worker-profile.test.mjs', [], 'worker profile assembly check'],
     ['scripts/reason-code-register.test.mjs', [], 'reason code registry self-test'],
     ['scripts/reason-code-register.mjs', ['check'], 'reason code registry gate (FAL-14)'],
@@ -126,6 +126,8 @@ function discover(root) {
     ['scripts/rebuild-all.mjs', ['--plan'], 'rebuild plan inventory check (WP-01)'],
     ['scripts/direct-scripts-registry.test.mjs', [], 'direct scripts controlled-list self-test (ENG-03)'],
     ['scripts/direct-scripts-registry.mjs', ['check'], 'direct scripts controlled-list gate (ENG-03)'],
+    ['scripts/doc-generational-gate.test.mjs', [], 'doc generational annotation gate self-test (ENG-02)'],
+    ['scripts/doc-generational-gate.mjs', ['check'], 'doc generational annotation gate (ENG-02)'],
     ['scripts/role-card-registration.test.mjs', [], 'role card registration self-test (WP-04)'],
     ['scripts/role-card-registration-check.mjs', [], 'per-package clinical role card registration check (WP-04)'],
   ]) {
@@ -239,95 +241,374 @@ function containOrphanedTree(rootPid, startedAt, {
   return terminated;
 }
 
-/** 默认执行器：异步 spawn + 自管超时。超时不同于 spawnSync 的「只终止直接子进程」——先把整棵
- *  后代树收掉、再终止根（见 containOrphanedTree）。结果形状与 spawnSync 一致（status/signal/error/pid）。 */
-function executeTarget(executable, args, options, log = console.log) {
-  const { cwd, stdio, env, shell, timeout } = options;
+const PROBE_INTERVAL_MS = 30_000;
+const OUTPUT_TAIL_LINES = 200;
+
+/** 整树终止：Windows 用 taskkill /PID <pid> /T /F 按父子链收整棵树（npm→cmd→tsx→测试 runner
+ *  一起走，不依赖子孙自行响应）；非 Windows 保留 POSIX 做法——先杀进程组（负 pid），再兜底单杀。
+ *  spawnImpl 可注入供回归测试；返回是否发出了终止指令。 */
+function killProcessTree(pid, platform = process.platform, spawnImpl = spawnSync) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (platform === 'win32') {
+    const result = spawnImpl('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 30_000, windowsHide: true });
+    return result.status === 0;
+  }
+  try { process.kill(-pid, 'SIGKILL'); return true; } catch { /* 进程组不在了，退回单杀 */ }
+  try { process.kill(pid, 'SIGKILL'); return true; } catch { return false; }
+}
+
+/** 默认执行器：异步 spawn + 进程自检。2026-12-15 裁定：全量门禁不设超时——这里没有定时杀进程
+ *  路径（containOrphanedTree 保留导出供回归测试，不再被定时器触发）。代替超时的是存活自检：
+ *  每 30 秒 process.kill(pid, 0) 探测，ESRCH = 进程已消失；若此刻 'close' 尚未触发，按「程序
+ *  中断」收尾。每次探测回调 onProbe({ elapsedMs, passCount, failCount })，供调用方顺带打
+ *  heartbeat——passCount/failCount 是目标累计输出里 ✔/✖ 的增量计数（写一行数一行，环形截断
+ *  丢弃旧行不影响计数）。stdio 管道模式下内存里只保留最后 200 行输出（环形截断），随结果以
+ *  output 行数组返回。结果形状与 spawnSync 一致（status/signal/error/pid，外加 output）。
+ *  options.signal（预算取消信号）：abort 即整树终止（Windows taskkill /T /F，直接子进程收到
+ *  SIGTERM / TerminateProcess）；abort/error/探活失联三个入口幂等地只触发一次树杀，resolve
+ *  只发生在 close/error 之后——等直接子进程真正收尾，不等待失联的孙进程。 */
+function executeTarget(executable, args, options, onProbe = null) {
+  const { cwd, stdio, env, shell, signal = null } = options;
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const child = spawn(executable, args, { cwd, stdio, env, ...(shell ? { shell: true } : {}) });
+    // 预算取消 = 整树终止：taskkill /T /F 趁根还活着按父子链收满整棵树（先于直接单杀，防中
+    // 间层死掉后父子链断裂收不到深处后代）。treeKilled 幂等：abort/error/探活失联共用一次。
+    // 正常退出绝不补杀——进程号可能已被复用，补杀会误伤无关进程。
+    let treeKilled = false;
+    const killTreeOnce = () => {
+      if (treeKilled || !child.pid) return;
+      treeKilled = true;
+      try { killProcessTree(child.pid); } catch { /* already gone */ }
+    };
+    const onAbort = () => {
+      killTreeOnce();
+      if (child.pid && child.exitCode === null && !child.killed) {
+        try { child.kill(); } catch { /* already gone */ }
+      }
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+      // 挂载时已 abort 但进程尚未 spawn 完成的竞态：spawn 成功即刻补一次通知
+      child.once('spawn', () => { if (signal.aborted) onAbort(); });
+    }
+    // 环形截断：只留最后 OUTPUT_TAIL_LINES 行，防止长输出撑爆内存。
+    const tail = [];
+    let pending = '';
+    // ✔/✖ 用例计数对累计写过的原始输出增量统计：数过的行即使被环形截断丢掉，计数也不丢。
+    let passCount = 0;
+    let failCount = 0;
+    const countMarks = (line) => {
+      passCount += (line.match(/✔/g) ?? []).length;
+      failCount += (line.match(/✖/g) ?? []).length;
+    };
+    const keepTail = () => { if (tail.length > OUTPUT_TAIL_LINES) tail.splice(0, tail.length - OUTPUT_TAIL_LINES); };
+    const onChunk = (chunk) => {
+      pending += chunk;
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop();
+      for (const line of lines) countMarks(line);
+      tail.push(...lines);
+      keepTail();
+    };
+    if (child.stdout) child.stdout.on('data', onChunk);
+    if (child.stderr) child.stderr.on('data', onChunk);
     let settled = false;
     const finish = (result) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      resolve({ pid: child.pid, ...result });
+      clearInterval(probeTimer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (pending) { countMarks(pending); tail.push(pending); }
+      keepTail();
+      resolve({ pid: child.pid, ...result, output: tail });
     };
-    const timer = setTimeout(() => {
-      const contained = containOrphanedTree(child.pid, startedAt);
-      if (contained > 0) log(`  (terminated ${contained} descendant process(es) of the hung target before its root)`);
-      try { child.kill('SIGKILL'); } catch { /* already gone */ }
-      finish({ status: null, signal: 'SIGKILL', error: Object.assign(new Error(`spawnSync ${executable} ETIMEDOUT`), { code: 'ETIMEDOUT' }) });
-    }, timeout);
-    child.once('error', (error) => finish({ status: null, error }));
-    child.once('close', (code, signal) => finish({ status: code, signal }));
+    const probeTimer = setInterval(() => {
+      try {
+        process.kill(child.pid, 0);
+      } catch (error) {
+        if (error.code !== 'ESRCH') return; // 探测本身失败不等于进程已死，留给 close 事件定论
+        if (signal?.aborted) killTreeOnce(); // 取消后根已失联：幂等补齐那次树杀
+        finish({ status: null, error: new Error('target process vanished (interrupted/crashed) without close event') });
+        return;
+      }
+      if (typeof onProbe === 'function') onProbe({ elapsedMs: Date.now() - startedAt, passCount, failCount });
+    }, PROBE_INTERVAL_MS);
+    // error/close 与 abort 竞态时补齐那一次树杀；未取消的正常收尾不触发（见上方 treeKilled 注释）。
+    child.once('error', (error) => {
+      if (signal?.aborted) killTreeOnce();
+      finish({ status: null, error });
+    });
+    child.once('close', (code, signalName) => {
+      if (signal?.aborted) killTreeOnce();
+      finish({ status: code, signal: signalName });
+    });
   });
 }
 
-/** `execute` 可注入（测试用）；返回值可以是 spawnSync 形状的结果或其 Promise。 */
-async function runVerification(root, { execute = executeTarget, log = console.log, error = console.error } = {}) {
+const HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+const DEFAULT_CONCURRENCY = 6;
+/** 单一并发预算的内层份额：每个在跑目标的嵌套测试并发统一压到 1，杜绝外层 6 × 内层 6 = 36
+ *  的乘法（总并发 = 外层池 + 1 个互斥目标）。目标命令（npm run verify → tsx --test 等）应读
+ *  EC_TEST_CONCURRENCY；仍硬编码 --test-concurrency 的包脚本需各自接线后才真正吃到该值。 */
+const INNER_TEST_CONCURRENCY = 1;
+const MUTEX_TARGET_PATTERN = 'storage contract';
+
+/** concurrency → 正整数；非法值抛错（CLI 侧打印并 exit(1)）。 */
+function concurrencyFrom(value, source) {
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${source} must be a positive integer, got: ${JSON.stringify(value)}`);
+  }
+  return parsed;
+}
+
+/** CLI `--concurrency N` 优先于环境变量 VERIFY_ALL_CONCURRENCY，都缺省用默认值。 */
+function resolveConcurrency(argv, env) {
+  const flag = argv.indexOf('--concurrency');
+  if (flag >= 0) {
+    const raw = argv[flag + 1];
+    if (raw === undefined) throw new Error('--concurrency needs a value (positive integer)');
+    return concurrencyFrom(raw, '--concurrency');
+  }
+  return env.VERIFY_ALL_CONCURRENCY === undefined
+    ? DEFAULT_CONCURRENCY
+    : concurrencyFrom(env.VERIFY_ALL_CONCURRENCY, 'VERIFY_ALL_CONCURRENCY');
+}
+
+/** CLI `--only a,b` / `--only=a` 优先于环境变量 EC_VERIFY_ONLY：逗号分隔、去空白、丢空项；
+ *  缺省（或裁剪后只剩空项）返回 null，等价于不过滤。 */
+function resolveOnly(argv, env) {
+  const flag = argv.indexOf('--only');
+  let raw;
+  if (flag >= 0) {
+    raw = argv[flag + 1];
+    if (raw === undefined) throw new Error('--only needs a value (comma-separated name substrings)');
+  } else {
+    const inline = argv.find((arg) => arg.startsWith('--only='));
+    raw = inline === undefined ? env.EC_VERIFY_ONLY : inline.slice('--only='.length);
+  }
+  if (raw === undefined || raw === null) return null;
+  const items = String(raw).split(',').map((item) => item.trim()).filter(Boolean);
+  return items.length ? items : null; // 裁剪后只剩空项（如 `--only " , "`）等价于未指定
+}
+
+/** `--only` 的目标子集：只保留名字含任一子串的目标；给了过滤但没有目标匹配时抛 OnlyNoMatchError
+ *  （message 一行列出全部可用目标名），不进门禁；only 为 null 时原样返回。 */
+class OnlyNoMatchError extends Error {}
+function selectTargetsByOnly(targets, only) {
+  if (only === null || only === undefined) return targets;
+  const matched = targets.filter((target) => only.some((substring) => target.name.includes(substring)));
+  if (matched.length === 0) {
+    throw new OnlyNoMatchError(`--only ${only.join(',')} matched no verification target; available targets: ${targets.map((target) => target.name).join(', ')}`);
+  }
+  return matched;
+}
+
+/** `execute` 可注入（测试用）；返回值可以是 spawnSync 形状的结果或其 Promise。
+ *  baseEnv：默认路径由 runGate 传入本轮隔离 PG 的完整环境副本；纯测直调不传时回退 process.env。
+ *  父环境只读复制、绝不被改写；隔离键（PG*与 TEMP 三键/三条连接串/EC_TEST_PG_RUN）以 baseEnv
+ *  为准、目标不得覆盖——每个目标拿到的是独立副本，改写不影响兄弟目标与隔离基线。
+ *  signal：预算取消信号。取消后不再派发新目标（未派发的如实记入 failures）；已启动的子进程由
+ *  execute 收到 signal 后自行收尾，本函数等全部在跑 execute 落定（close 收齐）才返回交还 PG。 */
+async function runVerification(root, { execute = executeTarget, log = console.log, error = console.error, concurrency = DEFAULT_CONCURRENCY, baseEnv = null, signal = null, only = null } = {}) {
+  if (!Number.isInteger(concurrency) || concurrency <= 0) throw new Error(`concurrency must be a positive integer, got: ${JSON.stringify(concurrency)}`);
   const { failures, targets } = discover(root);
-  // Per-target hard limit: a hung test is turned into an honest failure instead of a silent
-  // fake run (2026-12-03: two gate runs stalled on load-sensitive real-process suites).
-  // 15 minutes comfortably covers the slowest legitimate target (platform-control full chain).
-  const targetTimeoutMs = 15 * 60_000;
+  const selected = selectTargetsByOnly(targets, only);
+  // 2026-12-15 用户裁定：全量门禁不设单目标超时——完整的失败清单优先，慢而合法的套件必须跑完；
+  // 单条用例挂死由测试运行器自身的 --test-timeout 兜底，真僵死目标按设计留给人工处置。
+  // 代替旧「30 分钟杀进程」的是进程自检：executeTarget 每 30 秒 process.kill(pid, 0) 探活，
+  // 进程消失且无 close 事件即记「程序中断」失败；此处再每 5 分钟为在跑目标打一行 [heartbeat]
+  // （带该目标已捕获输出中的 ✔/✖ 用例计数，实时反映进度）。
+  // 目标分两类并行：name 含 'storage contract' 的互斥类共享 PG 模板库，任一时刻至多 1 个；
+  // 其余进 concurrency 大小的工人池。两类不共享资源，可同时运行。
   const nodeDir = path.dirname(process.execPath);
+  const parentEnv = baseEnv ?? process.env;
   const env = {
-    ...process.env,
-    PATH: `${nodeDir}${path.delimiter}${process.env.PATH ?? ''}`,
-    Path: `${nodeDir}${path.delimiter}${process.env.Path ?? ''}`,
+    ...parentEnv,
+    PATH: `${nodeDir}${path.delimiter}${parentEnv.PATH ?? ''}`,
+    Path: `${nodeDir}${path.delimiter}${parentEnv.Path ?? ''}`,
   };
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const npmCli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const useNpmCli = existsSync(npmCli);
   let failedCommands = 0;
-  for (const target of targets) {
-    log(`\n== ${target.name}${target.kind === 'package' ? ' (npm run verify)' : ''} ==`);
+  let announcedOnly = false;
+  const runTarget = async (target) => {
+    const startedAt = Date.now();
+    log(`== START ${target.name}${target.kind === 'package' ? ' (npm run verify)' : ''} ==`);
+    if (only && !announcedOnly) {
+      announcedOnly = true;
+      log(`== ONLY ${only.join(',')} ==`);
+    }
+    let lastHeartbeatMs = 0;
+    const onProbe = ({ elapsedMs, passCount, failCount }) => {
+      if (elapsedMs - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
+        lastHeartbeatMs = elapsedMs;
+        log(`[heartbeat] ${target.name} alive ${Math.round(elapsedMs / 60_000)}m ✔${passCount} ✖${failCount}`);
+      }
+    };
     const executable = target.kind === 'node' || useNpmCli ? process.execPath : npm;
     const args = target.kind === 'node' ? target.args : useNpmCli ? [npmCli, 'run', 'verify'] : ['run', 'verify'];
     let result;
     try {
       result = await execute(executable, args, {
-        cwd: target.directory, stdio: 'inherit', env,
+        cwd: target.directory,
+        // 并行下 'inherit' 会把多目标输出串行混排；改为管道捕获，目标结束时只回放其输出尾部。
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // 每目标一份副本：单个目标改写自己的 env 不污染兄弟目标与隔离基线；EC_TEST_CONCURRENCY
+        // 显式注入单一预算的内层份额，父环境里的旧值（如再入时的外层 6）一律被覆盖。
+        env: { ...env, EC_TEST_CONCURRENCY: String(INNER_TEST_CONCURRENCY) },
         shell: target.kind === 'package' && !useNpmCli && process.platform === 'win32',
-        timeout: targetTimeoutMs,
-        killSignal: 'SIGKILL',
-      }, log);
+        signal,
+      }, onProbe);
     } catch (cause) {
       result = { status: null, error: cause };
     }
+    const elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
+    log(`== DONE ${target.name} (exit ${result.status ?? result.signal ?? 'unknown'}, ${Math.floor(elapsedSeconds / 60)}m${String(elapsedSeconds % 60).padStart(2, '0')}s) ==`);
+    if (Array.isArray(result.output) && result.output.length > 0) {
+      for (const line of result.output) log(line);
+    } else {
+      log('(no output)');
+    }
     if (result.status !== 0 || result.error || result.signal) {
       failedCommands++;
-      const timedOut = result.error?.code === 'ETIMEDOUT' || result.signal === 'SIGKILL';
-      const detail = timedOut
-        ? `(hung — killed after ${Math.round(targetTimeoutMs / 60_000)}m)`
-        : result.error
-          ? ` (${result.error.message})`
-          : result.signal
-            ? ` (${result.signal})`
-            : ` (exit ${result.status})`;
+      const detail = result.error
+        ? ` (${result.error.message})`
+        : result.signal
+          ? ` (${result.signal})`
+          : ` (exit ${result.status})`;
       failures.push(`${target.name}: check failed${detail}`);
     }
+  };
+  // 取消即停派发：drain 的 aborted 检查到 shift→spawn 之间全是同步代码，没有竞态窗口；
+  // 剩余目标留在队列里，收尾时如实记为未派发。
+  const aborted = () => signal?.aborted === true;
+  const drain = async (queue) => {
+    while (queue.length > 0) {
+      if (aborted()) break;
+      await runTarget(queue.shift());
+    }
+  };
+  const mutexQueue = selected.filter((target) => target.name.includes(MUTEX_TARGET_PATTERN));
+  const pooledQueue = selected.filter((target) => !target.name.includes(MUTEX_TARGET_PATTERN));
+  const workers = Array.from({ length: Math.min(concurrency, pooledQueue.length) }, () => drain(pooledQueue));
+  workers.push(drain(mutexQueue)); // 互斥类只派一个工人：任一时刻至多 1 个在跑
+  await Promise.all(workers);
+  if (aborted()) {
+    const remaining = mutexQueue.length + pooledQueue.length;
+    if (remaining > 0) failures.push(`budget signal aborted: ${remaining} target(s) not dispatched`);
   }
-  log(`\n${targets.length - failedCommands}/${targets.length} verification commands passed (packages, tooling and prototypes are distinct checks).`);
+  log(`\n${selected.length - failedCommands}/${selected.length} verification commands passed (packages, tooling and prototypes are distinct checks).`);
   if (failures.length) {
     error('\nFAILED:');
     for (const failure of failures) error(`- ${failure}`);
   }
-  return { failures, targets, failedCommands };
+  return { failures, targets: selected, failedCommands };
 }
 
-module.exports = { discover, runVerification, supportedNode, checkBoundaryBaseline, executeTarget, containOrphanedTree, descendantsOf, listWindowsProcesses, dmtfToMs, parseProcessCsv };
+/** 预算模块硬依赖：scripts/lib/pg-run-budget.cjs 必须存在且导出 withPgRunBudget（签名
+ *  async withPgRunBudget(env, callback, options={})，callback(signal)，触发时 signal.abort，
+ *  等回调收尾才抛）。模块缺席或导出损坏一律硬失败并向上抛（CLI 侧转成非 0 退出码）：门禁
+ *  绝不允许在无预算状态下静默裸跑（2026-12-15 资源护栏裁定）。load 可注入供单测模拟缺失。 */
+function defaultPgRunBudget(log, load = () => require('./lib/pg-run-budget.cjs')) {
+  let budget;
+  try {
+    budget = load();
+  } catch (error) {
+    if (error?.code === 'MODULE_NOT_FOUND' || error?.code === 'ERR_MODULE_NOT_FOUND') {
+      throw new Error(`预算模块 scripts/lib/pg-run-budget.cjs 缺失（${error.message}）：拒绝无预算跑门禁，请先落盘该模块`);
+    }
+    throw error;
+  }
+  if (typeof budget?.withPgRunBudget !== 'function') {
+    throw new Error('scripts/lib/pg-run-budget.cjs 未导出 withPgRunBudget：预算接线损坏，拒绝无预算跑门禁');
+  }
+  return budget.withPgRunBudget;
+}
+
+/** CLI 默认路径（withPg / withBudget 可注入供纯测，绝不真连实例）：每轮独立 PG（2026-12-15 裁定）。
+ *  真正执行子命令前先经 withIsolatedPg 建独立回环实例，再把本轮 env 逐级传给所有 spawn：
+ *  父环境不改写，隔离键（PG*与 TEMP 三键/三条连接串/EC_TEST_PG_RUN）以本轮值为准、任务不得
+ *  覆盖；不再默认调用全实例反向清理脚本（cleanupTestDatabases 仅保留为手动封装）。
+ *  预算接线（withIsolatedPg 回调内）：withBudget 缺省 = 懒加载 withPgRunBudget（签名
+ *  async withPgRunBudget(env, callback, options={})，callback(signal)）；传函数 = 注入假件；
+ *  传 null = 明确关闭。signal 传给 runVerification：取消后不再取新目标，已启动的自有子进程
+ *  被通知退出、close 收齐才交还 PG（预算等回调收尾才上抛，防竞态）。
+ *  实例启动失败或收尾回收失败都从这里向上抛，由 CLI 转成非 0 退出码——只有独立运行器正常
+ *  收尾（callback 返回且停机确认成功）且全部目标通过，整体才算成功。
+ *  日志脱敏：只透传 log/error 与错误 message（隔离运行器的报错不含口令），绝不回显 env。 */
+async function runGate(root, { withPg = withIsolatedPg, withBudget, budgetOptions = {}, concurrency = DEFAULT_CONCURRENCY, only = null, execute, log = console.log, error = console.error } = {}) {
+  // 空过滤快速失败：先校验子集命中，绝不为了「一个目标都不匹配」去启动隔离实例。
+  if (only) selectTargetsByOnly(discover(root).targets, only);
+  const runRound = (pgEnv, signal = null) => runVerification(root, { execute, concurrency, only, log, error, baseEnv: pgEnv, signal });
+  // 磁盘预检与运行预算共用同一组阈值：实例启动前预检 = minFree（默认 8GiB）+ growth（默认 10GiB；
+  // 整轮 CLI 传 24GiB）= 32GiB，未传的键落到 isolated-pg 的 DEFAULTS 默认值
+  const diskOptions = { log, minFreeBytes: budgetOptions.minFreeBytes, maxGrowthBytes: budgetOptions.maxGrowthBytes };
+  return withPg(root, (pgEnv) => {
+    const budgetFn = withBudget === undefined ? defaultPgRunBudget(log) : withBudget;
+    if (typeof budgetFn !== 'function') return runRound(pgEnv);
+    // 预算包在回调外：abort 由预算触发；预算要等本回调（含子进程 close）收尾才上抛，PG 不被提前回收
+    return budgetFn(pgEnv, (signal) => runRound(pgEnv, signal), { log, ...budgetOptions });
+  }, diskOptions);
+}
+
+/** 清库脚本的手动封装：drop 残留的测试库（模板/开发/业务库在清扫脚本的保护白名单内）。
+ *  2026-12-15 用户裁定：全量门禁改为每轮独立 PG 后，verify-all 不再自动调用本函数——
+ *  隔离实例由 withIsolatedPg 在收尾确认停止后整目录删除；本封装仅保留给人工/遗留流程调用。
+ *  spawn 可注入（测试用）。 */
+function cleanupTestDatabases({ spawn = spawnSync, scriptPath = path.join(__dirname, 'cleanup-test-databases.mjs'), log = console.log, timeoutMs = 10 * 60_000 } = {}) {
+  let result;
+  try {
+    result = spawn(process.execPath, [scriptPath, '--yes'], { timeout: timeoutMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    log(`[cleanup] cleanup-test-databases failed to spawn: ${error.message}`);
+    return;
+  }
+  const lines = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.split('\n').map((line) => line.trim()).filter(Boolean);
+  const summary = lines.findLast((line) => line.includes('cleaned=')) ?? lines.at(-1) ?? '(no output)';
+  const suffix = result.error ? ` (${result.error.message})` : '';
+  log(`[cleanup] ${summary}${suffix}`);
+}
+
+module.exports = { discover, runVerification, runGate, resolveOnly, defaultPgRunBudget, supportedNode, checkBoundaryBaseline, executeTarget, containOrphanedTree, descendantsOf, listWindowsProcesses, dmtfToMs, parseProcessCsv, cleanupTestDatabases, killProcessTree, INNER_TEST_CONCURRENCY };
 if (require.main === module) {
   if (!supportedNode(process.versions.node)) {
     console.error(`Node ${process.versions.node} is unsupported; require >=24.9.0.`);
     process.exitCode = 1;
   } else {
-    runVerification(path.resolve(__dirname, '..')).then((result) => {
+    let concurrency;
+    let only;
+    try {
+      concurrency = resolveConcurrency(process.argv, process.env);
+    } catch (error) {
+      console.error(`Invalid concurrency: ${error.message}`);
+      process.exit(1);
+    }
+    try {
+      only = resolveOnly(process.argv, process.env);
+    } catch (error) {
+      console.error(`Invalid only: ${error.message}`);
+      process.exit(1);
+    }
+    // 每轮独立 PG：实例启动/回收失败（runGate 上抛）与目标失败同样落在退出码 1；
+    // 只有独立运行器正常收尾且全部目标通过才整体成功。不再有无条件的收尾清库。
+    // 预算按 2026-12-16 新基建实测定值（整轮库数按整实例累计、运行期不回收，故取各段之和）：
+    // platform-control 120 库 / 4.77GiB（evidence/arch-refactor-20261216/test-runs/single-pc-via-gate-r7.log）、
+    // platform-knowledge 387 库 / 4.87GiB（test-runs/single-pk-via-gate-r1.log）、其余 49 目标 141 库 / 2.30GiB
+    // （test-runs/rest-49-via-gate-r1.log、rest-dvp-selftests-r1.log）；合计 648 库 / 11.93GiB，取 2 倍余量向上取整。
+    // 旧基建整轮外推约 1900 库 / 27GB，若回归到每实例克隆库会在此预算内被拦。
+    // 不再靠抬预算解决：自建库只增不减的结构性出路是「少建库」（把逐用例建库的测试迁到
+    // schema 夹具）；运行期 DROP 在并发写负载下会触发慢 checkpoint、顶掉 60 秒桥超时
+    // （r5 实测 reclaimed=2/failed=73），所以整轮不回收、实例最后整体销毁。
+    runGate(path.resolve(__dirname, '..'), { concurrency, only, budgetOptions: { maxNonSystemDatabases: 1300, maxGrowthBytes: 24 * 1024 ** 3 } }).then((result) => {
       if (result.failures.length) process.exitCode = 1;
     }).catch((error) => {
-      console.error(`Verification run failed: ${error.message}`);
-      process.exitCode = 1;
+      console.error(`Verification gate failed: ${error.message}`); // message 不含口令，可安全回显
+      // --only 一个目标都没匹配上：stderr 已列出可用目标名，退出码 2；其余失败维持 1。
+      process.exitCode = error instanceof OnlyNoMatchError ? 2 : 1;
     });
   }
 }

@@ -1,0 +1,1195 @@
+[isolated-pg] run=82d255be2eaa datadir=D:\ec-isolated-pg\run-82d255be2eaa\data port=22853
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+(node:20604) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ ① A 进程写入：工厂建 PG service → 激活 ACTIVE → 发布，输出修订号 (0.5916ms)
+✖ ② B 进程与主进程各自新连接：绑定读取同修订、getBinding 同快照、检索命中 (0.0867ms)
+✖ ③ C 视角重连：close 后重建连接，激活修订与在途绑定仍在 (0.0563ms)
+✖ ④ withdrawRelease：新绑定被拒（BIND_STALE）/不可用（EMPTY_PINNED），在途快照不改写 (0.098ms)
+✖ ⑤ 跨组织隔离：另一 orgId 检索不可见、他人绑定 404 掩蔽、新绑定空集合 (0.2103ms)
+(node:20604) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:20604) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25576) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ 用例1：缺 PG 配置 → 工厂显式失败 AUTHORITY_STORE_PG_REQUIRED，不回落 SQLite (1.117ms)
+✖ 用例2：显式 storePath → 返回遗留 SQLite KnowledgeStore（tmp 目录） (0.3611ms)
+✖ 用例3：PG 配置 → 工厂返回 PgKnowledgeStore 且握手写入 meta，authority_id 幂等 (0.2291ms)
+✖ 用例4：meta 版本被篡改 → 握手失败 AUTHORITY_STORE_HANDSHAKE_FAILED，不降级 (0.2107ms)
+(node:25576) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25576) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:10256) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ KNW-26：首次登记成功且不产生 SOURCE_CHANGED 影响 (0.6378ms)
+✖ KNW-26：同 sourceId 换版经 service 入口落一条 SOURCE_CHANGED 影响 (0.0915ms)
+✖ KNW-26：SQLite store.registerSource 首次登记/换版，影响索引落一条 (0.0511ms)
+✖ KNW-26：PG store.registerSource 登记/换版，来源行与映射表正确 (0.0633ms)
+✖ KNW-26：store.path 为 PG 连接串时 service 不再另开 SQLite 库文件 (0.2204ms)
+✖ KNW-26：POST /sources/register operator 正常 200 并返回登记结果 (0.0795ms)
+✖ KNW-26：POST /sources/register 缺 revision → 400 KNOWLEDGE_SOURCE_INPUT_INVALID (0.0445ms)
+✖ KNW-26：POST /sources/register 非 operator/service → 403 KNOWLEDGE_SOURCE_NOT_ALLOWED (0.0548ms)
+(node:10256) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:10256) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+(node:19732) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ KNW-30：合规分诊决定落库并可回读 (11791.5785ms)
+✔ KNW-30：未授权主体被拒且不落库 (8534.2774ms)
+✔ KNW-30：未传 adoption 时按持久化记录过采用门（合规放行、不合规拒绝） (5638.6968ms)
+✔ KNW-30：无持久化记录时保持既有开案行为 (6855.7605ms)
+✖ KNW-30：PG 临时库建表 + UPSERT + 回读，跑完记账延迟删库并核对清单 (3233.1001ms)
+(node:19732) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:19732) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ KNW-30：POST /triage/decisions operator 落库，员工主体 403，缺参 400 (5484.6347ms)
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=32 growthBytes=462143488 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ ① 新模板克隆兼容：无 store_identity 照常供给，重开走现存库校验仍过 (12600.2236ms)
+✔ ② 缺 knowledge_audit_meta：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存 (7732.102ms)
+✔ ③ 缺 knowledge_events_prev_hash 索引：拒 KNOWLEDGE_PG_SCHEMA_MISSING (5165.3919ms)
+✔ ④ store_identity 在场：高于当前版本/非数字拒，低于当前按阶梯兼容放行 (16463.3324ms)
+✔ ⑤ 实例内多库缓存不串：好库缓存不顶替坏库拒绝，坏库拒绝不污染好库 (5217.7503ms)
+✔ ⑥ 缺 knowledge_revisions：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存不重灌 (5722.4917ms)
+✔ ⑦ store_identity 边界：恰在上限 v21 放行；仅 foreign store_kind 行拒 (10043.6399ms)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:21072) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:16716) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ KA16: backup 生成可读的 pg_dump 归档（文件 custom / 目录 directory） (4022.9289ms)
+(node:16716) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:16716) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:20724) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ 建表后 store 可实例化并读到 41 张表 (1.9316ms)
+✖ insert + get 回读（details/created_at 保持 TEXT 原字节） (0.114ms)
+✖ transaction 提交与回滚 (0.0572ms)
+✖ 嵌套 savepoint 内层回滚外层保留 (0.0536ms)
+✖ event 追加后链有效 (0.0843ms)
+✖ event 幂等：同 (id,revision,operation,details) 两次只落 1 行 (0.0492ms)
+✖ 审计链并发：两连接同时 event，FOR UPDATE 不分叉 (0.0459ms)
+✖ 验证任务/结局、反馈、发布与撤回往返 (0.0513ms)
+(node:20724) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:20724) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:4420) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ recordProjection + projection 回读（detail/created_at 保持原字节） (2.0334ms)
+✖ projection 未命中返回 undefined (0.1135ms)
+✖ projectionsFor 按 created_at 倒序、可按结局过滤并限条数 (0.0445ms)
+✖ claimProjection CAS：只有首个认领生效，重复认领幂等保留原认领 (0.0598ms)
+✖ projectionMetrics 聚合投递/待分析/已认领/候选产出/明确不产出 (0.0618ms)
+(node:4420) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:4420) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:11228) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ FTS 页长1：首条异族不挤占名额，total 保持原始候选数，跨页 nextOffset 不重不漏 (0.693ms)
+✖ FTS 页长2：候选[异族,A,B,C] 第1页为 A 和 B，下一页为 C (0.0802ms)
+✖ FTS 全量走查（页长1）：三次取页并集恰为可用集，无重复无遗漏无越界条目 (0.0513ms)
+✖ FTS 关键词只命中异族：全排除返回空页并如实给原因 (0.0812ms)
+✖ 空查询（作用域子串路径）：声明过滤在分页前完成，可用集完整且排除有因 (0.1638ms)
+✖ 租户隔离：org-b 记录只对 org-b 可见，org-a 原始候选数不含它 (0.0535ms)
+✖ 项目隔离：project 作用域记录只在归属项目可见，档案按项目各自解析 (0.062ms)
+(node:11228) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:11228) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:18464) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ 活库快照：只取各 id 的最新 ACTIVE，按 project/plugin/shared 排序，摘要可重算 (0.7916ms)
+✖ 发布感知快照：清单条目剔除撤回/摘要不符，并并入 project 域 ACTIVE (0.0964ms)
+✖ 坏指针失败关闭：指针存在但 release 行缺失时返回 undefined，绝不回落活库 (0.0723ms)
+✖ 偏好引用：只返回 ACTIVE 的全局键与插件覆盖，不含值与 PAUSED (0.2534ms)
+✖ 空表边界：schema 在但无 ACTIVE 记录 → 空快照（total 0），不伪造成 undefined (0.2507ms)
+✖ 库不可达边界：连接查询失败时如实返回 undefined/[]，不抛给调用方 (0.0569ms)
+(node:18464) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:18464) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25364) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ usageFactRecord：入账幂等，读回观测状态一致 (3.0614ms)
+✖ learningBudgetGate：20% 上限 CAS 扣减与归还 (0.1058ms)
+✖ learningProposalInsert/Get：插入→读回一致，同幂等键重复写按主键冲突抛错 (0.0451ms)
+✖ learningProposal：幂等键按 (org,region) 隔离，缺省租户落空串兜底 (0.0751ms)
+✖ learningCasesList：scope 精确过滤、status 过滤、排序与 project_id 缺席只命中无项目个案 (0.0667ms)
+✖ retrievalCallRecord/CallsFor：按 Run 读回命中与装入，call_id 幂等 (0.0513ms)
+✖ triageDecisionUpsert/Get：UPSERT 覆盖决定、created_at 保留首写时刻 (0.0427ms)
+✖ regionWatermarkRecord/RevocationState：无台账放行、有台账水位只升不降 (0.0503ms)
+✖ applyProfileCorrection：基线+更正→新修订+审计+学习信号，重放幂等 (0.083ms)
+✖ taxonomy：登记/列表/解析与别名冲突边界 (0.0831ms)
+✖ recordChangeImpact：CURRENT 发布命中记影响索引+重评请求，重复写幂等 (0.0365ms)
+✖ businessOwners：bind 幂等覆盖、ownersFor 项目级与用途匹配、revoke (0.03ms)
+✖ store.transaction：提交、异常整体回滚、嵌套 savepoint 回滚不影响外层 (0.0261ms)
+✖ listStatesLean：状态去重精简行、cardMeta 切片 (0.0242ms)
+✖ path：返回不含凭据的连接标识 (0.0218ms)
+(node:25364) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25364) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:23260) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ ① 跨进程无共享 map：同路径稳定派生 ecpknw_<24hex>，env 不被写回 (952.0603ms)
+✔ ② 不同路径隔离；相对路径与绝对化形式同名 (690.7588ms)
+✔ ③ 显式映射只读消费：合法名直读，非法名报错 (1278.7499ms)
+✔ ③a 显式映射串非法 JSON：显式报错，不静默当空映射 (419.3589ms)
+✔ ④ 连接配置缺失：显式报错，不再回落带口令缺省串 (467.308ms)
+✔ ⑤ :memory: 一次性语义保留 (657.7979ms)
+✔ ⑥ 旧 PID 派生库在场：拒建稳定空库，要求显式映射 (6848.312ms)
+✔ ⑦ 显式映射定位旧库：可复用既有库（带完整 schema 过现存库校验） (4490.2597ms)
+✔ ⑧ 映射目标不存在：拒绝克隆空库 (1552.4185ms)
+✔ ⑨ 实例切换：缓存按实例+库摘要隔离，不跨实例别名 (5012.1956ms)
+✔ ⑩ 跨进程真实重开：A 写 B 读同一门面库 (7208.8701ms)
+(node:23260) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:23260) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:24588) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ 七类事实落库，usageFactsFor 按 Run 读回修订与观测状态 (0.8361ms)
+✖ 重复写幂等：同 fact_id 与同自然键都不新增行 (0.1075ms)
+✖ 预算闸：20% 上限阻断、归还后放行，快照口径与 SQLite 一致 (0.067ms)
+✖ 空集查询返回空数组；空白 Run ID 拒绝 (0.0816ms)
+(node:24588) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:24588) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+(node:14004) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 跨租户读写被拒：knowledge_revisions (1902.1266ms)
+✔ 跨租户读写被拒：knowledge_validation_requests (2032.6818ms)
+✔ 跨租户读写被拒：knowledge_validation_tasks (2347.8043ms)
+✔ 跨租户读写被拒：personal_settings (1816.7204ms)
+✔ 跨租户读写被拒：personal_drafts (1876.4593ms)
+✔ 跨租户读写被拒：learning_cases (2065.3865ms)
+✔ 跨租户读写被拒：learning_proposals (1769.2229ms)
+✔ 跨租户读写被拒：knowledge_releases (1818.3229ms)
+✔ 跨租户读写被拒：knowledge_release_pointers (1854.668ms)
+✔ 跨租户读写被拒：knowledge_feedback (1922.8569ms)
+✔ 跨租户读写被拒：knowledge_revalidation_requests (2040.5593ms)
+✔ 跨租户读写被拒：knowledge_asset_versions (1758.1602ms)
+✔ 跨租户读写被拒：consumption_licenses (1774.3163ms)
+✔ 跨租户读写被拒：knowledge_assets (1828.0008ms)
+✔ 跨租户读写被拒：knowledge_chunks (1900.5674ms)
+✔ 跨租户读写被拒：knowledge_citations (1700.7444ms)
+✔ 跨租户读写被拒：knowledge_events (1793.4896ms)
+✔ 跨租户读写被拒：knowledge_tags (2060.6472ms)
+✔ 跨租户读写被拒：knowledge_impact_index (1591.0607ms)
+✔ 跨租户读写被拒：knowledge_projections (1932.9424ms)
+✔ 跨租户读写被拒：knowledge_receipt_permissions (2050.8652ms)
+✔ 跨租户读写被拒：knowledge_receipts (1686.4048ms)
+✔ 跨租户读写被拒：knowledge_validations (1930.5996ms)
+✔ 跨租户读写被拒：project_profiles (1829.4767ms)
+✔ 跨租户读写被拒：revision_lifecycles (2275.9231ms)
+✔ 跨租户读写被拒：work_baselines (2109.1468ms)
+✔ 跨租户读写被拒：work_baseline_bindings (2535.8262ms)
+✔ 绕过①直连：以 ec_app 整会话身份读写另一租户的行 → 被 RLS 过滤或拒绝 (3458.3111ms)
+✔ 绕过②owner/超级用户直连的防线：租户表全部 FORCE RLS，且服务角色无 SUPERUSER/BYPASSRLS (1929.9139ms)
+✔ 绕过③函数调用：SECURITY DEFINER 函数（属主为受限角色）读写另一租户行 → 仍被 RLS 过滤/拒绝 (1966.7401ms)
+(node:14004) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:14004) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25008) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ store 取租约、关闭释放、后实例接管 epoch+1 并留下交接记录 (5114.8602ms)
+(node:25008) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25008) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+ℹ tests 118
+ℹ suites 0
+ℹ pass 54
+ℹ fail 64
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 80786.4481
+
+✖ failing tests:
+
+test at tests\authority-cross-process.test.mjs:207:1
+✖ ① A 进程写入：工厂建 PG service → 激活 ACTIVE → 发布，输出修订号 (0.5916ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-cross-process.test.mjs:198:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-cross-process.test.mjs:219:1
+✖ ② B 进程与主进程各自新连接：绑定读取同修订、getBinding 同快照、检索命中 (0.0867ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-cross-process.test.mjs:198:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-cross-process.test.mjs:244:1
+✖ ③ C 视角重连：close 后重建连接，激活修订与在途绑定仍在 (0.0563ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-cross-process.test.mjs:198:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-cross-process.test.mjs:259:1
+✖ ④ withdrawRelease：新绑定被拒（BIND_STALE）/不可用（EMPTY_PINNED），在途快照不改写 (0.098ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-cross-process.test.mjs:198:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-cross-process.test.mjs:284:1
+✖ ⑤ 跨组织隔离：另一 orgId 检索不可见、他人绑定 404 掩蔽、新绑定空集合 (0.2103ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-cross-process.test.mjs:198:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-store.test.mjs:48:1
+✖ 用例1：缺 PG 配置 → 工厂显式失败 AUTHORITY_STORE_PG_REQUIRED，不回落 SQLite (1.117ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-store.test.mjs:44:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-store.test.mjs:60:1
+✖ 用例2：显式 storePath → 返回遗留 SQLite KnowledgeStore（tmp 目录） (0.3611ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-store.test.mjs:44:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-store.test.mjs:72:1
+✖ 用例3：PG 配置 → 工厂返回 PgKnowledgeStore 且握手写入 meta，authority_id 幂等 (0.2291ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-store.test.mjs:44:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\authority-store.test.mjs:91:1
+✖ 用例4：meta 版本被篡改 → 握手失败 AUTHORITY_STORE_HANDSHAKE_FAILED，不降级 (0.2107ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/authority-store.test.mjs:44:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:1979
+✖ KNW-26：首次登记成功且不产生 SOURCE_CHANGED 影响 (0.6378ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:3018
+✖ KNW-26：同 sourceId 换版经 service 入口落一条 SOURCE_CHANGED 影响 (0.0915ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:4285
+✖ KNW-26：SQLite store.registerSource 首次登记/换版，影响索引落一条 (0.0511ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:5652
+✖ KNW-26：PG store.registerSource 登记/换版，来源行与映射表正确 (0.0633ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:7541
+✖ KNW-26：store.path 为 PG 连接串时 service 不再另开 SQLite 库文件 (0.2204ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:9372
+✖ KNW-26：POST /sources/register operator 正常 200 并返回登记结果 (0.0795ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:9754
+✖ KNW-26：POST /sources/register 缺 revision → 400 KNOWLEDGE_SOURCE_INPUT_INVALID (0.0445ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-26-source-wiring.test.ts:1:10126
+✖ KNW-26：POST /sources/register 非 operator/service → 403 KNOWLEDGE_SOURCE_NOT_ALLOWED (0.0548ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-26-source-wiring.test.ts:54:50)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\knw-30-triage-persistence.test.ts:1:4984
+✖ KNW-30：PG 临时库建表 + UPSERT + 回读，跑完记账延迟删库并核对清单 (3233.1001ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\knw-30-triage-persistence.test.ts:157:37)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+
+test at tests\pg-knowledge-backup.test.ts:1:1452
+✖ KA16: backup 生成可读的 pg_dump 归档（文件 custom / 目录 directory） (4022.9289ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-knowledge-backup.test.ts:51:35)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+test at tests\pg-knowledge-store.test.mjs:79:1
+✖ 建表后 store 可实例化并读到 41 张表 (1.9316ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:85:1
+✖ insert + get 回读（details/created_at 保持 TEXT 原字节） (0.114ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:101:1
+✖ transaction 提交与回滚 (0.0572ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:112:1
+✖ 嵌套 savepoint 内层回滚外层保留 (0.0536ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:128:1
+✖ event 追加后链有效 (0.0843ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:140:1
+✖ event 幂等：同 (id,revision,operation,details) 两次只落 1 行 (0.0492ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:150:1
+✖ 审计链并发：两连接同时 event，FOR UPDATE 不分叉 (0.0459ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-knowledge-store.test.mjs:217:1
+✖ 验证任务/结局、反馈、发布与撤回往返 (0.0513ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at applySchema (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:40:46)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-knowledge-store.test.mjs:71:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+
+test at tests\pg-projections.test.ts:1:1915
+✖ recordProjection + projection 回读（detail/created_at 保持原字节） (2.0334ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-projections.test.ts:61:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-projections.test.ts:1:2556
+✖ projection 未命中返回 undefined (0.1135ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-projections.test.ts:61:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-projections.test.ts:1:2711
+✖ projectionsFor 按 created_at 倒序、可按结局过滤并限条数 (0.0445ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-projections.test.ts:61:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-projections.test.ts:1:3519
+✖ claimProjection CAS：只有首个认领生效，重复认领幂等保留原认领 (0.0598ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-projections.test.ts:61:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-projections.test.ts:1:4369
+✖ projectionMetrics 聚合投递/待分析/已认领/候选产出/明确不产出 (0.0618ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-projections.test.ts:61:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:3967
+✖ FTS 页长1：首条异族不挤占名额，total 保持原始候选数，跨页 nextOffset 不重不漏 (0.693ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:5223
+✖ FTS 页长2：候选[异族,A,B,C] 第1页为 A 和 B，下一页为 C (0.0802ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:5720
+✖ FTS 全量走查（页长1）：三次取页并集恰为可用集，无重复无遗漏无越界条目 (0.0513ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:6085
+✖ FTS 关键词只命中异族：全排除返回空页并如实给原因 (0.0812ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:6489
+✖ 空查询（作用域子串路径）：声明过滤在分页前完成，可用集完整且排除有因 (0.1638ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:7071
+✖ 租户隔离：org-b 记录只对 org-b 可见，org-a 原始候选数不含它 (0.0535ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-retrieval-applicability.test.ts:1:7726
+✖ 项目隔离：project 作用域记录只在归属项目可见，档案按项目各自解析 (0.062ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-retrieval-applicability.test.ts:83:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-snapshot-readonly.test.ts:2:987
+✖ 活库快照：只取各 id 的最新 ACTIVE，按 project/plugin/shared 排序，摘要可重算 (0.7916ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-snapshot-readonly.test.ts:64:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-snapshot-readonly.test.ts:2:2984
+✖ 发布感知快照：清单条目剔除撤回/摘要不符，并并入 project 域 ACTIVE (0.0964ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-snapshot-readonly.test.ts:64:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-snapshot-readonly.test.ts:5:609
+✖ 坏指针失败关闭：指针存在但 release 行缺失时返回 undefined，绝不回落活库 (0.0723ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-snapshot-readonly.test.ts:64:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-snapshot-readonly.test.ts:7:246
+✖ 偏好引用：只返回 ACTIVE 的全局键与插件覆盖，不含值与 PAUSED (0.2534ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-snapshot-readonly.test.ts:64:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-snapshot-readonly.test.ts:8:458
+✖ 空表边界：schema 在但无 ACTIVE 记录 → 空快照（total 0），不伪造成 undefined (0.2507ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-snapshot-readonly.test.ts:64:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-snapshot-readonly.test.ts:8:1074
+✖ 库不可达边界：连接查询失败时如实返回 undefined/[]，不抛给调用方 (0.0569ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-snapshot-readonly.test.ts:64:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:81:1
+✖ usageFactRecord：入账幂等，读回观测状态一致 (3.0614ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:97:1
+✖ learningBudgetGate：20% 上限 CAS 扣减与归还 (0.1058ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:113:1
+✖ learningProposalInsert/Get：插入→读回一致，同幂等键重复写按主键冲突抛错 (0.0451ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:134:1
+✖ learningProposal：幂等键按 (org,region) 隔离，缺省租户落空串兜底 (0.0751ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:173:1
+✖ learningCasesList：scope 精确过滤、status 过滤、排序与 project_id 缺席只命中无项目个案 (0.0667ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:206:1
+✖ retrievalCallRecord/CallsFor：按 Run 读回命中与装入，call_id 幂等 (0.0513ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:230:1
+✖ triageDecisionUpsert/Get：UPSERT 覆盖决定、created_at 保留首写时刻 (0.0427ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:267:1
+✖ regionWatermarkRecord/RevocationState：无台账放行、有台账水位只升不降 (0.0503ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:292:1
+✖ applyProfileCorrection：基线+更正→新修订+审计+学习信号，重放幂等 (0.083ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:322:1
+✖ taxonomy：登记/列表/解析与别名冲突边界 (0.0831ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:352:1
+✖ recordChangeImpact：CURRENT 发布命中记影响索引+重评请求，重复写幂等 (0.0365ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:400:1
+✖ businessOwners：bind 幂等覆盖、ownersFor 项目级与用途匹配、revoke (0.03ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:424:1
+✖ store.transaction：提交、异常整体回滚、嵌套 savepoint 回滚不影响外层 (0.0261ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:445:1
+✖ listStatesLean：状态去重精简行、cardMeta 切片 (0.0242ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-store-parity.test.mjs:461:1
+✖ path：返回不含凭据的连接标识 (0.0218ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/pg-store-parity.test.mjs:72:46)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-usage-facts.test.ts:1:1646
+✖ 七类事实落库，usageFactsFor 按 Run 读回修订与观测状态 (0.8361ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-usage-facts.test.ts:47:33)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-usage-facts.test.ts:1:2728
+✖ 重复写幂等：同 fact_id 与同自然键都不新增行 (0.1075ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-usage-facts.test.ts:47:33)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-usage-facts.test.ts:1:3307
+✖ 预算闸：20% 上限阻断、归还后放行，快照口径与 SQLite 一致 (0.067ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-usage-facts.test.ts:47:33)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+
+test at tests\pg-usage-facts.test.ts:1:4335
+✖ 空集查询返回空数组；空白 Run ID 拒绝 (0.0816ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\tests\pg-usage-facts.test.ts:47:33)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+[pg-budget] databases=33 growthBytes=490561536 reclaimed=0 failed=0
+[isolated-pg] host lease released run=82d255be2eaa
+[isolated-pg] cleanup outcome=removed run=82d255be2eaa

@@ -1,36 +1,43 @@
-// PgKnowledgeStore 合同测试：连真实 PostgreSQL（库 ecpgknw_test，测试前 drop/create 并应用 knowledge-schema.sql）。
+// PgKnowledgeStore 合同测试：真实 PostgreSQL（隔离自建实例，统一建库入口 createFixtureDatabase 建 ecpknw_ 族临时库并应用 knowledge-schema.sql）。
 // 并发用例（审计链锁链头、releasePointerSwitch CAS）用独立子进程各自开一条连接，按同一时刻起跑。
-// 夹具全部为合成数据。运行：node scripts/run-tests.mjs tests/pg-knowledge-store.test.mjs
+// 夹具全部为合成数据。真实 PG 配置由隔离包装器注入并由 deferred-drop.mjs 集中校验：缺 EC_TEST_PG_RUN
+// → 真实用例显式 skip（绝不探测/连接既有实例）；宣称了 run 但环境不完整 → 抛错不吞成 skip。
+// 运行（仓库根）：node scripts/lib/isolated-pg.cjs node --test packages/platform-knowledge/tests/pg-knowledge-store.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { isolatedPgTarget } from './deferred-drop.mjs';
+import { createFixtureDatabase } from '../../platform-control/tests/pg-fixture.ts';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PgKnowledgeStore } from '../src/pg/index.ts';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PSQL = 'C:/Program Files/PostgreSQL/18/bin/psql.exe';
+// 隔离实例标记：集中校验包装器注入的真实 PG 配置（绝不回落硬编码 PSQL 路径/缺省口令）。
+const PG = isolatedPgTarget();
+const PG_READY = PG !== null;
+const SKIP_REASON = '只在隔离自建实例运行（EC_TEST_PG_RUN 未设置）';
 const SCHEMA = join(PACKAGE_ROOT, 'pg', 'knowledge-schema.sql');
 const PG_MODULE = join(PACKAGE_ROOT, '..', 'platform-control', 'node_modules', 'pg');
-const DATABASE = 'ecpgknw_test';
-const CONNECTION = `postgresql://postgres:123456@127.0.0.1:5432/${DATABASE}`;
+// 统一建库入口在本进程建库（before 里判隔离 env 后调用）：库名 ecpknw_ 族随机，连接串由入口返回。
+let DATABASE = null;
+let CONNECTION = null;
 const STORE_URL = pathToFileURL(join(PACKAGE_ROOT, 'src', 'pg', 'pg-knowledge-store.ts')).href;
 const TSX_ENTRY = pathToFileURL(createRequire(join(PACKAGE_ROOT, 'package.json')).resolve('tsx')).href;
-const env = { ...process.env, PGPASSWORD: '123456' };
+// 子进程同源：口令等凭据一律来自包装器注入的父环境，绝不拼缺省口令。
+const env = { ...process.env };
 
 function psql(args) {
-  const result = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', ...args], { env, encoding: 'utf8' });
+  const result = spawnSync(PG.psqlBin, ['-v', 'ON_ERROR_STOP=1', ...args], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, `psql ${args.join(' ')} failed: ${result.stderr}`);
   return result.stdout;
 }
 
 function applySchema() {
-  psql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`]);
-  psql(['-d', 'postgres', '-c', `CREATE DATABASE ${DATABASE}`]);
-  psql(['-d', DATABASE, '-f', SCHEMA]);
+  ({ database: DATABASE, url: CONNECTION } = createFixtureDatabase({ prefix: 'ecpknw_', schemaFiles: [SCHEMA] }));
 }
 
 function draft(knowledgeId, overrides = {}) {
@@ -60,6 +67,7 @@ function open() {
 let store;
 
 test.before(() => {
+  if (!PG_READY) return;
   applySchema();
   store = open();
 });
@@ -68,12 +76,14 @@ test.after(() => {
   store?.close();
 });
 
-test('建表后 store 可实例化并读到 41 张表', () => {
-  const tables = psql(['-d', DATABASE, '-tAc', "SELECT count(*) FROM pg_tables WHERE schemaname='public'"]);
+test('建表后 store 可实例化并读到 41 张表', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
+  const tables = psql(['-d', CONNECTION, '-tAc', "SELECT count(*) FROM pg_tables WHERE schemaname='public'"]);
   assert.ok(Number(tables.trim()) >= 41, `tables=${tables.trim()}`);
 });
 
-test('insert + get 回读（details/created_at 保持 TEXT 原字节）', () => {
+test('insert + get 回读（details/created_at 保持 TEXT 原字节）', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const body = draft('knw-basic');
   const record = store.insert(body, 0);
   assert.equal(record.revision, 1);
@@ -81,14 +91,15 @@ test('insert + get 回读（details/created_at 保持 TEXT 原字节）', () => 
   const read = store.get('knw-basic');
   assert.deepEqual(read, record);
   const columnTypes = psql([
-    '-d', DATABASE, '-tAc',
+    '-d', CONNECTION, '-tAc',
     "SELECT attname || ':' || format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid='knowledge_events'::regclass AND attname IN ('details','created_at') ORDER BY attname",
   ]);
   assert.match(columnTypes, /created_at:text/);
   assert.match(columnTypes, /details:text/);
 });
 
-test('transaction 提交与回滚', () => {
+test('transaction 提交与回滚', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   store.transaction(() => store.insert(draft('knw-commit'), 0));
   assert.equal(store.get('knw-commit')?.revision, 1);
   assert.throws(() => store.transaction(() => {
@@ -98,7 +109,8 @@ test('transaction 提交与回滚', () => {
   assert.equal(store.get('knw-rollback'), undefined);
 });
 
-test('嵌套 savepoint 内层回滚外层保留', () => {
+test('嵌套 savepoint 内层回滚外层保留', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   store.transaction(() => {
     store.insert(draft('knw-outer'), 0);
     assert.throws(() => store.transaction(() => {
@@ -113,7 +125,8 @@ test('嵌套 savepoint 内层回滚外层保留', () => {
   assert.equal(store.get('knw-after-inner')?.revision, 1);
 });
 
-test('event 追加后链有效', () => {
+test('event 追加后链有效', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const report = store.verifyAuditChain();
   assert.equal(report.chainValid, true, JSON.stringify(report.breaks));
   assert.equal(report.problems.length, 0);
@@ -124,7 +137,8 @@ test('event 追加后链有效', () => {
   assert.equal(store.get('knw-basic')?.revision, 1);
 });
 
-test('event 幂等：同 (id,revision,operation,details) 两次只落 1 行', () => {
+test('event 幂等：同 (id,revision,operation,details) 两次只落 1 行', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   store.event('knw-idem', 1, 'DUP_OP', { a: 1, b: 'x' });
   const before = store.countEvents('knw-idem');
   store.event('knw-idem', 1, 'DUP_OP', { b: 'x', a: 1 });
@@ -133,7 +147,8 @@ test('event 幂等：同 (id,revision,operation,details) 两次只落 1 行', ()
   assert.equal(store.verifyAuditChain().chainValid, true);
 });
 
-test('审计链并发：两连接同时 event，FOR UPDATE 不分叉', async () => {
+test('审计链并发：两连接同时 event，FOR UPDATE 不分叉', async (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const dir = mkdtempSync(join(tmpdir(), 'pgk-race-'));
   try {
     const script = join(dir, 'race.mjs');
@@ -199,7 +214,8 @@ process.stdout.write(JSON.stringify({ results, cas }));
   }
 });
 
-test('验证任务/结局、反馈、发布与撤回往返', () => {
+test('验证任务/结局、反馈、发布与撤回往返', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const now = new Date().toISOString();
   const task = {
     taskId: 'task-1', idempotencyKey: 'task-key-1', pluginId: 'plg', orgId: '', region: '', knowledgeId: 'knw-basic',

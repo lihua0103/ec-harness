@@ -3,8 +3,9 @@
 import type { EdcApplicabilityReason, EdcProjectContext } from './edc-narrowing.js';
 import { narrowRecordByLegacyEdc } from './profile-guard.js';
 import type { KnowledgeRecord } from '../schema.js';
+import { declaredEdcVerdict, type EdcDeclaredRecord } from '../retrieval.js';
 import type { AuthorityCategory, KnowledgeAuthority } from '../authority/authority-meta.js';
-import { evaluateAuthority, type AuthorityContext, type AuthorityExclusionReason } from '../authority/evaluate.js';
+import { evaluateAuthority, type AuthorityContext, type AuthorityExclusionReason, type AuthorityVerdict } from '../authority/evaluate.js';
 
 /** 逐条排除原因（PRJ-06）：与检索返回的 excludedReasons 条目同构。 */
 export interface ProfileNarrowingExclusion {
@@ -40,10 +41,11 @@ export function narrowCandidateByProfile(
   };
 }
 
-/** 统一判定上下文（KNW-21）：EDC 收窄口径（可 null = 本次不收窄）+ 权威求值上下文。 */
+/** 统一判定上下文（KNW-21）：EDC 收窄口径（可 null = 本次不收窄）+ 权威求值上下文；
+ *  authority 缺省时只做档案收窄与声明适用性判定（FTS 扫描无权威上下文时同口径）。 */
 export interface ApplicabilityContext {
   narrowing: EdcProjectContext | null;
-  authority: AuthorityContext;
+  authority?: AuthorityContext;
 }
 
 /** 排除项附带的权威摘要（KNW-21，operator/validator/service 可见；agent 只见原因码）。 */
@@ -70,8 +72,8 @@ export interface ApplicabilityPending {
   fields: string[];
 }
 
-/** 统一判定候选：ProfileNarrowingCandidate 附加权威元数据（KnowledgeRecord 天然满足）。 */
-export interface ApplicabilityCandidate extends ProfileNarrowingCandidate {
+/** 统一判定候选：ProfileNarrowingCandidate 附加权威元数据与卡片声明切片（KnowledgeRecord 天然满足）。 */
+export interface ApplicabilityCandidate extends ProfileNarrowingCandidate, EdcDeclaredRecord {
   authority?: KnowledgeAuthority;
 }
 
@@ -93,25 +95,40 @@ function authoritySummaryOf(authority: KnowledgeAuthority | undefined): { author
   };
 }
 
-/** 统一适用判定（KNW-21）：先档案收窄，再权威求值（日期 → 法域 → 条件）；
+/** 统一适用判定（KNW-21/KNW-01）：先档案收窄，再权威求值（日期 → 法域 → 条件），最后按卡片
+ *  appliesTo 声明收窄（声明优先，复用 retrieval.declaredEdcVerdict）——三步串成唯一决策，
+ *  检索三路径（FTS 扫描/作用域子串/固定读）共用同一函数。声明异族在此排除并保留原原因，
+ *  扫描处才不会把异族计入 items/refs/pending；narrowing 为 null（本次不收窄）时声明判定放行。
  *  权威待补证不排除（条目保留），待补证字段记入返回值。纯函数——不读库、不改状态。 */
 export function narrowCandidate(candidate: ApplicabilityCandidate, context: ApplicabilityContext): ApplicabilityVerdict {
   const profileVerdict = narrowCandidateByProfile(candidate, context.narrowing);
   if (!profileVerdict.applicable) return profileVerdict;
-  const authorityVerdict = evaluateAuthority(candidate.authority, context.authority);
-  if ('pending' in authorityVerdict) return { applicable: true, pendingFields: [...authorityVerdict.missingFields] };
-  // KNW-21：regulation 类别现行性未知是如实标注（非排除、非权威摘要），适用结论原样保留该标记。
-  if (authorityVerdict.applicable)
-    return authorityVerdict.currencyUnknown ? { applicable: true, currencyUnknown: true } : { applicable: true };
-  return {
-    applicable: false,
-    exclusion: {
-      knowledgeId: candidate.knowledgeId,
-      revision: candidate.revision,
-      reason: authorityVerdict.reason,
-      ...authoritySummaryOf(candidate.authority),
-    },
-  };
+  const authorityVerdict: AuthorityVerdict =
+    context.authority !== undefined ? evaluateAuthority(candidate.authority, context.authority) : { applicable: true };
+  const applicable: ApplicabilityVerdict = 'pending' in authorityVerdict
+    ? { applicable: true, pendingFields: [...authorityVerdict.missingFields] }
+    : authorityVerdict.applicable
+      ? authorityVerdict.currencyUnknown
+        ? { applicable: true, currencyUnknown: true }
+        : { applicable: true }
+      : {
+          applicable: false,
+          exclusion: {
+            knowledgeId: candidate.knowledgeId,
+            revision: candidate.revision,
+            reason: authorityVerdict.reason,
+            ...authoritySummaryOf(candidate.authority),
+          },
+        };
+  if (!applicable.applicable) return applicable;
+  // KNW-01：声明适用性最后串入（与既有子串/固定读路径的判定顺序一致：档案 → 权威 → 声明）。
+  const declaredVerdict = declaredEdcVerdict(candidate, context.narrowing);
+  if (!declaredVerdict.applicable)
+    return {
+      applicable: false,
+      exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: declaredVerdict.reason },
+    };
+  return applicable;
 }
 
 /** 全文检索候选页的引用行（与 store.ftsPage 的 refs 同构）：结果摘要按其 digest 计算。 */
@@ -147,7 +164,9 @@ export interface NarrowedPage {
   currencyUnknown?: Array<{ knowledgeId: string; revision: number }>;
 }
 
-/** 从一页候选逐条判定（KNW-21 统一入口）：传 authority 走统一判定，否则仅档案收窄（行为与历史一致）。 */
+/** 从一页候选逐条判定（KNW-21 统一入口）：每条都走 narrowCandidate 唯一决策（档案 → 权威 → 声明），
+ *  声明异族在计入 items/refs/pending 前排除并记录原原因。返回实际扫描到的候选流偏移——凑满即停时
+ *  不把整页计成已扫描，页内未判定候选留给下一页，不跳条。 */
 function scanNarrowingPage(
   page: NarrowingCandidatePage,
   narrowing: EdcProjectContext | null,
@@ -160,11 +179,11 @@ function scanNarrowingPage(
   pending: ApplicabilityPending[],
   currencyUnknown: Array<{ knowledgeId: string; revision: number }>,
 ): number {
+  let judged = 0;
   for (let index = 0; index < page.items.length && items.length < limit; index += 1) {
+    judged += 1;
     const record = page.items[index];
-    const verdict: ApplicabilityVerdict = authority
-      ? narrowCandidate(record, { narrowing, authority })
-      : narrowCandidateByProfile(record, narrowing);
+    const verdict: ApplicabilityVerdict = narrowCandidate(record, authority ? { narrowing, authority } : { narrowing });
     if (!verdict.applicable) {
       exclusions.push(verdict.exclusion);
       continue;
@@ -177,7 +196,7 @@ function scanNarrowingPage(
     const ref = page.refs?.[candidateOffset + index];
     if (ref) refs.push(ref);
   }
-  return candidateOffset + page.items.length;
+  return candidateOffset + judged;
 }
 
 /** 逐页取候选并按统一适用判定直到凑满一页或到上限（PRJ-06/KNW-21 FTS 路径）：

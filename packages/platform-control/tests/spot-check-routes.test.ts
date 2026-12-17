@@ -1,8 +1,7 @@
 // 抽检路由：用假依赖覆盖匹配、四条路由的成功路径、入参归一与鉴权拒绝，再用内存库 + 真实处置服务
 // 跑通 recordVerdict → apply → affected 一条链。先建决策审计、自治审计与三张抽检表。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import { applySpotCheckSchema } from '../src/autonomy/spot-check-schema.js';
@@ -12,6 +11,8 @@ import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { AutonomyAuditPorts } from '../src/autonomy/audit-recorder.js';
 import { createAutonomyAuditPorts } from '../src/autonomy/control-ports.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   spotCheckGet,
   spotCheckInsert,
@@ -37,8 +38,8 @@ const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000
 const principal: Principal = { actorId: 'qc.lead', kind: 'operator' };
 
 /** 建内存库：决策审计、自治审计与三张抽检表；调用方负责 close。 */
-const memoryDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const memoryDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyDecisionSchema(db);
   applyAutonomySchema(db);
   applySpotCheckSchema(db);
@@ -69,7 +70,7 @@ const sampleRecord = (patch: Partial<SpotCheckRecord> = {}): SpotCheckRecord => 
 });
 
 /** 追加一条放行依据，供回滚定位。 */
-const appendValidBasis = (db: DatabaseSync, runId = 'run-1', action = 'run.create'): void => {
+const appendValidBasis = (db: PgConnection, runId = 'run-1', action = 'run.create'): void => {
   decisionAuditAppend(db, {
     runId,
     workId: 'work-1',
@@ -85,7 +86,7 @@ const appendValidBasis = (db: DatabaseSync, runId = 'run-1', action = 'run.creat
 
 /** 假处置依赖：开包、两类审计、学习个案与受影响范围读口。 */
 const fakeMisjudgmentDeps = (
-  db: DatabaseSync,
+  db: PgConnection,
   options: { deny?: string } = {},
 ): SpotCheckMisjudgmentDeps => {
   const auditPorts: AutonomyAuditPorts = createAutonomyAuditPorts({
@@ -106,7 +107,7 @@ const fakeMisjudgmentDeps = (
 };
 
 /** 路由依赖：真实处置服务 + store 列表读口，鉴权可配置为拒绝。 */
-const routeDeps = (db: DatabaseSync, options: { deny?: string } = {}): SpotCheckRouteDeps => {
+const routeDeps = (db: PgConnection, options: { deny?: string } = {}): SpotCheckRouteDeps => {
   const service = createSpotCheckMisjudgmentService(fakeMisjudgmentDeps(db, options));
   return {
     authorize: (who, action) => { if (options.deny === action) throw new PlatformError('SPOT_CHECK_NOT_AUTHORIZED', action); },
@@ -132,7 +133,7 @@ const requestOf = (
 
 const codeOf = (error: unknown): string => (error instanceof PlatformError ? error.code : '');
 
-test('matchSpotCheckRoute：方法与路径分段决定 op，非抽检路径返回 null', () => {
+test('matchSpotCheckRoute：方法与路径分段决定 op，非抽检路径返回 null', (t) => {
   assert.deepEqual(matchSpotCheckRoute('GET', ['api', 'spot-checks']), { op: 'sample.list', params: {} });
   assert.deepEqual(
     matchSpotCheckRoute('POST', ['api', 'spot-checks', 'spot-1', 'verdict']),
@@ -158,9 +159,9 @@ test('matchSpotCheckRoute：方法与路径分段决定 op，非抽检路径返�
   assert.equal(matchSpotCheckRoute('GET', ['api', 'works']), null);
 });
 
-test('handleSpotCheckRequest：非抽检路径返回 null，不调依赖', async () => {
+test('handleSpotCheckRequest：非抽检路径返回 null，不调依赖', async (t) => {
   let called = 0;
-  const deps = routeDeps(memoryDb());
+  const deps = routeDeps(memoryDb(t));
   const guarded: SpotCheckRouteDeps = {
     ...deps,
     authorize: () => { called += 1; },
@@ -171,10 +172,10 @@ test('handleSpotCheckRequest：非抽检路径返回 null，不调依赖', async
   assert.equal(called, 0);
 });
 
-test('样本列表：缺省窗口 50、上限截到 200、过滤条件透传', async () => {
+test('样本列表：缺省窗口 50、上限截到 200、过滤条件透传', async (t) => {
   const seen: SpotCheckListFilter[] = [];
   const deps: SpotCheckRouteDeps = {
-    ...routeDeps(memoryDb()),
+    ...routeDeps(memoryDb(t)),
     listSamples: (filter) => { seen.push(filter); return { items: [], total: 0 }; },
   };
 
@@ -215,8 +216,8 @@ test('样本列表：缺省窗口 50、上限截到 200、过滤条件透传', a
   );
 });
 
-test('裁决路由：成功返回样本与处置汇总；缺必填字段按入参非法拒绝', async () => {
-  const db = memoryDb();
+test('裁决路由：成功返回样本与处置汇总；缺必填字段按入参非法拒绝', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord());
     const deps = routeDeps(db);
@@ -234,10 +235,10 @@ test('裁决路由：成功返回样本与处置汇总；缺必填字段按入�
       'status', 'subject', 'verdictAt', 'verdictBy', 'verdictNote',
     ]);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 
-  const missing = routeDeps(memoryDb());
+  const missing = routeDeps(memoryDb(t));
   await assert.rejects(
     () => handleSpotCheckRequest(missing, requestOf('POST', ['api', 'spot-checks', 'spot-1', 'verdict'], { body: { note: '无结论' } })),
     (error: unknown) => codeOf(error) === 'SPOT_CHECK_INPUT_INVALID',
@@ -262,8 +263,8 @@ test('裁决路由：成功返回样本与处置汇总；缺必填字段按入�
   );
 });
 
-test('非法 note 类型在落库之前被拒：样本状态与处置都不动', async () => {
-  const db = memoryDb();
+test('非法 note 类型在落库之前被拒：样本状态与处置都不动', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -279,12 +280,12 @@ test('非法 note 类型在落库之前被拒：样本状态与处置都不动',
     assert.equal(untouched?.planJson, null);
     assert.equal(untouched?.appliedAt, null);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('路径 id 解码：编码后的样本号还原成库内 id，解不开按入参非法拒绝', async () => {
-  const db = memoryDb();
+test('路径 id 解码：编码后的样本号还原成库内 id，解不开按入参非法拒绝', async (t) => {
+  const db = memoryDb(t);
   try {
     spotCheckInsert(db, sampleRecord());
     const deps = routeDeps(db);
@@ -307,12 +308,12 @@ test('路径 id 解码：编码后的样本号还原成库内 id，解不开按�
       (error: unknown) => codeOf(error) === 'SPOT_CHECK_INPUT_INVALID',
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('apply 与 affected 路由：成功路径各返回服务结果', async () => {
-  const db = memoryDb();
+test('apply 与 affected 路由：成功路径各返回服务结果', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -334,12 +335,12 @@ test('apply 与 affected 路由：成功路径各返回服务结果', async () =
     assert.deepEqual(scope.runs.map((run) => run.runId), ['run-1']);
     assert.deepEqual(scope.packages.map((pkg) => pkg.packageId), ['pkg-work-1']);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('鉴权拒绝时四条路由都原样抛出', async () => {
-  const db = memoryDb();
+test('鉴权拒绝时四条路由都原样抛出', async (t) => {
+  const db = memoryDb(t);
   try {
     const denied = routeDeps(db, { deny: 'spot-check.read' });
     await assert.rejects(
@@ -360,12 +361,12 @@ test('鉴权拒绝时四条路由都原样抛出', async () => {
       (error: unknown) => codeOf(error) === 'SPOT_CHECK_NOT_AUTHORIZED',
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('真实服务链路：recordVerdict → apply → affected 串起来，列表按状态过滤', async () => {
-  const db = memoryDb();
+test('真实服务链路：recordVerdict → apply → affected 串起来，列表按状态过滤', async (t) => {
+  const db = memoryDb(t);
   try {
     appendValidBasis(db);
     spotCheckInsert(db, sampleRecord());
@@ -401,6 +402,6 @@ test('真实服务链路：recordVerdict → apply → affected 串起来，列�
     const all = await handleSpotCheckRequest(deps, requestOf('GET', ['api', 'spot-checks']));
     assert.equal((all?.body as { total: number }).total, 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

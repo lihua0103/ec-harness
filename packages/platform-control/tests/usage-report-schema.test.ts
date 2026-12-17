@@ -1,6 +1,7 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   applyUsageReportSchema,
   migrateUsageReportsPrimaryKey,
@@ -26,7 +27,7 @@ const LEGACY_DDL = `
     received_at TEXT NOT NULL,
     PRIMARY KEY(report_id),
     UNIQUE(work_id, source, report_id)
-  ) STRICT;
+  );
   CREATE INDEX IF NOT EXISTS usage_reports_work ON usage_reports(work_id, reported_at);
   CREATE INDEX IF NOT EXISTS usage_reports_project ON usage_reports(project_id, received_at);
 `;
@@ -54,41 +55,49 @@ const legacyRow = (patch: LegacyRow = {}): LegacyRow => ({
 });
 
 /** 按旧形状建表并插入三行，其中一行可空列为 NULL。 */
-const openLegacyDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const openLegacyDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   db.exec(LEGACY_DDL);
   const insert = db.prepare(
     `INSERT INTO usage_reports(report_id,tenant_id,project_id,work_id,run_id,source,role_id,
        model_id,model_version,completeness,payload,payload_digest,reported_at,received_at)
-     VALUES(:report_id,:tenant_id,:project_id,:work_id,:run_id,:source,:role_id,
-       :model_id,:model_version,:completeness,:payload,:payload_digest,:reported_at,:received_at)`,
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   );
-  insert.run(legacyRow());
-  insert.run(legacyRow({
+  // legacyRow 的键序与列清单一致，按序展开为位置参数（PG 桥只转 `?`，不认 SQLite 的 :name）。
+  insert.run(...Object.values(legacyRow()));
+  insert.run(...Object.values(legacyRow({
     report_id: 'report-2', work_id: 'work-2', run_id: null, role_id: null,
     model_id: null, model_version: null, completeness: 'PARTIAL',
     payload: '{}', payload_digest: 'digest-2',
-  }));
-  insert.run(legacyRow({
+  })));
+  insert.run(...Object.values(legacyRow({
     report_id: 'report-3', work_id: 'work-1', source: 'worker-ack',
     payload_digest: 'digest-3', reported_at: '2026-01-02T00:00:00.000Z',
-  }));
+  })));
   return db;
 };
 
-/** 主键列名，按 pk 序号排；只读。 */
-const primaryKeyColumns = (db: DatabaseSync): string[] =>
-  (db.prepare('PRAGMA table_info(usage_reports)').all() as Array<{ name: string; pk: number }>)
-    .filter((column) => Number(column.pk) > 0)
-    .sort((a, b) => Number(a.pk) - Number(b.pk))
-    .map((column) => String(column.name));
+/** 主键列名，按键内序号排（PG 口径：table_constraints + key_column_usage，替代 PRAGMA pk）；只读。 */
+const primaryKeyColumns = (db: PgConnection): string[] =>
+  (
+    db
+      .prepare(
+        `SELECT kcu.column_name AS name
+         FROM information_schema.table_constraints tc
+         JOIN information_schema.key_column_usage kcu
+           ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+         WHERE tc.table_schema = current_schema() AND tc.table_name = 'usage_reports' AND tc.constraint_type = 'PRIMARY KEY'
+         ORDER BY kcu.ordinal_position`,
+      )
+      .all() as Array<{ name: string }>
+  ).map((row) => String(row.name));
 
 /** 全表按 report_id 升序读出；只读。 */
-const allRows = (db: DatabaseSync): Array<Record<string, unknown>> =>
+const allRows = (db: PgConnection): Array<Record<string, unknown>> =>
   db.prepare('SELECT * FROM usage_reports ORDER BY report_id').all() as Array<Record<string, unknown>>;
 
-test('旧单列主键表被重建为复合主键，三行逐字段保留', () => {
-  const db = openLegacyDb();
+test('旧单列主键表被重建为复合主键，三行逐字段保留', (t) => {
+  const db = openLegacyDb(t);
   try {
     assert.equal(usageReportsShapeOf(db), 'LEGACY');
     const before = allRows(db);
@@ -99,24 +108,24 @@ test('旧单列主键表被重建为复合主键，三行逐字段保留', () =>
     assert.deepEqual(primaryKeyColumns(db), ['work_id', 'source', 'report_id']);
     assert.deepEqual(allRows(db), before);
     assert.equal(allRows(db).length, 3);
-    // 两条查询索引照 DDL 重建在新表上。
+    // 两条查询索引照 DDL 重建在新表上（PG 口径：pg_indexes 替代 sqlite_master；排除主键自动索引）。
     assert.deepEqual(
-      (db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='usage_reports' AND name LIKE 'usage_reports_%'")
+      (db.prepare("SELECT indexname AS name FROM pg_indexes WHERE schemaname=current_schema() AND tablename='usage_reports' AND indexname LIKE 'usage_reports_%' AND indexname <> 'usage_reports_pkey'")
         .all() as Array<{ name: string }>).map((index) => String(index.name)).sort(),
       ['usage_reports_project', 'usage_reports_work'],
     );
     // 重建的中间表不留在库里。
     assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name='usage_reports_pre_composite'").get()?.count,
+      (db.prepare("SELECT 1 AS one FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='usage_reports_pre_composite'").all() as unknown[]).length,
       0,
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('apply 在旧形状库上完成重建，再跑一次不重建', () => {
-  const db = openLegacyDb();
+test('apply 在旧形状库上完成重建，再跑一次不重建', (t) => {
+  const db = openLegacyDb(t);
   try {
     const before = allRows(db);
     applyUsageReportSchema(db);
@@ -129,12 +138,12 @@ test('apply 在旧形状库上完成重建，再跑一次不重建', () => {
     assert.equal(migrateUsageReportsPrimaryKey(db), false);
     assert.deepEqual(allRows(db), before);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('全新内存库跑两次 apply：表存在且两次都不触发迁移', () => {
-  const db = new DatabaseSync(':memory:');
+test('全新内存库跑两次 apply：表存在且两次都不触发迁移', (t) => {
+  const db = openFixtureDb(t);
   try {
     assert.equal(usageReportsShapeOf(db), 'MISSING');
     assert.equal(migrateUsageReportsPrimaryKey(db), false);
@@ -145,12 +154,12 @@ test('全新内存库跑两次 apply：表存在且两次都不触发迁移', ()
     assert.equal(migrateUsageReportsPrimaryKey(db), false);
     assert.equal(primaryKeyColumns(db).length, 3);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('复合主键拒绝重复键，不同 Work 下同一 report_id 各自入库', () => {
-  const db = openLegacyDb();
+test('复合主键拒绝重复键，不同 Work 下同一 report_id 各自入库', (t) => {
+  const db = openLegacyDb(t);
   try {
     applyUsageReportSchema(db);
     const insert = (workId: string, source: string): void => {
@@ -162,11 +171,12 @@ test('复合主键拒绝重复键，不同 Work 下同一 report_id 各自入库
       ).run(workId, source);
     };
 
-    assert.throws(() => insert('work-1', 'worker-receipt'), /UNIQUE|PRIMARY KEY|constraint/i);
+    // 用 savepoint 隔离期望失败：复合主键冲突回滚到保存点，外层事务不残留中止状态，后续插入照常。
+    assert.throws(() => db.transaction(() => insert('work-1', 'worker-receipt')), /UNIQUE|PRIMARY KEY|constraint/i);
     insert('work-2', 'worker-receipt');
     insert('work-1', 'worker-ack');
     assert.equal(allRows(db).length, 5);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

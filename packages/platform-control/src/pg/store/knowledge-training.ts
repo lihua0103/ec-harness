@@ -6,8 +6,9 @@
  *  - BIGINT 列经 pg 驱动回读为字符串，解码处统一 Number()。 */
 import { randomUUID } from 'node:crypto';
 import type { PgConnection } from '../pg-connection.js';
-import { canonical, type EvaluationRunRecord, type EvaluationSetRecord, type KnowledgeOutboxMessage,
-  type LearningEpisodeRecord, type OutboxState } from '../../store.js';
+import { canonical } from '../../canonical.js';
+import type { EvaluationRunRecord, EvaluationSetRecord, KnowledgeOutboxMessage,
+  LearningEpisodeRecord, OutboxState } from '../../store.js';
 
 const decodeKnowledgeOutbox = (row: Record<string, unknown>): KnowledgeOutboxMessage => ({
   messageId: String(row.message_id),

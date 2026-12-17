@@ -1,0 +1,179 @@
+{
+  "clinicalRoles": {
+    "version": "1",
+    "roles": [
+      {
+        "id": "clinical.dbd",
+        "version": "1.0.0",
+        "topics": [
+          "database-design",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.database-design"
+        ],
+        "priority": 100,
+        "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.dm",
+        "version": "1.0.0",
+        "topics": [
+          "review",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.review",
+          "clinical.data-management"
+        ],
+        "priority": 100,
+        "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.medical",
+        "version": "1.0.0",
+        "topics": [
+          "medical-review",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.medical-review"
+        ],
+        "priority": 100,
+        "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.pm",
+        "version": "1.0.0",
+        "topics": [
+          "project-management",
+          "delivery"
+        ],
+        "capabilities": [
+          "clinical.project-management"
+        ],
+        "priority": 100,
+        "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.stats",
+        "version": "1.0.0",
+        "topics": [
+          "analysis",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.statistics",
+          "clinical.review"
+        ],
+        "priority": 100,
+        "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      }
+    ],
+    "requirements": [
+      {
+        "pluginId": "edc-build",
+        "id": "clinical.edc-builder",
+        "version": "2.0.0"
+      }
+    ],
+    "digest": "04ec319e7dcbfa275966ff3c8b498f662ceb4d943b7529bcfc0abe853bcfac09"
+  },
+  "descriptor": {
+    "appId": "ec.build",
+    "version": "0.1.0",
+    "displayName": "EDC 构建与对账",
+    "description": "根据 CRF Matrix、行级裁决与参考 ALS 编译数据库草稿（EDC 无关 BuildSpec），经族适配器生成目标 EDC（Rave）导入包，并对账与基准比对；生成物需业务审核。",
+    "materialRoles": [
+      "CRF Matrix 工作簿",
+      "行级裁决",
+      "参考 ALS",
+      "项目与草稿参数"
+    ],
+    "resultTypes": [
+      "构建规格摘要",
+      "EDC 导入包",
+      "对账证据",
+      "一致性基准"
+    ],
+    "knowledgePluginId": "edc-build",
+    "clinicalRoleTopicHints": {
+      "crf_matrix_build": [
+        "database-design",
+        "edc-build"
+      ],
+      "als_reconcile": [
+        "als",
+        "database-design"
+      ],
+      "draft_conventions": [
+        "convention",
+        "edc-build"
+      ]
+    },
+    "defaultScenario": "edc.build",
+    "accountability": {
+      "businessOwner": "clinical.dm",
+      "capabilityLimits": [
+        "输入限于 CRF Matrix 工作簿、行级裁决、参考 ALS 与项目参数",
+        "输出限于构建规格、EDC 导入包、对账证据与一致性基准",
+        "未实现 EDC 族 fail-closed，不猜测族格式"
+      ],
+      "acceptanceSamples": [
+        "plugins/edc-build/tests/compile.test.ts",
+        "plugins/edc-build/tests/xls.test.ts",
+        "plugins/edc-build/tests/conventions.test.ts"
+      ]
+    }
+  },
+  "requiredCapabilities": [
+    {
+      "capabilityId": "ec.build.compile",
+      "version": "1.0.0"
+    }
+  ],
+  "providers": [
+    {
+      "capabilityId": "ec.build.compile",
+      "version": "1.0.0",
+      "pluginId": "ec-clinical-edc-build",
+      "pluginVersion": "0.1.0",
+      "artifactDigest": "45f76c3e14647fc0d019abe4e0dddfefa96fad09c7f6cab419d837655a2206d3",
+      "protocolVersion": "1",
+      "inputSchemaVersion": "1",
+      "outputSchemaVersion": "1",
+      "dependencies": []
+    }
+  ],
+  "runtimeBundleDigest": "d0c1ba63738d20fd36520c15725c8ff3c770affb01cca1ad2bc9c9a748878d84"
+}

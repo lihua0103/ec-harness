@@ -2,9 +2,9 @@
 // 把换版影响接到既有影响索引；HTTP /sources/register 只允许 operator/service，缺参 400。
 // 全部为合成数据：插件、知识、租户均为编造，不指向任何真实项目或规则。
 import test from 'node:test';
+import { isolatedPgTarget } from './deferred-drop.mjs';
+import { createFixtureDatabase } from '../../platform-control/tests/pg-fixture.ts';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -37,38 +37,27 @@ const sourceOf = (revision: number) => ({
   shared: true,
 });
 
-// PG 侧临时库：与包内既有 PG 合同测试同一范式（psql 建库/删库、真实 PgKnowledgeStore）。
+// PG 侧临时库：真实 PG 配置由隔离包装器注入（tests/deferred-drop.mjs 集中校验），缺 EC_TEST_PG_RUN
+// → PG 用例显式 skip，绝不探测/连接既有实例；统一建库入口建 ecpknw_ 族随机库并记账延迟删库。
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PSQL = 'C:/Program Files/PostgreSQL/18/bin/psql.exe';
+const PG = isolatedPgTarget();
+const PG_READY = PG !== null;
+const SKIP_REASON = '只在隔离自建实例运行（EC_TEST_PG_RUN 未设置）';
 const PG_SCHEMA = join(PACKAGE_ROOT, 'pg', 'knowledge-schema.sql');
 const PG_MODULE = join(PACKAGE_ROOT, '..', 'platform-control', 'node_modules', 'pg');
-const PG_DATABASE = `knwsrc_${randomBytes(4).toString('hex')}`;
-const PG_CONNECTION = `postgresql://postgres:123456@127.0.0.1:5432/${PG_DATABASE}`;
-const pgEnv = { ...process.env, PGPASSWORD: '123456' };
-
-function psql(args: string[]): string {
-  const result = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', ...args], {
-    env: pgEnv,
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 0, `psql ${args.join(' ')} failed: ${result.stderr}`);
-  return result.stdout;
-}
 
 let pgStore: PgKnowledgeStore;
 let pgConn: PgKnowledgeConn;
 
 test.before(() => {
-  psql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${PG_DATABASE} WITH (FORCE)`]);
-  psql(['-d', 'postgres', '-c', `CREATE DATABASE ${PG_DATABASE}`]);
-  psql(['-d', PG_DATABASE, '-f', PG_SCHEMA]);
-  pgStore = new PgKnowledgeStore({ connectionString: PG_CONNECTION, pgModulePath: PG_MODULE, auditRetryLimit: 10 });
+  if (!PG_READY) return;
+  const { database: PG_DATABASE, url: PG_URL } = createFixtureDatabase({ prefix: 'ecpknw_', schemaFiles: [PG_SCHEMA] });
+  pgStore = new PgKnowledgeStore({ connectionString: PG_URL, pgModulePath: PG_MODULE, auditRetryLimit: 10 });
   pgConn = (pgStore as unknown as { conn: PgKnowledgeConn }).conn;
 });
 
 test.after(() => {
   pgStore?.close();
-  psql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${PG_DATABASE} WITH (FORCE)`]);
 });
 
 test('KNW-26：首次登记成功且不产生 SOURCE_CHANGED 影响', () => {
@@ -163,7 +152,8 @@ test('KNW-26：SQLite store.registerSource 首次登记/换版，影响索引落
   }
 });
 
-test('KNW-26：PG store.registerSource 登记/换版，来源行与映射表正确', () => {
+test('KNW-26：PG store.registerSource 登记/换版，来源行与映射表正确', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const calls: Array<{ knowledgeId: string; revision: number; changeKind: string }> = [];
   const impact = {
     knowledgeLinkedToSource: (sourceId: string) => pgStore.knowledgeLinkedToSource(sourceId),
@@ -202,7 +192,8 @@ test('KNW-26：PG store.registerSource 登记/换版，来源行与映射表正�
   assert.equal(calls.length, 1, '重复修订被拒，不追加影响');
 });
 
-test('KNW-26：store.path 为 PG 连接串时 service 不再另开 SQLite 库文件', () => {
+test('KNW-26：store.path 为 PG 连接串时 service 不再另开 SQLite 库文件', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const root = mkdtempSync(join(tmpdir(), 'pk-knw26-pg-path-'));
   const service = new KnowledgeService(join(root, 'unused.sqlite'));
   const sqliteStore = (service as unknown as { store: { close(): void } }).store;

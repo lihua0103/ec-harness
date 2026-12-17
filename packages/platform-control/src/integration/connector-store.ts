@@ -15,19 +15,19 @@ export interface SqlRow {
   [column: string]: unknown;
 }
 
-/** 同步 SQL 语句面：与 PgConnection.prepare 和 node:sqlite 的 StatementSync 同形状。 */
+/** 同步 SQL 语句面：与 PgConnection.prepare 同形状。 */
 export interface SqlStatement {
   run(...params: unknown[]): unknown;
   get(...params: unknown[]): SqlRow | undefined;
   all(...params: unknown[]): SqlRow[];
 }
 
-/** 同步 SQL 连接面：只要求 prepare；PgConnection 与 DatabaseSync 都满足。 */
+/** 同步 SQL 连接面：只要求 prepare；PgConnection 即满足该形状。 */
 export interface SqlConnection {
   prepare(sql: string): SqlStatement;
 }
 
-/** 建表只需 exec；DatabaseSync 与 PgConnection 都满足。 */
+/** 建表只需 exec；PgConnection 即满足该形状。 */
 export interface SchemaExec {
   exec(sql: string): void;
 }
@@ -42,6 +42,8 @@ export const INTEGRATION_CONNECTOR_SCHEMA_DDL = `
       idempotency_key TEXT NOT NULL,
       external_confirmation TEXT NOT NULL,
       compensation TEXT,
+      kind TEXT,
+      approved_targets TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL,
       registered_at TEXT NOT NULL
     );
@@ -60,6 +62,11 @@ export interface ConnectorRegistration {
   dataBoundary: string;
   idempotencyKey: string;
   externalConfirmation: ConnectorConfirmation;
+  /** 业务类别；登记未声明时为 undefined。SIEM 出口按台账的 kind 与获准目标裁决，
+   *  未登记 kind 的连接器过不了 kind==='siem' 的裁决。 */
+  readonly kind?: string;
+  /** 获准目标清单：写操作只允许落到清单内的目标；登记未声明时为空清单。 */
+  readonly approvedTargets: readonly string[];
   /** 登记状态：目前只有 REGISTERED（登记即生效，停用走后续独立动作）。 */
   status: string;
   compensation: string | null;
@@ -76,6 +83,17 @@ export interface ConnectorStore {
   list(): ConnectorRegistration[];
 }
 
+/** 解析 approved_targets 的 JSON 数组文本；脏数据不炸查询面，解析失败回落空清单。 */
+const parseTargets = (value: unknown): readonly string[] => {
+  if (typeof value !== 'string') return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
+  } catch {
+    return [];
+  }
+};
+
 /** 解码 integration_connectors 一行；可空列如实给 null。 */
 const decodeRow = (row: SqlRow): ConnectorRegistration => ({
   connectorId: String(row.connector_id),
@@ -84,6 +102,8 @@ const decodeRow = (row: SqlRow): ConnectorRegistration => ({
   dataBoundary: String(row.data_boundary),
   idempotencyKey: String(row.idempotency_key),
   externalConfirmation: String(row.external_confirmation) as ConnectorConfirmation,
+  kind: row.kind === null || row.kind === undefined ? undefined : String(row.kind),
+  approvedTargets: parseTargets(row.approved_targets),
   status: String(row.status),
   compensation: row.compensation === null || row.compensation === undefined ? null : String(row.compensation),
   registeredAt: String(row.registered_at),
@@ -97,7 +117,7 @@ export function createPgConnectorStore(
   const selectOne = () =>
     connection.prepare(
       'SELECT connector_id, direction, purpose, data_boundary, idempotency_key, external_confirmation,'
-      + ' status, compensation, registered_at FROM integration_connectors WHERE connector_id = ?',
+      + ' kind, approved_targets, status, compensation, registered_at FROM integration_connectors WHERE connector_id = ?',
     );
   return {
     /** 校验后登记：非法声明零写入；同 ID 重复登记返回首见行，不产生第二行。
@@ -107,11 +127,16 @@ export function createPgConnectorStore(
       if (!verdict.ok) throw new PlatformError('INTEGRATION_CONNECTOR_INVALID', verdict.codes.join(','));
       const existing = selectOne().get(descriptor.id);
       if (existing) return decodeRow(existing);
+      // kind 与获准目标是 SIEM 出口的裁决依据：kind 未声明落 NULL，获准目标序列化为 JSON 数组文本。
+      const kind = typeof descriptor.kind === 'string' ? descriptor.kind : null;
+      const approvedTargets: readonly string[] = Array.isArray(descriptor.approvedTargets)
+        ? descriptor.approvedTargets
+        : [];
       connection
         .prepare(
           'INSERT INTO integration_connectors(connector_id, direction, purpose, data_boundary,'
-          + ' idempotency_key, external_confirmation, compensation, status, registered_at)'
-          + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (connector_id) DO NOTHING',
+          + ' idempotency_key, external_confirmation, compensation, kind, approved_targets, status, registered_at)'
+          + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (connector_id) DO NOTHING',
         )
         .run(
           descriptor.id,
@@ -121,6 +146,8 @@ export function createPgConnectorStore(
           descriptor.idempotencyKey,
           descriptor.externalConfirmation,
           descriptor.compensation ?? null,
+          kind,
+          JSON.stringify([...approvedTargets]),
           'REGISTERED',
           now(),
         );
@@ -134,7 +161,7 @@ export function createPgConnectorStore(
       return connection
         .prepare(
           'SELECT connector_id, direction, purpose, data_boundary, idempotency_key, external_confirmation,'
-          + ' status, compensation, registered_at FROM integration_connectors'
+          + ' kind, approved_targets, status, compensation, registered_at FROM integration_connectors'
           + ' ORDER BY registered_at, connector_id',
         )
         .all()

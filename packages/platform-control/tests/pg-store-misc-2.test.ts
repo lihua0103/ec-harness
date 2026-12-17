@@ -1,62 +1,24 @@
-/** pg/store/misc-crud.ts 追加的 9 个零散方法合同测试：连真实 PostgreSQL，
- *  临时库名带随机后缀，每个用例前重建库并应用 pg/control-schema.sql，跑完删库。 */
+/** pg/store/misc-crud.ts 追加的 9 个零散方法合同测试：连隔离器本轮应用库的本例专属 schema。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   attemptSetDomain, baselineGet, baselineInsert, baselineLatestRevision, bindingCount, bindingGet,
   knowledgeOutboxReclaimStale, knowledgeUsageCounts, outboxCancelRun, spawnPermitsOpen,
 } from '../src/pg/store/misc-crud.js';
 import { canonical, type InputBaselineRecord, type WorkSessionBindingRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `ecpgmisc2_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 const NOW = '2026-01-01T00:00:00.000Z';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 
 let conn: PgConnection;
 
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
-
-const dropDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
-};
-
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'misc2'));
 });
 
 after(() => {
   conn?.close();
-  dropDatabase();
 });
 
 const insertSpawnPermit = (permitId: string, state: string, grantedAt: string, consumedAt?: string): void => {

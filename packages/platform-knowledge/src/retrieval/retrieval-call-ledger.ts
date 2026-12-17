@@ -7,8 +7,8 @@
  *  - bindId / snapshotDigest：本次读取依据的绑定与快照（legacy 内嵌快照没有 bindId，留空）；
  *  - hits / loaded：命中的知识修订清单与真正装入上下文的清单（只含 knowledgeId + revision）。
  *  命中与装入分开记，因此“有命中未使用”可直接从账本拆出。
+ *  STRICT 已去掉（SQLite 专有，PG 不支持）。
  */
-import type { DatabaseSync } from 'node:sqlite';
 import { ROLE_DICTIONARY_V1 } from '../role-cards/role-dictionary.v1.js';
 
 /** 字典版本：角色字典的 schema 标识（字典自身声明，不在此另立版本号）。 */
@@ -102,81 +102,9 @@ export function buildRetrievalCall(input: RetrievalCallInput): RetrievalCallRow 
 }
 
 /** 检索调用账本表（只新增表；按 Run 建索引，重复写按 call_id 幂等）。 */
-export function applyRetrievalCallSchema(db: DatabaseSync): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
-    call_id TEXT PRIMARY KEY,
-    run_id TEXT NOT NULL,
-    role_id TEXT NOT NULL,
-    bind_id TEXT NOT NULL DEFAULT '',
-    snapshot_digest TEXT NOT NULL,
-    query TEXT NOT NULL DEFAULT '',
-    filters TEXT NOT NULL DEFAULT '{}',
-    dictionary_version TEXT NOT NULL,
-    retrieval_version TEXT NOT NULL,
-    result_digest TEXT NOT NULL,
-    hits TEXT NOT NULL DEFAULT '[]',
-    loaded TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL
-  ) STRICT;
-  CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);`);
-}
-
-/** 账本读写端口：record 返回是否新增（同 call_id 重复写返回 false），list 按 Run 读回。 */
 export interface RetrievalCallLedger {
   record(call: RetrievalCallRow): boolean;
   list(runId: string): RetrievalCallRow[];
 }
 
 /** 打开账本：构造时确保表存在；record 校验版本非空，list 只读。 */
-export function createRetrievalCallLedger(db: DatabaseSync): RetrievalCallLedger {
-  applyRetrievalCallSchema(db);
-  return {
-    record(call: RetrievalCallRow): boolean {
-      if (!call || isBlank(call.callId) || isBlank(call.runId) || isBlank(call.roleId)) {
-        throw new Error(RETRIEVAL_CALL_INVALID);
-      }
-      const result = db
-        .prepare(
-          'INSERT OR IGNORE INTO knowledge_retrieval_calls(call_id,run_id,role_id,bind_id,snapshot_digest,query,filters,' +
-            'dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        )
-        .run(
-          call.callId,
-          call.runId,
-          call.roleId,
-          call.bindId ?? '',
-          call.snapshotDigest,
-          call.query ?? '',
-          call.filters,
-          call.dictionaryVersion,
-          call.retrievalVersion,
-          call.resultDigest,
-          JSON.stringify(call.hits),
-          JSON.stringify(call.loaded),
-          call.at,
-        );
-      return Number(result.changes) === 1;
-    },
-    list(runId: string): RetrievalCallRow[] {
-      if (isBlank(runId)) throw new Error(RETRIEVAL_CALL_INVALID);
-      const rows = db
-        .prepare('SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id')
-        .all(runId) as Array<Record<string, unknown>>;
-      return rows.map((row) => ({
-        callId: String(row.call_id),
-        runId: String(row.run_id),
-        roleId: String(row.role_id),
-        ...(String(row.bind_id) !== '' ? { bindId: String(row.bind_id) } : {}),
-        snapshotDigest: String(row.snapshot_digest),
-        query: String(row.query),
-        filters: String(row.filters),
-        dictionaryVersion: String(row.dictionary_version),
-        retrievalVersion: String(row.retrieval_version),
-        resultDigest: String(row.result_digest),
-        hits: JSON.parse(String(row.hits)) as RetrievalCallRef[],
-        loaded: JSON.parse(String(row.loaded)) as RetrievalCallRef[],
-        at: String(row.created_at),
-      }));
-    },
-  };
-}

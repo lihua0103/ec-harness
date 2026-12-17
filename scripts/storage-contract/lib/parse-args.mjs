@@ -1,6 +1,6 @@
 /** 参数解析（只做解析，不做 IO）：把 argv 变成结构化选项；未知参数/未知适配器抛错。 */
 
-export const ADAPTER_NAMES = ['control-sqlite', 'knowledge-sqlite', 'control-pg', 'knowledge-pg'];
+export const ADAPTER_NAMES = ['control-pg', 'knowledge-pg'];
 
 /**
  * 解析运行器参数。

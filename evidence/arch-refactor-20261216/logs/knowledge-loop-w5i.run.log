@@ -1,0 +1,17 @@
+[isolated-pg] run=217f1a5eda34 datadir=D:\ec-isolated-pg\run-217f1a5eda34\data port=34153
+生成隔离部署到临时目录 D:\ec-isolated-pg\run-217f1a5eda34\tmp\dsh-run-live-owVZLg
+等待知识权威服务健康 http://127.0.0.1:4310/health
+等待控制面健康 http://127.0.0.1:3197/api/health
+apps[0] 键名：{ appId: string, appVersion: string, state: string, descriptor: { accountability: {…}, appId: string, clinicalRoleTopicHints: {…}, defaultScenario: string, description: string, displayName: string, knowledgePluginId: string, materialRoles: […], resultTypes: […], version: string }, requiredCapabilities: [{…}], runtimeBundleDigest: string, planDigest: string, releaseDigest: string, createdAt: string }
+默认发布指针已设置 appId=ec.dvp version=0.3.31
+[ENV] 判定=PASS
+[budget] 动作 1/60：control GET /api/apps
+[APP] 判定=PASS
+[budget] 动作 2/60：control POST /api/projects
+[budget] 动作 3/60：control POST /api/projects/473ff2fd-89ae-4ba0-a8a9-88d848895b3b/workspaces
+[budget] 动作 4/60：control POST /api/works
+[WORK] 判定=PASS（检出 2 个 .xlsx，按优先级（Data Validation Plan > _prepared-input > 任意）取基线：4-Data Validation Plan/02y97uu-2021-hkbp4_Data Validation Plan_V2.0_20230222（with test case）-脱敏.xlsx）
+[budget] 动作 5/60：control POST /api/works/dd26de73-db79-495c-b302-cb66c8f38db1/runs
+运行已发起 runId=6e2a75fb-24ad-48e8-9d7b-83479055b0a8
+[isolated-pg] 回调要求保留锁与现场 run=217f1a5eda34 dir=D:\ec-isolated-pg\run-217f1a5eda34
+[isolated-pg] 子命令超时（1800000ms），已整树终止：node

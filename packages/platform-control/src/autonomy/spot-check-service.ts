@@ -1,7 +1,7 @@
 /** 抽检采样服务：把三个来源的候选按租户策略抽成样本并落库，写一条操作审计。
  *  入口只做编排——取数在 spot-check-candidates.ts、写入在 spot-check-store.ts；本模块不判档位、
  *  不接 http/service/scheduler，误判处置由后续任务接线。异常自动处置不走比例，全部入选。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { selectForSpotCheck, type SpotCandidate, type SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 import {
   autoDispositionCandidates,
@@ -18,7 +18,7 @@ import {
 
 /** 采样依赖：库、策略取用、时钟与操作审计。actor 缺省用模块内的采样主体名。 */
 export interface SpotCheckServiceDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   /** 每次采样现取策略：租户改比例后下一轮即生效。 */
   policyOf(): SpotCheckPolicy;
   now(): string;
@@ -50,7 +50,7 @@ interface CollectedCandidates {
 
 /** 把三个来源的候选合并成一轮：异常处置与 NFR-09 阈值达标的包直接入选，其余交给比例抽样；
  *  引用按 decisionId 归并。 */
-function collectCandidates(db: DatabaseSync, limit: number): CollectedCandidates {
+function collectCandidates(db: PgConnection, limit: number): CollectedCandidates {
   const batches: SpotCandidateBatch[] = [
     decisionAuditCandidates(db, limit),
     decisionPackageCandidates(db, limit),

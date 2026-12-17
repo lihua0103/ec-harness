@@ -33,8 +33,10 @@ import { fileURLToPath } from 'node:url';
 import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import type { InputCommit, RunRecord } from './store.js';
 import { PlatformError, WorkerNotStartedError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
+import { logger } from './observability.js';
 import { verifyInstalledArtifacts } from './artifact-verify.js';
 import { knowledgeBindingArtifact } from './knowledge-binding.js';
+import { isKnowledgeReviewRun, KNOWLEDGE_REVIEW_PATCH_FILE, KNOWLEDGE_REVIEW_PATCH_YAML } from './scenarios/knowledge-review.js';
 import {
   DOMAIN_CONTROL_FILE,
   PosixProcessGroupSupervisor,
@@ -126,6 +128,11 @@ export interface ChildWorkerConfig extends WorkerConfig {
 }
 
 const RESULT_FILE = 'platform-result.json';
+
+// W6：launch 拒绝/UNKNOWN 路径的可观测性——控制面日志只记事件码与原因类，不携业务数据。
+const warnLaunchUnknown = (code: string, reason: string): void => {
+  logger.warn('worker_launch_unknown', { code, reason });
+};
 
 // ── C1: workspace ACL guard ────────────────────────────────────────────────────────────────────
 // A managed child-process worker must run in a directory the CONTROL identity cannot write.
@@ -369,6 +376,11 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       // An uncertain launch (e.g. the supervisor could not confirm or deny the start) must keep the
       // conservative UNKNOWN path: only a provable pre-start refusal may become diagnostic failure.
       if (!lifecycle.processStarted && !isWorkerLaunchUncertain(error)) throw asWorkerNotStartedRefusal(error);
+      // W6：不确定的 launch 保持 UNKNOWN 路径，同时把原因类写入控制面日志。
+      warnLaunchUnknown(
+        error instanceof PlatformError ? error.code : 'WORKER_LAUNCH_UNCERTAIN',
+        lifecycle.processStarted ? 'process-started' : 'launch-uncertain',
+      );
       throw error;
     }
   }
@@ -446,6 +458,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     // with `exitProven:false` makes the control plane record UNKNOWN (never a retryable FAILED).
     const residual = await this.detectResidual(run.runId);
     if (residual) {
+      warnLaunchUnknown('WORKER_PROCESS_TREE_RESIDUAL', 'residual-launch');
       return {
         launchId: resolvedLaunchId,
         fencingToken: resolvedFencing,
@@ -508,6 +521,13 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       await writeFile(join(jobDir, 'knowledge-binding.json'), JSON.stringify(bindingArtifact.file, null, 2), { mode: 0o600 });
       await writeFile(join(jobDir, 'knowledge-binding.patch.yml'), bindingArtifact.patchYaml, { mode: 0o600 });
       harnessPatches.push(join(jobDir, 'knowledge-binding.patch.yml'));
+    }
+    // WP-C 复盘派发腿（child-process 模式同款）：复盘 Run 随单投递 reviewTools patch 进 job 目录，
+    // worker 宿主的 ec-platform-knowledge bundle 据此注册复盘技能；非复盘 Run 不投递。
+    if (isKnowledgeReviewRun(run)) {
+      const reviewPatchPath = join(jobDir, KNOWLEDGE_REVIEW_PATCH_FILE);
+      await writeFile(reviewPatchPath, KNOWLEDGE_REVIEW_PATCH_YAML, { mode: 0o600 });
+      harnessPatches.push(reviewPatchPath);
     }
     await writeFile(jobPath, JSON.stringify({
       runId: run.runId,
@@ -712,6 +732,13 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
         return hasEvidence && domainProven && externalProven;
       }).catch(() => false), killTimeout, false);
       this.recordEvidence(resolvedLaunchId, proven);
+      if (!proven) {
+        // W6：域记账/外部监督未证明即控制面 UNKNOWN，这里留下可诊断的原因类。
+        warnLaunchUnknown(
+          'WORKER_TEARDOWN_UNPROVEN',
+          domainLaunch !== undefined && lastDomainProof?.drained !== true ? 'domain-drain-unproven' : 'teardown-unproven',
+        );
+      }
       if (proven) {
         this.active.delete(resolvedLaunchId);
         this.launches.release(resolvedLaunchId);
@@ -767,6 +794,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       if (timer) clearTimeout(timer);
       if (code === NO_EXIT) {
         this.recordEvidence(resolvedLaunchId, false);
+        warnLaunchUnknown('WORKER_EXIT_UNPROVEN', 'exit-unobserved-within-kill-timeout');
         // Keep ownership and reservation until a late, proven settlement.
         return { status: 'failed', error: 'WORKER_EXIT_UNPROVEN', exitProven: false, cleanedUp: false };
       }

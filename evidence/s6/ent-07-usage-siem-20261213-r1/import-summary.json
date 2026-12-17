@@ -1,0 +1,35 @@
+{
+  "ndjson": "D:\\project\\company\\ec-clinical-dsh\\evidence\\s6\\llm-metering-proxy-selftest-20261213.ndjson",
+  "readLines": 2,
+  "skippedMalformed": 0,
+  "skippedOutOfWindow": 0,
+  "models": [
+    {
+      "modelId": "glm-5.3-flash",
+      "recordCount": 2,
+      "reportCount": 1,
+      "inputTokens": 34,
+      "outputTokens": 32
+    }
+  ],
+  "reports": [
+    {
+      "reportId": "meter-0c6226e91c6c792a",
+      "modelId": "glm-5.3-flash",
+      "outcome": "inserted"
+    }
+  ],
+  "counts": {
+    "inserted": 1,
+    "same": 0,
+    "conflict": 0,
+    "error": 0
+  },
+  "attribution": {
+    "workId": "4583e962-6935-49e5-b27b-90a25bf59e3a",
+    "runId": null,
+    "roleId": "unattributed",
+    "source": "metering-proxy"
+  },
+  "evidenceNote": "归因由调用方显式给出，代理记录本身不含 work / run / tenant"
+}

@@ -1,0 +1,252 @@
+{
+  "drill": "ent-02-06-failover-timing",
+  "evidenceLevel": "LOCAL_REAL_PROCESSES_REAL_PG",
+  "at": "2026-12-13",
+  "environment": {
+    "os": "win32 10.0.26200",
+    "hostname": "0728LO38149951",
+    "node": "v24.23.0",
+    "postgres": "PostgreSQL 18.3 on x86_64-windows, compiled by msvc-19.44.35225, 64-bit",
+    "lease": {
+      "ttlMs": 30000,
+      "heartbeatMs": 10000
+    },
+    "selftest": false
+  },
+  "scenarios": [
+    {
+      "name": "owner-crash",
+      "rounds": [
+        {
+          "round": 1,
+          "labels": {
+            "authority": "A1",
+            "standby": "B1"
+          },
+          "killedAt": 1797132266901,
+          "detectionMs": 27110,
+          "firstWriteMs": 27563,
+          "authorityEnqueued": 80,
+          "authorityDbRows": 80,
+          "acknowledgedWritesLost": 0,
+          "standbyEnqueued": 34,
+          "handoff": {
+            "reason": "owner_dead",
+            "epoch": 2,
+            "epochBefore": 1,
+            "epochIncrement": 1
+          }
+        },
+        {
+          "round": 2,
+          "labels": {
+            "authority": "A2",
+            "standby": "B2"
+          },
+          "killedAt": 1797132300837,
+          "detectionMs": 26170,
+          "firstWriteMs": 26717,
+          "authorityEnqueued": 109,
+          "authorityDbRows": 109,
+          "acknowledgedWritesLost": 0,
+          "standbyEnqueued": 34,
+          "handoff": {
+            "reason": "owner_dead",
+            "epoch": 4,
+            "epochBefore": 3,
+            "epochIncrement": 1
+          }
+        },
+        {
+          "round": 3,
+          "labels": {
+            "authority": "A3",
+            "standby": "B3"
+          },
+          "killedAt": 1797132334143,
+          "detectionMs": 26008,
+          "firstWriteMs": 26740,
+          "authorityEnqueued": 101,
+          "authorityDbRows": 101,
+          "acknowledgedWritesLost": 0,
+          "standbyEnqueued": 42,
+          "handoff": {
+            "reason": "owner_dead",
+            "epoch": 6,
+            "epochBefore": 5,
+            "epochIncrement": 1
+          }
+        }
+      ],
+      "observations": {
+        "detectionMs": [
+          27110,
+          26170,
+          26008
+        ],
+        "firstWriteMs": [
+          27563,
+          26717,
+          26740
+        ],
+        "acknowledgedWritesLost": [
+          0,
+          0,
+          0
+        ]
+      },
+      "checks": [
+        {
+          "name": "round1.acknowledgedWritesLost==0",
+          "ok": true,
+          "detail": 0
+        },
+        {
+          "name": "round1.handoffOwnerDead",
+          "ok": true,
+          "detail": "owner_dead"
+        },
+        {
+          "name": "round1.handoffEpochIncrement==1",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "name": "round2.acknowledgedWritesLost==0",
+          "ok": true,
+          "detail": 0
+        },
+        {
+          "name": "round2.handoffOwnerDead",
+          "ok": true,
+          "detail": "owner_dead"
+        },
+        {
+          "name": "round2.handoffEpochIncrement==1",
+          "ok": true,
+          "detail": 1
+        },
+        {
+          "name": "round3.acknowledgedWritesLost==0",
+          "ok": true,
+          "detail": 0
+        },
+        {
+          "name": "round3.handoffOwnerDead",
+          "ok": true,
+          "detail": "owner_dead"
+        },
+        {
+          "name": "round3.handoffEpochIncrement==1",
+          "ok": true,
+          "detail": 1
+        }
+      ]
+    },
+    {
+      "name": "frozen-authority",
+      "observations": {
+        "freezeMs": 30500,
+        "takeoverAfterFreezeMs": 27560,
+        "authorityEnqueued": 72,
+        "authorityDbRows": 72,
+        "standbyEnqueued": 5,
+        "fenced": {
+          "attempted": 21,
+          "rejected": 21,
+          "codes": [
+            "WRITER_LEASE_LOST"
+          ]
+        },
+        "noDoubleWrite": true,
+        "handoff": {
+          "reason": "owner_dead",
+          "epoch": 8,
+          "epochBefore": 7,
+          "epochIncrement": 1
+        }
+      },
+      "checks": [
+        {
+          "name": "takeoverWhileFrozen",
+          "ok": true,
+          "detail": 27560
+        },
+        {
+          "name": "fencedAllRejected",
+          "ok": true,
+          "detail": {
+            "attempted": 21,
+            "rejected": 21,
+            "codes": [
+              "WRITER_LEASE_LOST"
+            ]
+          }
+        },
+        {
+          "name": "noDoubleWrite",
+          "ok": true,
+          "detail": {
+            "authorityEnqueued": 72,
+            "authorityDbRows": 72
+          }
+        },
+        {
+          "name": "handoffOwnerDead",
+          "ok": true,
+          "detail": "owner_dead"
+        },
+        {
+          "name": "handoffEpochIncrement==1",
+          "ok": true,
+          "detail": 1
+        }
+      ]
+    },
+    {
+      "name": "receipt-replay",
+      "observations": {
+        "n": 50,
+        "firstPassEnqueued": 50,
+        "secondPassDuplicate": 50,
+        "dbRows": 50,
+        "receiptFirst": true,
+        "receiptSecondNew": false
+      },
+      "checks": [
+        {
+          "name": "firstPassAllEnqueued",
+          "ok": true,
+          "detail": 50
+        },
+        {
+          "name": "secondPassAllDuplicate",
+          "ok": true,
+          "detail": 50
+        },
+        {
+          "name": "rowsEqualN",
+          "ok": true,
+          "detail": 50
+        },
+        {
+          "name": "receiptSecondNotFirst",
+          "ok": true,
+          "detail": {
+            "receiptFirst": true,
+            "receiptSecondNew": false
+          }
+        }
+      ]
+    }
+  ],
+  "thresholdsApproved": false,
+  "sloStatement": "阈值未获批准：以下为观测值与缺口，不构成生产 SLO 签署",
+  "gaps": [
+    "目标环境未测，本机单宿主",
+    "PG 写主实例故障未注入，无备用实例",
+    "故障域失联用冻结权威进程事件循环模拟，非真实断网",
+    "跨宿主网络时延未计入"
+  ],
+  "verdict": "PASS"
+}

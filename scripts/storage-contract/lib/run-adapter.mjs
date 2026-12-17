@@ -1,4 +1,5 @@
-/** 适配器执行与合同/缺口清单装载：启动一个 SQLite 适配器并读回结果；PG 与未接入的适配器合成 NOT_RUN。 */
+/** 适配器执行与合同/缺口清单装载：启动一个适配器并读回结果；未接入的适配器合成 NOT_RUN。
+ *  （SQLite 适配器已随 SQLite 退役删除，2026-12-13；PostgreSQL 为唯一存储后端。） */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,20 +28,8 @@ function resolveAdapterTimeoutMs(raw) {
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_ADAPTER_TIMEOUT_MS;
 }
 
-export const SQLITE_ADAPTERS = {
-  'control-sqlite': {
-    domain: 'control',
-    packageRoot: join(REPO_ROOT, 'packages', 'platform-control'),
-    script: join(STORAGE_CONTRACT_DIR, 'adapters', 'control-sqlite.ts'),
-  },
-  'knowledge-sqlite': {
-    domain: 'knowledge',
-    packageRoot: join(REPO_ROOT, 'packages', 'platform-knowledge'),
-    script: join(STORAGE_CONTRACT_DIR, 'adapters', 'knowledge-sqlite.ts'),
-  },
-};
 const PG_REASON = 'PG 实现属 B2（需求 STG-02：B2 写切换前两引擎全过同版合同）';
-/** PG 适配器表：与 SQLITE_ADAPTERS 同形，spawn 方式一致（包根 + tsx）；连接参数取 PG* 环境变量。 */
+/** PG 适配器表（唯一适配器表；原 SQLite 表已随 SQLite 退役删除），spawn 方式一致（包根 + tsx）；连接参数取 PG* 环境变量。 */
 export const PG_ADAPTERS = {
   'control-pg': {
     domain: 'control',
@@ -101,9 +90,8 @@ export async function runAdapter(name) {
   return !outcome.executed && ADAPTER_NAMES.includes(name) ? { ...outcome, uncovered: true } : outcome;
 }
 
-/** 按适配器表分派：SQLite 表 / PG 表 / 未接入的占位名。 */
+/** 按适配器表分派：PG 表 / 未接入的占位名。 */
 async function dispatchAdapter(name) {
-  if (name in SQLITE_ADAPTERS) return runSpawnedAdapter(name, SQLITE_ADAPTERS[name]);
   if (name in PG_ADAPTERS) return runSpawnedAdapter(name, PG_ADAPTERS[name]);
   return runPgAdapter(name);
 }
@@ -141,7 +129,7 @@ export function readAdapterResult({
   return { kind: 'unreadable', detail: '适配器未产出结果文件' };
 }
 
-/** SQLite / PG 共用：合同/适配器文件任一缺失 → NOT_RUN；否则 spawn 启动适配器。 */
+/** spawn 启动适配器：合同/适配器文件任一缺失 → NOT_RUN；否则 spawn 启动适配器。 */
 async function runSpawnedAdapter(name, spec) {
   const contractList = await loadContractList(spec.domain);
   const tsxCli = join(spec.packageRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');

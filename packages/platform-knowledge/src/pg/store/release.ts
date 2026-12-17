@@ -44,6 +44,26 @@ export function releaseGet(conn: PgKnowledgeConn, releaseId: string): KnowledgeR
   return row ? decodeRelease(row) : undefined;
 }
 
+/** 清单面列表（store.ts releasesList 同契约）：撤回影响面按「仍 CURRENT 且引用同一 knowledge@revision」计算。 */
+export function releasesList(
+  conn: PgKnowledgeConn,
+  tenant: { orgId?: string; region?: string },
+  pluginId: string,
+  options: { state?: KnowledgeReleaseRecord['state']; limit?: number } = {},
+): KnowledgeReleaseRecord[] {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
+  const rows = options.state
+    ? conn.query(
+        'SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? AND state=? ORDER BY created_at DESC,release_id LIMIT ?',
+        [tenant.orgId ?? '', tenant.region ?? '', pluginId, options.state, limit],
+      )
+    : conn.query(
+        'SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? ORDER BY created_at DESC,release_id LIMIT ?',
+        [tenant.orgId ?? '', tenant.region ?? '', pluginId, limit],
+      );
+  return rows.map((row) => decodeRelease(row));
+}
+
 export function releasePointer(conn: PgKnowledgeConn, pluginId: string, tenant: { orgId?: string; region?: string }): KnowledgeReleasePointer | undefined {
   const row = conn.query(
     `SELECT p.release_id AS release_id, p.version AS version, r.manifest_digest AS manifest_digest

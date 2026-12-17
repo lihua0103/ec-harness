@@ -10,20 +10,28 @@ import { KnowledgeStore } from './store.js';
 import type {
   AuditAnchorSink,
   CitationRecord,
+  ImpactChangeKind,
   ProjectionOutcome,
   ProjectionRecord,
+  ReceiptRecord,
   RevalidationRequestRow,
   RunKnowledgeOutcome,
   RunUsageRow,
   RunUsageSummary,
   RunRuleUsageRow,
+  TemplateRegistryRecord,
   TemplateRegistrySummary,
   TriageDecisionRow,
+  ValidationRequestRow,
+  ValidationTaskRow,
 } from './store.js';
 import { documentEntry } from './corpus.js';
-import { readSnapshot, verifySnapshotDigest, type KnowledgeSnapshot } from './snapshot-readonly.js';
+import type { CorpusChunk } from './corpus.js';
+import type { ConsumptionStore } from './consumption/consumption-store.js';
+import { verifySnapshotDigest, type KnowledgeSnapshot, type ReadOnlySnapshot } from './snapshot-readonly.js';
+import { readSnapshot as readSnapshotPg } from './pg/snapshot-readonly.js';
+import type { PgKnowledgeConn } from './pg/store/connection.js';
 import {
-  filterDeclaredEdc,
   parseRunInputManifest,
   rankPinnedRecords,
   withSourceDisclosure,
@@ -67,6 +75,7 @@ import {
   type KnowledgeReleaseEntry,
   type KnowledgeReleasePointer,
   type KnowledgeReleaseRecord,
+  type LearningCaseProposal,
   type LearningCaseRecord,
   type LearningCaseSourceEvent,
   type LearningCaseStatus,
@@ -76,6 +85,7 @@ import {
   validateLearningFlagCode,
   validateRevocationCode,
   type FeedbackInput,
+  type FeedbackKind,
   type FeedbackRecord,
   type LearningFlagCode,
   type RevocationCode,
@@ -114,10 +124,10 @@ import * as personalModule from './personal.js';
 import * as learningCasesModule from './learning-cases.js';
 import { dispatchLearningSignal, knowledgeStoreLearningCasePort, type LearningSignalKind } from './learning/learning-signal-dispatch.js';
 import type { LearningBudgetGate } from './learning/learning-budget-schema.js';
-import { buildUsageFact, type UsageFactKind } from './usage/usage-facts.js';
+import { buildUsageFact, type UsageFact, type UsageFactKind } from './usage/usage-facts.js';
 import { buildRetrievalCall, type RetrievalCallRow } from './retrieval/retrieval-call-ledger.js';
 import { translationFreshness, type ReadableVerdict } from './i18n/translation-freshness.js';
-import { REGION_WATERMARK_UNTRUSTED, regionWatermarkVerdict } from './revocation/watermark.js';
+import { REGION_WATERMARK_UNTRUSTED, regionWatermarkVerdict, type RegionWatermarkState } from './revocation/watermark.js';
 import * as feedbackLedgerModule from './feedback-ledger.js';
 import * as validationModule from './validation.js';
 import * as validationTaskModule from './validation-task.js';
@@ -144,6 +154,7 @@ import type {
   TermResolution,
 } from './taxonomy/terms.js';
 import type { ProfileCorrectionInput, ProfileCorrectionResult } from './profile/correction.js';
+import type { ProfileImpactRecorder, ProfileRegistrationInput, ProfileRegistrationResult } from './profile/register.js';
 export interface SearchOptions {
   query?: string;
   topics?: string[];
@@ -216,9 +227,168 @@ function assertDisclosureOptions(options: SearchOptions): void {
   if (options.jurisdiction !== undefined && (typeof options.jurisdiction !== 'string' || !options.jurisdiction.trim()))
     throw new Error('KNOWLEDGE_JURISDICTION_INVALID');
 }
+/** 服务实际用到的存储成员面（WP-A）：SQLite 的 KnowledgeStore 与 PG 的 PgKnowledgeStore 都按
+ *  结构满足本接口，服务不再绑死 SQLite 实现。签名以 SQLite 口为合同原文；PG 侧缺失参数
+ *  （get/setState/event 的 tenant 尾参）按「少参可赋值」结构兼容。 */
+export interface KnowledgeStoreLike {
+  /** 库定位（快照公式与只读绑定口共用）：SQLite 为库文件路径，PG 为不含凭据的连接标识。 */
+  readonly path: string;
+  readonly ftsEnabled: boolean;
+  readonly chunksFtsEnabled: boolean;
+  readonly businessOwners: businessOwnerModule.BusinessOwnerBindingStore;
+  readonly consumption: ConsumptionStore;
+  transaction<T>(action: () => T): T;
+  close(): void;
+  backup(targetPath: string): void;
+  // 主档与事件
+  get(id: string, revision?: number, tenant?: { orgId?: string; region?: string }): KnowledgeRecord | undefined;
+  insert(value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord;
+  setState(id: string, revision: number, state: State, details: unknown, tenant?: { orgId?: string; region?: string }): void;
+  event(id: string, revision: number, operation: string, details: unknown, tenant?: { orgId?: string; region?: string }): void;
+  countEvents(id: string): number;
+  recentEvents(
+    id: string,
+    offset: number,
+    limit: number,
+  ): Array<{ sequence: number; id: string; revision: number; operation: string; details: unknown; createdAt: string }>;
+  // 审计链与锚点
+  verifyAuditChain(): {
+    chainValid: boolean;
+    total: number;
+    breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }>;
+    problems: string[];
+    genesis: string;
+    legacyRows: number;
+    watermark: number;
+    headSequence: number;
+    anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null;
+    external: { configured: boolean; entries: number; live: number; missing: number[]; mismatched: number[]; superseded: number[]; problems: string[] };
+  };
+  auditExport(): Array<{
+    sequence: number;
+    id: string;
+    revision: number;
+    operation: string;
+    details: unknown;
+    createdAt: string;
+    prevHash: string | null;
+    computedHash: string;
+    ok: boolean;
+    legacy: boolean;
+  }>;
+  auditWitnessState(): { configured: boolean; problem?: string };
+  auditChainHead(): { headSequence: number; headHash: string | null; total: number };
+  recordAuditAnchor(reason: string): { anchorId: number; headSequence: number; headHash: string | null; total: number; recordedAt: string; reason: string };
+  auditAnchorRebaseline(reason: string, ticket: string): { superseded: number[]; head: { headSequence: number; headHash: string | null; total: number }; fileEntries: number };
+  setExternalAuditAnchorSink(sink: AuditAnchorSink | undefined): void;
+  // 快照与语料
+  saveSnapshot(id: string, body: unknown): void;
+  optionalSnapshot(id: string): unknown | undefined;
+  snapshot(id: string): unknown;
+  searchChunksFts(match: string, offset: number, limit: number, docPrefixes?: readonly string[]): { items: Array<Record<string, unknown>>; total: number };
+  searchChunksLike(terms: readonly string[], offset: number, limit: number, docPrefixes?: readonly string[]): { items: Array<Record<string, unknown>>; total: number };
+  replaceDocChunks(docPath: string, docDigest: string, chunks: ReadonlyArray<CorpusChunk>): { docPath: string; docDigest: string; chunks: number };
+  corpusDocState(docPath: string): { docDigest: string; chunks: number } | undefined;
+  // 反馈与运行旗标
+  feedbackCounts(knowledgeId: string, revision: number): Record<FeedbackKind, number>;
+  recordCitation(value: CitationRecord, tenant?: { orgId?: string; region?: string }): 'new' | 'existing';
+  citationsForRun(runId: string, tenant?: { orgId?: string; region?: string }): CitationRecord[];
+  flags(key: string): { value: string; code?: string; updatedBy: string; updatedAt: string } | undefined;
+  flagSet(key: string, value: 'ENABLED' | 'DISABLED', actor: string, at: string, code?: string): void;
+  flagEvents(key: string, limit?: number): Array<{ value: string; code?: string; actor: string; createdAt: string }>;
+  // 验证台账
+  validationsFor(knowledgeId: string, revision: number): Array<{ id: string; digest: string; passed: boolean; scope: string }>;
+  receiptsFor(knowledgeId: string, revision?: number): ReceiptRecord[];
+  validationRequest(requestId: string): ValidationRequestRow | undefined;
+  validationTasks(limit?: number): ValidationTaskRow[];
+  // 发布与来源
+  releaseGet(releaseId: string): KnowledgeReleaseRecord | undefined;
+  releasePointer(pluginId: string, tenant: { orgId?: string; region?: string }): KnowledgeReleasePointer | undefined;
+  releaseSetStage(releaseId: string, from: string, to: string): boolean;
+  releaseWithdrawal(knowledgeId: string, revision: number): { releaseId: string; reason: string; code: RevocationCode } | undefined;
+  linkKnowledgeSource(input: { knowledgeId: string; revision: number; sourceId: string; sourceRevision: number }): void;
+  knowledgeLinkedToSource(sourceId: string): Array<{ knowledgeId: string; revision: number }>;
+  recordChangeImpact(input: {
+    knowledgeId: string;
+    revision: number;
+    changeKind: ImpactChangeKind;
+    /** 发起变更的系统写者标识：来自服务代码，不来自调用方输入。 */
+    actor: string;
+    /** 受影响发布的引用修订：缺省取本次修订；翻译版本变更指向被替代的旧修订。 */
+    affectedRevision?: number;
+  }): boolean;
+  nextBindingEpoch(releaseVersion: number): number;
+  revalidationOpenTargets(keys: ReadonlyArray<{ knowledgeId: string; revision: number }>): Set<string>;
+  // 预算与使用账（KNW-05/13/23）
+  learningBudgetGate(scopeId: string, totalCases: number, capPct?: number): LearningBudgetGate;
+  usageFactRecord(fact: UsageFact): boolean;
+  retrievalCallRecord(call: RetrievalCallRow): boolean;
+  retrievalCallsFor(runId: string): RetrievalCallRow[];
+  // FAL-10 区域撤回水位
+  regionRevocationState(orgId: string, region: string): RegionWatermarkState;
+  regionWatermarkRecord(orgId: string, region: string, watermark: number, recordedAt: string): { watermark: number; raised: boolean };
+  // KNW-30 分诊决定
+  triageDecisionUpsert(record: TriageDecisionRow): void;
+  triageDecisionGet(caseId: string): TriageDecisionRow | undefined;
+  // 运行采用聚合
+  runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void;
+  runUsageFor(knowledgeId: string, revision: number): RunUsageSummary;
+  runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void;
+  runRuleUsageFor(runId: string): RunRuleUsageRow[];
+  // 投影
+  projection(key: string): ProjectionRecord | undefined;
+  projectionsFor(pluginId: string, limit: number, outcome?: ProjectionOutcome): ProjectionRecord[];
+  recordProjection(value: ProjectionRecord): void;
+  claimProjection(projectionKey: string, claimant: string, claimedAt: string): boolean;
+  projectionMetrics(pluginId: string): { delivered: number; pendingAnalysis: number; claimed: number; candidate: number; noReusable: number };
+  // 种子与模板
+  seedImport(pluginId: string, version: string, hash: string): 'new' | 'existing';
+  seedState(pluginId: string, knowledgeId: string): { digest: string; packageVersion: string } | undefined;
+  setSeedState(pluginId: string, knowledgeId: string, digest: string, packageVersion: string): void;
+  templateInsert(record: Omit<TemplateRegistryRecord, 'version' | 'pinned' | 'orgId' | 'region'> & { orgId: string; region: string; asset: Buffer }): { version: number; duplicate: boolean };
+  templateResolveLatest(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+  ): { record: TemplateRegistryRecord & { asset: Buffer }; pinnedVersion: number | null } | undefined;
+  templateList(tenant: { orgId?: string; region?: string }, pluginId: string): TemplateRegistrySummary[];
+  templateSetPin(tenant: { orgId?: string; region?: string }, pluginId: string, version: number | null): void;
+  // 档案与检索
+  profileForRetrieval(projectId: string): RetrievalProfile | undefined;
+  scoped(pluginId: string, projectId?: string, tenant?: { orgId?: string; region?: string }): KnowledgeRecord[];
+  listStatesLean(
+    states: readonly State[],
+    tenant?: { orgId?: string; region?: string },
+  ): Array<{ pluginId: string; knowledgeId: string; revision: number; state: State; cardMeta: unknown }>;
+  // 学习个案（服务与学习信号通道共用）
+  learningCaseGet(caseId: string): LearningCaseRecord | undefined;
+  learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal): LearningCaseRecord;
+  learningCaseProjectStats(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    status?: LearningCaseStatus,
+    projectId?: string,
+  ): Array<{ projectId: string; total: number; pending: number }>;
+  ftsPage(
+    match: string,
+    states: readonly State[],
+    pluginId: string,
+    projectId: string | undefined,
+    facets: Partial<Record<'scenarios' | 'edc' | 'topics', string[]>>,
+    offset: number,
+    limit: number,
+    tenant?: { orgId?: string; region?: string },
+  ): { items: KnowledgeRecord[]; total: number; refs: Array<{ id: string; revision: number; digest: string; state: string }> };
+  // PRJ-05 档案人工更正与 KNW-19 taxonomy
+  applyProfileCorrection(input: ProfileCorrectionInput): ProfileCorrectionResult;
+  /** PRJ-02/04：抽取登记（同 inputDigest 幂等；换版新修订并对项目知识记 INPUT_PROTOCOL_CHANGED）。 */
+  registerProfileExtraction(input: ProfileRegistrationInput, impact?: ProfileImpactRecorder): ProfileRegistrationResult;
+  registerTaxonomyTerm(term: TaxonomyTermInput, actor: string): void;
+  listTaxonomyTerms(query: ListTermsQuery): TaxonomyTermView[];
+  resolveTaxonomyTerm(query: ResolveTermQuery): TermResolution;
+}
 /** V-02 结构核验失败 → D05 登记码；未登记的形态错误统一以 KNOWLEDGE_RECEIPT_REJECTED:<reason> 拒绝（400）。 */
 export class KnowledgeService {
-  private readonly store: KnowledgeStore;
+  private readonly store: KnowledgeStoreLike;
   private readonly contributions = new Map<string, PluginContribution>();
   private readonly suites = new Map<string, ValidationSuite>();
   /** KNW-26：套件换版检测——记住每个 pluginId:suiteId 曾注册过的版本（dispose 后仍保留），
@@ -250,7 +420,7 @@ export class KnowledgeService {
   /** TRN-04：EDC 适配器注册表（缺省即 KNW-02 九族）；族归一与按族收窄都经此。 */
   private readonly edcAdapters: EdcAdapterRegistry;
   constructor(
-    path: string,
+    path: string | KnowledgeStoreLike,
     options: {
       safetyChecker?: SafetyChecker;
       topicVocabulary?: ReadonlySet<string>;
@@ -272,7 +442,8 @@ export class KnowledgeService {
       requireApprovedValidators?: boolean;
     } = {},
   ) {
-    this.store = new KnowledgeStore(path);
+    // WP-A：string 按命名契约派生 PG 命名空间自建 KnowledgeStore；已装配的存储实例（如 PG 权威工厂产物）直接注入。
+    this.store = typeof path === 'string' ? new KnowledgeStore(path) : path;
     this.requireApprovedValidators = options.requireApprovedValidators === true;
     if (options.auditAnchorSink) this.store.setExternalAuditAnchorSink(options.auditAnchorSink);
     this.safetyChecker = options.safetyChecker;
@@ -337,7 +508,7 @@ export class KnowledgeService {
     if (!parsed.sourceCaseId) throw new Error('KNOWLEDGE_SOURCE_CASE_REQUIRED');
     if (!context.projectId) throw new Error('KNOWLEDGE_EVENT_CONTEXT_REQUIRED');
     // 个案可见性（租户/插件/项目掩蔽）先行：找不到对上下文不可见的一律 LEARNING_CASE_NOT_FOUND。
-    const source = learningCasesModule.learningCaseVisible(this.store, context, parsed.sourceCaseId);
+    const source = learningCasesModule.learningCaseVisible(this.legacyStore, context, parsed.sourceCaseId);
     const actor = proposedBy ?? 'tool:platform_knowledge_capture_safe';
     identifier(actor);
     const a = parsed.abstraction;
@@ -409,7 +580,7 @@ export class KnowledgeService {
         // 自动验证入队：与候选落库同事务（要么候选与任务都在，要么都不在），失败即整体回滚可重试。
         // KNW-07：按批准目录（已装插件工厂清单）匹配验证器；匹配不到由 enqueue 落分诊记录，不再直接 DEAD。
         const approvedValidators = this.autoValidatorIds(context.pluginId);
-        validationTaskModule.enqueueValidationTask(this.store, {
+        validationTaskModule.enqueueValidationTask(this.legacyStore, {
           context,
           record,
           validatorId: approvedValidators[0] ?? '',
@@ -485,6 +656,12 @@ export class KnowledgeService {
   }
   close(): void {
     this.store.close();
+  }
+  /** WP-A：旧辅助模块（validation/release/review/personal/learning-cases/feedback-ledger 等域文件）
+   *  仍按 SQLite 实现的 KnowledgeStore 形状收参，注入 PG 存储时这些路径是未收口的遗留面；
+   *  断言只放宽编译期形状，不改变运行时行为，域文件收口后应删除。 */
+  private get legacyStore(): KnowledgeStore {
+    return this.store as KnowledgeStore;
   }
   /** 库文件路径（快照公式与只读绑定口共用；HTTP /snapshot/resolve 用它读库）。 */
   get storePath(): string {
@@ -789,7 +966,11 @@ export class KnowledgeService {
     if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
       throw new Error('KNOWLEDGE_REVISION_INVALID');
     // v21（STG-08）：按可信上下文限定租户命名空间再读——两个租户的同名同修订各自读回自己的行。
-    const record = this.store.get(id, revision, { orgId: context.orgId, region: context.region });
+    // 精确命名空间未命中时回落无命名空间读，由 visible() 定可见性：带归属的行必须与上下文一致，
+    // 归属不明（NULL/''）的旧行保留本地兼容（review.ts visible 同口径），不猜测归属。
+    const tenant = { orgId: context.orgId, region: context.region };
+    const record = this.store.get(id, revision, tenant)
+      ?? ((context.orgId !== undefined || context.region !== undefined) ? this.store.get(id, revision) : undefined);
     if (!record || !this.visible(context, record)) throw new Error('KNOWLEDGE_NOT_FOUND');
     return record;
   }
@@ -953,7 +1134,7 @@ export class KnowledgeService {
           const gate = adoptionGate(adoption);
           if (gate !== null) return { projectionKey, outcome, duplicate: false, reason: gate };
         }
-        dispatchLearningSignal({
+        const dispatched = dispatchLearningSignal({
           kind: signalKind,
           payload: {
             eventId: input.event.eventId,
@@ -963,12 +1144,17 @@ export class KnowledgeService {
             ...(input.event.inputDigest !== undefined ? { inputDigest: input.event.inputDigest } : {}),
           },
           context,
-          port: knowledgeStoreLearningCasePort(this.store),
+          port: knowledgeStoreLearningCasePort(this.legacyStore),
           ...(signalKind === 'run.succeeded' ? { budget: this.learningBudgetGate(context) } : {}),
         });
+        // KNW-05：成功轮预算闸拒绝不得吞成 PENDING_ANALYSIS 成功结局——按显式拒绝码返回
+        //（与上方 adoption 门同型：outcome 不变、reason 携带稳定拒绝码），个案保持未开立。
+        if (!dispatched.opened && dispatched.reason === 'BUDGET_EXCEEDED') {
+          return { projectionKey, outcome, duplicate: false, reason: 'BUDGET_EXCEEDED' };
+        }
       } else {
         // program.revised 不在四类学习信号映射内：保留既有 PENDING_ANALYSIS 开案。
-        learningCasesModule.learningCaseOpen(this.store, context, {
+        learningCasesModule.learningCaseOpen(this.legacyStore, context, {
           sourceEvent: {
             eventId: input.event.eventId,
             contributor: input.event.contributor,
@@ -1041,6 +1227,17 @@ export class KnowledgeService {
   ): ProfileCorrectionResult {
     if (principal.kind !== 'operator') throw new Error('KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED');
     return this.store.applyProfileCorrection({ ...input, actor: principal.actorId });
+  }
+  /** PRJ-02/04：项目档案抽取登记——执行域插件提取的方案/ALS 档案经控制面校验后按修订登记；
+   *  operator/service 治理动作，actor 取连接身份（请求体不得自报）。同输入幂等返回原修订；
+   *  方案换版产生新修订并对该项目下已有知识记 INPUT_PROTOCOL_CHANGED（经 store 影响口落库）。 */
+  registerProfileExtraction(
+    principal: KnowledgePrincipal,
+    input: Omit<ProfileRegistrationInput, 'actor'>,
+  ): ProfileRegistrationResult {
+    if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_PROFILE_REGISTER_NOT_ALLOWED');
+    const impact: ProfileImpactRecorder = { recordChangeImpact: (entry) => this.store.recordChangeImpact(entry) };
+    return this.store.registerProfileExtraction({ ...input, actor: principal.actorId }, impact);
   }
   /** KNW-30：按事件个案读持久化分诊记录并重建采用资格；无个案或未登记时 undefined。 */
   private triageAdoption(caseId?: string): AdoptionEligibility | undefined {
@@ -1208,8 +1405,9 @@ export class KnowledgeService {
       if (scenarios) facets.scenarios = [...scenarios];
       if (context.edc) facets.edc = [context.edc];
       if (options.topics?.length) facets.topics = [...new Set(options.topics)];
-      // PRJ-06/KNW-21：FTS 命中走统一适用判定——逐页取候选做档案收窄与权威求值，凑满一页或取尽即停；
-      // 两者都不在场时只取第一页、不排除，结果与原行为逐字段相同。
+      // PRJ-06/KNW-21：FTS 命中走统一适用判定——逐页取候选做档案收窄、权威求值与卡片 appliesTo
+      // 声明收窄（KNW-01，声明异族不占页额），凑满一页或取尽即停；两者都不在场时只取第一页、
+      // 不排除，结果与原行为逐字段相同。
       const page = collectNarrowedPage(
         (pageOffset, pageLimit) => {
           const fetched = this.store.ftsPage(match, states, context.pluginId, context.projectId, facets, pageOffset, pageLimit, {
@@ -1226,22 +1424,6 @@ export class KnowledgeService {
         10,
         authority,
       );
-      // KNW-01：卡片 appliesTo 声明的 EDC 适用面在返回前收窄（声明优先）；无 EDC 上下文时原样返回。
-      const declaredFilter = filterDeclaredEdc(page.items, narrowing);
-      if (declaredFilter.excluded.length > 0) {
-        const excludedKeys = new Set(
-          declaredFilter.excluded.map((entry) => `${entry.record.knowledgeId}@${entry.record.revision}`),
-        );
-        page.items = declaredFilter.kept;
-        page.refs = page.refs.filter((ref) => !excludedKeys.has(`${ref.id}@${ref.revision}`));
-        page.exclusions.push(
-          ...declaredFilter.excluded.map((entry) => ({
-            knowledgeId: entry.record.knowledgeId,
-            revision: entry.record.revision,
-            reason: entry.reason,
-          })),
-        );
-      }
       // KNW-21：统一判定在场（收窄或产生了权威排除/待补证）才披露排除三元组；agent 视角只给原因码。
       const applicabilityActive = narrowing !== null || page.exclusions.length > 0 || (page.pending?.length ?? 0) > 0;
       const discloseDetail = viewerSeesAuthorityDetail(options);
@@ -1288,24 +1470,13 @@ export class KnowledgeService {
     for (const row of rows) {
       if (!states.includes(row.state) || seen.has(row.knowledgeId)) continue;
       if (scenarios && row.scenarios.length && !row.scenarios.some((s) => scenarios.has(s))) continue;
+      // KNW-01：声明了 appliesTo 的卡片按声明收窄（声明优先）已串入统一判定；未声明记录沿用旧式 edc 判定。
       const verdict = narrowCandidate(row, { narrowing, authority });
       if (!verdict.applicable) {
         // KNW-26：评估路径首次发现权威/权利到期即记变更影响（幂等键 knowledge+revision+kind）。
         if (verdict.exclusion.reason === 'AUTHORITY_EXPIRED') this.recordRightsExpiredImpact(row);
         applicabilityExcluded.push(verdict.exclusion);
         continue;
-      }
-      // KNW-01：声明了 appliesTo 的卡片按声明收窄（声明优先）；未声明记录沿用上面的旧式 edc 判定。
-      if (narrowing && row.cardMeta?.appliesTo !== undefined) {
-        const declaredFilter = filterDeclaredEdc([row], narrowing);
-        if (declaredFilter.kept.length === 0) {
-          applicabilityExcluded.push({
-            knowledgeId: row.knowledgeId,
-            revision: row.revision,
-            reason: declaredFilter.excluded[0]?.reason ?? 'EDC_NOT_APPLICABLE',
-          });
-          continue;
-        }
       }
       if (options.topics?.length && !options.topics.some((t) => row.topics.includes(t))) continue;
       const text = canonical(row).normalize('NFKC').toLocaleLowerCase();
@@ -1342,6 +1513,12 @@ export class KnowledgeService {
         ? { reason: rows.length === 0 ? ('NO_RECORD_IN_SCOPE' as const) : ('FILTERS_EXCLUDED_ALL' as const) }
         : {}),
     };
+  }
+  /** WP-A：只读快照经 PG 适配的同一实现（pg/snapshot-readonly：发布感知/撤回台账/可见性语义）取快照。
+   *  公开给 HTTP /snapshot/resolve 复用（SQLite 文件口已退役）。 */
+  readOnlySnapshot(context: KnowledgeContext): ReadOnlySnapshot | undefined {
+    const store = this.store as unknown as { getConnection?: () => PgKnowledgeConn };
+    return readSnapshotPg(store.getConnection!(), context);
   }
   /** 绑定快照必须来自同一可信上下文，且摘要可由实际修订集合重新计算。 */
   private boundSnapshot(context: KnowledgeContext, snapshot: KnowledgeSnapshot): void {
@@ -1426,22 +1603,11 @@ export class KnowledgeService {
       }
       if (!states.includes(record.state)) continue;
       if (scenarios && record.scenarios.length && !record.scenarios.some((s) => scenarios.has(s))) continue;
+      // KNW-01：固定快照路径同样按卡片 appliesTo 声明收窄（声明优先），已串入统一判定，与活库检索口径一致。
       const verdict = narrowCandidate(record, { narrowing, authority });
       if (!verdict.applicable) {
         applicabilityExcluded.push(verdict.exclusion);
         continue;
-      }
-      // KNW-01：固定快照路径同样按卡片 appliesTo 声明收窄（声明优先），与活库检索口径一致。
-      if (narrowing && record.cardMeta?.appliesTo !== undefined) {
-        const declaredFilter = filterDeclaredEdc([record], narrowing);
-        if (declaredFilter.kept.length === 0) {
-          applicabilityExcluded.push({
-            knowledgeId: record.knowledgeId,
-            revision: record.revision,
-            reason: declaredFilter.excluded[0]?.reason ?? 'EDC_NOT_APPLICABLE',
-          });
-          continue;
-        }
       }
       if (options.topics?.length && !options.topics.some((t) => record.topics.includes(t))) continue;
       if (options.scenarioFamilies?.length && (!record.cardMeta || !options.scenarioFamilies.includes(record.cardMeta.scenarioFamily))) continue;
@@ -1846,7 +2012,7 @@ export class KnowledgeService {
     };
     const resolvedSnapshot = input.declaration === 'declared-none'
       ? { context, records: [], total: 0, snapshotDigest: digest({ context, records: [] }) }
-      : readSnapshot(this.store.path, context);
+      : this.readOnlySnapshot(context);
     if (!resolvedSnapshot) throw new Error('KNOWLEDGE_BIND_SERVICE_UNAVAILABLE');
     let release: BindRelease | undefined;
     let excluded: BindExcluded[] = [];
@@ -1886,8 +2052,27 @@ export class KnowledgeService {
       excluded,
       declaration,
     });
+    // K02 并发写者同幂等键（remediation-binding 的 fork 夹具）：先占者赢，后到者撞唯一键/不可变键
+    // 不当失败——重读幂等键定胜负，输者以先占者的既有绑定回放（与事务内重放同一路径）。
+    if (requestKey !== undefined) {
+      try {
+        this.store.saveSnapshot(requestKey, { contentDigest, bindId: bind.bindId });
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'KNOWLEDGE_SNAPSHOT_IMMUTABLE') throw error;
+      }
+      const committed = this.store.optionalSnapshot(requestKey);
+      const entry = committed !== null && typeof committed === 'object' && 'bindId' in committed
+        ? (committed as { contentDigest: unknown; bindId: unknown })
+        : undefined;
+      if (entry === undefined || typeof entry.bindId !== 'string') throw new Error('KNOWLEDGE_BIND_STALE');
+      if (entry.contentDigest !== contentDigest) throw new Error('KNOWLEDGE_BIND_IDEMPOTENCY_CONFLICT');
+      if (entry.bindId !== bind.bindId) {
+        const existing = this.resolveBinding(entry.bindId);
+        if (!existing) throw new Error('KNOWLEDGE_BIND_STALE');
+        return { ...existing, duplicate: true };
+      }
+    }
     this.store.saveSnapshot(`binding:${bind.bindId}`, bind);
-    if (requestKey !== undefined) this.store.saveSnapshot(requestKey, { contentDigest, bindId: bind.bindId });
     return { ...bind, duplicate: false };
     });
   }
@@ -2042,7 +2227,7 @@ export class KnowledgeService {
   }
   /** 本人偏好清单：乙永远查不到甲的条目——查询键里的 owner 来自身份，API 没有 owner 参数可传。 */
   preferencesGetMine(principal: KnowledgePrincipal, options: { pluginId?: string } = {}): PersonalSettingRecord[] {
-    return personalModule.preferencesGetMine(this.store, principal, options);
+    return personalModule.preferencesGetMine(this.legacyStore, principal, options);
   }
   /** 保存偏好：值按封闭注册表 schema 校验；版本比较更新（同键过期修订拒绝，不用最后写入覆盖）。
    *  暂停中的键再次保存即恢复 ACTIVE（本人明确选择）。 */
@@ -2050,29 +2235,29 @@ export class KnowledgeService {
     principal: KnowledgePrincipal,
     input: { key: string; value: unknown; pluginId?: string; expectedRevision: number },
   ): PersonalSettingRecord {
-    return personalModule.preferencesSetMine(this.store, principal, input);
+    return personalModule.preferencesSetMine(this.legacyStore, principal, input);
   }
   preferencesPauseMine(principal: KnowledgePrincipal, key: string, pluginId?: string): PersonalSettingRecord {
-    return personalModule.preferencesPauseMine(this.store, principal, key, pluginId);
+    return personalModule.preferencesPauseMine(this.legacyStore, principal, key, pluginId);
   }
   /** 删除=墓碑（值清理、备份恢复先重放墓碑）；重复删除幂等返回原墓碑。 */
   preferencesDeleteMine(principal: KnowledgePrincipal, key: string, pluginId?: string): PersonalSettingRecord {
-    return personalModule.preferencesDeleteMine(this.store, principal, key, pluginId);
+    return personalModule.preferencesDeleteMine(this.legacyStore, principal, key, pluginId);
   }
   /** 注入 Run 的受限引用：只含 key/pluginKey/revision，永不携带值（LearningBinding §4）。
    *  仅 ACTIVE 参与（PAUSED/DELETED 不注入）；全局键与插件覆盖都适用。 */
   preferencesForRunBinding(principal: KnowledgePrincipal, pluginId: string): PreferenceRef[] {
-    return personalModule.preferencesForRunBinding(this.store, principal, pluginId);
+    return personalModule.preferencesForRunBinding(this.legacyStore, principal, pluginId);
   }
   // ================= L2 私人方法草稿：私有记录，不当作事实或组织标准 =================
   personalDraftCreate(
     principal: KnowledgePrincipal,
     input: { pluginId?: string; title: string; body: string },
   ): PersonalDraftRecord {
-    return personalModule.personalDraftCreate(this.store, principal, input);
+    return personalModule.personalDraftCreate(this.legacyStore, principal, input);
   }
   personalDraftsListMine(principal: KnowledgePrincipal): PersonalDraftRecord[] {
-    return personalModule.personalDraftsListMine(this.store, principal);
+    return personalModule.personalDraftsListMine(this.legacyStore, principal);
   }
   personalDraftUpdateMine(
     principal: KnowledgePrincipal,
@@ -2080,10 +2265,10 @@ export class KnowledgeService {
     expectedRevision: number,
     patch: { title?: string; body?: string },
   ): PersonalDraftRecord {
-    return personalModule.personalDraftUpdateMine(this.store, principal, draftId, expectedRevision, patch);
+    return personalModule.personalDraftUpdateMine(this.legacyStore, principal, draftId, expectedRevision, patch);
   }
   personalDraftDeleteMine(principal: KnowledgePrincipal, draftId: string): PersonalDraftRecord {
-    return personalModule.personalDraftDeleteMine(this.store, principal, draftId);
+    return personalModule.personalDraftDeleteMine(this.legacyStore, principal, draftId);
   }
   // ================= L3 学习个案与提案（§5 learning.proposeFromCase 行为合同） =================
   /** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。 */
@@ -2091,11 +2276,15 @@ export class KnowledgeService {
     context: KnowledgeContext,
     input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ): { case: LearningCaseRecord; duplicate: boolean } {
-    return learningCasesModule.learningCaseOpen(this.store, context, input);
+    return learningCasesModule.learningCaseOpen(this.legacyStore, context, input);
   }
-  /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。 */
-  learningCases(context: KnowledgeContext, options: { status?: LearningCaseStatus; limit?: number } = {}): LearningCaseRecord[] {
-    return learningCasesModule.learningCases(this.store, context, options);
+  /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。
+   *  options.caseId 给出时按主键精确取单条（scope 精确匹配、status 叠加），不可见或不存在返回 []。 */
+  learningCases(
+    context: KnowledgeContext,
+    options: { status?: LearningCaseStatus; limit?: number; caseId?: string } = {},
+  ): LearningCaseRecord[] {
+    return learningCasesModule.learningCases(this.legacyStore, context, options);
   }
   /** 个案处置：无需复用（NO_REUSABLE）与暂挂（PENDING）都是有效结局；已提案个案不可改判。 */
   learningCaseDispose(
@@ -2104,10 +2293,10 @@ export class KnowledgeService {
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
     reason?: string,
   ): LearningCaseRecord {
-    return learningCasesModule.learningCaseDispose(this.store, context, caseId, disposition, reason);
+    return learningCasesModule.learningCaseDispose(this.legacyStore, context, caseId, disposition, reason);
   }
   private learningCaseVisible(context: KnowledgeContext, caseId: string): LearningCaseRecord {
-    return learningCasesModule.learningCaseVisible(this.store, context, caseId);
+    return learningCasesModule.learningCaseVisible(this.legacyStore, context, caseId);
   }
   /** 从个案提出公共候选：去项目化**新建**记录，不原地改可见性；拒绝直接 ACTIVE、拒绝携带项目身份。
    *  幂等：同幂等键同内容返回原 candidateRef；同键不同内容返回冲突（不用最后写入覆盖）。
@@ -2123,7 +2312,7 @@ export class KnowledgeService {
       draft: Omit<KnowledgeDraft, 'eventRef' | 'scope' | 'pluginId' | 'projectId'> & { scope?: string; projectId?: string };
     },
   ): { knowledgeId: string; revision: number; contentDigest: string; duplicate: boolean; caseId: string } {
-    return learningCasesModule.proposeFromCase(this.store, (context, draft) => this.capture(context, draft), context, principal, input);
+    return learningCasesModule.proposeFromCase(this.legacyStore, (context, draft) => this.capture(context, draft), context, principal, input);
   }
   /** KNW-16：shared/project 范围受控写入口——只委托 scope-promotion 模块（校验、去项目化、
    *  落候选、事件留据与幂等台账都在模块内；端口式，KnowledgeStore 结构兼容）。 */
@@ -2283,7 +2472,7 @@ export class KnowledgeService {
     const effective = policy ?? this.releasePolicy;
     // H04-01：强制模式下无策略直接拒绝；未强制时保持既有调用兼容（策略缺省 = 不做自动门）。
     if (this.enforceReleasePolicy && !effective) throw new Error('RELEASE_POLICY_MISSING');
-    return releaseModule.publishRelease(this.store, principal, input, effective, this.enforceReleasePolicy);
+    return releaseModule.publishRelease(this.legacyStore, principal, input, effective, this.enforceReleasePolicy);
   }
   /** H04-01：发布阶段推进（STAGED→SHADOW→CANARY→ACTIVE）；未签策略/指标退化/样本不足一律失败关闭。
    *  REG-02：阶段推进是治理动作——必须带 operator 主体（此前无主体参数，任何进程内调用方都可推进）；
@@ -2317,27 +2506,27 @@ export class KnowledgeService {
     affectedReleases: string[];
     code: RevocationCode;
   } {
-    return releaseModule.withdrawRelease(this.store, principal, releaseId, reason, code);
+    return releaseModule.withdrawRelease(this.legacyStore, principal, releaseId, reason, code);
   }
   /** 回滚：只切换到仍获准（CURRENT）的清单；撤回条目不因回滚复活（台账继续生效）。 */
   rollbackRelease(
     principal: KnowledgePrincipal,
     input: { pluginId: string; expectedVersion: number; toReleaseId?: string; reason: string },
   ): { pointer: KnowledgeReleasePointer; release: KnowledgeReleaseRecord } {
-    return releaseModule.rollbackRelease(this.store, principal, input);
+    return releaseModule.rollbackRelease(this.legacyStore, principal, input);
   }
   releasesList(
     principal: KnowledgePrincipal,
     input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
   ): KnowledgeReleaseRecord[] {
-    return releaseModule.releasesList(this.store, principal, input);
+    return releaseModule.releasesList(this.legacyStore, principal, input);
   }
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): KnowledgeReleasePointer | undefined {
-    return releaseModule.releasePointerInfo(this.store, principal, pluginId);
+    return releaseModule.releasePointerInfo(this.legacyStore, principal, pluginId);
   }
   /** 读取单个发布（租户掩蔽：跨租户与不存在对无权限方不可区分）。 */
   getRelease(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined {
-    return releaseModule.getRelease(this.store, principal, releaseId);
+    return releaseModule.getRelease(this.legacyStore, principal, releaseId);
   }
   /** H03-04 审核面：候选只读清单（CANDIDATE/ACTIVE，租户可见范围内）。 */
   reviewCandidates(
@@ -2345,7 +2534,7 @@ export class KnowledgeService {
     context: KnowledgeContext,
     options: { pluginId?: string; projectId?: string; limit?: number } = {},
   ): reviewModule.ReviewCandidateView[] {
-    return reviewModule.reviewCandidates(this.store, context, options);
+    return reviewModule.reviewCandidates(this.legacyStore, context, options);
   }
   /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活；模型无 Principal 可传，不能自批）。 */
   acceptReviewCandidate(
@@ -2354,7 +2543,7 @@ export class KnowledgeService {
     candidateId: string,
     expectedRevision: number,
   ): reviewModule.ReviewCandidateView {
-    return reviewModule.acceptReviewCandidate(this.store, context, principal, candidateId, expectedRevision);
+    return reviewModule.acceptReviewCandidate(this.legacyStore, context, principal, candidateId, expectedRevision);
   }
   /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
    *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
@@ -2376,7 +2565,7 @@ export class KnowledgeService {
   async drainValidationTasks(
     options: validationTaskModule.DrainValidationTasksOptions = {},
   ): Promise<validationTaskModule.DrainValidationTasksResult> {
-    return validationTaskModule.drainValidationTasks(this.store, this.validationDeps(), options);
+    return validationTaskModule.drainValidationTasks(this.legacyStore, this.validationDeps(), options);
   }
   /** 验证任务台账（operator/service 可见；按租户过滤，不返回候选正文）。 */
   validationTasks(
@@ -2471,7 +2660,7 @@ export class KnowledgeService {
     validatorId: string,
     principal?: KnowledgePrincipal,
   ) {
-    return validationModule.validate(this.store, this.validationDeps(), context, id, revision, validatorId, principal);
+    return validationModule.validate(this.legacyStore, this.validationDeps(), context, id, revision, validatorId, principal);
   }
   /** KA13：为已安装套件签发跨进程验证请求；候选与套件摘要都从 store 读取，不接受模型自报。 */
   createValidationRequestFor(
@@ -2482,7 +2671,7 @@ export class KnowledgeService {
     actor: string,
     executionEpoch = 1,
   ): ValidationRequest {
-    return validationModule.createValidationRequestFor(this.store, this.validationDeps(), context, id, revision, validatorId, actor, executionEpoch);
+    return validationModule.createValidationRequestFor(this.legacyStore, this.validationDeps(), context, id, revision, validatorId, actor, executionEpoch);
   }
   validateWithReceipt(
     context: KnowledgeContext,
@@ -2492,7 +2681,7 @@ export class KnowledgeService {
     receipt: ValidationReceipt,
     allowedExecutors: readonly string[],
   ): { receiptDigest: string; state: State; reason?: string; validationScope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY'; duplicate: boolean } {
-    return validationModule.validateWithReceipt(this.store, this.validationDeps(), context, id, revision, request, receipt, allowedExecutors);
+    return validationModule.validateWithReceipt(this.legacyStore, this.validationDeps(), context, id, revision, request, receipt, allowedExecutors);
   }
   /** V-01 issueValidationRequest：中心签发请求并附一次性回执权限。 */
   issueValidationRequest(
@@ -2507,7 +2696,7 @@ export class KnowledgeService {
       executorId: string;
     },
   ): ValidationRequestV2 & { duplicate: boolean } {
-    return validationModule.issueValidationRequest(this.store, this.validationDeps(), principal, input);
+    return validationModule.issueValidationRequest(this.legacyStore, this.validationDeps(), principal, input);
   }
   /** V-02 applyValidationReceipt：一次性回执核验 + 事务内 CAS 激活。 */
   applyValidationReceipt(
@@ -2521,7 +2710,7 @@ export class KnowledgeService {
     duplicate: boolean;
     supersededReceipts: string[];
   } {
-    return validationModule.applyValidationReceipt(this.store, this.validationDeps(), principal, input);
+    return validationModule.applyValidationReceipt(this.legacyStore, this.validationDeps(), principal, input);
   }
   /** V-03 queryValidationOutcome：只增不改的结局投影（ANALYSED/NO_OUTPUT/CANDIDATE/RETRY）。 */
   queryValidationOutcome(
@@ -2534,7 +2723,7 @@ export class KnowledgeService {
     outcomes: Array<{ kind: 'ANALYSED' | 'NO_OUTPUT' | 'CANDIDATE' | 'RETRY'; revision: number; at: string; reason?: string; receiptDigest?: string }>;
     lastActivation?: { receiptDigest: string; at: string; executionEpoch?: number };
   } {
-    return validationModule.queryValidationOutcome(this.store, this.validationDeps(), principal, input);
+    return validationModule.queryValidationOutcome(this.legacyStore, this.validationDeps(), principal, input);
   }
 
 
@@ -2797,7 +2986,7 @@ export class KnowledgeService {
     principal: KnowledgePrincipal,
     input: FeedbackInput,
   ): { feedback: FeedbackRecord; duplicate: boolean } {
-    const result = feedbackLedgerModule.recordFeedback(this.store, this.feedbackDeps(), context, principal, input);
+    const result = feedbackLedgerModule.recordFeedback(this.legacyStore, this.feedbackDeps(), context, principal, input);
     // KNW-13：反馈账按可信事件同步落使用事实账本；事实绑定 Run，无 runId 的反馈不伪造运行归属。
     const usageKind: UsageFactKind | undefined =
       input.kind === 'RETRIEVED' ? 'RECALLED' : input.kind === 'CORRECTED' ? 'HUMAN_CORRECTED' : input.kind === 'VALIDATED' ? 'FINAL_OUTCOME' : undefined;
@@ -2819,7 +3008,7 @@ export class KnowledgeService {
     knowledgeId: string,
     options: { revision?: number; offset?: number; limit?: number } = {},
   ): { items: FeedbackRecord[]; total: number; offset: number } {
-    return feedbackLedgerModule.feedback(this.store, this.feedbackDeps(), context, knowledgeId, options);
+    return feedbackLedgerModule.feedback(this.legacyStore, this.feedbackDeps(), context, knowledgeId, options);
   }
   // ── L01-B/C 收口：再验证请求（治理动作） + 运行使用聚合（跨服务读取的显式通道） ─────────
   /** 提出再验证请求：附着到具体修订；同一目标的 OPEN 请求幂等。操作者治理动作，agent 不可发起。 */
@@ -2828,18 +3017,18 @@ export class KnowledgeService {
     principal: KnowledgePrincipal,
     input: { knowledgeId: string; revision?: number; reasonCode: RevalidationRequestRow['reasonCode']; note?: string },
   ): { request: RevalidationRequestRow; duplicate: boolean } {
-    return feedbackLedgerModule.requestRevalidation(this.store, this.feedbackDeps(), context, principal, input);
+    return feedbackLedgerModule.requestRevalidation(this.legacyStore, this.feedbackDeps(), context, principal, input);
   }
   /** 再验证请求列表：可见性先于加载；行按租户/插件过滤。 */
   revalidationRequests(
     context: KnowledgeContext,
     options: { knowledgeId?: string; state?: 'OPEN' | 'DONE' } = {},
   ): RevalidationRequestRow[] {
-    return feedbackLedgerModule.revalidationRequests(this.store, this.feedbackDeps(), context, options);
+    return feedbackLedgerModule.revalidationRequests(this.legacyStore, this.feedbackDeps(), context, options);
   }
   /** 人工关闭（已人工复核）：仅 operator；目标必须可见。 */
   resolveRevalidation(context: KnowledgeContext, requestId: string, principal: KnowledgePrincipal): void {
-    feedbackLedgerModule.resolveRevalidation(this.store, this.feedbackDeps(), context, requestId, principal);
+    feedbackLedgerModule.resolveRevalidation(this.legacyStore, this.feedbackDeps(), context, requestId, principal);
   }
   /** 控制面在 Run 终态推送的聚合使用账：只有 runId/目标/结局枚举，绝无业务内容或项目标识。
    *  这是评估“失败率/纠后使用”所需的跨服务读取通道（L01-C §7.3），以 L01 允许的审计关系形式存在。 */
@@ -3218,7 +3407,7 @@ export class KnowledgeService {
     // 与只读绑定口共用同一实现（snapshot-readonly.readSnapshot）：发布清单/撤回台账语义一处维护，
     // tests/snapshot-readonly.test.mjs 保证两条入口逐字节一致。发布指针存在时快照取清单条目
     // （剔除已撤回/非 ACTIVE/不可见条目）——新 Run 绑定新版，同一旧 Run 不漂移。
-    const resolved = readSnapshot(this.store.path, context);
+    const resolved = this.readOnlySnapshot(context);
     if (!resolved) throw new Error('KNOWLEDGE_SNAPSHOT_UNAVAILABLE');
     const snapshot = { context: resolved.context, records: resolved.records, snapshotDigest: resolved.snapshotDigest };
     // 键包含租户（L1）：不同组织同 runId 的快照不得碰撞。

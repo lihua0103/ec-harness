@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import type { OrchestrationPlan, PlanStep } from '@ec-clinical/platform-runtime';
 import { createPeerReviewRunSpec } from '../src/review/peer-review-run.js';
 import { contextBudgetFor, segment } from '../src/orchestration/context-budget.js';
@@ -26,6 +25,7 @@ import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 import { parseProposal } from '@ec-clinical/platform-runtime';
 import { validateProposal } from '@ec-clinical/platform-runtime';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const scenarioBase = {
   id: 'scenario.wiring',
@@ -66,7 +66,7 @@ const planOf = (steps: readonly PlanStep[]): OrchestrationPlan => ({
   budget: { maxSteps: 8, maxTokens: 10000, maxDurationMs: 60000, maxRetries: 1, maxConcurrency: 2 },
 });
 
-test('ORC-06/SCN-08: 场景预算声明进入生成计划的步预算与总量上限', () => {
+test('ORC-06/SCN-08: 场景预算声明进入生成计划的步预算与总量上限', (t) => {
   const plan = planFromScenario({
     scenario: scenarioWithBudget(),
     planId: 'plan-budget',
@@ -77,7 +77,7 @@ test('ORC-06/SCN-08: 场景预算声明进入生成计划的步预算与总量�
   assert.equal(plan.budget.maxDurationMs, 30000);
 });
 
-test('ORC-06: 畸形场景预算在登记前以 SCENARIO_INVALID 拒绝', () => {
+test('ORC-06: 畸形场景预算在登记前以 SCENARIO_INVALID 拒绝', (t) => {
   assert.throws(
     () => parseScenario({ ...scenarioBase, budget: { maxTokensPerStep: 0, maxTotalTokens: 1, maxWallMs: 1 } }),
     (error: unknown) => (error as { code?: string }).code === 'SCENARIO_INVALID',
@@ -88,7 +88,7 @@ test('ORC-06: 畸形场景预算在登记前以 SCENARIO_INVALID 拒绝', () => 
   );
 });
 
-test('NFR-13: 场景预算换算倍数上限，无声明回退固定 5 倍/3 倍', () => {
+test('NFR-13: 场景预算换算倍数上限，无声明回退固定 5 倍/3 倍', (t) => {
   const baseline = { tokens: 600, durationMs: 10000 };
   assert.deepEqual(multiplierCapOf(baseline, { maxTotalTokens: 1200, maxWallMs: 30000 }), {
     tokens: 2,
@@ -109,7 +109,7 @@ test('NFR-13: 场景预算换算倍数上限，无声明回退固定 5 倍/3 倍
   assert.equal(budgetExhausted(input), true);
 });
 
-test('ORC-11: 超角色上下文预算强制分段，不整篇装入', () => {
+test('ORC-11: 超角色上下文预算强制分段，不整篇装入', (t) => {
   const budget = contextBudgetFor('clinical.qc');
   const segmentation = segment(budget.maxTokens + 10, budget);
   assert.equal(segmentation.forced, true);
@@ -118,7 +118,7 @@ test('ORC-11: 超角色上下文预算强制分段，不整篇装入', () => {
   assert.equal(inline.forced, false);
 });
 
-test('ORC-01: 派发前校验拒绝未知依赖与越界角色', () => {
+test('ORC-01: 派发前校验拒绝未知依赖与越界角色', (t) => {
   const bad = planOf([{ ...stepOf('a', 'role.producer'), dependsOn: ['missing'] }]);
   const rejected = validatePlan(bad, { roleExists: () => true });
   assert.equal(rejected.ok, false);
@@ -127,7 +127,7 @@ test('ORC-01: 派发前校验拒绝未知依赖与越界角色', () => {
   assert.equal(ok.ok, true);
 });
 
-test('ORC-03: 建议校验拒绝过期修订与缺失证据', () => {
+test('ORC-03: 建议校验拒绝过期修订与缺失证据', (t) => {
   const proposal = parseProposal({
     kind: 'consult',
     stepRef: 'a',
@@ -153,7 +153,7 @@ test('ORC-03: 建议校验拒绝过期修订与缺失证据', () => {
   assert.equal(missing.accepted, false);
 });
 
-test('ORC-05: 五级阶梯用尽轮次转兜底降级', () => {
+test('ORC-05: 五级阶梯用尽轮次转兜底降级', (t) => {
   assert.deepEqual(decideRound('blocking', 1), {
     level: 'blocking', attempts: 1, roundLimit: 2, exhausted: false, action: 'retry',
   });
@@ -161,7 +161,7 @@ test('ORC-05: 五级阶梯用尽轮次转兜底降级', () => {
   assert.equal(decideRound('business-ruling', 99)?.exhausted, false);
 });
 
-test('QCP-01: 复核岗位落在编写岗位即拒绝，独立岗位产出平级规格', () => {
+test('QCP-01: 复核岗位落在编写岗位即拒绝，独立岗位产出平级规格', (t) => {
   assert.throws(
     () => createPeerReviewRunSpec({
       workId: 'work-1', sourceRunId: 'run-1', reviewerRoleId: 'role.producer',
@@ -178,7 +178,7 @@ test('QCP-01: 复核岗位落在编写岗位即拒绝，独立岗位产出平级
   assert.equal(spec.toolFace.includes('platform_knowledge_capture'), false);
 });
 
-test('QCP-03: 发现级别限五级枚举，未知级别拒绝', () => {
+test('QCP-03: 发现级别限五级枚举，未知级别拒绝', (t) => {
   const findings = validateFindings([{ key: 'f1', kind: 'qc', escalationLevel: 'blocking' }]);
   assert.equal(findings[0]?.escalationLevel, 'blocking');
   assert.throws(
@@ -187,7 +187,7 @@ test('QCP-03: 发现级别限五级枚举，未知级别拒绝', () => {
   );
 });
 
-test('QCP-05: 模型审阅记录随回执留存，缺省时按既有门禁判定', () => {
+test('QCP-05: 模型审阅记录随回执留存，缺省时按既有门禁判定', (t) => {
   const config = {
     environment: 'production' as const,
     dataClass: 'real' as const,
@@ -215,7 +215,7 @@ test('QCP-05: 模型审阅记录随回执留存，缺省时按既有门禁判定
   assert.equal(without.verdict.autoReleasable, true);
 });
 
-test('QCP-07: 输入侧引用优先按标识符校验，缺标识符时退化类型匹配并记 TYPE_ONLY', () => {
+test('QCP-07: 输入侧引用优先按标识符校验，缺标识符时退化类型匹配并记 TYPE_ONLY', (t) => {
   const findings = [{ key: 'f1', evidenceRefs: ['als_form'] }];
   const typeOnly = validateFindingReferences(findings, { inputManifest: { artifacts: ['als_form'] }, knowledgeIds: [] });
   assert.equal(typeOnly.checked, true);
@@ -234,12 +234,15 @@ test('QCP-07: 输入侧引用优先按标识符校验，缺标识符时退化类
   assert.equal(missing.violations.length, 1);
 });
 
-test('SCN-07: formation_steps 具备 credential_ref / budget_json 两列，可写可读', () => {
-  const db = new DatabaseSync(':memory:');
+test('SCN-07: formation_steps 具备 credential_ref / budget_json 两列，可写可读', (t) => {
+  const db = openFixtureDb(t);
   try {
     applyFormationSchema(db);
-    const columns = (db.prepare('PRAGMA table_info(formation_steps)').all() as Array<{ name: string }>)
-      .map((column) => column.name);
+    const columns = (
+      db.prepare(
+        "SELECT column_name AS name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='formation_steps'",
+      ).all() as Array<{ name: string }>
+    ).map((column) => String(column.name));
     assert.equal(columns.includes('credential_ref'), true);
     assert.equal(columns.includes('budget_json'), true);
     const at = '2026-12-12T00:00:00.000Z';
@@ -259,11 +262,11 @@ test('SCN-07: formation_steps 具备 credential_ref / budget_json 两列，可�
     assert.equal(step?.credentialRef, 'cred-1');
     assert.equal(step?.budgetJson, JSON.stringify({ tokens: 500, durationMs: 1000 }));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('SCN-08: 按角色+步骤归集 token，场景声明单步上限时判定超限', () => {
+test('SCN-08: 按角色+步骤归集 token，场景声明单步上限时判定超限', (t) => {
   const plan = { steps: [{ stepId: 'a', roleId: 'r1' }, { stepId: 'b', roleId: 'r2' }] };
   const facts = roleStepBudgetFacts(plan, { r1: 100, r2: 900 }, { maxTokensPerStep: 500, maxTotalTokens: 1200, maxWallMs: 30000 });
   assert.equal(facts.declared, true);
@@ -280,7 +283,7 @@ test('SCN-08: 按角色+步骤归集 token，场景声明单步上限时判定�
   assert.equal(fallback.totalTokens, undefined);
 });
 
-test('ORC-11/ORC-12: 强制分段随步骤 Run 输入下发；评估结果变化生成新修订', () => {
+test('ORC-11/ORC-12: 强制分段随步骤 Run 输入下发；评估结果变化生成新修订', (t) => {
   const at = '2026-12-12T00:00:00.000Z';
   const snapshot = {
     formation: {
@@ -325,7 +328,7 @@ test('ORC-11/ORC-12: 强制分段随步骤 Run 输入下发；评估结果变化
   assert.equal(planRevisionDecision({ planId: 'p1', version: 1 }, [], 'PENDING').shouldRevise, false);
 });
 
-test('QCP-01: 复核 Run 真正落库到同一 Work 并完成派发，复核岗位绑 clinical.qc', async () => {
+test('QCP-01: 复核 Run 真正落库到同一 Work 并完成派发，复核岗位绑 clinical.qc', async (t) => {
   const operator: Principal = { actorId: 'session:qcp-01', kind: 'operator' };
   const executor: RunExecutor = {
     kind: 'recording',

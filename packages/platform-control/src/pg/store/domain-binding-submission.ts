@@ -7,13 +7,13 @@
  *  - `result.changes` 由 PgConnection.run 换算行数（rowCount），CAS 失败即 0 行；
  *  - 排序口径与 SQLite 版一致：created_at 升序，primary 绑定取 created_at 降序首条。 */
 import { PgConnection } from '../pg-connection.js';
-import {
-  canonical,
-  type ExecutionDomainRecord,
-  type GovernedSessionSubjectRecord,
-  type SubmissionRecord,
-  type SubmissionState,
-  type WorkSessionBindingRecord,
+import { canonical } from '../../canonical.js';
+import type {
+  ExecutionDomainRecord,
+  GovernedSessionSubjectRecord,
+  SubmissionRecord,
+  SubmissionState,
+  WorkSessionBindingRecord,
 } from '../../store.js';
 
 const decodeBody = <T>(row: Record<string, unknown> | undefined): T | undefined =>

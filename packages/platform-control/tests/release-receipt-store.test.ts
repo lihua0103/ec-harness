@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   releaseReceiptGet,
   releaseReceiptInsert,
@@ -34,7 +34,7 @@ test('a release receipt round-trips with tier and boolean columns intact', () =>
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         releaseReceiptInsert(db, receiptRecord('receipt-a1'));
         releaseReceiptInsert(db, receiptRecord('receipt-a2', {
@@ -47,7 +47,7 @@ test('a release receipt round-trips with tier and boolean columns intact', () =>
         }));
         assert.equal(releaseReceiptGet(db, 'receipt-missing'), undefined);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -63,7 +63,7 @@ test('the latest receipt is chosen by the maximum decided_at among the matching 
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         releaseReceiptInsert(db, receiptRecord('receipt-old', { tier: 'A2', autoReleasable: false }));
         releaseReceiptInsert(db, receiptRecord('receipt-new', {
@@ -81,7 +81,7 @@ test('the latest receipt is chosen by the maximum decided_at among the matching 
         assert.equal(releaseReceiptLatest(db, 'app.clinical', '1.3.0', 'sha256:release')?.receiptId, 'receipt-other-version');
         assert.equal(releaseReceiptLatest(db, 'app.clinical', '9.9.9', 'sha256:release'), undefined);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -97,13 +97,13 @@ test('a duplicate receipt id is rejected by the primary key', () => {
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         releaseReceiptInsert(db, receiptRecord('receipt-a1'));
         assert.throws(() => releaseReceiptInsert(db, receiptRecord('receipt-a1', { tier: 'A2' })), /UNIQUE/);
         assert.equal(releaseReceiptGet(db, 'receipt-a1')?.tier, 'A1');
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();

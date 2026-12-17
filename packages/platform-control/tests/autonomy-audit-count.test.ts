@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
 import { PlatformError } from '../src/registry.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   autonomyAuditAppend,
   autonomyAuditCount,
@@ -28,18 +28,18 @@ const auditRecord = (eventId: string, patch: Partial<AutonomyAuditRecord> = {}):
 });
 
 /** 每个用例自建临时库：seed 写入后交给断言，结束后删目录。 */
-const withAuditDb = (seed: (db: DatabaseSync) => void, body: (db: DatabaseSync) => void): void => {
+const withAuditDb = (seed: (db: PgConnection) => void, body: (db: PgConnection) => void): void => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-autonomy-audit-count-'));
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         seed(db);
         body(db);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -49,7 +49,7 @@ const withAuditDb = (seed: (db: DatabaseSync) => void, body: (db: DatabaseSync) 
   }
 };
 
-const seedThree = (db: DatabaseSync): void => {
+const seedThree = (db: PgConnection): void => {
   autonomyAuditAppend(db, auditRecord('evt-1', { eventType: 'AUTONOMY_DECISION' }));
   autonomyAuditAppend(db, auditRecord('evt-2', { eventType: 'STOP_RAISED' }));
   autonomyAuditAppend(db, auditRecord('evt-3', { eventType: 'POLICY_DENIED' }));

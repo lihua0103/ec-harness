@@ -4,7 +4,7 @@
  *  端口形状沿用 work-sharing.ts 的 WorkShareStore（只按 workId 读写）；读口取该工作最近一次授予，
  *  因此同一工作始终只有一个当前范围，与内存缺省实现的「最后写入生效」语义一致。
  *  DDL 同时由 SQLite 阶梯（work-comment-schema.ts）与 pg/control-schema.sql 建表，重复执行无副作用。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { requireShareScope, type WorkShareScope, type WorkShareStore } from './work-sharing.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
@@ -24,7 +24,7 @@ export const WORK_SHARE_SCHEMA_DDL = `
 `;
 
 /** 执行 work_shares 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表；重复执行无副作用。 */
-export function applyWorkShareSchema(db: DatabaseSync): void {
+export function applyWorkShareSchema(db: PgConnection): void {
   db.exec(WORK_SHARE_SCHEMA_DDL);
 }
 
@@ -35,7 +35,7 @@ export interface WorkShareStoreOptions {
 }
 
 /** 读取最近一次授予的范围；没有授予过返回 undefined，由调用方按默认 private 报告。 */
-const latestScopeOf = (db: DatabaseSync, workId: string): WorkShareScope | undefined => {
+const latestScopeOf = (db: PgConnection, workId: string): WorkShareScope | undefined => {
   const row = db
     .prepare('SELECT scope FROM work_shares WHERE work_id=? ORDER BY granted_at DESC, principal_id DESC LIMIT 1')
     .get(workId) as { scope?: unknown } | undefined;
@@ -45,7 +45,7 @@ const latestScopeOf = (db: DatabaseSync, workId: string): WorkShareScope | undef
 /** 构造落库端口：同一张表、按 workId 读写，授予人由构造方给（服务层按当前操作者装配）。
  *  get 取该工作最近一次授予（跨操作者最后写入生效）；set 按主键幂等覆盖授予人与时刻。 */
 export function createWorkShareStore(
-  db: DatabaseSync,
+  db: PgConnection,
   options: WorkShareStoreOptions,
 ): WorkShareStore {
   const now = options.now ?? (() => new Date().toISOString());

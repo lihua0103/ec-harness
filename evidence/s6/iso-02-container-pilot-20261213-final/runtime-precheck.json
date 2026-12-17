@@ -1,0 +1,42 @@
+{
+  "runtimes": [
+    {
+      "kind": "docker",
+      "available": false,
+      "reason": "超时"
+    },
+    {
+      "kind": "podman",
+      "available": true,
+      "version": "podman version 5.4.2"
+    },
+    {
+      "kind": "wsl",
+      "available": false,
+      "reason": "未뿯宽装붿用뿯亽 Linux 뿯皽 Windows 子뿯粽뿯纽。뿯厽붿过运붿 “wsl.exe --install” 进붿뿯宽装。\r\r\n有关뿯붿붿潏ౠ뿯붿뿯붿뿯붿 https://aka.ms/wslinstall"
+    }
+  ],
+  "pilotRun": {
+    "file": "podman",
+    "args": [
+      "run",
+      "--rm",
+      "--network",
+      "none",
+      "--read-only",
+      "--user",
+      "65534:65534",
+      "node:22-alpine",
+      "node",
+      "-e",
+      "console.log(1)"
+    ],
+    "ok": true,
+    "exitCode": 0,
+    "ms": 9049,
+    "stdout": "1\n",
+    "stderr": "",
+    "timedOut": false
+  },
+  "pilotCommandOk": true
+}

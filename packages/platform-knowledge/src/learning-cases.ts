@@ -10,12 +10,13 @@ import type { LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus } 
 import { parseLearningCaseSourceEvent } from './learning.js';
 import { validateContext, identifier, normalizeDraft, digest } from './schema.js';
 
-/** 个案可见性：租户/插件/项目掩蔽。 */
-export function learningCaseVisible(
+/** 按主键取单条并做 scope 精确匹配（租户/插件/项目掩蔽；缺省项目只能看到无项目个案）。
+ *  不可见或不存在返回 undefined，掩蔽语义由调用方决定（可见性抛错 / 清单返回 []）。 */
+function learningCaseScoped(
   store: KnowledgeStore,
   context: KnowledgeContext,
   caseId: string,
-): LearningCaseRecord {
+): LearningCaseRecord | undefined {
   const record = store.learningCaseGet(caseId);
   if (
     !record ||
@@ -24,7 +25,18 @@ export function learningCaseVisible(
     record.pluginId !== context.pluginId ||
     record.projectId !== context.projectId
   )
-    throw new Error('LEARNING_CASE_NOT_FOUND');
+    return undefined;
+  return record;
+}
+
+/** 个案可见性：租户/插件/项目掩蔽。 */
+export function learningCaseVisible(
+  store: KnowledgeStore,
+  context: KnowledgeContext,
+  caseId: string,
+): LearningCaseRecord {
+  const record = learningCaseScoped(store, context, caseId);
+  if (!record) throw new Error('LEARNING_CASE_NOT_FOUND');
   return record;
 }
 
@@ -70,13 +82,21 @@ export function learningCaseOpen(
   return { case: record, duplicate: false };
 }
 
-/** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。 */
+/** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。
+ *  options.caseId 给出时按主键精确取单条（scope 精确匹配、status 叠加过滤），不先取列表再找：
+ *  不可见或不存在按列表语义返回 []；caseId 形态非法/类型错误按既有 KNOWLEDGE_ID_INVALID 拒绝。 */
 export function learningCases(
   store: KnowledgeStore,
   context: KnowledgeContext,
-  options: { status?: LearningCaseStatus; limit?: number } = {},
+  options: { status?: LearningCaseStatus; limit?: number; caseId?: string } = {},
 ): LearningCaseRecord[] {
   validateContext(context);
+  if (options.caseId !== undefined) {
+    identifier(options.caseId);
+    const record = learningCaseScoped(store, context, options.caseId);
+    if (!record || (options.status !== undefined && record.status !== options.status)) return [];
+    return [record];
+  }
   return store.learningCasesList(context, context.pluginId, options);
 }
 

@@ -33,12 +33,11 @@ for (const [entry, outfile] of [
   ['src/role-cards/index.ts', 'lib/role-cards/index.js'],
   ['src/applicability/index.ts', 'lib/applicability/index.js'],
   ['src/applicability/profile-guard.ts', 'lib/applicability/profile-guard.js'],
-  ['src/schema-governance.ts', 'lib/schema-governance.js'],
-  ['src/schema-profile.ts', 'lib/schema-profile.js'],
   ['src/profile/index.ts', 'lib/profile/index.js'],
   ['src/taxonomy/index.ts', 'lib/taxonomy/index.js'],
   ['src/sources/index.ts', 'lib/sources/index.js'],
   ['src/pg/index.ts', 'lib/pg/index.js'],
+  ['src/residency/index.ts', 'lib/residency/index.js'],
 ]) {
   await build({
     entryPoints: [fromHere(entry)], outfile: fromHere(outfile), bundle: true, platform: 'node', format: 'esm',

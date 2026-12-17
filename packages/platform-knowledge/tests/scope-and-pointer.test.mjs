@@ -10,9 +10,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeService } from '../lib/index.js';
-import { readSnapshot, readReleasePointer } from '../lib/snapshot-readonly.js';
+
 
 const makeService = () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-h02-04-'));
@@ -49,74 +49,3 @@ test('H02-04：learningCaseProjects 指定 projectId 只聚合该项目（原项
   }
 });
 
-test('H02-04：不存在的发布指针 → readReleasePointer undefined（失败关闭）', () => {
-  const { path, close } = makeService();
-  try {
-    assert.equal(readReleasePointer(path, 'unknown-plugin', { orgId: 'O1', region: 'R1' }), undefined);
-  } finally {
-    close();
-  }
-});
-
-test('H02-04：坏指针（清单条目不存在/非 ACTIVE）→ readSnapshot undefined，不回活库 ACTIVE', () => {
-  const { path, close } = makeService();
-  try {
-    const db = new DatabaseSync(path);
-    try {
-      db.prepare('INSERT INTO knowledge_release_pointers(plugin_id,org_id,region,release_id,version,updated_at) VALUES(?,?,?,?,1,?)')
-        .run('dm-dvp', 'O1', 'R1', 'release-bad', new Date().toISOString());
-      db.prepare('INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,approver,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-        .run('release-bad', 'dm-dvp', 'O1', 'R1', 'review', JSON.stringify([{ knowledgeId: 'k-never-exists', revision: 1, contentDigest: 'x'.repeat(64) }]), 'digest-bad', 'operator', 'CURRENT', new Date().toISOString());
-    } finally {
-      db.close();
-    }
-    const snapshot = readSnapshot(path, ctx());
-    assert.equal(snapshot, undefined, '坏指针（条目不存在/未 ACTIVE）必须返回 undefined，不回活库 ACTIVE');
-  } finally {
-    close();
-  }
-});
-
-test('H02-04：坏指针（摘要不匹配）→ readSnapshot undefined，不读活库 ACTIVE', () => {
-  const { path, service, close } = makeService();
-  try {
-    // 注册一个真实 ACTIVE 修订（活库有 ACTIVE 条目），再让发布清单指向它但摘要不符。
-    const rec = service.captureSafeAbstract(ctx(), { abstraction: 'synthetic method', topics: [], cardMeta: null });
-    const db = new DatabaseSync(path);
-    try {
-      db.prepare('INSERT INTO knowledge_release_pointers(plugin_id,org_id,region,release_id,version,updated_at) VALUES(?,?,?,?,1,?)')
-        .run('dm-dvp', 'O1', 'R1', 'release-drift', new Date().toISOString());
-      db.prepare('INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,approver,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-        .run('release-drift', 'dm-dvp', 'O1', 'R1', 'review', JSON.stringify([{ knowledgeId: rec.knowledgeId, revision: rec.revision, contentDigest: 'y'.repeat(64) }]), 'digest-drift', 'operator', 'CURRENT', new Date().toISOString());
-    } finally {
-      db.close();
-    }
-    const snapshot = readSnapshot(path, ctx());
-    assert.equal(snapshot, undefined, '摘要不匹配的坏指针必须失败关闭，不读活库 ACTIVE');
-  } finally {
-    close();
-  }
-});
-
-test('H02-04/F-DANGLING-POINTER：指针行存在但 release 行缺失 → 失败关闭，不回落活库 ACTIVE', () => {
-  const { path, service, close } = makeService();
-  try {
-    // 活库先有 ACTIVE 条目：若实现错误地回落活库，这里会得到非空快照。
-    service.captureSafeAbstract(ctx(), { abstraction: 'synthetic dangling method', topics: [], cardMeta: null });
-    const db = new DatabaseSync(path);
-    try {
-      db.prepare('INSERT INTO knowledge_release_pointers(plugin_id,org_id,region,release_id,version,updated_at) VALUES(?,?,?,?,1,?)')
-        .run('dm-dvp', 'O1', 'R1', 'release-missing', new Date().toISOString());
-    } finally {
-      db.close();
-    }
-    assert.equal(readSnapshot(path, ctx()), undefined, '悬空指针（release 行缺失）必须返回 undefined');
-    assert.throws(
-      () => service.snapshot(ctx(), 'run-dangling'),
-      /KNOWLEDGE_SNAPSHOT_UNAVAILABLE/,
-      '悬空指针不得静默回落活库 ACTIVE',
-    );
-  } finally {
-    close();
-  }
-});

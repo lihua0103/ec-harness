@@ -1,21 +1,21 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { applyIssueLedgerSchema } from '../src/review/issue-ledger-schema.js';
 import { issueLedgerGet, issueLedgerSave } from '../src/review/issue-ledger-store.js';
 import { createIssueLedgerService, parseIssueBusinessKeys } from '../src/review/issue-ledger-service.js';
 import type { RunFinding } from '../src/service.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 内存库 + 台账表；返回库与服务两端共用的夹具。 */
-function fixture(options: {
+function fixture(t: TestContext, options: {
   findings?: Record<string, RunFinding[]>;
   policy?: Record<string, Record<string, readonly string[]>>;
 } = {}) {
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   applyIssueLedgerSchema(db);
   const findings = options.findings ?? {};
   const policy = options.policy ?? {};
@@ -36,8 +36,8 @@ const finding = (key: string, patch: Partial<RunFinding> = {}): RunFinding => ({
   ...patch,
 });
 
-test('同一问题两批两次观察都可查，观察分开记录', () => {
-  const { db, service } = fixture({
+test('同一问题两批两次观察都可查，观察分开记录', (t) => {
+  const { db, service } = fixture(t, {
     findings: {
       'run-1': [finding('AE.S01')],
       'run-2': [finding('AE.S01')],
@@ -69,12 +69,12 @@ test('同一问题两批两次观察都可查，观察分开记录', () => {
     assert.equal(stored?.revision, 2);
     assert.equal(stored?.ledger.observations.length, 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('本批未观察到的问题不自动关闭，只累计未观察批数', () => {
-  const { db, service } = fixture({
+test('本批未观察到的问题不自动关闭，只累计未观察批数', (t) => {
+  const { db, service } = fixture(t, {
     findings: {
       'run-1': [
         finding('AE.S01'),
@@ -112,12 +112,12 @@ test('本批未观察到的问题不自动关闭，只累计未观察批数', ()
     assert.equal(closed.issues.find((issue) => issue.issueId === unobservedId)?.state, 'CLOSED');
     assert.equal(service.issue('app-1', unobservedId)?.closedBy, 'qc-lead');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('修订号不符时拒绝写入且台账不变', () => {
-  const { db } = fixture();
+test('修订号不符时拒绝写入且台账不变', (t) => {
+  const { db } = fixture(t);
   try {
     const first = issueLedgerSave(db, 'app-1', { issues: [], observations: [] }, null, '2026-01-01T00:00:00.000Z');
     assert.equal(first, 1);
@@ -139,12 +139,12 @@ test('修订号不符时拒绝写入且台账不变', () => {
     assert.equal(stored?.updatedAt, '2026-01-02T00:00:00.000Z');
     assert.equal(issueLedgerGet(db, 'app-2'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('同一批投递两次：第二次不落库，修订号不变', () => {
-  const db = new DatabaseSync(':memory:');
+test('同一批投递两次：第二次不落库，修订号不变', (t) => {
+  const db = openFixtureDb(t);
   applyIssueLedgerSchema(db);
   const saves: Array<{ expectedRevision: number | null }> = [];
   const service = createIssueLedgerService({
@@ -169,22 +169,22 @@ test('同一批投递两次：第二次不落库，修订号不变', () => {
     assert.equal(issueLedgerGet(db, 'app-1')?.revision, 1);
     assert.deepEqual(second.created, []);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('台账行内容损坏时按 ISSUE_LEDGER_CORRUPT 拒绝，不抛裸 SyntaxError', () => {
-  const { db } = fixture();
+test('台账行内容损坏时按 ISSUE_LEDGER_CORRUPT 拒绝，不抛裸 SyntaxError', (t) => {
+  const { db } = fixture(t);
   try {
     db.prepare('INSERT INTO issue_ledgers(app_id,ledger,revision,updated_at) VALUES(?,?,?,?)')
       .run('app-broken', '{ not json', 1, '2026-01-01T00:00:00.000Z');
     assert.throws(() => issueLedgerGet(db, 'app-broken'), isPlatformError('ISSUE_LEDGER_CORRUPT'));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('业务键声明不合法即拒绝', () => {
+test('业务键声明不合法即拒绝', (t) => {
   assert.deepEqual(parseIssueBusinessKeys(['subject', 'visit']), ['subject', 'visit']);
   assert.deepEqual(parseIssueBusinessKeys([]), []);
   assert.deepEqual(parseIssueBusinessKeys(undefined), []);
@@ -193,7 +193,7 @@ test('业务键声明不合法即拒绝', () => {
   assert.throws(() => parseIssueBusinessKeys(['']), isPlatformError('APP_ISSUE_BUSINESS_KEYS_INVALID'));
   assert.throws(() => parseIssueBusinessKeys([null]), isPlatformError('APP_ISSUE_BUSINESS_KEYS_INVALID'));
 
-  const { db, service } = fixture({
+  const { db, service } = fixture(t, {
     findings: { 'run-1': [finding('AE.S01')] },
     policy: { 'app-1': { AE_DISCREPANCY: 'subject' as unknown as readonly string[] } },
   });
@@ -204,6 +204,6 @@ test('业务键声明不合法即拒绝', () => {
     );
     assert.equal(issueLedgerGet(db, 'app-1'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

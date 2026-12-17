@@ -1,0 +1,21 @@
+{
+  "status": "succeeded",
+  "summary": "合成验证完成：按 DVP 模板结构（dvp_check_sheet / check_rule_sheet / summary_report，对齐 ec.dvp@0.3.31 描述符）生成 12 条候选核查规则（Error 7 / Warning 4 / Info 1），覆盖合成域 DEM/IE/CM/VS/AE/LB/EX/DS/VISIT，全部为合成数据（合成方案基线 SYN-PROT-001 占位假设 A1-A5），不包含真实业务数据；输出为候选、需业务复核，不代表已在 EDC 实施或通过 UAT。项目工作空间（RUN-LIVE）为空，无真实方案/模板文件，已在产物中显式记录该材料状态。控制面临床角色诊断已核实并登记：本 run 注册应用 ec.build@0.1.0 要求角色 clinical.edc-builder@2.0.0，未出现在已发布角色清单（仅 clinical.dbd/dm/medical/pm/stats@1.0.0），对应 ROLE_VERSION_NOT_FOUND 与 ROLE_REQUIREMENT_UNMET；本次 DVP 候选清单为运行输入指定的合成验证产出，不构成 ec.build 的构建交付。注：会话内 pwsh 沙箱授权失败（workspace ACL grant 失败且无审批通道），shell 类验证未执行，产物核验以文件工具回读为准（JSON 结构完整、三文件均在产物目录）。",
+  "artifacts": [
+    {
+      "name": "dvp-candidate-rules.json",
+      "path": "dvp-candidate-rules.json",
+      "mediaType": "application/json"
+    },
+    {
+      "name": "dvp-candidate-rules.csv",
+      "path": "dvp-candidate-rules.csv",
+      "mediaType": "text/csv"
+    },
+    {
+      "name": "dvp-candidate-rules.md",
+      "path": "dvp-candidate-rules.md",
+      "mediaType": "text/markdown"
+    }
+  ]
+}

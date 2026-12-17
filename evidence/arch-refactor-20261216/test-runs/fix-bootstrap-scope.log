@@ -1,0 +1,35 @@
+[isolated-pg] run=91095044807d datadir=D:\ec-isolated-pg\run-91095044807d\data port=39364
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:19:19.992Z","engine":"postgresql","enabled":false}
+✔ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (13353.5639ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:19:26.020Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (4527.6343ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:19:35.354Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (10123.7553ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:19:45.715Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (10304.6199ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:19:55.446Z","engine":"postgresql","enabled":false}
+✔ a trusted enterprise scope binds only its org/region records into the Run snapshot (10369.1878ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:20:05.550Z","engine":"postgresql","enabled":false}
+✔ local mode keeps the explicit standalone binding without tenant claims (10245.7257ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:20:15.779Z","engine":"postgresql","enabled":false}
+✔ an app without a knowledge domain never demands the enterprise scope (9481.3841ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:20:18.415Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:20:18.741Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T06:20:18.753Z","source":"host_restarted","runId":"296ce359-563f-44c5-b5ee-1da386b3814f","launchId":"worker-296ce359-563f-44c5-b5ee-1da386b3814f-cc812a45-bd13-4285-b13e-753f0afd2d28"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T06:20:18.758Z","runId":"296ce359-563f-44c5-b5ee-1da386b3814f","launchId":"worker-296ce359-563f-44c5-b5ee-1da386b3814f-cc812a45-bd13-4285-b13e-753f0afd2d28","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (2066.6435ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:20:20.534Z","engine":"postgresql","enabled":false}
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (1752.6203ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 73996.3354
+[isolated-pg] host lease released run=91095044807d
+[isolated-pg] cleanup outcome=removed run=91095044807d
+EXIT=0

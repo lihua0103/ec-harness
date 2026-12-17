@@ -12,9 +12,30 @@ var PATTERNS = {
   PROJECT_CODE: /(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{3,}(?:-[A-Z0-9]{1,8})*|(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{2}(?:-[A-Z0-9]{1,8})+(?![A-Za-z0-9_-])/g
 };
 
-// src/store.ts
-import { DatabaseSync } from "node:sqlite";
-import { createHash, randomUUID } from "node:crypto";
+// src/pg/audit-hash.ts
+import { createHash } from "node:crypto";
+var AUDIT_GENESIS = createHash("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+
+// src/pg/pg-knowledge-store.ts
+var DEFAULT_BRIDGE_TIMEOUT_MS = Number(process.env.PG_BRIDGE_TIMEOUT_MS) || 6e4;
+
+// src/consumption/form-promotion.ts
+var FORM_RANK = Object.freeze({
+  card: 0,
+  "decision-card": 1,
+  checklist: 1,
+  skill: 2
+});
+var KNOWLEDGE_FORMS = Object.freeze(["card", "decision-card", "checklist", "skill"]);
+
+// src/learning/learning-signal-dispatch.ts
+var LEARNING_SIGNAL_HYPOTHESIS = Object.freeze({
+  "run.failed": "FAILED",
+  "run.unknown": "UNKNOWN",
+  "qc.completed": "QC",
+  "business.clarified": "CORRECTION",
+  "run.succeeded": "SUCCEEDED"
+});
 
 // src/role-cards/role-dictionary.v1.ts
 var ROLE_DICTIONARY_V1 = {
@@ -156,30 +177,6 @@ var ROLE_DICTIONARY_V1 = {
 // src/retrieval/retrieval-call-ledger.ts
 var RETRIEVAL_DICTIONARY_VERSION = ROLE_DICTIONARY_V1.schema;
 
-// src/store.ts
-var AUDIT_GENESIS = createHash("sha256").update("knowledge-audit-genesis-v12").digest("hex");
-
-// src/snapshot-readonly.ts
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-
-// src/consumption/form-promotion.ts
-var FORM_RANK = Object.freeze({
-  card: 0,
-  "decision-card": 1,
-  checklist: 1,
-  skill: 2
-});
-var KNOWLEDGE_FORMS = Object.freeze(["card", "decision-card", "checklist", "skill"]);
-
-// src/learning/learning-signal-dispatch.ts
-var LEARNING_SIGNAL_HYPOTHESIS = Object.freeze({
-  "run.failed": "FAILED",
-  "run.unknown": "UNKNOWN",
-  "qc.completed": "QC",
-  "business.clarified": "CORRECTION",
-  "run.succeeded": "SUCCEEDED"
-});
-
 // src/service.ts
 var PROJECTION_LEARNING_SIGNAL = Object.freeze({
   "run.failed": "run.failed",
@@ -275,6 +272,9 @@ var InProcessKnowledgeAccess = class {
   }
   releasesList(principal, input) {
     return Promise.resolve(this.service.releasesList(principal, input));
+  }
+  getRelease(principal, releaseId) {
+    return Promise.resolve(this.service.getRelease(principal, releaseId));
   }
   publishRelease(principal, input) {
     return Promise.resolve(this.service.publishRelease(principal, input));
@@ -422,17 +422,22 @@ var HttpKnowledgeAccess = class {
       body: { knowledgeId: input.knowledgeId, ...input.revision !== void 0 ? { revision: input.revision } : {} }
     });
   }
+  /** 操作者证据验收转发：POST /acceptance/operator——operator 主体走转发头，规格与证据随请求体上行，
+   *  sha256 由服务端按规范化 JSON 计算；套件随请求临时注册、验收后注销，非 2xx 错误码原样带出。 */
+  operatorAcceptance(principal, input) {
+    return this.call("/acceptance/operator", { principal, body: input });
+  }
   baseUrl;
   credentials;
   constructor(baseUrl, credentials = {}) {
     this.baseUrl = baseUrl;
     this.credentials = typeof credentials === "string" ? { token: credentials } : credentials;
   }
-  async call(path, init = {}) {
+  async call(path2, init = {}) {
     let principal = init.principal;
     let authorization;
-    if (SERVICE_ROUTES.has(path)) {
-      const credential = path === "/receipt/apply" ? this.credentials.validatorToken ?? this.credentials.serviceToken : this.credentials.serviceToken ?? this.credentials.validatorToken;
+    if (SERVICE_ROUTES.has(path2)) {
+      const credential = path2 === "/receipt/apply" ? this.credentials.validatorToken ?? this.credentials.serviceToken : this.credentials.serviceToken ?? this.credentials.validatorToken;
       if (credential !== void 0) {
         authorization = `Bearer ${credential}`;
         principal = void 0;
@@ -452,7 +457,7 @@ var HttpKnowledgeAccess = class {
       if (principal.orgId !== void 0) headers["x-dsh-org"] = principal.orgId;
       if (principal.region !== void 0) headers["x-dsh-region"] = principal.region;
     }
-    const response = await fetch(new URL(path, this.baseUrl), {
+    const response = await fetch(new URL(path2, this.baseUrl), {
       method: "POST",
       headers,
       body: JSON.stringify(init.body ?? {})
@@ -514,6 +519,14 @@ var HttpKnowledgeAccess = class {
   }
   releasesList(principal, input) {
     return this.call("/releases/list", { principal, body: input });
+  }
+  /** 单读发布复用 /releases/list 内部 RPC（releaseId 互斥分流）；空结果按 null 传输、归还为
+   *  undefined；旧服务若按列表形状应答，拒按单条采信。 */
+  getRelease(principal, releaseId) {
+    return this.call("/releases/list", { principal, body: { releaseId } }).then((result) => {
+      if (Array.isArray(result)) throw new Error("RELEASE_LOOKUP_LIST_UNEXPECTED");
+      return result ?? void 0;
+    });
   }
   publishRelease(principal, input) {
     return this.call("/releases/publish", {

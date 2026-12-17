@@ -1,0 +1,234 @@
+=== backup-pg.test.ts start 14:08:12 ===
+[isolated-pg] run=051336e6bf5c datadir=D:\ec-isolated-pg\run-051336e6bf5c\data port=39442
+[isolated-pg] command timeout 1800000
+✖ PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 → 内容摘要一致 (0.3921ms)
+✖ PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE） (0.0417ms)
+✖ PG：知识库与主库同库型才允许同批备份（混用引擎拒绝） (0.0293ms)
+✖ PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致 (0.0265ms)
+✖ D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts (1.8187ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2131.4527
+
+✖ failing tests:
+
+test at tests\backup-pg.test.ts:71:1
+✖ PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 → 内容摘要一致 (0.3921ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:133:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:160:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts:53:16)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+      at node:internal/test_runner/harness:397:12
+
+test at tests\backup-pg.test.ts:133:1
+✖ PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE） (0.0417ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:133:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:160:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts:53:16)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+      at node:internal/test_runner/harness:397:12
+
+test at tests\backup-pg.test.ts:146:1
+✖ PG：知识库与主库同库型才允许同批备份（混用引擎拒绝） (0.0293ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:133:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:160:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts:53:16)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+      at node:internal/test_runner/harness:397:12
+
+test at tests\backup-pg.test.ts:155:1
+✖ PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致 (0.0265ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:133:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:160:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts:53:16)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.createHook (node:internal/test_runner/test:1147:33)
+      at node:internal/test_runner/harness:397:12
+
+test at tests\backup-pg.test.ts:65:1
+✖ D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts (1.8187ms)
+  TypeError [ERR_INVALID_ARG_TYPE]: The "path" argument must be of type string or an instance of Buffer or URL. Received undefined
+      at rmSync (node:fs:1286:25)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\backup-pg.test.ts:68:3)
+      at TestHook.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at TestHook.run (node:internal/test_runner/test:1432:25)
+      at TestHook.run (node:internal/test_runner/test:1787:18)
+      at TestHook.run (node:internal/util:581:20)
+      at Test.runHook (node:internal/test_runner/test:1319:20)
+      at after (node:internal/test_runner/test:1372:20)
+      at Test.run (node:internal/test_runner/test:1458:13) {
+    code: 'ERR_INVALID_ARG_TYPE'
+  }
+[isolated-pg] host lease released run=051336e6bf5c
+[isolated-pg] cleanup outcome=removed run=051336e6bf5c
+=== backup-pg end 14:08:29 ===
+=== bootstrap.test.ts start 14:09:12 ===
+[isolated-pg] run=7dcc34e1633c datadir=D:\ec-isolated-pg\run-7dcc34e1633c\data port=24110
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:09:42.381Z","engine":"postgresql","enabled":false}
+✔ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (17199.7013ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:09:50.618Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (6480.4573ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:01.465Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (11527.4207ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:12.047Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (10796.3618ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:23.500Z","engine":"postgresql","enabled":false}
+✔ a trusted enterprise scope binds only its org/region records into the Run snapshot (11898.8923ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:34.758Z","engine":"postgresql","enabled":false}
+✔ local mode keeps the explicit standalone binding without tenant claims (11296.7877ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:45.451Z","engine":"postgresql","enabled":false}
+✖ an app without a knowledge domain never demands the enterprise scope (10032.1867ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:48.546Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:48.968Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T06:10:48.982Z","source":"host_restarted","runId":"f3ff15f7-24a1-4d94-b4ad-e75519456543","launchId":"worker-f3ff15f7-24a1-4d94-b4ad-e75519456543-be7f97a7-5a41-4665-bd1f-2574dae33254"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T06:10:48.989Z","runId":"f3ff15f7-24a1-4d94-b4ad-e75519456543","launchId":"worker-f3ff15f7-24a1-4d94-b4ad-e75519456543-be7f97a7-5a41-4665-bd1f-2574dae33254","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (2582.2712ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:10:51.258Z","engine":"postgresql","enabled":false}
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (2240.9532ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 8
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 86627.6542
+
+✖ failing tests:
+
+test at tests\bootstrap.test.ts:250:1
+✖ an app without a knowledge domain never demands the enterprise scope (10032.1867ms)
+  Error: 无可信组织/区域：部署与身份均未提供企业范围
+      at PlatformControlService.effectiveKnowledgeScope (D:\project\company\ec-clinical-dsh\packages\platform-control\src\service.ts:2468:13)
+      at PlatformControlService.bindCommandTenantId (D:\project\company\ec-clinical-dsh\packages\platform-control\src\service.ts:5228:17)
+      at <anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\src\service.ts:7168:37)
+      at <anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-platform-store.ts:340:16)
+      at FencedPgConnection.runUnfenced (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-platform-store.ts:109:14)
+      at <anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-platform-store.ts:134:41)
+      at FencedPgConnection.transaction (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:402:22)
+      at FencedPgConnection.transaction (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-platform-store.ts:134:18)
+      at PlatformStore.transaction (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-platform-store.ts:337:28)
+      at PlatformControlService.createWorkRunShared (D:\project\company\ec-clinical-dsh\packages\platform-control\src\service.ts:7165:25) {
+    code: 'KNOWLEDGE_SCOPE_UNAVAILABLE'
+  }
+[isolated-pg] host lease released run=7dcc34e1633c
+[isolated-pg] cleanup outcome=removed run=7dcc34e1633c
+=== candidate-provenance.test.ts start 14:11:54 ===
+[isolated-pg] run=020f2bc0c77a datadir=D:\ec-isolated-pg\run-020f2bc0c77a\data port=32818
+[isolated-pg] command timeout 1800000
+✔ 全字段齐备的夹具：八段全 PRESENT，completeness.missing 为空 (2.095ms)
+✔ 八段各一条缺项夹具得到规定的状态与原因码 (0.873ms)
+✔ 缺项段的 completeness 只列非 PRESENT 的段，保持 1–8 顺序 (0.1785ms)
+✔ roles 的 judgmentRevision 按 roleId 对上，对不上为 null (0.1636ms)
+✔ 降级异常记录只列 degradedTo 非空的步骤，且始终给出 (0.1634ms)
+✔ provenanceGate 四种：全 PRESENT 授予、要求段缺项不授予、记录不存在不授予、不要求的段缺项仍授予 (0.5817ms)
+✔ 装配证据只有对象而四个摘要不齐时不算 PRESENT，按派发与否落到 NOT_RUN 或 UNKNOWN (0.1498ms)
+✔ 对象字段留成 undefined 时不抛 TypeError，按该段规则给状态 (0.1894ms)
+✔ NaN 与无穷不算已给：attempt 与 consumedThrough 按未观察到处理 (0.1386ms)
+✔ 登记后可按候选重建来源链；同键重复登记 revision 递增并覆盖 body (685.0324ms)
+✔ 来源事实取不到抛 RUN_NOT_FOUND；未登记抛 NOT_FOUND；未授权先抛 (408.291ms)
+✔ matchCandidateProvenanceRoute：方法与路径分段决定 op，非本路由返回 null (0.3445ms)
+✔ 路由：200 透传来源链、未授权抛错、没有记录抛 NOT_FOUND、路径参数解码失败按入参非法 (320.1539ms)
+✖ 登记在调用方已开的事务里沿用其事务、不报错，出错时原始错误不被回滚错误盖掉 (316.0686ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 13
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2321.4569
+
+✖ failing tests:
+
+test at tests\candidate-provenance.test.ts:456:1
+✖ 登记在调用方已开的事务里沿用其事务、不报错，出错时原始错误不被回滚错误盖掉 (316.0686ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\candidate-provenance.test.ts:467:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+[isolated-pg] host lease released run=020f2bc0c77a
+[isolated-pg] cleanup outcome=removed run=020f2bc0c77a
+=== candidate-revisions-injection.test.ts start 14:12:18 ===
+[isolated-pg] run=a9dcaf710488 datadir=D:\ec-isolated-pg\run-a9dcaf710488\data port=24161
+[isolated-pg] command timeout 1800000
+✔ revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象 (637.0541ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:12:35.083Z","engine":"postgresql","enabled":false}
+✔ 未注入候选修订来源时，绑定不存在的修订仍成功落库 (4547.4547ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:12:37.484Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定已登记修订的发现通过校验并落库 (2333.2879ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:12:39.846Z","engine":"postgresql","enabled":false}
+✖ 注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库 (2379.2033ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 3
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11908.0518
+
+✖ failing tests:
+
+test at tests\candidate-revisions-injection.test.ts:161:1
+✖ 注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库 (2379.2033ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\candidate-revisions-injection.test.ts:174:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+[isolated-pg] host lease released run=a9dcaf710488
+[isolated-pg] cleanup outcome=removed run=a9dcaf710488

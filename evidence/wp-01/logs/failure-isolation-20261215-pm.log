@@ -1,0 +1,154 @@
+START 2026-12-15T13:30:05+08:00
+== PACKAGE plugins/dm-dvp :: tests/knowledge.test.ts ==
+✔ validator suite cases reproduce installed helpers: positive, negative, boundary (5.1958ms)
+✔ manifest seed declarations reconcile with SafeSeed source and topic mapping (2.2005ms)
+✔ contribution registration validates and unregisters (6008.0563ms)
+✔ SafeSeed import succeeds with the installed checker; every seed stays CANDIDATE (28403.264ms)
+✔ wide template method stays CANDIDATE as tool regression; narrow fire-when claims activate (27203.8816ms)
+✔ change-mark and UAT narrow claims activate against the installed suite (25125.1588ms)
+✔ missing checker fails closed; partial catalogue rejects the whole batch; stale draft binding stays inactive (18127.1647ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedState degradation (31922.8162ms)
+✔ deployment catalogue approves exactly the installed seeds (drift requires re-review) (7.7457ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 137890.678
+EXIT_DM_DVP=0
+== PACKAGE packages/platform-knowledge :: binding-http/learning-cases/projection/consumption-store ==
+(node:29600) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 服务路由走独立服务凭据：员工 token 不触达绑定；企业态本地文件快照口关闭 (8143.0872ms)
+✔ bind/getBinding/readPinned 经 HTTP：租户掩蔽、越权拒绝、按 runId 服务端解析 (7448.3213ms)
+✔ 鉴权失败关闭：无主体断言即 401，绝不进入绑定/文件路径 (6059.4654ms)
+(node:21068) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 生命周期: Put 后 Get 读回一致，重裁按主键覆盖 (6107.8168ms)
+✔ 消费许可: 登记幂等（同文档同 licenseId），不同 purpose 各占一条 (5757.5908ms)
+✔ 消费许可: 无数据返回空数组 (5052.4371ms)
+✖ 生命周期: 非法 lifecycle 值写入抛错 (5996.1298ms)
+(node:9268) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ 个案打开按 (tenant, pluginId, eventId, hypothesisKey) 幂等；重复投递不重复开案 (7649.5788ms)
+✔ 提案拒绝：未显式确认贡献、携带项目身份、直接设状态、scope 升级 (6525.6728ms)
+✔ 提案写入口已关闭：合法提案也拒绝，个案保持 PENDING、无候选与提案台账 (6545.9588ms)
+✔ 幂等键：同键同内容返回原回执；同键不同内容冲突（不用最后写入覆盖） (9640.5733ms)
+✔ 无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；租户隔离互不可见 (6992.3952ms)
+✔ learningCaseProjects 枚举项目值域：指定项目只聚合该项目、租户隔离、只回标识与计数 (13304.7741ms)
+(node:19884) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ the same trusted event delivered twice yields one case and one projection record (9338.601ms)
+✔ events without reusable evidence record an explicit outcome; draft/context gates stay closed (6381.3519ms)
+✔ R5 认领与指标：outbox 投递不等于学习完成，认领/产出如实统计 (7252.3447ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 13
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 74353.2178
+
+✖ failing tests:
+
+test at tests\consumption-store.test.mjs:133:1
+✖ 生命周期: 非法 lifecycle 值写入抛错 (5996.1298ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /CHECK|check constraint/. Input:
+  
+  'Error: 关系 "revision_lifecycles" 的新列违反了检查约束 "revision_lifecycles_lifecycle_check"'
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/consumption-store.test.mjs:137:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: Error: 关系 "revision_lifecycles" 的新列违反了检查约束 "revision_lifecycles_lifecycle_check"
+        at bridgeError (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:250:17)
+        at PgWorkerBridge.call (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:218:23)
+        at KnowledgeStore.execute (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:310:28)
+        at Object.execute (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:281:38)
+        at Object.lifecyclePut (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\store\misc.ts:152:12)
+        at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/consumption-store.test.mjs:138:25
+        at getActual (node:assert:611:5)
+        at strict.throws (node:assert:759:24)
+        at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/consumption-store.test.mjs:137:12)
+        at Test.runInAsyncScope (node:internal/test_runner/test:882:14),
+    expected: /CHECK|check constraint/,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests\learning-cases.test.mjs:94:1
+✖ 个案打开按 (tenant, pluginId, eventId, hypothesisKey) 幂等；重复投递不重复开案 (7649.5788ms)
+  AssertionError [ERR_ASSERTION]: 同一幂等键不得写入第二个个案
+      at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:112:14
+      at withLegacyStore (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/fixtures/legacy-store.mjs:12:12)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:111:5)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: Error: 重复键违反唯一约束"learning_cases_pkey"
+        at bridgeError (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:250:17)
+        at PgWorkerBridge.call (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:218:23)
+        at KnowledgeStore.execute (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:310:28)
+        at Object.execute (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:281:38)
+        at Module.learningCaseInsert (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\store\learning.ts:36:8)
+        at KnowledgeStore.learningCaseInsert (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:805:21)
+        at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:112:33
+        at getActual (node:assert:611:5)
+        at strict.throws (node:assert:759:24)
+        at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/learning-cases.test.mjs:112:14,
+    expected: /UNIQUE|constraint/i,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests\projection.test.mjs:44:1
+✖ the same trusted event delivered twice yields one case and one projection record (9338.601ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /UNIQUE|PRIMARY|constraint/i. Input:
+  
+  'Error: 重复键违反唯一约束"knowledge_projections_pkey"'
+  
+      at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:75:14
+      at withLegacyStore (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/fixtures/legacy-store.mjs:12:12)
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:74:5)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: Error: 重复键违反唯一约束"knowledge_projections_pkey"
+        at bridgeError (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:250:17)
+        at PgWorkerBridge.call (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:218:23)
+        at KnowledgeStore.execute (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:310:28)
+        at Object.execute (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:281:38)
+        at Module.recordProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\store\projections.ts:53:8)
+        at KnowledgeStore.recordProjection (D:\project\company\ec-clinical-dsh\packages\platform-knowledge\src\pg\pg-knowledge-store.ts:1022:24)
+        at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:75:33
+        at getActual (node:assert:611:5)
+        at strict.throws (node:assert:759:24)
+        at file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/projection.test.mjs:75:14,
+    expected: /UNIQUE|PRIMARY|constraint/i,
+    operator: 'throws',
+    diff: 'simple'
+  }
+EXIT_KNOWLEDGE=1
+EXIT=0

@@ -1,7 +1,7 @@
 /** 发现项回答的持久化（issue-answer-store）：finding_answers 一张表的读写。回答只追加不覆盖，
  *  发现项的修订号就是该发现项的最大 sequence（没有回答为 0）。全部函数收 db 参数，
  *  写方法自带一个事务，读方法只读。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** finding_answers 一行的内存形态：修订号即 sequence，作答人与作答时刻如实带出。 */
@@ -23,7 +23,7 @@ export interface AppendAnswerInput {
 }
 
 /** 自有事务：调用方已开事务时沿用其事务，不自己开也不自己提交；否则本函数自己开一个并在出错时回滚。 */
-function inTransaction<T>(db: DatabaseSync, action: () => T): T {
+function inTransaction<T>(db: PgConnection, action: () => T): T {
   const own = !db.isTransaction;
   try {
     if (own) db.exec('BEGIN IMMEDIATE');
@@ -44,7 +44,7 @@ function inTransaction<T>(db: DatabaseSync, action: () => T): T {
 }
 
 /** 取该 Run 下全部回答，按发现项的 finding_key 聚合成 map；没有回答的发现项不出现该键。只读。 */
-export function answersForRun(db: DatabaseSync, runId: string): Record<string, FindingAnswerRecord[]> {
+export function answersForRun(db: PgConnection, runId: string): Record<string, FindingAnswerRecord[]> {
   const rows = db
     .prepare(
       'SELECT finding_key, sequence, answer, answered_by, answered_at FROM finding_answers WHERE run_id=? ORDER BY finding_key ASC, sequence ASC',
@@ -71,7 +71,7 @@ export function answersForRun(db: DatabaseSync, runId: string): Record<string, F
  *  与 expectedRevision 比较（不符抛 ISSUE_REVISION_STALE，零写入），相符则以 sequence + 1 插入。
  *  answer 去首尾空白后为空抛 ISSUE_ANSWER_INVALID，落库的是去空白后的正文。
  *  副作用：成功时插一行。 */
-export function appendAnswer(db: DatabaseSync, input: AppendAnswerInput): number {
+export function appendAnswer(db: PgConnection, input: AppendAnswerInput): number {
   const answer = input.answer.trim();
   if (answer === '') throw new PlatformError('ISSUE_ANSWER_INVALID', 'answer 为空');
   return inTransaction(db, () => {

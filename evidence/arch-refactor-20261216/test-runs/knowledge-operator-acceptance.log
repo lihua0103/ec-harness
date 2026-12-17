@@ -1,0 +1,17 @@
+[isolated-pg] run=4c0bf08f9ca2 datadir=D:\ec-isolated-pg\run-4c0bf08f9ca2\data port=25351
+[isolated-pg] command timeout 1800000
+✔ a non-operator principal is refused and the candidate stays CANDIDATE (6935.8845ms)
+✔ a body that self-reports orgId is refused (KNOWLEDGE_SCOPE_ESCALATION) (6022.5985ms)
+✔ a passing spec returns ACTIVATED, unregisters the temp suite, and accept succeeds afterwards (10222.2212ms)
+✔ a failing check returns NOT_ACTIVATED and the candidate stays CANDIDATE (6435.3359ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 31296.4773
+[isolated-pg] host lease released run=4c0bf08f9ca2
+[isolated-pg] cleanup outcome=removed run=4c0bf08f9ca2
+EXIT=0

@@ -32,7 +32,7 @@ test('6 类信号都通过严格解析', () => {
 });
 
 test('未知 kind 拒绝：解析返回 undefined，断言抛固定错误码', () => {
-  for (const kind of ['run.succeeded', 'decision.rejected', 'review.comment']) {
+  for (const kind of ['decision.rejected', 'review.comment']) {
     assert.equal(parseKnowledgeCaseEvent(base(kind)), undefined, kind);
     assert.throws(() => assertKnowledgeCaseEvent(base(kind)), new RegExp(KNOWLEDGE_CASE_PAYLOAD_INVALID), kind);
   }

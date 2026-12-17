@@ -2,7 +2,7 @@
  *  才允许把写入切过去；演练结果不再只用来卡回退窗口关闭。
  *  本模块只读写演练登记（restore_drills），不执行演练本身，也不判定演练是否真实：
  *  记录必须带证据引用（evidenceRef），由运维在演练后登记，门禁只认 passed===steps 的记录。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { identifier, PlatformError } from '../registry.js';
 
 /** 一次恢复演练登记：steps 为计划步数，passed 为通过步数，evidenceRef 指向演练证据。 */
@@ -28,7 +28,7 @@ const CREATE = `CREATE TABLE IF NOT EXISTS restore_drills(
 )`;
 
 /** 建表（CREATE TABLE IF NOT EXISTS，重复执行无副作用）。 */
-export function applyRestoreDrillSchema(db: DatabaseSync): void {
+export function applyRestoreDrillSchema(db: PgConnection): void {
   db.exec(CREATE);
 }
 
@@ -42,7 +42,7 @@ const decode = (row: Record<string, unknown>): RestoreDrillRecord => ({
 });
 
 /** 登记一条演练记录：形状不合法抛 RESTORE_DRILL_INVALID（零写入）。 */
-export function recordRestoreDrill(db: DatabaseSync, input: RestoreDrillInput): RestoreDrillRecord {
+export function recordRestoreDrill(db: PgConnection, input: RestoreDrillInput): RestoreDrillRecord {
   const fail = (detail: string): never => {
     throw new PlatformError('RESTORE_DRILL_INVALID', detail);
   };
@@ -67,7 +67,7 @@ export function recordRestoreDrill(db: DatabaseSync, input: RestoreDrillInput): 
 }
 
 /** 指定环境下最近一条演练记录（按执行时间倒序，同刻按 drillId 倒序）。 */
-export function latestRestoreDrill(db: DatabaseSync, environment?: string): RestoreDrillRecord | undefined {
+export function latestRestoreDrill(db: PgConnection, environment?: string): RestoreDrillRecord | undefined {
   applyRestoreDrillSchema(db);
   const row = (environment === undefined
     ? db.prepare('SELECT * FROM restore_drills ORDER BY executed_at DESC, drill_id DESC LIMIT 1').get()
@@ -77,7 +77,7 @@ export function latestRestoreDrill(db: DatabaseSync, environment?: string): Rest
 }
 
 /** 写切换放行闸：最近一条演练必须「步数通过齐全」；无记录或不齐全一律拒绝切换。 */
-export function requireRestoreDrillPassed(db: DatabaseSync, environment?: string): RestoreDrillRecord {
+export function requireRestoreDrillPassed(db: PgConnection, environment?: string): RestoreDrillRecord {
   const drill = latestRestoreDrill(db, environment);
   if (drill === undefined) {
     throw new PlatformError(

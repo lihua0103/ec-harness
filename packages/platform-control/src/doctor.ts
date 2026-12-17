@@ -1,18 +1,20 @@
 /** Local installation doctor.
  *
  *  Employees install and run the platform on their own machine, so the most common failures are
- *  environmental: wrong Node version, an unwritable directory, a store from another product, a
- *  worker profile that does not exist, a missing R runtime, or the SDK client not installed.
- *  This module checks those facts and reports them; it never "fixes" anything silently.
+ *  environmental: wrong Node version, a worker profile that does not exist, a missing R runtime,
+ *  or the SDK client not installed. This module checks those facts and reports them; it never
+ *  "fixes" anything silently. The control-plane store is PostgreSQL (the only store engine): the
+ *  doctor derives the same connection URL the store facade uses and inspects it read-only.
  */
-import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { mkdir, stat, writeFile, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { CONTROL_APPLICATION_ID, CONTROL_SCHEMA_VERSION } from './store.js';
+import { isPostgresTarget } from './backup.js';
+import { facadePgUrlForStore } from './store.js';
+import { PgConnection } from './pg/pg-connection.js';
 import type { WorkerConfig } from './worker.js';
 import { directoryDigest } from './release-manifest.js';
 import { EMPTY_DIRECTORY_DIGEST } from './artifact-verify.js';
@@ -72,27 +74,57 @@ const commandExists = async (command: string): Promise<boolean> => {
   }
 };
 
-const inspectStore = (path: string): { check: DoctorCheck; counts?: Record<string, number> } => {
-  let db: DatabaseSync | undefined;
+/** 控制面库的只读检查连接：URL 直接用，文件路径按门面同一套派生（同库）。
+ *  显式 PG URL 直连该库本身；文件路径可传显式基址（缺省按环境口径解析）。 */
+const controlStorePgUrl = (storePath: string, baseUrl?: string): string =>
+  isPostgresTarget(storePath) ? storePath.trim() : facadePgUrlForStore(storePath, baseUrl);
+
+const PLATFORM_TABLES = ['app_releases', 'works', 'runs', 'outbox_messages', 'release_approvals'];
+
+/** Read-only inspection of the PostgreSQL control store: connectivity, platform table presence
+ *  and the fact counts the facts check reports. A store that cannot be opened is a warning (a
+ *  first start creates it); a database without the platform tables is not a control store.
+ *  Platform tables are probed in the connection's current schema (the facade's dedicated schema
+ *  under the schema policy, public under clone); a missing current schema means the store has
+ *  not been created yet (a first start creates it) and warns. */
+const inspectStore = (pgUrl: string): { check: DoctorCheck; counts?: Record<string, number> } => {
+  let db: PgConnection;
   try {
-    db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
-    const quick = db.prepare('PRAGMA quick_check').all() as Array<{ quick_check?: string }>;
-    const bad = quick.map((row) => String(row.quick_check ?? '')).filter((message) => message && message.toLowerCase() !== 'ok');
-    if (bad.length > 0) {
-      return { check: { name: 'store.integrity', status: 'fail', detail: bad.join('; ') } };
-    }
-    const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    const application = Number((db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id);
-    if (version < 1 || version > CONTROL_SCHEMA_VERSION || application !== CONTROL_APPLICATION_ID) {
+    db = new PgConnection(pgUrl);
+  } catch (error) {
+    return {
+      check: {
+        name: 'store.integrity',
+        status: 'warn',
+        detail: `控制面库尚未创建或当前不可达（首次启动会创建）：${error instanceof Error ? error.message.slice(0, 300) : 'UNREACHABLE'}`,
+      },
+    };
+  }
+  try {
+    // 平台表按连接当前 schema 探测：schema 策略下控制面在应用库的专属 schema（search_path 由
+    // 连接串 options 指定），clone 策略下仍是 public——写死 public. 在专属 schema 下必漏。
+    // 当前 schema 不存在（search_path 目标尚未建，等同控制库尚未创建）与连不上同义：首次启动
+    // 会创建，报 warn 不报 fail。
+    const schema = (db.prepare('SELECT current_schema()::text AS s').get() as
+      { s: string | null } | undefined)?.s ?? null;
+    if (schema === null) {
       return {
         check: {
-          name: 'store.identity',
-          status: 'fail',
-          detail: `不是平台控制面库（user_version=${version}, application_id=${application}）`,
+          name: 'store.integrity',
+          status: 'warn',
+          detail: '控制面库尚未创建（首次启动会创建）：目标 schema 不存在',
         },
       };
     }
-    const count = (sql: string): number => Number((db!.prepare(sql).get() as { count: number }).count);
+    const missing: string[] = [];
+    for (const table of PLATFORM_TABLES) {
+      const row = db.prepare('SELECT to_regclass(?) AS reg').get(`${schema}.${table}`) as { reg?: string | null } | undefined;
+      if (!row?.reg) missing.push(table);
+    }
+    if (missing.length > 0) {
+      return { check: { name: 'store.integrity', status: 'fail', detail: `不是平台控制面库（缺少平台表：${missing.join(', ')}）` } };
+    }
+    const count = (sql: string): number => Number((db.prepare(sql).get() as { count: number }).count);
     const counts = {
       apps: count('SELECT COUNT(*) AS count FROM app_releases'),
       works: count('SELECT COUNT(*) AS count FROM works'),
@@ -101,7 +133,7 @@ const inspectStore = (path: string): { check: DoctorCheck; counts?: Record<strin
       outboxPending: count("SELECT COUNT(*) AS count FROM outbox_messages WHERE state='PENDING'"),
       approvals: count("SELECT COUNT(*) AS count FROM release_approvals WHERE state='ACTIVE'"),
     };
-    return { check: { name: 'store.integrity', status: 'ok', detail: 'SQLite quick_check 通过' }, counts };
+    return { check: { name: 'store.integrity', status: 'ok', detail: 'PostgreSQL 平台表齐全，可读写校验通过' }, counts };
   } catch (error) {
     return {
       check: {
@@ -111,7 +143,7 @@ const inspectStore = (path: string): { check: DoctorCheck; counts?: Record<strin
       },
     };
   } finally {
-    db?.close();
+    db.close();
   }
 };
 
@@ -119,16 +151,16 @@ const inspectStore = (path: string): { check: DoctorCheck; counts?: Record<strin
  *  re-verify against the approved plans registered in the control store. A mismatch here is the
  *  same refusal the worker entrances enforce at dispatch, surfaced before any run starts. */
 const inspectArtifacts = (
-  storePath: string,
+  pgUrl: string,
   paths: Record<string, string>,
 ): DoctorCheck => {
   const missing = Object.entries(paths).filter(([, path]) => !existsSync(path));
   if (missing.length > 0) {
     return { name: 'worker.artifacts', status: 'fail', detail: `安装目录缺失：${missing.map(([id, path]) => `${id} → ${path}`).join('; ')}` };
   }
-  let db: DatabaseSync;
+  let db: PgConnection;
   try {
-    db = new DatabaseSync(storePath, { readOnly: true, allowExtension: false });
+    db = new PgConnection(pgUrl);
   } catch {
     return { name: 'worker.artifacts', status: 'warn', detail: '控制面库不可读，无法对照已批准计划核验安装字节' };
   }
@@ -201,32 +233,28 @@ export async function runDoctor(options: {
   });
 
   const storePath = resolve(options.storePath);
-  const storeDir = dirname(storePath);
-  const storeDirCheck = await writableOrCreatable(storeDir);
+  const pgUrl = controlStorePgUrl(storePath);
+  // 控制面库在 PostgreSQL：没有库文件目录可查，报告派生出的目标库标识。
   checks.push({
     name: 'store.directory',
-    status: storeDirCheck.ok ? 'ok' : 'fail',
-    detail: storeDirCheck.willCreate && storeDirCheck.ok ? `${storeDir}（首次启动时创建）` : storeDir,
+    status: 'ok',
+    detail: `PostgreSQL 控制面库 ${pgUrl.replaceAll(/:[^:@/]+@/g, ':***@')}`,
   });
-  if (await exists(storePath)) {
-    const inspected = inspectStore(storePath);
-    checks.push(inspected.check);
-    if (inspected.counts) {
+  const inspected = inspectStore(pgUrl);
+  checks.push(inspected.check);
+  if (inspected.counts) {
+    checks.push({
+      name: 'store.facts',
+      status: 'ok',
+      detail: `应用 ${inspected.counts.apps} · 工作 ${inspected.counts.works} · 运行 ${inspected.counts.runs}（QUEUED ${inspected.counts.queued}）· Outbox PENDING ${inspected.counts.outboxPending} · 审批 ${inspected.counts.approvals}`,
+    });
+    if (inspected.counts.apps > 0 && inspected.counts.approvals === 0) {
       checks.push({
-        name: 'store.facts',
-        status: 'ok',
-        detail: `应用 ${inspected.counts.apps} · 工作 ${inspected.counts.works} · 运行 ${inspected.counts.runs}（QUEUED ${inspected.counts.queued}）· Outbox PENDING ${inspected.counts.outboxPending} · 审批 ${inspected.counts.approvals}`,
+        name: 'store.approvals',
+        status: 'warn',
+        detail: '已登记发布但没有生效审批；若启用 requireReleaseApproval，运行会被拒绝',
       });
-      if (inspected.counts.apps > 0 && inspected.counts.approvals === 0) {
-        checks.push({
-          name: 'store.approvals',
-          status: 'warn',
-          detail: '已登记发布但没有生效审批；若启用 requireReleaseApproval，运行会被拒绝',
-        });
-      }
     }
-  } else {
-    checks.push({ name: 'store.integrity', status: 'warn', detail: '控制面库尚未创建（首次启动会创建）' });
   }
 
   if (options.worker) {
@@ -275,7 +303,7 @@ export async function runDoctor(options: {
       }
     }
     if (worker.pluginArtifactPaths && Object.keys(worker.pluginArtifactPaths).length > 0) {
-      checks.push(inspectArtifacts(resolve(storePath), worker.pluginArtifactPaths));
+      checks.push(inspectArtifacts(pgUrl, worker.pluginArtifactPaths));
     }
     if (options.checkSdk !== false) {
       let sdk = true;

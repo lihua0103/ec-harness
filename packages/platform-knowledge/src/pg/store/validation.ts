@@ -37,6 +37,18 @@ export function validationTaskInsert(conn: PgKnowledgeConn, value: ValidationTas
   return changes === 1;
 }
 
+/** 按任务标识读回（store.ts validationTask 同契约）。 */
+export function validationTask(conn: PgKnowledgeConn, taskId: string): ValidationTaskRow | undefined {
+  const row = conn.query('SELECT * FROM knowledge_validation_tasks WHERE task_id=?', [taskId])[0];
+  return row ? decodeValidationTask(row) : undefined;
+}
+
+/** 按幂等键读回（store.ts validationTaskByKey 同契约）。 */
+export function validationTaskByKey(conn: PgKnowledgeConn, idempotencyKey: string): ValidationTaskRow | undefined {
+  const row = conn.query('SELECT * FROM knowledge_validation_tasks WHERE idempotency_key=?', [idempotencyKey])[0];
+  return row ? decodeValidationTask(row) : undefined;
+}
+
 export function validationTaskClaim(conn: PgKnowledgeConn, executorId: string, now: string, leaseExpiresAt: string): ValidationTaskRow | undefined {
   // 可认领条件必须同时出现在外层 WHERE：并发 UPDATE 等锁后 PostgreSQL 只重检外层条件（EvalPlanQual），
   // 子查询仍取旧快照结果；只靠子查询会让两个认领者都更新同一行、epoch 连加两次（SQLite 整库写锁无此问题）。
@@ -64,6 +76,14 @@ export function validationTaskComplete(conn: PgKnowledgeConn, taskId: string, ex
   return conn.execute(
     "UPDATE knowledge_validation_tasks SET state='COMPLETED',request_id=?,outcome=?,detail=?,lease_expires_at=NULL,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?",
     [requestId, outcome, canonical(detail), updatedAt, taskId, executorId, epoch],
+  ) === 1;
+}
+
+/** 任务重试/死刑（store.ts validationTaskRetry 同契约）：仍持租约且 epoch 匹配才改写，被接管的旧执行器不能提交。 */
+export function validationTaskRetry(conn: PgKnowledgeConn, taskId: string, executorId: string, epoch: number, nextAttemptAt: string, reason: string, dead: boolean, updatedAt: string): boolean {
+  return conn.execute(
+    "UPDATE knowledge_validation_tasks SET state=?,reason=?,next_attempt_at=?,lease_expires_at=NULL,updated_at=? WHERE task_id=? AND state='LEASED' AND executor_id=? AND execution_epoch=?",
+    [dead ? 'DEAD' : 'RETRY', reason, nextAttemptAt, updatedAt, taskId, executorId, epoch],
   ) === 1;
 }
 

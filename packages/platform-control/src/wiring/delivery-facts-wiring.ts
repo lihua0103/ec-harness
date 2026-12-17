@@ -2,7 +2,7 @@
  *  再把路由请求转给 delivery-facts-routes.ts 的入口。只做装配与转调，不读库、不做判定；
  *  鉴权动作仍由服务自己按 'delivery.facts.read' / 'delivery.facts.record' 发起，本模块不旁路。
  *  http.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { Principal } from '../policy.js';
 import type { DeliveryPackageState } from '../store.js';
 import {
@@ -22,7 +22,7 @@ export interface DeliveryPackageStateRecord {
 
 /** 工厂依赖：与服务的依赖同口径，原样透传，不做缺省补齐。 */
 export interface DeliveryFactsWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   packageOf(packageId: string): DeliveryPackageStateRecord | undefined;
   authorize(principal: Principal, action: DeliveryFactsAction): void;
   now(): string;

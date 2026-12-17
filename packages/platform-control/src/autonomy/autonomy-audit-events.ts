@@ -2,7 +2,7 @@
  *  事件正文沿用 runtime 的自治审计合同（autonomy-audit.ts），落库复用 autonomy_audit_events
  *  只追加表（autonomy-audit-store.ts），因此四类事件与既有审计同表、同检索口径，可按类型筛出。
  *  本文件不判定档位、不读系统时钟：写入时刻与档位由调用方给出。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import {
   AUTONOMY_AUDIT_TYPES,
   validateAutonomyAuditEvent,
@@ -75,7 +75,7 @@ export function buildAutonomyDecisionEvent(input: AutonomyDecisionEventInput): A
 
 /** 写入一条专门事件：先经 runtime 校验（不合法抛 AUTONOMY_AUDIT_EVENT_INVALID、零写入），
  *  再按 event_id 幂等追加，返回库内分配的 sequence。不自带事务。副作用：至多插一行。 */
-export function recordAutonomyDecisionEvent(db: DatabaseSync, input: AutonomyDecisionEventInput): number {
+export function recordAutonomyDecisionEvent(db: PgConnection, input: AutonomyDecisionEventInput): number {
   const event = buildAutonomyDecisionEvent(input);
   return recordAutonomyAudit({ append: (record: AutonomyAuditRecord) => autonomyAuditAppend(db, record) }, event);
 }
@@ -86,7 +86,7 @@ export type AutonomyEventPayload = Omit<AutonomyDecisionEventInput, 'type' | 'ac
 /** 按 type + payload + actor 写入一条四类自主决定事件（AUT-10）：type 不在四类内抛
  *  AUTONOMY_DECISION_EVENT_INVALID（零写入），合法时复用 recordAutonomyDecisionEvent 的校验与幂等追加。 */
 export function recordAutonomyEvent(
-  db: DatabaseSync,
+  db: PgConnection,
   type: AutonomyAuditType,
   payload: AutonomyEventPayload,
   actor: string,
@@ -119,7 +119,7 @@ const decisionEventOfRow = (row: AutonomyAuditRow): AutonomyDecisionEventRow | u
 /** 按类型检索专门事件（AUT-10「可按类型检索」）：type 给定时只取该类型，缺省取四类全部；
  *  按 sequence 倒序（新到旧），可跳 offset 条。只读。 */
 export function listAutonomyDecisionEvents(
-  db: DatabaseSync,
+  db: PgConnection,
   options: { type?: AutonomyDecisionEventType; limit?: number; offset?: number } = {},
 ): AutonomyDecisionEventRow[] {
   const types = options.type === undefined ? AUTONOMY_DECISION_EVENT_TYPES : [options.type];
@@ -132,7 +132,7 @@ export function listAutonomyDecisionEvents(
 
 /** 统计专门事件条数（可按类型过滤），与列表同口径。只读。 */
 export function countAutonomyDecisionEvents(
-  db: DatabaseSync,
+  db: PgConnection,
   type?: AutonomyDecisionEventType,
 ): number {
   const types = type === undefined ? AUTONOMY_DECISION_EVENT_TYPES : [type];

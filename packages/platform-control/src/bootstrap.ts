@@ -8,24 +8,23 @@
  *  run orphaned by a previous control process is closed out (UNKNOWN evidence) before any new
  *  dispatch can race the crash reconciliation. [运行合同](../../docs/PLATFORM-RUN-LIFECYCLE-CONTRACT.md)
  */
-import { readActivePreferenceRefs, readReleasePointer, readSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
 import {
   PgKnowledgeStore,
   readActivePreferenceRefs as readActivePreferenceRefsPg,
   readReleasePointer as readReleasePointerPg,
   readSnapshot as readSnapshotPg,
+  resolveKnowledgeStoreTarget,
 } from '@ec-clinical/platform-knowledge/pg';
 import type { PgKnowledgeConn } from '@ec-clinical/platform-knowledge/pg';
 import { HttpKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
-import { dirname, join } from 'node:path';
-import { DEFAULT_DECISION_SWITCHES, resolveControlPgUrl, resolveKnowledgeStorePath, resolveStorePath, validateConfig, type Config } from './config.js';
+import { dirname, join, resolve } from 'node:path';
+import { DEFAULT_DECISION_SWITCHES, resolveControlHome, resolveControlPgUrl, resolveStorePath, validateConfig, type Config } from './config.js';
 import { PlatformError } from './registry.js';
-import { currentCorrelation } from './observability.js';
-import { claimKnowledgeStoreOwnership } from './knowledge-ownership.js';
+import { currentCorrelation, logger } from './observability.js';
 import { regionReplicaAdmit } from './enterprise/region-topology.js';
-import type { PgConnection } from './pg/pg-connection.js';
+import { PgConnection } from './pg/pg-connection.js';
 import { PgPlatformStore, pgWriterLeaseEnabled } from './pg/pg-platform-store.js';
 import { createPgWriteLedger } from './integration/pg-write-ledger.js';
 import { createOutboundThrottle } from './integration/outbound-throttle.js';
@@ -36,19 +35,26 @@ import { createRoutingSource } from './autonomy/routing-source.js';
 import { createSpotCheckService } from './autonomy/spot-check-service.js';
 import type { RunKnowledgeBinder, PlatformControlService, PlatformStoreLike } from './service.js';
 import { RunRepository } from './runs.js';
-import { ensureStartupFence, type StartupFenceRun } from './recovery/startup-fence.js';
+import type { StartupFenceRun } from './recovery/startup-fence.js';
 import { reconcileSupersededAfterRestore } from './recovery/superseded-reconcile.js';
 import { resetResumableRun } from './recovery/run-resume.js';
 import { seedFaultCatalog } from './fault/fault-catalog.js';
-import type { AppRecord, PlatformStorePort, RunRecord } from './store.js';
+import { PlatformStore, type AppRecord, type PlatformStorePort, type RunRecord } from './store.js';
 import type { KnowledgeTenantScope } from './policy.js';
+import { createKnowledgeReviewJob, reviewLaunchIdsOf, type KnowledgeReviewJob, type ReviewCaseContextFile, type ReviewCaseRef, type ReviewRestoredRun } from './learning/review-job.js';
+import { createKnowledgeReviewDispatch, ensureReviewRunnerAdmission } from './learning/review-dispatch.js';
+import { toLearningCaseSourceEvent } from './learning/case-source-event.js';
+import { planFromScenario } from './scenarios/plan-from-scenario.js';
+import { createBuiltinScenarioRegistry } from './scenarios/scenario-registry.js';
+import { KNOWLEDGE_REVIEW_PLAN_ID, KNOWLEDGE_REVIEW_SCENARIO_ID } from './scenarios/knowledge-review.js';
+import type { OrchestrationPlan } from '@ec-clinical/platform-runtime';
+import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/schema';
 
 /** 控制存储装配（M5）：控制 PG URL 存在时构造 PgPlatformStore 并注入 service；未配置时
- *  dev/test 保持 SQLite（返回 undefined，由 service 按 storePath 新建）。生产部署或显式
- *  deployment 装配缺 PG 连接直接拒绝启动，不允许静默回落 SQLite。 */
+ *  SQLite 已删除：所有模式缺 PG 连接一律拒绝启动，不允许静默回落。 */
 export interface ControlStoreWiring {
   store?: PlatformStoreLike;
-  /** 封印产物根；与 SQLite 默认 `join(dirname(storePath),'artifacts')` 同口径。 */
+  /** 封印产物根；与既有默认 `join(dirname(storePath),'artifacts')` 同口径。 */
   artifactRoot: string;
 }
 
@@ -59,50 +65,28 @@ export function openControlStore(
   const env = options.env ?? process.env;
   const artifactRoot = join(dirname(resolveStorePath(config)), 'artifacts');
   const url = resolveControlPgUrl(config, env);
-  if (url !== undefined) {
-    // PG 侧尚未实现服务的全部公共面，按接缝类型注入（见 pg-store-injection 合同测试）。
-    // PLT-02/NFR-03：部署路径默认开启写者租约（显式 false / 环境变量 off 才关闭）。
-    return {
-      store: new PgPlatformStore({ connectionString: url, writerLease: pgWriterLeaseEnabled() }) as unknown as PlatformStoreLike,
-      artifactRoot,
-    };
-  }
-  if (options.deploymentConfigured || env.NODE_ENV === 'production') {
+  if (url === undefined) {
     throw new PlatformError(
       'CONTROL_STORE_PG_REQUIRED',
-      '生产/部署装配必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；不允许回落 SQLite。',
+      '必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。',
     );
   }
-  return { artifactRoot };
+  // PG 侧尚未实现服务的全部公共面，按接缝类型注入（见 pg-store-injection 合同测试）。
+  // PLT-02/NFR-03：部署路径默认开启写者租约（显式 false / 环境变量 off 才关闭）。
+  return {
+    // 控制存储统一走 PlatformStore 门面（path → 派生库 + 模板克隆 + schema 就位），与
+    // PlatformStore(path) 的其他调用方同名同库（唯一口径）；写者租约按部署开关注入。
+    store: new PlatformStore(resolveStorePath(config), {
+      // 已解析校验的控制 PG URL 作为显式基址传入：连接与 PG 门禁同一来源，不再依赖环境缺省。
+      baseUrl: url,
+      writerLease: pgWriterLeaseEnabled(),
+    }) as unknown as PlatformStoreLike,
+    artifactRoot,
+  };
 }
 
-/** KA11/WP2 shared Run knowledge binding: a read-only snapshot of the app's knowledge domain
- *  taken under the trusted tenant scope, with the same digest formula as KnowledgeService.snapshot.
- *  v6 发布感知（L3）：readSnapshot 在发布指针存在时取发布清单条目——新 Run 绑定新版，旧 Run 不漂移。
- *  LearningBinding（开发设计 §4）：附加发布指针引用与本人 ACTIVE 偏好的受限引用（只有键与修订，
- *  永不携带偏好正文）；服务不可用/库缺失时如实缺省，控制面从不伪造绑定、从不写知识库。 */
-export function bindKnowledgeSnapshot(
-  knowledgeStorePath: string,
-  app: AppRecord,
-  projectId: string,
-  scope: KnowledgeTenantScope,
-  options: { actorId?: string } = {},
-): RunRecord['knowledge'] {
-  const pluginId = app.draft.descriptor.knowledgePluginId;
-  if (!pluginId) return undefined;
-  const snapshot = readSnapshot(knowledgeStorePath, { pluginId, projectId, ...scope });
-  if (!snapshot) return undefined;
-  return knowledgeBindingOf(
-    pluginId,
-    projectId,
-    scope,
-    snapshot,
-    readReleasePointer(knowledgeStorePath, pluginId, scope),
-    options.actorId !== undefined ? readActivePreferenceRefs(knowledgeStorePath, scope, options.actorId, pluginId) : [],
-  );
-}
-
-/** KA11 PG 版 Run 绑定：连接取自 PgKnowledgeStore.getConnection()（只读），语义与文件口逐条对齐。
+/** KA11 PG 版 Run 绑定：连接取自 PgKnowledgeStore.getConnection()（只读）。
+ *  SQLite 文件口（bindKnowledgeSnapshot + knowledge/snapshot-readonly）已随知识库 SQLite 面删除。
  *  tenant 传受信租户 scope；PG 版 readActivePreferenceRefs 的参数顺序是 (conn, tenant, owner, pluginId)。 */
 export function bindKnowledgeSnapshotPg(
   conn: PgKnowledgeConn,
@@ -281,13 +265,164 @@ export function attachInProcessCrossRegionBarrier(
   }
 }
 
-/** 知识库 PG 连接解析：显式配置优先，其次环境变量（与知识服务同一候选名）。 */
+/** 知识库 PG 连接解析：显式配置优先，其次环境变量（与知识服务同一候选名）。
+ *  契约（2026-12-13 裁定）：KNOWLEDGE_PG_URL 是基础集群 URL，不是知识库本身——知识库是按
+ *  「知识库存储路径 → 库名」规则派生的门面库（见 resolveKnowledgeFacadeUrl）。 */
 export function resolveKnowledgePgUrl(config: Config): string | undefined {
   return config.knowledgePgUrl ?? process.env.KNOWLEDGE_PG_URL ?? process.env.EC_CLINICAL_PG_URL;
 }
 
+// ── 知识门面库寻址：目标解析直接走知识包公开 ./pg 的 resolveKnowledgeStoreTarget——
+// 同一存储路径在控制面与知识服务两侧解析出同一稳定库名（ecpknw_<sha256 前 24>，不含 PID，
+// 跨进程/重启同库）；显式 KNOWLEDGE_PG_DB_MAP 映射只读消费，control 不再单边镜像派生规则。
+// 快照源与知识服务读同一权威库（唯一口径）。
+
+/** 知识库存储路径：显式 knowledgeStorePath（绝对或 DSH_HOME 相对）优先，缺省用
+ *  DSH_HOME/platform/knowledge.sqlite 规范路径（与知识服务构造方的缺省路径一致）。 */
+function resolveKnowledgeStorePathForFacade(config: Config): string {
+  const home = resolveControlHome();
+  if (config.knowledgeStorePath !== undefined) return resolve(home, config.knowledgeStorePath);
+  return join(home, 'platform', 'knowledge.sqlite');
+}
+
+/** 基础 URL + 知识库存储路径 → 门面库连接串。目标（库名+连接串）由知识包 resolveKnowledgeStoreTarget
+ *  公开解析（显式 baseUrl 以 KNOWLEDGE_PG_URL 最高优先级传入，连接串与知识包对同一 base 的
+ *  解析完全一致；映射目标库名非法时原样抛稳定码）。control 只解析不建库：门面库由 KnowledgeService
+ *  （platform-knowledge store.ts 构造时的 ensurePgKnowledgeDatabase）建库灌 schema。
+ *  库尚不存在（control 先于知识服务的部署形态）时返回 undefined，快照源如实不装配——
+ *  此时连接只会以「库不存在」报错，不如缺席并留一条 info 日志。 */
+export function resolveKnowledgeFacadeUrl(config: Config, baseUrl: string): string | undefined {
+  const storePath = resolveKnowledgeStorePathForFacade(config);
+  const target = resolveKnowledgeStoreTarget(storePath, { ...process.env, KNOWLEDGE_PG_URL: baseUrl });
+  const admin = new PgConnection(withDatabaseName(baseUrl, 'postgres'));
+  try {
+    const present = admin.prepare('SELECT 1 AS one FROM pg_database WHERE datname = ?').get(target.database);
+    if (present === undefined) {
+      logger.info('knowledge_snapshot.source_absent', { database: target.database, storePath });
+      return undefined;
+    }
+  } finally {
+    admin.close();
+  }
+  return target.connectionString;
+}
+
+/** 把连接串的库段替换为指定库（bootstrap 内只在基础 URL 与派生门面库名之间改写）。 */
+function withDatabaseName(connectionString: string, database: string): string {
+  const url = new URL(connectionString);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+}
+
 /** 已装配的 PG 知识 store（模块级引用，供进程收尾/测试释放同步桥；service 无知识源 close 钩子）。 */
 const knowledgePgStores: PgKnowledgeStore[] = [];
+
+/** WP-C：学习个案自动复盘编排器（部署显式开启且预检通过才构造）。configureControlService 装配，
+ *  startControlRuntime 把 poll 挂进调度拍。按 service 实例关联（WeakMap）：重复 configure 只
+ *  重置本实例的装配态，不串扰其他实例；无参读取仅供旧测试兼容，运行时一律按实例查询。 */
+const knowledgeReviewJobs = new WeakMap<PlatformControlService, KnowledgeReviewJob>();
+/** 复盘编排器装配时对应的 runner 应用 id（与 job 同生命周期）：启动重建按它分页扫复盘 Run。 */
+const knowledgeReviewRunnerApps = new WeakMap<PlatformControlService, string>();
+let lastKnowledgeReviewJob: KnowledgeReviewJob | undefined;
+
+/** 已装配复盘编排器的只读引用（诊断与回归测试用）：传 service 按实例查询（运行时口径）；
+ *  无参返回最近一次 configure 的装配态（旧测试兼容）。默认关闭、显式开启但预检未过时均为
+ *  undefined——「开启但未配好」与「默认关闭」经预检日志区分，编排器缺席时两态都不领取个案。 */
+export function currentKnowledgeReviewJob(service?: PlatformControlService): KnowledgeReviewJob | undefined {
+  return service === undefined ? lastKnowledgeReviewJob : knowledgeReviewJobs.get(service);
+}
+
+/** 已装配复盘编排器 runner 应用 id 的只读引用（启动重建按它取复盘 Run 的 appId 分页）：
+ *  口径同 currentKnowledgeReviewJob（按实例查询），无实例/未装配返回 undefined。 */
+export function currentKnowledgeReviewRunnerApp(service: PlatformControlService): string | undefined {
+  return knowledgeReviewRunnerApps.get(service);
+}
+
+/** 启动重建候选收集：按 appId 分页扫 runList（updated_at DESC），逐页经 reviewLaunchIdsOf
+ *  过滤出在飞复盘 Run 的派发标记并去重。终止条件防 total 变化导致的死循环（offset 单调前进，
+ *  空页即停）。 */
+export function collectReviewLaunchIds(store: PlatformStoreLike, appId: string, pageSize = 200): string[] {
+  const launchIds = new Set<string>();
+  let offset = 0;
+  for (;;) {
+    const page = store.runList(appId, offset, pageSize);
+    for (const launchId of reviewLaunchIdsOf(page.items)) launchIds.add(launchId);
+    if (page.items.length === 0 || offset + pageSize >= page.total) break;
+    offset += pageSize;
+  }
+  return [...launchIds];
+}
+
+/** 启动重建的权威回查（restoredRun 端口实现）：按派发标记经幂等键查权威 Run，只在确认该
+ *  Run 是本编排派出的 knowledge-review Run（封闭输入合同，字段口径同 review-dispatch 的
+ *  幂等复用核实与 validateDispatchRequest 校验）且 case 输入能完整解析为 ReviewCaseRef 时
+ *  返回真实 runId/caseRef——编排器据此把占位升级为 watching，poll 按权威终态结算。其余
+ *  （查无 Run / kind 或 schemaVersion 或 launchId 不符 / case 字段残缺）一律 undefined，
+ *  编排器维持 failed 占位（只防重派），绝不猜输入结构。 */
+export function reviewRestoredRunOf(store: PlatformStoreLike, appId: string, launchId: string): ReviewRestoredRun | undefined {
+  const run = store.runByIdempotencyKey(appId, launchId);
+  if (run === undefined) return undefined;
+  const input = run.input as { kind?: unknown; schemaVersion?: unknown; launchId?: unknown; case?: unknown } | undefined;
+  if (input?.kind !== 'knowledge-review' || input.schemaVersion !== 1 || input.launchId !== launchId) return undefined;
+  const file = input.case as ReviewCaseContextFile | undefined;
+  if (file?.schemaVersion !== 1) return undefined;
+  for (const key of ['caseId', 'pluginId', 'orgId'] as const) {
+    if (typeof file[key] !== 'string' || !file[key].trim()) return undefined;
+  }
+  if ((file.region !== undefined && typeof file.region !== 'string')
+    || (file.projectId !== undefined && typeof file.projectId !== 'string')) {
+    return undefined;
+  }
+  const source = file.sourceEvent;
+  if (source !== undefined
+    && (typeof source.eventId !== 'string' || typeof source.kind !== 'string' || typeof source.runId !== 'string')) {
+    return undefined;
+  }
+  return {
+    runId: run.runId,
+    caseRef: {
+      caseId: file.caseId,
+      pluginId: file.pluginId,
+      orgId: file.orgId,
+      ...(file.region !== undefined ? { region: file.region } : {}),
+      ...(file.projectId !== undefined ? { projectId: file.projectId } : {}),
+      ...(source !== undefined
+        ? { sourceEvent: { eventId: source.eventId, kind: source.kind, runId: source.runId } }
+        : {}),
+    },
+  };
+}
+
+/** WP-C：复盘运行装配计划（按登记的 knowledge-review 场景经 planFromScenario 生成）。与编排器
+ *  同生命周期（configure 重建），供部署核对复盘应用的队形口径与回归测试断言。 */
+const knowledgeReviewPlans = new WeakMap<PlatformControlService, OrchestrationPlan>();
+let lastKnowledgeReviewPlan: OrchestrationPlan | undefined;
+
+/** 已装配复盘运行装配计划的只读引用：口径同 currentKnowledgeReviewJob（按实例查询）。 */
+export function currentKnowledgeReviewPlan(service?: PlatformControlService): OrchestrationPlan | undefined {
+  return service === undefined ? lastKnowledgeReviewPlan : knowledgeReviewPlans.get(service);
+}
+
+/** WP-C 派发护栏（fail-closed）：本实例的编排器装配态缺席（默认关闭、重新 configure 关闭、
+ *  或预检未过——runner/scopes/派发环/场景登记缺一）时，任何复盘派发意图一律按显式错误码拒绝，
+ *  绝不绕过装配直连运行通道；编排器侧按重试→死信处置。 */
+export function ensureKnowledgeReviewDispatchAdmission(service?: PlatformControlService): void {
+  if (currentKnowledgeReviewJob(service) === undefined) {
+    throw new PlatformError('KNOWLEDGE_REVIEW_RUNNER_UNCONFIGURED', 'knowledge-review 编排器未装配（disabled 或预检未过/场景未登记）');
+  }
+}
+
+/** WP-C：复盘运行的真实装配——登记的 knowledge-review 场景经 planFromScenario 生成规范计划。
+ *  场景未登记或资产畸形 → undefined（预检按 scenario_unregistered fail-closed，编排器缺席）。 */
+const knowledgeReviewPlanAsset = (): OrchestrationPlan | undefined => {
+  try {
+    const registry = createBuiltinScenarioRegistry();
+    if (!registry.has(KNOWLEDGE_REVIEW_SCENARIO_ID)) return undefined;
+    return planFromScenario({ scenario: registry.get(KNOWLEDGE_REVIEW_SCENARIO_ID), planId: KNOWLEDGE_REVIEW_PLAN_ID, version: 1 });
+  } catch {
+    return undefined;
+  }
+};
 
 /** 释放 configureControlService 装配的 PG 知识连接（幂等，可重复调用）。 */
 export function closeKnowledgeSnapshotSources(): void {
@@ -304,17 +439,9 @@ const RUN_QUEUE_TARGET = 'control:run-outbox';
 export function configureControlService(service: PlatformControlService, config: Config): void {
   // Validate before mutating the service, including callers that bypass deployment/Cordis parsing.
   config = validateConfig(config);
-  // KA11：配置了知识库 PG 连接即走 PG 版只读快照源（生产）；否则保留 SQLite 文件口（dev-only 替身）。
+  // KA11：知识库已 PG 唯一，配置了知识库 PG 连接即走 PG 版只读快照源；SQLite 文件口（含其
+  // 旁车归属锁）已删除，knowledgeStorePath 不再是知识库来源。
   const knowledgePgUrl = resolveKnowledgePgUrl(config);
-  // STG-10：开发环境的知识库权威副本归属收口。同一 SQLite 知识库被另一个仍存活的进程持有时
-  // 拒绝启动（KNOWLEDGE_STORE_OWNERSHIP_CONFLICT），绝不并行写。归属用库旁 sidecar，不写知识库。
-  if (config.knowledgeStorePath !== undefined && knowledgePgUrl === undefined) {
-    claimKnowledgeStoreOwnership({
-      storePath: config.knowledgeStorePath,
-      owner: `local|${process.pid}|control`,
-      now: new Date().toISOString(),
-    });
-  }
   // 队形执行（首批、显式入口、默认关闭）：开关只随部署配置装配一次。
   service.setFormationEnabled(config.formation?.enabled === true);
   // WP-03 决策开关：部署级取值只装配一次；未配置时沿用缺省（七个全 off，关闭语义）。
@@ -335,10 +462,18 @@ export function configureControlService(service: PlatformControlService, config:
           }),
         }
       : config.worker;
+    // W6：开发替身豁免只随 run-live 注入的 DSH_DEVELOPMENT_DOUBLE='1'（与 --development-double
+    // 同语义）在此装配点生效；validateConfig 不收 deployment 数据的 developmentDouble，故不改
+    // 校验面，只装配进 child-process 执行器（env 全量继承、artifact 路径豁免）。
+    const developmentDouble = workerConfig.mode === 'child-process' && process.env.DSH_DEVELOPMENT_DOUBLE === '1';
+    const launchConfig = developmentDouble ? { ...workerConfig, developmentDouble: true } : workerConfig;
+    // W6：同一豁免装配进控制面——替身只能报 runtime-process 退出证明（绝不冒称域证明），
+    // required 策略下不豁免则 run 必落 EXIT_SCOPE_INSUFFICIENT；服务侧留 warn 痕迹不静默。
+    service.setDevelopmentDouble(developmentDouble);
     service.setExecutor(
-      workerConfig.mode === 'child-process'
-        ? new ChildProcessWorkerExecutor(workerConfig, evidence)
-        : new DshProfileExecutor(workerConfig, undefined, evidence),
+      launchConfig.mode === 'child-process'
+        ? new ChildProcessWorkerExecutor(launchConfig, evidence)
+        : new DshProfileExecutor(launchConfig, undefined, evidence),
     );
   }
   service.setKnowledgeScope(config.knowledgeScope);
@@ -359,10 +494,10 @@ export function configureControlService(service: PlatformControlService, config:
       }),
     );
     // 混合装配（常驻权威服务 + 本地只读快照源）：交互面（偏好/话题/发布/审核代理）走认证 HTTP，
-    // Run 创建绑定保持只读快照源——文件口/PG 连接读同一权威库（bindKnowledgeSnapshot[Pg]），同步事务
-    // 语义不受 HTTP 异步面限制，且 KA11（控制面只读）不变。仅声明服务 URL 而无本地库路径/PG 连接时
+    // Run 创建绑定保持只读快照源——PG 连接读同一权威库（bindKnowledgeSnapshotPg），同步事务
+    // 语义不受 HTTP 异步面限制，且 KA11（控制面只读）不变。仅声明服务 URL 而无 PG 连接时
     // 保持 service 策略失败关闭（HTTP 无法满足同步绑定，D14），绝不静默退回文件口。
-    if (config.knowledgeStorePath !== undefined || knowledgePgUrl !== undefined) {
+    if (knowledgePgUrl !== undefined) {
       service.setKnowledgeBindingPolicy('development-double');
     } else {
       // D14：服务模式禁止回落到文件口。异步 HTTP 访问面不能满足同步创建点的绑定，所以部署必须
@@ -370,11 +505,11 @@ export function configureControlService(service: PlatformControlService, config:
       // 应用在创建时以 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 明确拒绝。
       service.setKnowledgeBindingPolicy('service');
     }
-  } else if (config.knowledgeStorePath !== undefined || knowledgePgUrl !== undefined) {
-    // 显式声明知识库路径/PG 连接 = 显式选择只读快照源，Run 绑定会记录 bindingMode=file。
+  } else if (knowledgePgUrl !== undefined) {
+    // 显式声明知识库 PG 连接 = 显式选择只读快照源。
     service.setKnowledgeBindingPolicy('development-double');
   } else {
-    // 既无服务也无显式文件口：知识应用拒绝创建，不静默无绑定（D14）。
+    // 既无服务也无知识库 PG 连接：知识应用拒绝创建，不静默无绑定（D14）。
     service.setKnowledgeBindingPolicy('unconfigured');
   }
   // 绑定命令的本方服务身份：service 策略下 run.bind-knowledge 命令经身份内核校验后才触碰绑定
@@ -399,41 +534,178 @@ export function configureControlService(service: PlatformControlService, config:
   // 随后在 cordis apply 用三级 sink（进程内优先）覆盖本装配。没有访问面时不装配：泵如实返回
   // 零投递，绝不静默吞事件。
   const captureAccess = service.getKnowledgeAccess();
+  // WP-C：学习个案自动复盘（默认关闭，部署配置显式开启）。编排器只做轮询/去重/重试退避/
+  // 死信/组织预算/递归护栏，派发经注入端口。派发适配器 fail-closed：复盘 worker profile 的
+  // plan 是部署资产（经 service.dispatch 派发需要复盘 app），未装配 runner 前派发按重试→
+  // 死信处置并留日志，绝不静默丢弃个案。轮询 scope 来自部署配置 scopes（learningCases 按
+  // 插件过滤）；个案开启事件另经下面的 sink 实时喂入，两路共用同一去重 registry。
+  const reviewConfig = config.knowledgeReview;
+  knowledgeReviewJobs.delete(service);
+  knowledgeReviewRunnerApps.delete(service);
+  lastKnowledgeReviewJob = undefined;
+  knowledgeReviewPlans.delete(service);
+  lastKnowledgeReviewPlan = undefined;
+  if (reviewConfig?.enabled === true && captureAccess) {
+    // 预检（fail-closed，不领取个案）：runner 配置与非空 scopes 是开启的硬前提；受管派发依赖
+    // 调度拍的 outbox 泵（dispatchOutbox → dispatchRun），worker/调度未装配时同样拒绝；复盘
+    // 运行的真实装配依赖登记的 knowledge-review 场景（装配计划经 planFromScenario 生成）。
+    // 预检失败只记显式错误并保持编排器缺席——与「默认关闭」（无日志、不领取）可区分。
+    const runner = reviewConfig.runner;
+    const scopeCount = (reviewConfig.scopes ?? []).length;
+    const dispatchLoopReady = config.worker !== undefined && config.scheduler?.enabled !== false;
+    const reviewPlan = knowledgeReviewPlanAsset();
+    const preflightFailure = runner === undefined
+      ? 'runner_missing'
+      : scopeCount === 0
+        ? 'scopes_missing'
+        : reviewPlan === undefined
+          ? 'scenario_unregistered'
+          : dispatchLoopReady
+            ? undefined
+            : 'dispatch_loop_missing';
+    if (preflightFailure !== undefined || runner === undefined || reviewPlan === undefined) {
+      logger.error('knowledge_review.preflight_failed', { reason: preflightFailure ?? 'runner_missing' });
+    } else {
+      const reviewPrincipal: KnowledgePrincipal = { actorId: 'service:platform-control', kind: 'service' };
+      const reviewScopes: KnowledgeContext[] = (reviewConfig.scopes ?? []).map((scope) => ({
+        pluginId: scope.pluginId,
+        ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
+        ...(scope.orgId !== undefined ? { orgId: scope.orgId } : {}),
+        ...(scope.region !== undefined ? { region: scope.region } : {}),
+      }));
+      const reviewRunner = runner;
+      const runnerAdmission = {
+        appId: reviewRunner.appId,
+        appVersion: reviewRunner.appVersion,
+        principal: reviewRunner.principal,
+      };
+      // 个案终态查询（知识端）：SUCCEEDED 后还须查到个案已离开 PENDING 才承认完成；
+      // 查询不到确切状态一律按未完成结算（派发回执不替代知识事实）。
+      // 同一权威 getter 同时接给派发适配器与编排器（重建结算同口径），不另建请求。
+      const reviewCaseStatus = async (caseId: string, caseRef: ReviewCaseRef) => {
+        const context: KnowledgeContext = {
+          pluginId: caseRef.pluginId,
+          ...(caseRef.projectId !== undefined ? { projectId: caseRef.projectId } : {}),
+          ...(caseRef.orgId !== undefined ? { orgId: caseRef.orgId } : {}),
+          ...(caseRef.region !== undefined ? { region: caseRef.region } : {}),
+        };
+        // 精确取案：知识端 learningCases 支持 caseId 过滤（旧类型兼容，局部变量传入）；
+        // 返回仍按 caseId 复核，作用域固定在个案自身的租户/项目上下文。
+        const lookup = { caseId, limit: 1 };
+        const records = await captureAccess!.learningCases(reviewPrincipal, context, lookup);
+        return records.find((record) => record.caseId === caseId)?.status;
+      };
+      const reviewDispatch = createKnowledgeReviewDispatch(service, {
+        appId: reviewRunner.appId,
+        appVersion: reviewRunner.appVersion,
+        principal: reviewRunner.principal,
+        caseStatus: reviewCaseStatus,
+      });
+      const reviewJob = createKnowledgeReviewJob({
+      access: {
+        async pendingCases(limit) {
+          // 拉取前 runner 准入（与派发前复查同一实现）：未登记/非 ACTIVE/非专用复盘应用时
+          // 上抛，编排器按 poll_failed 如实记录，本拍不取案不占重试——应用注册完成后自愈。
+          ensureReviewRunnerAdmission(service, runnerAdmission);
+          const refs: ReviewCaseRef[] = [];
+          for (const scope of reviewScopes) {
+            const cases = await captureAccess.learningCases(reviewPrincipal, scope, { status: 'PENDING', limit });
+            for (const record of cases) {
+              refs.push({
+                caseId: record.caseId,
+                pluginId: record.pluginId,
+                orgId: record.orgId,
+                ...(record.region !== undefined ? { region: record.region } : {}),
+                ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
+                sourceEvent: {
+                  eventId: record.sourceEvent.eventId,
+                  kind: record.sourceEvent.kind,
+                  runId: record.sourceEvent.runId,
+                },
+              });
+            }
+          }
+          return refs.slice(0, limit);
+        },
+      },
+      dispatchRun: async (request) => {
+        // 派发护栏（fail-closed）：本实例装配态被重新 configure 重置（关闭/预检未过）后，
+        // 在途派发意图一律拒绝，编排器按重试→死信处置，绝不绕过装配继续建 Run。
+        ensureKnowledgeReviewDispatchAdmission(service);
+        return reviewDispatch(request);
+      },
+      // 启动重建的权威接线：回查按派发标记经幂等键取真实 Run（占位升级 watching），状态经
+      // 权威 store runGet 只读读取（缺席/读不到一律保守等待）。接线缺席时重建永远停在
+      // failed 占位——恢复 Run 无从 settle/重试，这是本接线要消除的缺口。
+      restoredRun: (launchId) => reviewRestoredRunOf(service.getStorePort(), reviewRunner.appId, launchId),
+      runState: (runId) => service.getStorePort().runGet(runId)?.snapshot.state,
+      // 重建占位结算的知识端个案终态：与派发适配器同一权威 getter（见上）——缺席/查询失败/
+      // PENDING 一律按未确认结算，接线补齐后 SUCCEEDED + 个案已处置才能 restore_completed。
+      caseStatus: reviewCaseStatus,
+      config: {
+        enabled: true,
+        ...(reviewConfig.maxAttemptsPerCase !== undefined ? { maxAttemptsPerCase: reviewConfig.maxAttemptsPerCase } : {}),
+        ...(reviewConfig.maxConcurrentPerOrg !== undefined ? { maxConcurrentPerOrg: reviewConfig.maxConcurrentPerOrg } : {}),
+        ...(reviewConfig.retryBaseMs !== undefined ? { retryBaseMs: reviewConfig.retryBaseMs } : {}),
+        ...(reviewConfig.pollLimit !== undefined ? { pollLimit: reviewConfig.pollLimit } : {}),
+        ...(reviewConfig.contextDirectory !== undefined ? { contextDirectory: reviewConfig.contextDirectory } : {}),
+      },
+    });
+    knowledgeReviewJobs.set(service, reviewJob);
+    knowledgeReviewRunnerApps.set(service, reviewRunner.appId);
+    knowledgeReviewPlans.set(service, reviewPlan);
+    lastKnowledgeReviewJob = reviewJob;
+    lastKnowledgeReviewPlan = reviewPlan;
+    logger.info('knowledge_review.enabled', {
+      runner: `${reviewRunner.appId}@${reviewRunner.appVersion}`,
+      principal: reviewRunner.principal.actorId,
+      scopes: reviewScopes.length,
+      plan: reviewPlan.planId,
+    });
+    }
+  }
   if (captureAccess) {
     service.setKnowledgeCaptureSink(({ event, context }) => {
-      const knowledgeKind = event.kind === 'run.unknown' ? 'run.failed' : event.kind;
       return captureAccess.learningCaseOpen(
         { actorId: 'service:platform-control', kind: 'service' },
         context,
         {
-          sourceEvent: {
-            eventId: event.eventId,
-            contributor: event.contributor,
-            projectionVersion: event.projectionVersion,
-            kind: knowledgeKind,
-            runId: event.runId,
-            ...(event.inputDigest !== undefined ? { inputDigest: event.inputDigest } : {}),
-          },
+          sourceEvent: toLearningCaseSourceEvent(event),
           hypothesisKey: 'PENDING_ANALYSIS',
         },
-      ).then((opened) => ({ outcome: 'PENDING_ANALYSIS', caseId: opened.case.caseId, duplicate: opened.duplicate }));
+      ).then((opened) => {
+        // WP-C：个案开启成功即喂自动复盘（未开启时编排器缺席，如实跳过）。
+        const review = knowledgeReviewJobs.get(service);
+        if (review !== undefined) {
+          const record = opened.case;
+          void review.handleCaseOpened({
+            caseId: record.caseId,
+            pluginId: record.pluginId,
+            orgId: record.orgId,
+            ...(record.region !== undefined ? { region: record.region } : {}),
+            ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
+            sourceEvent: {
+              eventId: record.sourceEvent.eventId,
+              kind: record.sourceEvent.kind,
+              runId: record.sourceEvent.runId,
+            },
+          });
+        }
+        return { outcome: 'PENDING_ANALYSIS' as const, caseId: opened.case.caseId, duplicate: opened.duplicate };
+      });
     });
   }
-  // KA11：知识快照源按配置装配。配了 PG 连接走 PG 版只读快照（与知识服务同一权威库，生产口径）；
-  // 只配 knowledgeStorePath 时走 SQLite 只读文件口——dev-only 替身，生产必须配 PG。两者都不配时
-  // 不装配源，由绑定策略（同进程 service / HTTP）或 unconfigured 失败关闭裁决，避免隐式读取
-  // 一个可能不存在或非权威的库。
+  // KA11：知识快照源按配置装配。KNOWLEDGE_PG_URL（或显式 knowledgePgUrl）是基础集群 URL，
+  // 按知识包同一派生规则定位知识门面库后连只读快照（与知识服务同一权威库，唯一口径）。
+  // 门面库缺席（知识服务未在本进程/部署里建过）时不装配源，由绑定策略（同进程 service / HTTP）或
+  // unconfigured 失败关闭裁决，避免隐式读取一个可能不存在或非权威的库。
   if (knowledgePgUrl !== undefined) {
-    const store = new PgKnowledgeStore({ connectionString: knowledgePgUrl });
-    knowledgePgStores.push(store);
-    service.setKnowledgeSnapshotSource((app, projectId, scope, options) =>
-      bindKnowledgeSnapshotPg(store.getConnection(), app, projectId, scope, options),
-    );
-  } else {
-    const knowledgeStorePath = resolveKnowledgeStorePath(config);
-    if (knowledgeStorePath !== undefined) {
+    const facadeUrl = resolveKnowledgeFacadeUrl(config, knowledgePgUrl);
+    if (facadeUrl !== undefined) {
+      const store = new PgKnowledgeStore({ connectionString: facadeUrl });
+      knowledgePgStores.push(store);
       service.setKnowledgeSnapshotSource((app, projectId, scope, options) =>
-        bindKnowledgeSnapshot(knowledgeStorePath, app, projectId, scope, options),
+        bindKnowledgeSnapshotPg(store.getConnection(), app, projectId, scope, options),
       );
     }
   }
@@ -453,15 +725,12 @@ export function configureControlService(service: PlatformControlService, config:
     });
   }
   // FAL-01：启动时把异常处置目录编目进控制库（幂等）。编目失败不阻断启动，但必须留日志——
-  // 目录缺失会被查询当成「合同缺失」，不能静默。SQLite 走 INSERT OR IGNORE；PG 没有 storePath
-  // 旁车，改按方言走 INSERT ... ON CONFLICT DO NOTHING，两种存储行为一致。
-  const faultDialect = store instanceof PgPlatformStore ? 'pg' : 'sqlite';
-  if (faultDialect === 'pg' || storePathOf(store) !== '') {
-    try {
-      seedFaultCatalog(store.db, undefined, faultDialect);
-    } catch (error) {
-      console.error('[fault-catalog] startup seed failed (non-blocking):', error);
-    }
+  // 目录缺失会被查询当成「合同缺失」，不能静默。SQLite 已删除，控制库一律按 PG 方言走
+  // INSERT ... ON CONFLICT DO NOTHING。
+  try {
+    seedFaultCatalog(store.db, undefined, 'pg');
+  } catch (error) {
+    console.error('[fault-catalog] startup seed failed (non-blocking):', error);
   }
 }
 
@@ -545,10 +814,6 @@ const inFlightRunsOf = (runs: RunRepository): StartupFenceRun[] => {
   }
 };
 
-/** 启动栅栏的旁车定位：SQLite 版 store 带 storePath；PG 版没有旁车（读不到权威代次 → NONE）。 */
-const storePathOf = (store: PlatformStorePort): string =>
-  'storePath' in store && typeof store.storePath === 'string' ? store.storePath : '';
-
 /** STG-11：启动续跑的结果——已复位为 QUEUED、因活动 Run 或位点已变而跳过、单条失败三类 Run。 */
 export interface ResumeRequeueReport {
   requeued: string[];
@@ -619,52 +884,17 @@ export function requeueResumableRuns(
  *  dispatch loops. */
 export function startControlRuntime(service: PlatformControlService, config: Config): ControlRuntime {
   if (config.reconcileOnStartup) {
-    // R10：恢复栅栏先于孤儿对账。库内已装代次落后于旁车权威代次时先装一次栅栏，把被超代的
-    // 在途 Run 记成 UNKNOWN（RECOVERY_EPOCH_SUPERSEDED），再让 reconcileOrphans 处置余下的。
+    // R10：恢复栅栏先于孤儿对账。SQLite 旁车 `recovery-epoch` 文件已随 SQLite 删除：一律改读库内
+    // recovery_fence 已装代次，把 recovery_epoch 落后的在途行作废、受影响的 Run 记 UNKNOWN
+    // （幂等，不改 installed_epoch）。库里没有栅栏行时保留既有告警，不静默当作「已最新」。
+    // 扫描失败只记日志继续，不让进程崩在启动路径上。
     // 端口全部用既有 store 能力实现：读在途、走 RunRepository 的既有迁移、审计走 store.audit。
     const store = service.getStorePort();
     const runs = new RunRepository(store);
-    const storePath = storePathOf(store);
-    if (storePath === '') {
-      // PG 控制存储没有 SQLite 旁车 `recovery-epoch` 文件，旁车启动栅栏在 PG 下不适用：改读库内
-      // recovery_fence 已装代次，把 recovery_epoch 落后的在途行作废、受影响的 Run 记 UNKNOWN
-      // （幂等，不改 installed_epoch）。库里没有栅栏行时保留既有告警，不静默当作「已最新」。
-      // 扫描失败只记日志继续，不让进程崩在启动路径上。
-      try {
-        const reconciled = reconcileSupersededAfterRestore({
-          db: store.db,
-          ports: {
-            inFlightRuns: (): StartupFenceRun[] => inFlightRunsOf(runs),
-            markRunUnknown: (input) => {
-              try {
-                runs.apply(input.runId, { type: 'unknown', reason: input.reason }, input.expectedRevision, input.actor);
-                return true;
-              } catch {
-                // 修订过期/状态已变：拒绝迁移，由内核记入 runsSkipped，不抛。
-                return false;
-              }
-            },
-            audit: (actor, action, target, details) => store.audit(actor, action, target, details),
-          },
-          actor: 'service:startup',
-          now: new Date().toISOString(),
-        });
-        if (reconciled.skipped) {
-          console.warn(
-            '[control] startup fence skipped: PG control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)',
-          );
-        } else {
-          console.info(
-            `[control] startup superseded reconcile: installed=${String(reconciled.installedEpoch)} reconciled=${String(reconciled.reconciled)} skipped=${String(reconciled.runsSkipped.length)}`,
-          );
-        }
-      } catch (error) {
-        console.error('[control] startup superseded reconcile failed (continuing):', error);
-      }
-    } else {
-      ensureStartupFence(
-        store.db,
-        {
+    try {
+      const reconciled = reconcileSupersededAfterRestore({
+        db: store.db,
+        ports: {
           inFlightRuns: (): StartupFenceRun[] => inFlightRunsOf(runs),
           markRunUnknown: (input) => {
             try {
@@ -677,15 +907,38 @@ export function startControlRuntime(service: PlatformControlService, config: Con
           },
           audit: (actor, action, target, details) => store.audit(actor, action, target, details),
         },
-        {
-          storePath,
-          actor: 'service:startup',
-          now: new Date().toISOString(),
-          reason: 'STARTUP_FENCE',
-        },
-      );
+        actor: 'service:startup',
+        now: new Date().toISOString(),
+      });
+      if (reconciled.skipped) {
+        console.warn(
+          '[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)',
+        );
+      } else {
+        console.info(
+          `[control] startup superseded reconcile: installed=${String(reconciled.installedEpoch)} reconciled=${String(reconciled.reconciled)} skipped=${String(reconciled.runsSkipped.length)}`,
+        );
+      }
+    } catch (error) {
+      console.error('[control] startup superseded reconcile failed (continuing):', error);
     }
     service.reconcileOrphans({ actorId: 'service:startup', kind: 'service' });
+  }
+  // WP-C 启动重建：对账已按库内事实结算之后（reconcileOnStartup 分支），把本编排派出、仍未
+  // 到终态的复盘 Run 的派发标记回灌去重 registry——重启后同一 caseId 不再重复 admit / 重复
+  // 结局追踪。装配态缺席（默认关闭/预检未过）如实跳过；收集或回灌失败只记日志，不阻断启动。
+  const knowledgeReviewRestoreJob = currentKnowledgeReviewJob(service);
+  const knowledgeReviewRestoreApp = currentKnowledgeReviewRunnerApp(service);
+  if (knowledgeReviewRestoreJob !== undefined && knowledgeReviewRestoreApp !== undefined) {
+    try {
+      const launchIds = collectReviewLaunchIds(service.getStorePort(), knowledgeReviewRestoreApp);
+      knowledgeReviewRestoreJob.restoreLaunches(launchIds);
+      if (launchIds.length > 0) {
+        console.info(`[control] knowledge review restore: launches=${String(launchIds.length)}`);
+      }
+    } catch (error) {
+      console.error('[control] knowledge review restore failed (continuing):', error);
+    }
   }
   let scheduler: RunScheduler | undefined;
   if (config.worker && config.scheduler?.enabled !== false) {
@@ -709,11 +962,16 @@ export function startControlRuntime(service: PlatformControlService, config: Con
           now: () => new Date().toISOString(),
           audit: (actor, action, target, details) => store.audit(actor, action, target, details),
         });
+    const knowledgeReviewJob = currentKnowledgeReviewJob(service);
     scheduler = new RunScheduler(
       service,
       config.scheduler?.intervalMs ?? 5000,
       { actorId: 'service:scheduler', kind: 'service' },
-      spotCheck === undefined ? {} : { spotCheck },
+      {
+        ...(spotCheck === undefined ? {} : { spotCheck }),
+        // WP-C：学习个案自动复盘泵（部署显式开启时 configureControlService 已构造编排器）。
+        ...(knowledgeReviewJob === undefined ? {} : { knowledgeReview: { poll: () => knowledgeReviewJob.poll() } }),
+      },
     );
     scheduler.start();
   }

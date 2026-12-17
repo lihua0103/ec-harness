@@ -2,18 +2,19 @@
  *  覆盖：未匹配路径返回 null；匹配路径返回 { status, body } 且鉴权动作是 run.read；
  *  缺 against 抛 CHANGE_REPORT_TARGET_REQUIRED；Run 不存在抛 RUN_NOT_FOUND；
  *  structure 一律 null；environment 取放行回执，无回执时为 null（不伪造）。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { RunRecord } from '../src/store.js';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import { releaseReceiptInsert } from '../src/release-receipt-store.js';
 import { createChangeReportWiring, type ChangeReportWiring } from '../src/wiring/change-report-wiring.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const principal: Principal = { actorId: 'op-report', kind: 'operator' };
 
@@ -41,15 +42,13 @@ const runRecord = (overrides: Partial<RunRecord> = {}): RunRecord =>
   }) as unknown as RunRecord;
 
 /** 临时目录里自建库 + 两条合成 Run；鉴权动作记下来备查。 */
-const openWiring = (runs: Record<string, RunRecord> = {}): {
+const openWiring = (t: TestContext, runs: Record<string, RunRecord> = {}): {
   wiring: ChangeReportWiring;
-  db: DatabaseSync;
-  root: string;
+  db: PgConnection;
   actions: string[];
   close(): void;
 } => {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-change-report-wiring-'));
-  const db = new DatabaseSync(join(root, 'report.sqlite'));
+  const db = openFixtureDb(t, 'crw');
   applyAutonomySchema(db);
   const table = new Map<string, RunRecord>(
     Object.entries(runs).length === 0
@@ -69,19 +68,17 @@ const openWiring = (runs: Record<string, RunRecord> = {}): {
   return {
     wiring,
     db,
-    root,
     actions,
     close: () => {
-      db.close();
-      rmSync(root, { recursive: true, force: true });
+      closeFixtureDb(db);
     },
   };
 };
 
 const bodyOf = (value: unknown) => async () => value;
 
-test('未匹配路径返回 null', async () => {
-  const opened = openWiring();
+test('未匹配路径返回 null', async (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     assert.equal(
@@ -98,8 +95,8 @@ test('未匹配路径返回 null', async () => {
   }
 });
 
-test('匹配路径返回 200 视图，鉴权动作是 run.read，structure 一律 null', async () => {
-  const opened = openWiring();
+test('匹配路径返回 200 视图，鉴权动作是 run.read，structure 一律 null', async (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     const query = new URLSearchParams({ against: 'run-2' });
@@ -127,8 +124,8 @@ test('匹配路径返回 200 视图，鉴权动作是 run.read，structure 一�
   }
 });
 
-test('environment 取放行回执的最新一条', async () => {
-  const opened = openWiring();
+test('environment 取放行回执的最新一条', async (t) => {
+  const opened = openWiring(t);
   try {
     releaseReceiptInsert(opened.db, {
       receiptId: 'receipt-1',
@@ -170,8 +167,8 @@ test('environment 取放行回执的最新一条', async () => {
   }
 });
 
-test('缺 against 抛 CHANGE_REPORT_TARGET_REQUIRED，Run 不存在抛 RUN_NOT_FOUND', async () => {
-  const opened = openWiring();
+test('缺 against 抛 CHANGE_REPORT_TARGET_REQUIRED，Run 不存在抛 RUN_NOT_FOUND', async (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     await assert.rejects(

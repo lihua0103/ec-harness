@@ -1,0 +1,2642 @@
+[isolated-pg] run=a3498ca63cd7 datadir=D:\ec-isolated-pg\run-a3498ca63cd7\data port=24011
+== START @ec-clinical/platform-control (npm run verify) ==
+== START @ec-clinical/platform-identity (npm run verify) ==
+== START @ec-clinical/platform-knowledge (npm run verify) ==
+== START @ec-clinical/platform-runtime (npm run verify) ==
+== START @ec-clinical/platform-viz (npm run verify) ==
+== START @ec-clinical/platform-workbench (npm run verify) ==
+== START storage contract judge self-test ==
+== DONE storage contract judge self-test (exit 0, 0m01s) ==
+✔ 参考与现状都是 PASS：终态 PASS，无参考结果需更新提示 (2.6837ms)
+✔ 参考 PASS 现在 GAP（GAP 已登记）：FAIL，note 写明参考为 PASS (0.378ms)
+✔ GAP 未登记：FAIL，note 指明 gaps 文件 (0.2649ms)
+✔ GAP 已登记且参考一致：终态 GAP (0.199ms)
+✔ 参考 GAP 现在 PASS：终态 PASS，note 与 hints 提示参考结果需更新 (0.3558ms)
+✔ 适配器回 ERROR：FAIL，note 携带 observed 摘要 (0.1783ms)
+✔ 回执缺一条合同：缺的那条 FAIL，其余不受影响 (0.1536ms)
+✔ 回执带清单外 id：附加一条 FAIL，不掩盖其余判定 (0.174ms)
+✔ 非法状态（NOT_RUN/拼错/缺字段）：一律 FAIL，note 写 非法状态 <值> (0.2411ms)
+✔ 合成 NOT_RUN 且已有参考结果：整组 FAIL，防止已冻结适配器静默退回 (0.4366ms)
+✔ 合成 NOT_RUN 且无参考结果（PG 等未接入适配器）：保持 NOT_RUN (0.1574ms)
+✔ 适配器崩溃（executed=false 且无行）：清单内全部 FAIL 缺少结果 (0.1581ms)
+✔ 合同清单缺失：无参考时原样透传，有参考时合成行判 FAIL (0.1444ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 365.6116
+== START storage contract RLS registry self-test ==
+== DONE storage contract RLS registry self-test (exit 0, 0m01s) ==
+✔ TABLE_UNREGISTERED：库里有表没登记 → 违例 (1.5725ms)
+✔ ENTRY_STALE：登记了库里不存在的表 → 违例 (0.2165ms)
+✔ ENABLED_WITHOUT_NEGATIVE_TEST：启用行级安全但负测清单为空 → 违例 (0.1752ms)
+✔ DISABLED_WITHOUT_REASON：未启用行级安全且没写原因 → 违例 (0.139ms)
+✔ NEGATIVE_TEST_FILE_MISSING：负测清单里的文件不存在 → 违例 (0.3803ms)
+✔ NEGATIVE_TEST_PATH_INVALID：绝对路径或跳出仓库根的负测路径 → 违例（防止填假路径） (1.4105ms)
+✔ DUPLICATE_ENTRY：同一表名登记多条 → 一条违例 (0.1566ms)
+✔ ENTRY_INVALID：条目缺字段（table 缺失 / rls 非布尔）→ 违例 (0.1436ms)
+✔ 登记齐全且条目合法 → ok=true 无违例（含 rls=true 且负测文件存在的形态） (0.3738ms)
+✔ 静态对账：控制面登记表与源码 CREATE TABLE 一一对应（双向） (0.3557ms)
+✔ 静态对账：知识库登记表与源码 CREATE TABLE 一一对应（双向） (0.2096ms)
+✔ 静态对账：PG DDL 里启用 RLS 的表（control）必须登记为 rls=true（双向） (0.9519ms)
+✔ 负测路径齐备：control 每个 rls=true 条目都有仓库内负测文件 (6.0409ms)
+✔ 静态对账：PG DDL 里启用 RLS 的表（knowledge）必须登记为 rls=true（双向） (0.6971ms)
+✔ 负测路径齐备：knowledge 每个 rls=true 条目都有仓库内负测文件 (2.5519ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 404.1442
+== START engine-agnostic storage contract suite (STG-02) ==
+== DONE @ec-clinical/platform-identity (exit 0, 0m25s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 verify
+> npm run typecheck && npm run test && npm run build
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 test
+> tsx --test tests/*.test.ts
+
+✔ refuses to issue a permit with fewer than two distinct signers (3.4788ms)
+✔ refuses to issue with an inverted validity window or an empty scope (0.3628ms)
+✔ admits when the permit is live and all seven gates carry valid evidence (1.3942ms)
+✔ rejects with ADMISSION_EVIDENCE_MISSING when one gate has no evidence (0.306ms)
+✔ rejects with ADMISSION_EVIDENCE_MISSING when an evidenceRef is empty (0.2332ms)
+✔ treats evidence dated in the future as missing (0.2277ms)
+✔ rejects with ADMISSION_GATE_FAILED when a gate is marked not passed (0.1983ms)
+✔ rejects with ADMISSION_GRANT_EXPIRED once the permit window has passed (0.3611ms)
+✔ rejects with ADMISSION_GRANT_REVOKED after the permit is revoked (0.5926ms)
+✔ rejects with ADMISSION_SCOPE_MISMATCH when the tenant is outside the scope (0.2842ms)
+✔ rejects with ADMISSION_NO_GRANT when no permit is registered (0.1961ms)
+✔ picks the live permit when several are registered (0.4869ms)
+✔ findValid returns the live permit and undefined once revoked (0.3294ms)
+✔ DP05: a valid signed assertion yields a principal and roles from the signed payload only (14.6847ms)
+✔ DP05: tampered fields, an unknown key, a wrong audience and a bad signature are refused (4.333ms)
+✔ DP05: the clock window honours a bounded tolerance and refuses an over-long lifetime (13.8142ms)
+✔ DP05: one assertion id is accepted once; a replay guard failure is an error, not an allow (7.6434ms)
+✔ DP05: a revoked assertion never yields a principal, and an unavailable revocation source blocks (3.7337ms)
+✔ DP05: malformed envelopes are rejected before signature work (1.2773ms)
+✔ DP05: the in-memory replay guard prunes expired ids and refuses capacity pressure (0.3418ms)
+✔ IDN-02: a valid trusted assertion verifies and carries tenant and post (1.6927ms)
+✔ IDN-02: a missing assertion is refused and never becomes a local identity (0.949ms)
+✔ IDN-02: local-identity substitutes are rejected without any fallback principal (0.1878ms)
+✔ IDN-02: untrusted issuer, wrong audience, expired and not-yet-valid are each refused (0.2414ms)
+✔ IDN-03: the next access after revocation is refused, earlier access is untouched (0.9845ms)
+✔ IDN-03: replayed bindings, queued requests and cache hits draw nothing after revocation (0.3024ms)
+✔ IDN-03: an in-flight run stops after its current step, seals artifacts, releases nothing (0.2048ms)
+✔ IDN-03: the revocation history stays readable and cannot be written back (0.2371ms)
+✔ ENT-01: tenant registration refuses to default any of the six required fields (0.8011ms)
+✔ ENT-01: every lifecycle change bumps the version and records responsible and reason (0.5785ms)
+✔ ENT-01/PRJ-09: keys are tenant-scoped and external-id rebinds keep history queryable (0.3964ms)
+✔ PRJ-10: re-registering a workspace keeps historical Work ownership in place (0.3497ms)
+✔ IDN-05: each operation class admits its granted post and refuses a non-granted post (0.6234ms)
+✔ I01: malformed, not-yet-valid and expired assertions never yield a principal (2.2188ms)
+✔ I04: the principal comes from the assertion subject, never from a caller-supplied actor (0.2741ms)
+✔ I05: a worker service principal is run-scoped and distinct from any operator (0.296ms)
+✔ I02: non-members, other orgs and missing grants are denied without leaking locations (1.6275ms)
+✔ I03: revoking membership or grant takes effect on the next resolution (0.4026ms)
+✔ membership and grant expiry are enforced, and service principals get no project access (0.3526ms)
+✔ grants are validated on entry and returned as copies callers cannot mutate (0.3125ms)
+✔ issuer: a fresh assertion verifies as-is and yields the signed principal (21.5809ms)
+✔ issuer: an assertion for another audience is refused (1.2267ms)
+✔ issuer: an expired assertion is refused (0.5746ms)
+✔ issuer: a tampered payload no longer matches the signature (1.0197ms)
+✔ issuer: an untrusted keyId is refused before any signature work matters (0.6084ms)
+✔ IDN-01: a well-formed deployment mapping parses unchanged (2.3422ms)
+✔ IDN-01: parser rejects non-object values and missing required fields (0.8299ms)
+✔ IDN-01: parser rejects wrong schema and non-transitional documents (0.2269ms)
+✔ IDN-01: parser rejects a missing or non-ISO expiry date (0.2361ms)
+✔ IDN-01: parser rejects empty or duplicated post ids (0.2563ms)
+✔ IDN-01: parser rejects empty holder lists, empty names and duplicates (0.2997ms)
+✔ IDN-01: before expiry the mapping resolves the incumbents as transitional (0.3508ms)
+✔ IDN-01: after expiry resolution refuses instead of routing automatically (0.1444ms)
+✔ IDN-01: a post outside the mapping is unknown, not empty (0.1751ms)
+✔ IDN-01: an enterprise source answers verbatim with transitional false (0.3468ms)
+✔ IDN-01: an expired mapping produces no directory entries for automatic routing (0.2249ms)
+✔ IDN-01: days remaining rounds up and clamps to zero after expiry (0.1677ms)
+✔ revocation source: refresh snapshots the list; assertionId and subject/org hits revoke (51.7137ms)
+✔ revocation source: no snapshot or a stale snapshot is unreachable, never "not revoked" (1.8485ms)
+✔ revocation source: a failed refresh keeps the previous snapshot untouched (1.4145ms)
+✔ revocation source: refresh GETs the endpoint; concurrent refreshes share one flight (178.6316ms)
+✔ accepts a trusted, in-window service presentation and passes subject and delegation through (2.3725ms)
+✔ rejects with SERVICE_SUBJECT_UNTRUSTED when the service is not a trusted upstream (0.2271ms)
+✔ rejects with SERVICE_AUDIENCE_MISMATCH when the audience differs from the entry audience (0.1708ms)
+✔ rejects with SERVICE_PURPOSE_NOT_GRANTED when the credential does not grant the purpose (0.1415ms)
+✔ rejects with SERVICE_PURPOSE_NOT_ACCEPTED when the entry does not accept the purpose (0.1485ms)
+✔ rejects with SERVICE_TIME_INVALID when an instant cannot be parsed (0.1926ms)
+✔ rejects with SERVICE_TIME_INVALID when the request falls outside the window (0.1655ms)
+✔ rejects with SERVICE_DELEGATION_SUBJECT_MISSING when there is no delegation (0.1439ms)
+✔ rejects with SERVICE_DELEGATION_SUBJECT_MISSING when the delegation subject is blank (0.2031ms)
+✔ accepts at exactly notBefore and at exactly notAfter (0.328ms)
+✔ reports SERVICE_SUBJECT_UNTRUSTED before the audience check (0.157ms)
+✔ isServiceCredentialExpiring is true only inside the window and within the horizon (0.1468ms)
+✔ isServiceCredentialExpiring is false for an unparseable instant (0.0914ms)
+✔ does not modify its inputs (0.1711ms)
+✔ D09: a valid signed assertion on the authorization header yields its principal (14.5532ms)
+✔ D09 N-04: a missing assertion is refused unless an explicit development double is configured (0.7815ms)
+✔ D09 N-04: malformed envelopes and wrong schemes are refused before signature work (0.4112ms)
+✔ D09 N-04/N-05/N-06/N-07: forged, expired, wrong-audience, untrusted and replayed assertions are refused (2.853ms)
+✔ D09 N-09: a revoked subject or an unavailable revocation source blocks (never falls back) (2.2101ms)
+✔ D09 P12: enterprise resolution demands the full verifier and forbids a development double or test directory (0.8931ms)
+✔ D09 F11: local-operator requires an explicit development double (no implicit fixed principal) (0.1809ms)
+ℹ tests 82
+ℹ suites 0
+ℹ pass 82
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3865.4007
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 build
+> node build.mjs
+
+Platform identity bundle built.
+== START @ec-clinical/platform-workbook (npm run verify) ==
+== DONE @ec-clinical/platform-runtime (exit 0, 0m34s) ==
+✔ FAL-04: injection samples in input text are detected by rule (0.4905ms)
+✔ FAL-04: quarantined text no longer contains the matched fragments and rescans clean (0.2655ms)
+✔ FAL-04: clean text has no hits (0.145ms)
+✔ FAL-04: a tool outside the role surface is rejected with audit fields; inside is allowed (0.2933ms)
+✔ FAL-12: gateway errors back off exponentially and cap at maxDelayMs (0.2737ms)
+✔ FAL-12: exceeding the retry budget fails as retryable MODEL_GATEWAY_UNAVAILABLE (0.1005ms)
+✔ FAL-12: switching models without an explicit designation is rejected (0.2162ms)
+✔ a well-formed plan passes validation and every completion condition has a named adjudicator (3.2775ms)
+✔ R07: an unregistered predicate is rejected before dispatch (0.4146ms)
+✔ R07: removing the required review predicate is rejected (0.259ms)
+✔ R07: replacing machine verification with model self-report is rejected (0.4241ms)
+✔ a role outside the allowed range is rejected (0.243ms)
+✔ a nonexistent role is rejected even when the range lists it (0.2348ms)
+✔ a plan budget beyond the scenario cap is rejected (0.2141ms)
+✔ a per-step budget beyond the plan budget is rejected (0.227ms)
+✔ a dependency cycle is rejected (0.2896ms)
+✔ a dependency pointing at a missing step is rejected (0.3148ms)
+✔ parseOrchestrationPlan rejects unknown keys, bad versions and duplicate step ids (1.745ms)
+✔ a revision without the current version reference is rejected (0.3807ms)
+✔ a revision without trigger observation or change reason is rejected (0.3349ms)
+✔ touching a started step is rejected (0.5099ms)
+✔ a valid revision bumps the version, points back at the parent and leaves the old plan untouched (0.4304ms)
+✔ an invalid reissue is allowed once and hits the reissue limit at two (0.2844ms)
+✔ oversized documents and oversized single lines are segmented under the segment strategy (0.4934ms)
+✔ the extract strategy switches to an extraction tool instead of reading everything (0.1733ms)
+✔ a compressed summary missing any mandatory item is rejected (0.4847ms)
+✔ 字段来源明确：给第一个获准抽取工具核验 (2.2349ms)
+✔ 别名冲突：允许数据库设计师时给出核对依据加会诊 (0.2419ms)
+✔ 别名冲突：无数据库设计师时只提出核对依据 (0.1356ms)
+✔ 来源未知：待补证，不给出任何工具或会诊 (0.1251ms)
+✔ 字段来源明确但没有获准抽取工具：落待补证 (0.1394ms)
+✔ 待补证建议不含工具或会诊字段 (0.1828ms)
+✔ 解析三种合法建议 (0.8132ms)
+✔ kind 与 target 不对应：抛 PROPOSAL_INVALID (0.7055ms)
+✔ 缺理由或缺预期观察：抛 PROPOSAL_INVALID (0.2275ms)
+✔ 未知键：抛 PROPOSAL_INVALID (0.2954ms)
+✔ 空对象与非法修订号：抛 PROPOSAL_INVALID (0.2106ms)
+✔ 全部合规：接受 (0.3687ms)
+✔ 计划修订过期：PROPOSAL_PLAN_REVISION_STALE (0.136ms)
+✔ 证据引用为空：PROPOSAL_EVIDENCE_MISSING（臆测不得替代操作） (0.1115ms)
+✔ 证据引用不存在：PROPOSAL_EVIDENCE_MISSING (0.0996ms)
+✔ 工具不在授权范围：PROPOSAL_TOOL_OUT_OF_SCOPE (0.1033ms)
+✔ 会诊角色不允许：PROPOSAL_CONSULT_ROLE_NOT_ALLOWED (0.0867ms)
+✔ 工具调用到场景上限：PROPOSAL_CAP_EXCEEDED (0.0924ms)
+✔ 会诊次数到场景上限：PROPOSAL_CAP_EXCEEDED (0.0943ms)
+✔ token 预算用尽：PROPOSAL_BUDGET_EXCEEDED (0.0773ms)
+✔ 次数未到上限但只剩一次额度：接受 (0.1055ms)
+✔ capability resolution is deterministic regardless of provider order (19.3369ms)
+✔ missing, conflicting, cyclic and version-mismatched providers fail at release time (8.3703ms)
+✔ v2 identity fixes descriptor and contract facts; a missing view is recorded as explicit null (0.9891ms)
+✔ plan contract formats are mutually exclusive at verification (2.7738ms)
+✔ three independent version axes assemble and each moves the plan identity (0.639ms)
+✔ 同一任务在三个档位下的记录互不相等，自治档位与并发随档位调整 (2.2211ms)
+✔ 档位未知时按初阶最保守处理并如实标未知 (0.2783ms)
+✔ 初阶要求独立复核、缺复核记缺口；场景有复核或资深不要求则无缺口 (0.1961ms)
+✔ 场景并发不是不小于 1 的整数即拒绝 (0.639ms)
+✔ 自治档位封顶按顺序表下标取较小者 (0.1733ms)
+✔ 部署策略可按档覆盖默认调整 (0.2001ms)
+✔ 判定结果与默认策略均深冻结不可变 (0.1296ms)
+✔ 分母未知：不显示百分比、比例为 null、就绪为假 (2.0319ms)
+✔ 分母已知：给出应收率与已查率并显示百分比 (0.2311ms)
+✔ 就绪条件带版本并出现在报告中 (0.1553ms)
+✔ 必需项不在未覆盖清单即视为满足 (0.1741ms)
+✔ 未覆盖又无例外：进入 unmet 并带原因，就绪为假 (0.3421ms)
+✔ 获准例外生效：未覆盖但已获准的必需项不阻塞就绪 (0.1614ms)
+✔ 分母已知但非正数：不显示百分比、比例为 null，分母仍算已知 (0.1323ms)
+✔ 头部租户突发占满队列时撤回仍入队，并在派发顺序上先于普通任务 (3.5621ms)
+✔ 降额（并发上限=1）时撤回优先于普通任务 (0.3535ms)
+✔ 连续 3 轮突发下撤回不被普通任务饿死 (3.338ms)
+✔ 没有撤回待办时预留槽不改变普通公平性：开关两种策略结果一致 (0.4166ms)
+✔ 关闭 reserveRecallSlot 后撤回按普通条目排队，不插队 (0.2553ms)
+✔ reserveRecallSlot 非布尔值抛 FAIR_QUEUE_POLICY_INVALID (0.6773ms)
+✔ 撤回通道经 delivery 入口导出：降额时入队即转成召回条目并优先派发 (0.3315ms)
+✔ 按程序引用命中：只列程序一致的交付物，matchedBy 记命中的程序引用 (7.401ms)
+✔ 按规则引用命中：缺陷规则与交付物规则列表相交即受影响 (10.3005ms)
+✔ 按环境版本命中：环境版本一致即受影响 (0.6417ms)
+✔ 缺陷给了某类引用而交付物该类无事实：交付 id 进 unknown，不猜测 (0.2259ms)
+✔ 交付物命中一类但另一类无事实：既受影响也进 unknown (0.2515ms)
+✔ 已撤回的交付物命中后仍列出且 alreadyWithdrawn 为 true (0.2711ms)
+✔ 多交付物的接收对象与受影响 Run 去重并按字典序排序 (0.2205ms)
+✔ 缺陷三类引用全空抛 RECALL_DEFECT_REF_EMPTY (0.7644ms)
+✔ 构建召回影响不改入参 (0.4967ms)
+✔ 程序与环境版本两侧带首尾空白仍判为命中，matchedBy 记去空白后的引用 (0.4223ms)
+✔ 规则引用重复给出只记一次命中，保持首次出现顺序 (0.2119ms)
+✔ each missing settlement fact maps to exactly its own gap (2.667ms)
+✔ a present but non-recomputable artifact manifest is still a gap (0.2271ms)
+✔ complete evidence settles FAILED automatically with the reconciled audit code (0.2999ms)
+✔ cancelRequested settles CANCELLED with the same audit code (0.1858ms)
+✔ redispatch is always none, whether settling automatically or escalating (0.2084ms)
+✔ insufficient evidence stays UNKNOWN with the full gap list (0.1594ms)
+✔ human decision cites exit reference and manifest digest with a gap-naming reason (0.2418ms)
+✔ with no evidence refs at all the human decision cites an empty list (0.169ms)
+✔ only UNKNOWN may be reconciled (0.8097ms)
+✔ 代次只增不减：每轮完整恢复推进一代，非 SERVING 不可再次开始 (2.1499ms)
+✔ 代次必须为非负整数 (0.306ms)
+✔ 未全部确认栅栏不能恢复服务；未知写入口被拒 (0.2828ms)
+✔ 外部结果未知不能恢复服务，核对完成且未知事项为零才恢复 (0.2429ms)
+✔ 旧代次回执只供对账，其余旧代次许可被拒 (0.2249ms)
+✔ 当前代次许可仅在 SERVING 放行，恢复中一律拒绝 (0.1982ms)
+✔ 旧备份不能覆盖新事实（NFR-04） (0.3542ms)
+✔ 外部结果未知不重派；旧代次与恢复中不重派，验权完成才准重派 (0.2223ms)
+✔ 三类动作效力不同：回退与迁移回退不阻断，普通与安全封禁阻断面不同 (2.2517ms)
+✔ 指针回滚不影响在途 Work：受影响的派发与放行仍放行（只改变新 Work 默认解析） (0.226ms)
+✔ 普通封禁阻断读取派发放行下载，不波及输入与回答 (0.2028ms)
+✔ 安全封禁再拒绝新增输入与交互回答；不受影响的请求放行 (0.1551ms)
+✔ 证据缺失记 UNKNOWN（禁止重派），null 先于 false 判定 (0.1863ms)
+✔ 三项全真才允许受控重试，任一为假继续扣住 (0.1304ms)
+✔ ORC-05 五级分类：severity 一一映射到裁决级别，未知级别报错 (2.6386ms)
+✔ ORC-05 阻断级：两轮内生产者自修且每轮新 Run，超轮次保留「未通过 QC」不交付 (0.4126ms)
+✔ ORC-05 重要级：数字数据管理负责人裁决，两轮不过取保守口径并标注 (0.1667ms)
+✔ ORC-05 供稿意见对立：上限 1 轮由负责人裁，超限两条意见都进 A1 决定包不静默择一 (0.1295ms)
+✔ ORC-05 僵局：换模型族的仲裁 Run 新 Run 起裁，仲裁轮次上限 1，仍不定转 A1 带双方证据 (0.1579ms)
+✔ ORC-05 同一发现反复出现：非僵局级别升级为僵局仲裁，仲裁轮次从 0 起算 (0.1337ms)
+✔ ORC-05 业务裁定：现任岗位的人以 A1 决定包处理，无轮次上限 (0.1176ms)
+✔ ORC-05 僵局仲裁只裁被指定的那一条发现，目标缺失报错 (0.2547ms)
+✔ ORC-05 返修请求：只含受影响行区间（重叠合并），新 Run 编号与被修 Run 不同 (0.731ms)
+✔ ORC-05 范围校验：未涉行与原版本一致放行，未涉行被改动抛 REPAIR_SCOPE_VIOLATION (0.5977ms)
+✔ ORC-05 修改说明绑定新修订；两轮仍不合格转裁决或保留「未通过」 (0.3478ms)
+✔ QCP-03: parseFinding 接受结构化发现并冻结，拒绝未知键、坏枚举与坏摘要 (3.0225ms)
+✔ QCP-03: 合成稿一处错误引用记 defect、另一处缺证降 unresolved，均绑定该候选修订 (2.3961ms)
+✔ QCP-03: 发现绑定修订与候选修订不一致即拒绝 (0.3424ms)
+✔ QCP-02: 复核视图剔除生产者推理字段并保留基准件 (0.5616ms)
+✔ QCP-02: 生产者视图不含基准件字段 (0.2966ms)
+✔ QCP-02: 发现回流生产者只带缺陷描述与定位，不带基准件引用与内容 (0.4228ms)
+✔ QCP-01: 复核 Run 计划生成独立身份、会话、绑定、可见输入、只读工具面与异族路由 (0.9704ms)
+✔ QCP-01: 复核者兼任本修订生产者或批准者被拒绝 (0.3469ms)
+✔ QCP-01: 与生产者同模型族需显式 waiver，放行后留痕 (0.2986ms)
+✔ QCP-07: 编造的输入与知识标识符各有一例被拦下 (0.8914ms)
+✔ QCP-07: 不在绑定、摘要过期、方法引为裁定、缺前提均拒 (0.4274ms)
+✔ QCP-07: 合格引用通过；连续两轮不合格判 calibration-failed 不交付 (0.2996ms)
+✔ returns null when the record does not reach the junior completion threshold (6.6644ms)
+✔ maps each boundary value to junior, senior or expert (0.3428ms)
+✔ uses the pre-registered thresholds and honours an explicit override (0.1851ms)
+✔ output domain equals the declared experience level set (16.299ms)
+✔ 凭据 actions 是发起人授权与角色工具面的交集 (3.2515ms)
+✔ 发起人没有的工具权限：角色卡列了也不进凭据，调用被拒 (0.6842ms)
+✔ 角色卡没有的工具：发起人有也不行（交集语义） (0.2315ms)
+✔ 交集为空时凭据不含任何工具 (0.2079ms)
+✔ 凭据可查发起人与角色两方来源 (0.2062ms)
+✔ 凭据签发后不可改，事后声明与篡改都改变不了有效凭据 (0.3794ms)
+✔ 凭据时效不能超过 Run 生命周期（runEndsAt） (0.1923ms)
+✔ 凭据时效不能超过 maxTtlMs (0.1628ms)
+✔ leaseEpoch 小于 1 或 runId/roleRef 缺失时签发无效 (0.3409ms)
+✔ 当前时间已过期的凭据校验失败 (0.3243ms)
+✔ 受众、runId、fencingToken、epoch、签名各自独立拒绝 (0.3307ms)
+✔ 数据可见面之外的范围读取被拒 (1.2417ms)
+✔ 同一 (runId, epoch) 的启动许可只能消费一次 (0.3904ms)
+✔ epoch 落后与已撤销的许可都被拒 (0.2108ms)
+✔ 许可登记的输入校验与未登记查询 (0.2666ms)
+✔ cancel before dispatch wins and dispatch cannot start afterwards (2.2757ms)
+✔ cancel after dispatch persists intent; completion is blocked until the launch is settled (0.4005ms)
+✔ completion requires every barrier fact and stale writers are rejected (0.3697ms)
+✔ fencing token must strictly increase per run (0.2272ms)
+✔ a persisted snapshot can be restored and continues with the same revision (1.0987ms)
+✔ A1 candidates are never selected even when the level rate selects everything (2.3011ms)
+✔ rate 0 selects only forced candidates, rate 1 selects every A2/A3 candidate (0.4711ms)
+✔ selection is deterministic and independent of input order (0.5334ms)
+✔ unusually high approval rate forces selection and wins over short review (0.2446ms)
+✔ unusually short review forces selection only below the threshold (0.2335ms)
+✔ policy parsing rejects a missing or empty seed and an out-of-range rate (1.5895ms)
+✔ downgradeOneLevel steps A3 to A0 and keeps A0 (0.179ms)
+✔ misjudgment plan covers package, suspension, rollback, downgrade and the learning case (0.3477ms)
+✔ FAL-11 中心号-受试者号被拦下：停步、隔离、告警数据保护负责人（A0）、不写产物与知识 (1.9217ms)
+✔ FAL-11 字母前缀编号被拦下：处置字段齐全且告警审计各一条 (0.3874ms)
+✔ FAL-11 日期加特征组合被拦下：隔离片段不落产物与知识 (0.4947ms)
+✔ FAL-11 无受试者级形态的文本放行：clean 为 true，无处置对象 (1.0047ms)
+✔ relaxes one level within the action range when completed and corrected-rate thresholds are met (2.3862ms)
+✔ tightens one level when the corrected rate reaches the tighten threshold (0.272ms)
+✔ never relaxes past the tenant cap (0.1642ms)
+✔ resets to the base level after a validator or model-routing change (0.1564ms)
+✔ counts only control-plane, validation-receipt and human-correction sources (0.3871ms)
+✔ returns null for ratios with a zero denominator and real values for all four metrics (0.1587ms)
+✔ rejects threshold edits from a role other than the named administrator (0.7075ms)
+✔ 交互与批处理各自排队：批处理满载不占用交互容量 (3.4949ms)
+✔ 同类别内按租户轮转，不让大租户一次占满并发槽 (0.5616ms)
+✔ 单租户在途上限让同租户后续条目等待前一条完成 (0.4042ms)
+✔ p95 等待按最近秩计算，饿死率按阈值与未派发计数 (0.3622ms)
+✔ token 预算耗尽后停止派发，未派发条目标 TOKEN_BUDGET (5.3033ms)
+✔ 窗口结束即停止派发，未派发条目标注真实阻塞原因 (6.8551ms)
+✔ 分租户指标按租户汇总，无样本时为 null 不补零 (4.3343ms)
+✔ 同样输入两次输出完全相同，且不改入参 (0.5333ms)
+✔ 非法容量或条目抛 WORKLOAD_QUEUE_INPUT_INVALID (4.8535ms)
+ℹ tests 377
+ℹ suites 0
+ℹ pass 377
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11862.9042
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-runtime@0.1.0 build
+> node build.mjs
+
+Platform runtime bundle built.
+== START @ec-clinical/plugin-client-common (npm run verify) ==
+== DONE @ec-clinical/platform-viz (exit 0, 0m35s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 verify
+> npm run typecheck && npm run build && npm run test
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 build
+> tsc -p tsconfig.build.json
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 test
+> tsx --test tests/*.test.ts
+
+✔ passes when every item renders data and layout is clean (3.5381ms)
+✔ fails on a blank item and names it (1.2169ms)
+✔ fails on overlapping items (0.5308ms)
+✔ pending design pairs keep the result from passing (0.6668ms)
+✔ acceptance digest follows the configuration, not the render (0.646ms)
+✔ session, execution and attempt isolation survives sequential and concurrent same-name writes (624.9863ms)
+✔ rejects forged capabilities, traversal, Windows devices and alternate streams (29.4334ms)
+✔ pre-aborted artifact writes preserve reason and create nothing (36.4739ms)
+✔ P02: store bundles and all delivery bytes exclude unreferenced datasets (16.1582ms)
+✔ P02: direct delivery callers also get a minimal dependency closure (10.1907ms)
+✔ P02: shared dependencies are included exactly once (8.7162ms)
+✔ P02: a missing dependency fails before any delivery content is produced (1.0489ms)
+✔ P06: unknown chart type preserves all existing state (26.8361ms)
+✔ P06: missing dataset preserves all existing state (1.1032ms)
+✔ P06: missing layout reference preserves all existing state (5.842ms)
+✔ P06: rejected candidate build preserves existing page and digest (1.0119ms)
+✔ seals snapshot, page and acceptance with per-file digests (630.6476ms)
+✔ re-sealing the same configuration yields identical file digests (1575.3377ms)
+✔ a failing page is refused: nothing is sealed and DELIVERY_ACCEPTANCE_REQUIRED is reported (22.6359ms)
+✔ delivery content is deterministic for the same bundle (26.9288ms)
+✔ actual primary page is the returned, hashed file; manifest excludes only itself (1129.4903ms)
+✔ same page and execution, concurrent sessions all preserve history (1545.5656ms)
+✔ pending pairs are refused at seal time (DELIVERY_ACCEPTANCE_REQUIRED) (19.5901ms)
+✔ page IDs never enter filesystem paths; primary names and root mismatch are rejected (117.8102ms)
+✔ injected failure before-write snapshot.json never publishes or changes history (227.8479ms)
+✔ injected failure after-write snapshot.json never publishes or changes history (267.9218ms)
+✔ injected failure before-write page.html never publishes or changes history (266.244ms)
+✔ injected failure after-write page.html never publishes or changes history (149.6309ms)
+✔ injected failure before-write acceptance.json never publishes or changes history (114.5099ms)
+✔ injected failure after-write acceptance.json never publishes or changes history (260.488ms)
+✔ injected failure before-write manifest.json never publishes or changes history (324.0519ms)
+✔ injected failure after-write manifest.json never publishes or changes history (157.8737ms)
+✔ injected before-verify error does not publish (116.9569ms)
+✔ injected before-publish error does not publish (183.9791ms)
+✔ cancellation at before-write retains only private staging (68.4906ms)
+✔ cancellation at after-write retains only private staging (66.6676ms)
+✔ cancellation at before-verify retains only private staging (55.3933ms)
+✔ cancellation at before-publish retains only private staging (182.2477ms)
+✔ pre-aborted sealing creates nothing, aborted verification fails, post-commit cancellation keeps history (86.1206ms)
+✔ staged corruption is caught before publication (218.9256ms)
+✔ exclusive filesystem write rejects existing snapshot.json (56.1692ms)
+✔ exclusive filesystem write rejects existing page.html (60.9387ms)
+✔ exclusive filesystem write rejects existing acceptance.json (106.243ms)
+✔ exclusive filesystem write rejects existing manifest.json (110.5006ms)
+✔ actual commit rename failure retains unpublished complete staging (172.6724ms)
+✔ initial directory I/O failure propagates without publishing (33.1739ms)
+✔ verification rejects missing (107.4278ms)
+✔ verification rejects extra (222.2422ms)
+✔ verification rejects manifest-path (188.3205ms)
+✔ verification rejects duplicate (222.8072ms)
+✔ verification rejects metadata (167.0462ms)
+✔ verification rejects directory (158.4864ms)
+✔ verification rejects hardlink (252.0692ms)
+✔ numeric label text becomes {c} (1.7074ms)
+✔ text label becomes data names with {b} (2.3632ms)
+✔ unreliable label text is skipped instead of baked (0.245ms)
+✔ heatmap items keep itemStyle and take the label from raw (0.3696ms)
+✔ heatmap without visualMap gets a minimal mapping (0.2747ms)
+✔ object items prefer the computed label text (0.1788ms)
+✔ compile keeps design order and reports unsupported types (0.6323ms)
+﹣ extracts runtime options in DOM order (0.9864ms) # DM_VIZ_CHROME not set
+﹣ self-authored design page matches the configured bundle 100% (0.1535ms) # DM_VIZ_CHROME / DM_VIZ_ECHARTS not set
+✔ notes shift the grid and add graphic texts (2.7665ms)
+✔ applying twice does not stack reserves or duplicate texts (0.5061ms)
+✔ cards without notes are returned unchanged (0.1776ms)
+✔ identical options produce no diffs (2.3715ms)
+✔ detects data differences (0.3741ms)
+✔ detects series count and type differences (0.3788ms)
+✔ detects category axis orientation and values (0.2919ms)
+✔ ignores ECharts default palette but compares explicit colors (0.3553ms)
+✔ compares pie slices by name and value (0.2149ms)
+✔ pairs charts in order and marks match, diff and pending (4.5266ms)
+✔ wide form builds one series per value slot with SUM (4.3288ms)
+✔ stacked preset sets stack on every series (1.9489ms)
+✔ long form splits series by the series column (7.7124ms)
+✔ aggregate AVG and COUNT follow the declared aggregate (0.5702ms)
+✔ heatmap builds triple coordinates (0.6646ms)
+✔ boxplot consumes five numeric columns (0.4734ms)
+✔ sankey builds nodes and links (0.53ms)
+✔ scatter skips rows with a missing coordinate and groups by series column (0.4683ms)
+✔ cards and table produce non-chart models (0.7813ms)
+✔ style keys change the option without touching data (0.5905ms)
+✔ itemColors colors a single series per category (0.2953ms)
+✔ baked specs return their own option and count points (0.2101ms)
+✔ empty data yields zero points (0.1362ms)
+✔ P1 page: 14 charts across 12+ types with a divider (9.4421ms)
+✔ P1 page passes config-level acceptance with zero failures (1.8483ms)
+✔ P1 page renders deterministically (51.6218ms)
+✔ password encryption matches CryptoJS AES-CFB (3.5445ms)
+✔ client logs in, prepares dataset, type, config and layout through HTTP (218.433ms)
+✔ participant profile scope saves type=2 config with patient slot and type=2 layout (51.5252ms)
+✔ config save validation failure (10014) surfaces instead of silently passing (36.9795ms)
+✔ NoDataTheChart (sql yields no rows) surfaces as RBQM_CONFIG_NODATA (38.1642ms)
+✔ saveConfig rerun updates the existing config in place (detail + overwrite by id) (58.243ms)
+✔ executeDiagramsSql populates patient registry and surfaces backend rejection (77.7782ms)
+✔ missing patient column is reported, not silently omitted (38.7013ms)
+✔ upload success requires Operation Successful and carries the xlsx filename (62.024ms)
+✔ upload session kick (10001) triggers relogin and retries once (88.5973ms)
+✔ upload that lands in another study is reported, not silently accepted (6080.8844ms)
+✔ import processing failure (fileStatus=5) surfaces with the backend reason (66.1073ms)
+✔ upload catch-all rejection surfaces instead of silently passing (20.2632ms)
+✔ PP type declares the participant slot; multi-number scope maps every value column (66.2702ms)
+✔ registry write uses saveDiagramsData (persisting), not the preview endpoint (66.3186ms)
+✔ buildModel resolves every item kind (8.22ms)
+✔ renderHtml contains each title and the chart mount point (32.1875ms)
+✔ REG/ECharts：默认内联随包本地固定版本，页面不发 CDN 出站请求 (4.4111ms)
+✔ renderHtml escapes markup in titles and payload (9.1408ms)
+✔ renderHtml escapes markup inside the embedded option payload (5.0192ms)
+✔ escapeHtml covers the five markup characters (0.1738ms)
+✔ the inline render shell parses as JavaScript (113.3118ms)
+✔ accepts a valid bundle (2.8791ms)
+✔ rejects a text column bound to SUM (0.53ms)
+✔ allows COUNT on a text column (0.1997ms)
+✔ requires an option for baked specs (0.3052ms)
+✔ rejects unknown chart types (0.1941ms)
+✔ allows a table without slots (0.1934ms)
+✔ reports duplicate layout keys (0.3732ms)
+✔ reports overlap, out-of-grid and orphans (0.2445ms)
+✔ orders items by row, column and key (1.0723ms)
+✔ page digest ignores object key order (0.815ms)
+✔ infers column types from actual values (14.41ms)
+✔ de-duplicates repeated headers and treats blanks as null (0.3713ms)
+✔ explicit column type overrides inference (0.2557ms)
+✔ rejects sheets beyond the row limit (0.7249ms)
+✔ reads a real xlsx workbook through platform-workbook (106.1225ms)
+✔ a text column bound to SUM is rejected with a locatable error (44.8243ms)
+ℹ tests 126
+ℹ suites 0
+ℹ pass 124
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 12765.4378
+== START @ec-clinical/dsh-dm-dvp (npm run verify) ==
+== DONE @ec-clinical/platform-workbook (exit 0, 0m15s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 verify
+> npm run typecheck && npm run build && npm run test
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 build
+> tsc -p tsconfig.build.json
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 test
+> node node_modules/tsx/dist/cli.mjs --test tests/*.test.ts
+
+✔ rejects path traversal entry (zip-slip) (19.3355ms)
+✔ rejects absolute path entry (10.4938ms)
+✔ rejects windows drive-letter entry (1.5467ms)
+✔ rejects encrypted entry (0.8957ms)
+✔ rejects vbaProject.bin (macro) (1.301ms)
+✔ rejects archive larger than MAX_ARCHIVE (0.8525ms)
+✔ rejects non-zip buffer (1.046ms)
+✔ rejects duplicate entry names (case-insensitive) (1.411ms)
+✔ opens a minimal valid workbook and lists sheets (16.3519ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1800.8506
+== START @ec-clinical/dsh-dm-listing (npm run verify) ==
+== DONE @ec-clinical/plugin-client-common (exit 0, 0m15s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/plugin-client-common@0.1.0 verify
+> npm run typecheck && npm run build && tsx --test tests/*.test.ts
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/plugin-client-common@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/plugin-client-common@0.1.0 build
+> node build.mjs
+
+Plugin client common bundle built.
+✔ without a bound application the entry shows (1.2026ms)
+✔ a conversation bound to this application (any release) keeps the entry (0.1879ms)
+✔ a conversation bound to another application hides the entry (0.1357ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1376.1812
+== START @ec-clinical/dsh-dm-participants (npm run verify) ==
+== DONE @ec-clinical/platform-workbench (exit 0, 0m54s) ==
+✔ run state labels are honest for unknown or missing states (0.1494ms)
+✔ byte formatting never invents a size (0.1878ms)
+✔ activity labels are derived from a recorded time, never invented for a missing one (4.8704ms)
+✔ tile monograms come from the title itself and never render an empty tile (0.4614ms)
+✔ only recorded run states get a health colour (0.1911ms)
+✔ queue search covers title, project and application, case-insensitively (15.4774ms)
+✔ the state filter separates archived work without losing it (0.5229ms)
+✔ recent order puts unrecorded activity last; title and project orders are stable (0.3779ms)
+✔ publish keeps the snapshot reference until something really changes (1.449ms)
+✔ the command bus runs only while a handler is mounted (1.0864ms)
+✔ each subscriber sees every notification and unsubscribe is isolated (0.2212ms)
+✔ history 0: count and completeness are honest (2.3211ms)
+✔ history 50: count and completeness are honest (0.8549ms)
+✔ history 127: count and completeness are honest (0.728ms)
+✔ unknown totals remain unknown; full pages are not declared complete (0.4902ms)
+✔ an append between descending offset pages triggers a fresh prefix, without missing or duplicate rows (0.9275ms)
+✔ continuous appends fail in bounded attempts rather than claiming completeness (0.8728ms)
+✔ duplicate rows in a stable-looking prefix cannot establish completeness (0.1874ms)
+✔ page failures are surfaced for explicit retry (0.2216ms)
+✔ an aborted old run cannot publish even when transport ignores abort (0.4635ms)
+✔ F05: returning to the conversation invalidates every in-flight run open (1.4455ms)
+✔ F06: a run switch withdraws the previous run view at start and on failure (1.5955ms)
+✔ F07: live events and polling both re-read pending questions (0.3488ms)
+✔ subagent-origin and blank sessions are not continuable conversations (2.1984ms)
+✔ a missing summary row is skipped instead of painting an empty conversation (0.2348ms)
+✔ an unchanged row keeps its object across a whole-catalogue re-projection (0.3271ms)
+✔ only the row that actually changed gets a new object (0.2359ms)
+✔ a cwd appearing or disappearing is a change, an equal cwd is not (0.1836ms)
+✔ status and keyword filters combine and never mutate the input rows (0.4384ms)
+✔ title sort is locale-aware and leaves the input array in place (40.5274ms)
+✔ a run with a recorded native session id is bound to that exact session (2.1329ms)
+✔ a run without a native session id is honestly unavailable — never a blank/fabricated chat (0.3463ms)
+✔ a failed retain is classified into a stable code (unknown/cross-home, released, other) (0.2457ms)
+✔ the run view shows a stable notice, commits nothing on failure and never adopts a substitute (10.5688ms)
+✔ the way back is one synchronous retain → adopt → clear batch; a superseded run swap commits nothing (17.9856ms)
+✔ the Work session slot has one page-level writer; the run view never writes it (no dual owner) (18.7085ms)
+✔ the same Work is auto-bound at most once; an existing binding is never silently re-created (22.71ms)
+✔ UNKNOWN and REJECTED receipts are surfaced honestly and never re-sent (0.8997ms)
+✔ the observer reconciles durable records idempotently and never blocks or replays a live submit (16.4143ms)
+✔ runs and artifacts come only from the server; a withheld (cross-project) result renders empty, never fabricated (35.4887ms)
+✔ 列表渲染：每个样本一行，来源/原因/状态按控制面取值显示 (456.2149ms)
+✔ 筛选参数：默认不带筛选，选择后按 state/sourceKind 重新读取 (130.5531ms)
+✔ 影响范围：点行展开该样本的运行与交付包，state 原样显示，空工作号如实标注 (67.4725ms)
+✔ 拒绝态：平台拒绝码映射为拒绝文案，页面保留失败态且不画样本 (53.9511ms)
+✔ 影响范围读取失败时给出拒绝文案，不把空表画成「没有受影响」 (45.2281ms)
+✔ 不出现结论性字样，也不提供任何裁决或处置入口 (39.9459ms)
+✔ a new native message is recorded, acknowledged with its seq and consumed once (2.4929ms)
+✔ a repeated live event converges on the consumed record instead of recording twice (0.2474ms)
+✔ a reload resumes an intent left RECORDED or ACCEPTED by a crash (0.2621ms)
+✔ an UNKNOWN receipt is never automatically replayed (0.761ms)
+✔ a control-plane failure is surfaced, not converted into a success (1.0103ms)
+✔ 项目端点：清单与详情走 GET，登记走 POST 且母本摘要随登记体提交 (3.3364ms)
+✔ 基线端点：首冻与重算分两个路径，请求体都带九项基线 (0.6018ms)
+✔ 项目状态迁移带目标状态与读取时的修订号 (0.2586ms)
+✔ 轮次端点：清单按 projectId 过滤，详情与各写操作的路径与请求体一一对应 (0.7372ms)
+✔ 臂端点：计划、绑定、评分与增量各走一条路径，绑定体不夹带修订号 (0.5288ms)
+✔ 修订号过期与记录缺失按控制面码透出，不被吞成成功 (0.92ms)
+✔ 写失败判定：过期修订号单独成态，其他错误原样保留 code 与 detail (0.4039ms)
+✔ 绑定入参整形：五项冻结指纹必填，快照只在给出内容时带上 (0.3723ms)
+✔ 评分体整形：空值留 null 不伪装 0，空指标名丢弃 (0.3162ms)
+✔ 轮次事实：按台账验收键（structure / published）组装前置闸输入 (0.5318ms)
+✔ 训练页已登记进视图清单、可深链页与侧栏导航 (183.3018ms)
+✔ 训练页文案中英文齐备，且与面板实际使用的键一致 (138.3795ms)
+✔ 首冻入口可达：REGISTERED + baselineVersion=1 给「冻结基线」并调首冻端点 (8599.0969ms)
+✔ 已冻结项目给「重算基线另起新列」并调重算端点 (363.7422ms)
+✔ U-01：缺任一必填项不能提交且逐条枚举；齐全可提交 (2.3843ms)
+✔ U-02：九项缺一不可冻结；冻结后 onlyEntry=recompute-new-column（无原地改值） (0.3962ms)
+✔ U-03：R1 前置闸缺失逐条枚举；R5 需发布+H-06/H-07/H-09；暂停项目禁推进 (0.4146ms)
+✔ U-03：R4 闸要分类 100%；R3 闸要过程审计先出 (0.2068ms)
+✔ U-04：覆盖率 <100% 关轮禁用；100% 放行 (0.2018ms)
+✔ U-05：候选恒「候选（未验证）」；撤回且被 Run 引用显「引用已撤回」 (0.2003ms)
+✔ U-06：边界未生效/门未过/阈值未签署任一 → 恒「候选/参考」；全过才到「达标（待签署确认）」 (0.3117ms)
+✔ WB-07 UNKNOWN usage renders every value as null, never as 0 (6.1628ms)
+✔ WB-07 REPORTED usage keeps the reported numbers as they are (0.5162ms)
+✔ WB-07 PARTIAL usage with no totals stays unknown instead of showing zeros (0.6381ms)
+✔ WB-07 a model without a recorded version keeps null, and the diagnosis maps all three dimensions (0.4427ms)
+✔ page styles are scoped and never modify the native shell globally (57.5748ms)
+✔ page styles use host design tokens with readable fallbacks (0.3622ms)
+✔ keyboard focus, narrow layout, dark theme, compact density and reduced motion are explicit (0.4661ms)
+✔ the concept draft surfaces are present in the page stylesheet (0.4265ms)
+✔ text token pairs meet WCAG AA contrast (4.5:1) in light and dark themes (E4-4) (3.3581ms)
+✔ keyboard path: skip link and palette focus affordances exist in the page source (E4-4) (79.7242ms)
+✔ the center is one native Chat stream whose session follows the rail run selection (45.5847ms)
+✔ the desk index add button dispatches the global create intent from the session desk too (46.0449ms)
+✔ the desk index header renders real DOM text, not injected pseudo-element labels (53.4794ms)
+✔ the create wizard closes on every navigation away from the works-home coordinate (108.0069ms)
+✔ the 2026-11-17 experience pass surfaces are present and scoped (0.4677ms)
+✔ the console gives the native thread a bounded height instead of growing the page (0.7266ms)
+✔ dark theme re-inks filled buttons after the generic outline rule (0.149ms)
+✔ the desk shell surfaces are present and scoped (0.4534ms)
+✔ the temporary desk panel is an overlay inside the desk root, never fixed (0.5624ms)
+✔ the desk index previews a Work without opening, binding or running it (34.0581ms)
+✔ the desk width contract lives in container queries, not JS width state (0.6825ms)
+✔ the session desk carries the index and the materials rail as shell geometry only (3.2449ms)
+✔ the desk grid declares its columns once — no later rule may override the narrow fallback (7.2263ms)
+✔ the work-materials rail stays reachable at every width (5.2517ms)
+✔ no text is set below the 12px floor (CJK needs it; the floor was 8–11.5px) (0.9139ms)
+✔ the collapsed rail carries icons, tooltips and a pending badge — never text labels (2.4141ms)
+✔ the work index mounts once — the desk grid places it, only the overlay adds a copy (32.6783ms)
+✔ a Work without a run shows an honest activity empty state, never a permanent loading line (98.5065ms)
+✔ index row chips follow the interface language (79.8913ms)
+✔ run history is collapsed by default; stop/retry live behind a more menu (38.5567ms)
+✔ a missing execution domain surfaces an explicit registration entry, never a silent return (16.6747ms)
+✔ WB-01: the plan activity view shows goals, plan versions with trigger evidence and separates the two evidence origins (2.7968ms)
+✔ WB-01: raw thinking, restricted baselines and other subjects credentials never enter the output (0.279ms)
+✔ WB-01: details are trimmed by viewer role and project permissions and listed in removedKeys (0.2931ms)
+✔ WB-01: a targeted self-repair produces a new artifact version reachable from the old one (0.1984ms)
+✔ WB-03: coverage matrix shows active/candidate bases, validators and blank cells across the four dimensions (0.6825ms)
+✔ WB-03: a zero-denominator cell is shown as not-estimable and never counted (0.2509ms)
+✔ WB-03: the profile panel shows fields with confidence and evidence location; low confidence displays pending confirmation (0.3989ms)
+✔ PRJ-07: the phase view carries source and location; a missing source stays unknown (0.2032ms)
+✔ PRJ-07: switching projects keeps every in-flight run bound to its original project (0.4097ms)
+✔ WB-04/ORC-02: reassign applies only to not-started steps and reconciles with the audit summary (0.6567ms)
+✔ WB-04/ORC-02: a reassign touching a queued or running step is refused and those steps stay untouched (0.2422ms)
+✔ WB-04/ORC-02: a stale expected plan revision conflicts and nothing changes (0.1284ms)
+✔ WB-04: a change referencing an unknown step is refused as STEP_NOT_FOUND (0.0983ms)
+✔ WB-04: duplicate changes for one step keep the last target with a single audit entry (0.1936ms)
+✔ I18-01/NFR-10: every new plan/profile/coverage copy key exists in both zh and en (0.1657ms)
+✔ WB-08: all six execution-environment items are shown when recorded (2.2922ms)
+✔ WB-08: the execution directory is its own field, distinct from location and the work directory (0.252ms)
+✔ WB-08: any missing execution-environment item is honestly null, not fabricated (0.3768ms)
+✔ WB-08: client-supplied paths are display-only — no authorization verdict exists (0.3346ms)
+✔ KNW-17: a citation with all four elements is complete and every element is known (0.3271ms)
+✔ KNW-17: each missing citation element is honestly unknown and breaks completeness (0.2442ms)
+✔ WB-02: each of the four issue categories resolves to its own owning side and owner (0.257ms)
+✔ WB-02: only business-review tier A1 reaches the human to-do list (0.2156ms)
+✔ WB-02: answering is protected by revision — stale submissions conflict, current ones apply (0.8333ms)
+✔ MDL-01: the four model-route states are distinguishable and empty facts stay unknown (0.3927ms)
+✔ I18-01/NFR-10: every view-model string key exists in both zh and en with no strays (0.4082ms)
+✔ I18-01/NFR-10: every view field, issue category and route state has a copy key (0.3322ms)
+✔ I18-01/NFR-10: a missing entry falls back to the other language and is marked (0.2123ms)
+✔ WB-01: a server-trimmed plan-activity payload is displayed as-is — the client never trims twice (0.5334ms)
+✔ I18-01: role and scenario labels exist in both languages and a missing entry falls back to the id, marked (0.4174ms)
+✔ a written coordinate reads back field for field (16.8587ms)
+✔ a partial coordinate keeps absent fields absent (0.2584ms)
+✔ unknown fields, empty strings and malformed JSON read as nothing saved (0.3823ms)
+✔ clear removes the coordinate and missing storage reads as nothing saved (0.1965ms)
+✔ invalid restoration clears storage and replaces the URL without adding history (0.4915ms)
+✔ a storage-restricted shell degrades to in-memory only instead of throwing (0.2542ms)
+✔ deep-link hashes round-trip the view coordinate (ids only, never a grant) (0.3492ms)
+✔ deep-link hashes encode ids and refuse unknown or malformed links (0.1927ms)
+✔ the primary view key ignores the focused run so focus changes replace history (0.2094ms)
+✔ coordinateFor names exactly one open target, in the same shape the mirror persists (0.439ms)
+✔ an archived #/work deep link is a canonicalisation of its #/detail coordinate, not a navigation (0.2807ms)
+✔ WB-01: six overview sections keep a fixed order and aggregate the recorded facts (2.6086ms)
+✔ WB-01: a section with no recorded fact stays empty instead of inventing a summary (0.3044ms)
+✔ WB-01: evidence keeps its origin and a missing trigger evidence is not fabricated (0.2611ms)
+✔ WB-08: an unavailable execution-environment route is reported as not provided, not unknown data (0.3453ms)
+✔ I18-02: region residency shows unknown for every missing fact and never infers residency (0.29ms)
+✔ NFR-10: every copy key added by the WB-01/WB-08/I18-02 cluster is bilingual (20.6998ms)
+✔ WB-08 / I18-02: the api reports a 404 route as null and keeps other failures loud (1.6661ms)
+✔ WB-08: a provided execution-environment route is parsed for the block (0.4111ms)
+✔ the global search palette excludes both its backdrop and its dialog box (8.2193ms)
+✔ the desk panel dialog and the desk tools menu exclude their visible boxes (1.1265ms)
+✔ the desk filter panel excludes its visible box (0.6ms)
+✔ the sidebar is drag-excluded only while it is the modal drawer (0.6293ms)
+✔ the built client bundle carries the exclusion attribute (5.5847ms)
+✔ getWork reads the Work itself and keeps revision/assignee as reported (2.1114ms)
+✔ assignWork posts the assignee together with the expected revision (2.8959ms)
+✔ updateWork patches only the edited fields with the expected revision (0.4876ms)
+✔ workComments asks for the newest 100 by default and addWorkComment posts the text (0.6374ms)
+✔ a stale revision surfaces as WORK_REVISION_STALE instead of a silent success (0.8147ms)
+✔ the query carries an assignee filter only when one is chosen (0.7657ms)
+✔ writeFailure separates a stale revision from every other failure (23.8075ms)
+✔ revisionOf never invents a revision the read did not report (0.3277ms)
+✔ mergeWork keeps fields the write response omitted and honours an explicit null assignee (10.2247ms)
+✔ commentRows marks edited and withdrawn comments and keeps the server order (0.4255ms)
+✔ appendComment de-duplicates by commentId and orders by createdAt (0.4423ms)
+✔ editRequest sends only changed fields, refuses an empty title and an unknown revision (0.3373ms)
+✔ assignRequest trims the input and turns an empty value into an explicit unassign (0.1229ms)
+✔ a complete work context parses and resolves to its bound native session (2.3286ms)
+✔ an unbound work is an honest needs-binding, never a silent new session (0.3419ms)
+✔ an unbound work without a workspace explains the space gap (0.2193ms)
+✔ a deep link is usable only when it names this work's own bound session (0.208ms)
+✔ a malformed payload is refused rather than coerced (1.0731ms)
+✔ binding picks a healthy local domain, never an invented id (0.3489ms)
+✔ binding carries the real session id and the context release digest (0.4931ms)
+✔ WB-10 a missing or unreported facet dimension yields an empty option list (1.9098ms)
+✔ WB-10 facet options keep the reported key and count verbatim (0.4575ms)
+✔ WB-10 the list query carries only non-empty filters (0.3132ms)
+✔ WB-10 the list query uses the work-list parameter names for every dimension (0.2573ms)
+✔ WB-10 the all-states view sends no state parameter (0.1629ms)
+✔ WB-10 the list query carries the workspace only when one is chosen (0.1734ms)
+✔ WB-10 workspace facet options keep the reported buckets and their labels (0.1942ms)
+✔ recent order groups by the local day boundary into 今天 / 更早 (2.6348ms)
+✔ rows without a usable updatedAt keep an unlabelled trailing section — no invented time (0.3476ms)
+✔ an empty result has no sections and the English locale labels the same groups (0.2465ms)
+✔ row time labels: clock today, weekday within the week, date beyond, nothing when unrecorded (0.3897ms)
+✔ preview selection keeps a still-visible selection before priority and first row (0.234ms)
+✔ row state: the latest known run wins, archive and no-run stay muted (0.4551ms)
+✔ the works query carries the chosen batch alongside the other filters (1.9504ms)
+✔ an omitted or empty batch leaves the batch parameter out of the URL (0.3599ms)
+ℹ tests 422
+ℹ suites 0
+ℹ pass 422
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20092.543
+== START @ec-clinical/dsh-dm-viz (npm run verify) ==
+== DONE @ec-clinical/dsh-dm-viz (exit 0, 1m52s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 verify
+> npm run typecheck && npm run test && npm run build
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 test
+> tsx --test tests/*.test.ts
+
+✔ P03: identical page IDs in two host sessions never overwrite or cross content (1692.4922ms)
+✔ P06: a failed dm_viz_build leaves every visible page fact unchanged (196.8989ms)
+✔ central option draws every theme and KPI card (47.1122ms)
+✔ central option draws one card rectangle per theme and KPI (0.61ms)
+✔ central option scales horizontal geometry to canvas width (0.4468ms)
+✔ text width estimate grows with length and weight (0.1584ms)
+✔ window chart becomes range bars plus confirmed scatter (2.2186ms)
+✔ custom series never survives the rebuild (1.5437ms)
+✔ error-bar chart keeps interval bounds as markLine segments (0.264ms)
+✔ b11p2 splits temperature bands into uniform-color series instead of per-point colors (0.3473ms)
+✔ b11p2 neutralizes leftover piecewise visualMap so it cannot swallow band colors (0.3685ms)
+✔ b11p2 normalizes xAxis and guards value axis against alignAxisType (0.3248ms)
+✔ unsupported card is refused instead of silently dropped (0.6262ms)
+✔ line option: primitives → axis + named series replacement with seed rows (11.1711ms)
+✔ pie option: {name,value} points → categoryValue shape with axis off (0.4367ms)
+✔ unnamed pie series: measure name VALUE is synthesized on the option and header (0.3519ms)
+✔ bar option with {value,itemStyle} per-point objects: axis categories + plain series entry (0.2927ms)
+✔ helper pie series keeps its __ name and stays out of the dataset (0.1806ms)
+✔ helper series and unmappable pair data are skipped; none left → not dynamic (0.2103ms)
+✔ renderer contract round-trip: seed rows → fake item → wanted series receive original data (0.3326ms)
+✔ buildDynamicXlsx + configFieldList produce dataset artifacts (1.5067ms)
+✔ unnamed non-pie series get synthesized VALUE names written back (72.3575ms)
+✔ null missing points are tolerated and carried into seed rows (4.1318ms)
+✔ category axis length wins over shorter series; tails null-filled (0.3015ms)
+✔ P07: dm_viz_methods unexpected Error becomes sanitized isError (177.8007ms)
+✔ P07: dm_viz_methods non-Error thrown value becomes sanitized isError (111.3756ms)
+✔ P07: dm_viz_methods AbortError during execution retains host cancellation identity (17.8756ms)
+✔ P07: dm_viz_methods ASK_ABORTED during execution retains host cancellation identity (15.4929ms)
+✔ P07: pre-cancelled dm_viz_methods never enters the dependency (162.6268ms)
+✔ P07 host: real missing workbook I/O is sanitized isError (110.7777ms)
+✔ P07 host: real artifact mkdir failure (not permission simulation) (319.0799ms)
+✔ P07 host: real permission-denied artifact write (1760.4942ms)
+✔ P07 host: legitimate pending acceptance is business output, not isError (73.471ms)
+✔ no source imports another plugin or its package (9.4478ms)
+✔ manifest declares the plugin name and the workbook reader runtime dependencies (0.8724ms)
+✔ D2: dm_viz_plan parse failure keeps the structured envelope free of raw input (135.8449ms)
+✔ D2: dm_viz_define_dataset parse failure never echoes raw input at the host boundary (13.4491ms)
+✔ D2: no-detail VizError still renders message equal to its code (10.625ms)
+✔ F4 学习全链（PG 权威库）：个案→提案（含反例）→drain 激活→采用门→发布绑定→检索采用→使用账→撤回→租户隔离 (20029.6784ms)
+✔ validate tool is registered with knowledgeId/revision/validatorId required (17973.6286ms)
+✔ registered suite runs via the tool into a self-check receipt; state stays CANDIDATE (12613.1397ms)
+✔ subset selection runs only the selected registered cases (14886.8659ms)
+✔ foreign case ids are rejected before running anything (14316.6325ms)
+✔ unregistered validator target is rejected (18993.0033ms)
+✔ non-CANDIDATE records are refused: the model can trigger but never re-activate (13440.9233ms)
+✔ acceptance suite cases reproduce expected outcomes: positive, negative, boundary (8.4705ms)
+✔ pending pair never defaults to pass: the negative case fails acceptance (0.8564ms)
+✔ boundary keeps diff pairs non-blocking while pending still blocks (1.0895ms)
+✔ suite targets acceptance-topic seeds with catalogue topics and digest-bound coverage (0.5044ms)
+✔ viz seeds import as CANDIDATE with the installed checker and every topic resolves by keyword (23189.4135ms)
+✔ manifest matches the registered seeds, topics and every registered business tool (1.4974ms)
+✔ missing checker fails closed before persistence; partial catalogue rejects the whole batch (15962.596ms)
+✔ legacy draft capture and unapproved abstraction stay rejected (5693.3158ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedImport degradation (24216.4485ms)
+✔ P07: real dm_viz_status domain rejection is a non-isError structured result (42.8845ms)
+✔ P07: dm_viz_methods permission/write failure injected at the knowledge boundary becomes sanitized isError (49.2736ms)
+✔ P07: dm_viz_methods unexpected Error becomes sanitized isError (13.1783ms)
+✔ P07: dm_viz_methods non-Error thrown value becomes sanitized isError (22.7273ms)
+✔ P07: dm_viz_methods AbortError during execution retains host cancellation identity (11.5294ms)
+✔ P07: dm_viz_methods ASK_ABORTED during execution retains host cancellation identity (27.4227ms)
+✔ P07: pre-cancelled dm_viz_methods never enters the dependency (8.7789ms)
+✔ platform target produces no external operations and no gaps (6.4493ms)
+✔ rbqm plan registers types and configs before layout (3.3585ms)
+✔ unsupported types become gaps and are not written (0.6925ms)
+✔ series limit is reported when the target cannot register types (0.714ms)
+✔ baked specs without registration are reported, not silently degraded (5.0068ms)
+✔ apply writes through the transport and collects ids (0.9878ms)
+✔ apply refuses to write when gaps exist (2.1853ms)
+✔ transport failures are recorded per operation, not thrown away (0.7141ms)
+✔ planning does not mutate the bundle (0.6812ms)
+ℹ tests 70
+ℹ suites 0
+ℹ pass 70
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 99055.6876
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 build
+> node build.mjs
+
+DM VIZ host bundle built.
+== START @ec-clinical/dsh-edc-build (npm run verify) ==
+== DONE @ec-clinical/dsh-dm-participants (exit 0, 2m07s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 verify
+> npm run typecheck && npm run build && npm run test
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 build
+> node build.mjs
+
+DM PARTICIPANTS host bundle built.
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 test
+> tsx --test tests/*.test.ts
+
+✔ P03: Participants sessions using the fixed page ID receive separate immutable artifacts (501.3514ms)
+✔ P05: the actual Participants page is sealed, hashed and tamper-evident (2488.3341ms)
+✔ 模型：24 参与者、字段派生、确定性 (25.5438ms)
+✔ builder：18 张图齐全、顺序正确、custom 类型在场 (8.4878ms)
+✔ builder：宽度分支生效且配对无关（rotate/splitNumber/dataZoom） (1.1039ms)
+✔ 重建：7 张 custom 图的平台 JSON 等价物函数无关且数据保留 (5.267ms)
+✔ 模型：策展面板参数化——fixture 策展复现设计稿，缺省数据驱动且不回退 (3.8239ms)
+✔ 页面：PT_DATA 注入、来源标记与徽章按数据来源渲染 (10.5731ms)
+✔ 验收：平台 Bundle 配置级全绿、digest 稳定、live 配对自洽 (106.1945ms)
+✔ 生成队列：按既有登记标签生成演示参与者，id 原样保留且可复现 (51.4334ms)
+✔ 导入：九表全量 → 派生量、旗标与 provenance (850.0275ms)
+✔ 诚实规则：可选域整表缺席 → unknownDomains + 警告，不编造 (156.5636ms)
+✔ 诚实规则：缺列显式报错、重复 ID、越界分级、必需表缺席 (3631.0992ms)
+✔ 导入：文本中心/队列保留，筛选与中心排序支持混合标识 (605.7938ms)
+✔ P07: pt_viz_methods unexpected Error becomes sanitized isError (361.084ms)
+✔ P07: pt_viz_methods non-Error thrown value becomes sanitized isError (89.8378ms)
+✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (95.2988ms)
+✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (167.7503ms)
+✔ P07: pre-cancelled pt_viz_methods never enters the dependency (214.7044ms)
+✔ P07 host: real missing workbook I/O is sanitized isError (139.7408ms)
+✔ P07 host: real artifact mkdir failure (not permission simulation) (231.0829ms)
+✔ P07 host: real permission-denied artifact write (3882.1181ms)
+✔ P07 host: legitimate pending acceptance is business output, not isError (113.8149ms)
+✔ D2: pt_viz_design_pair parse failure keeps the structured envelope free of raw input (269.0571ms)
+✔ D2: no-detail VizError still renders message equal to its code (29.1775ms)
+✔ 个案开立后按目录核准提出公共候选：CANDIDATE 落库、个案转 PROPOSED (2227.605ms)
+✔ 本套件验证种子候选（V 回执路径）：passed + CONTENT_CLAIMS → ACTIVE (1235.8129ms)
+✔ 绑定：ACTIVE 种子进入固定绑定快照，未激活候选被排除 (753.9112ms)
+✔ adoptionGate：资格不齐拒绝开案；可迁移资格过闸开案 (949.7684ms)
+✔ usage：运行知识使用入账并可按知识回读 (378.5081ms)
+✔ 跨 org：org-a 候选对 org-b 不可见；未声明租户的种子全租户可见 (1705.077ms)
+✔ 撤回：REVOKED 后退出默认检索，不再可见 ACTIVE (1074.0142ms)
+✔ 全链 drain（PG 权威面）：个案→工厂挂套件提案→drain V-01/V-02 激活→发布绑定→检索→usage fact→撤回/跨 org 掩蔽 (12547.9843ms)
+✔ validate tool is registered with knowledgeId/revision/validatorId required (19060.8675ms)
+✔ registered suite runs via the tool into a self-check receipt; state stays CANDIDATE (17083.6441ms)
+✔ subset selection runs only the selected registered cases (16332.9647ms)
+✔ foreign case ids are rejected before running anything (18121.0523ms)
+✔ unregistered validator target is rejected (19470.5829ms)
+✔ non-CANDIDATE records are refused: the model can trigger but never re-activate (18190.2625ms)
+✔ suite cases reproduce installed helpers: positive, negative, boundary (6.0254ms)
+✔ unconfirmed pairs must fail and never default to pass; diffs stay recorded without blocking (1.0312ms)
+✔ pairing seed claims are covered by the suite and activate as CONTENT_CLAIMS (21868.6017ms)
+✔ suites missing a case group are refused registration or activation (18417.7648ms)
+✔ digest mismatch keeps the candidate pending (TOOL_REGRESSION_ONLY, no silent activation) (17850.434ms)
+✔ malformed registration shapes are rejected by the platform (9747.9167ms)
+✔ participants seeds import as CANDIDATE with the installed checker and every topic resolves by keyword (26591.3051ms)
+✔ manifest matches the registered seeds, topics and every registered business tool (1.633ms)
+✔ missing checker fails closed before persistence; partial catalogue rejects the whole batch (16045.5144ms)
+✔ legacy draft capture and unapproved abstraction stay rejected (7267.3705ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedImport degradation (29400.341ms)
+✔ P07: real pt_viz_status domain rejection is a non-isError structured result (50.2302ms)
+✔ P07: pt_viz_methods permission/write failure injected at the knowledge boundary becomes sanitized isError (13.9823ms)
+✔ P07: pt_viz_methods unexpected Error becomes sanitized isError (16.5469ms)
+✔ P07: pt_viz_methods non-Error thrown value becomes sanitized isError (33.1538ms)
+✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (15.0051ms)
+✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (9.0774ms)
+✔ P07: pre-cancelled pt_viz_methods never enters the dependency (22.7465ms)
+ℹ tests 57
+ℹ suites 0
+ℹ pass 57
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 112482.6293
+== START @ec-clinical/enterprise-workbench (npm run verify) ==
+== DONE @ec-clinical/dsh-edc-build (exit 0, 0m10s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-edc-build@0.1.0 verify
+> node scripts/verify.mjs
+
+
+== TypeScript typecheck (v24.23.0) ==
+
+== Tests (v24.23.0) ==
+✔ compile -> emit -> parseTemplate round-trips forms, dictionaries and draft logic (59.9213ms)
+✔ missing required sheet fails closed with ALS_SHEET_MISSING (2.6061ms)
+✔ missing required column fails closed with ALS_COLUMN_MISSING (1.9661ms)
+✔ E1: blank Matrices declaration rows are ignored and recorded in parseNotes (5.7336ms)
+✔ E1: orphan grid rows (empty or literal undefined FormOID) are ignored and recorded (4.427ms)
+✔ E2: declaration without grid yields gridMissing + parseNote (no throw); emit refuses it (4.0923ms)
+✔ logic-mode：draft/full 两类 (1.8315ms)
+✔ logic-checks-count：阈值 2 两侧＋缺数据 (1.2604ms)
+✔ logic-derivations-count：阈值 1 两侧＋缺数据 (0.284ms)
+✔ logic-custom-functions-count：阈值 1 两侧＋缺数据 (0.2694ms)
+✔ logic-aux-sets-empty：置空 0 与非 0 两侧＋缺数据 (0.2393ms)
+✔ pre-text-filled：全填/缺一/空 spec (0.2631ms)
+✔ sas-label-fill-rate：95% 阈值两侧＋空 spec (0.3121ms)
+✔ header-text-empty：全空/非空/空 spec (0.2265ms)
+✔ help-text-empty-or-pending：空/允许的 pending 标注/其它内容/空 spec (0.4654ms)
+✔ control-types-standard：白名单内/动态组件越界（含排序）/空 spec (0.5585ms)
+✔ dictionary-specify-false：全 FALSE/含 TRUE/无码表 (0.275ms)
+✔ other-specify-pairing：有配对/缺 OTH 同级字段/无 Other 选项 (0.7606ms)
+✔ matrices-two-views：双矩阵/缺一/命名不符/Unique_CRF 变体 (0.3993ms)
+✔ draft-name-template：匹配模板/项目不符/版本与日期段不符/空项目 (0.4458ms)
+✔ form-oid-format：合规/小写/过短/过长（多违例排序） (0.2583ms)
+✔ unit-mode-field-carried：缺省 0/显式 0/非 0 (0.1221ms)
+✔ form-field-density：区间两端 10/12 过、9/13 不过、多表排序 (0.2418ms)
+✔ labels-english：全英文/含非 ASCII/空 spec (0.3229ms)
+✔ yn-question-format：问句/非问句/无 YN 码表 (0.5095ms)
+✔ 维度表完整性：id 唯一、convention 非空、describe 纯函数（两次调用同结果） (0.4603ms)
+✔ 空 spec：每个维度都不抛错且返回非空类别串 (0.1605ms)
+✔ kind M migrates the whole form by OID; the migrated OID is exempt from the 8-char check (5.6436ms)
+✔ kind C migrates synonyms across OIDs (src required) and applies ops (1.2049ms)
+✔ set_cells payload is whitelisted: unknown keys and identifier keys over 8 chars fail closed (1.4152ms)
+✔ kind C without src fails closed; missing reference form fails closed (0.4871ms)
+✔ rows without a ruling default to M (migrate by OID); N requires an explicit ruling (0.6132ms)
+✔ a matrix row whose OID is absent from the reference becomes a new form; explicit M without source fails closed (0.5405ms)
+✔ new OIDs longer than 8 characters fail closed with OID_TOO_LONG (0.3361ms)
+✔ drop_rows rulings remove matrix rows before compilation (0.465ms)
+✔ folders stay flat with visit-code OIDs and rave draft conventions apply at the end (0.8089ms)
+✔ kernel full mode with logic-bearing reference throws LOGIC_MIGRATION_NOT_IMPLEMENTED (c/G1) (0.3946ms)
+✔ draft mode with logic-bearing reference records counts in notes (G2) (0.5412ms)
+✔ full mode with empty-logic reference is a pure clone: controls and texts untouched (c) (0.2491ms)
+✔ reconcile structural compile (G3): compiles against logic-bearing reference without touching logic (0.1563ms)
+✔ date contract: non-ISO date fails closed; missing date leaves DraftName empty with note (f) (0.413ms)
+✔ K1 logic-draft: rave draft collapses logic layer to the system-level minimal set (2.6754ms)
+✔ K2 pretext-only: HeaderText and HelpText emptied, PreText kept (0.4853ms)
+✔ K3 conventional-controls: dynamic controls degrade to LongText with pending-review note (0.428ms)
+✔ K4 other-paired: dictionary Specify flags forced false (0.3032ms)
+✔ K5 two-matrices: U_CRF mirrors the ALL_CRF form set with single-first-folder placement; existing pair is no-op (0.9421ms)
+✔ K6 draft-naming: DEV_<project>_V<version>_<DDMonYYYY>; invalid date keeps original (0.4433ms)
+✔ K6 draft-naming: project/draftVersion outside the token whitelist fail closed (0.7405ms)
+✔ K7 conventional-structure: uppercase form OIDs, flat visit-code folders, units stay on fields (0.5359ms)
+✔ K7 idempotence: folder OIDs already visit-code shaped are kept as-is (real exports) (0.3761ms)
+✔ K5 no-op: a spec already carrying ALL*+U* matrices from a real export is left untouched (0.4378ms)
+✔ K5 rebuilds the UCRF grid when U is declared without grid (draft04_conv case, E4) (1.6956ms)
+✔ K2 migrates HeaderText into empty PreText; both-empty fields recorded in notes (a) (0.2959ms)
+✔ family narrowing: rave-only rules are not applied to other families (0.2413ms)
+✔ folder OID helper truncates to 8 chars and dedupes with numeric suffix (0.0778ms)
+✔ empty input fails with INPUT_EMPTY, garbage fails with INPUT_BASE64_INVALID (2.0944ms)
+✔ valid base64 decodes and is content-faithful; bad padding fails closed (0.4238ms)
+✔ reconcile: same, declared and mismatch statuses with field-level diffs (5.2289ms)
+✔ reconcile: identical forms count as same; both empty fails closed (0.9895ms)
+✔ reconcile: rows with drop_rows rulings are declared-not-collected, not mismatch (D) (0.5379ms)
+✔ reconcile: matrix + reference ALS without rulings reconciles all rows same (default M) (3.4903ms)
+✔ reconcile: every Matrix row gets a record; dropped row absent everywhere is not-collected (e) (2.2771ms)
+✔ benchmark: dimension table drives output; table-independent invariants hold (13.3387ms)
+✔ benchmark residuals list exactly the dims whose describe(a) !== describe(b); rate matches (10.7432ms)
+✔ every seed parses as a platform SafeSeed (closed keys, card meta valid) (5.8418ms)
+✔ seed knowledgeId/topics agree with manifest and family tags with EDC_BUILD_SEED_FAMILIES (3.5251ms)
+✔  rave seeds are rave-tagged, generic seeds are wildcard-tagged (0.3063ms)
+✔ all validator suite cases reproduce their fixed expected values (2.5567ms)
+✔ parseMatrix identifies visit range, latest dated comments column and skips blank rows (225.8568ms)
+✔ parseMatrix falls back to the undated Comments column when no dated column exists (168.418ms)
+✔ parseMatrix fails closed on missing FormOID or visit columns (81.1252ms)
+✔ four real-derived fixtures all parse successfully (no throw) (398.3439ms)
+✔ demo02: counts match fixture rows and text fill counts match manifest (77.6369ms)
+✔ demo02: emit(parse(x)) parses back identical (98.9271ms)
+✔ draft03: counts match fixture rows and text fill counts match manifest (44.9506ms)
+✔ draft03: emit(parse(x)) parses back identical (89.2172ms)
+✔ draft04conv: counts match fixture rows and text fill counts match manifest (44.6676ms)
+✔ draft04conv: emit(parse(x)) parses back identical (85.8891ms)
+✔ manual: counts match fixture rows and text fill counts match manifest (113.3291ms)
+✔ manual: emit(parse(x)) parses back identical (146.5517ms)
+✔ rave adapter is implemented and carries familyId rave (2.0529ms)
+✔ family alias normalizes through the platform nine-family registry (0.2046ms)
+✔ registered but unimplemented families fail closed with EDC_ADAPTER_NOT_IMPLEMENTED (1.0656ms)
+✔ unknown families fail closed with EDC_FAMILY_UNKNOWN (0.3005ms)
+✔ duplicate ruling rows are rejected with RULING_DUPLICATE_ROW; distinct rows pass (2) (5.2719ms)
+✔ visitFolderMap (8a): new form with mapping gets X in the mapped folder column (3.662ms)
+✔ visitFolderMap (8b): marked new form without mapping fails closed listing visit names (0.5092ms)
+✔ visitFolderMap (item 4): non-string mapping value fails with VISIT_FOLDER_MAP_INVALID; string value passes (1686.248ms)
+✔ K5 empty-X counterexample: U grid with rows but no X is non-compliant and rebuilt (6) (0.5594ms)
+✔ grid roundtrip: scattered multi-column X grid survives parse→emit→parse cell-for-cell (8) (27.8704ms)
+✔ both note kinds coexist: op notes and stage notes survive the merge (1) (1.2736ms)
+✔ tools register the three business tools (2.2545ms)
+✔ compile passes notes and reference parseNotes through to the output (P0) (161.8839ms)
+✔ compile fails closed per family/oid/date/logic (P0 codes) (128.3389ms)
+✔ input decoding fails closed with INPUT_EMPTY / INPUT_BASE64_INVALID (P0) (2.8575ms)
+✔ ALS_OUTPUT_TOO_LARGE branch returns summary without inline artifact (injectable limit) (15.8573ms)
+✔ reconcile reports compared/notCompared, parseNotes, and self-compare notice without reference (P1) (29.44ms)
+✔ benchmark passes both sides’ parseNotes through (P0) (11.3361ms)
+✔ ss:Index displacement: explicit index, +1 fallback and empty-cell placeholder (8.2735ms)
+✔ missing ss:Index takes previous index + 1, not cell count + 1 (0.8066ms)
+✔ emit keeps every standard sheet and round-trips sparse rows through ss:Index (3.6965ms)
+✔ DOCTYPE/ENTITY and non-XML input are rejected (fail closed) (1.1517ms)
+✔ special characters round-trip: & < > quotes are escaped once on emit and decoded once on parse (2.4807ms)
+✔ decreasing or duplicate ss:Index fails closed with ALS_CELL_INDEX_INVALID (1.0116ms)
+ℹ tests 104
+ℹ suites 0
+ℹ pass 104
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5242.0376
+
+== Host bundle (v24.23.0) ==
+EDC Build host bundle built.
+
+EDC Build verification passed.
+== START development standard check ==
+== DONE @ec-clinical/enterprise-workbench (exit 0, 0m03s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/enterprise-workbench@0.1.0 verify
+> node verify.mjs
+
+✔ history pagination includes record 101 and encodes run identity (1.9572ms)
+✔ empty intermediate page fails instead of claiming complete history (1.065ms)
+✔ network error after a write reports unknown outcome, not safe replay (2.3194ms)
+✔ concurrent requests merge into one fetch in flight plus one queued slot (7.1444ms)
+✔ a slow older response arriving late is rejected as stale (1.7215ms)
+✔ the newest response is applied once with its seq and payload (0.8116ms)
+✔ refresh delivery never touches a dirty draft (1.4725ms)
+✔ a request made while busy is re-dispatched after busy ends and succeeds (1.2376ms)
+✔ a rejected fetch reaches onError and the queue still completes (1.0331ms)
+✔ run states are labelled with honest tone and terminal semantics (1.6761ms)
+✔ run ordering prefers newest creation and finds the active attempt (24.9523ms)
+✔ preference resolution never invents an available model (0.6468ms)
+✔ model descriptions expose route and selection source without guessing (0.3074ms)
+✔ executor, notice and action rules keep queued work honest (0.7954ms)
+✔ unknown and finalizing runs never offer unsafe input or retry (0.2538ms)
+✔ supporting labels remain readable (67.9382ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 920.975
+Enterprise workbench verification passed.
+== START development standard checker self-test ==
+== DONE development standard checker self-test (exit 0, 0m01s) ==
+SELF-TEST PASSED: 跨插件导入、包引插件、绕过 exports、包间扫描面、ratchet 基线机制与知识沉淀合同违规均被检出，合规实现不误报。
+== START application registration check ==
+== DONE development standard check (exit 0, 0m03s) ==
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+== START knowledge golden retrieval check ==
+== DONE application registration check (exit 0, 0m05s) ==
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:24:45.599Z","engine":"postgresql","enabled":false}
+OK ec.dvp@0.3.31 release=eacfcbdcd134 plan=485fb0b508df [app=0.3.31 cap=ec.dvp.develop@1.0.0 pkg=ec-clinical-dm-dvp@0.3.31]
+OK ec.listing@0.2.12 release=fc8daad04667 plan=9d31c7f9b5cc [app=0.2.12 cap=ec.listing.develop@1.0.0 pkg=ec-clinical-dm-listing@0.2.12]
+OK ec.participants@0.1.10 release=bb24accf9c0c plan=d4e1850306df [app=0.1.10 cap=ec.participants.profile@1.0.0 pkg=ec-clinical-dm-participants@0.1.10]
+OK ec.viz@0.1.10 release=2b0c0f7586d2 plan=bbcbc3feba7d [app=0.1.10 cap=ec.viz.deliver@1.0.0 pkg=ec-clinical-dm-viz@0.1.10]
+OK ec.build@0.1.0 release=b87db53d336b plan=eac397586f56 [app=0.1.0 cap=ec.build.compile@1.0.0 pkg=ec-clinical-edc-build@0.1.0]
+5/5 applications registered
+== START knowledge agent coverage check ==
+== DONE knowledge agent coverage check (exit 0, 0m00s) ==
+MANAGED packages/platform-control ec-platform-control ec-platform-control.agent@1.0.0 owner=平台控制面负责人 seeds=6 validators=0 golden=4
+MANAGED packages/platform-knowledge ec-platform-knowledge ec-platform-knowledge.agent@1.1.0 owner=平台知识服务负责人 seeds=6 validators=0 golden=4
+MANAGED packages/platform-workbench ec-platform-workbench ec-platform-workbench.agent@1.0.0 owner=工作台负责人 seeds=6 validators=0 golden=4
+MANAGED plugins/dm-dvp dm-dvp dm-dvp.agent@1.1.0 owner=dm-dvp 维护者 seeds=23 validators=1 golden=12
+MANAGED plugins/dm-listing dm-listing dm-listing.agent@1.0.0 owner=dm-listing 维护者 seeds=6 validators=2 golden=7
+MANAGED plugins/dm-participants ec-clinical-dm-participants dm-participants.agent@1.0.0 owner=dm-participants 维护者 seeds=10 validators=0 golden=6
+MANAGED plugins/dm-viz ec-clinical-dm-viz dm-viz.agent@1.0.0 owner=dm-viz 维护者 seeds=7 validators=0 golden=6
+MANAGED plugins/edc-build edc-build edc-build.agent@1.0.0 owner=edc-build 维护者 seeds=8 validators=3 golden=10
+coverage 8/8 managed plugins; 0 pending release blockers
+== START knowledge coverage gate self-test ==
+== DONE knowledge coverage gate self-test (exit 0, 0m04s) ==
+✔ a complete managed assembly passes with full coverage (495.0915ms)
+✔ an undeclared plugin directory and a missing manifest both block the gate (1078.5907ms)
+✔ dangling golden evidence and plugin identity mismatches are rejected (744.0983ms)
+✔ a managed manifest must actually ship in the package files list (546.1399ms)
+✔ pending platform plugins are reported in repo mode and block only the release gate (650.9861ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3880.3178
+== START knowledge retrieval latency smoke (NFR-01) ==
+== DONE knowledge retrieval latency smoke (NFR-01) (exit 0, 0m11s) ==
+合成检索基准：engine=pg rows=2000 repeat=20 seed=1 warmup=5 concurrency=1
+  firstQueryMs=19.359 ms
+  hit : p50=12.608 ms p95=18.222 ms samples=20
+  miss: p50=8.543 ms p95=11.663 ms samples=20
+  phases: refs=11.132ms body=1.124ms decode=0.083ms
+  targets: p50<=30 ms, p95<=120 ms; pass=true
+== START i18n coverage gate (NFR-10) ==
+== DONE i18n coverage gate (NFR-10) (exit 0, 0m00s) ==
+i18n coverage: 856/856 keys (100.00%)
+== START knowledge acceptance by real roles ==
+== DONE knowledge golden retrieval check (exit 0, 0m24s) ==
+(node:10592) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ KA15 golden：受限种子导入后按 query/facet 召回，no-hit 诚实，跨插件隔离 (13665.2091ms)
+✔ KA15 golden：legacy 插件种子形状与未审定目录条目一律失败关闭、不落库 (7968.2466ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 22863.8257
+== START DVP 独立评分协议自测（评分端根 verify 门） ==
+== DONE DVP 独立评分协议自测（评分端根 verify 门） (exit 0, 0m00s) ==
+PASS 1) EC tp=3
+PASS 2) EC fp=1 (SYN-EC-004 错值)
+PASS 3) EC fn=2 (004 错值 + 005 漏行)
+PASS 4) EC precision 精确分数 3/4
+PASS 5) EC precision 数值 0.75
+PASS 6) EC recall 精确分数 3/5
+PASS 7) EC recall 数值 3/5
+PASS 8) MR tp=2
+PASS 9) MR fp=1 (SYN-MR-002 欠证)
+PASS 10) MR fn=1
+PASS 11) MR precision 精确分数 2/3（欠证不计正确）
+PASS 12) MR precision 数值 2/3
+PASS 13) MR recall 精确分数 2/3
+PASS 14) Dynamic tp=2
+PASS 15) Dynamic fp=3 (错值2 + 虚构1)
+PASS 16) Dynamic fn=3 (漏行1 + 错值2)
+PASS 17) Dynamic precision 精确分数 2/5
+PASS 18) Dynamic recall 精确分数 2/5
+PASS 19) FEC tp=1
+PASS 20) FEC fp=0
+PASS 21) FEC fn=1
+PASS 22) FEC precision 精确分数 1/1（另计层照常出数）
+PASS 23) FEC recall 精确分数 1/2
+PASS 24) FORMAT tp=1
+PASS 25) FORMAT fp=1
+PASS 26) FORMAT fn=1
+PASS 27) FORMAT precision 精确分数 1/2
+PASS 28) FORMAT recall 精确分数 1/2
+PASS 29) 关键遗漏恰好 1 条
+PASS 30) 关键遗漏 = SYN-DY-001
+PASS 31) 虚构恰好 1 条
+PASS 32) 虚构 = SYN-DY-FAB-01
+PASS 33) 欠证行恰好 1 条
+PASS 34) 欠证行 = SYN-MR-002
+PASS 35) 重复误报模式恰好 1 组
+PASS 36) 归并 pattern = DY-WIN-OFFSET
+PASS 37) occurrences = 2（归并计数）
+PASS 38) unique = 1
+PASS 39) 盲测合格分支 eligible=true
+PASS 40) 盲测合格分支 reasons 为空
+PASS 41) appliesTo 命中 => 不合格
+PASS 42) appliesTo 命中 reason 指到卡
+PASS 43) scenarioFamily 命中 => 不合格
+PASS 44) 训练记录命中 => 不合格
+PASS 45) 空层 tp=0
+PASS 46) 空层 fp=0
+PASS 47) 空层 fn=0
+PASS 48) 空层 precision=null
+PASS 49) 空层 recall=null
+PASS 50) 仅生成行 precision=0/1
+PASS 51) 仅生成行 recall=null
+PASS 52) 同键重复生成：tp=1
+PASS 53) 同键重复生成：fp=1（多行）
+PASS 54) 同键重复生成：fn=0
+PASS 55) 报告末行含 TH_PLACEHOLDER(DEV-D07)
+PASS 56) 报告不出现"达标"自动判定
+PASS 57) 报告不出现 90% 阈值自动判定
+PASS 58) 报告含三层与另计层行
+PASS 59) 报告含关键遗漏/虚构/重复误报/盲测各节
+PASS 60) 判定 target=0.90
+PASS 61) 默认夹具三层均未达 0.90 => overall=0
+PASS 62) 默认夹具总判定 pass=false
+PASS 63) 判定 EC precisionPass=false
+PASS 64) 判定含 KT-0e 宿主段 NOT_RUN
+PASS 65) 满分夹具 overall=1
+PASS 66) 满分夹具总判定 pass=true
+PASS 67) SHC 缺必填列 => 校验拒绝
+PASS 68) SHC 必填列齐全 => 校验通过
+PASS 69) 报告含 90% 判定与 KT-0e 宿主段
+PASS 70) 无合成标记 => 校验拒绝
+PASS 71) 对照臂夹具（三臂）校验通过
+PASS 72) 对照臂缺 synthetic:true => 校验拒绝
+PASS 73) 对照臂行集缺 generated => 校验拒绝
+PASS 74) current EC precision 1/2（口径不变）
+PASS 75) candidate EC tp=2
+PASS 76) candidate EC fp=0
+PASS 77) candidate EC precision 1/1（与 current 同一 scoreLayer 口径）
+PASS 78) candidate EC recall 1/1
+PASS 79) candidate 虚构行照旧计 FP（多行/虚构口径不变）
+PASS 80) 对照臂报表含 current/candidate 列
+PASS 81) 对照臂报表含臂注（同母本同口径同预算）
+PASS 82) 对照臂报表沿用基线列样式
+PASS 83) 默认报表无对照臂注
+PASS 84) 正例：correct=true + 带摘要证据 => tp=1
+PASS 85) 正例：correct=true + 带摘要证据 => fp=0
+PASS 86) 负例1：correct 缺省 => tp=0
+PASS 87) 负例1：correct 缺省 => fp=1
+PASS 88) 负例2：correct=false => tp=0
+PASS 89) 负例2：correct=false => fp=1
+PASS 90) 负例3：证据无 contentDigest => tp=0（欠证）
+PASS 91) 负例3：证据无 contentDigest => fp=1
+PASS 92) 负例4：证据空数组 => tp=0（欠证）
+PASS 93) 负例4：证据空数组 => fp=1
+PASS 94) 负例5：跨臂复用(ruleId不在母本) => tp=0
+PASS 95) 负例5：跨臂复用(ruleId不在母本) => fp=1
+PASS 96) 根 verify 门：selftest 全过才退出 0
+PASS dvp-eval-90 selftest — 96/96 checks passed
+== START DVP 轮末清理与归档序列自测（缺陷 a：先归档后清理） ==
+== DONE DVP 轮末清理与归档序列自测（缺陷 a：先归档后清理） (exit 0, 0m00s) ==
+cleanup selftest 8/8 passed
+close-round selftest passed
+== START DVP 轮末三口径比对器自测（缺陷 e/g：差异集合同） ==
+== DONE DVP 轮末三口径比对器自测（缺陷 e/g：差异集合同） (exit 0, 0m00s) ==
+round-comparison selftest passed (differingTotal=3)
+== START verification aggregator self-test ==
+== DONE verification aggregator self-test (exit 0, 0m22s) ==
+✔ rejects typecheck-only package instead of choosing a fallback (195.502ms)
+✔ rejects test-only package instead of choosing a fallback (92.243ms)
+✔ rejects build-only package instead of choosing a fallback (106.8405ms)
+✔ accepts config-only bundle with manifest-selected nested patch and shared commands (79.4973ms)
+✔ does not require src, build.mjs or tests directory for alternative script layouts (130.0808ms)
+✔ rejects invalid bundle patch undefined (88.5884ms)
+✔ rejects invalid bundle patch "" (70.3602ms)
+✔ rejects invalid bundle patch "./missing.yml" (72.1191ms)
+✔ rejects invalid bundle patch "../outside.yml" (162.2748ms)
+✔ does not substitute a hardcoded cordis.patch.yml for a missing declared patch (100.3611ms)
+✔ requires checker and aggregator self-test files (98.1513ms)
+✔ discovers all package groups, checker self-test, and separate prototype verification (109.0976ms)
+✔ missing prototype verifier, malformed manifest and manifestless package fail discovery (96.1792ms)
+✔ failed child cannot pass (1) (103.4974ms)
+✔ failed child cannot pass (SIGTERM) (68.0527ms)
+✔ failed child cannot pass (spawn failed) (63.0726ms)
+✔ a thrown executor error is reported as failure (63.2973ms)
+✔ a rejected executor promise is reported as failure, not an unhandled rejection (99.2715ms)
+✔ a vanished target process is recorded as an interrupted failure, no timeout involved (75.7895ms)
+✔ START and DONE markers bracket every target with its captured output tail (82.4017ms)
+✔ heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe (72.8344ms)
+✔ executeTarget counts ✔/✖ incrementally from captured output, surviving ring truncation, and reports them on probe (355.9074ms)
+✔ the worker pool runs up to `concurrency` normal targets plus one mutex target at once (321.8772ms)
+✔ storage contract targets never overlap while pooled targets run concurrently (266.5858ms)
+✔ invalid concurrency is rejected before any target runs (55.8118ms)
+✔ orphan containment walks the live root tree leaves-first, ignores pre-existing pids, and sweeps stragglers (0.5284ms)
+✔ process table parsing is column-order independent and understands both datetime shapes (0.4567ms)
+✔ orphan containment terminates a real descendant chain while the root is still alive (Windows) (1994.4679ms)
+✔ killing only the root leaves deeper descendants alive — why containment must precede the root kill (Windows) (605.4263ms)
+✔ killProcessTree shells out to taskkill /PID /T /F on Windows and rejects invalid pids (0.5613ms)
+✔ killProcessTree off Windows keeps the kill-group contract and reports false when the target is gone (0.1297ms)
+✔ budget abort tree-kills the whole descendant chain and settles on the direct child close, not a lost grandchild (Windows) (874.6032ms)
+✔ outer concurrency 6 no longer multiplies into nested test concurrency: every target gets EC_TEST_CONCURRENCY=1 (123.8302ms)
+✔ real subprocesses execute synthetic tooling and prototype checks without recursion (7416.4293ms)
+✔ storage-contract adapter retries once when the result file is missing, but not on a real crash (7.7534ms)
+✔ supported Node versions preserve minimum 24.9 gate (0.2049ms)
+✔ boundary ratchet baseline must exist and be well formed (208.0721ms)
+✔ post-run cleanup invokes the sweeper with --yes, prints one summary line, and never changes the exit code (0.7545ms)
+✔ runGate runs the whole gate inside an isolated PG round and passes that env to every spawn (86.865ms)
+✔ isolated PG startup failure fails the gate before any target runs (78.372ms)
+✔ shutdown/recycle failure after a fully passing run still fails the gate (129.5796ms)
+✔ isolated keys beat the parent env and survive task mutation; process.env is never rewritten (102.6031ms)
+✔ the default gate path no longer auto-invokes the reverse cleanup sweeper (76.6941ms)
+✔ budget abort stops new dispatches, notifies running children, and fails the gate (246.8094ms)
+✔ a budget that never aborts leaves the round untouched — no premature teardown (78.8018ms)
+✔ boundary ratchet mechanics: empty baseline fails, contracted baseline passes with a hint, new violations fail (4.5939ms)
+✔ 预算模块缺失或导出损坏一律硬失败，绝不静默按无预算继续 (2.3709ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 21746.91
+== START owned-dir guard self-test ==
+== DONE owned-dir guard self-test (exit 0, 0m01s) ==
+✔ 不存在的目录：被创建、标记文件存在且 owner 正确、created 为 true (28.7681ms)
+✔ 自己的目录 recreate：旧文件被清掉、标记还在、created 为 true (15.3809ms)
+✔ 自己的目录 recreate:false：旧文件保留、created 为 false (16.1766ms)
+✔ 已存在但无标记的目录：抛 OWNED_DIR_REFUSED，里面文件原样还在 (10.1113ms)
+✔ 标记属于另一个 owner 的目录：抛出，内容原样 (12.2863ms)
+✔ 路径是已存在的普通文件：抛出，文件原样 (7.0488ms)
+✔ isOwnedDir：自己的返回 true；无标记、别人的返回 false (17.7077ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 446.53
+== START worker profile assembly check ==
+== DONE worker profile assembly check (exit 0, 0m03s) ==
+✔ DP04: the profile is generated from the plan closure, deterministically and without unrelated bundles (925.6704ms)
+✔ DP04: a missing provider or a byte mismatch writes no profile (746.3313ms)
+✔ DP04: the baseline generator still writes the locked governance rows (220.1443ms)
+✔ D08: the generated profile is a stable, path-independent envelope input (454.7772ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2681.6048
+== START reason code registry self-test ==
+== DONE reason code registry self-test (exit 0, 0m00s) ==
+✔ 两种登记写法被识别，其余位置的大写单词不算 (24.8113ms)
+✔ Error 构造第一参数含裸 new Error，且无下划线或非 Error 构造不算 (13.2434ms)
+✔ lib、node_modules、tests 目录与非登记扩展名整支跳过 (26.0781ms)
+✔ 无 src 的包目录与缺失的组目录不报错 (16.5586ms)
+✔ Run 失败/未知事件的 reason 字面量纳入清单（含跨行与模板串分支） (12.7136ms)
+✔ parseFailureCodeTable 解析 §3 表并按位拆分并列码 (0.6363ms)
+✔ parseFailureCodeTable 找不到 §3 表时返回空数组 (0.0897ms)
+✔ buildRegistry 按码排序、标注 G0 对照并收集 g0OnlyCodes (0.3623ms)
+✔ compareRegistry 区分清单外新增与过期条目，一致时双空 (0.3148ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 289.2362
+== START reason code registry gate (FAL-14) ==
+== DONE reason code registry gate (FAL-14) (exit 0, 0m01s) ==
+hint: 28 G0 §3 code(s) not present in code (informational only): ALREADY_TERMINAL, ANSWER_SUBMISSION_UNKNOWN, ARM_COMPARISON_LOCK_MISSING, CANDIDATE_REVISION_CONFLICT, COMPLETION_FACTS_INCOMPLETE, COMPLETION_PROOF_MISSING, CUTOVER_RESTORE_DRILL_REQUIRED, DEFECT_PATTERN_NOT_RECURRING, EDC_ADAPTER_FAMILY_MISMATCH, EDC_ADAPTER_FAMILY_VALUE_UNKNOWN, EDC_ADAPTER_FIELD_INVALID, FINALIZATION_CONFLICT, KNOWLEDGE_REGION_WATERMARK_UNTRUSTED, KNOWLEDGE_RELEASE_UNAVAILABLE, LEDGER_SCOPE_DENIED, ORCHESTRATION_PLAN_DEPTH_EXCEEDED, POINTER_CONFLICT, RECEIPT_CONFLICT, RECOVERY_NOT_PROVEN, RELEASE_SHRINK_BLOCKED, RETRIEVAL_CALL_INVALID, ROUND_ATTESTATION_INCOMPLETE, STALE_INTERACTION, STALE_RECEIPT, TEMPLATE_FORBIDDEN, TRAINING_ROUND_ATTESTATION_INCOMPLETE, VALIDATION_SCOPE_INSUFFICIENT, VALIDATOR_UNAVAILABLE
+reason-code registry gate: PASS (1547 registered codes, 1547 scanned distinct codes)
+== START fixture access isolation self-test ==
+== DONE fixture access isolation self-test (exit 0, 0m01s) ==
+✔ 生成侧引用金标文件名 → FAIL，且引用定位到该行 (69.9609ms)
+✔ 生成侧引用盲测目录路径 → FAIL (48.0132ms)
+✔ 清单缺 generationAgentAccess → FAIL（其余声明齐全也不豁免） (56.5738ms)
+✔ 清单 allowed 但缺 allowedReason → FAIL (36.9666ms)
+✔ scripts 引用评阅侧资产但不在允许清单 → FAIL (35.3297ms)
+✔ scripts 引用已登记为 reviewer → PASS (27.4013ms)
+✔ 干净夹具（denied 清单、无任何引用）→ PASS 且资产清单齐全 (29.603ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 462.6436
+== START fixture access isolation gate (reviewer-side assets) ==
+== DONE fixture access isolation gate (reviewer-side assets) (exit 0, 0m03s) ==
+评阅侧资产（fixtures/ 下 9 个）：
+  - s1-pilot/blind/README.md
+  - s1-pilot/blind/access-log.md
+  - s1-pilot/blind/blind-answers.json
+  - s1-pilot/blind/sampling-plan.json
+  - s1-pilot/dvp/rule-expectations.json
+  - s1-qc/templates/dvp-scoring-template.json
+  - s1-qc/templates/listing-scoring-template.json
+  - s1-rehearsal/dvp/scoring-filled.json
+  - s1-rehearsal/listing/scoring-filled.json
+生成侧引用评阅侧资产（必须为 0）：0 项
+scripts 未登记的评阅侧资产引用（须在允许清单内）：0 项
+夹具清单访问声明问题：0 项
+FIXTURE_ISOLATION_VERDICT=PASS
+FIXTURE_ISOLATION_CHECK_EXIT=0
+== START upstream read-only gate self-test ==
+== DONE upstream read-only gate self-test (exit 0, 0m00s) ==
+✔ 干净检出且 HEAD 等于钉住提交：只读成立 (1.2499ms)
+✔ porcelain 出现未跟踪 ?? 行：判为改动 (0.1917ms)
+✔ porcelain 出现被跟踪文件修改 M 行：判为改动 (0.1049ms)
+✔ HEAD 与钉住提交不一致：判为偏移 (0.0914ms)
+✔ 既脏又偏移：两个问题都列出 (0.148ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 157.5752
+== START upstream read-only gate (PLT-07) ==
+== DONE upstream read-only gate (PLT-07) (exit 0, 0m02s) ==
+upstream read-only: clean（upstream/deepseek-harness-git @ bb6cdc38265d7e445b9ae6e18ff025cc918a9b87，版本 0.3.0-rc.1）
+== START WP-03 registries self-test ==
+== DONE WP-03 registries self-test (exit 0, 0m00s) ==
+✔ 完整的合成样例登记与开关登记都无问题 (3.0235ms)
+✔ 反例：缺一条 PLT 被指出 (0.2909ms)
+✔ 反例：样例没有拒绝信号被指出 (0.1833ms)
+✔ 反例：not-run 样例没有批次被指出 (0.1778ms)
+✔ 反例：id 不在需求台账被指出 (0.1407ms)
+✔ 反例：开关默认不是 off 被指出 (0.2946ms)
+✔ 反例：最晚决定点不是台账工作包被指出 (0.243ms)
+✔ 反例：缺负责人被指出 (0.6973ms)
+✔ 反例：最晚决定点不是相关需求的最小工作包被指出 (0.4038ms)
+✔ 反例：relatedRequirements 含台账不存在的编号被指出，otherSourceIds 不受台账校验 (0.5014ms)
+✔ 不提供 slotWpById 时只查最晚决定点是否为合法工作包 (0.1986ms)
+✔ 反例：enforcementNote 仍写「只登记」或没写代码位置被指出 (0.2138ms)
+✔ 样例判定：退出码 0 且命中期望输出才 PASS (0.3638ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 217.7858
+== START invariant samples and decision switches registry (WP-03) ==
+== DONE invariant samples and decision switches registry (WP-03) (exit 0, 0m00s) ==
+WP-03 registries check: PASS（不变量 8 条、决策开关 7 条）
+== START requirements ledger structural check (WP-03) ==
+== DONE requirements ledger structural check (WP-03) (exit 0, 0m00s) ==
+结构校验：槽数 208/208；验收规程 208/208（100.0%）；负责方 208/208（100.0%）；证据状态 208/208（100.0%）
+verify 通过：台账与两份文档、回执汇总复算一致。
+== START rebuild record self-test (WP-01) ==
+== DONE rebuild record self-test (WP-01) (exit 0, 0m02s) ==
+✔ 步骤表完整：2 条上游 + 14 条单元 build（packages 8 + plugins 5 + apps 1，现场清点）+ 0 条跳过，顺序固定 (40.4457ms)
+✔ directoryDigest 符合摘要定义：升序 POSIX 路径、`<路径>  <sha256>` 换行连接后整体 sha256 (16.8701ms)
+✔ directoryDigest：空目录等于空串摘要，缺失目录抛出 (3.0943ms)
+✔ runStep：必定失败的命令返回非 0 退出码且不抛异常 (226.5493ms)
+✔ runStep：成功命令退出码 0，spawn 失败得 null 而不抛异常 (212.8999ms)
+✔ buildRecord/writeRecord：汇总统计正确，落盘后可原样读回 (6.7232ms)
+✔ readUpstreamPorcelain：真实上游当前为干净检出（唯一允许的 git 观测命令） (1372.7471ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2100.0403
+== START rebuild plan inventory check (WP-01) ==
+== DONE rebuild plan inventory check (WP-01) (exit 0, 0m00s) ==
+01. upstream:build-lib | cwd=upstream/deepseek-harness-git | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\corepack\dist\corepack.js pnpm@11.28.5 run build:lib | timeout=1800000 | outputs=-
+02. upstream:build-web | cwd=upstream/deepseek-harness-git | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\corepack\dist\corepack.js pnpm@11.28.5 run build:web | timeout=1800000 | outputs=apps/web/dist
+03. build:packages/platform-control | cwd=packages/platform-control | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+04. build:packages/platform-identity | cwd=packages/platform-identity | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+05. build:packages/platform-knowledge | cwd=packages/platform-knowledge | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+06. build:packages/platform-runtime | cwd=packages/platform-runtime | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+07. build:packages/platform-viz | cwd=packages/platform-viz | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+08. build:packages/platform-workbench | cwd=packages/platform-workbench | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+09. build:packages/platform-workbook | cwd=packages/platform-workbook | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+10. build:packages/plugin-client-common | cwd=packages/plugin-client-common | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+11. build:plugins/dm-dvp | cwd=plugins/dm-dvp | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+12. build:plugins/dm-listing | cwd=plugins/dm-listing | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+13. build:plugins/dm-participants | cwd=plugins/dm-participants | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+14. build:plugins/dm-viz | cwd=plugins/dm-viz | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+15. build:plugins/edc-build | cwd=plugins/edc-build | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=lib
+16. build:apps/enterprise-workbench | cwd=apps/enterprise-workbench | D:\package\Nvm\nodejs\node.exe D:\package\Nvm\nodejs\node_modules\npm\bin\npm-cli.js run build | timeout=600000 | outputs=src
+共 16 条步骤：执行 16，跳过 0。
+== START direct scripts controlled-list self-test (ENG-03) ==
+== DONE direct scripts controlled-list self-test (ENG-03) (exit 0, 0m00s) ==
+✔ classifyScript 对生产地址特征给出真值 (2.3731ms)
+✔ classifyScript 对删除语句给出真值，干净片段两项均为假 (0.2896ms)
+✔ listTrackedScripts 的清单来源可注入 (0.2414ms)
+✔ scanDirectScripts 组合清单与分类且不含原文 (34.8597ms)
+✔ collectRuntimeFiles 识别发布白名单覆盖与 build.mjs 引用 (12.2553ms)
+✔ collectRuntimeFiles 对 files 含 scripts 的插件判全部脚本可达 (7.7664ms)
+✔ 扫描与清单一致且无运行路径时判定通过 (0.3642ms)
+✔ 清单外新增脚本判定失败 (0.1282ms)
+✔ 脚本进入运行路径判定失败 (0.0955ms)
+✔ 清单里的脚本消失判定失败 (0.1258ms)
+✔ 清单条目缺 file 或重复登记判定失败 (0.0877ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 286.5413
+== START direct scripts controlled-list gate (ENG-03) ==
+== DONE direct scripts controlled-list gate (ENG-03) (exit 0, 0m01s) ==
+direct-scripts registry check: PASS（受跟踪脚本 96 个，清单 96 条，运行路径命中 0 个）
+== START doc generational annotation gate self-test (ENG-02) ==
+== DONE doc generational annotation gate self-test (ENG-02) (exit 0, 0m01s) ==
+✔ 约定机器标注格式：代次、现行入口文件名与相对路径逐字落位 (1.0806ms)
+✔ checkDocText：合规通过；缺标注、代次不符、缺说明行、无标题各自失败并给出问题 (0.6552ms)
+✔ applyToDocText：锚后插入、幂等、无锚回退、缺说明行先补说明行 (0.394ms)
+✔ loadRegistry：缺文件、坏 JSON、schema 不符、缺 docs、条目缺 generation 各自失败 (19.0967ms)
+✔ verifyRegistry：合规夹具整体通过；单份缺标注、文件缺失、入口缺失、登记表缺失各自失败 (31.5745ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 280.6906
+== START doc generational annotation gate (ENG-02) ==
+== DONE doc generational annotation gate (ENG-02) (exit 0, 0m00s) ==
+PASS docs/ENTERPRISE-PLATFORM-ARCHITECTURE.md（G1）
+PASS docs/ENTERPRISE-PLATFORM-ARCHITECTURE-REVIEW.md（G1）
+PASS docs/ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE.md（G1）
+PASS docs/ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE-REVIEW.md（G1）
+PASS docs/ENTERPRISE-WORKBENCH-PLUGIN-ARCHITECTURE.md（G1）
+PASS docs/ENTERPRISE-WORKBENCH-UX-SOLUTION.md（G1）
+PASS docs/ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md（G1）
+PASS docs/DSH-CLINICAL-ARCHITECTURE.md（G1）
+PASS docs/CLINICAL-WORKBENCH-SOLUTION.md（G1）
+PASS docs/DSH-PLATFORM-TARGET-ARCHITECTURE.md（G2）
+PASS docs/DSH-PLATFORM-HARNESS-DESIGN-INTENT.md（G2）
+PASS docs/DSH-PLATFORM-SECURITY-DATA-AND-CLINICAL-GOVERNANCE.md（G2）
+PASS docs/ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET.md（G2）
+PASS docs/ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET-REVIEW.md（G2）
+PASS docs/WORKBENCH-SINGLE-SIDEBAR-ARCHITECTURE.md（G2）
+PASS docs/WORKBENCH-CHAT-FIRST-REFACTOR-DESIGN.md（G2）
+PASS docs/DSH-CLINICAL-PLATFORM-ARCHITECTURE-DESIGN-2026-11-26.md（G3）
+PASS docs/AI-AUTONOMOUS-KNOWLEDGE-HARNESS-ARCHITECTURE-DRAFT-20261204.md（G4）
+PASS docs/DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md（G4）
+PASS docs/DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md（G4）
+登记 20 份：PASS 20，FAIL 0。现行架构单一入口：clinical-doc/01-系统架构设计.md。
+== START role card registration self-test (WP-04) ==
+== DONE role card registration self-test (WP-04) (exit 0, 0m00s) ==
+✔ existing five legacy ids at 1.0.0 and covered 2.0.0 declarations pass (1.7185ms)
+✔ a role id outside the dictionary fails (0.2855ms)
+✔ a 1.0.0 declaration for a non-legacy id fails (0.1872ms)
+✔ a 2.0.0 declaration without a 2.0 card fails (0.2777ms)
+✔ unknown declaration versions fail (0.2021ms)
+✔ a knowledgePluginId mismatch with the manifest pluginId fails (0.1712ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 214.9282
+== START per-package clinical role card registration check (WP-04) ==
+== DONE per-package clinical role card registration check (WP-04) (exit 0, 0m00s) ==
+role-card-registration-check: dm-dvp（ec.dvp）→ clinical.dbd@1.0.0, clinical.dm@1.0.0, clinical.stats@1.0.0
+role-card-registration-check: dm-listing（ec.listing）→ clinical.dbd@1.0.0, clinical.dm@1.0.0, clinical.medical@1.0.0, clinical.stats@1.0.0
+role-card-registration-check: ec-clinical-dm-participants（ec.participants）→ clinical.pm@1.0.0, clinical.dm@1.0.0, clinical.stats@1.0.0
+role-card-registration-check: ec-clinical-dm-viz（ec.viz）→ clinical.dm@1.0.0, clinical.stats@1.0.0
+role-card-registration-check: edc-build（ec.build）→ clinical.edc-builder@2.0.0
+role-card-registration-check: PASS（5 个插件、10 张 2.0 卡、字典 18 个岗位）
+== START prototype enterprise-workbench (not product acceptance) ==
+== DONE prototype enterprise-workbench (not product acceptance) (exit 0, 0m01s) ==
+✔ DVP contribution has no Listing type; Listing keeps exactly four values (2.426ms)
+✔ file cap is enforced at every add entry without destroying existing records (2.4842ms)
+✔ a work can be saved without attachments and keeps a project snapshot (17.0481ms)
+✔ archive is independent from results and makes every input read-only (1.2112ms)
+✔ same-application selection is a no-op and drafts survive application switches (0.3622ms)
+✔ options are validated from the application contribution (0.4674ms)
+✔ a third application renders and runs through the same model without core branches (0.358ms)
+✔ previews bind to the input revision and never rewrite older evidence (0.5266ms)
+✔ continueWork reuses an empty context draft and never overwrites existing text (0.4077ms)
+✔ directory search, favorites, recents and pagination handle 200 synthetic entries (1.482ms)
+✔ catalog is grounded, valid and has a resolvable default (1.7514ms)
+✔ an unavailable catalog entry is explained and never swapped silently (0.4632ms)
+✔ new drafts inherit the platform default model (1.8063ms)
+✔ an unknown recorded model blocks starting work instead of switching models (9.4346ms)
+✔ draft model selection is validated and bound into the created work (0.9425ms)
+✔ switching a work model creates a new input revision; same model is a no-op (2.2312ms)
+✔ legacy works keep model unrecorded; recorded preferences survive reload without substitution (2.4086ms)
+✔ v3 migrates in place without overwriting the legacy cache (25.5821ms)
+✔ DVP migration drops the unrelated Listing type (0.6587ms)
+✔ legacy oversize files are preserved read-only instead of truncated (3.2506ms)
+✔ one malformed legacy task is isolated without hiding valid work (7.0947ms)
+✔ corrupt v4 is reported and never overwritten (0.347ms)
+✔ a single invalid v4 work is quarantined while valid records stay available (1.4825ms)
+✔ drafts are preserved per project and per application across reloads (0.4173ms)
+✔ writeNow keeps the previous snapshot and reports quota failure (0.3919ms)
+✔ writeNow writes a revision that the next tab can detect (0.2561ms)
+✔ work filters separate archived records and keep project/application filters (1.8562ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 27
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 372.7134
+Workbench prototype verification passed.
+== START prototype workbench-flow (not product acceptance) ==
+== DONE prototype workbench-flow (not product acceptance) (exit 0, 0m00s) ==
+PASS index.html starts with a doctype
+PASS index.html closes its html element
+PASS script tags are balanced
+PASS run/session switch dispatch present (session key)
+PASS work chat dispatch present (work key)
+PASS session switch has a loading state
+PASS honest unavailable-run error copy present
+PASS new-work entry present
+PASS the sample exposes a way to demo the unavailable case
+PASS the artifact declares itself a prototype (fictional data)
+workbench-flow prototype verification passed.
+== DONE knowledge acceptance by real roles (exit 0, 1m00s) ==
+PASS A01 [发布负责人] 装配清单 14 项：managed=8 pending=0 library=5；发布组合与制品摘要需部署侧留证
+PASS A02 [员工/插件维护者] 跨组织检索 a=["iso.a"] b=["iso.b"]；直接ID越权拒绝=true；计数正确=true；项目级写入已由 L01 关闭
+PASS A03 [平台管理员] 未授权插件拒绝=true；带租户上下文检索旧条目 total=1（NULL 旧行按本地兼容可见，未猜测归属=true）
+PASS A04 [插件维护者] Run A 固定 revision=1；只读摘要校验=true；重启重放 revision=1；未走活库
+PASS A05 [领域负责人] 撤回后返回 0 条；excluded 原因=["REVOKED"]；事实可追溯=true
+PASS A06 [插件维护者] EMPTY 状态=true；BOUND=true；未命中诚实=true；未引用不冒称采纳=true；引用记录=1
+PASS A07 [发布负责人] 版本并存=true；不自动换版=true；同版本冲突拒绝=true；停用移除=true；历史可追踪=true
+PASS A08 [插件维护者] draft 投影关闭=true（KNOWLEDGE_SAFE_ABSTRACT_REQUIRED）；bare 个案结局 outcome=NO_REUSABLE_CONCLUSION 重复投递幂等=true；知识库无写入副作用 total=0（个案不进修订/索引）；Run 状态不受影响
+PASS A09 [领域验证者] 匹配回执激活=true；重复幂等=true；未批准执行器拒绝=true；执行身份/版本有证据
+NOT_RUN A10 [DVP 维护者] 需 DVP 工作簿盲生成 + 定稿/合成参照对照（等价/漏项/误增/未决），依赖真实 DVP 工具链与本地 R；本机无纯函数入口，未执行
+NOT_RUN A11 [领域负责人] 需固定输入/环境/模型/评测器做沉淀 vs 留出对照并多次重复；模型评测与留出集冻结属部署/领域签收，未执行
+BLOCKED A12 [员工] 需真实 DSH 宿主分别走业务插件与平台插件并核对 UI 证据/治理状态；宿主未部署，无法执行
+PASS A13 [发布负责人] 覆盖 8/8；失败=0；阻断=0；缺项阻断发布=false
+BLOCKED A14 [运维] 区域隔离合成用例无泄漏=true（shared 范围写入已由 L01 关闭，仅存量可读）；但 p95/并发/突发写入/RPO/RTO/受控跨区分发需冻结环境预算与压测，未执行
+NOT_RUN A15 [QA] 全仓门禁由 scripts/verify-all.cjs 统一执行并汇总（本脚本是其子目标）；聚合结果与目标清单见门禁输出，子检查不重复声称
+NOT_RUN A16 [运维] 需隔离环境迁移、故障停写、回退与对账、单一写者校验与运维签字；生产/隔离环境演练未执行
+
+A01–A16: PASS=10 FAIL=0 BLOCKED=2 NOT_RUN=4
+[heartbeat] @ec-clinical/platform-control alive 5m ✔88 ✖0
+[heartbeat] @ec-clinical/platform-knowledge alive 5m ✔37 ✖0
+[heartbeat] engine-agnostic storage contract suite (STG-02) alive 5m ✔0 ✖0
+[heartbeat] @ec-clinical/dsh-dm-dvp alive 5m ✔81 ✖0
+[heartbeat] @ec-clinical/dsh-dm-listing alive 5m ✔76 ✖0
+== DONE engine-agnostic storage contract suite (STG-02) (exit 0, 6m13s) ==
+== storage-contract control-pg ==
+CTL-CON-01  约束  PASS  第二次同键写入被拒（UNIQUE constraint failed (runs_idempotency): duplicate key v），runs 仅 1 行，按 (app_id,idempo…
+CTL-CON-02  约束  PASS  同 Work 第二个 QUEUED Run 被拒（UNIQUE constraint failed (runs_one_plain_active_per_work): d），该 work 仅 1 行。
+CTL-CON-03  约束  PASS  第一次认领返回 true，第二次（launch-b）返回 false，dispatch_claims 行数=1。
+CTL-SCH-01  schema  PASS  空库建表 121 表 / 192 索引（期望 121 表，缺 0、多 0），store_identity.schema_version=11，CONTROL_SCHEMA_VERSION=11。
+CTL-SCH-02  schema  PASS  挪走 v8 表并回退账本后重放阶梯：错误=无，缺表 0→1，已有 runs 行保留 1 条，schema_migrations 11 级。
+CTL-SCH-03  schema  PASS  schema_version=99 时 assert_schema_version(11) 拒绝：PLATFORM_STORE_IDENTITY_MISMATCH version=99 suppor…
+CTL-IDEM-01  幂等  PASS  同键两次入队返回 new、existing，knowledge_capture_outbox PENDING 行数=1。
+CTL-IDEM-02  幂等  PASS  同键同体第二次返回原案（created=false，ep-idem02-a）；同键异内容（runId 与预算不同）报冲突（IDEMPOTENCY_KEY_CONFLICT）；learning_epi…
+CTL-IDEM-03  幂等  PASS  同键同体第二次返回原账（created=false，led-idem03-a）；同键异内容（projectId 与条目不同）报冲突（IDEMPOTENCY_KEY_CONFLICT）；行数=1。
+CTL-TXN-01  事务回滚  PASS  事务内写入后抛错，事务回滚：audit_events 中该动作行数=0。
+CTL-TXN-02  事务回滚  PASS  内层 savepoint 抛错被外层捕获：内层行=0，外层前后两行=1/1，外层照常提交。
+CTL-TXN-03  事务回滚  PASS  事务内建表后抛错：该级回滚，half_done 表不存在（PG DDL 事务性提供逐级原子性）。
+CTL-SNAP-01  快照隔离  PASS  写事务未提交时另一连接读到 0 行，提交后读到 1 行。
+CTL-OOO-01  乱序  PASS  重复完成后行数=1、状态 DONE→DONE、attempts 1→1；第二次完成按 state<>'CLAIMED' 条件更新影响 0 行，updated_at 06:23:07.531Z→06:…
+CTL-OOO-02  乱序  PASS  同 Run 同序号第二次写入被拒（UNIQUE constraint failed (run_inputs_run_id_sequence_key): d），run_inputs (run_id,s…
+CTL-OOO-03  乱序  PASS  甲认领成功（claimed_by=owner-a）；认领过期后乙经 store.outboxClaim 重新认领成功（claimed_by=owner-b）；甲晚到 store.outboxComp…
+CTL-CONC-01  并发  PASS  4 进程认领 8 条到期消息：conc-a=8条 conc-b=0条 conc-c=0条 conc-d=0条，合计 8 条，无重复、无遗漏。
+CTL-CONC-02  并发  PASS  4 进程同时争抢同一 Run 的派发认领：恰有 1 个成功（launch-conc02-a），dispatch_claims 行数=1。
+CTL-WR-01  单一写者  PASS  甲持租约（epoch=1）期间乙开库被拒（WRITER_LEASE_HELD）；甲 close 且 TTL 过期后丙以 epoch=2 接管并提交 model_catalog 写入（行数=1）。PG…
+CTL-WR-02  单一写者  PASS  甲持租约（owner=0728LO38149951|27576|793…，epoch=1）期间第二持有者开库被拒（WRITER_LEASE_HELD）；writer_handoffs 行数=0（未新…
+CTL-WR-03  单一写者  PASS  持有者 TTL 过期后接管 epoch=2，writer_handoffs 末条 reason=owner_dead 且 from_owner=0728LO38149951|27576|d62…。
+CTL-WR-04  单一写者  PASS  旧写者（epoch 落后）事务写入与直写均被拒（WRITER_LEASE_LOST），model_catalog 行数=0。
+CTL-WR-05  单一写者  PASS  甲（epoch=1）close 后 released_at 已写，乙接管 epoch=2，writer_handoffs 末条 reason=released。
+CTL-BASE-01  基线  PASS  追加两批得到修订 1、2；history 共 2 条，修订 1 的 digest/sourceRef 保持原值，latest 指向修订 2。
+CTL-BASE-02  基线  PASS  切默认 1.0.0→2.0.0（指针 revision 1→2）前后，baselinesForWork 均为 1 条且修订 1 的 digest/sourceRef/baselineId 不变；追加…
+CTL-RLS-01  行级安全  PASS  登记 121 条与 public 121 张表一一对应，启用 RLS 51 张均有 tenant_isolation 策略，未启用者均写明原因。
+storage-contract control-pg: PASS=26 GAP=0 NOT_RUN=0 FAIL=0
+== storage-contract knowledge-pg ==
+KNW-CON-01  约束  PASS  同一幂等键两次 store.feedbackInsert：第一次 duplicate=false，第二次 duplicate=true（返回原行 feedbackId=fb.first），knowl…
+KNW-CON-02  约束  PASS  唯一索引 knowledge_events_prev_hash 存在；3 条事件首条 prev_hash=GENESIS、逐条承接计算 hash、prev_hash 复用=0；裸 INSERT 伪造…
+KNW-IDEM-01  幂等  PASS  同一 idempotency_key 两次 store.validationTaskInsert：第一次=true，第二次（不同 taskId）=false，knowledge_validation…
+KNW-IDEM-02  幂等  PASS  同一 idempotency_key 两次 store.validationOutcomeAppend（第二次 detail 不同也不覆盖）：第一次=true，第二次=false，knowledge…
+KNW-IDEM-03  幂等  PASS  同 id 同内容两次 store.saveSnapshot 不报错=true；同 id 异内容被拒=true，错误码=KNOWLEDGE_SNAPSHOT_IMMUTABLE；行数=1，正文仍是第一…
+KNW-IDEM-04  幂等  PASS  第一次撤回成功、第二次撤回不报错（幂等空操作）；knowledge_release_withdrawals 行数=1（不重复），两次台账查询一致=true，发布状态=WITHDRAWN
+KNW-TXN-01  事务回滚  PASS  外层 store.transaction 内先 event('txn.outer') 再抛错：错误上抛=probe-boom，该 id 事件数 0→0（应保持 0），verifyAuditChain…
+KNW-TXN-02  事务回滚  PASS  嵌套事务内层抛错被外层捕获=true；事件数 txn.outer-a=1（应 1）、txn.inner=0（应 0）、txn.outer-c=1（应 1）；verifyAuditChain 通过=t…
+KNW-TXN-03  事务回滚  PASS  版本表 store_identity.schema_version 1→20（identity.sql 退出码 0），修订行数 1→1、事件数 1→1（升级不伪造事件）；建表/迁移脚本对已有库重放成…
+KNW-SNAP-01  快照隔离  PASS  两次摘要一致=true（digest 前 16 位 1d03229236f8310f…），重算校验=true，绑定条数 first=1/third=2；激活第二条后摘要改变=true
+KNW-SNAP-02  快照隔离  PASS  事务内 store.setState('snap.c', ACTIVE) 后、提交前另一连接看到的 ACTIVE 行数=0（应 0，未提交不可见），提交后=1（应 1）；事务前=0
+KNW-OOO-01  乱序  PASS  对同一 (id,revision,operation,details) 调两次 store.event()，knowledge_events 落了 1 行（目标 1 行），链上 sequence=[…
+KNW-OOO-02  乱序  PASS  篡改中段行（sequence=2 改 details）后 verifyAuditChain.chainValid=false，断链 1 处；锚点后截尾（5→3 行）后 chainValid=fals…
+KNW-CONC-01  并发  PASS  4 个 store 连接各写 25 条 event()（store 默认装配）：链长=100（期望 100），chainValid=true（问题码=[]，断链=0 处），prev_hash 复用=…
+KNW-CONC-02  并发  PASS  两进程同时认领：恰 1 个拿到（exec=exec.b，epoch=2），另 1 个空手；租约过期后 exec.c 重新认领=true（epoch=3）；旧执行者 validationTaskCom…
+KNW-CONC-03  并发  PASS  两进程同 expectedVersion=1 切换：成功=1，RELEASE_VERSION_STALE=1（另一进程报错=[无 | RELEASE_VERSION_STALE]）；指针终值 rel…
+KNW-WR-01  单一写者  PASS  甲连接在 store.transaction 内先 event() 再持锁 2500ms，乙进程（另一条真实 store 连接）在甲持锁后收到 GO 才起跑，store.event 等待 3362m…
+KNW-WR-02  单一写者  PASS  甲关闭后乙接管：writer_lease epoch=2，writer_handoffs 4 条，末条 c75134eb-94a8-43cb-948b-66cd64d11020→c75134eb-9…
+KNW-RLS-01  行级安全  PASS  登记 53 条与新建 PG 库 53 张用户表一一对应，无违例（启用行级安全 27 张，均带 tenant_isolation 策略）
+storage-contract knowledge-pg: PASS=19 GAP=0 NOT_RUN=0 FAIL=0
+STORAGE_CONTRACT_EXIT=0
+== DONE @ec-clinical/dsh-dm-dvp (exit 0, 8m04s) ==
+✔ T1 物化：pattern 锚点产出确定性规则 IR（带 anchorRef），未声明 pattern 的留在 unmaterialized (0.5848ms)
+✔ pageRulesFromSections：anchorRef 与 id 从写簿各区 IR 抽取（fieldLevel 用 fieldOid） (0.8453ms)
+✔ 写簿 coverage 门禁：护栏 FAIL 拒绝写盘；对账回执进 notices（锚漏写/锚外写逐条） (122.6512ms)
+✔ coverage 文件引用：相对 directory、越界拒绝；dm_dvp_coverage_plan 同款解析 (70.8361ms)
+✔ 模板注册表解析（缺陷 c）：resolveTemplate 注入时母本落缓存文件并回执指纹；注册表空显式失败 (59.4302ms)
+✔ the plugin re-export is the shared implementation, not a copy (2.2612ms)
+✔ the shared rule and the plugin re-export agree on the visibility matrix (0.6398ms)
+✔ structured：多词字段名 + 比较 + AND (4.0271ms)
+✔ structured：is missing / is not missing 归一为 NULL 比较 (0.5301ms)
+✔ structured：x not null、大小写不敏感、无空格紧排 (0.4359ms)
+✔ structured：引号字符串与括号组、NOT (...) (0.3522ms)
+✔ 字段名 "Not Done"：词首 Not 按字段名处理而非逻辑非 (0.2331ms)
+✔ 数值 token 保留负号并识别前导小数点 (0.2906ms)
+✔ freeform：叙述式文本降级并给诊断，不硬拒 (0.3009ms)
+✔ freeform：单字段无比较降级 (0.1738ms)
+✔ 空逻辑与未闭合引号给出明确诊断 (0.6437ms)
+✔ dm-dvp mounts with the platform knowledge bundle and no dm-listing package (28157.0731ms)
+✔ dm-dvp source and package metadata contain no dm-listing dependency (45.7963ms)
+✔ scan lists protocols and workbooks recursively, counts the rest, and reports properties only (68.1996ms)
+✔ scan honours recursion and depth, skips tooling state, and never follows links (44.4815ms)
+✔ an oversized directory is truncated and says so (1348.2937ms)
+✔ scan refuses what is not a directory and an invalid depth (6.0855ms)
+✔ an ALS workbook yields an inventory, then a whole sheet or a row window (82.8027ms)
+✔ Cover and Approval sheets are read with their original values in any workbook, and bad references are refused (52.7511ms)
+✔ a DVP template workbook is read through the generic tool too, including its Cover and unknown sheets (93.5369ms)
+✔ dynamic / version-history sheet names alone do not make a workbook a DVP template (9.7043ms)
+✔ reads stay inside the operator directory and explain legacy formats (15.5479ms)
+✔ inputPlan ranks inputs by named role: ALS/protocol first, aCRF on-demand, blank CRF not read (38.578ms)
+✔ 模板注册表缓存不是可读输入：read_workbook 拒绝 .dvp-template-cache/registry-*.xlsx (24.9835ms)
+✔ a workbook whose name contains DVP is a reference workbook, never a template (DVP-04) (36.3405ms)
+✔ includeAlsSummary reads only sheet inventory plus the row-1 header per sheet (58.4297ms)
+✔ 完整载荷通过形状门并携带 sourceCaseId/projectId 到达服务层（A5 死锁回归 + 缺陷 g 差异集合同） (104.2681ms)
+✔ 未知键仍被拒为 KNOWLEDGE_SAFE_SHAPE_INVALID，且不触达服务层 (29.0765ms)
+✔ 缺陷 g：沉淀必带差异集 manifest——缺失/形状不符/空差异/attribution 不合逐一拒绝且不触达服务层 (143.4822ms)
+✔ sourceCaseId 与 projectId 为必填：缺失时不成功也不触达服务层 (16.1103ms)
+✔ title/topics 必填：缺失或空值拒绝为 KNOWLEDGE_SAFE_SHAPE_INVALID (28.4325ms)
+✔ topics/cardMeta 合法形状透传服务层（目录核准与封闭键校验在平台侧裁决） (23.9292ms)
+✔ topics/cardMeta 非法形状一律拒绝且不触达服务层（schema 层抛 ToolArgsError 或形状门结构化拒绝） (20.1988ms)
+✔ 缺陷 b：个案不可见时报错带 UUID 提示与可用 projectId 枚举 (20.2982ms)
+✔ 缺陷 b：枚举通道缺席或为空时错误仍可读（不掩盖原错误） (30.7192ms)
+✔ high-precision categories are detected; ordinary method text, URLs and hex digests are not (2.8578ms)
+✔ machine/personal identifiers are refused in any scope (0.6599ms)
+✔ a project code blocks cross-project (plugin) capture but is fine in project scope (0.2648ms)
+✔ capture scope follows projectId: given = project scope, blank = cross-project plugin scope (0.2038ms)
+✔ search summary labels unverified candidates instead of letting them pass as verified methods (0.3003ms)
+✔ F1 学习全链（PG）：semantics 开案→提案（含反例）→独立验证→激活→采用门→绑定→检索采用→使用账→撤回 (19793.2288ms)
+✔ dm_dvp_methods without runId fails parameter validation before touching the store (37348.278ms)
+✔ dm_dvp_methods with an unknown runId returns the structured binding receipt (31369.8774ms)
+✔ dm_dvp_methods resolves the fixed set server-side per run and labels snapshotSource=run_binding (32250.8607ms)
+✔ dm_dvp_knowledge_validate is a technical self-check: full results, state unchanged, no receipts (31809.0665ms)
+✔ a freshly captured candidate self-checks with coverageBound=false and stays CANDIDATE (30115.6416ms)
+✔ dm_dvp_knowledge_validate refuses non-CANDIDATE records with a structured error (30306.4815ms)
+✔ dm_dvp_knowledge_validate with a missing revision returns a structured error (28906.2461ms)
+✔ every fixed suite case executes and matches its expected value (6.3884ms)
+✔ coverage/evidence caseIds resolve to unique suite cases (0.1841ms)
+✔ unknown op throws UNSUPPORTED_VALIDATION_OP (0.4181ms)
+✔ validator suite cases reproduce installed helpers: positive, negative, boundary (3.5066ms)
+✔ manifest seed declarations reconcile with SafeSeed source and topic mapping (1.8508ms)
+✔ contribution registration validates and unregisters (3559.6636ms)
+✔ SafeSeed import succeeds with the installed checker; every seed stays CANDIDATE (34221.6161ms)
+✔ wide template method stays CANDIDATE as tool regression; narrow fire-when claims activate (31915.5971ms)
+✔ change-mark and UAT narrow claims activate against the installed suite (29885.8436ms)
+✔ missing checker fails closed; partial catalogue rejects the whole batch; stale draft binding stays inactive (11604.5548ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedState degradation (34247.1795ms)
+✔ deployment catalogue approves exactly the installed seeds (drift requires re-review) (16.9831ms)
+✔ 枚举值精确命中 (1.2233ms)
+✔ 别名与自然语言描述按关键词归类，不报错 (0.2673ms)
+✔ 没给或归不进去：检索全部主题并如实标记 (0.1513ms)
+✔ 工具参数不再用 enum/required 把校验挡在执行之前 (0.962ms)
+✔ overview：先分类后读取，Cover 标记可读、未知 sheet 只记录存在 (30.0007ms)
+✔ classifySheet：名称分类规则 (0.225ms)
+✔ parse：规则 IR 完整解析、fire-when 结构化、变更标记与列表拆分 (35.2693ms)
+✔ 实物列头回归：MR "Query Targeted Field" 抽取为 relatedFields，Dynamic 缺提示语行级诊断 (9.6401ms)
+✔ Cover/Approval 原值行列与 TEST CASE/DM/DBD 评审意见原值随解析结果返回 (20.496ms)
+✔ limit 分页：返回截断、聚合覆盖全量 (16.6512ms)
+✔ 真分页：section + offset 可继续读取且不重不漏 (39.4857ms)
+✔ 目录边界：workbook 不在目录内、缺失、非 xlsx 都显式拒绝 (7.8883ms)
+✔ latin 字面串两页抽取 + window (11.3348ms)
+✔ stream 正文含 endobj/endstream 文本不截断对象或流 (3.1984ms)
+✔ FlateDecode 内容流解压 (4.6523ms)
+✔ 裸 deflate 流兜底回退（少数生产者省略 zlib 包裹） (3.5042ms)
+✔ Identity-H + bfchar CJK 十六进制串解码 (4.0877ms)
+✔ bfrange 范围映射 + TJ 数组与 kerning (3.5231ms)
+✔ TJ 大负 kern → 词间空格；小 kern 不触发 (5.4503ms)
+✔ 括号转义与嵌套括号字面串 (2.7794ms)
+✔ 加密 PDF 拒绝 (3.5483ms)
+✔ 无文本层 → NO_TEXT_LAYER + NEEDS_OCR (3.0135ms)
+✔ 缺 ToUnicode 字体：高字节 U+FFFD 占位并计数 (2.7644ms)
+✔ resources 在 Pages 节点的继承 (5.4859ms)
+✔ ObjStm 压缩页对象：对象号/偏移正确展开，不丢页 (5.665ms)
+✔ 页树声明页数与可解析页数不一致：显式告警而非静默丢页 (2.6869ms)
+✔ 路径与窗口边界拒绝 (5.1481ms)
+✔ 日期窗编制只采用当前 Run 内适用的已发布方法 (15.6834ms)
+✔ ① 快照内引用通过：retrieved/used 真、validated 恒 false（工具成功不等于已验证） (1.0101ms)
+✔ ② 越快照拒绝：knowledgeId 完全不在快照 → KNOWLEDGE_REF_NOT_IN_SNAPSHOT (0.5433ms)
+✔ ③ 摘要不符拒绝：同 (id, revision) 携带不同 contentDigest → KNOWLEDGE_REF_DIGEST_MISMATCH (0.2513ms)
+✔ ④ 缺知识/缺证据/缺产物 gaps 逐条列出 (0.2517ms)
+✔ ⑤ 撤回修订标注：id 在快照、被引 revision 不在 → annotation 且不拒绝，事实标签如实为假 (0.2314ms)
+✔ ⑥ 矩阵摘要稳定：输入顺序打乱（含引用乱序与重复声明折叠）digest 不变 (0.5135ms)
+✔ 封闭合同：未知键拒绝、非 hex64 摘要拒绝 (0.2115ms)
+✔ ⑦a fixture 落盘且 digest 与 buildReconciliationMatrix 复算一致 (5.9178ms)
+✔ ⑦b 工具级：platformControl 桩在 → telemetry QUEUED 且桩收到封闭形状 {runId, matrixDigest, rules} (5.2186ms)
+✔ ⑦c 工具级：platformControl 桩缺席 → telemetry UNAVAILABLE 且矩阵照常返回 (3.1989ms)
+✔ ⑦d 工具级：上报抛错 → telemetry UNAVAILABLE，不抛、矩阵照常返回 (2.5105ms)
+✔ ⑦e 工具级：快照绑定缺失/越快照引用按合同包装成结构化回执 (4.3263ms)
+✔ rave-steps：比较步骤与 Rave 算子映射 (3.3446ms)
+✔ rave-steps：AND 链 joiner、无混合标记 (0.7376ms)
+✔ rave-steps：AND/OR 混合嵌套标记 NEEDS_MANUAL_GROUPING (0.3392ms)
+✔ rave-steps：is missing / is not missing → IsMissing / IsPopulated (0.3353ms)
+✔ rave-steps：NOT(比较) 翻转算子并留痕 (0.3079ms)
+✔ rave-steps：复合 NOT 标记 NEEDS_MANUAL_REWRITE；freeform 不渲染 (0.328ms)
+✔ generic-expression：结构化给归一化文本，absent 给 NO_LOGIC (0.2869ms)
+✔ totals 汇总与固定 notices (0.3002ms)
+✔ overview 只读名字（不读内容）："Edit Checks Rave" 仍标 crossField，解析时再按表头修正 (28.4308ms)
+✔ parse：名字像跨字段规则、表头是字段级规格的 sheet 归入 fieldLevel，规则不再为空 (20.7999ms)
+✔ 名字与表头一致的 sheet 不受影响 (14.7277ms)
+✔ parseChangeMark：动作/版本与裸版本 (1.657ms)
+✔ parseBool：模板布尔写法 (0.1413ms)
+✔ splitList：换行/分号/逗号，不按斜杠拆 (0.2837ms)
+✔ validateCrossFieldRule：完整规则无 issue，缺列逐项报 (0.231ms)
+✔ withLogicParse：合并 LOGIC 诊断前缀 (0.8753ms)
+✔ coerceRuleInput：宽容归一 + 拒绝非对象 (0.5375ms)
+✔ withLogicParse：完整校验必填项并去重已有诊断 (0.197ms)
+✔ parseRulesJson：数组与 {crossField} 两种形态，垃圾输入显式报错 (0.2454ms)
+✔ validateDynamic：8 枚举全通过，越枚举/缺项记诊断不硬拒 (0.225ms)
+✔ 默认 11 列布局：跳过生成侧 IsLog（母本无此列），IsRequired/QFD/QNC 落位 H/I/J (47.6464ms)
+✔ 默认母本映射：FEC J 乱码列与 MR E 列按位落位，不被语义对齐丢弃 (19.9147ms)
+✔ H02-02.1 知识通道无 templateLatest 且未显式模板 → TEMPLATE_UNRESOLVED，不写默认版文件 (21.7882ms)
+✔ H02-02.1b 知识通道无 templateLatest 但显式 useRegistry=false 恢复骨架路径，不拒绝 (29.0859ms)
+✔ H02-02.1c 显式 templatePath 走母本移植并写盘（不抛 TEMPLATE_UNRESOLVED） (35.5934ms)
+✔ H02-02.2 坏内容摘要（sha256 与读回字节不一致）→ TEMPLATE_DIGEST_MISMATCH，隔离拒写盘 (6.9466ms)
+✔ H02-02.2b 空模板资产 → TEMPLATE_ASSET_EMPTY (4.9957ms)
+✔ H02-02.2c 资产过长 → TEMPLATE_ASSET_TOO_LARGE (50.2713ms)
+✔ H02-02.2d 版本非法 → TEMPLATE_VERSION_INVALID (6.387ms)
+✔ H02-02.2e 归属未知（sourceProject 缺失）→ TEMPLATE_UNRESOLVED，拒绝消费无归属模板 (4.6694ms)
+✔ H02-02.2f 固定引用失配（pinnedVersion 与解析版本不一致）→ TEMPLATE_PIN_MISMATCH (7.0161ms)
+✔ H02-02.2g pin 读回相同字节：registry sha256 与缓存/最终文件字节一致，写盘成功 (45.8514ms)
+✔ H02-02.3 仅提供受控资产库 templateLatest（按 pluginId 索引）时可正常消费模板，命中 DVP pluginId (28.5704ms)
+✔ H02-02.3b 仅有公共知识库 get（无 templateLatest）时拒绝，不从公共知识库按 dm-dvp ID 分支取模板 (2.4646ms)
+✔ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (4776.6119ms)
+✔ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (4097.7772ms)
+✔ 必需规则页残留母本旧数据行 → TEMPLATE_DATA_RESIDUE_REFUSED 拒绝写盘、零产物 (29.861ms)
+✔ templateIssues 中 MAPPING_FAILED / DATA_ROWS_CLEAR_FAILED 同样阻断写盘 (17.7855ms)
+✔ issues 统计口径注明：生成输入规则数，非最终文件规则数 (22.814ms)
+✔ 母本移植：Version History 不继承母本历史行，写入本次运行记录 (45.8164ms)
+✔ 母本移植：治理页/表头逐字节保留，数据行克隆骨架逐格沿用 s= (3.0344ms)
+✔ 母本移植：Manual Review 说明行保留、表头语义探测、列对齐按表头不按位置 (2.4621ms)
+✔ 母本移植：缺页/缺生成页如实回报，不整簿失败 (2.2447ms)
+✔ 母本移植：坏字节拒绝（TEMPLATE_NOT_XLSX） (3.2922ms)
+✔ 母本移植：同输入字节可复现（sha256 稳定） (3.4514ms)
+✔ writeDvpWorkbook 母本移植模式：回执与 UNMAPPED_GENERATED_SHEET 通知 (19.3549ms)
+✔ input 归一：templateMapping 非法形状硬拒（TEMPLATE_BAD_TEMPLATE_MAPPING） (5.6889ms)
+✔ KT-0c 回执=最终文件：页清单/行数从落盘文件读回，治理页与数据页未映射分列 (21.5705ms)
+✔ KT-0c 失败映射页剔除旧母本数据行并汇总 templateIssues；DATA_ROWS_CLEAR_FAILED 时写簿拒绝落盘（D6 + DVP-04） (12.7546ms)
+✔ an already-aborted exec signal makes a read tool reject with AbortError at the entry (15.5262ms)
+✔ cancellation after Workbook.open surfaces as an AbortError failure, not a {ok:false} envelope (19.5967ms)
+✔ known domain errors keep the structured {ok:false, code, detail} envelope (1.8219ms)
+✔ dm_dvp_methods has no snapshotJson parameter; service-binding errors return structured receipts (3.6268ms)
+✔ R6 contract: one successful write per workspace; a second write is refused even with overwrite, and a failed write does not consume the quota (53.6976ms)
+✔ REG-06: a blank runId is refused in-execute and never reaches the knowledge service (3.9097ms)
+✔ unknown errors propagate verbatim with their original identity instead of a bare code (2.2318ms)
+✔ readInputWorkbook rejects when the signal is already aborted after Workbook.open (13.9789ms)
+✔ parseDvpWorkbook honours an aborted signal after Workbook.open (28.717ms)
+✔ KT-0h: 给出 runId 时读取留证上报，返回内容与不传 runId 逐字节一致（零判定） (24.6123ms)
+✔ 输入列头别名：字段级布尔列与 Manual Review Field Name 按模板列头键传入不被静默丢弃 (3.2439ms)
+✔ write→parse 往返：8 sheet、角色分类、各字段保真 (88.4555ms)
+✔ 写出边界：Cover 脚手架占位、UAT 三列留空、未知顶层键上报 (42.1679ms)
+✔ 键名宽容归一：别名落表、条目级未知键逐条上报、issues 归零 (27.6366ms)
+✔ 覆盖保护与目录边界 (40.1159ms)
+✔ 同输入字节可复现（固定 mtime） (28.9004ms)
+✔ Dynamic Type 枚举：越枚举计入 issues.dynamic 不静默，合法枚举零诊断 (35.649ms)
+✔ bulk 写入：NDJSON/JSON 数组文件引用展开，BULK_SOURCE 回报，越界/坏行/缺文件拒绝 (42.7771ms)
+✔ 模板差量配置（V6.0 形态）：approval-first、无 Query Type、Rave 页名、无 Programming 页、Subject Status/Matrix 页 (87.976ms)
+✔ Subject Status/Matrix 区有行时默认也生成对应页（无需 template 开关）；folrder 别名与 forms 文本分隔 (23.9546ms)
+✔ DXP 实物形态旋钮：Testcase 两列、ALS 14 列布局、MR note 行、尾词规范化 (49.2145ms)
+✔ fieldLevel bool 原值透传：源模板三列 raw 字面输出（消除 bool 归一残差） (46.4654ms)
+✔ 源模板原文通道：relatedFields 尾换行与 Dynamic extra 列逐字保留 (33.3659ms)
+✔ 源模板字段级尾列：ALS extra 按原序透传 (18.5758ms)
+✔ 旋钮非法值硬拒：fieldLevelLayout 非枚举、MR note 非字符串数组、尾词超长 (11.6063ms)
+✔ DXP r2 旋钮：testcase 值列、sheetHeaders 表头覆盖与 MR extra、version 风格 B 列、sheetOrder 重排 (19.4792ms)
+✔ dynamicSheetName renames the Dynamic sheet; the default name is unchanged (212.2532ms)
+✔ dynamicSheetName rejects the same illegal names as fieldLevelSheetName (1.839ms)
+ℹ tests 217
+ℹ suites 0
+ℹ pass 217
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 462750.3779
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 build
+> node build.mjs
+
+DM DVP host/client bundle built.
+[heartbeat] @ec-clinical/platform-control alive 10m ✔288 ✖0
+[heartbeat] @ec-clinical/platform-knowledge alive 10m ✔71 ✖0
+[heartbeat] @ec-clinical/dsh-dm-listing alive 10m ✔76 ✖0
+== DONE @ec-clinical/dsh-dm-listing (exit 0, 12m31s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-listing@0.2.12 verify
+> node scripts/verify.mjs
+
+
+== TypeScript host/client (v24.23.0) ==
+
+== Tests including actual synthetic R execution (v24.23.0) ==
+✔ token derivation mirrors the delivered R program: value, sans-ext, tokens, combos, numbers (1901.4635ms)
+✔ password candidates follow the delivered order: explicit -> project tokens -> sidecar -> zip name -> stems -> empty (16.1709ms)
+✔ ZipCrypto archive extracts with sidecar-derived password; bytes roundtrip identical (206.8139ms)
+✔ describeDataset reads synthetic sas7bdat directly through local R (2108.1144ms)
+✔ describeDataset opens an encrypted zip data package end-to-end (derive password -> extract -> R describe) (2277.6968ms)
+✔ unresolvable password fails explicitly with the tried-candidate count (301.7432ms)
+✔ AES-encrypted archives fall back to the operator 7z with derived password (1974.3211ms)
+✔ non-empty destinations are rejected without removing caller content (18.2175ms)
+✔ invalid archives do not damage an existing empty destination (11.4878ms)
+✔ plain unencrypted zip extracts without decryption (24.9319ms)
+✔ path-traversal entries are rejected before any byte is written (11.8463ms)
+✔ CSV alone, RDS type/class/missing/trailing changes and Excel value changes cannot pass (31750.4262ms)
+✔ Excel rejects formulas, extra/hidden cells, external references, wrong cell types and unsupported parts (2451.0743ms)
+✔ delivery binds Excel/RDS snapshots and refuses altered or missing format evidence (8437.276ms)
+✔ portable candidate is reproducible, self contained and rejects altered artifacts (15649.2192ms)
+✔ distribution approval is an explicit provenance-recorded step on a verified blocker-free candidate (3410.3643ms)
+✔ the entry is owned by the application this plugin ships (1.203ms)
+✔ the entry shows without a bound application, for its own application, and hides for another one (0.2477ms)
+✔ every declared Listing mode stays selectable and reaches the inserted prompt (0.2676ms)
+✔ the platform hook arrives through hook-free layers, so a late root contribution cannot change hook order (0.2832ms)
+✔ the conditional return comes after every hook, so the hook order never depends on the application (0.2271ms)
+✔ contract constants are exported and stable (2.2182ms)
+✔ key plans take the max common candidate subset of both sides in candidate order (0.4781ms)
+✔ key plan degrades to subject fallback then positional, never throwing (0.3787ms)
+✔ empty side column lists do not crash and yield positional pairing (0.1732ms)
+✔ sequence numbers groups per base key starting at 1 and keeps twin rows distinct (2.5184ms)
+✔ missing key columns in a row are treated as NA text, not a crash (0.2168ms)
+✔ duplicate full keys abort with a positive duplicate count (0.3323ms)
+✔ readiness: missing baseline or engine skips, main listing never affected (0.2283ms)
+✔ methods body carries the self-contained delivery contract and incident-derived rules (0.4468ms)
+✔ comparison seed binds the installed suite coverage to the safe candidate digest (8732.2653ms)
+✔ four scenarios share exactly three material channels; PK is explicit (1.1035ms)
+✔ sheet discovery is metadata-only; Cover reads like any sheet and reads stay per-sheet (37.8135ms)
+✔ a worksheet alias resolves identically for both sheet names; no name-based denial (6.4951ms)
+✔ archive rejects traversal and XML entities without returning content (3.1918ms)
+✔ shared strings release only selected cell references; formulas are never evaluated (6.754ms)
+✔ ambiguity waits for human; unknown choices and cancellation do not authorize reads (5595.0195ms)
+✔ all scenario paths deliver drafts with NOT_RUN status and no original data (9123.6332ms)
+✔ pre-cancelled R work does not spawn and its owned temporary directory is cleaned (51.7624ms)
+✔ cancelled R run settles only after child close and removes its owned temporary directory (26.9636ms)
+✔ single-column CSV keeps columns as a one-element array after jsonlite normalization (1053.8966ms)
+✔ describe reports real columnStats and never a placeholder object error (846.7149ms)
+✔ RDS named listing lists expose one table per data.frame under its own name (1917.6325ms)
+✔ RDS unnamed lists fall back to positional labels and non-frame leaves become skipped warnings (2204.6162ms)
+✔ the plugin re-export is the shared implementation, not a copy (0.9269ms)
+✔ the shared rule and the plugin re-export agree on the visibility matrix (0.1589ms)
+✔ real Cordis services mount and dispose tools/knowledge without changing ordinary tools (11579.5285ms)
+✔ real question service dispatches trusted answers and rejects cancelled requests (3.2186ms)
+✔ reported plugin version follows the shipped package.json instead of a hardcoded copy (2.8889ms)
+✔ learning case opens with semantics and dedupes by (event, hypothesis) key (247.5036ms)
+✔ proposal goes through captureSafeAbstract with sourceCaseId and lists the case (2213.8137ms)
+✔ drain validates with the installed listing suite and activates via V-02 CAS (2619.4755ms)
+✔ published release binds to the run; retrieval and declared-EDC filter both admit it (2965.876ms)
+✔ adoptionGate passes a fully eligible decision and rejects each missing gate (0.2913ms)
+✔ usage facts ledger keeps recalled, cited and final-outcome facts for the run (450.4716ms)
+✔ withdraw degrades old runs, empties new bindings and is not revived by re-publication (5251.7985ms)
+✔ cross-org contexts cannot see the knowledge, the case or the bindings (378.3081ms)
+✔ validator suite cases reproduce installed helpers: positive, negative, boundary (8673.8248ms)
+✔ SafeSeed import succeeds only with the installed checker and keeps every seed CANDIDATE (6919.8033ms)
+✔ topic facets and topic keywords both resolve from catalogue-authored topics (687.7588ms)
+✔ intake seed claims are covered by the installed suite and activate (1518.7955ms)
+✔ comparison seed claims are covered by the installed suite and activate (1513.1128ms)
+✔ missing checker fails closed before persistence; a catalogue without the seed rejects the whole batch (13909.0061ms)
+✔ legacy KnowledgeDraft capture and unapproved SafeSeed capture stay rejected (125.8914ms)
+✔ re-import is idempotent; changed content without a matching checker is rejected and not persisted (254.6969ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedState degradation (16077.6384ms)
+✔ manual title hints distinguish source/scope/row/column/review/output and preserve every original header (2.5337ms)
+✔ Chinese and combined headings retain multiple non-authoritative roles, not fixed six-column schema (0.5477ms)
+✔ registered method text contains correction distinctions without carrying old security or project defaults (0.2697ms)
+✔ TaskStore enforces CAS revisions and owner isolation, and survives restart (7170.7079ms)
+✔ ListingService restores requirements/program bindings across restart, isolates owners and detects tampered program artifacts (7208.191ms)
+✔ safe candidate activates through real cases and stays isolated to its plugin (7035.9073ms)
+✔ seed import is atomic and idempotent; one unapproved seed rejects the batch before persistence (15713.7581ms)
+✔ failed cases cannot activate; a validator bound to another target is refused (8160.6971ms)
+✔ snapshots persist across restart and revocation never rewrites history (13693.3197ms)
+✔ every dm_listing_scenario_methods topic resolves a shipped SafeSeed through catalogue topics (15357.2436ms)
+✔ event totals stay exact past 1000 and paging beyond the old cap is complete (583663.8107ms)
+✔ project reads reject an external intermediate directory junction or symlink (84.0958ms)
+✔ project reads preserve legal nested names, root aliases and actual case semantics (337.644ms)
+✔ bounded regular-file read rejects a directory replaced by an external junction (81.9434ms)
+✔ project scan enumerates regular files, skips locks/hidden, flags candidates without name-based denial (272.2691ms)
+✔ project workbook read includes Cover content and hidden/merged metadata; traversal rejected (46.1126ms)
+✔ R dataset description returns real tables, columns and sample data; invalid files fail with real diagnostics (2164.6306ms)
+✔ installed R can write and read back a SAS dataset, and RData keeps named data.frames (5222.5602ms)
+✔ dataset sample bounds are enforced and missing R configuration yields a clear code (7.5157ms)
+✔ installed R runs a version probe through the configured executable (813.1663ms)
+✔ actual R execution, independent check and portable ZIP: medical/- (10645.6089ms)
+✔ actual R execution, independent check and portable ZIP: manual/- (8956.5308ms)
+✔ actual R execution, independent check and portable ZIP: report/- (8546.2572ms)
+✔ actual R execution, independent check and portable ZIP: pk/be (8234.4092ms)
+✔ actual R execution, independent check and portable ZIP: pk/sad-mad (8370.6402ms)
+✔ denied human approval does not create a run or execute code (3435.1227ms)
+✔ R errors, false output, timeout, cancellation and output flooding never produce PASS (8307.002ms)
+✔ confirmed requirement reads do not invalidate an in-flight execution (9042.2656ms)
+✔ a program change during human approval cannot execute the old revision (3071.4342ms)
+✔ delivery rejects mismatched receipts and independently rechecks claimed PASS output (9956.1929ms)
+✔ checker rejects non-finite expectations instead of accepting arbitrary numeric output (0.827ms)
+✔ checker preserves concentration text, flags all duplicate-key rows, and rejects malformed CSV (4.0461ms)
+✔ task state changes are journaled as outbox events (2608.0614ms)
+✔ a lost cache is rebuilt from the journal and stays owner-scoped (5969.1556ms)
+✔ outbox append is idempotent for the same owner/task/revision (6.3584ms)
+✔ an already-aborted exec signal makes a read tool reject with AbortError at the entry (9.4374ms)
+✔ host cancellation inside the action surfaces as an AbortError failure, not a CANCELLED envelope (4.1749ms)
+✔ an ASK_ABORTED-coded error is also promoted to an AbortError tool failure (3.1223ms)
+✔ known Listing domain errors keep the structured {ok:false, code, detail} envelope (3.295ms)
+✔ unknown errors propagate verbatim with their original identity instead of a bare code (3.2137ms)
+✔ REG-06: methods require runId and never fall back to the live store (18.3191ms)
+✔ real-size large worksheet entries (>4MB, seen in HXN6005/YL202 spec workbooks) open and read through windows (3963.7531ms)
+✔ workflow overview inventories every workbook sheet without reading cells; errors surface per workbook (56.0753ms)
+✔ workflow sheet read returns full content including hidden/merged; unknown sheet fails with real code (44.2541ms)
+✔ workflow dataset description reads real CSV through local R (525.1064ms)
+ℹ tests 111
+ℹ suites 0
+ℹ pass 111
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 736364.6408
+
+== Host/client bundle (v24.23.0) ==
+DM Listing host/client bundle built.
+
+DM Listing verification passed. Clinical acceptance and browser verification are separate.
+[heartbeat] @ec-clinical/platform-control alive 15m ✔584 ✖10
+[heartbeat] @ec-clinical/platform-knowledge alive 15m ✔135 ✖0
+[heartbeat] @ec-clinical/platform-control alive 20m ✔807 ✖22
+[heartbeat] @ec-clinical/platform-knowledge alive 20m ✔281 ✖0
+[heartbeat] @ec-clinical/platform-control alive 25m ✔996 ✖26
+[heartbeat] @ec-clinical/platform-knowledge alive 25m ✔351 ✖0
+[heartbeat] @ec-clinical/platform-control alive 30m ✔1090 ✖26
+[heartbeat] @ec-clinical/platform-knowledge alive 30m ✔413 ✖0
+[heartbeat] @ec-clinical/platform-control alive 35m ✔1277 ✖26
+[heartbeat] @ec-clinical/platform-knowledge alive 35m ✔516 ✖6
+[heartbeat] @ec-clinical/platform-control alive 40m ✔1354 ✖26
+[heartbeat] @ec-clinical/platform-knowledge alive 40m ✔549 ✖6
+== DONE @ec-clinical/platform-knowledge (exit 1, 40m53s) ==
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 合法名册解析通过，返回的字段与输入一致 (1.7016ms)
+✔ schema 不匹配拒绝 (0.5979ms)
+✔ subject 重复拒绝 (0.2046ms)
+✔ role 不在镜头角色名单拒绝 (0.1872ms)
+✔ caseAuthorizations 为空数组拒绝 (0.2324ms)
+✔ viewers 为空数组拒绝 (0.1473ms)
+✔ 有效期内未过期 (4.3378ms)
+✔ 超过 generatedAt + validUntilDays 即过期 (0.124ms)
+✔ 解析器按 actorId 查到并返回角色与本案授权 (0.2991ms)
+✔ 解析器对未登记主体返回 undefined (0.2364ms)
+✔ 过期名册的解析器显式抛 KNOWLEDGE_LENS_VIEWER_DIRECTORY_EXPIRED (0.2187ms)
+✔ 名册文件加载成功 (8.2219ms)
+✔ 名册文件缺失直接抛（启动失败关闭，不吞错） (1.9815ms)
+(node:22212) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ clinical roles are strictly declared and remain compatible with historical manifests (5.5606ms)
+✔ role snapshot is stable across input order and resolves explicit multisource versions (20.3482ms)
+✔ role selection diagnoses unavailable explicit versions and unmet requirements (6.516ms)
+✔ clinical role snapshots are strictly parsed and digest-verified, never accepted on faith (1.7628ms)
+✔ structured role judgment contract (target §6) is closed-validated and rejects silent trimming (1.151ms)
+✔ fenced judgment blocks are extracted from the final reply; absent stays absent, broken blocks stay broken (0.5944ms)
+✔ the platform provides five shared roles and satisfies all installed business manifests (51.4862ms)
+✔ a complete agent manifest parses, freezes and digests deterministically (0.5634ms)
+✔ incomplete or unknown manifest declarations are rejected, never silently completed (0.7144ms)
+✔ registry keeps versions side by side, activates explicitly and rejects same-version conflicts (9.6943ms)
+✔ a plugin bundle registration is discoverable and disposal only removes its own version (4553.9853ms)
+(node:12740) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ a non-operator principal is refused and the candidate stays CANDIDATE (5015.6023ms)
+✔ a body that self-reports orgId is refused (KNOWLEDGE_SCOPE_ESCALATION) (5502.6544ms)
+✔ a passing spec returns ACTIVATED, unregisters the temp suite, and accept succeeds afterwards (9091.4829ms)
+✔ a failing check returns NOT_ACTIVATED and the candidate stays CANDIDATE (6482.2659ms)
+(node:26732) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ ① 新模板克隆兼容：无 store_identity 照常供给，重开走现存库校验仍过 (5814.7485ms)
+✖ ② 缺 knowledge_audit_meta：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存 (2231.0276ms)
+✖ ③ 缺 knowledge_events_prev_hash 索引：拒 KNOWLEDGE_PG_SCHEMA_MISSING (2581.9383ms)
+✖ ④ store_identity 在场：高于当前版本/非数字拒，低于当前按阶梯兼容放行 (3884.2652ms)
+✖ ⑤ 实例内多库缓存不串：好库缓存不顶替坏库拒绝，坏库拒绝不污染好库 (2757.0917ms)
+✖ ⑥ 缺 knowledge_revisions：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存不重灌 (3236.6877ms)
+✖ ⑦ store_identity 边界：恰在上限 v21 放行；仅 foreign store_kind 行拒 (3846.2695ms)
+(node:16080) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 建表后 store 可实例化并读到 41 张表 (252.7476ms)
+✔ insert + get 回读（details/created_at 保持 TEXT 原字节） (1207.7939ms)
+✔ transaction 提交与回滚 (2168.6306ms)
+✔ 嵌套 savepoint 内层回滚外层保留 (3359.3229ms)
+✔ event 追加后链有效 (468.7456ms)
+✔ event 幂等：同 (id,revision,operation,details) 两次只落 1 行 (1201.2151ms)
+✔ 审计链并发：两连接同时 event，FOR UPDATE 不分叉 (6248.2142ms)
+✔ 验证任务/结局、反馈、发布与撤回往返 (2013.9523ms)
+(node:6896) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ usageFactRecord：入账幂等，读回观测状态一致 (480.3802ms)
+✔ learningBudgetGate：20% 上限 CAS 扣减与归还 (746.3474ms)
+✔ learningProposalInsert/Get：插入→读回一致，同幂等键重复写按主键冲突抛错 (233.4117ms)
+✔ learningProposal：幂等键按 (org,region) 隔离，缺省租户落空串兜底 (299.3734ms)
+✔ learningCasesList：scope 精确过滤、status 过滤、排序与 project_id 缺席只命中无项目个案 (888.7105ms)
+✔ retrievalCallRecord/CallsFor：按 Run 读回命中与装入，call_id 幂等 (243.8986ms)
+✔ triageDecisionUpsert/Get：UPSERT 覆盖决定、created_at 保留首写时刻 (218.5901ms)
+✔ regionWatermarkRecord/RevocationState：无台账放行、有台账水位只升不降 (1248.3279ms)
+✔ applyProfileCorrection：基线+更正→新修订+审计+学习信号，重放幂等 (1206.496ms)
+✔ taxonomy：登记/列表/解析与别名冲突边界 (591.6914ms)
+✔ recordChangeImpact：CURRENT 发布命中记影响索引+重评请求，重复写幂等 (2293.4737ms)
+✔ businessOwners：bind 幂等覆盖、ownersFor 项目级与用途匹配、revoke (626.3477ms)
+✔ store.transaction：提交、异常整体回滚、嵌套 savepoint 回滚不影响外层 (5081.2875ms)
+✔ listStatesLean：状态去重精简行、cardMeta 切片 (1049.8348ms)
+✔ path：返回不含凭据的连接标识 (126.2763ms)
+(node:13276) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ ① 跨进程无共享 map：同路径稳定派生 ecpknw_<24hex>，env 不被写回 (511.2344ms)
+✔ ② 不同路径隔离；相对路径与绝对化形式同名 (351.5703ms)
+✔ ③ 显式映射只读消费：合法名直读，非法名报错 (578.1039ms)
+✔ ④ 连接配置缺失：显式报错，不再回落带口令缺省串 (349.8125ms)
+✔ ⑤ :memory: 一次性语义保留 (279.6013ms)
+✔ ⑥ 旧 PID 派生库在场：拒建稳定空库，要求显式映射 (2938.8084ms)
+✔ ⑦ 显式映射定位旧库：可复用既有库（带完整 schema 过现存库校验） (4424.8751ms)
+✔ ⑧ 映射目标不存在：拒绝克隆空库 (1298.877ms)
+✔ ⑨ 实例切换：缓存按实例+库摘要隔离，不跨实例别名 (4847.5041ms)
+✔ ⑩ 跨进程真实重开：A 写 B 读同一门面库 (6016.8513ms)
+(node:29652) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ without states the pinned search returns only ACTIVE records (8329.5998ms)
+✔ explicit ACTIVE+CANDIDATE states return both records (8162.0703ms)
+✔ explicit CANDIDATE-only states return only the candidate (7513.2987ms)
+(node:27348) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ a snapshot bound to one tenant or project cannot be replayed under another (6543.7552ms)
+(node:28272) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ a pinned snapshot with no visible record returns zero and never falls back to the newest live N (10858.1988ms)
+✔ filters that exclude every visible record return FILTERS_EXCLUDED_ALL, not a fallback page (5781.5054ms)
+✔ without states a CANDIDATE never appears in the default pinned search (7954.4338ms)
+(node:10716) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 甲跨设备可读，同租户的乙不可见（T01） (6106.3663ms)
+✔ 版本比较更新：过期修订拒绝，不用最后写入覆盖 (4929.7254ms)
+✔ 封闭注册表：未知键、非法值、越权插件范围一律拒绝 (4167.4554ms)
+✔ 暂停后不再注入；再次保存即恢复；注入引用只有键与修订、永不携带值 (5060.6594ms)
+✔ 删除墓碑：清单不再包含、值已清理、重复删除幂等、重新设置从修订 1 开始（T03） (6259.1257ms)
+✔ 删除后备份恢复也不复活（T03：恢复先重放墓碑） (9928.3523ms)
+✔ 租户隔离：同主体不同组织是两份独立数据（T02 的租户半边） (5832.3792ms)
+(node:23348) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ PRJ-07: 确认成功——状态置 confirmed，审计多一行 action=confirm (4824.0813ms)
+✔ PRJ-07: 本人确认自己产出的档案被拒（PROFILE_CONFIRM_SELF_APPROVAL） (4025.8689ms)
+✔ PRJ-07: 更正出第 2 版后确认第 1 版被拒（PROFILE_REVISION_NOT_LATEST） (4672.753ms)
+✔ PRJ-07: 重复确认幂等——返回同一记录，审计行数不变 (4846.8354ms)
+✔ PRJ-07: 不存在的修订被拒（PROFILE_REVISION_NOT_FOUND） (3728.5441ms)
+✔ PRJ-07: 检索用档案——无 confirmed 用最新草稿；确认后用 confirmed；新草稿带 pendingRevision (6087.1524ms)
+✔ PRJ-07: 检索不传档案时按库内档案收窄，profileBasis 先 draft 后 confirmed (12168.2014ms)
+✔ PRJ-07: collectNarrowedPage——第一页就凑满即停，不取后续页 (0.8902ms)
+✔ PRJ-07: collectNarrowedPage——首页有排除项时继续取下一页凑满，exclusions 正确 (0.3905ms)
+✔ PRJ-07: collectNarrowedPage——取满 maxPages 仍未凑满且候选未尽时 truncated=true (0.4278ms)
+✔ PRJ-07: collectNarrowedPage——narrowing=null 只取第一页且不排除（保持原行为） (0.7744ms)
+(node:796) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ PRJ-02: 同一输入重复登记幂等——修订号不变，不产生新修订 (4598.6321ms)
+✔ PRJ-04: 方案或 ALS 换版重抽产生新修订，旧修订原样保留 (5160.9024ms)
+✔ PRJ-04: 重抽后旧 Run 记录引用不变——固定修订读不漂移，绑定快照仍用已确认修订 (9092.0812ms)
+✔ PRJ-02: 服务面登记——operator/service 允许，agent 拒绝；actor 取连接身份 (5577.3908ms)
+(node:9040) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ PRJ-06: 检索选项出现项目相似度键一律拒绝 (2.9493ms)
+✔ PRJ-06: 收窄口径解析——档案置信度优先，无档案回退上下文 edc (1.255ms)
+✔ PRJ-06: 活库检索走 EDC 适用判定并逐条披露排除原因 (9455.1086ms)
+✔ PRJ-03: 低置信档案走未知口径——Run 完成并带标注，不阻断 (10024.4436ms)
+✔ PRJ-03/06: 固定快照检索同口径收窄，排除原因进 excludedReasons (11154.9975ms)
+(node:5008) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ PRJ-01: 档案解析固定十字段、封闭键与置信度/证据校验 (3.8415ms)
+✔ PRJ-03: 低置信项不进已确认事实；EDC 口径与判定门控按置信度 (0.545ms)
+(node:22308) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ listProjections is per plugin, filterable by outcome and never leaks another plugin (7309.1168ms)
+(node:29464) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ the same trusted event delivered twice yields one case and one projection record (7367.1ms)
+✔ events without reusable evidence record an explicit outcome; draft/context gates stay closed (7010.01ms)
+✔ R5 认领与指标：outbox 投递不等于学习完成，认领/产出如实统计 (9294.3352ms)
+(node:3388) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy validate：非 validator 主体（agent/operator/service）一律拒绝且不改变候选状态 (7934.5783ms)
+✔ legacy validate：validator 主体可激活（正向对照），其余主体的拒绝不影响后续合法激活 (10077.5699ms)
+✔ 工具面 platform_knowledge_validate：固定 agent 主体 → KNOWLEDGE_ACTIVATION_NOT_ALLOWED，候选不激活 (7051.1372ms)
+(node:2060) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 发布→新 Run 绑定新版固定集合；旧 Run 绑定不漂移、revalidate 只报当前版本 (16495.9035ms)
+✔ 撤回链：固定集合逐条 WITHDRAWN 不可取正文、新绑定不含、旧引用留痕、重发不复活 (19032.581ms)
+(node:15720) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ /citations：runId 命中引用台账 → 200（locator/卡元数据/验证范围），体不合法 → 400 (10325.3603ms)
+✔ /coverage-facts：appliesTo 展开事实行且非卡计入 skipped，pluginIds 形状不符 → 400 (9412.2454ms)
+✔ /project-profile：confirmed 档案 → 200，未知项目 → 404 掩蔽，体不合法 → 400 (10234.9582ms)
+✔ HttpKnowledgeAccess 三个只读方法往返：与路由同形状，档案缺失抛错 (11772.172ms)
+(node:28172) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ runCitationFactsOf：一条引用对应一条，locator 固定形状，来源缺失只保留引用自带字段 (3.7421ms)
+✔ coverageFactsOf：appliesTo 展开 pageSet × edcFamilies，无卡记录计入 skipped (0.4406ms)
+✔ coverageFacts：租户两行规则 + pluginIds 过滤 + validators 来自回执对应的验证请求 (12178.7138ms)
+✔ runCitationFacts：引用事实带 locator 与卡元数据，验证范围来自该修订验证证据 (10530.3792ms)
+(node:3764) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 不带 consumer：已登记许可的修订不返回正文，denials 有一条 KNOWLEDGE_CONSUMER_REQUIRED (9782.8204ms)
+✔ 带匹配 consumer：裁定修订返回正文，consumptionDenials 为空数组 (9622.6901ms)
+✔ 用途不符：不返回且拒绝码为 PURPOSE_NOT_LICENSED (9557.6957ms)
+✔ 没有许可记录的普通绑定修订照常返回且 consumptionDenials 为空数组 (9500.6872ms)
+(node:24328) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ H04-01：未签组织策略时发布失败关闭（自动晋级不可用） (8960.7636ms)
+✔ H04-01：过期策略与 A4/A5 授权位分别拒绝 (7664.1556ms)
+✔ H04-01：有策略时发布成功并切指针；shadow→canary→ACTIVE 阶段顺序与门控 (7247.6141ms)
+✔ H04-01：缩减超上限 → RELEASE_SHRINK_BLOCKED；上限内允许 (14450.2977ms)
+✔ H04-01：阶段以库内持久值为准，自报 from 跳级到 ACTIVE 必须被拒（QA P0-4） (8044.3292ms)
+(node:29628) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+== DONE @ec-clinical/platform-control (exit 1, 40m53s) ==
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:55:44.687Z","engine":"postgresql","enabled":false}
+✔ 同 eventId 重发不重复入队（幂等键一行） (2900.7107ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:55:47.747Z","engine":"postgresql","enabled":false}
+✔ 旧形状事件（无 payloadVersion/semantics）仍通过 assert 并入队（兼容） (3046.9359ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:55:50.399Z","engine":"postgresql","enabled":false}
+✔ review.commented 带 semantics（note + reviewId 证据引用）；qc.completed 保持旧形状 (2668.7187ms)
+✔ assert/parse 校验界：note 专码、evidence 专码、payloadVersion 形状码 (1.6672ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:00.372Z","engine":"postgresql","enabled":false}
+✔ FAILED 且绑定知识的运行终态恰好入队一行；payload 只有标识与摘要（键集合与值形态受限） (11861.7027ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:12.871Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:28.264Z","engine":"postgresql","enabled":false}
+✔ SUCCEEDED 且绑定知识的运行入队 run.succeeded 并经真实 outbox 投递；复盘自身/未绑定不入队 (27333.2498ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:39.962Z","engine":"postgresql","enabled":false}
+✔ CANCELLED 终态不入队（学习个案只来自 FAILED/UNKNOWN） (12131.28ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:58.707Z","engine":"postgresql","enabled":false}
+✔ sink 返回 RETRY_REQUIRED → attempts+1 退避；连续失败到预算 → DEAD + 审计；Run 状态不变 (19039.1987ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:57:16.668Z","engine":"postgresql","enabled":false}
+✔ sink 抛错同样退避重试；恢复后事件不丢失 (17110.4369ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:57:32.024Z","engine":"postgresql","enabled":false}
+✔ payload 键集合超出允许集（篡改多出一个键）→ 死信 PAYLOAD_SHAPE_INVALID (16660.3605ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:57:49.383Z","engine":"postgresql","enabled":false}
+✔ sink 返回确切 reason=BUDGET_EXCEEDED → 死信不计 done、不自动重试；审计 reason 固定；正常 PENDING_ANALYSIS 仍完成 (20221.4258ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:10.049Z","engine":"postgresql","enabled":false}
+✔ BUDGET_EXCEEDED 死信走 CAS：结算前租约被接管（claim_token 失配）→ 不冒认死信、STALE_CLAIM 审计、不自动重试 (17839.2679ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:23.682Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:26.565Z","engine":"postgresql","enabled":false}
+(node:14748) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 14 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 服务重启后 DONE 事件不复活、队列无重复行 (14067.1342ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:36.600Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:45.360Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:58.146Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:07.837Z","engine":"postgresql","enabled":false}
+(node:8108) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 44 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ case open is the learning entry (ADR-0005 D2) while the legacy draft path stays closed; an explicit authorized project still reads its historical rows (8816.5652ms)
+✔ explicit project pagination is filtered before LIMIT (10134.7649ms)
+✔ cross-project dispose/propose stays masked; case open is project-scoped (ADR-0005 D2) (11182.1595ms)
+✔ absent projectId selects project-less rows only, never an all-project wildcard (10563.3749ms)
+✔ v2 事件透传 artifactDigest、payloadVersion 与 semantics (0.8788ms)
+✔ v1 事件输出键集合与既有构造逐键一致 (0.5646ms)
+✔ run.unknown 仍投影为 run.failed（既有 sink 行为不变） (0.1018ms)
+✔ 额外未知键不透传（pluginId / projectId 等不进来源事件体） (0.0952ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:16.011Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:16.420Z","engine":"postgresql","enabled":false}
+✔ a dispatched launch carries a supervision lease that renewal extends (4253.812ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:19.793Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:20.218Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T06:59:20.373Z","source":"launch_lease_expired","runId":"2ff9c7bd-f209-4db0-90be-5be29d23f339","launchId":"worker-2ff9c7bd-f209-4db0-90be-5be29d23f339-2436fb21-bd1c-43b1-87a8-b5be46d1e6bc"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T06:59:20.377Z","runId":"2ff9c7bd-f209-4db0-90be-5be29d23f339","launchId":"worker-2ff9c7bd-f209-4db0-90be-5be29d23f339-2436fb21-bd1c-43b1-87a8-b5be46d1e6bc","reason":"LAUNCH_LEASE_EXPIRED"}
+{"level":"warn","event":"launch.lease_expired","at":"2026-12-16T06:59:20.419Z","runId":"2ff9c7bd-f209-4db0-90be-5be29d23f339","launchId":"worker-2ff9c7bd-f209-4db0-90be-5be29d23f339-2436fb21-bd1c-43b1-87a8-b5be46d1e6bc"}
+✔ an expired lease reconciles to UNKNOWN rather than silently restarting (3894.6693ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:25.406Z","engine":"postgresql","enabled":false}
+✔ a live lease is not reconciled and the run stays supervised (5115.8646ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:28.822Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:29.384Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T06:59:29.404Z","source":"host_restarted","runId":"01f45c61-e6eb-4ae3-84c7-82a6e5d4bfb5","launchId":"worker-01f45c61-e6eb-4ae3-84c7-82a6e5d4bfb5-c4302c0f-a593-4340-a405-d34f236cf55a"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T06:59:29.420Z","runId":"01f45c61-e6eb-4ae3-84c7-82a6e5d4bfb5","launchId":"worker-01f45c61-e6eb-4ae3-84c7-82a6e5d4bfb5-c4302c0f-a593-4340-a405-d34f236cf55a","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:29.963Z","engine":"postgresql","enabled":false}
+✔ startup reconciliation clears the stale lease and records UNKNOWN (4416.4085ms)
+✔ 本批发现项按业务键归并成问题，重复投递幂等且不重复落库 (930.4895ms)
+✔ 没有台账时 issue 与 observations 返回空，不编造记录 (580.4765ms)
+✔ 业务键声明非法抛既有 APP_ISSUE_BUSINESS_KEYS_INVALID，合法声明原样解析 (605.6256ms)
+✔ 本批没有发现项时不建问题，台账保持空 (934.212ms)
+✔ 同样输入两次聚合 reportId 相同；requestIds 不同则不同 (4.3239ms)
+✔ token 为 null 的记录使该模型组 PARTIAL 且不计入 token 合计 (0.4396ms)
+✔ 聚合给出来源、角色缺省、serviceMs 平均与 failures 计数 (1.3435ms)
+✔ 时间窗过滤与坏行计数 (22.5816ms)
+✔ 命令行缺 --work 退出码 2 且给出归因提示 (462.2584ms)
+✔ submitReports 对 201 / 200 / 409 / 500 归类，请求体不带 requestIds (1.5655ms)
+✔ 计量解析：SSE 帧跨块边界分三次喂入，message_start/message_delta 取值正确 (1.7367ms)
+✔ 计量解析：缺 usage 的帧（ping/message_stop）被宽容跳过，无 parseError (0.1809ms)
+✔ 计量解析：data 非 JSON 记 parseError 但行不丢，其余帧取值不受影响 (0.2944ms)
+✔ 计量解析：多个 message_delta 的 output_tokens 是累计值，取最后一个 (0.1437ms)
+✔ 计量解析：message_start 报 input_tokens=0 视为未上报，回退 message_delta 的真值（BigModel 实测行为） (0.1459ms)
+✔ 计量解析：非流式 JSON 取 usage；非 JSON 记 parseError；缺 usage 字段不算错误 (0.2256ms)
+✔ 计量解析：请求体 model 与追踪 ID 优先级（x-request-id > request-id > x-trace-id） (0.8246ms)
+✔ 计量安全：计量行只含白名单字段，error/parseError 有值才出现 (0.2961ms)
+✔ 计量集成：非流式请求原样转发、响应体原样返回，计量行字段齐全且不含凭据 (93.1301ms)
+✔ 计量集成：流式响应逐块透传不攒包，计量行取 SSE 用量与 x-request-id (151.2419ms)
+✔ 计量集成：--upstream 只替换 scheme/host/port，路径与查询串原样、凭据头原样、逐跳头不透传 (24.3ms)
+✔ 计量集成：上游连不上也落一行计量（status:null、error:错误码），给平台 502 兜底 (22.1576ms)
+✔ 计量落盘：NDJSON 一行一记录，close 后文件完整可读 (4.8116ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:42.319Z","engine":"postgresql","enabled":false}
+✔ MDL-02: 角色级模型路由可写可读，缺字段按稳定码拒绝 (4481.9014ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:46.218Z","engine":"postgresql","enabled":false}
+✔ MDL-02: 复核派发按路由取异族模型，并把路由事实写进审计 (4085.5088ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:50.309Z","engine":"postgresql","enabled":false}
+✔ MDL-02: 复核模型与写作模型同族时派发前拒绝，一条复核 Run 都不建 (3905.9984ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:53.799Z","engine":"postgresql","enabled":false}
+✔ MDL-02: 未配复核模型时退回写作族并标同族审阅；写作角色未配模型时如实记未路由 (3781.4021ms)
+✔ a v4 browser record is summarized without rewriting it (3.0972ms)
+✔ a v3 record and a localStorage dump are both recognized (0.6954ms)
+✔ an unrecognized or corrupt record is reported, not turned into zero works (0.4428ms)
+✔ a missing control store is an empty deployment, not a migration failure (467.1976ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:59.551Z","engine":"postgresql","enabled":false}
+✔ the control store is opened read-only and its work/run digest is stable across runs (5270.3874ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:05.080Z","engine":"postgresql","enabled":false}
+✔ a store that is not a control-plane database is UNREADABLE, never treated as empty (5080.5457ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:09.355Z","engine":"postgresql","enabled":false}
+✔ a dry-run report states what would migrate and what stays read-only (3684.7181ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:13.628Z","engine":"postgresql","enabled":false}
+✔ dry-run classifies each Work by verifiable Session, no Session, or unknown (5110.4942ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:19.954Z","engine":"postgresql","enabled":false}
+✔ H01-03：员工偏好只写本人记录——catalog.defaultSelectionId 与 defaultGeneration 不变 (3765.7335ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:23.648Z","engine":"postgresql","enabled":false}
+✔ H01-03：服务主体（无管理权）setModelDefault → 403，零变更 (3659.5039ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:27.359Z","engine":"postgresql","enabled":false}
+✔ H01-03：管理员 setModelDefault 代际 +1 并审计；代际 CAS 冲突 → 409 (3711.0783ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:31.420Z","engine":"postgresql","enabled":false}
+✔ H01-03：authorizeModelRouteWrite 预检——服务主体 403，operator 通过 (4092.2824ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:37.492Z","engine":"postgresql","enabled":false}
+✔ approval is off by default; a deployment must opt in (E2-3 honesty, E2-4) (4627.6089ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:43.322Z","engine":"postgresql","enabled":false}
+✔ an active approval gates the resolved selection, whichever way it was picked (5902.9943ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:49.009Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:49.663Z","engine":"postgresql","enabled":false}
+✔ an expired approval blocks new runs and the record survives a restart (6034.1861ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:54.847Z","engine":"postgresql","enabled":false}
+✔ the model-approval HTTP surface grants, reads, revokes and lists (5312.0772ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:58.190Z","engine":"postgresql","enabled":false}
+✔ B04 explicit model swap on retry is allowed when the target is approved, refused when not (3420.1895ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:01.379Z","engine":"postgresql","enabled":false}
+✔ B04 queued run dispatch rechecks approval expiry between create and dispatch (3107.1708ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:05.537Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:10.275Z","engine":"postgresql","enabled":false}
+✔ pendingTodos surfaces an unapproved model only when the deployment gates on approval (8841.2593ms)
+✔ no model snapshot means every fact is false (1.4542ms)
+✔ a model without a matching catalog entry is declared but not configured (0.2654ms)
+✔ a matching catalog entry counts as configured (0.1849ms)
+✔ a healthy probe is probed and succeeded (0.4882ms)
+✔ a degraded probe is probed but not succeeded (0.6014ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:17.639Z","engine":"postgresql","enabled":false}
+✔ queued dispatch rechecks model availability without changing the frozen route (5408.4109ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:21.893Z","engine":"postgresql","enabled":false}
+✔ model policy filters catalog and rejects guessed ids, stale preferences and retries (4317.6315ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:25.572Z","engine":"postgresql","enabled":false}
+✔ an explicit model selection is frozen into the run and the worker dispatch (3652.8949ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:29.395Z","engine":"postgresql","enabled":false}
+✔ a run without options inherits the catalog entry defaults; run options override per key (3846.5423ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:33.240Z","engine":"postgresql","enabled":false}
+✔ without an explicit choice the deployment default is recorded; a saved preference wins (3735.2672ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:36.507Z","engine":"postgresql","enabled":false}
+✔ unknown, disabled and option-invalid selections fail explicitly (3280.7878ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:40.059Z","engine":"postgresql","enabled":false}
+✔ a stale preference is reported and never silently replaced by the deployment default (3543.1011ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:43.169Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:46.181Z","engine":"postgresql","enabled":false}
+✔ catalog registration is idempotent, audited, and rejects a bundle outside the release (6109.3854ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:49.780Z","engine":"postgresql","enabled":false}
+✔ an existing run keeps its model snapshot when the catalog later changes (3597.0369ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:53.012Z","engine":"postgresql","enabled":false}
+✔ retry creates a new run on the original route and refuses a disabled or remapped model (3373.1113ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:56.552Z","engine":"postgresql","enabled":false}
+✔ a deployment without a catalog keeps the model unrecorded (legacy, never invented) (3376.7501ms)
+✔ catalog snapshots are validated and digested independently of key order (1.7697ms)
+✔ catalog validation rejects secrets, duplicates, bad ids and unusable defaults (0.7854ms)
+✔ availability and option allowlists are enforced at resolution time (1.1275ms)
+✔ entry-level default modelOptions are validated like run options (0.4311ms)
+✔ run snapshots freeze the route, options and catalog digest (0.9408ms)
+✔ retry keeps the original route and refuses silent remaps or disabled models (5.481ms)
+✔ public catalog exposes availability without secrets (0.6357ms)
+✔ F09: the control process refuses a hosted entry without enterprise identity, before opening the store (1458.8983ms)
+✔ F09: an unknown entry label is refused instead of defaulting to the local operator (1418.4764ms)
+✔ NFR-05 错受众被拒：凭据受众与服务信任受众不一致 (4.1171ms)
+✔ NFR-05 过期与未生效被拒 (4.9203ms)
+✔ NFR-05 用途不匹配被拒：凭据未授予 / 入口不接受 (0.2468ms)
+✔ NFR-05 绑定撤权后数据面与成员资格均被拒 (1.4663ms)
+✔ IDN-06 委托主体不可信 / 缺失被拒 (0.4561ms)
+✔ IDN-06 轮换：交叠点前新旧均可校验，交叠点后旧凭据过期 (0.8108ms)
+✔ IDN-06 轮换拒绝：角色/受众不一致或新凭据不在交叠窗口 (0.6178ms)
+✔ multi-role usage aggregates tokens and declared cost per role (13.2619ms)
+✔ a PARTIAL report makes that role token usage UNKNOWN, not zero (0.3799ms)
+✔ scenario cost cap reports EXCEEDED only when cost and cap are both known (0.1527ms)
+✔ NFR-09：按场景聚合一次通过率、审阅中位时长与抽检误判率 (1527.4047ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:08.331Z","engine":"postgresql","enabled":false}
+✔ NFR-09：控制面查询接口返回同一口径，且按抽检读权限鉴权 (3443.7654ms)
+✔ NFR-09：一次通过率高于 95% 的包在比例 0 下也自动入选 (1138.9803ms)
+✔ NFR-09：中位审阅时长低于 2 分钟的包在比例 0 下也自动入选 (728.6471ms)
+✔ NFR-09：通过率不高于 95% 且审阅时长不低于 2 分钟的包不自动入选 (1025.3877ms)
+✔ NFR-13：token 超过主路径基线 5 倍即判耗尽（停派发） (0.8905ms)
+✔ NFR-13：耗时超过主路径基线 3 倍即判耗尽（停派发） (0.6334ms)
+✔ NFR-13：恰好 5 倍 token 与 3 倍耗时未超限则放行 (0.2434ms)
+✔ NFR-13：泵从用量账本读 token 合计，超 5 倍时写倍数告警审计 (9.2252ms)
+✔ NFR-13：泵读到 token 合计恰好 5 倍时不告警、不停止派发 (1.0491ms)
+✔ NFR-13：用量账本无数据时 token 维度不判，不误报超限 (2.1778ms)
+[control] DSH_NO_PROGRESS_MAX_IDENTICAL_CALLS=abc 不是正整数，回落默认 3
+[control] DSH_NO_PROGRESS_MAX_STEPS=0 不是正整数，回落默认 40
+[control] DSH_NO_PROGRESS_MAX_DURATION_MS=-100 不是正整数，回落默认 900000
+[control] DSH_NO_PROGRESS_MAX_STEPS=1e21 不是正整数，回落默认 40
+✔ env 有效正整数时逐键覆盖默认阈值 (4.5467ms)
+✔ env 非法值（非正整数/空白）回落默认且不影响其他键 (3.1494ms)
+✔ env 超大数值（超出安全整数范围）回落默认 (1.6311ms)
+✔ env 缺省时返回语义默认值 (0.4039ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:19.099Z","engine":"postgresql","enabled":false}
+✔ 连续三次相同工具同参数：Run 失败、原因带 NO_PROGRESS 前缀、审计留痕 (4201.6493ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:25.067Z","engine":"postgresql","enabled":false}
+✔ 连续两次相同工具同参数：不熔断，Run 仍在运行 (5980.688ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:31.281Z","engine":"postgresql","enabled":false}
+✔ 中间夹一条不同参数：重复计数被打断，不熔断 (6191.8615ms)
+
+49/51 verification commands passed (packages, tooling and prototypes are distinct checks).
+
+FAILED:
+- @ec-clinical/platform-knowledge: check failed (exit 1)
+- @ec-clinical/platform-control: check failed (exit 1)
+[isolated-pg] host lease released run=a3498ca63cd7
+[isolated-pg] cleanup outcome=removed run=a3498ca63cd7
+Verification gate failed: PG 资源预算中止（非系统物理库 1025 个超过上限 1024 个）；峰值卷增长 16508743680 字节，峰值非系统物理库 1025 个，dataDir=D:\ec-isolated-pg\run-a3498ca63cd7\data
+EXIT=1

@@ -9,6 +9,8 @@
  *  Fencing wiring is out of scope here — this module only owns the epoch source. */
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, truncateSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PlatformError } from '../registry.js';
 
 export interface RecoveryEpochRecord {
@@ -35,8 +37,17 @@ const ZERO_DIGEST = '0'.repeat(64);
 const ISO_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const RECORD_FIELDS = ['epoch', 'at', 'reason', 'actor', 'prevDigest', 'digest'] as const;
 
-/** Sidecar path next to the control store — deliberately not inside it or its backup set. */
-export const recoveryEpochPath = (storePath: string): string => `${storePath}.recovery-epoch`;
+/** Sidecar path next to the control store — deliberately not inside it or its backup set. A
+ *  connection-string storePath (PG control store: the string is not a filesystem path) maps to a
+ *  fixed file under os.tmpdir() named by a sha256 of the whole string, so reads and writes land on
+ *  the same file without ever treating the connection string as a path. */
+export const recoveryEpochPath = (storePath: string): string => {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(storePath)) {
+    const digest = createHash('sha256').update(storePath, 'utf8').digest('hex').slice(0, 32);
+    return join(tmpdir(), `recovery-epoch-${digest}`);
+  }
+  return `${storePath}.recovery-epoch`;
+};
 
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 

@@ -3,7 +3,7 @@
  *  一行存一个发布范围（组织/受众）当前指向的 release。gate_digest 存放行门禁结论的摘要，
  *  便于事后核对「置指针时的门禁证据」没有被篡改。DDL 风格与 training/role-evaluation-schema
  *  一致，重复执行无副作用。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
 export const DEFAULT_POINTER_SCHEMA_ID = 'dsh.release-default-pointer/1';
@@ -20,6 +20,6 @@ export const DEFAULT_POINTER_SCHEMA_DDL = `
 `;
 
 /** 执行 release_default_pointer 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表；重复执行无副作用。 */
-export function applyDefaultPointerSchema(db: DatabaseSync): void {
+export function applyDefaultPointerSchema(db: PgConnection): void {
   db.exec(DEFAULT_POINTER_SCHEMA_DDL);
 }

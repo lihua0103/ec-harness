@@ -1,0 +1,75 @@
+== docs/DSH-PLATFORM-NEW-ARCHITECTURE-20261216.md
+锚点: OK 231 / 失败 0
+摘录: OK 169 / 失败 57
+证据文件: OK 73 / 失败 1
+未知会话: 0
+不规范标签: 0
+状态标签计数: 已验收=81 已实现待验=25 未做=42 阻塞=8 沿用未复核=5 未复核=6
+失败项:
+  行 163 scripts/lib/pg-run-budget.cjs:16 — 摘录不匹配
+  行 163 scripts/lib/pg-run-budget.cjs:17 — 摘录不匹配
+  行 163 scripts/lib/pg-run-budget.cjs:18 — 摘录不匹配
+  行 165 scripts/verify-all.cjs:463 — 摘录不匹配
+  行 165 scripts/verify-all.cjs:497 — 摘录不匹配
+  行 191 packages/platform-control/src/pg/isolated-test-target.ts:114 — 摘录不匹配
+  行 191 packages/platform-control/src/pg/isolated-test-target.ts:108 — 摘录不匹配
+  行 191 packages/platform-control/src/pg/isolated-test-target.ts:140 — 摘录不匹配
+  行 192 packages/platform-control/src/pg/isolated-test-target.ts:171 — 摘录不匹配
+  行 193 packages/platform-control/src/store.ts:1041 — 摘录不匹配
+  行 194 packages/platform-control/src/store.ts:997 — 摘录不匹配
+  行 194 packages/platform-control/src/store.ts:1007 — 摘录不匹配
+  行 195 packages/platform-control/src/pg/control-store-target.ts:14 — 摘录不匹配
+  行 195 packages/platform-control/src/pg/control-store-target.ts:57 — 摘录不匹配
+  行 195 packages/platform-control/src/pg/control-store-target.ts:58 — 摘录不匹配
+  行 199 packages/platform-control/src/pg/control-store-target.ts:35 — 摘录不匹配
+  行 211 packages/platform-control/src/pg/isolated-test-target.ts:23 — 摘录不匹配
+  行 220 packages/platform-control/pg/rls-policies.sql:158 — 摘录不匹配
+  行 226 packages/platform-control/src/service.ts:5242 — 摘录不匹配
+  行 228 packages/platform-control/src/service.ts:5346 — 摘录不匹配
+  行 228 packages/platform-control/src/service.ts:5294 — 摘录不匹配
+  行 228 packages/platform-control/src/service.ts:5309 — 摘录不匹配
+  行 228 packages/platform-control/src/service.ts:5363 — 摘录不匹配
+  行 286 packages/platform-control/src/service.ts:2914 — 摘录不匹配
+  行 286 packages/platform-control/src/service.ts:2931 — 摘录不匹配
+  行 287 packages/platform-control/src/service.ts:2970 — 摘录不匹配
+  行 287 packages/platform-control/src/service.ts:2960 — 摘录不匹配
+  行 288 packages/platform-control/src/service.ts:2892 — 摘录不匹配
+  行 296 packages/platform-control/src/service.ts:4426 — 摘录不匹配
+  行 296 packages/platform-control/src/service.ts:4457 — 摘录不匹配
+  行 297 packages/platform-control/src/service.ts:4462 — 摘录不匹配
+  行 297 packages/platform-control/src/service.ts:4455 — 摘录不匹配
+  行 298 packages/platform-control/src/service.ts:4393 — 摘录不匹配
+  行 299 packages/platform-control/src/service.ts:4493 — 摘录不匹配
+  行 300 packages/platform-control/src/service.ts:4506 — 摘录不匹配
+  行 300 packages/platform-control/src/service.ts:4517 — 摘录不匹配
+  行 301 packages/platform-control/src/service.ts:4527 — 摘录不匹配
+  行 301 packages/platform-control/src/service.ts:4531 — 摘录不匹配
+  行 302 packages/platform-control/src/service.ts:4427 — 摘录不匹配
+  行 303 packages/platform-control/src/service.ts:4490 — 摘录不匹配
+  行 304 packages/platform-control/src/service.ts:9168 — 摘录不匹配
+  行 309 packages/platform-control/src/service.ts:4487 — 摘录不匹配
+  行 309 packages/platform-control/src/service.ts:4489 — 摘录不匹配
+  行 310 packages/platform-control/src/service.ts:4492 — 摘录不匹配
+  行 401 packages/platform-control/src/service.ts:10960 — 摘录不匹配
+  行 402 packages/platform-control/src/service.ts:10007 — 摘录不匹配
+  行 404 packages/platform-control/src/service.ts:10891 — 摘录不匹配
+  行 404 packages/platform-control/src/service.ts:10892 — 摘录不匹配
+  行 426 packages/platform-control/pg/rls-policies.sql:158 — 摘录不匹配
+  行 430 packages/platform-control/src/pg/isolated-test-target.ts:34 — 摘录不匹配
+  行 444 packages/platform-control/src/pg/isolated-test-target.ts:58 — 摘录不匹配
+  行 444 packages/platform-control/src/pg/isolated-test-target.ts:161 — 摘录不匹配
+  行 446 packages/platform-control/src/pg/control-store-target.ts:16 — 摘录不匹配
+  行 446 packages/platform-control/src/pg/control-store-target.ts:53 — 摘录不匹配
+  行 446 packages/platform-control/src/store.ts:1013 — 摘录不匹配
+  行 478 evidence/arch-refactor-20261216/test-runs/verify-all-final.log:2843 — 证据文件不存在
+  行 487 packages/platform-control/src/pg/pg-platform-store.ts:354 — 摘录不匹配
+  行 487 packages/platform-control/pg/rls-policies.sql:204 — 摘录不匹配
+== docs/DSH-PLATFORM-COMPLETE-REQUIREMENTS-20261216.md
+锚点: OK 108 / 失败 0
+摘录: OK 0 / 失败 0
+证据文件: OK 67 / 失败 1
+未知会话: 0
+不规范标签: 0
+状态标签计数: 已验收=55 已实现待验=17 未做=29 阻塞=6 沿用未复核=183 未复核=1
+失败项:
+  行 442 evidence/arch-refactor-20261216/test-runs/verify-all-final.log:2847 — 证据文件不存在

@@ -2,7 +2,7 @@
  *  record 列是整条 HandoffRecord 的规范 JSON，按原样存取；stage 列是冗余的当前阶段；
  *  revision 列做读—改—写的版本保护，每次成功写入加一。
  *  全部函数收 db 参数，供服务层一行委托；不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { HandoffStage } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 
@@ -48,7 +48,7 @@ const revisionRequired = (handoffId: string): PlatformError =>
  *  两种情况都不写入并抛 HANDOFF_REVISION_STALE。缺省只用于新建，行已存在时抛
  *  HANDOFF_REVISION_REQUIRED，不做无版本校验的覆盖。
  *  不自带事务。副作用：插入或覆盖一行。 */
-export function handoffUpsert(db: DatabaseSync, row: HandoffRow, expectedRevision?: number | null): number {
+export function handoffUpsert(db: PgConnection, row: HandoffRow, expectedRevision?: number | null): number {
   if (expectedRevision === undefined) {
     if (handoffGet(db, row.handoffId) !== undefined) throw revisionRequired(row.handoffId);
     db.prepare(
@@ -88,13 +88,13 @@ export function handoffUpsert(db: DatabaseSync, row: HandoffRow, expectedRevisio
 }
 
 /** 按 handoff_id 读取一条台账行；不存在返回 undefined。只读。 */
-export function handoffGet(db: DatabaseSync, handoffId: string): HandoffRow | undefined {
+export function handoffGet(db: PgConnection, handoffId: string): HandoffRow | undefined {
   const row = db.prepare('SELECT * FROM external_handoffs WHERE handoff_id=?').get(handoffId);
   return row ? decodeRow(row) : undefined;
 }
 
 /** 某 Work 的全部台账行，按 created_at、handoff_id 升序；没有返回空数组。只读。 */
-export function handoffsForWork(db: DatabaseSync, workId: string): HandoffRow[] {
+export function handoffsForWork(db: PgConnection, workId: string): HandoffRow[] {
   const rows = db.prepare('SELECT * FROM external_handoffs WHERE work_id=? ORDER BY created_at, handoff_id')
     .all(workId);
   return rows.map((row) => decodeRow(row));

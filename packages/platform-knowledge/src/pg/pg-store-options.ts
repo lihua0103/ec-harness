@@ -6,7 +6,7 @@
  */
 import { existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export interface PgKnowledgeStoreOptions {
@@ -27,7 +27,11 @@ export function resolvePgConnectionString(options: PgKnowledgeStoreOptions = {})
   return connectionString;
 }
 
-/** pg 驱动解析：显式路径 → 本包可解析 → 同仓 control 包 node_modules → 仓库根 node_modules。 */
+/** pg 驱动解析：显式路径 → 本包可解析 → 同仓 control 包 node_modules → 仓库根 node_modules。
+ *  候选从包根推导，不写相对本文件的固定 `../` 层数：本文件在 src/pg/（tsx 直跑）与 lib 产物
+ *  （顶层 bundle lib/cordis.js、tsc 产 lib/pg/）目录深度不同，固定层数只对一种上下文成立
+ *  （曾致 lib 运行态 KNOWLEDGE_PG_MODULE_NOT_FOUND）。先向上定位包根（最近的含 package.json
+ *  的目录，src 与 lib 两种上下文都落在包内、命中同一包根），再从包根数候选位置。 */
 export function resolvePgModulePath(explicit?: string): string {
   if (explicit) {
     if (!existsSync(explicit)) throw new Error('KNOWLEDGE_PG_MODULE_NOT_FOUND');
@@ -38,15 +42,26 @@ export function resolvePgModulePath(explicit?: string): string {
   } catch {
     // 本包未安装 pg：继续按同仓候选位置探测。
   }
+  const packageRoot = findPackageRoot();
   const candidates = [
-    new URL('../../../platform-control/node_modules/pg', import.meta.url),
-    new URL('../../../../node_modules/pg', import.meta.url),
+    join(packageRoot, '../platform-control/node_modules/pg'),
+    join(packageRoot, '../../node_modules/pg'),
   ];
   for (const candidate of candidates) {
-    const path = fileURLToPath(candidate);
-    if (existsSync(join(path, 'package.json'))) return path;
+    if (existsSync(join(candidate, 'package.json'))) return candidate;
   }
   throw new Error('KNOWLEDGE_PG_MODULE_NOT_FOUND');
+}
+
+/** 从本模块位置向上找最近的含 package.json 的目录（即本包根）。 */
+function findPackageRoot(): string {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    if (existsSync(join(dir, 'package.json'))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) throw new Error('KNOWLEDGE_PG_MODULE_NOT_FOUND');
+    dir = parent;
+  }
 }
 
 /**

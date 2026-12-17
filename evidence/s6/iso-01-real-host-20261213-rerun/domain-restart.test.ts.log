@@ -1,0 +1,12 @@
+✔ supervisor control file exposes live accounting and accepts a restart-style takeover (1712.4628ms)
+✔ reconcileOrphans reads the control file: drained settles by evidence, alive stays RUNNING (487.807ms)
+✔ operator takeover: drained settles by evidence; alive honors terminate-file; unbound refuses (839.7368ms)
+✔ cancel-requested takeover settles CANCELLED, and the HTTP evidence route reflects state (307.2167ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6516.5556

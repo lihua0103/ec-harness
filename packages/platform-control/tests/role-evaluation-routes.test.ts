@@ -1,8 +1,7 @@
 // TRN-01 角色评测路由：匹配只产出 op、请求体透传到服务、错误码原样抛出；用真实服务 + 内存库
 // 跑通 create → edit → lock → evaluate → runs → verdicts → promotion-gate 一条链。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { AuthorizationError, LocalOperatorPolicy, type PlatformAction, type Principal } from '../src/policy.js';
 import { applyRoleEvaluationSchema } from '../src/training/role-evaluation-schema.js';
@@ -18,6 +17,7 @@ import {
 } from '../src/training/role-evaluation-store.js';
 import { createRoleEvaluationService } from '../src/training/role-evaluation-service.js';
 import type { EvaluationCase, EvaluationRun } from '../src/training/evaluation-set.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   handleRoleEvaluationRequest,
   matchRoleEvaluationRoute,
@@ -65,8 +65,8 @@ const createBody = (patch: Record<string, unknown> = {}) => ({
 });
 
 /** 内存库 + 真实存储端口 + 真实服务 + 路由依赖；时钟固定，鉴权用真实策略。 */
-function fixture(options: { authorize?: (principal: Principal, action: PlatformAction) => void } = {}) {
-  const db = new DatabaseSync(':memory:');
+function fixture(t: TestContext, options: { authorize?: (principal: Principal, action: PlatformAction) => void } = {}) {
+  const db = openFixtureDb(t);
   applyRoleEvaluationSchema(db);
   let clock = 0;
   const service = createRoleEvaluationService({
@@ -109,7 +109,7 @@ const call = async (
   });
 };
 
-test('matchRoleEvaluationRoute：九条路由各命中一个 op，非本模块路径返回 null', () => {
+test('matchRoleEvaluationRoute：九条路由各命中一个 op，非本模块路径返回 null', (t) => {
   assert.deepEqual(matchRoleEvaluationRoute('GET', ['api', 'role-evaluation', 'sets']), { op: 'set.list', params: {} });
   assert.deepEqual(matchRoleEvaluationRoute('POST', ['api', 'role-evaluation', 'sets']), { op: 'set.create', params: {} });
   assert.deepEqual(
@@ -144,7 +144,7 @@ test('matchRoleEvaluationRoute：九条路由各命中一个 op，非本模块�
   assert.deepEqual(matchRoleEvaluationRoute('GET', ['role-evaluation', 'verdicts']), { op: 'verdict.latest', params: {} });
 });
 
-test('matchRoleEvaluationRoute：方法不符、路径段形状不符一律返回 null', () => {
+test('matchRoleEvaluationRoute：方法不符、路径段形状不符一律返回 null', (t) => {
   assert.equal(matchRoleEvaluationRoute('PUT', ['api', 'role-evaluation', 'sets']), null);
   assert.equal(matchRoleEvaluationRoute('DELETE', ['api', 'role-evaluation', 'sets', 'rs-1']), null);
   assert.equal(matchRoleEvaluationRoute('POST', ['api', 'role-evaluation', 'sets', 'rs-1']), null);
@@ -160,14 +160,14 @@ test('matchRoleEvaluationRoute：方法不符、路径段形状不符一律返�
   assert.equal(matchRoleEvaluationRoute('GET', ['api', 'works']), null);
 });
 
-test('handleRoleEvaluationRequest：非本模块路径返回 null，不调服务', async () => {
-  const { deps } = fixture();
+test('handleRoleEvaluationRequest：非本模块路径返回 null，不调服务', async (t) => {
+  const { deps } = fixture(t);
   const result = await call(deps, 'GET', '/api/works');
   assert.equal(result, null);
 });
 
-test('set.list：不带过滤列出全部，带 roleId/scenarioId 透传到读口', async () => {
-  const { deps } = fixture();
+test('set.list：不带过滤列出全部，带 roleId/scenarioId 透传到读口', async (t) => {
+  const { deps } = fixture(t);
   assert.equal((await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() }))?.status, 201);
 
   const all = await call(deps, 'GET', '/api/role-evaluation/sets');
@@ -180,8 +180,8 @@ test('set.list：不带过滤列出全部，带 roleId/scenarioId 透传到读�
   assert.equal((miss?.body as { items: unknown[] }).items.length, 0);
 });
 
-test('set.create：201 公开视图，请求体字段透传到服务', async () => {
-  const { deps } = fixture();
+test('set.create：201 公开视图，请求体字段透传到服务', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   assert.equal(created?.status, 201);
   const view = created?.body as { setId: string; state: string; minPassRate: number; createdBy: string };
@@ -191,8 +191,8 @@ test('set.create：201 公开视图，请求体字段透传到服务', async () 
   assert.equal('scoringKeyRef' in view, false, '对外视图不含评分母本引用');
 });
 
-test('set.get：命中 200 公开视图，缺失抛 ROLE_EVALUATION_SET_NOT_FOUND', async () => {
-  const { deps } = fixture();
+test('set.get：命中 200 公开视图，缺失抛 ROLE_EVALUATION_SET_NOT_FOUND', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   const setId = (created?.body as { setId: string }).setId;
   const got = await call(deps, 'GET', `/api/role-evaluation/sets/${setId}`);
@@ -205,8 +205,8 @@ test('set.get：命中 200 公开视图，缺失抛 ROLE_EVALUATION_SET_NOT_FOUN
   );
 });
 
-test('set.edit：修订号对齐时抬修订，过期抛 ROLE_EVALUATION_REVISION_STALE', async () => {
-  const { deps } = fixture();
+test('set.edit：修订号对齐时抬修订，过期抛 ROLE_EVALUATION_REVISION_STALE', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   const setId = (created?.body as { setId: string }).setId;
   const edited = await call(deps, 'PATCH', `/api/role-evaluation/sets/${setId}`, {
@@ -224,8 +224,8 @@ test('set.edit：修订号对齐时抬修订，过期抛 ROLE_EVALUATION_REVISIO
   );
 });
 
-test('set.lock：请求体 expectedRevision 透传，命中后 200 LOCKED，缺字段按入参非法拒绝', async () => {
-  const { deps } = fixture();
+test('set.lock：请求体 expectedRevision 透传，命中后 200 LOCKED，缺字段按入参非法拒绝', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   const setId = (created?.body as { setId: string }).setId;
 
@@ -240,8 +240,8 @@ test('set.lock：请求体 expectedRevision 透传，命中后 200 LOCKED，缺�
   assert.equal((locked?.body as { state: string }).state, 'LOCKED');
 });
 
-test('set.evaluate：请求体 runs 透传，返回 200 判定结论并落一条运行记录', async () => {
-  const { deps, db } = fixture();
+test('set.evaluate：请求体 runs 透传，返回 200 判定结论并落一条运行记录', async (t) => {
+  const { deps, db } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   const setId = (created?.body as { setId: string }).setId;
   await call(deps, 'POST', `/api/role-evaluation/sets/${setId}/lock`, { body: { expectedRevision: 1 } });
@@ -264,8 +264,8 @@ test('set.evaluate：请求体 runs 透传，返回 200 判定结论并落一条
   );
 });
 
-test('set.runs：200 items，条目给公开字段、verdict 还原成结论对象', async () => {
-  const { deps } = fixture();
+test('set.runs：200 items，条目给公开字段、verdict 还原成结论对象', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   const setId = (created?.body as { setId: string }).setId;
   const empty = await call(deps, 'GET', `/api/role-evaluation/sets/${setId}/runs`);
@@ -290,8 +290,8 @@ test('set.runs：200 items，条目给公开字段、verdict 还原成结论对�
   );
 });
 
-test('verdicts 与 promotion-gate：无评测给 null / allowed false，评测通过后放行', async () => {
-  const { deps } = fixture();
+test('verdicts 与 promotion-gate：无评测给 null / allowed false，评测通过后放行', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   const setId = (created?.body as { setId: string }).setId;
 
@@ -328,8 +328,8 @@ test('verdicts 与 promotion-gate：无评测给 null / allowed false，评测�
   );
 });
 
-test('缺必填字段抛 ROLE_EVALUATION_INPUT_INVALID；请求体非对象同样拒绝', async () => {
-  const { deps, db } = fixture();
+test('缺必填字段抛 ROLE_EVALUATION_INPUT_INVALID；请求体非对象同样拒绝', async (t) => {
+  const { deps, db } = fixture(t);
   await assert.rejects(
     () => call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody({ roleId: undefined }) }),
     (error: unknown) => error instanceof PlatformError && error.code === 'ROLE_EVALUATION_INPUT_INVALID',
@@ -345,8 +345,8 @@ test('缺必填字段抛 ROLE_EVALUATION_INPUT_INVALID；请求体非对象同�
   assert.equal(roleEvaluationSetList(db).length, 0, '被拒的请求不落库');
 });
 
-test('未授权被拒：读路由缺 evaluation.read、写路由缺 evaluation.manage 各拦一条', async () => {
-  const { deps } = fixture();
+test('未授权被拒：读路由缺 evaluation.read、写路由缺 evaluation.manage 各拦一条', async (t) => {
+  const { deps } = fixture(t);
   await assert.rejects(
     () => call(deps, 'GET', '/api/role-evaluation/sets', { principal: servicePrincipal }),
     (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_AUTHORIZATION_DENIED',
@@ -357,8 +357,8 @@ test('未授权被拒：读路由缺 evaluation.read、写路由缺 evaluation.m
   );
 });
 
-test('真实服务链：create → edit → lock → evaluate → runs → verdicts → promotion-gate', async () => {
-  const { deps } = fixture();
+test('真实服务链：create → edit → lock → evaluate → runs → verdicts → promotion-gate', async (t) => {
+  const { deps } = fixture(t);
   const created = await call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody() });
   assert.equal(created?.status, 201);
   const setId = (created?.body as { setId: string }).setId;

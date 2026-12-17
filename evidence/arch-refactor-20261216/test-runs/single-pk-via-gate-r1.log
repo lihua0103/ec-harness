@@ -1,0 +1,408 @@
+START=2026-12-16T16:01:16Z
+[isolated-pg] run=378bd4d60b7c datadir=D:\ec-isolated-pg\run-378bd4d60b7c\data port=38786
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+== START @ec-clinical/platform-knowledge (npm run verify) ==
+== ONLY @ec-clinical/platform-knowledge ==
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=13 growthBytes=190996480 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=22 growthBytes=349589504 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=22 growthBytes=350453760 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=22 growthBytes=350691328 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 5m ✔37 ✖0
+[pg-budget] databases=23 growthBytes=378257408 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=27 growthBytes=430645248 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=38 growthBytes=617562112 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=48 growthBytes=777760768 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=53 growthBytes=866607104 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 10m ✔99 ✖0
+[pg-budget] databases=66 growthBytes=1075576832 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=76 growthBytes=1245097984 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=83 growthBytes=1222356992 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=97 growthBytes=1459965952 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=113 growthBytes=1710333952 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 15m ✔279 ✖0
+[pg-budget] databases=127 growthBytes=1946660864 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=135 growthBytes=2086404096 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=143 growthBytes=2225295360 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=152 growthBytes=2374950912 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=165 growthBytes=2575998976 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 20m ✔373 ✖0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=182 growthBytes=2861948928 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=190 growthBytes=3000315904 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=204 growthBytes=3211890688 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=214 growthBytes=3389218816 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=229 growthBytes=3513196544 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 25m ✔494 ✖0
+[pg-budget] databases=238 growthBytes=3613134848 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=252 growthBytes=3756421120 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=263 growthBytes=3877236736 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=271 growthBytes=3965853696 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=278 growthBytes=4043825152 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 30m ✔551 ✖0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=287 growthBytes=4136042496 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=293 growthBytes=4202766336 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=305 growthBytes=4334579712 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=315 growthBytes=4445052928 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=326 growthBytes=4560863232 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 35m ✔616 ✖0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=337 growthBytes=4679548928 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=347 growthBytes=4790648832 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=358 growthBytes=4912226304 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=371 growthBytes=5047541760 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=380 growthBytes=5147795456 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-knowledge alive 40m ✔692 ✖0
+== DONE @ec-clinical/platform-knowledge (exit 0, 40m05s) ==
+✔ slot satisfiability ranks cards first and discloses unfilled slots without dropping them (10333.5452ms)
+✔ without a Run input manifest ranking degrades honestly and every slot is disclosed as unevaluable (7479.9757ms)
+✔ declared scenario family is an exact-match signal, not project similarity (7586.2023ms)
+✔ conflict declarations never drop a party: both cards return and the target status is disclosed (8114.0889ms)
+✔ zero hits are structured and distinguishable, never a silent empty page (6332.6522ms)
+✔ searchPinnedForRun passes the server-resolved manifest and rejects a tampered one (8887.2916ms)
+✔ a CANDIDATE never enters the Run snapshot, so no channel can return it (4403.2076ms)
+(node:17276) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 声明异族不占页额：limit=1 异族在前同族在后不空页 (1.1534ms)
+✔ 补取页中途凑满不跳条：limit=2 时 nextOffset 为实际扫描数 (0.1576ms)
+✔ 档案收窄补取页中途凑满不跳条：limit=2 时 nextOffset=3（实际扫描数），rave-3 留给下一页 (0.1354ms)
+✔ 无收窄路径保持旧口径：narrowing=null 只取第一页、不排除 (0.0952ms)
+✔ 声明适用性纯函数与批量过滤同口径 (0.1376ms)
+✔ 单记录统一判定：声明异族排除；无收窄口径时放行（旧口径） (0.1362ms)
+(node:14996) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ H03-04：候选清单——无证据 CANDIDATE/UNKNOWN；激活后 ACTIVE/PASSED；验收幂等 + CAS 冲突 (6726.1709ms)
+✔ H03-04：租户掩蔽——跨租户候选不可见；验收与不存在不可区分 (5003.6252ms)
+✔ H03-04：插件过滤收窄——options.pluginId 只列该插件候选 (6476.5422ms)
+✔ H03-04 租户闸：同 id 同修订跨租户各自成行（v21/STG-08），互不覆盖、跨租户读不到 (4783.6351ms)
+(node:22168) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ both phase-2 roles stay registered in the dictionary as R2 entries (0.7994ms)
+✔ phase-2 cards register through the card boundary and fetch by id (0.9543ms)
+✔ phase-2 knowledge lenses keep the closed four-part structure (0.2143ms)
+✔ a synthetic scenario requiring both roles selects each phase-2 card exactly once (6.7073ms)
+✔ phase-2 cards pass the enablement gate for evaluation but not for production (0.3832ms)
+(node:19900) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ role dictionary parses the built-in data and keeps approval pending (0.714ms)
+✔ role dictionary rejects a missing approval element, unknown required ids and unknown keys (1.5494ms)
+✔ role cards v2 parse against the dictionary (0.8073ms)
+✔ role cards v2 reject missing fields, unknown keys, oversized guidance, A4 and unknown ids (0.4512ms)
+✔ snapshot v2 round-trips and recomputes the digest (9.3238ms)
+✔ v1 snapshots stay readable through the dispatching parse boundary (2.1217ms)
+✔ enablement gate blocks unverified cards for production but allows evaluation (0.3032ms)
+✔ ten cards: five legacy ids unchanged, five later ids present, all in the dictionary (0.1723ms)
+(node:15592) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 引用校验：knowledgeId 不在库 → KNOWLEDGE_REF_NOT_IN_SNAPSHOT (4732.6027ms)
+✔ 引用校验：同 (id, revision) 摘要不符 → KNOWLEDGE_REF_DIGEST_MISMATCH (4532.0734ms)
+✔ 身份与形状：非 service 身份拒绝；matrixDigest 非 hex64 / 重复 ruleId 拒绝 (4662.2609ms)
+✔ 落账幂等：同 runId 重复 upsert 不重复计，读回规则数与引用数稳定 (6005.1629ms)
+✔ runRuleUsage 读回一致：artifactRef/摘要/recordedAt 与落账一致；未知 runId 返回空 (5068.9538ms)
+(node:15160) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ runBindingFile：apply 注册解析器，worker-home 本地 miss 时文件命中（内嵌快照） (3145.3754ms)
+✔ runBindingFile：文件缺失 → KNOWLEDGE_RUN_BINDING_UNAVAILABLE（失败关闭） (2420.4507ms)
+✔ runBindingFile：坏 JSON / 形状不符 / runId 不符 → 失败关闭 (7450.0084ms)
+✔ runBindingFile：文件上下文与调用方不一致 → KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH（不跨 scope） (2437.7991ms)
+✔ runBindingFile：调用方省略租户时以绑定租户为准；显式跨租户仍拒绝 (2955.9271ms)
+✔ runBindingFile：Config 形状校验——非字符串/空白拒绝，未配置不装配解析器 (2371.7645ms)
+✔ resolveRunBindingFile：纯读取器语义（缺失/坏/形状/runId 不符 → undefined；合法 → 内嵌快照） (6.3282ms)
+✔ REG-05：双解析器共享向量（expiresAt 过期/形状错误 → 拒绝；无有效期兼容） (9.7657ms)
+(node:11536) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 旧/新 Run 经真实本地 HTTP 消费同一作用域：发布→限定场景→撤回全程不漂移、不回落、不复活 (22764.3329ms)
+✔ 场景标签真实命中回归：同一关键词两卡分别声明 trial/other，绑定限定 trial 只见 trial 卡 (10922.4484ms)
+(node:15680) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ catalogue topics are preserved on the record and drive facet retrieval (4037.3237ms)
+✔ duplicate, unapproved, oversized and malformed topics fail closed without persistence (4625.0513ms)
+✔ captureSafeAbstract topics 是受控通道：目录未审定的对精确拒绝，核准对才生效（P0-P4 合同更新） (6531.0358ms)
+(node:20892) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ H02-04：learningCaseProjects 指定 projectId 只聚合该项目（原项目遮蔽） (3209.5335ms)
+(node:8880) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ boundary.capture refuses shared scope; nothing is written and other plugins stay blind (4820.7472ms)
+✔ project scope writes are closed; stored project records stay isolated to their project (8647.2498ms)
+(node:1796) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ operator 经 /scope/promote 提升成功（201，另建候选） (5606.9244ms)
+✔ agent 主体经 /scope/promote 被路由闸拒绝（KNOWLEDGE_VALIDATION_FORBIDDEN → 403） (4743.7975ms)
+✔ 体缺必填字段（authorization）→ 400 (3963.9361ms)
+(node:7308) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ KNW-16：project → shared 另建候选并留据，源记录一字不改 (7280.1613ms)
+✔ KNW-16：plugin → shared 另建候选；plugin → project 带目标项目 (7324.4665ms)
+✔ KNW-16：非 operator 拒绝；授权与幂等字段去空白后为空拒绝 (4181.4684ms)
+✔ KNW-16：project 换项目=原地扩大拒绝；源不存在与越权一律掩蔽为不存在 (5195.5404ms)
+✔ KNW-16：受众受限的现行发布不能提升，default 受众不受影响 (9585.1605ms)
+✔ KNW-16：去项目化正文残留源项目 id 拒绝 (4268.7707ms)
+✔ KNW-16：同幂等键重放返回同一结果，不产生第二条记录或事件 (6631.4403ms)
+✔ KNW-16：proposeFromCase 的 scope 归一保持——调用方传 shared/project 越级被拒 (2994.3468ms)
+(node:20128) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ a scope declaration rejects escalation and project reads outside the declared set (4933.4271ms)
+✔ corpus entry is constrained to declared prefixes and refuses to search everything by default (4007.1745ms)
+(node:8036) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ tests\snapshot-readonly.test.mjs (471.3902ms)
+(node:20040) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ fresh store opens with FTS5 trigram and full-text recall works for CJK (4217.3809ms)
+✔ terms shorter than 3 codepoints or containing quotes degrade to scoped substring with identical results (4028.5345ms)
+✔ scope isolation holds on the FTS path: shared cross-plugin, plugin-private, project-isolated (7244.2137ms)
+✔ state filter and newest-eligible dedupe keep v1 semantics on the FTS path (4899.1557ms)
+(node:9864) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 注册：版本单调递增；同指纹去重返回既有版本不新增；回执带当前 pin 状态 (4745.806ms)
+✔ latest：默认跟随最新版；pin 固定旧版；unpin 恢复跟随；注册表为空返回 undefined (5606.0114ms)
+✔ 清单只回元数据不回字节；注册与解析都按租户隔离 (4465.0397ms)
+✔ 输入卫生：空 asset / 非 base64 / 超限拒绝；principal 留账 registered_by (2549.6267ms)
+✔ H01-02：模板注册/固定非 operator → TEMPLATE_FORBIDDEN（403 语义），零写入 (2551.4209ms)
+✔ H01-02：模板资产超统一上限（42MB base64 / decoded 32MB）→ TEMPLATE_ASSET_TOO_LARGE（413 语义），零写入 (2723.1626ms)
+✔ H01-02：部署级模板租户兜底后，生成端只传 pluginId 也能解析已注册母本 (3716.1806ms)
+✔ H01-02/REG-03②：部署声明模板租户后，异租户注册/固定 → TEMPLATE_TENANT_MISMATCH（写读同键） (3512.5238ms)
+✔ H01-02：32MB 母本的 base64 上行必须同时小于字符上限与 HTTP 体上限 (1.9008ms)
+(node:14480) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ orgId/region from trusted context are stamped on capture and isolate retrieval (6204.7624ms)
+✔ i18n aliases enable cross-language recall; locale/i18n shape validation still applies (5116.1314ms)
+✔ eventRef binds stored run events and fabricated digests are rejected by shape validation (4970.2513ms)
+(node:10288) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ each of the seven usage fact kinds builds a fact (0.7142ms)
+✔ a fact carries its run, role, knowledge and artifact bindings (0.4739ms)
+✔ an unknown kind is rejected (0.0766ms)
+✔ blank ids are rejected (0.0827ms)
+✔ the built fact is deeply frozen (0.3013ms)
+✔ an unobservable judgment is kept as observed:false (0.0941ms)
+✔ unknownFacts keeps only unobserved facts (0.091ms)
+✔ unknownFacts returns an empty list when every fact is observed (0.0534ms)
+✔ usageRatio reports null when the denominator is empty (0.0709ms)
+✔ usageRatio divides numerator count by denominator count (0.1247ms)
+✔ usageRatio caps a numerator larger than the denominator at one (0.0663ms)
+✔ usageRatio of equal lists is one (0.0573ms)
+(node:3136) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ candidate is rejected by all four production channels (0.6525ms)
+✔ candidate is visible through the validation lens for an authorized role (0.4282ms)
+✔ active revision is visible through a production channel (0.0715ms)
+✔ withdrawn revision is invisible on every channel (0.0969ms)
+✔ a viewer from another tenant is rejected (0.062ms)
+✔ a role outside the three lens roles is rejected (0.0469ms)
+✔ a viewer without case authorization is rejected (0.0442ms)
+✔ all three authorized lens roles can see the record (0.0646ms)
+✔ tenant mismatch is reported before role denial (0.0619ms)
+✔ candidate channel closure is reported before tenant mismatch (0.0951ms)
+✔ finding projection keeps only the four public fields and is deeply frozen (0.1363ms)
+✔ finding projection returns null when the decision is not visible (0.0383ms)
+(node:8508) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ K03 空覆盖不激活：空 results 与 0 claims 都只留回执证据并报 COVERAGE_EMPTY (10500.5217ms)
+✔ 覆盖不足：用例全通过但 claims 未被套件覆盖 → 只记 TOOL_REGRESSION_ONLY，不激活 (7719.4965ms)
+✔ K04 修订漂移：签发后候选被新修订替代 → 事务内重读拒绝激活，回执留 stale (7473.311ms)
+✔ 已撤回正文不可再取：固定绑定读取把撤回条目逐条排除 (10411.1425ms)
+(node:19976) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ V-01→V-02→V-03 全链路：operator 签发、validator 回执、CAS 激活并留结局 (6528.6537ms)
+✔ 普通通道无激活权：agent 不能签发请求，agent/operator 提交回执一律拒绝 (3892.5687ms)
+✔ K02 伪造回执：自造 requestId、借用他人权限、跨租户执行器都失败关闭 (4780.0361ms)
+✔ epoch 不符与权限过期：回执不入库为有效证据 (5298.8591ms)
+✔ K05 一次性回执：重复回执幂等返回原结局，同请求第二份不同回执冲突 (6571.2283ms)
+(node:12340) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ an in-process executor receipt activates only after every case and claim is verified (5072.2198ms)
+✔ an unapproved executor, a stale candidate and mismatched cases are rejected (4982.9754ms)
+✔ a V-01 receipt needs real exit evidence to activate, and forged digests never activate (audit §9.6) (11821.9431ms)
+✔ a repeated receipt is idempotent and a second different receipt for one request is refused (5558.2368ms)
+✔ a failing case keeps the candidate and records the receipt as evidence (4787.8251ms)
+(node:11472) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ capture enqueues exactly one task and drain activates the candidate (6983.1913ms)
+✔ without an installed validator factory no task is enqueued and the candidate stays CANDIDATE (4464.9788ms)
+✔ duplicate capture is idempotent and never creates a second task (7717.8243ms)
+✔ an expired lease is taken over with a higher epoch and the task can still activate (6960.777ms)
+ℹ tests 696
+ℹ suites 0
+ℹ pass 696
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2397514.8444
+
+1/1 verification commands passed (packages, tooling and prototypes are distinct checks).
+[pg-budget] databases=387 growthBytes=5226254336 reclaimed=0 failed=0
+[isolated-pg] host lease released run=378bd4d60b7c
+[isolated-pg] cleanup outcome=removed run=378bd4d60b7c
+EXIT=0

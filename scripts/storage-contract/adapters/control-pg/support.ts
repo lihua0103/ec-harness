@@ -1,12 +1,14 @@
 /** 控制面 PG 合同探针共享辅助（support）：独立测试库生命周期、同步连接、子进程启动。
  *
- *  约定（STG-02 B2）：每条合同一个独立测试库 ecctltest_<label>_<pid>_<n>；建库走
- *  「模板库」——先把 pg/control-schema.sql 应用到 ecctltest_template_<pid>_<随机段>，再按 TEMPLATE 克隆，
- *  避免每条合同重放 978 行 DDL。跑完统一 DROP（入口 finally 调 dropTestDbs）。
+ *  约定（STG-02 B2）：每条合同一个独立测试库 ecctlx_<label>_<pid>_<n>；建库走
+ *  「模板库」——先把 pg/control-schema.sql 应用到 ecctlx_tmpl_<pid>_<随机段>，再按 TEMPLATE 克隆，
+ *  避免每条合同重放 978 行 DDL。建库统一走 createFixtureDatabase（建库即记账延迟删库，
+ *  入口 finally 的 dropTestDbs 只重置进程内状态，运行期零 DROP）。
  *  PG 侧尚无 PgPlatformStore：探针经 PgConnection 执行与 store 方法同语义的 SQL，
  *  并在 evidence 里写明「库侧等价、store 层未实现」。
  */
 import { spawn } from 'node:child_process';
+import { createFixtureDatabase } from '../../../../packages/platform-control/tests/pg-fixture.ts';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,10 +31,11 @@ const SCHEMA_SQL = join(PACKAGE_ROOT, 'pg', 'control-schema.sql');
 export const ADAPTER_ENTRY = resolve(HERE, '..', 'control-pg.ts');
 
 /** 模板库名 = 前缀 + 进程号 + 随机段：每个适配器进程独占一个模板库，并行进程（含同机多会话
- *  同时跑本套件）不会互删对方的模板；此前固定名 ecctltest_template 被并行进程互删。 */
+ *  同时跑本套件）不会互删对方的模板；此前固定名 ecctltest_template 被并行进程互删。
+ *  前缀 ecctlx_tmpl_ 在统一入口要求的本轮隔离库族 ecctlx_ 内。 */
 const templateDatabaseName = (prefix: string): string =>
   `${prefix}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
-const TEMPLATE_DB = templateDatabaseName('ecctltest_template');
+const TEMPLATE_DB = templateDatabaseName('ecctlx_tmpl');
 const HOST = process.env.PGHOST ?? 'localhost';
 const PORT = process.env.PGPORT ?? '5432';
 const USER = process.env.PGUSER ?? 'postgres';
@@ -40,7 +43,7 @@ const PASSWORD = process.env.PGPASSWORD ?? '123456';
 const CALL_TIMEOUT_MS = 120_000;
 
 export const databaseUrl = (database: string): string =>
-  `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
+  `postgresql://${encodeURIComponent(USER)}:${encodeURIComponent(PASSWORD)}@${HOST}:${PORT}/${encodeURIComponent(database)}`;
 
 export const SHA = (seed: string): string => seed.padEnd(64, '0').slice(0, 64);
 export const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
@@ -58,10 +61,10 @@ export const ensureTemplate = (): void => {
   const admin = openAdmin();
   try {
     admin.exec(`DROP DATABASE IF EXISTS ${TEMPLATE_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEMPLATE_DB}`);
   } finally {
     admin.close();
   }
+  createFixtureDatabase({ prefix: 'stgtmpl', name: TEMPLATE_DB });
   const conn = openDb(TEMPLATE_DB);
   try {
     conn.exec(readFileSync(SCHEMA_SQL, 'utf8'));
@@ -71,30 +74,19 @@ export const ensureTemplate = (): void => {
   templateReady = true;
 };
 
-/** 克隆模板库得到本条合同的独立测试库，返回库名（跑完由 dropTestDbs 清理）。 */
+/** 克隆模板库得到本条合同的独立测试库，返回库名（createFixtureDatabase 已记账延迟删库）。 */
 export const createTestDb = (label: string): string => {
   ensureTemplate();
-  const name = `ecctltest_${label}_${process.pid}_${createdDatabases.length}`.toLowerCase();
-  const admin = openAdmin();
-  try {
-    admin.exec(`CREATE DATABASE ${name} TEMPLATE ${TEMPLATE_DB}`);
-  } finally {
-    admin.close();
-  }
+  const name = `ecctlx_${label}_${process.pid}_${createdDatabases.length}`.toLowerCase();
+  createFixtureDatabase({ prefix: 'stgctl', name, template: TEMPLATE_DB });
   createdDatabases.push(name);
   return name;
 };
 
-/** 删掉本次进程建过的全部测试库与模板库（连接必须先关）。 */
+/** 入口 finally 收尾：建库记账已由 createFixtureDatabase 在建库时完成（运行期零 DROP，
+ *  套件结束后由批量脚本统一 DROP），这里只重置进程内状态。 */
 export const dropTestDbs = (): void => {
-  if (createdDatabases.length === 0 && !templateReady) return;
-  const admin = openAdmin();
-  try {
-    for (const name of createdDatabases.splice(0)) admin.exec(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    admin.exec(`DROP DATABASE IF EXISTS ${TEMPLATE_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
+  createdDatabases.splice(0);
   templateReady = false;
 };
 

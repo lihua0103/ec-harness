@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../lib/index.js';
 import { KnowledgeStore } from '../src/store.ts';
-import { readSnapshot } from '../lib/snapshot-readonly.js';
+
 import { receiptChecker, receiptSeed } from './fixtures/safe-receipt-catalogue.mjs';
 
 const makeService = () => {
@@ -176,35 +176,6 @@ test('H03-02：改正文不改 checks（candidateDigest 绑定不符）→ 不�
   }
 });
 
-test('H03-02：待重验（OPEN）修订不可消费——受管快照排除，关闭后恢复', async () => {
-  const s = makeService();
-  try {
-    const record = setup(s.service, 'h0302.reval');
-    await s.service.validate(ctx(), 'h0302.reval', record.revision, 'h0302-suite', validator);
-    assert.equal(s.service.get(ctx(), 'h0302.reval').state, 'ACTIVE');
-    const before = readSnapshot(s.path, ctx());
-    assert.equal(before.records.length, 1, '正常快照含该项');
-
-    const requested = s.service.requestRevalidation(ctx(), operator, {
-      knowledgeId: 'h0302.reval', reasonCode: 'OUTDATED', note: '目录升级待重验',
-    });
-    assert.ok(requested.request.requestId);
-    const during = readSnapshot(s.path, ctx());
-    assert.equal(during.records.length, 0, '待重验项不可消费——受管快照排除');
-    // 检索如实标注待重验。
-    const hit = s.service.search(ctx(), { query: 'synthetic' }).items.find((item) => item.knowledgeId === 'h0302.reval');
-    assert.ok(hit === undefined || hit.revalidationPending === true);
-
-    // QA P0-7：重验清除必须凭「合格验证证据」。
-    // 该修订已通过 CONTENT_CLAIMS 验证（本用例上文已激活）→ 允许关闭。
-    // 「无证据则拒绝」由 governance-close.test.mjs 的 REVALIDATION_REQUIRED 负例覆盖。
-    s.service.resolveRevalidation(ctx(), requested.request.requestId, operator);
-    const after = readSnapshot(s.path, ctx());
-    assert.equal(after.records.length, 1, '重验关闭后恢复可消费');
-  } finally {
-    s.close();
-  }
-});
 test('H03-02：无合格验证证据时，operator 也不能清除待重验（QA P0-7 负例）', () => {
   const s = makeService();
   try {

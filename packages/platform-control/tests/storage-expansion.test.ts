@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError, releaseDigestOf, releaseOf } from '../src/registry.js';
 import { resolveExecutionPlan } from '@ec-clinical/platform-runtime';
 import {
@@ -26,10 +25,6 @@ import type { RoleEvaluationRunRecord, RoleEvaluationSetRecord } from '../src/tr
 const T0 = '2026-01-01T00:00:10.000Z';
 const T1 = '2026-01-01T00:00:20.000Z';
 const T2 = '2026-01-01T00:00:30.000Z';
-
-const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
-const tableExists = (db: DatabaseSync, name: string): boolean =>
-  db.prepare("SELECT 1 AS one FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
 
 /** 临时控制面库：store 建到最新级；需要裸连接的用例自己开一个并负责关闭。 */
 function freshStore(): { dir: string; path: string; store: PlatformStore } {
@@ -96,66 +91,8 @@ const workRecord = (workId: string, patch: Partial<WorkRecord> = {}): WorkRecord
   ...patch,
 });
 
-test('第 7 级建出角色评测集与工作评论两类表', () => {
-  const { dir, path, store } = freshStore();
-  store.close();
-  const ro = readonly(path);
-  try {
-    for (const table of ['role_evaluation_sets', 'role_evaluation_runs', 'work_comments']) {
-      assert.equal(tableExists(ro, table), true, `第 7 级缺 ${table}`);
-    }
-    assert.equal(Number((ro.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
-  } finally {
-    ro.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
 
-/** 第 7 级新增的三批表：发现项回答、交付四轴事实、抽检样本与误判挂起。 */
-const LEVEL7_EXPANSION_TABLES = [
-  'finding_answers',
-  'delivery_facts',
-  'delivery_fact_records',
-  'spot_checks',
-  'spot_check_holds',
-];
 
-test('第 7 级建出发现项回答、交付四轴事实、抽检样本五张表', () => {
-  const { dir, path, store } = freshStore();
-  store.close();
-  const ro = readonly(path);
-  try {
-    for (const table of LEVEL7_EXPANSION_TABLES) {
-      assert.equal(tableExists(ro, table), true, `第 7 级缺 ${table}`);
-    }
-  } finally {
-    ro.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('版本已是 7 但缺这五张表的旧库，重新打开时补建', () => {
-  const { dir, path, store } = freshStore();
-  store.close();
-  const rw = new DatabaseSync(path, { allowExtension: false });
-  try {
-    for (const table of LEVEL7_EXPANSION_TABLES) rw.exec(`DROP TABLE IF EXISTS ${table}`);
-    assert.equal(Number((rw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version), CONTROL_SCHEMA_VERSION);
-  } finally {
-    rw.close();
-  }
-  const reopened = new PlatformStore(path);
-  reopened.close();
-  const ro = readonly(path);
-  try {
-    for (const table of LEVEL7_EXPANSION_TABLES) {
-      assert.equal(tableExists(ro, table), true, `旧库补建缺 ${table}`);
-    }
-  } finally {
-    ro.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 test('决定包查询与按候选人待办委托原样透传模块查询', () => {
   const { dir, store } = freshStore();
@@ -314,16 +251,16 @@ test('恢复栅栏委托：读、取代次、安装；装栅栏后的新 outbox 
   } finally {
     store.close();
   }
-  const ro = readonly(path);
+  const reopened = new PlatformStore(path);
   try {
-    const outboxRow = ro.prepare('SELECT recovery_epoch FROM outbox_messages WHERE message_id=?')
-      .get('dispatch-run-9') as { recovery_epoch: number };
-    const launchRow = ro.prepare('SELECT recovery_epoch FROM launch_attempts WHERE launch_id=?')
-      .get('launch-9') as { recovery_epoch: number };
+    const outboxRow = reopened.db.prepare('SELECT recovery_epoch FROM outbox_messages WHERE message_id=?')
+      .get('dispatch-run-9') as { recovery_epoch: number | string };
+    const launchRow = reopened.db.prepare('SELECT recovery_epoch FROM launch_attempts WHERE launch_id=?')
+      .get('launch-9') as { recovery_epoch: number | string };
     assert.equal(Number(outboxRow.recovery_epoch), 3);
     assert.equal(Number(launchRow.recovery_epoch), 3);
   } finally {
-    ro.close();
+    reopened.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -449,7 +386,7 @@ test('决定包比对保存与到期分页委托结果与直接调模块函数�
     assert.equal(store.decisionPackageCompareAndSave(next, expected), 'SAVED');
     assert.equal(store.decisionPackageGet('pkg-1')?.level, 3);
     // 同一份 record/expected 交给模块函数与委托，返回与库内结果一致。
-    const raw = new DatabaseSync(path, { allowExtension: false });
+    const raw = store.db;
     try {
       const moduleRecord = { ...packageRecord('pkg-2', routingDocument(['po1'])), level: 3, updatedAt: T2 };
       assert.equal(decisionPackageCompareAndSave(raw, moduleRecord, expected), 'SAVED');
@@ -467,31 +404,31 @@ test('决定包比对保存与到期分页委托结果与直接调模块函数�
         (error: unknown) => error instanceof PlatformError && error.code === 'DECISION_PACKAGE_CHANGED',
       );
     } finally {
-      raw.close();
+      
     }
     // 到期分页：after 为 null 与键集翻页都与模块函数逐行一致。
     const staleBefore = T2;
-    const rawPage = new DatabaseSync(path, { allowExtension: false });
+    const rawPage = store.db;
     try {
       assert.deepEqual(
         store.decisionPackageDueOpen(staleBefore, null, 10).map((row) => row.packageId),
         decisionPackageDueOpen(rawPage, staleBefore, null, 10).map((row) => row.packageId),
       );
     } finally {
-      rawPage.close();
+      
     }
     const pageOne = store.decisionPackageDueOpen(staleBefore, null, 1);
     assert.equal(pageOne.length, 1);
     const cursor = { updatedAt: pageOne[0].updatedAt, packageId: pageOne[0].packageId };
     const pageTwo = store.decisionPackageDueOpen(staleBefore, cursor, 10);
-    const rawCursor = new DatabaseSync(path, { allowExtension: false });
+    const rawCursor = store.db;
     try {
       assert.deepEqual(
         pageTwo.map((row) => row.packageId),
         decisionPackageDueOpen(rawCursor, staleBefore, cursor, 10).map((row) => row.packageId),
       );
     } finally {
-      rawCursor.close();
+      
     }
     assert.equal(pageTwo.some((row) => row.packageId === pageOne[0].packageId), false);
   } finally {

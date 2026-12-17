@@ -1,15 +1,15 @@
 /** 外部系统交接路由用例：真实交接服务 + 内存库（同 handoff-service.test.ts 的夹具），直接调
  *  handleHandoffRequest，覆盖八条路由各一条成功路径、匹配失败、五阶段链、导入文档四类不符、
  *  阶段乱序、未核验的对账、未授权读写与按 Work 隔离。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import type { HandoffRecord } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { applyExternalHandoffSchema } from '../src/delivery/handoff-schema.js';
 import { handoffGet, handoffUpsert, handoffsForWork } from '../src/delivery/handoff-store.js';
 import { createHandoffService } from '../src/delivery/handoff-service.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   HANDOFF_EXPORT_SCHEMA,
   HANDOFF_RECEIPT_SCHEMA,
@@ -32,8 +32,8 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 一套真实服务 + 内存库 + 路由依赖；now 每次调用前进一秒，newId 顺序编号。 */
-const openRig = () => {
-  const db = new DatabaseSync(':memory:');
+const openRig = (t: TestContext) => {
+  const db = openFixtureDb(t);
   applyExternalHandoffSchema(db);
   let tick = 0;
   let idSeq = 0;
@@ -59,7 +59,7 @@ const openRig = () => {
       if (actor.actorId === 'outsider') throw new PlatformError('WORK_NOT_AUTHORIZED', workId);
     },
   };
-  return { db, deps, close: () => db.close() };
+  return { db, deps, close: () => closeFixtureDb(db) };
 };
 
 /** 最小请求描述：路径按 `/` 切段，体直接给对象。 */
@@ -119,7 +119,7 @@ const receiptOf = (handoffId: string, stage: string, patch: Record<string, unkno
   ...patch,
 });
 
-test('matchHandoffRoute：八条路由各按方法与路径命中，形状不符返回 null', () => {
+test('matchHandoffRoute：八条路由各按方法与路径命中，形状不符返回 null', (t) => {
   assert.deepEqual(matchHandoffRoute('GET', ['api', 'works', 'work-1', 'handoffs']), {
     op: 'handoff.list', params: { workId: 'work-1' },
   });
@@ -157,8 +157,8 @@ test('matchHandoffRoute：八条路由各按方法与路径命中，形状不符
   assert.equal(matchHandoffRoute('GET', ['api', 'training', 'projects']), null);
 });
 
-test('八条路由各一条成功路径：状态码、响应形状与阶段推进', async () => {
-  const rig = openRig();
+test('八条路由各一条成功路径：状态码、响应形状与阶段推进', async (t) => {
+  const rig = openRig(t);
   try {
     const created = await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     assert.equal(created.status, 201);
@@ -218,8 +218,8 @@ test('八条路由各一条成功路径：状态码、响应形状与阶段推�
   }
 });
 
-test('五阶段链：create → export → import 两次 → 回流核验 → 对账 complete 且五阶段都有记录', async () => {
-  const rig = openRig();
+test('五阶段链：create → export → import 两次 → 回流核验 → 对账 complete 且五阶段都有记录', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await call(rig.deps, 'POST', '/api/handoffs/handoff-1/export');
@@ -244,8 +244,8 @@ test('五阶段链：create → export → import 两次 → 回流核验 → �
   }
 });
 
-test('导入文档四类不符各自被拒 HANDOFF_IMPORT_INVALID，且阶段没有增加', async () => {
-  const rig = openRig();
+test('导入文档四类不符各自被拒 HANDOFF_IMPORT_INVALID，且阶段没有增加', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await call(rig.deps, 'POST', '/api/handoffs/handoff-1/export');
@@ -275,8 +275,8 @@ test('导入文档四类不符各自被拒 HANDOFF_IMPORT_INVALID，且阶段没
   }
 });
 
-test('阶段乱序抛服务原有的 HANDOFF_STAGE_OUT_OF_ORDER', async () => {
-  const rig = openRig();
+test('阶段乱序抛服务原有的 HANDOFF_STAGE_OUT_OF_ORDER', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await assert.rejects(
@@ -293,8 +293,8 @@ test('阶段乱序抛服务原有的 HANDOFF_STAGE_OUT_OF_ORDER', async () => {
   }
 });
 
-test('没做回流核验时对账 awaitingCounterparty 为真，记录里没有 RETURN_VERIFIED', async () => {
-  const rig = openRig();
+test('没做回流核验时对账 awaitingCounterparty 为真，记录里没有 RETURN_VERIFIED', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     const reconciled = await call(rig.deps, 'GET', '/api/handoffs/handoff-1/reconciliation');
@@ -310,8 +310,8 @@ test('没做回流核验时对账 awaitingCounterparty 为真，记录里没有 
   }
 });
 
-test('未授权读与未授权写各被拒，且台账不因拒绝而变化', async () => {
-  const rig = openRig();
+test('未授权读与未授权写各被拒，且台账不因拒绝而变化', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await assert.rejects(
@@ -328,8 +328,8 @@ test('未授权读与未授权写各被拒，且台账不因拒绝而变化', as
   }
 });
 
-test('listForWork 只列该 Work 的交接', async () => {
-  const rig = openRig();
+test('listForWork 只列该 Work 的交接', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await call(rig.deps, 'POST', '/api/works/work-2/handoffs', createBody({ counterpart: 'hospital-b' }));
@@ -350,8 +350,8 @@ test('listForWork 只列该 Work 的交接', async () => {
   }
 });
 
-test('六条单条端点与两条 Work 端点：动作无权时被拒，且台账不变化', async () => {
-  const rig = openRig();
+test('六条单条端点与两条 Work 端点：动作无权时被拒，且台账不变化', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     const before = handoffGet(rig.db, 'handoff-1');
@@ -380,8 +380,8 @@ test('六条单条端点与两条 Work 端点：动作无权时被拒，且台�
   }
 });
 
-test('动作鉴权过了但无权访问该 Work：列表与六条单条端点一律 HANDOFF_NOT_FOUND，不泄露存在性', async () => {
-  const rig = openRig();
+test('动作鉴权过了但无权访问该 Work：列表与六条单条端点一律 HANDOFF_NOT_FOUND，不泄露存在性', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await assert.rejects(
@@ -409,8 +409,8 @@ test('动作鉴权过了但无权访问该 Work：列表与六条单条端点一
   }
 });
 
-test('回流核验：evidenceRef 缺失、纯空白、超长或非文本都按入参非法拒绝，阶段停在原处', async () => {
-  const rig = openRig();
+test('回流核验：evidenceRef 缺失、纯空白、超长或非文本都按入参非法拒绝，阶段停在原处', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await call(rig.deps, 'POST', '/api/handoffs/handoff-1/export');
@@ -438,8 +438,8 @@ test('回流核验：evidenceRef 缺失、纯空白、超长或非文本都按�
   }
 });
 
-test('回流核验：阶段证据记调用方给的 evidenceRef；未记 COUNTERPARTY_PROCESSED 时按乱序拒绝', async () => {
-  const rig = openRig();
+test('回流核验：阶段证据记调用方给的 evidenceRef；未记 COUNTERPARTY_PROCESSED 时按乱序拒绝', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await call(rig.deps, 'POST', '/api/handoffs/handoff-1/export');
@@ -461,8 +461,8 @@ test('回流核验：阶段证据记调用方给的 evidenceRef；未记 COUNTER
   }
 });
 
-test('重复 create 同 Work 同对方同摘要：复用已有交接回 200 且带 reused，不新建第二条', async () => {
-  const rig = openRig();
+test('重复 create 同 Work 同对方同摘要：复用已有交接回 200 且带 reused，不新建第二条', async (t) => {
+  const rig = openRig(t);
   try {
     const first = await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     assert.equal(first.status, 201);
@@ -490,8 +490,8 @@ test('重复 create 同 Work 同对方同摘要：复用已有交接回 200 且�
   }
 });
 
-test('导入回执：阶段时刻取回执里的 at，同一份回执重投幂等', async () => {
-  const rig = openRig();
+test('导入回执：阶段时刻取回执里的 at，同一份回执重投幂等', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     await call(rig.deps, 'POST', '/api/handoffs/handoff-1/export');
@@ -525,8 +525,8 @@ test('导入回执：阶段时刻取回执里的 at，同一份回执重投幂�
   }
 });
 
-test('单阶段端点：stage 不是五个阶段名之一按入参非法拒绝，不落到顺序错误', async () => {
-  const rig = openRig();
+test('单阶段端点：stage 不是五个阶段名之一按入参非法拒绝，不落到顺序错误', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     for (const stage of ['SENTIMENT', 'generated', '', null, 3]) {
@@ -542,8 +542,8 @@ test('单阶段端点：stage 不是五个阶段名之一按入参非法拒绝�
   }
 });
 
-test('Work 下的列表支持 limit/offset 并回 { items, total }，非法分页按入参非法拒绝', async () => {
-  const rig = openRig();
+test('Work 下的列表支持 limit/offset 并回 { items, total }，非法分页按入参非法拒绝', async (t) => {
+  const rig = openRig(t);
   try {
     for (const counterpart of ['hospital-a', 'hospital-b', 'hospital-c']) {
       await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody({ counterpart }));
@@ -574,8 +574,8 @@ test('Work 下的列表支持 limit/offset 并回 { items, total }，非法分�
   }
 });
 
-test('并发导出：导出途中 SENT 已被另一次导出留痕时重读记录照常返回文档，不报错也不重复推进', async () => {
-  const rig = openRig();
+test('并发导出：导出途中 SENT 已被另一次导出留痕时重读记录照常返回文档，不报错也不重复推进', async (t) => {
+  const rig = openRig(t);
   try {
     await call(rig.deps, 'POST', '/api/works/work-1/handoffs', createBody());
     // 后到者读到的是第一次导出之前的快照（还没有 SENT）。

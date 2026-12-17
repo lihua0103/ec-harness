@@ -176,13 +176,17 @@ worker:
 
 ### 14.1 编码与 locale（初始化时固定）
 
-| 项 | 合同值 | 验收方式 |
-| --- | --- | --- |
-| `server_encoding` | `UTF8`（唯一允许值） | `select current_setting('server_encoding')` 必须等于 `UTF8` |
-| `lc_collate` / `lc_ctype` | 建库时显式指定并登记；本机实测基线为 `Chinese (Simplified)_China.936`（Windows PG 18.3） | `select datcollate, datctype from pg_database where datname = current_database()` |
-| 变更处置 | 任一项变化即视为新基线：必须用同一脚本重跑三份实测并重新落证据，不得沿用旧报告数字 | 变更记录 + 新证据路径 |
+合同字段为 `server_encoding`、`datcollate`、`datctype` 三项（与 `lc_collate`/`lc_ctype` 同源，取自 `pg_database`/`current_setting`）：
 
-`initdb` 后 `lc_collate`/`lc_ctype` 不能原地修改；需要变更时新建集群/库并迁移，按 STG-05 回补事实。
+| 项 | 合同值 | 来源 | 验收方式 |
+| --- | --- | --- | --- |
+| `server_encoding` | `UTF8`（唯一允许值） | 连库实测（2026-12-11/13，Windows PG 18.3，见选型报告 §1/§10） | `select current_setting('server_encoding')` 必须等于 `UTF8` |
+| `datcollate` | `Chinese (Simplified)_China.936` | 同上连库实测 | `select datcollate from pg_database where datname = current_database()` 必须等于合同值 |
+| `datctype` | `Chinese (Simplified)_China.936` | 同上连库实测 | `select datctype from pg_database where datname = current_database()` 必须等于合同值 |
+| 取值来源口径 | 连库时以实测值为准：`bench-zh-search.mjs` 输出的 `CONTRACT` 段与 §14.3 核对命令；无库连接时降级为「未实测」，显式标注 `source=contract-default`，不得冒充实测值 | — | 来源标注 + 变更记录 |
+| 变更处置 | 任一项变化即视为新基线：必须用同一脚本重跑三份实测并重新落证据，不得沿用旧报告数字 | — | 变更记录 + 新证据路径 |
+
+`initdb` 后 `lc_collate`/`lc_ctype`（即合同中的 `datcollate`/`datctype`）不能原地修改；需要变更时新建集群/库并迁移，按 STG-05 回补事实。
 
 ### 14.2 索引与依赖
 

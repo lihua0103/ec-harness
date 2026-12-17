@@ -2,6 +2,7 @@
 // 入口只做参数解析、建库造数、计时与写文件；分位数、查询集与汇总逻辑在
 // scripts/lib/retrieval-benchmark-core.mjs（纯函数）。数据全部合成，不含真实项目信息。
 import { randomBytes } from 'node:crypto';
+import { deferDrop } from '../packages/platform-knowledge/tests/deferred-drop.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { cpus, tmpdir } from 'node:os';
@@ -253,7 +254,8 @@ async function applyPgSchema(client) {
 
 /**
  * 把同一份合成语料装进 PG。
- * 用途：staging 表分批写入后一次 INSERT…SELECT 计算 bigram/chars，保证夹具与 SQLite 同构。
+ * 用途：会话级临时 staging 表分批写入后一次 INSERT…SELECT 计算 bigram/chars，保证夹具与 SQLite 同构；
+ *       临时表随基准连接关闭自动消失，运行期零删表语句。
  * 参数：client 为已连接的 pg Client；corpus 为 buildCorpus 的返回值。
  * 返回：无。
  */
@@ -261,7 +263,7 @@ async function loadCorpusIntoPg(client, corpus) {
   const COLUMNS = 5;
   const BATCH = 200;
   await client.query(
-    'CREATE TABLE bench_staging(id text NOT NULL, scope text NOT NULL, plugin_id text, project_id text, body text NOT NULL)',
+    'CREATE TEMP TABLE bench_staging(id text NOT NULL, scope text NOT NULL, plugin_id text, project_id text, body text NOT NULL)',
   );
   for (let start = 0; start < corpus.records.length; start += BATCH) {
     const batch = corpus.records.slice(start, start + BATCH);
@@ -288,7 +290,7 @@ async function loadCorpusIntoPg(client, corpus) {
             zh_bigrams(body),zh_chars(body)
      FROM bench_staging`,
   );
-  await client.query('DROP TABLE bench_staging');
+  // 不 DROP：bench_staging 是 CREATE TEMP TABLE，随连接关闭自动回收。
   await client.query('ANALYZE knowledge_revisions');
 }
 
@@ -362,6 +364,7 @@ async function runPgBenchmark(options) {
   try {
     await admin.connect();
     await admin.query(`CREATE DATABASE "${database}"`);
+    deferDrop(database); // CREATE 成功后登记延迟删库清单（运行期零 DROP）。
     client = new Client(pgConnectionOptions(database));
     await client.connect();
     await applyPgSchema(client);
@@ -472,7 +475,7 @@ async function runPgBenchmark(options) {
   } finally {
     if (client !== undefined) await client.end().catch(() => {});
     if (admin !== undefined) {
-      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`).catch(() => {});
+      // 运行期零 DROP：库名已在 CREATE 成功后登记延迟删库清单。
       await admin.end().catch(() => {});
     }
   }

@@ -3,7 +3,7 @@
  *  reason 取封闭清单里的失效码，basis 记 SUPERSEDES:<被取代行 sequence> 与 EVENT:<码>），
  *  其余归属列从被取代行复制。读口只看该 run 该动作最新一条：失效行或拒绝行都不放行。
  *  本模块不判定档位、不读系统时钟（at 由调用方给）；全部函数收 db 参数，不自带事务。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import { auditBasisCodes } from '../decision-gate.js';
 
@@ -147,7 +147,7 @@ const codeValue = (codes: readonly string[], prefix: string): string | undefined
 };
 
 /** 该 run 该动作最新一条（不分 rejected），供写口与读口共用；没有返回 undefined。 */
-const latestRow = (db: DatabaseSync, runId: string, action: string): AuditRow | undefined => {
+const latestRow = (db: PgConnection, runId: string, action: string): AuditRow | undefined => {
   const row = db
     .prepare('SELECT * FROM decision_audit WHERE run_id=? AND action=? ORDER BY sequence DESC LIMIT 1')
     .get(runId, action);
@@ -193,7 +193,7 @@ function validateInput(input: DecisionInvalidationInput): SignatureInvalidationE
  *  失效行或拒绝行则幂等不写、返回 null；否则追加 rejected=1、reason=失效码、basis 含
  *  SUPERSEDES/EVENT/ACTOR（可选 SOURCE_REVISION/TARGET_WORK/GENERATION/EFFECTIVE_SEQUENCE）
  *  的一行，归属列复制自被取代行，返回新 sequence。不自带事务，副作用：至多插一行。 */
-export function invalidateDecisionBasis(db: DatabaseSync, input: DecisionInvalidationInput): number | null {
+export function invalidateDecisionBasis(db: PgConnection, input: DecisionInvalidationInput): number | null {
   const spec = validateInput(input);
   const superseded = latestRow(db, input.runId, input.action);
   if (superseded === undefined) {
@@ -209,22 +209,22 @@ export function invalidateDecisionBasis(db: DatabaseSync, input: DecisionInvalid
     ...(input.effectiveSequence !== undefined ? [`EFFECTIVE_SEQUENCE:${input.effectiveSequence}`] : []),
     `ACTOR:${input.actor}`,
   ];
-  const result = db
+  const row = db
     .prepare(
       `INSERT INTO decision_audit(run_id,work_id,action,scenario_id,role_id,autonomy_level,rejected,reason,basis,policy_version,correlation_id,created_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
     )
-    .run(
+    .get(
       input.runId, superseded.workId ?? null, input.action, superseded.scenarioId ?? null,
       superseded.roleId ?? null, superseded.autonomyLevel, 1, spec.reason, JSON.stringify(basisCodes),
       superseded.policyVersion ?? null, input.correlationId ?? null, input.at,
     );
-  return Number(result.lastInsertRowid);
+  return Number(row?.sequence ?? 0);
 }
 
 /** 读该 run 该动作最新一条并按四态归类：没有 → NONE；未拒绝 → VALID；拒绝且 reason 在失效码域
  *  → INVALIDATED（带失效码、失效时刻与被取代行 sequence）；其余拒绝 → REJECTED。只读。 */
-export function decisionBasisState(db: DatabaseSync, runId: string, action: string): DecisionBasisState {
+export function decisionBasisState(db: PgConnection, runId: string, action: string): DecisionBasisState {
   if (typeof runId !== 'string' || runId.length === 0 || typeof action !== 'string' || action.length === 0) {
     throw new PlatformError('DECISION_INVALIDATION_INPUT_INVALID', 'missing=runId|action');
   }
@@ -248,7 +248,7 @@ export function decisionBasisState(db: DatabaseSync, runId: string, action: stri
 /** 按事件列出失效行（reason=该事件的失效码），按 sequence 倒序，最多 limit 条（缺省 200，
  *  必须是正整数）；没有返回空数组。只读。 */
 export function listInvalidatedByEvent(
-  db: DatabaseSync,
+  db: PgConnection,
   event: SignatureInvalidationEvent,
   limit = 200,
 ): SignatureInvalidationRow[] {

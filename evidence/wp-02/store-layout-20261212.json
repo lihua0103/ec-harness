@@ -2,7 +2,7 @@
   "schema": "dsh.store-layout/1",
   "capturedAt": "2026-12-12",
   "purpose": "STG-10 的 --layout 取证输入：现状布局里每个服务指向哪个物理库，以及可见的库文件清单",
-  "sourceNote": "按任务约束未读取 .runtime 下的真实目录/数据库，本布局全部由仓库可见证据推得（下述 evidence 字段给出出处）；磁盘现状（文件是否存在、大小、数据量）未核实。2026-12-13 收口：常驻控制面启动脚本已改走仓库内 scripts/start-control.ps1，缺省不传 --store，落到权威库 <DSH_HOME>/platform/control.sqlite；运行中的进程需重启后才实际切换，属于运行态待核实项。",
+  "sourceNote": "按任务约束未读取 .runtime 下的真实目录/数据库，本布局全部由仓库可见证据推得（下述 evidence 字段给出出处）；磁盘现状（文件是否存在、大小、数据量）未核实。2026-12-13 收口：常驻控制面启动脚本已改走仓库内 scripts/start-control.ps1，缺省不传 --store，落到权威库 <DSH_HOME>/platform/control.sqlite；运行中的进程需重启后才实际切换，属于运行态待核实项。2026-12-13：条目补 scope；磁盘现状仍未核实。",
   "services": [
     {
       "name": "control-service（常驻控制面，端口 3096）",
@@ -17,7 +17,8 @@
     {
       "name": "control-service（隔离环境 native local/hosted）",
       "storePath": ".runtime/dsh-home/platform/native-workbench.sqlite",
-      "evidence": "scripts/native-workbench-start.cjs:118、:152 以 --store 传入该文件名"
+      "scope": "isolated",
+      "evidence": "scripts/native-workbench-start.cjs:118、:152 以 --store 传入该文件名；2026-12-13 补 scope=isolated（隔离环境是独立部署单元，其库在 isolated 范围内是自己的可写权威，见登记表 control-native-isolated 条目）"
     },
     {
       "name": "control-service（部署生成，outDir 默认 .runtime/workbench）",

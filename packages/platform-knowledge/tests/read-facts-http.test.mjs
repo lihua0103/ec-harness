@@ -6,11 +6,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { once } from 'node:events';
 import { KnowledgeService, HttpKnowledgeAccess, createKnowledgeServiceServer, headerIdentityAuthenticator, digest } from '../lib/index.js';
 import { KnowledgeStore } from '../lib/store.js';
-import { registerProfileExtraction, confirmProfile } from '../lib/profile/index.js';
+import { canonical } from '../lib/schema.js';
+
 import { safeChecker, safeSeed, SAFE_TOPICS, SAFE_ABSTRACTIONS } from './fixtures/safe-catalogue.mjs';
 
 const writeCtx = { pluginId: 'p', orgId: 'acme' };
@@ -45,31 +46,32 @@ const suiteFor = (knowledgeId, candidateDigest, claims) => ({
   coverage: [{ knowledgeId, candidateDigest, claims }],
 });
 
+/** 项目档案的合成文档：与原 registerProfileExtraction 输入同一封闭形状（登记口径见 pg-store-parity 夹具）。 */
+const profileDocument = {
+  edcFamily: { value: 'Rave', confidence: 'high', evidence: [{ kind: 'protocol', locator: 'protocol.pdf#p.3', digest: 'a'.repeat(64) }] },
+  edcVersion: { value: 'v2.1', confidence: 'high', evidence: [{ kind: 'als', locator: 'als.xlsx#B2', digest: 'b'.repeat(64) }] },
+  studyType: { value: 'interventional', confidence: 'high', evidence: [] },
+  phase: { value: 'III', confidence: 'high', evidence: [] },
+  design: { value: 'parallel', confidence: 'high', evidence: [] },
+  visitStructureSummary: { value: 'baseline, week 4', confidence: 'high', evidence: [] },
+  therapeuticArea: { value: 'oncology', confidence: 'high', evidence: [] },
+  deliveryLanguage: { value: 'zh-CN', confidence: 'high', evidence: [] },
+  protocolVersion: { value: 'v3.0', confidence: 'high', evidence: [{ kind: 'protocol', locator: 'protocol.pdf#cover', digest: 'c'.repeat(64) }] },
+  alsVersion: { value: 'v1.2', confidence: 'high', evidence: [{ kind: 'als', locator: 'als.xlsx#A1', digest: 'd'.repeat(64) }] },
+};
+
 /** 写阶段：登记并确认项目档案、捕获卡记录与非卡记录、激活卡记录、记录一条 Run 引用。 */
 const writeFixture = async (path) => {
+  // SQLite 裸连接退役：档案 draft 修订经 store 连接口直接落行（同 pg-store-parity 夹具），确认走服务面。
   const bootstrap = new KnowledgeStore(path);
-  bootstrap.close();
-  const db = new DatabaseSync(path);
   try {
-    registerProfileExtraction(db, {
-      projectId: 'proj-a', inputDigest: '1'.repeat(64), protocolVersion: 'v3.0', alsVersion: 'v1.2',
-      document: {
-        edcFamily: { value: 'Rave', confidence: 'high', evidence: [{ kind: 'protocol', locator: 'protocol.pdf#p.3', digest: 'a'.repeat(64) }] },
-        edcVersion: { value: 'v2.1', confidence: 'high', evidence: [{ kind: 'als', locator: 'als.xlsx#B2', digest: 'b'.repeat(64) }] },
-        studyType: { value: 'interventional', confidence: 'high', evidence: [] },
-        phase: { value: 'III', confidence: 'high', evidence: [] },
-        design: { value: 'parallel', confidence: 'high', evidence: [] },
-        visitStructureSummary: { value: 'baseline, week 4', confidence: 'high', evidence: [] },
-        therapeuticArea: { value: 'oncology', confidence: 'high', evidence: [] },
-        deliveryLanguage: { value: 'zh-CN', confidence: 'high', evidence: [] },
-        protocolVersion: { value: 'v3.0', confidence: 'high', evidence: [{ kind: 'protocol', locator: 'protocol.pdf#cover', digest: 'c'.repeat(64) }] },
-        alsVersion: { value: 'v1.2', confidence: 'high', evidence: [{ kind: 'als', locator: 'als.xlsx#A1', digest: 'd'.repeat(64) }] },
-      },
-      actor: 'extractor-1',
-    });
-    confirmProfile(db, { projectId: 'proj-a', revision: 1, actor: 'cra-1', reason: '低置信项已核对' });
+    bootstrap.getConnection().execute(
+      'INSERT INTO project_profiles(project_id,revision,document,input_digest,protocol_version,als_version,status,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      ['proj-a', 1, canonical(profileDocument), '1'.repeat(64), 'v3.0', 'v1.2', 'draft', 'extractor-1', new Date().toISOString()],
+    );
+    bootstrap.confirmProjectProfile({ projectId: 'proj-a', revision: 1, actor: 'cra-1', reason: '低置信项已核对' });
   } finally {
-    db.close();
+    bootstrap.close();
   }
   const writer = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {

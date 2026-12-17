@@ -5,6 +5,7 @@
  */
 import type { KnowledgeDraft, KnowledgeRecord, State } from '../../schema.js';
 import { canonical, digest, normalizeDraft } from '../../schema.js';
+import { sameApplicabilityBoundary } from '../../applicability/boundary.js';
 import type { FeedbackRecord } from '../../feedback.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
 import { event } from './audit-chain.js';
@@ -51,16 +52,88 @@ function decodeFeedback(row: PgRow): FeedbackRecord {
   };
 }
 
-export function get(conn: PgKnowledgeConn, id: string, revision?: number): KnowledgeRecord | undefined {
-  const row = revision === undefined
-    ? conn.query('SELECT * FROM knowledge_revisions WHERE id=? ORDER BY revision DESC LIMIT 1', [id])[0]
-    : conn.query('SELECT * FROM knowledge_revisions WHERE id=? AND revision=?', [id, revision])[0];
+export function get(
+  conn: PgKnowledgeConn,
+  id: string,
+  revision?: number,
+  namespace?: { orgId: string; region: string },
+): KnowledgeRecord | undefined {
+  // v21（STG-08）：命名空间过滤下推进 SQL——同名同修订跨租户各自成行后，LIMIT 1 不得跨命名空间截流
+  //   （否则另一租户的行会被先取走、过滤后误判不存在）。逐字段下推（与 listByStates 同口径）：
+  //   第三参整体缺省或某字段未提供（service.get 恒传对象，无租户上下文时字段为 undefined）时
+  //   该字段不加过滤，保持旧读口径（跨租户取最新）。
+  const orgClause = namespace?.orgId !== undefined ? " AND COALESCE(org_id,'')=?" : '';
+  const regionClause = namespace?.region !== undefined ? " AND COALESCE(region,'')=?" : '';
+  const namespaceArgs = [
+    ...(namespace?.orgId !== undefined ? [namespace.orgId] : []),
+    ...(namespace?.region !== undefined ? [namespace.region] : []),
+  ];
+  const rows = revision === undefined
+    ? conn.query(
+        `SELECT * FROM knowledge_revisions WHERE id=?${orgClause}${regionClause} ORDER BY revision DESC LIMIT 1`,
+        [id, ...namespaceArgs],
+      )
+    : conn.query(
+        `SELECT * FROM knowledge_revisions WHERE id=? AND revision=?${orgClause}${regionClause}`,
+        [id, revision, ...namespaceArgs],
+      );
+  // 命名空间口径与 supersedeActive 一致（NULL 租户按 '' 比较）；未提供的字段不参与过滤。
+  const row = rows.filter((candidate) =>
+    (namespace?.orgId === undefined || String(candidate.org_id ?? '') === namespace.orgId)
+    && (namespace?.region === undefined || String(candidate.region ?? '') === namespace.region),
+  )[0];
   return row ? decode(row) : undefined;
+}
+
+/** 按状态清单（store.ts listByStates 同契约）：去重状态全集，按 id、revision 倒序，上限 500。
+ *  租户口径与 listStatesLean 相同：带归属的行必须一致，NULL 旧行在未提供对应过滤值时可见。 */
+export function listByStates(
+  conn: PgKnowledgeConn,
+  states: readonly State[],
+  tenant?: { orgId?: string; region?: string },
+  limit = 500,
+): KnowledgeRecord[] {
+  const stateList = [...new Set(states)];
+  if (stateList.length === 0) return [];
+  const orgClause = tenant?.orgId !== undefined ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : '';
+  const regionClause = tenant?.region !== undefined ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : '';
+  const args: unknown[] = [...stateList];
+  if (tenant?.orgId !== undefined) args.push(tenant.orgId);
+  if (tenant?.region !== undefined) args.push(tenant.region);
+  args.push(limit);
+  return conn
+    .query(
+      `SELECT r.* FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => '?').join(',')})
+      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC LIMIT ?`,
+      args,
+    )
+    .map(decode);
+}
+
+/** 反馈清单（store.ts feedbackList 同契约）：按 recorded_at DESC,feedback_id DESC 分页，带总数。 */
+export function feedbackList(
+  conn: PgKnowledgeConn,
+  knowledgeId: string,
+  options: { revision?: number; offset?: number; limit?: number } = {},
+): { items: FeedbackRecord[]; total: number } {
+  const { revision, offset = 0, limit = 50 } = options;
+  const total = Number(
+    (revision === undefined
+      ? conn.query('SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?', [knowledgeId])[0]?.total ?? 0
+      : conn.query('SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?', [knowledgeId, revision])[0]?.total ?? 0),
+  );
+  const rows = revision === undefined
+    ? conn.query('SELECT * FROM knowledge_feedback WHERE knowledge_id=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?', [knowledgeId, limit, offset])
+    : conn.query('SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?', [knowledgeId, revision, limit, offset]);
+  return { items: rows.map((row) => decodeFeedback(row)), total };
 }
 
 export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord {
   const body = normalizeDraft(value);
-  const previous = get(conn, body.knowledgeId);
+  // v21/STG-08 读口径（PG 迁移前旧 SQLite 口）：「既有修订」按租户命名空间取，跨租户同名 ID
+  // 各自成行、互不命中；归属不明（NULL/''）的旧行不猜测归属，只在同命名空间口径下参与比较。
+  const namespace = { orgId: body.orgId ?? '', region: body.region ?? '' };
+  const previous = get(conn, body.knowledgeId, undefined, namespace);
   if (previous?.orgId !== undefined && body.orgId !== undefined && previous.orgId !== body.orgId)
     throw new Error('KNOWLEDGE_TENANT_CONFLICT');
   if ((previous?.revision ?? 0) !== expectedRevision) throw new Error('KNOWLEDGE_REVISION_STALE');
@@ -70,6 +143,9 @@ export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRev
       previous.orgId !== body.orgId || previous.region !== body.region)
   )
     throw new Error('KNOWLEDGE_PROMOTION_REQUIRES_NEW_ID');
+  // KNW-27（与 PG 迁移前旧 SQLite 口同款）：同一方法同 ID 更新只能建新修订；适用边界（appliesTo）
+  // 不同必须另建变体/新 ID，不得用同一 ID 的新修订覆盖原适用面（比较口径见 applicability/boundary.ts）。
+  if (previous && !sameApplicabilityBoundary(previous, body)) throw new Error('KNOWLEDGE_VARIANT_REQUIRES_NEW_ID');
   const hash = digest(body);
   if (previous?.contentDigest === hash) return previous;
   const revision = expectedRevision + 1;
@@ -90,7 +166,7 @@ export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRev
       conn.execute('INSERT INTO knowledge_tags(org_id,region,id,revision,facet,value) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING', [
         body.orgId ?? 'default', body.region ?? 'default', body.knowledgeId, revision, facet, value,
       ]);
-  event(conn, body.knowledgeId, revision, 'CANDIDATE_CAPTURED', { contentDigest: hash });
+  event(conn, conn.anchorState, body.knowledgeId, revision, 'CANDIDATE_CAPTURED', { contentDigest: hash });
   return { ...body, revision, contentDigest: hash, state: 'CANDIDATE', createdAt };
 }
 
@@ -98,7 +174,27 @@ export function setState(conn: PgKnowledgeConn, id: string, revision: number, st
   const record = get(conn, id, revision);
   if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
   conn.execute('UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=?', [state, id, revision]);
-  event(conn, id, revision, state, details);
+  event(conn, conn.anchorState, id, revision, state, details);
+}
+
+/** 修订替代（store.ts supersedeActive 同契约）：新修订激活后，同一租户命名空间内的其余 ACTIVE
+ *  修订逐条 SUPERSEDED（事件带各自修订的租户键），并关闭针对旧修订的 OPEN 再验证请求。
+ *  PG 侧命名空间取自 (id, exceptRevision) 行（主键恰一行）；NULL 租户按 '' 口径比较。 */
+export function supersedeActive(conn: PgKnowledgeConn, id: string, exceptRevision: number): void {
+  const namespaceRow = conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?', [id, exceptRevision])[0];
+  const orgId = namespaceRow && namespaceRow.org_id !== null && namespaceRow.org_id !== undefined ? String(namespaceRow.org_id) : '';
+  const region = namespaceRow && namespaceRow.region !== null && namespaceRow.region !== undefined ? String(namespaceRow.region) : '';
+  const activeRevisions = conn
+    .query(
+      "SELECT revision FROM knowledge_revisions WHERE id=? AND state='ACTIVE' AND revision<>? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? ORDER BY revision",
+      [id, exceptRevision, orgId, region],
+    )
+    .map((row) => Number(row.revision));
+  for (const revision of activeRevisions) setState(conn, id, revision, 'SUPERSEDED', { replacement: exceptRevision });
+  conn.execute(
+    "UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?",
+    [new Date().toISOString(), id, exceptRevision],
+  );
 }
 
 /** 反馈账本幂等写入；重复 (tenant,plugin,目标,kind,run,记录者) 返回原行。 */
@@ -121,7 +217,11 @@ export function feedbackInsert(conn: PgKnowledgeConn, value: FeedbackRecord): { 
 
 export function saveSnapshot(conn: PgKnowledgeConn, id: string, body: unknown): void {
   const json = canonical(body);
-  const previous = conn.query('SELECT body FROM knowledge_snapshots WHERE id=?', [id])[0];
-  if (previous && String(previous.body) !== json) throw new Error('KNOWLEDGE_SNAPSHOT_IMMUTABLE');
-  if (!previous) conn.execute('INSERT INTO knowledge_snapshots(id,body) VALUES(?,?)', [id, json]);
+  // 并发写者同键（remediation-binding 的 fork 夹具）会撞 knowledge_snapshots_pkey：插入统一走
+  // ON CONFLICT DO NOTHING，撞键后重读定夺——同键同体幂等返回，同键异体才判不可变。
+  const inserted = conn.execute('INSERT INTO knowledge_snapshots(id,body) VALUES(?,?) ON CONFLICT(id) DO NOTHING', [id, json]);
+  if (inserted > 0) return;
+  const row = conn.query('SELECT body FROM knowledge_snapshots WHERE id=?', [id])[0];
+  if (!row) throw new Error('KNOWLEDGE_SNAPSHOT_UNWRITABLE');
+  if (String(row.body) !== json) throw new Error('KNOWLEDGE_SNAPSHOT_IMMUTABLE');
 }

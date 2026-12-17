@@ -30,7 +30,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node node_modules/tsx/dist/cli.mjs --test tests/*.test.ts",
+    "test": "node ../../scripts/lib/run-tests-with-d-tmp.mjs node_modules/tsx/dist/cli.mjs --test tests/*.test.ts",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "verify": "npm run typecheck && npm run build && npm run test"
   },

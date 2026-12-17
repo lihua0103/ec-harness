@@ -1,0 +1,83 @@
+{
+  "capturedAt": "2026-12-13T04:49:36.065Z",
+  "platform": {
+    "os": "win32",
+    "release": "10.0.26200",
+    "arch": "x64"
+  },
+  "tests": {
+    "files": [
+      {
+        "file": "tests/execution-domain.test.ts",
+        "tests": 5,
+        "pass": 5,
+        "fail": 0,
+        "skipped": 0,
+        "exitCode": 0
+      },
+      {
+        "file": "tests/domain-restart.test.ts",
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "exitCode": 0
+      },
+      {
+        "file": "tests/hardening-close.test.ts",
+        "tests": 8,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 0,
+        "exitCode": 0
+      },
+      {
+        "file": "tests/worker-isolation.test.ts",
+        "tests": 17,
+        "pass": 17,
+        "fail": 0,
+        "skipped": 0,
+        "exitCode": 0
+      }
+    ],
+    "filesUnparsed": 0,
+    "totals": {
+      "files": 4,
+      "tests": 34,
+      "pass": 34,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "hostProbes": {
+    "integrityLevel": {
+      "sid": "S-1-16-8192",
+      "label": "Medium Mandatory Level"
+    },
+    "isAdminGroup": false,
+    "ntfsDenyWrite": {
+      "denyAce": "*S-1-1-0:(OI)(CI)(W)",
+      "icaclsDenyExitCode": 0,
+      "writeResult": "WRITE_DENIED: System.UnauthorizedAccessException",
+      "listResult": "LIST_DENIED: System.UnauthorizedAccessException",
+      "readResult": "READ_DENIED: System.UnauthorizedAccessException",
+      "removeAceExitCode": 0,
+      "writeDenied": true
+    },
+    "domainSidDeny": {
+      "domainSid": "S-1-5-21-4231491025-2922586567-4251205997",
+      "icaclsDenyExitCode": 1789,
+      "writeResult": "WRITE_ALLOWED",
+      "effective": false,
+      "note": "icacls 退出码 1789（非 0），拒绝未生效，不算证据"
+    }
+  },
+  "evidenceGrade": "LOCAL_HOST_REAL_RUN",
+  "evidenceGradeNote": "本机真实运行的取证，不是目标环境；等级只代表证据来源，不代表生产结论",
+  "limitations": [
+    "网络出站白名单要落到系统防火墙层（Windows Firewall），本机未验证这一层",
+    "本机对域控的信任链路故障（icacls 按域 SID 加拒绝返回 1789），域 SID 的 NTFS 拒绝未生效，不算证据",
+    "没有第二个本机低权账户，跨用户读（其他账户读不到执行痕迹）未实测",
+    "Job Object 监督器部署点与 STS 短时凭据签发属目标节点，本机未验证"
+  ]
+}

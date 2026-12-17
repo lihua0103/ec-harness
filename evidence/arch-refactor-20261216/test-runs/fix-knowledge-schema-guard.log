@@ -1,0 +1,20 @@
+[isolated-pg] run=7156b8c92b7d datadir=D:\ec-isolated-pg\run-7156b8c92b7d\data port=29355
+[isolated-pg] command timeout 1800000
+✔ ① 新模板克隆兼容：无 store_identity 照常供给，重开走现存库校验仍过 (7642.3258ms)
+✔ ② 缺 knowledge_audit_meta：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存 (3467.7745ms)
+✔ ③ 缺 knowledge_events_prev_hash 索引：拒 KNOWLEDGE_PG_SCHEMA_MISSING (4124.8816ms)
+✔ ④ store_identity 在场：高于当前版本/非数字拒，低于当前按阶梯兼容放行 (11818.3867ms)
+✔ ⑤ 实例内多库缓存不串：好库缓存不顶替坏库拒绝，坏库拒绝不污染好库 (3633.6318ms)
+✔ ⑥ 缺 knowledge_revisions：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写缓存不重灌 (3875.9227ms)
+✔ ⑦ store_identity 边界：恰在上限 v21 放行；仅 foreign store_kind 行拒 (6503.5777ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 41366.0171
+[isolated-pg] host lease released run=7156b8c92b7d
+[isolated-pg] cleanup outcome=removed run=7156b8c92b7d
+EXIT=0

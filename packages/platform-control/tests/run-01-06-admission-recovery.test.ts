@@ -9,7 +9,6 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { FormationError, type Formation } from '@ec-clinical/platform-runtime';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
 import { PlatformStore } from '../src/store.js';
@@ -194,6 +193,7 @@ test('RUN-01-c：全部 step 终态时 isFormationComplete 为真，存在未终
 const MARKER_RUNNER = `import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 await writeFile(join(dirname(fileURLToPath(import.meta.url)), 'spawned.marker'), 'spawned');
 `;
 
@@ -248,7 +248,7 @@ const freshFenceDb = () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-run-06-fence-'));
   const storePath = join(dir, 'control.sqlite');
   const store = new PlatformStore(storePath);
-  const db = new DatabaseSync(storePath);
+  const db = store.db;
   applyLevel7Schema(db);
   return { dir, db, store, storePath };
 };
@@ -273,7 +273,7 @@ test('RUN-06-b：旁车 epoch 超前时装栅栏，在途 Run 记 UNKNOWN 且原
     assert.deepEqual(report.runsMarkedUnknown, ['run-in-flight']);
     assert.deepEqual(calls, [{ runId: 'run-in-flight', reason: RECOVERY_EPOCH_SUPERSEDED }]);
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }

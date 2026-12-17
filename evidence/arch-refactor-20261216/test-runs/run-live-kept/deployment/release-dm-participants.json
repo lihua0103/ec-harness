@@ -1,0 +1,183 @@
+{
+  "clinicalRoles": {
+    "version": "1",
+    "roles": [
+      {
+        "id": "clinical.dbd",
+        "version": "1.0.0",
+        "topics": [
+          "database-design",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.database-design"
+        ],
+        "priority": 100,
+        "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.dm",
+        "version": "1.0.0",
+        "topics": [
+          "review",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.review",
+          "clinical.data-management"
+        ],
+        "priority": 100,
+        "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.medical",
+        "version": "1.0.0",
+        "topics": [
+          "medical-review",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.medical-review"
+        ],
+        "priority": 100,
+        "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.pm",
+        "version": "1.0.0",
+        "topics": [
+          "project-management",
+          "delivery"
+        ],
+        "capabilities": [
+          "clinical.project-management"
+        ],
+        "priority": 100,
+        "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.stats",
+        "version": "1.0.0",
+        "topics": [
+          "analysis",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.statistics",
+          "clinical.review"
+        ],
+        "priority": 100,
+        "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      }
+    ],
+    "requirements": [
+      {
+        "pluginId": "ec-clinical-dm-participants",
+        "id": "clinical.dm",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "ec-clinical-dm-participants",
+        "id": "clinical.pm",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "ec-clinical-dm-participants",
+        "id": "clinical.stats",
+        "version": "1.0.0"
+      }
+    ],
+    "digest": "3c3c843d2080774929522652bc469037f7a1f193d390b3c7ba4d6d4a40af67c8"
+  },
+  "descriptor": {
+    "appId": "ec.participants",
+    "version": "0.1.10",
+    "displayName": "参与者档案风险监测",
+    "description": "把参与者档案（participants profile）图表设计稿转成系统内可保存、可复跑的图表配置与布局，并按设计稿逐图验收。数据通道：各家 EDC rawdata→统一清洗→Excel→数据集→builder 渲染；原始数据保留不覆盖。输出为配置候选，需业务验收。",
+    "materialRoles": [
+      "设计稿（自包含 HTML）",
+      "处理后 Excel 数据（含原始数据留档）",
+      "样式约定（可选）"
+    ],
+    "resultTypes": [
+      "图表配置（数据集/规格/布局）",
+      "参与者档案图表页",
+      "验收证据"
+    ],
+    "knowledgePluginId": "ec-clinical-dm-participants",
+    "clinicalRoleTopicHints": {
+      "visit_activation_config": [
+        "database-design",
+        "data-management"
+      ],
+      "participant_listing": [
+        "review",
+        "data-management"
+      ]
+    },
+    "defaultScenario": "participants.produce",
+    "accountability": {
+      "businessOwner": "clinical.pm",
+      "capabilityLimits": [
+        "输入限于设计稿（自包含 HTML）、处理后 Excel 数据与样式约定",
+        "输出限于图表配置、参与者档案图表页与验收证据",
+        "数据通道固定为 EDC rawdata→统一清洗→Excel→数据集→builder 渲染，原始数据保留不覆盖",
+        "输出为配置候选，需按设计稿逐图业务验收"
+      ],
+      "acceptanceSamples": [
+        "plugins/dm-participants/tests/core.test.ts",
+        "plugins/dm-participants/tests/artifact-isolation.test.ts"
+      ]
+    }
+  },
+  "requiredCapabilities": [
+    {
+      "capabilityId": "ec.participants.profile",
+      "version": "1.0.0"
+    }
+  ],
+  "providers": [
+    {
+      "capabilityId": "ec.participants.profile",
+      "version": "1.0.0",
+      "pluginId": "ec-clinical-dm-participants",
+      "pluginVersion": "0.1.10",
+      "artifactDigest": "2f4d978098fa9c823b1ad60ca7f1b994ecb951339daffcbead925bd628335565",
+      "protocolVersion": "1",
+      "inputSchemaVersion": "1",
+      "outputSchemaVersion": "1",
+      "dependencies": []
+    }
+  ],
+  "runtimeBundleDigest": "e3bff6659568e4aa5ce646439dd10fa13f4e013d230b486d6325995374761be2"
+}

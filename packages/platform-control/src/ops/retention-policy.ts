@@ -76,7 +76,7 @@ export const RETENTION_SCHEMA_DDL = `
     );
 `;
 
-/** 策略读写只需 prepare/exec；DatabaseSync 与 PgConnection 都满足该形状。 */
+/** 策略读写只需 prepare/exec；PgConnection 即满足该形状。 */
 export interface RetentionStatement {
   run(...params: unknown[]): unknown;
   get(...params: unknown[]): Record<string, unknown> | undefined;

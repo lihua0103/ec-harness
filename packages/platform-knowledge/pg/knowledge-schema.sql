@@ -1,10 +1,14 @@
 -- 由 scripts/pg-schema/emit-pg-ddl.ts 生成，勿手改，源=SQLite 建表链（SCHEMA_VERSION=20）
 -- 生成时读到的 user_version=20；SQLite STRICT/INTEGER 已转译为 PostgreSQL 类型，FTS5 虚拟表未转译。
+-- v21（STG-08 知识侧）：修订主键加租户命名空间——同 id 同修订跨租户各自成行、互不撞键。
+--   PG 主键列不可空，而 org_id/region 按 v21 口径保留 NULL=未声明命名空间（SQLite 口 PRIMARY KEY
+--   允许 NULL 且 NULL 互不相撞），故命名空间唯一性以 kr_namespace 唯一索引承载（org_id 补列处），
+--   不再声明 PK(id,revision)。
 CREATE TABLE IF NOT EXISTS knowledge_revisions(
         id TEXT NOT NULL,revision BIGINT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,
         scope TEXT NOT NULL,plugin_id TEXT,project_id TEXT,body TEXT NOT NULL,created_at TEXT NOT NULL,
         edc_family TEXT,phase TEXT,study_type TEXT,
-        PRIMARY KEY(id,revision),CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
+        CHECK(state IN ('CANDIDATE','ACTIVE','CONFLICT','SUPERSEDED','REVOKED'))
       );
 
 -- v19（STG-08）：事件带租户键；sequence 仍全局唯一（审计链按它排序），主键前置 org_id。
@@ -175,6 +179,10 @@ ALTER TABLE knowledge_revisions ADD COLUMN IF NOT EXISTS org_id TEXT;
 ALTER TABLE knowledge_revisions ADD COLUMN IF NOT EXISTS region TEXT;
 
 CREATE INDEX IF NOT EXISTS kr_tenant ON knowledge_revisions(org_id,region,plugin_id,scope);
+
+-- v21（STG-08 知识侧）：命名空间唯一约束（替代旧 PK(id,revision)）——带归属行按
+--   (org_id,region,id,revision) 唯一，NULL（未声明）行与 SQLite 口一致互不相撞。
+CREATE UNIQUE INDEX IF NOT EXISTS kr_namespace ON knowledge_revisions(org_id,region,id,revision);
 
 CREATE INDEX IF NOT EXISTS kr_applicability ON knowledge_revisions(edc_family,phase,study_type);
 
@@ -673,3 +681,32 @@ CREATE TABLE IF NOT EXISTS work_baseline_bindings(
 
 CREATE INDEX IF NOT EXISTS work_baselines_lookup
         ON work_baselines(work_id, baseline_version);
+
+-- WP-A 服务面补齐：FAL-10 区域撤回水位（SQLite 口 revocation/watermark.ts 同表）与
+--   KNW-23 检索调用账本（SQLite 口 retrieval/retrieval-call-ledger.ts 同表）；
+--   域函数内另有幂等 CREATE TABLE IF NOT EXISTS，旧库由读写在应用时自补。
+CREATE TABLE IF NOT EXISTS knowledge_region_watermarks(
+    org_id TEXT NOT NULL,
+    region TEXT NOT NULL,
+    watermark BIGINT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY(org_id, region)
+  );
+
+CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    bind_id TEXT NOT NULL DEFAULT '',
+    snapshot_digest TEXT NOT NULL,
+    query TEXT NOT NULL DEFAULT '',
+    filters TEXT NOT NULL DEFAULT '{}',
+    dictionary_version TEXT NOT NULL,
+    retrieval_version TEXT NOT NULL,
+    result_digest TEXT NOT NULL,
+    hits TEXT NOT NULL DEFAULT '[]',
+    loaded TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+  );
+
+CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);

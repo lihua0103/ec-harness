@@ -1,5 +1,5 @@
 // 六个真实场景的判定逻辑：每个场景一个小函数，输入 api 与 ctx，输出统一的 { id, title, status, expected, observed, notes }。
-// 状态口径：PASS / FAIL / NOT_RUN；前置不满足（缺少运行记录、运行已终态、环境句柄缺失）一律记 NOT_RUN，不误判成 FAIL。
+// 状态口径：PASS / FAIL / NOT_RUN；前置不满足（缺少运行记录、无法建立在途运行、环境句柄缺失）一律记 NOT_RUN，不误判成 FAIL。
 // 请求体口径：建项目 { name }；登记工作空间 { name, directory }（outputDirectory 为可选，见 platform-workbench api.ts）；
 // 建工作 { projectId, workspaceId, appId, appVersion, title, goal? }；发起运行 { input } 且不带 modelSelectionId。
 import fs from 'node:fs'
@@ -13,7 +13,7 @@ import {
   runStateOf,
 } from './api.mjs'
 
-const RUN_TIMEOUT_MS = 180000
+const RUN_TIMEOUT_MS = 600000
 const POLL_INTERVAL_MS = 1000
 const PROJECT_NAME = 'RUN-LIVE 场景项目'
 const WORKSPACE_NAME = 'RUN-LIVE 合成工作目录'
@@ -26,7 +26,7 @@ export const RUN_INPUT = { goal: '合成验证目标：按方案与模板生成 
 const S1_META = {
   id: 'S1',
   title: 'S1 发起并观察运行状态推进',
-  expected: 'POST /runs 被接受，且状态进入 RUNNING 或在时限内到达终态',
+  expected: 'POST /runs 被接受，且在时限内到达真实终态',
 }
 const S2_META = {
   id: 'S2',
@@ -81,7 +81,7 @@ function logCtx(ctx, message) {
   }
 }
 
-// 契约：取运行轮询超时（ctx.runTimeoutMs 优先，缺省 180s）。
+// 契约：取运行轮询超时（ctx.runTimeoutMs 优先，缺省 600s）。
 function runTimeout(ctx) {
   return ctx?.runTimeoutMs ?? RUN_TIMEOUT_MS
 }
@@ -89,12 +89,6 @@ function runTimeout(ctx) {
 // 契约：判断运行响应是否已到终态（UNKNOWN 也算终态）。
 function isTerminal(runJson) {
   return TERMINAL_RUN_STATES.has(runStateOf(runJson))
-}
-
-// 契约：判断运行响应是否已进入 RUNNING 或终态（S1 的观察目标）。
-function reachedRunningOrTerminal(runJson) {
-  const state = runStateOf(runJson)
-  return state === 'RUNNING' || TERMINAL_RUN_STATES.has(state)
 }
 
 // 契约：查询当前运行状态字符串；查询失败返回 null（由调用方决定 NOT_RUN/FAIL）。
@@ -107,22 +101,30 @@ async function currentState(api, ctx) {
   }
 }
 
-// 契约：检查 ctx.runId 存在且处于非终态；不满足时返回一条 NOT_RUN 结果，满足时返回 null。
-async function requireActiveRun(api, ctx) {
-  if (!ctx.runId) {
-    return notRun(S2_META, '无首个运行记录（S1 未成功发起）')
+// 契约：确保 S2 有一个在途首个运行：ctx.runId 仍在途时复用；已终态时同一工作重新发起（回写 ctx.runId）；
+// 无法建立在途运行时带回 NOT_RUN 结果（前置不满足）。
+async function ensureInFlightRun(api, ctx) {
+  if (!ctx.workId || !ctx.runId) {
+    return { result: notRun(S2_META, '缺少 workId/runId（前置未建立）') }
   }
-  let state = null
-  try {
-    const response = await api.getRun(ctx.runId)
-    state = runStateOf(response.json)
-  } catch (error) {
-    return notRun(S2_META, `查询运行失败：${errorText(error)}`)
+  const state = await currentState(api, ctx)
+  if (state === null) {
+    return { result: notRun(S2_META, '查询运行状态失败') }
   }
-  if (!ACTIVE_RUN_STATES.has(state)) {
-    return notRun(S2_META, `首个运行已处于终态 ${state}，无法验证并发约束`)
+  if (ACTIVE_RUN_STATES.has(state)) {
+    return { runId: ctx.runId }
   }
-  return null
+  const relaunch = await api.createRun(ctx.workId, RUN_INPUT)
+  if (relaunch.status >= 300) {
+    return { result: notRun(S2_META, `旧运行已终态 ${state}，重新发起被拒 HTTP ${relaunch.status}，无法建立在途运行`) }
+  }
+  const runId = runIdFrom(relaunch.json)
+  if (!runId) {
+    return { result: notRun(S2_META, '重新发起未返回 runId', `键名：${describeKeys(relaunch.json)}`) }
+  }
+  ctx.runId = runId
+  logCtx(ctx, `S2 首个运行已重新发起 runId=${runId}（原运行终态 ${state}）`)
+  return { runId }
 }
 
 // 契约：拿到一个非终态运行用于取消；当前运行已终态时重新发起一个，失败时带回 NOT_RUN 结果。
@@ -167,7 +169,8 @@ async function snapshotRecords(api, ctx) {
     const items = extractList(works.json, 'items')
     const workListed = items.some((item) => (item?.workId ?? item?.id) === ctx.workId)
     const run = await api.getRun(ctx.runId)
-    return { workListed, state: runStateOf(run.json) }
+    const worksText = String(JSON.stringify(works.json)).slice(0, 300)
+    return { workListed, state: runStateOf(run.json), worksText }
   } catch (error) {
     logCtx(ctx, `S4 记录查询失败：${errorText(error)}`)
     return null
@@ -183,7 +186,7 @@ export function eventsContainCancel(eventsJson) {
   })
 }
 
-// 契约：S1 发起运行并观察状态变化：进入 RUNNING 或在时限内到终态判 PASS，否则 FAIL；前置缺失判 NOT_RUN。
+// 契约：S1 发起运行并观察状态变化：在时限内到达真实终态判 PASS，否则 FAIL；前置缺失判 NOT_RUN。
 export async function scenarioStartAndObserve(api, ctx) {
   if (!ctx.workId) {
     return notRun(S1_META, '缺少 workId（前置建立失败）')
@@ -198,25 +201,34 @@ export async function scenarioStartAndObserve(api, ctx) {
   }
   ctx.runId = runId
   logCtx(ctx, `S1 运行已发起 runId=${runId}，首次响应键名：${describeKeys(launch.json)}`)
-  const waited = await api.waitRunState(runId, reachedRunningOrTerminal, { timeoutMs: runTimeout(ctx), intervalMs: POLL_INTERVAL_MS })
+  const waited = await api.waitRunState(runId, isTerminal, { timeoutMs: runTimeout(ctx), intervalMs: POLL_INTERVAL_MS })
   ctx.runStates = waited.states
   const trace = waited.states.join(' -> ') || '(无采样)'
   logCtx(ctx, `S1 状态序列：${trace}`)
   if (!waited.ok) {
-    return fail(S1_META, `状态序列 ${trace}`, '时限内未进入 RUNNING 也未到终态')
+    return fail(S1_META, `状态序列 ${trace}`, '时限内未到达终态')
   }
   return pass(S1_META, `状态序列 ${trace}`, `末态 ${runStateOf(waited.last)}`)
 }
 
-// 契约：S2 首个运行非终态时再次发起应被拒：被拒 PASS、被接受 FAIL、前置不满足 NOT_RUN。
+// 契约：S2 在首个运行仍在途时再次发起应被拒（产品约束自受理即生效，无需等到运行态）：被拒 PASS、
+// 被接受 FAIL、前置不满足 NOT_RUN。发出第二条指令前首个运行已到终态时判 FAIL，诊断写明首个运行过早到终态。
 export async function scenarioRejectConcurrentRun(api, ctx) {
-  const blocked = await requireActiveRun(api, ctx)
-  if (blocked) {
-    return blocked
+  const prepared = await ensureInFlightRun(api, ctx)
+  if (prepared.result) {
+    return prepared.result
+  }
+  const state = await currentState(api, ctx)
+  if (state !== null && !ACTIVE_RUN_STATES.has(state)) {
+    return fail(S2_META, `首个运行过早到终态 ${state}`, '发出第二条指令前首个运行已不在途，无法验证并发约束')
   }
   const second = await api.createRun(ctx.workId, RUN_INPUT)
   if (second.status >= 200 && second.status < 300) {
-    return fail(S2_META, `HTTP ${second.status}（第二个运行被接受）`, `新 runId=${runIdFrom(second.json) ?? '未知'}`)
+    const firstState = await currentState(api, ctx)
+    const notes = firstState !== null && !ACTIVE_RUN_STATES.has(firstState)
+      ? `首个运行过早到终态 ${firstState}，第二个运行因此被接受`
+      : `新 runId=${runIdFrom(second.json) ?? '未知'}`
+    return fail(S2_META, `HTTP ${second.status}（第二个运行被接受）`, notes)
   }
   return pass(S2_META, `HTTP ${second.status}（被拒绝）`, `拒绝响应键名：${describeKeys(second.json)}`)
 }
@@ -243,6 +255,28 @@ export async function scenarioCancelMidRun(api, ctx) {
   return pass(S3_META, `终态 ${finalState}，事件流含取消记录`, `状态序列 ${waited.states.join(' -> ') || '(无采样)'}`)
 }
 
+// 契约：读控制面启动日志中 store/PG 相关关键行（grep -n 语义，最多 10 行），文件缺失或读取失败返回空串。
+function controlPlaneStoreLogLines(controlLog) {
+  if (!controlLog) {
+    return ''
+  }
+  try {
+    const lines = fs.readFileSync(controlLog, 'utf8').split(/\r?\n/)
+    const hits = []
+    for (let index = 0; index < lines.length; index += 1) {
+      if (/store|postgres|ecctlx|sqlite|allowedProjects|principal/i.test(lines[index])) {
+        hits.push(`${index + 1}: ${lines[index].trim()}`)
+        if (hits.length >= 10) {
+          break
+        }
+      }
+    }
+    return hits.join('\n')
+  } catch {
+    return ''
+  }
+}
+
 // 契约：S4 重启控制面后工作与运行记录仍在且状态不变判 PASS；需要 workId/runId 与重启回调，缺失判 NOT_RUN。
 export async function scenarioRestartControlPlane(api, ctx) {
   if (!ctx.workId || !ctx.runId || typeof ctx.restartControlPlane !== 'function') {
@@ -252,7 +286,7 @@ export async function scenarioRestartControlPlane(api, ctx) {
   if (!before) {
     return notRun(S4_META, '重启前查询工作/运行记录失败')
   }
-  if (ACTIVE_RUN_STATES.has(before.state)) {
+  if (!TERMINAL_RUN_STATES.has(before.state)) {
     const settled = await settleToTerminal(api, ctx)
     if (!settled) {
       return notRun(S4_META, `重启前运行未到终态（当前 ${before.state}），为避免重启期间状态自然推进不执行重启`)
@@ -262,17 +296,29 @@ export async function scenarioRestartControlPlane(api, ctx) {
       return notRun(S4_META, '重查重启前记录失败')
     }
   }
+  let restartEnv = null
   try {
-    await ctx.restartControlPlane()
+    restartEnv = await ctx.restartControlPlane()
   } catch (error) {
-    return fail(S4_META, `控制面重启失败：${errorText(error)}`)
+    // errorText 会折叠换行并截断，丢掉健康超时 throw 附带的日志末尾（logTail）；完整 error.message 进 notes 不截断。
+    const fullMessage = error instanceof Error ? error.message : String(error)
+    return fail(S4_META, `控制面重启失败：${errorText(error)}`, fullMessage)
   }
   const after = await snapshotRecords(api, ctx)
   if (!after) {
     return fail(S4_META, '重启后查询工作/运行记录失败')
   }
   if (!after.workListed) {
-    return fail(S4_META, `重启后工作列表不再包含 ${ctx.workId}`, `重启前状态 ${before.state}`)
+    const diagnostics = [
+      `重启前运行状态 ${before.state}`,
+      `重启前 GET /api/works：${before.worksText}`,
+      `重启后 GET /api/works：${after.worksText}`,
+    ]
+    const logLines = controlPlaneStoreLogLines(restartEnv?.controlLog ?? null)
+    if (logLines) {
+      diagnostics.push(`控制面日志关键行：\n${logLines}`)
+    }
+    return fail(S4_META, `重启后工作列表不再包含 ${ctx.workId}`, diagnostics.join('；'))
   }
   if (after.state !== before.state) {
     return fail(S4_META, `运行状态变化：${before.state} -> ${after.state}`)

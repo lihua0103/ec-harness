@@ -1,6 +1,5 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { applyUsageReportSchema } from '../src/integration/usage-report-schema.js';
 import {
@@ -10,16 +9,18 @@ import {
   usageReportsForWork,
 } from '../src/integration/usage-report-store.js';
 import { createUsageReportService, type UsageReportInput, type UsagePayload } from '../src/integration/usage-report-service.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 /** 起一个内存库并套用用量报告 schema。 */
-const openDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const openDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyUsageReportSchema(db);
   return db;
 };
 
 /** 用内存库起服务；now 固定，便于断言 receivedAt。 */
-const openService = (db: DatabaseSync, at = '2026-01-01T00:00:00.000Z') =>
+const openService = (db: PgConnection, at = '2026-01-01T00:00:00.000Z') =>
   createUsageReportService({
     insert: (record) => usageReportInsert(db, record),
     forWork: (workId) => usageReportsForWork(db, workId),
@@ -41,8 +42,8 @@ const report = (patch: Partial<UsageReportInput> = {}): UsageReportInput => ({
   ...patch,
 });
 
-test('invalid reports are rejected with USAGE_REPORT_INVALID', () => {
-  const db = openDb();
+test('invalid reports are rejected with USAGE_REPORT_INVALID', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     const rejected: Array<Partial<UsageReportInput>> = [
@@ -66,12 +67,12 @@ test('invalid reports are rejected with USAGE_REPORT_INVALID', () => {
     }
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('repeating the same report is idempotent and a changed digest conflicts', () => {
-  const db = openDb();
+test('repeating the same report is idempotent and a changed digest conflicts', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     assert.equal(service.report(report()), 'INSERTED');
@@ -85,12 +86,12 @@ test('repeating the same report is idempotent and a changed digest conflicts', (
     );
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('no report yields UNKNOWN with null totals and empty breakdowns', () => {
-  const db = openDb();
+test('no report yields UNKNOWN with null totals and empty breakdowns', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     assert.deepEqual(service.workUsage('work-missing'), {
@@ -108,12 +109,12 @@ test('no report yields UNKNOWN with null totals and empty breakdowns', () => {
       byModel: [],
     });
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('any PARTIAL report keeps the summary PARTIAL with null totals', () => {
-  const db = openDb();
+test('any PARTIAL report keeps the summary PARTIAL with null totals', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     service.report(report());
@@ -126,12 +127,12 @@ test('any PARTIAL report keeps the summary PARTIAL with null totals', () => {
     assert.deepEqual(summary.byRole, [{ roleId: 'role-a', reportCount: 2 }]);
     assert.deepEqual(summary.byModel, [{ modelId: 'model-a', modelVersion: '2026-01', reportCount: 2 }]);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('all COMPLETE reports sum every metric and count roles and models', () => {
-  const db = openDb();
+test('all COMPLETE reports sum every metric and count roles and models', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     service.report(report({
@@ -171,12 +172,12 @@ test('all COMPLETE reports sum every metric and count roles and models', () => {
       status: 'UNKNOWN', reportCount: 0, totals: null, byRole: [], byModel: [],
     });
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('PARTIAL 报告缺 payload 或 metrics 不是对象时抛 USAGE_REPORT_INVALID，不抛 TypeError', () => {
-  const db = openDb();
+test('PARTIAL 报告缺 payload 或 metrics 不是对象时抛 USAGE_REPORT_INVALID，不抛 TypeError', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     const rejected = [
@@ -193,12 +194,12 @@ test('PARTIAL 报告缺 payload 或 metrics 不是对象时抛 USAGE_REPORT_INVA
     }
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('COMPLETE 与 PARTIAL 都拒绝非法的可缺省计量（负数、小数、超安全整数）', () => {
-  const db = openDb();
+test('COMPLETE 与 PARTIAL 都拒绝非法的可缺省计量（负数、小数、超安全整数）', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     const badMetrics: Array<Partial<UsagePayload['metrics']>> = [
@@ -222,12 +223,12 @@ test('COMPLETE 与 PARTIAL 都拒绝非法的可缺省计量（负数、小数�
     }
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('reportedAt 不是可解析时间戳时抛 USAGE_REPORT_INVALID', () => {
-  const db = openDb();
+test('reportedAt 不是可解析时间戳时抛 USAGE_REPORT_INVALID', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     for (const reportedAt of ['', 'not-a-time', '2026-13-45T99:99:99Z']) {
@@ -238,12 +239,12 @@ test('reportedAt 不是可解析时间戳时抛 USAGE_REPORT_INVALID', () => {
     }
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('同号重发改 completeness 判幂等冲突', () => {
-  const db = openDb();
+test('同号重发改 completeness 判幂等冲突', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     assert.equal(service.report(report()), 'INSERTED');
@@ -254,12 +255,12 @@ test('同号重发改 completeness 判幂等冲突', () => {
     );
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('同一 report_id 在不同 Work 下各自入库', () => {
-  const db = openDb();
+test('同一 report_id 在不同 Work 下各自入库', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     assert.equal(service.report(report()), 'INSERTED');
@@ -268,12 +269,12 @@ test('同一 report_id 在不同 Work 下各自入库', () => {
     assert.equal(service.workUsage('work-1').reportCount, 1);
     assert.equal(service.workUsage('work-2').reportCount, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('同键重复写入不抛原生 SQLITE_CONSTRAINT：摘要相同 SAME、不同 CONFLICT', () => {
-  const db = openDb();
+test('同键重复写入不抛原生 SQLITE_CONSTRAINT：摘要相同 SAME、不同 CONFLICT', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     assert.equal(service.report(report()), 'INSERTED');
@@ -287,12 +288,12 @@ test('同键重复写入不抛原生 SQLITE_CONSTRAINT：摘要相同 SAME、不
     }), 'CONFLICT');
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM usage_reports').get()?.count, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('projectUsage 翻页读全：超过一页也计入全部报告，老的 PARTIAL 仍判 PARTIAL', () => {
-  const db = openDb();
+test('projectUsage 翻页读全：超过一页也计入全部报告，老的 PARTIAL 仍判 PARTIAL', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     const total = USAGE_REPORT_PAGE_SIZE + 20;
@@ -309,12 +310,12 @@ test('projectUsage 翻页读全：超过一页也计入全部报告，老的 PAR
     assert.equal(summary.status, 'PARTIAL');
     assert.equal(summary.totals, null);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('byModel 按 modelId + modelVersion 分桶，不同版本不合并', () => {
-  const db = openDb();
+test('byModel 按 modelId + modelVersion 分桶，不同版本不合并', (t) => {
+  const db = openDb(t);
   try {
     const service = openService(db);
     service.report(report());
@@ -326,6 +327,6 @@ test('byModel 按 modelId + modelVersion 分桶，不同版本不合并', () => 
       { modelId: 'model-a', modelVersion: '2026-02', reportCount: 2 },
     ]);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

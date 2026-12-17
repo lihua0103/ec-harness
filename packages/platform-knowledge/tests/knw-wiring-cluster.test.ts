@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { KnowledgeService, KnowledgeStore, digest, createKnowledgeServiceServer, headerIdentityAuthenticator } from '../src/index.ts';
 import { enqueueValidationTask } from '../src/validation-task.ts';
 import { consumableRecords } from '../src/consumption/read-guard.ts';
@@ -213,10 +212,12 @@ const profileDocument = () => ({
 
 test('PRJ-05: operator 更正产生新修订、审计行与学习信号', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-prj05-ok-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'));
-  const seed = new DatabaseSync(service.storePath);
+  // PG 门面：service 与登记共用同一命名空间库的连接（SQLite 文件口已退役）。
+  const store = new KnowledgeStore(join(root, 'knowledge.sqlite'));
+  const service = new KnowledgeService(store);
+  const conn = store.getConnection();
   try {
-    registerProfileExtraction(seed, {
+    registerProfileExtraction(conn, {
       projectId: 'proj-knw', inputDigest: 'a'.repeat(64), protocolVersion: 'v3.0', alsVersion: 'v1.2',
       document: profileDocument(), actor: 'extractor-1',
     });
@@ -227,13 +228,13 @@ test('PRJ-05: operator 更正产生新修订、审计行与学习信号', () => 
     assert.equal(result.revision, 2);
     assert.ok(result.auditSequence > 0);
     assert.ok(result.learningCaseId.length > 0);
-    const audit = seed.prepare("SELECT COUNT(*) AS n FROM profile_audit WHERE project_id='proj-knw' AND action='correct'").get();
+    const audit = conn.query("SELECT COUNT(*) AS n FROM profile_audit WHERE project_id='proj-knw' AND action='correct'")[0];
     assert.equal(Number(audit?.n), 1);
-    const learning = seed.prepare("SELECT COUNT(*) AS n FROM learning_cases WHERE event_id='profile-correction:proj-knw:2'").get();
+    const learning = conn.query("SELECT COUNT(*) AS n FROM learning_cases WHERE event_id='profile-correction:proj-knw:2'")[0];
     assert.equal(Number(learning?.n), 1);
   } finally {
-    seed.close();
     service.close();
+    store.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

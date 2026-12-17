@@ -1,10 +1,12 @@
 /** STG-02 知识库 PostgreSQL 合同探针的公共辅助：建/删测试库、应用建表/标识/RLS 脚本、
  *  实例化真实 PgKnowledgeStore、只读核对与测试用子进程。
- *  连接参数走环境变量（PGPASSWORD 必填，口令不进源码）；每个合同一个独立测试库 ecknwtest_<id>_<pid>，跑完删除。
+ *  连接参数走环境变量（PGPASSWORD 必填，口令不进源码）；每个合同一个独立测试库 ecknwtest_<id>_<pid>_<随机段>，跑完记账延迟删库（运行期零 DROP）。
  *  写路径一律走真实 store 的方法；psql 只用于建库、应用仓库自带 SQL 脚本、以及探针的只读核对与
  *  刻意伪造旧链（行篡改/分叉注入），不替代 store 的任何正常写入。 */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { deferDrop } from '../../../../packages/platform-knowledge/tests/deferred-drop.mjs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -113,17 +115,16 @@ export function text(db: string, sql: string, timeoutMs = 120000): string {
   return rows(db, sql, timeoutMs)[0]?.[0] ?? '';
 }
 
-/** 测试库名带进程号：同机并行跑本适配器（多会话/多轮）时各进程库名不同，不会互删对方正在用的库
- *  （此前只按合同 id 拼名，后启动的进程 DROP+CREATE 会让先启动的进程读到「关系不存在」）。 */
+/** 测试库名带进程号与随机段：同机并行跑本适配器（多会话/多轮）时各进程库名不同且同进程内各合同
+ *  各自唯一；随机段让进程号复用撞上残留旧库的概率可忽略，建库前不再发任何防御性删库语句（运行期零删库）。 */
 export function dbName(id: string): string {
-  return `ecknwtest_${id.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${process.pid}`;
+  return `ecknwtest_${id.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${process.pid}_${randomBytes(4).toString('hex')}`;
 }
 
-/** 建独立测试库并应用知识库建表脚本；返回 { name, error }（error 为空表示就绪）。 */
+/** 建独立测试库并应用知识库建表脚本；返回 { name, error }（error 为空表示就绪）。
+ *  不做防御 DROP：万一撞名 CREATE 失败原样报错，残留库交由延迟清理清单统一回收。 */
 export function createDb(id: string): { name: string; error: string } {
   const name = dbName(id);
-  // WITH (FORCE)：残留的 store 连接（上次异常退出的 worker）会挡住 DROP，先踢掉再删。
-  exec(ADMIN_DB, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   const created = exec(ADMIN_DB, `CREATE DATABASE ${name}`);
   if (created.status !== 0) return { name, error: `建库失败：${firstError(created)}` };
   const applied = execFile(name, SCHEMA_SQL);
@@ -131,14 +132,10 @@ export function createDb(id: string): { name: string; error: string } {
   return { name, error: '' };
 }
 
-/** 删除测试库：先踢掉残留连接再删（重试 3 次，尽力而为，失败只写 stderr 不影响结论）。 */
+/** 记账延迟删库：库名追加进延迟删库清单（运行期零 DROP，套件结束后由批量脚本统一 DROP，
+ *  残留连接由批量脚本的 WITH (FORCE) 踢掉；失败只影响延迟清理，不影响合同结论）。 */
 export function dropDb(name: string): void {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    exec(ADMIN_DB, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${name}' AND pid<>pg_backend_pid()`);
-    const result = exec(ADMIN_DB, `DROP DATABASE IF EXISTS ${name}`);
-    if (result.status === 0) return;
-    if (attempt === 2) console.error(`[knowledge-pg] 清理 ${name} 失败：${firstError(result)}`);
-  }
+  deferDrop(name);
 }
 
 /** 真实 store 的连接串：账号口令只从环境变量取。 */

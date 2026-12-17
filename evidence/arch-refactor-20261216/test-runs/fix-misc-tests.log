@@ -1,0 +1,44 @@
+[isolated-pg] run=1992d4493bd5 datadir=D:\ec-isolated-pg\run-1992d4493bd5\data port=38158
+[isolated-pg] command timeout 1800000
+✔ 6 类信号都通过严格解析 (0.8221ms)
+✔ 未知 kind 拒绝：解析返回 undefined，断言抛固定错误码 (0.3433ms)
+✔ 映射：run.unknown 折叠为 run.failed，其余 5 类原样透传 (0.0974ms)
+(node:14800) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 17 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 两个并行夹具的同名表互不可见，各自只读到自己的行 (1100.5825ms)
+✔ 事务型失败回滚零残留；提交型失败收尾只记回收候选不删除，哨兵原样、物理库相对基线不删 (1359.2782ms)
+✔ 提交型夹具重开同一库仍能读到，重建连接 current_schema 仍是目标，事务型重开被拒 (1072.3772ms)
+✔ 语句异常后仍能 close 并入回收候选；归属漂移在 close 上抛且候选已记账 (1059.8741ms)
+✔ 延迟删库清单写失败必须上抛：记账丢失=资源泄漏，不得静默吞错 (0.9777ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:37.526Z","engine":"postgresql","enabled":false}
+✔ 死信扫尾：绑定命令转死信后仍 QUEUED 的 Run 被关闭，非 QUEUED 的不动 (3748.6204ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:39.754Z","engine":"postgresql","enabled":false}
+✔ 队形泵：绑定未决的步骤 Run 推迟派发，只计数不派发 (2166.6765ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:41.727Z","engine":"postgresql","enabled":false}
+{"level":"error","event":"scheduler.decision_expiry_failed","at":"2026-12-16T08:24:41.849Z","error":"this.service.advanceDecisionExpiry is not a function"}
+{"level":"error","event":"scheduler.release_withdrawal_reconcile_failed","at":"2026-12-16T08:24:41.849Z","error":"this.service.reconcileReleaseWithdrawals is not a function"}
+{"level":"error","event":"scheduler.recall_requests_failed","at":"2026-12-16T08:24:41.849Z","error":"this.service.publishRecallRequests is not a function"}
+✔ 同一 Run 重复入队不产生第二条绑定命令 (1936.2393ms)
+✔ 调度顺序：tick 里先泵队形，再处理绑定命令，再扫尾死信，最后派发 outbox (3.8105ms)
+✔ bind-attempt：服务不可达码与网络码折算 unavailable，其余透传或兜底 invalid (0.411ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:44.039Z","engine":"postgresql","enabled":false}
+✔ 绑定命令端口：unconfigured 与缺项目作用域都折算 invalid MISSING (2209.1049ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:46.059Z","engine":"postgresql","enabled":false}
+✔ 绑定命令处理：没有绑定器时按服务不可用重试，不触碰 Run 终态 (2148.5592ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:47.826Z","engine":"postgresql","enabled":false}
+✔ 绑定命令处理：网络不可达重试，绑定拒绝码透传与未知错误兜底各自失败关闭 (1927.0637ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:50.189Z","engine":"postgresql","enabled":false}
+✔ 绑定命令载荷：声明场景进请求与幂等键，未声明保持旧键形状且不带场景字段 (2180.6922ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:24:52.810Z","engine":"postgresql","enabled":false}
+✔ 重试绑定命令：继承原冻结场景，显式新场景换键不拿旧绑定 (2667.5265ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 26033.1554
+[isolated-pg] host lease released run=1992d4493bd5
+[isolated-pg] cleanup outcome=removed run=1992d4493bd5
+EXIT=0

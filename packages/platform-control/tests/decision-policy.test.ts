@@ -1,8 +1,7 @@
 // 决策策略（AUT-01）、全局停止降档（AUT-09）与四类专门审计事件（AUT-10）：内存库建表后验证
 // 场景×角色×动作解析 A0–A3 全覆盖、未命中保守档、全局停止 A2/A3 降 A1、四类事件写入后按类型检索。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { applyScenarioAutonomySchema } from '../src/scenario-autonomy-schema.js';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import {
@@ -23,13 +22,15 @@ import {
   type AutonomyDecisionEventInput,
 } from '../src/autonomy/autonomy-audit-events.js';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const AT = '2026-01-02T00:00:00.000Z';
 
 /** 建内存库并建两套表（场景目录 + 决策策略）与既有自治审计表，调用方负责 close。 */
-const policyDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const policyDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyScenarioAutonomySchema(db);
   applyAutonomySchema(db);
   return db;
@@ -45,8 +46,8 @@ const rule = (patch: Partial<DecisionPolicyRule> & Pick<DecisionPolicyRule, 'pol
   ...patch,
 });
 
-test('decision policy resolves all four levels and falls back to the conservative level', () => {
-  const db = policyDb();
+test('decision policy resolves all four levels and falls back to the conservative level', (t) => {
+  const db = policyDb(t);
   try {
     const levels = ['A0', 'A1', 'A2', 'A3'] as const;
     levels.forEach((level, index) => {
@@ -57,12 +58,12 @@ test('decision policy resolves all four levels and falls back to the conservativ
     assert.equal(resolveEffectiveLevel(undefined, false), CONSERVATIVE_LEVEL);
     assert.equal(CONSERVATIVE_LEVEL, 'A0');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('policy lookup prefers the most specific rule and honours version and effective_from', () => {
-  const db = policyDb();
+test('policy lookup prefers the most specific rule and honours version and effective_from', (t) => {
+  const db = policyDb(t);
   try {
     decisionPolicyRulePut(db, rule({ policyId: 'p-wild', scenarioId: '*', roleId: '*', level: 'A3' }));
     decisionPolicyRulePut(db, rule({ policyId: 'p-role', roleId: 'clinical.qc', level: 'A2' }));
@@ -80,12 +81,12 @@ test('policy lookup prefers the most specific rule and honours version and effec
     assert.equal(resolvePolicy(db, 'dvp.produce', 'clinical.dm-programmer', 'run.create', AT), 'A2');
     assert.equal(decisionPolicyRulesForScenario(db, 'dvp.produce').filter((item) => item.policyId === 'p-exact').length, 2);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('invalid policy rows are rejected before any write', () => {
-  const db = policyDb();
+test('invalid policy rows are rejected before any write', (t) => {
+  const db = policyDb(t);
   try {
     assert.throws(
       () => decisionPolicyRulePut(db, rule({ policyId: 'bad-level', level: 'A9' as never })),
@@ -98,24 +99,24 @@ test('invalid policy rows are rejected before any write', () => {
     const rows = db.prepare('SELECT COUNT(*) AS count FROM decision_policy').get();
     assert.equal(Number(rows?.count), 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('global stop downgrades A2/A3 to A1 and leaves A0/A1 untouched (AUT-09)', () => {
+test('global stop downgrades A2/A3 to A1 and leaves A0/A1 untouched (AUT-09)', (t) => {
   assert.equal(resolveEffectiveLevel('A0', true), 'A0');
   assert.equal(resolveEffectiveLevel('A1', true), 'A1');
   assert.equal(resolveEffectiveLevel('A2', true), 'A1');
   assert.equal(resolveEffectiveLevel('A3', true), 'A1');
   assert.equal(resolveEffectiveLevel('A3', false), 'A3');
   assert.equal(resolveEffectiveLevel(undefined, true), 'A0');
-  const db = policyDb();
+  const db = policyDb(t);
   try {
     decisionPolicyRulePut(db, rule({ policyId: 'p-a3', level: 'A3' }));
     assert.equal(resolvePolicy(db, 'dvp.produce', 'clinical.dm-programmer', 'run.create', AT), 'A3');
     assert.equal(resolveEffectiveLevel(resolvePolicy(db, 'dvp.produce', 'clinical.dm-programmer', 'run.create', AT), true), 'A1');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
@@ -134,8 +135,8 @@ const eventInput = (type: AutonomyDecisionEventInput['type'], traceId: string): 
   policyVersion: 2,
 });
 
-test('four autonomy decision audit event types are written and searchable by type (AUT-10)', () => {
-  const db = policyDb();
+test('four autonomy decision audit event types are written and searchable by type (AUT-10)', (t) => {
+  const db = policyDb(t);
   try {
     assert.deepEqual([...AUTONOMY_DECISION_EVENT_TYPES], ['AUTO_RELEASE', 'AUTO_ACTIVATION', 'AUTO_UPGRADE', 'AUTO_DOWNGRADE']);
     for (const type of AUTONOMY_DECISION_EVENT_TYPES) {
@@ -164,6 +165,6 @@ test('four autonomy decision audit event types are written and searchable by typ
     assert.equal(built.tenantId, 'default');
     assert.equal(built.assertionDigest.length, 64);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

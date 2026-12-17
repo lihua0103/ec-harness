@@ -1,0 +1,59 @@
+[isolated-pg] run=fdf6f1b54816 datadir=D:\ec-isolated-pg\run-fdf6f1b54816\data port=28035
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:30:56.547Z","engine":"postgresql","enabled":false}
+✔ FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交付包与接收者，并落撤回水位 (17773.1103ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:31:14.634Z","engine":"postgresql","enabled":false}
+✔ FAL-10：未撤回的发布影响面为空，交付出口不受撤回水位影响 (16010.268ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:30:50.187Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:30:53.800Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:30:54.275Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:30:58.605Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:31:03.374Z","engine":"postgresql","enabled":false}
+✔ 越权包跳过且 excluded=1：逐包过滤不抛、不暴露被过滤包的 id (11.2609ms)
+✔ 没有 scope 时全部包照常算影响，excluded 为 0 (0.4862ms)
+✔ 同键幂等：同键同影响结论返回 DUPLICATE，不写第二行；异影响结论拒绝返回 CONFLICT (7442.4462ms)
+✔ 重启后新实例仍能 claim 消费：同持久路径命中同一库，领取带围栏并确认到 DONE (4080.4333ms)
+✔ attempts 超 3 落 DEAD：第 4 次认领后重试置 DEAD，且 DEAD 不再进待派 (4346.3943ms)
+✔ service:scheduler 消费拍不抛：PENDING 发布置 DONE 并落 RECALL_IMPACT_PUBLISHED，空拍静默 (4779.8715ms)
+✔ parseDeliveryReferences：清单整段缺失或类型不对返回空对象 (2.6468ms)
+✔ parseDeliveryReferences：单字段类型不对按缺处理，不补默认值 (0.6631ms)
+✔ parseDeliveryReferences：有效引用原样保留，不裁剪不去重不排序 (0.2705ms)
+✔ parseRecipients：清单非对象或三个键都缺返回空数组 (0.2789ms)
+✔ parseRecipients：recipients 数组滤掉非文本，顺序保留，值不裁剪 (0.262ms)
+✔ parseRecipients：deliveredTo / counterpart 兜底，去重按首现顺序 (0.2023ms)
+✔ 宽容解析清单的 references 段：缺失与类型不对按缺处理 (2.6292ms)
+✔ 按程序引用召回命中历史交付包并给出 Run 与接收对象 (1.6373ms)
+✔ 按规则引用召回命中历史交付包 (0.6235ms)
+✔ 按环境版本召回命中历史交付包 (0.3804ms)
+✔ 没有引用或没有接收方的交付包进 unknown，撤回与取代的包不参与 (0.4204ms)
+✔ 程序、规则、环境版本三类引用全缺时拒绝召回 (0.7649ms)
+✔ 一次召回查询命中受影响包，缺接收对象与缺引用分别归入 unaddressed 与 unknown (6.9239ms)
+✔ 没有任何交付包时返回空结论，不编造影响面 (0.4599ms)
+✔ 缺陷未给出任何引用时抛既有 RECALL_DEFECT_REFERENCE_REQUIRED (0.835ms)
+✔ 分页按 pageSize 逐页读完全部存活包 (0.6556ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:31:00.052Z","engine":"postgresql","enabled":false}
+✔ R2①：权威撤回成功但首次水位落库失败→内联重试成功且对外返回成功 (21478.4446ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:31:17.414Z","engine":"postgresql","enabled":false}
+✔ R2②：RELEASE_ALREADY_WITHDRAWN 幂等补记本地水位且对外成功 (16870.1985ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:31:31.507Z","engine":"postgresql","enabled":false}
+✔ R2③：本地缺水位+权威已撤回→reconcile 经 access 只读对账补记 (14486.3929ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:31:46.566Z","engine":"postgresql","enabled":false}
+✔ R2④：reconcile 补记水位后，绑定该发布的 SEALED 交付包送出被阻断 (14653.142ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:32:05.089Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:32:12.907Z","engine":"postgresql","enabled":false}
+✔ R2⑤：水位重试 3 次全败→对外仍成功、审计留痕，重启后新实例同库 reconcile 仍补记 (21632.6459ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:32:26.986Z","engine":"postgresql","enabled":false}
+✔ R2⑥：跨 org 同 releaseId 水位互不串扰，撤回只阻断同租户的交付 (19673.7847ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:32:49.746Z","engine":"postgresql","enabled":false}
+✔ R2⑦：撤回先于交付阻断送出；撤回后于交付不回滚已交付历史 (25250.5406ms)
+ℹ tests 31
+ℹ suites 0
+ℹ pass 31
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 141065.5624
+[isolated-pg] host lease released run=fdf6f1b54816
+[isolated-pg] cleanup outcome=removed run=fdf6f1b54816
+EXIT=0

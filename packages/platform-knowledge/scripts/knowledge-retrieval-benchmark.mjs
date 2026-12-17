@@ -433,7 +433,7 @@ function unknownsOf(report, options) {
   if (options.concurrency > 1) {
     entries.push({
       metric: 'concurrency.applied',
-      reason: '存储层为 node:sqlite DatabaseSync（同步驱动），同一进程内无法真并发；--concurrency 只记录请求值，测量仍为串行。',
+      reason: '存储层 node:sqlite 同步驱动已随 SQLite 退役移除；本基准为进程内串行测量，--concurrency 只记录请求值。',
     });
   }
   return entries;

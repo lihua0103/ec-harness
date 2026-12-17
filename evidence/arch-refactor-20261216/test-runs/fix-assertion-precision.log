@@ -1,0 +1,33 @@
+[isolated-pg] run=56fdf89040df datadir=D:\ec-isolated-pg\run-56fdf89040df\data port=35960
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:50:19.108Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:50:19.421Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:50:19.690Z","engine":"postgresql","enabled":true}
+✔ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (3946.306ms)
+✔ ② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒 (1.1539ms)
+✔ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (274.0396ms)
+(node:6292) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 17 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 两个并行夹具的同名表互不可见，各自只读到自己的行 (930.4968ms)
+✔ 事务型失败回滚零残留；提交型失败收尾只记回收候选不删除，哨兵原样、物理库相对基线不删 (1676.7467ms)
+✔ 提交型夹具重开同一库仍能读到，重建连接 current_schema 仍是目标，事务型重开被拒 (1113.0203ms)
+✔ 语句异常后仍能 close 并入回收候选；归属漂移在 close 上抛且候选已记账 (829.0461ms)
+✔ 延迟删库清单写失败必须上抛：记账丢失=资源泄漏，不得静默吞错 (0.7384ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12081.7032
+[pg-budget] databases=4 growthBytes=51761152 reclaimed=0 failed=0
+[isolated-pg] host lease released run=56fdf89040df
+[isolated-pg] cleanup outcome=removed run=56fdf89040df
+[pg-reclaim] 批量删除失败（1 个，均不再重试）：psql 退出码 2：FATAL:  terminating connection due to administrator command
+server closed the connection unexpectedly
+	This probably means the server terminated abnormally
+	before or while processing the request.
+connection to server was lost
+[pg-budget] reclaimed=0 failed=1
+EXIT=0

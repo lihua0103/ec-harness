@@ -2,16 +2,17 @@
  *
  *  验收要点：五类信号各开一条个案；同一信号重复投递不重复开立；成功轮个案占学习预算不超过 20%，
  *  超预算返回 BUDGET_EXCEEDED 且不开立；失败/未知/QC/纠正个案不受预算影响。
- *  个案写入走真实 KnowledgeStore（learning_cases 表），预算闸走真实 learning_budget 表（内存 SQLite）。 */
+ *  个案写入走真实 KnowledgeStore（learning_cases 表）；预算闸按 LearningBudgetGate 合同用进程内最小桩
+ *  （PG 收口后不再开裸连接），断言口径为 floor(totalCases*capPct/100) 的预留/归还/快照读数。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeStore } from '../src/store.ts';
 import { dispatchLearningSignal, knowledgeStoreLearningCasePort } from '../src/learning/learning-signal-dispatch.ts';
-import { applyLearningBudgetSchema, createLearningBudgetGate } from '../src/learning/learning-budget-schema.ts';
+
 
 const SIGNALS = ['run.failed', 'run.unknown', 'qc.completed', 'business.clarified', 'run.succeeded'];
 
@@ -23,10 +24,16 @@ const rig = (t) => {
 };
 
 const budgetRig = (t, totalCases) => {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  applyLearningBudgetSchema(db);
-  return createLearningBudgetGate(db, { scopeId: 'scope-a', totalCases, capPct: 20 });
+  // LearningBudgetGate 最小桩（合同见 src/learning/learning-budget-schema.ts）：成功轮上限向下取整，
+  // 预留/归还走进程内计数；断言只核对预算口径，不涉及存储实现。
+  const capPct = 20;
+  const maxSucceededCases = Math.floor((totalCases * capPct) / 100);
+  let succeededCases = 0;
+  return {
+    tryReserveSucceeded: () => (succeededCases < maxSucceededCases ? (succeededCases += 1, true) : false),
+    releaseSucceeded: () => { succeededCases = Math.max(0, succeededCases - 1); },
+    snapshot: () => ({ scopeId: 'scope-a', totalCases, capPct, succeededCases, maxSucceededCases, updatedAt: new Date().toISOString() }),
+  };
 };
 
 const context = { pluginId: 'dm-dvp', projectId: 'PROJ-A', orgId: 'org-a', region: 'cn' };

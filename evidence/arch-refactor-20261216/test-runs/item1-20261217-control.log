@@ -1,0 +1,19 @@
+[isolated-pg] run=bf2aadfc4d28 datadir=D:\ec-isolated-pg\run-bf2aadfc4d28\data port=30318
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+未发现内联建库语句。已扫描：tests 444 个，scripts/storage-contract/adapters/control-pg 10 个，packages/platform-knowledge/tests 162 个，plugins/dm-dvp/tests 36 个，plugins/dm-listing/tests 24 个，plugins/dm-participants/tests 13 个，plugins/dm-viz/tests 16 个。
+✔ 测试源码不含内联建库语句（pg-fixture 与本文件除外，扫描 control tests、control-pg 适配层、知识包与插件 tests） (363.3902ms)
+✔ schema 作用域连接串以 ?options= 查询收尾，连上即目标 schema 且默认 DDL 已灌入 (3835.0445ms)
+✔ schemaFiles 传空数组建空 schema：连上即目标 schema 且表数为 0 (2162.2136ms)
+✔ 统一物理库入口：本轮库族随机名可直接连上，返回连接串与库名一致 (4903.8909ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11980.8238
+[pg-budget] databases=2 growthBytes=30072832 reclaimed=0 failed=0
+[isolated-pg] host lease released run=bf2aadfc4d28
+[isolated-pg] cleanup outcome=removed run=bf2aadfc4d28

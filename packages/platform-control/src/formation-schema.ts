@@ -2,7 +2,7 @@
  *  的持久实例；每步同一时刻至多一个活动 attempt 的互斥由 formation_step_claims 的主键表达，
  *  RUNNING 与 UNKNOWN 都算占用。DDL 风格与 store.ts 现有建表一致；STRICT 已去掉（SQLite 专有，
  *  PG 不支持）。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { addFormationStepColumns } from './schema-legacy-columns.js';
 
 /** 队形四张表（formations / formation_steps / formation_step_claims / formation_handoffs）与索引的 DDL 原文，由 applyFormationSchema 执行。 */
@@ -61,19 +61,24 @@ export const FORMATION_SCHEMA_DDL = `
 
 /** 在事务内执行四张队形表的 CREATE TABLE IF NOT EXISTS、唯一索引与查询索引；建表后给存量库补
  *  后来新增的步骤列（级别列）。副作用：可能建表建索引、可能执行一条 ALTER TABLE。 */
-export function applyFormationSchema(db: DatabaseSync): void {
+export function applyFormationSchema(db: PgConnection): void {
   db.exec(FORMATION_SCHEMA_DDL);
   addFormationStepColumns(db);
 }
 
 /** 存量库补 column_ref / budget_json 两列（SCN-07）：第 10 级的幂等块调用，CONTROL_SCHEMA_VERSION
- *  保持 10。新库在建表时已有这两列，逐列 PRAGMA 命中即跳过；表不存在时静默跳过（全新库尚未跑到
- *  第 4 级）。副作用：表在且缺列时执行 ALTER TABLE。 */
-export function addFormationStepBudgetCredentialColumns(db: DatabaseSync): void {
-  const table = db.prepare("SELECT 1 AS one FROM sqlite_master WHERE type='table' AND name='formation_steps'").get();
+ *  保持 10。新库在建表时已有这两列，逐列命中即跳过；表不存在时静默跳过（全新库尚未跑到
+ *  第 4 级）。PG 无 PRAGMA/sqlite_master，表在性与列名探测走 information_schema。
+ *  副作用：表在且缺列时执行 ALTER TABLE。 */
+export function addFormationStepBudgetCredentialColumns(db: PgConnection): void {
+  const table = db.prepare(
+    "SELECT 1 AS one FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='formation_steps'",
+  ).get();
   if (table === undefined) return;
-  const columns = db.prepare('PRAGMA table_info(formation_steps)').all() as Array<{ name: string }>;
-  const present = new Set(columns.map((column) => column.name));
+  const columns = db
+    .prepare("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='formation_steps'")
+    .all() as Array<{ column_name: string }>;
+  const present = new Set(columns.map((column) => column.column_name));
   if (!present.has('credential_ref')) {
     db.exec('ALTER TABLE formation_steps ADD COLUMN credential_ref TEXT');
   }

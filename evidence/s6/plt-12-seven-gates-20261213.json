@@ -1,0 +1,212 @@
+{
+  "generatedAt": "2026-12-13T07:26:09.394Z",
+  "mode": "local-machine",
+  "targetEnvNote": "目标环境（生产/隔离区）证据未采集，七门以本机证据判定；目标环境证据为空即保持关闭",
+  "gates": [
+    {
+      "gate": "identity",
+      "passed": true,
+      "evidenceRef": "evidence/s6/ent-01-tenant-lifecycle-20261213.json",
+      "evidence": [
+        {
+          "path": "evidence/s6/ent-01-tenant-lifecycle-20261213.json",
+          "exists": true
+        }
+      ],
+      "tests": [
+        {
+          "files": [
+            "packages/platform-identity/tests/assertion.test.ts",
+            "packages/platform-identity/tests/issuer.test.ts"
+          ],
+          "pass": 12,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    },
+    {
+      "gate": "member-revocation",
+      "passed": true,
+      "evidenceRef": "evidence/s6/idn-03-revocation-20261213.json",
+      "evidence": [
+        {
+          "path": "evidence/s6/idn-03-revocation-20261213.json",
+          "exists": true
+        }
+      ],
+      "tests": [
+        {
+          "files": [
+            "packages/platform-control/tests/fault-injection-revocation.test.ts",
+            "packages/platform-control/tests/tenant-channel-persistent.test.ts"
+          ],
+          "pass": 5,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        },
+        {
+          "files": [
+            "packages/platform-identity/tests/revocation-source.test.ts"
+          ],
+          "pass": 4,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    },
+    {
+      "gate": "execution-isolation",
+      "passed": true,
+      "evidenceRef": "evidence/s6/iso-02-container-pilot-20261213-final2/summary.json",
+      "evidence": [
+        {
+          "path": "evidence/s6/iso-02-container-pilot-20261213-final2/summary.json",
+          "exists": true
+        },
+        {
+          "path": "evidence/s6/iso-01-real-host-20261213-rerun/summary.json",
+          "exists": true
+        }
+      ],
+      "tests": [
+        {
+          "files": [
+            "packages/platform-control/tests/worker-isolation.test.ts",
+            "packages/platform-control/tests/execution-domain.test.ts"
+          ],
+          "pass": 22,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    },
+    {
+      "gate": "tenant-composite-key",
+      "passed": true,
+      "evidenceRef": "evidence/s6/ent-01-tenant-lifecycle-20261213.json",
+      "evidence": [
+        {
+          "path": "evidence/s6/ent-01-tenant-lifecycle-20261213.json",
+          "exists": true
+        }
+      ],
+      "tests": [
+        {
+          "files": [
+            "scripts/storage-contract/rls/registry.test.mjs"
+          ],
+          "pass": 15,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    },
+    {
+      "gate": "service-authentication",
+      "passed": true,
+      "evidenceRef": "",
+      "evidence": [],
+      "tests": [
+        {
+          "files": [
+            "packages/platform-identity/tests/service-identity.test.ts"
+          ],
+          "pass": 14,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    },
+    {
+      "gate": "audit",
+      "passed": true,
+      "evidenceRef": "",
+      "evidence": [],
+      "tests": [
+        {
+          "files": [
+            "packages/platform-control/tests/audit-integrity.test.ts",
+            "packages/platform-control/tests/audit-routes.test.ts",
+            "packages/platform-control/tests/audit-wiring.test.ts"
+          ],
+          "pass": 19,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    },
+    {
+      "gate": "recovery",
+      "passed": true,
+      "evidenceRef": "evidence/s6/ent-02-06-failover-timing-20261213.json",
+      "evidence": [
+        {
+          "path": "evidence/s6/ent-02-06-failover-timing-20261213.json",
+          "exists": true
+        }
+      ],
+      "tests": [
+        {
+          "files": [
+            "packages/platform-control/tests/backup-pg.test.ts",
+            "packages/platform-control/tests/guarded-restore.test.ts"
+          ],
+          "pass": 9,
+          "fail": 0,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "ok": true
+        }
+      ],
+      "reasons": [],
+      "owner": "scripts/plt-12-admission-evidence.mjs",
+      "at": 1797146769394
+    }
+  ],
+  "denialCodes": [
+    "ADMISSION_EVIDENCE_MISSING"
+  ],
+  "missing": [],
+  "notes": []
+}

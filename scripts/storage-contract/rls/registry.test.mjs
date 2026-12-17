@@ -27,10 +27,14 @@ function extractTables(packageSrc, fileNames) {
  * 控制面：src 顶层文件名含 schema 的文件（schema-tables.ts 等）承载大部分建表语句；
  * 另有 13 个子目录 schema 文件由 store.ts 的 v8 阶梯（applyLevel8）apply，这里显式列出。
  * 故意不做递归扫描：递归会带进不在控制面空库里的建表文件，导致静态对账多算。
+ * 整库 DDL（pg/control-schema.sql）一并纳入对账：governed_session_subjects / run_context_summaries /
+ * run_corrections 等表只在整库 SQL 建出，src 下没有对应建表文件，漏掉会与登记对不上。
  */
-const controlTables = extractTables(
-  'packages/platform-control/src',
-  [
+const controlTables = [
+  ...new Set([
+    ...extractTables(
+      'packages/platform-control/src',
+      [
     ...readdirSync(join(REPO_ROOT, 'packages/platform-control/src')).filter((name) => name.endsWith('.ts') && name.includes('schema')),
     'api-data/idempotency-schema.ts',
     'api-data/issue-answer-schema.ts',
@@ -75,17 +79,35 @@ const controlTables = extractTables(
     'store.ts',
     'task-state/task-state-schema.ts',
     'training/role-evaluation-schema.ts',
-  ],
-);
-/** 知识库：store.ts 与 schema*.ts（治理/档案/消费数据面各自建表），子目录建表文件显式列出。 */
-const knowledgeTables = extractTables(
-  'packages/platform-knowledge/src',
-  [
-    ...readdirSync(join(REPO_ROOT, 'packages/platform-knowledge/src')).filter((name) => name.endsWith('.ts') && (name === 'store.ts' || name.startsWith('schema'))),
-    'learning/learning-budget-schema.ts',
-    'usage/usage-fact-ledger.ts',
-  ],
-);
+    'pg/store/knowledge-authoritative-binding.ts',
+    'pg/store/knowledge-work-baseline.ts',
+    ],
+    ),
+    // 整库 DDL：控制面新库一次性建出的全量建表语句（与上面 src 建表去重合并）。
+    ...extractTables('packages/platform-control/pg', ['control-schema.sql']),
+  ]),
+].sort();
+/** 知识库：整库 DDL 在 pg/knowledge-schema.sql（新库一次性建出）；src 侧余下的是惰性建表的
+ *  子目录 store 文件与握手/绑定 schema，显式列出。顶层 store.ts/schema*.ts 已不带建表语句，
+ *  仍纳入扫描兜底：顶层新加建表源文件时这里会自动带上。 */
+const knowledgeTables = [
+  ...new Set([
+    ...extractTables(
+      'packages/platform-knowledge/src',
+      [
+        ...readdirSync(join(REPO_ROOT, 'packages/platform-knowledge/src')).filter((name) => name.endsWith('.ts') && (name === 'store.ts' || name.startsWith('schema'))),
+        'authority-store.ts',
+        'binding/authoritative-binding-schema.ts',
+        'learning/learning-budget-schema.ts',
+        'pg/store/usage-facts.ts',
+        'pg/store/retrieval-calls.ts',
+        'pg/store/revocation-watermark.ts',
+      ],
+    ),
+    // 整库 DDL：知识库新库一次性建出的全量建表语句（与上面 src 建表去重合并）。
+    ...extractTables('packages/platform-knowledge/pg', ['knowledge-schema.sql']),
+  ]),
+].sort();
 
 test('TABLE_UNREGISTERED：库里有表没登记 → 违例', () => {
   const { ok, violations } = checkRlsRegistry([entryKnown()], ['known', 'fresh_table']);

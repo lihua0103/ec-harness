@@ -5,7 +5,7 @@
  *  本模块只做八段判定与存取。register 是内部调用、不做鉴权；两个读方法各过一次 authorize('run.read')。
  *  视图只给八段各自的状态、原因与原始事实，不给任何总体结论字段。
  *  http.ts 与 service.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import type { PlatformAction, Principal } from '../policy.js';
 import {
@@ -34,7 +34,7 @@ export interface CandidateProvenanceView {
 
 /** 服务的依赖：库、来源事实、鉴权与时钟，由调用方注入。 */
 export interface CandidateProvenanceServiceDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   /** 某次运行的原始来源事实：取不到（无此运行）返回 null 或 undefined。 */
   sourceOf(runId: string): ProvenanceSource | null | undefined;
   authorize(principal: Principal, action: PlatformAction): void;

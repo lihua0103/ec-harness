@@ -1,0 +1,104 @@
+[isolated-pg] 回调未结束收到 SIGINT，锁与现场已保留供排查：C:\Users\DING_J~1\AppData\Local\Temp\isolated-pg-test-j7qCW9\base\run-44c274e53cdc
+[isolated-pg] 进程退出时回调未结束，锁与现场已保留供排查：C:\Users\DING_J~1\AppData\Local\Temp\isolated-pg-test-j7qCW9\base\run-44c274e53cdc
+✔ 环境映射：完整新对象、父环境不被改写、键值与连接串一致 (2.8937ms)
+✔ 拒绝不安全启动：trust 一律拒绝，SCRAM 参数正常生成 (1.1743ms)
+✔ resolvePgBin 跳过相对路径候选：生产禁止跨 cwd 调用相对 exe (25.1422ms)
+✔ assertDiskFree：≥12GiB 放行、不足拒绝、statfs 抛错按不可检查拒绝 (1.5908ms)
+✔ 建 run 前磁盘余量不足：拒绝创建，不取 lease、不跑任何 PG 命令、不建本轮目录 (9.8504ms)
+✔ host lease：本轮 run 目录创建前 acquire(baseDir, runId)，身份目录确认清除后恰好 release 一次 (51.6594ms)
+✔ host lease 释放失败：目录已清除但 outcome 记 kept-lease 并上抛，绝不记 removed (42.3953ms)
+✔ 生产基目录固定为项目盘根\ec-isolated-pg（D 盘非链接、非临时目录） (0.6954ms)
+✔ pg_ctl start spawn 抛异常（身份捕获前）：保留现场与锁，不盲发 stop (41.9979ms)
+✔ initdb 失败：回调不执行、本轮目录被清掉、错误带排查线索 (38.1756ms)
+✔ initdb spawn 抛异常：错误原样上抛、pwfile 已立即清除、本轮目录已删 (26.3911ms)
+✔ 启动失败：走完整停止流程并清掉本轮目录 (32.5062ms)
+✔ 启动后即使失败也写实例身份标记：内容与捕获身份一致，成功清理后随目录删除 (85.2169ms)
+✔ 停止失败：status 仍 0 视为未停止，保留现场并传播失败；删除函数不外露、lease 不释放 (27.5776ms)
+✔ status 不确定（1/2/4/null+signal/null+error/spawn 异常）一律保留现场并传播失败 (205.7521ms)
+✔ status 明确 3：正常停止并清掉本轮目录；并行兄弟目录与预存父目录原样保留 (66.4999ms)
+✔ 正常路径：env 交付回调、返回值原样透传、目录清理无残留 (61.361ms)
+✔ 停止失败保留现场时 pwfile 已被删除，并写 kept 类 cleanup outcome (21.0686ms)
+✔ 正常收尾写 outcome=removed，pwfile 随目录整体删除无残留 (20.3847ms)
+✔ initdb 失败分支同样经 shutdown 收尾：outcome 行照写、无 pwfile 残留 (17.7071ms)
+✔ 未知身份（捕获失败）：拒绝停止、保留现场与锁，无身份标记文件 (19.5756ms)
+✔ 身份被替换（stop 前核验失败）：拒绝停止、保留现场与锁 (20.1111ms)
+✔ status=3 但退出核验未确认：已尝试停止、保留现场与锁 (24.3982ms)
+✔ 回调期间收到 SIGINT/exit：不发起任何 PG 命令、不删除/不解锁，只记原因 (23.6692ms)
+✔ 生产路径（真实 spawn）拒绝非固定基目录，显式假 spawn 才允许自定义测试 base (24.9005ms)
+✔ 回调抛 retainLease===true：不停实例、保留现场与锁，原样向上抛 (19.6965ms)
+✔ 连接发现类继承键（PGHOSTADDR/PGSERVICE*/PGPASSFILE/PGSSL*，大小写兼容）一并清除 (0.2335ms)
+✔ 基目录守卫只认盘根下的 ec-isolated-pg (0.1318ms)
+✔ 启动不自动扫旧：过期历史 run 目录与兄弟轮次原样保留，全程无 stale-sweep 日志 (31.9385ms)
+✔ 本轮目录名 = runId = env.EC_TEST_PG_RUN = 标记 runId：12hex 排他创建，现场保留时可四向核对 (21.1165ms)
+✔ stale-sweep 只删名字/标记/runId 印证且过期且身份确认退出的 run 目录，其余逐条拒绝 (42.8807ms)
+✔ 默认守卫拒绝非法 stale 根：临时目录即使有完整过期标记也不删 (6.8492ms)
+✔ stale-sweep 禁凭 wrapper pid 清理历史：身份缺失/未退出/无法确认一律保留，身份确认退出才删 (43.3126ms)
+✔ 缺省 pid 存活探测对当前进程报活：真实探测不会把活进程误判为已死 (0.1525ms)
+✔ CLI 入口加载干净：usage 路径不启 PG，无循环 require 警告也不误报缺少归属标记 (132.5306ms)
+PASS runId 非法（过短/大写/13位/非字符串）被拒
+PASS 基目录不存在/是文件/是链接被拒
+PASS 正常获取写入 token/pid/runId 并持有
+PASS 第二次获取
+PASS 同基目录二次获取冲突被拒且原锁不变
+PASS 父进程对崩溃残留锁获取
+PASS 双进程竞争：子进程崩溃残留后父进程被拒且锁未被抢
+PASS 对外来锁获取
+PASS 手工残留锁被拒且一字不改
+PASS 写失败获取
+PASS 残留拒入
+PASS 写失败残留：保留现场报错且后续拒入
+PASS 写失败（期间被替换）
+PASS 替换后拒入
+PASS 写失败窗口被替换：不误删他人锁且拒入
+PASS run 目录仍在时释放
+PASS token 被篡改后释放
+FAIL 锁文件被替换后释放: 抛错不含「身份不符」，实际「锁内容被篡改（token 不符），拒绝解锁：D:\tmp\pg-host-lease-test-03vsyn\release-guard\wx」
+PASS 释放复核：run 目录在/篡改/替换均拒删
+PASS run 目录未清就释放
+PASS run 目录消失后释放成功且幂等
+PASS 悬空链接 run 目录释放
+PASS run 目录为悬空链接时拒绝解锁
+PASS 锁被外部删除后释放按已无锁收尾
+PASS owner 不符的陈旧锁
+PASS 陈旧锁回收条件(a)：owner 非本仓库被拒
+PASS runId 非法的陈旧锁
+PASS 陈旧锁回收条件(b)：runId 形态非法被拒
+PASS run 目录仍在的陈旧锁
+PASS 陈旧锁回收条件(c)：run 目录仍在被拒且 run 目录不被清理
+PASS 未过保留期的残留锁
+PASS createdAt 不可解析的陈旧锁
+PASS 陈旧锁回收条件(d)：未过保留期被拒
+PASS token 为空的陈旧锁
+PASS token 缺失的陈旧锁
+PASS 陈旧锁回收条件(e)：token 缺失/为空被拒
+PASS 外来仓库的陈旧锁
+PASS 非本仓库 owner 的陈旧锁即使其余全满足也拒绝
+PASS JSON 损坏的陈旧锁
+PASS 锁内容 JSON 损坏的陈旧锁被拒且原样保留
+PASS 五条件全满足：陈旧锁被回收并重入成功且记日志
+
+40/41 通过
+✖ scripts\pg-host-lease.test.cjs (1997.5802ms)
+✔ 正常退出：返回值就是子命令退出码，execute 收到合流 signal、原样 env 与 inherit stdio (51.7023ms)
+✔ 预算取消：启动即超下限，execute 收到 abort 并收尾后才抛，预算异常带 retainLease=true (21.4104ms)
+✔ 超时：有限超时到点整树终止，抛 retainLease=true 的超时错误，预算本身未中止 (72.6952ms)
+✔ 失联无 close：executeTarget 形状的 vanished 结果原样上抛并带 retainLease=true (22.9476ms)
+✔ retainLease 优先：预算中止与失联同时发生，retainLease 错误优先上抛且预算异常挂 cause (51.9385ms)
+✔ 收尾：正常结束后无定时器残留，连跑两轮互不影响，缺省超时是有限正整数 (25.4474ms)
+✔ env 覆盖：EC_ISOLATED_PG_COMMAND_TIMEOUT_MS 为合法正整数时生效且不 warn (0.6157ms)
+✔ env 上限：超过 4 小时视为非法，warn 后回默认；非法值同样回默认 (0.2904ms)
+ℹ tests 44
+ℹ suites 0
+ℹ pass 43
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2045.9518
+
+✖ failing tests:
+
+test at scripts\pg-host-lease.test.cjs:1:1
+✖ scripts\pg-host-lease.test.cjs (1997.5802ms)
+  'test failed'
+EXIT=1

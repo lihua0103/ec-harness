@@ -7,7 +7,7 @@
  *  - `cache:` → 清进程内缓存（CACHE_CLEARED）；
  *  - `app:`/其它 → 记录待重做（REDO_REQUIRED），由运维按其发布节奏重跑受影响的 Work。
  *  本模块只解析与登记，不自己执行停止/清缓存——执行在服务层，动作行保证逐项有痕。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError, identifier } from '../registry.js';
 
 export type AssetImpactKind = 'app' | 'run' | 'cache';
@@ -44,7 +44,7 @@ const CREATE = `CREATE TABLE IF NOT EXISTS asset_impact_actions(
 )`;
 
 /** 建表（CREATE TABLE IF NOT EXISTS，重复执行无副作用）。 */
-export function applyAssetImpactSchema(db: DatabaseSync): void {
+export function applyAssetImpactSchema(db: PgConnection): void {
   db.exec(CREATE);
 }
 
@@ -97,7 +97,7 @@ export function planAssetImpact(
 }
 
 /** 登记一条处置动作（同资产同清单项覆盖写，保留最后一次结果）。 */
-export function recordAssetImpactAction(db: DatabaseSync, action: AssetImpactAction): void {
+export function recordAssetImpactAction(db: PgConnection, action: AssetImpactAction): void {
   applyAssetImpactSchema(db);
   identifier(action.assetId);
   db.prepare(
@@ -111,7 +111,7 @@ export function recordAssetImpactAction(db: DatabaseSync, action: AssetImpactAct
 }
 
 /** 读某资产的全部处置动作（按清单原文排序）。 */
-export function assetImpactActionsOf(db: DatabaseSync, assetId: string): AssetImpactAction[] {
+export function assetImpactActionsOf(db: PgConnection, assetId: string): AssetImpactAction[] {
   applyAssetImpactSchema(db);
   return (db.prepare('SELECT * FROM asset_impact_actions WHERE asset_id=? ORDER BY impact_ref').all(assetId) as Array<Record<string, unknown>>)
     .map((row) => ({

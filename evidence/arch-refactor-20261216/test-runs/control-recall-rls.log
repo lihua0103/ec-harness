@@ -1,0 +1,15 @@
+[isolated-pg] run=aa2550fe3ead datadir=D:\ec-isolated-pg\run-aa2550fe3ead\data port=27189
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T02:45:14.675Z","engine":"postgresql","enabled":false}
+✔ recall_requests RLS：受限角色跨租户不可见，租户事务内可见可消费，消费拍按租户推进 (5765.5164ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9295.3916
+[isolated-pg] host lease released run=aa2550fe3ead
+[isolated-pg] cleanup outcome=removed run=aa2550fe3ead
+EXIT=0

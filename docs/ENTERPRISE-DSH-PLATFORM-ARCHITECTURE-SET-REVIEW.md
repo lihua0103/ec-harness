@@ -2,6 +2,7 @@
 
 > **代际标注（2026-12-09，ENG-02）**：本文是第 2 代历史架构文档，已被现行架构取代，只作专项输入与溯源，不再是架构入口；与现行架构冲突时以下列单一入口为准。现行架构单一入口：[DSH 知识 AI 智能体平台 · 架构核心设计（2.1 开发定稿）](clinical-doc/01-系统架构设计.md)，配套[详细需求说明书](clinical-doc/02-详细需求说明书.md)与[详细开发计划](clinical-doc/03-详细开发计划.md)。
 <!-- doc-generation: role=superseded; generation=2; entry=clinical-doc/01-系统架构设计.md -->
+<!-- 代际：G2；已由 01-系统架构设计.md 取代；现行入口：clinical-doc/01-系统架构设计.md -->
 
 评审对象：`docs/ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET.md`（295 行，v1.0，2026-11-25）
 评审方式：三名 GLM 5.4 只读专家并行评审（平台/DSH 契约 · 知识/训练闭环 · 规模化/安全/交付），各自核对了开发规范、四份合同、ADR-0001..0004、锁定版上游源码与对应源码文件。

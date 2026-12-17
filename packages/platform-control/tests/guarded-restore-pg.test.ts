@@ -1,4 +1,4 @@
-/** PostgreSQL 受守卫恢复合同测试：连真实 PostgreSQL，只用临时库 `gr_<random>*`，`after` 里全部删除。
+/** PostgreSQL 受守卫恢复合同测试：连隔离器本轮 PostgreSQL，只用临时库 `ecctlx_gr_<random>*`，统一入口建库并记账延迟删库。
  *
  *  覆盖三层守卫：目标有备份之后的新事实 → BACKUP_STALE_OVER_NEW_FACTS；写者租约仍被持有 →
  *  RESTORE_WRITER_ACTIVE（显式接管则放行并记 owner_dead 交接）；目标旧/空且租约已释放 → 放行，
@@ -11,40 +11,27 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
 import { backupControlStore } from '../src/backup.js';
 import { PlatformError } from '../src/registry.js';
 import { guardedRestore } from '../src/recovery/guarded-restore.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
+// 任何连接前先过隔离守卫：缺本轮标志或不一致在模块加载时直接抛错，绝不回落连共享/普通 PG。
+const pg = requireIsolatedPg();
+const connectionString = (database: string): string => {
+  const url = new URL(pg.url);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+};
 
 const suffix = randomBytes(4).toString('hex');
-const SOURCE_DB = `gr_${suffix}`;
-const STALE_TARGET_DB = `gr_${suffix}_stale`;
-const LEASE_TARGET_DB = `gr_${suffix}_lease`;
-const CLEAN_TARGET_DB = `gr_${suffix}_clean`;
+const SOURCE_DB = `ecctlx_gr_${suffix}`;
+const STALE_TARGET_DB = `ecctlx_gr_${suffix}_stale`;
+const LEASE_TARGET_DB = `ecctlx_gr_${suffix}_lease`;
+const CLEAN_TARGET_DB = `ecctlx_gr_${suffix}_clean`;
 
 let root: string;
-
-const admin = (sql: string): void => {
-  const conn = new PgConnection(connectionString('postgres'));
-  try {
-    conn.exec(sql);
-  } finally {
-    conn.close();
-  }
-};
-
-const dropDatabase = (database: string): void => {
-  try {
-    admin(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-  } catch {
-    /* 清理失败不掩盖测试结论 */
-  }
-};
 
 /** 用生产同款 schema 建库（含五张事实表、writer_lease、writer_handoffs、recovery_fence）。 */
 const createSchema = (database: string): void => {
@@ -133,9 +120,8 @@ const handoffs = (database: string): Array<{ from_owner: string; to_owner: strin
 };
 
 before(() => {
-  for (const database of [SOURCE_DB, STALE_TARGET_DB, LEASE_TARGET_DB, CLEAN_TARGET_DB]) dropDatabase(database);
   for (const database of [SOURCE_DB, STALE_TARGET_DB, LEASE_TARGET_DB, CLEAN_TARGET_DB]) {
-    admin(`CREATE DATABASE ${database}`);
+    createFixtureDatabase({ prefix: 'gr', name: database });
     createSchema(database);
   }
   // 源库：一条 2026-01-01 的审计事实 + 已安装第 4 代栅栏（恢复后代次必须从 4 起算）。
@@ -145,8 +131,7 @@ before(() => {
 });
 
 after(() => {
-  for (const database of [SOURCE_DB, STALE_TARGET_DB, LEASE_TARGET_DB, CLEAN_TARGET_DB]) dropDatabase(database);
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('PG 守卫：目标在备份之后写过事实 → BACKUP_STALE_OVER_NEW_FACTS，目标不动', async () => {

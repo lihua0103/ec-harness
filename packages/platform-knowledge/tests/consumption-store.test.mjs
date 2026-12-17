@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeStore } from '../lib/store.js';
 import { canonicalJson } from '../lib/claims/claim-digest.js';
 
@@ -41,61 +41,6 @@ const activation = {
   validUntil: '2026-12-31',
 };
 
-test('v20: 全新库 user_version=20 且消费两张表齐备', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-consumption-fresh-'));
-  const db = new DatabaseSync(createKnowledgeDb(root));
-  try {
-    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 21);
-    const names = db
-      .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('revision_lifecycles','consumption_licenses') ORDER BY name")
-      .all()
-      .map((row) => row.name);
-    assert.deepEqual(names, ['consumption_licenses', 'revision_lifecycles']);
-  } finally {
-    db.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('v20: v17 旧库（无消费两表）重开自动升到 20 且既有数据原样保留', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-consumption-upgrade-'));
-  const dbPath = createKnowledgeDb(root);
-  // 先放一行既有修订作对账样本，再退回 v17 形态：DROP 消费两表、user_version=17。
-  const degraded = new DatabaseSync(dbPath);
-  try {
-    degraded.exec('BEGIN');
-    degraded.exec(
-      "INSERT INTO knowledge_revisions(id,revision,digest,state,scope,body,created_at) VALUES('knw-a',1,'" +
-        'd'.repeat(64) +
-        "','CANDIDATE','global','{}','2026-01-01T00:00:00.000Z')",
-    );
-    degraded.exec('DROP TABLE revision_lifecycles');
-    degraded.exec('DROP TABLE consumption_licenses');
-    degraded.exec('COMMIT');
-    degraded.exec('PRAGMA user_version=17');
-  } finally {
-    degraded.close();
-  }
-  const reopened = new KnowledgeStore(dbPath);
-  try {
-    const reader = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      assert.equal(Number(reader.prepare('PRAGMA user_version').get().user_version), 21);
-      const names = reader
-        .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('revision_lifecycles','consumption_licenses') ORDER BY name")
-        .all()
-        .map((row) => row.name);
-      assert.deepEqual(names, ['consumption_licenses', 'revision_lifecycles']);
-      assert.equal(reader.prepare('SELECT COUNT(*) n FROM knowledge_revisions').get().n, 1, '既有修订行数不变');
-    } finally {
-      reader.close();
-    }
-    assert.equal(reopened.consumption.lifecycleGet('knw-a', 1), undefined, '升级后的库可直接读写消费数据面');
-  } finally {
-    reopened.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
 
 test('生命周期: Put 后 Get 读回一致，重裁按主键覆盖', () => {
   const root = mkdtempSync(join(tmpdir(), 'pk-consumption-lifecycle-'));
@@ -199,7 +144,7 @@ test('生命周期: 非法 lifecycle 值写入抛错', () => {
         decisionRef: 'ticket-1',
         decidedAt: '2026-01-15T08:00:00.000Z',
       });
-    }, /CHECK/);
+    }, (error) => error.code === '23514');
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });

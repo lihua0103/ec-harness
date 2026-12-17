@@ -1,0 +1,35 @@
+{
+  "schema": "dsh.doc-generational-registry/1",
+  "updatedAt": "2026-12-15",
+  "description": "ENG-02 文档代际门禁登记表：被现行架构单一入口 docs/clinical-doc/01-系统架构设计.md（2.2 开发定稿）取代的 docs/ 顶层旧架构文档。保守圈定——只收明确被取代的架构类文档（第 1–4 代历史架构与需求定稿）；专项设计文档在其范围内继续有效，不入表。与 docs/README.md「历史架构文档（已加代际标注）」节及 scripts/verify-doc-generations.mjs DOC_LIST 的 role=superseded 子集保持同一份事实，新增取代关系时三处同步。",
+  "entry": {
+    "file": "clinical-doc/01-系统架构设计.md",
+    "name": "01-系统架构设计.md",
+    "companionLinks": [
+      "clinical-doc/02-详细需求说明书.md",
+      "clinical-doc/03-详细开发计划.md"
+    ]
+  },
+  "docs": [
+    { "file": "ENTERPRISE-PLATFORM-ARCHITECTURE.md", "generation": "G1" },
+    { "file": "ENTERPRISE-PLATFORM-ARCHITECTURE-REVIEW.md", "generation": "G1" },
+    { "file": "ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE.md", "generation": "G1" },
+    { "file": "ENTERPRISE-MULTI-PLUGIN-ARCHITECTURE-REVIEW.md", "generation": "G1" },
+    { "file": "ENTERPRISE-WORKBENCH-PLUGIN-ARCHITECTURE.md", "generation": "G1" },
+    { "file": "ENTERPRISE-WORKBENCH-UX-SOLUTION.md", "generation": "G1" },
+    { "file": "ENTERPRISE-KNOWLEDGE-ARCHITECTURE.md", "generation": "G1" },
+    { "file": "DSH-CLINICAL-ARCHITECTURE.md", "generation": "G1" },
+    { "file": "CLINICAL-WORKBENCH-SOLUTION.md", "generation": "G1" },
+    { "file": "DSH-PLATFORM-TARGET-ARCHITECTURE.md", "generation": "G2" },
+    { "file": "DSH-PLATFORM-HARNESS-DESIGN-INTENT.md", "generation": "G2" },
+    { "file": "DSH-PLATFORM-SECURITY-DATA-AND-CLINICAL-GOVERNANCE.md", "generation": "G2" },
+    { "file": "ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET.md", "generation": "G2" },
+    { "file": "ENTERPRISE-DSH-PLATFORM-ARCHITECTURE-SET-REVIEW.md", "generation": "G2" },
+    { "file": "WORKBENCH-SINGLE-SIDEBAR-ARCHITECTURE.md", "generation": "G2" },
+    { "file": "WORKBENCH-CHAT-FIRST-REFACTOR-DESIGN.md", "generation": "G2" },
+    { "file": "DSH-CLINICAL-PLATFORM-ARCHITECTURE-DESIGN-2026-11-26.md", "generation": "G3" },
+    { "file": "AI-AUTONOMOUS-KNOWLEDGE-HARNESS-ARCHITECTURE-DRAFT-20261204.md", "generation": "G4" },
+    { "file": "DSH-AGENT-PLATFORM-CORE-ARCHITECTURE-20261208.md", "generation": "G4" },
+    { "file": "DSH-AGENT-PLATFORM-REQUIREMENTS-20261208.md", "generation": "G4" }
+  ]
+}

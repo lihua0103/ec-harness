@@ -1,6 +1,6 @@
 {
   "name": "@ec-clinical/dsh-dm-participants",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "RBQM 参与者档案图表设计与交付：参与者档案设计稿→图表配置与布局→系统图表页→逐图验收证据。数据通道：各家 EDC rawdata→统一清洗→Excel→数据集→builder 渲染。输出为配置候选，需业务验收。",
   "type": "module",
   "main": "./lib/index.js",
@@ -28,7 +28,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node ../../scripts/lib/run-tests-with-d-tmp.mjs tsx --test tests/*.test.ts",
     "verify": "npm run typecheck && npm run build && npm run test"
   },
   "peerDependencies": {

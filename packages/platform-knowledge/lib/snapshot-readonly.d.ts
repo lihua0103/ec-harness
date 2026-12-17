@@ -1,7 +1,14 @@
+/** 只读知识快照（KA11/M1-02）：控制面在创建 Run 时读取知识库并绑定“实际修订集合”。
+ *  只读打开、绝不写入——知识库的唯一写者仍是 KnowledgeService（K 合同：执行与状态提交分离）。
+ *  摘要公式与 KnowledgeService.snapshot 完全一致：digest({context, records:[{knowledgeId,revision,contentDigest}]})。
+ *  v6 发布感知（L3）：(pluginId, org, region) 存在发布指针时，快照取发布清单条目（剔除已撤回台账/非 ACTIVE/
+ *  对当前上下文不可见的条目）——“新 Run 绑定新版，同一旧 Run 不漂移”；无指针时保持活库 ACTIVE 语义。
+ *  一致性由测试保证（tests/snapshot-readonly.test.mjs 与 service.snapshot 逐字节比对）。
+ *  兼容 v1–v5 存储：目标表缺失时按旧语义回退；租户列缺失时不猜测归属。
+ *  @deprecated SQLite 文件口已退役：本模块仅保留类型与纯函数，只读读取改走 ./pg/snapshot-readonly.ts。 */
+export { computeSnapshotDigest, readSnapshot } from './pg/snapshot-readonly.js';
 import { type KnowledgeContext } from './schema.js';
 import type { KnowledgeRef } from './evidence.js';
-import type { KnowledgeReleasePointer } from './learning.js';
-import type { PreferenceRef } from './preferences.js';
 /** 快照结构：与 KnowledgeService.snapshot() 的存储结构一致，Run 携带它即可重放固定修订集合。 */
 export interface KnowledgeSnapshot {
     context: KnowledgeContext;
@@ -12,20 +19,11 @@ export interface ReadOnlySnapshot extends KnowledgeSnapshot {
     /** 参与绑定的 ACTIVE 方法数；0 也是有效绑定（无方法知识时不伪造）。 */
     total: number;
 }
-/** 库不存在/不可读/表缺失时返回 undefined——调用方如实记录“未绑定”，不猜测。 */
-export declare function readSnapshot(path: string, context: KnowledgeContext): ReadOnlySnapshot | undefined;
-/** 控制面绑定当前发布指针（只读）。目标表缺失（旧库）→ undefined，不猜测。 */
-export declare function readReleasePointer(path: string, pluginId: string, tenant: {
-    orgId?: string;
-    region?: string;
-}): KnowledgeReleasePointer | undefined;
-/** 控制面绑定本人 ACTIVE 偏好的受限引用（只含 key/pluginKey/revision，绝不携带值）。
- *  全局键（plugin_key=''）与插件覆盖（plugin_key=pluginId）都参与；PAUSED/DELETED 不注入。 */
-export declare function readActivePreferenceRefs(path: string, tenant: {
-    orgId?: string;
-    region?: string;
-}, owner: string, pluginId: string): PreferenceRef[];
-/** 兼容入口：只需要摘要的调用方使用；绑定完整集合请使用 readSnapshot。 */
-export declare function computeSnapshotDigest(path: string, context: KnowledgeContext): ReadOnlySnapshot | undefined;
+/** 发布感知路径：指针存在时快照 = 清单条目 ∪ 当前 project 域 ACTIVE 条目（剔除已撤回/非 ACTIVE/
+ *  不可见/篡改/重复条目）。P0-10：发布指针不再吞没 project 域——清单只覆盖 plugin/shared 方法，
+ *  project 专属条目始终随项目上下文注入，避免"发一条试点清单其余知识对全员消失"。
+ *  H02-04 三态返回：undefined=无发布指针（合法回落活库 ACTIVE）；null=有指针但坏（清单条目全部
+ *  被撤回/摘要不匹配/不可见，且无 project 域条目可并入）→ 失败关闭，绝不回活库 ACTIVE；
+ *  数组=正常快照条目。 */
 /** 快照完整性校验：摘要必须由实际修订集合重新计算得出。 */
 export declare function verifySnapshotDigest(snapshot: KnowledgeSnapshot): boolean;

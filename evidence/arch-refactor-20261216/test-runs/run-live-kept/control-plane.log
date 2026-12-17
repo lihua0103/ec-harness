@@ -1,0 +1,8 @@
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T03:42:28.797Z","engine":"postgresql","enabled":true}
+Control store rows: works=0, projects=0
+Workbench ready: http://127.0.0.1:3197 (store: 127.0.0.1:26802/ecctlx_dda754e4a4be0b60fdea207c, app: api-only)
+{"level":"warn","event":"exit_scope_development_double_exempt","at":"2026-12-16T03:45:57.597Z","runId":"27a7a75d-0919-4470-a731-2c3c01a28055","launchId":"worker-27a7a75d-0919-4470-a731-2c3c01a28055-a8d9c588-aa4f-493d-b868-4fe31815f38d"}
+{"level":"warn","event":"subject_data.dpo_alert","at":"2026-12-16T03:45:57.605Z","kind":"SUBJECT_DATA_DPO_ALERT","alertTo":"data-protection-owner","autonomyLevel":"A0","runId":"27a7a75d-0919-4470-a731-2c3c01a28055","hitCount":1,"patterns":["SUBJECT_ID_2"]}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T03:46:34.008Z","engine":"postgresql","enabled":true}
+Control store rows: works=1, projects=1
+Workbench ready: http://127.0.0.1:3197 (store: 127.0.0.1:26802/ecctlx_dda754e4a4be0b60fdea207c, app: api-only)

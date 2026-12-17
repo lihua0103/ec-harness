@@ -1,6 +1,7 @@
-/** ENT-02/ENT-03 合同测试：连真实 PostgreSQL，只用临时库 entrq_<随机>。
+/** ENT-02/ENT-03 合同测试：连隔离器本轮 PostgreSQL，只用随机唯一临时库。
  *
- *  用例前建库并应用 pg/identity.sql + pg/schema-ladder.sql（顺带验证第 11 级阶梯可重放），测完删除。
+ *  用例前建库（无预删除）并应用 pg/identity.sql + pg/schema-ladder.sql（顺带验证第 11 级阶梯
+ *  可重放），测完只记账延迟删库（运行期零 DROP）。
  *  ENT-02 覆盖唯一权威写者冲突拒绝、备用节点切换、跨区副本无权利拒绝；
  *  ENT-03 覆盖多维配额扣减/超限背压、关键调用保留、公平调度顺序，并核对两套 PG schema 的列集合一致。 */
 import test, { after, before } from 'node:test';
@@ -9,6 +10,8 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
 import { PlatformError } from '../src/registry.js';
 import {
   applyRegionTopologySchema, regionAuthorityAdmit, regionAuthorityFailover, regionAuthorityGet,
@@ -20,13 +23,15 @@ import {
   quotaUsageGet, QUOTA_GOVERNOR_RLS_EXEMPTION,
 } from '../src/enterprise/quota-governor.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const url = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
+// 任何连接前先过隔离守卫：缺本轮标志或不一致直接抛错，绝不回落连共享/普通 PG。
+const pg = requireIsolatedPg();
+const url = (database: string): string => {
+  const parsed = new URL(pg.url);
+  parsed.pathname = `/${encodeURIComponent(database)}`;
+  return parsed.toString();
+};
 const NOW = '2026-01-01T00:00:00.000Z';
-const TEST_DB = `entrq_${randomBytes(4).toString('hex')}`;
+const TEST_DB = `ecctlx_entrq_${randomBytes(4).toString('hex')}`;
 const PG_DIR = join(process.cwd(), 'pg');
 
 /** psql 元命令（\encoding）不是 SQL，驱动执行前逐行剔除。 */
@@ -35,17 +40,13 @@ const stripMeta = (path: string): string =>
 
 let conn: PgConnection;
 
-const admin = (sql: string): void => {
-  const client = new PgConnection(url('postgres'));
-  try { client.exec(sql); } finally { client.close(); }
-};
-
 const isPlatformError = (code: string) => (error: unknown): boolean =>
   error instanceof PlatformError && error.code === code;
 
 before(() => {
-  admin(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  admin(`CREATE DATABASE ${TEST_DB}`);
+  // 运行期零 DROP：统一建库入口建库（随机唯一库名无预删除，并发套件下残余同名库由 CREATE
+  // 失败暴露并走人工回收），延迟删库记账随入口完成。
+  createFixtureDatabase({ prefix: 'entrq', name: TEST_DB });
   conn = new PgConnection(url(TEST_DB));
   conn.exec(stripMeta(join(PG_DIR, 'identity.sql')));
   conn.exec(stripMeta(join(PG_DIR, 'schema-ladder.sql')));
@@ -53,7 +54,6 @@ before(() => {
 
 after(() => {
   try { conn.close(); } catch { /* 已关闭 */ }
-  try { admin(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`); } catch { /* 清理失败不掩盖测试结论 */ }
 });
 
 test('第 11 级阶梯可重放：第二遍应用不报错，账本 11 级', () => {

@@ -1,0 +1,182 @@
+2026-12-16 22:29:53.521 CST [5604] LOG:  starting PostgreSQL 18.3 on x86_64-windows, compiled by msvc-19.44.35225, 64-bit
+2026-12-16 22:29:53.524 CST [5604] LOG:  listening on IPv4 address "127.0.0.1", port 21202
+2026-12-16 22:29:53.539 CST [5604] LOG:  listening on Unix socket "D:/ec-isolated-pg/run-fb5384f2bf83/tmp/.s.PGSQL.21202"
+2026-12-16 22:29:53.754 CST [20656] LOG:  database system was shut down at 2026-12-16 22:29:49 CST
+2026-12-16 22:29:53.775 CST [5604] LOG:  database system is ready to accept connections
+2026-12-16 22:30:11.386 CST [3704] ERROR:  ECCTLX_SCHEMA_OWNERS_ABSENT
+2026-12-16 22:30:11.386 CST [3704] CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
+2026-12-16 22:30:11.386 CST [3704] STATEMENT:  DO $guard$ BEGIN IF to_regclass('public.ecctlx_schema_owners') IS NULL THEN RAISE EXCEPTION 'ECCTLX_SCHEMA_OWNERS_ABSENT'; END IF; END $guard$;
+2026-12-16 22:32:11.741 CST [1756] ERROR:  relation "autonomy_audit_events" does not exist at character 13
+2026-12-16 22:32:11.741 CST [1756] STATEMENT:  INSERT INTO autonomy_audit_events(event_id,trace_id,event_type,tenant_id,actor,action,autonomy_level,basis,outcome,at,document)
+	       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+	       ON CONFLICT(event_id) DO NOTHING
+	       RETURNING sequence
+2026-12-16 22:33:43.070 CST [15136] LOG:  checkpoint starting: wal
+2026-12-16 22:36:10.446 CST [15712] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:37:11.707 CST [16760] ERROR:  new row for relation "context_budgets" violates check constraint "context_budgets_segment_policy_check"
+2026-12-16 22:37:11.707 CST [16760] DETAIL:  Failing row contains (r, 10, bogus, t).
+2026-12-16 22:37:11.707 CST [16760] STATEMENT:  INSERT INTO context_budgets(role_id,max_tokens,segment_policy,updated_at) VALUES('r',10,'bogus','t')
+2026-12-16 22:41:27.399 CST [16068] ERROR:  duplicate key value violates unique constraint "formation_step_attempts_pkey"
+2026-12-16 22:41:27.399 CST [16068] DETAIL:  Key (formation_id, step_id, attempt)=(formation-1, draft, 1) already exists.
+2026-12-16 22:41:27.399 CST [16068] STATEMENT:  INSERT INTO formation_step_attempts(formation_id,step_id,attempt,run_id,outcome,claimed_at,settled_at) VALUES($1,$2,$3,$4,$5,$6,$7)
+2026-12-16 22:41:37.607 CST [19680] ERROR:  duplicate key value violates unique constraint "formation_handoffs_formation_id_from_step_to_step_revision_key"
+2026-12-16 22:41:37.607 CST [19680] DETAIL:  Key (formation_id, from_step, to_step, revision)=(f-handoff, draft, review, r1) already exists.
+2026-12-16 22:41:37.607 CST [19680] STATEMENT:  INSERT INTO formation_handoffs(handoff_id,formation_id,from_step,to_step,run_id,artifact_digest,revision,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+2026-12-16 22:41:54.499 CST [5604] LOG:  could not reserve shared memory region (addr=0000023B18D40000) for child 00000000000007CC: error code 487
+2026-12-16 22:44:52.278 CST [15136] LOG:  checkpoint complete: wrote 6379 buffers (38.9%), wrote 6 SLRU buffers; 0 WAL file(s) added, 33 removed, 0 recycled; write=226.961 s, sync=415.751 s, total=669.208 s; sync files=129429, longest=0.076 s, average=0.004 s; distance=532842 kB, estimate=532842 kB; lsn=0/77F79688, redo lsn=0/2204C020
+2026-12-16 22:44:52.288 CST [15136] LOG:  checkpoint starting: wal time
+2026-12-16 22:45:45.227 CST [16456] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:46:08.235 CST [20064] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:46:14.455 CST [3384] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:46:14.457 CST [7712] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:46:14.463 CST [19464] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:46:14.469 CST [5296] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:46:14.473 CST [3652] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:49:44.270 CST [11204] ERROR:  column "work_id" does not exist at character 8
+2026-12-16 22:49:44.270 CST [11204] STATEMENT:  SELECT work_id, project_id, app_id, app_version, state, body FROM works ORDER BY work_id
+2026-12-16 22:51:03.306 CST [22488] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:51:03.309 CST [2872] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:51:27.904 CST [15720] ERROR:  duplicate key value violates unique constraint "orchestration_plans_pkey"
+2026-12-16 22:51:27.904 CST [15720] DETAIL:  Key (plan_id, version)=(plan-1, 1) already exists.
+2026-12-16 22:51:27.904 CST [15720] STATEMENT:  INSERT INTO orchestration_plans(work_id,plan_id,version,parent_version,scenario_id,trigger_observation_ref,change_reason,status,digest,document,created_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+2026-12-16 22:52:05.632 CST [11612] WARNING:  there is no transaction in progress
+2026-12-16 22:52:05.632 CST [11612] WARNING:  there is no transaction in progress
+2026-12-16 22:52:06.698 CST [16720] ERROR:  duplicate key value violates unique constraint "first_err_items_code_key"
+2026-12-16 22:52:06.698 CST [16720] DETAIL:  Key (code)=(S1) already exists.
+2026-12-16 22:52:06.698 CST [16720] STATEMENT:  INSERT INTO first_err_items(id,label,code) VALUES($1,$2,$3)
+2026-12-16 22:52:06.699 CST [16720] ERROR:  current transaction is aborted, commands ignored until end of transaction block
+2026-12-16 22:52:06.699 CST [16720] STATEMENT:  SELECT id FROM first_err_items WHERE id=$1
+2026-12-16 22:52:07.148 CST [12068] ERROR:  column "no_such_column" does not exist at character 8
+2026-12-16 22:52:07.148 CST [12068] STATEMENT:  SELECT no_such_column FROM first_err_items
+2026-12-16 22:52:07.622 CST [12924] ERROR:  duplicate key value violates unique constraint "first_err_items_code_key"
+2026-12-16 22:52:07.622 CST [12924] DETAIL:  Key (code)=(U1) already exists.
+2026-12-16 22:52:07.622 CST [12924] STATEMENT:  INSERT INTO first_err_items(id,label,code) VALUES($1,$2,$3)
+2026-12-16 22:52:07.624 CST [12924] ERROR:  column "another_missing_col" does not exist at character 8
+2026-12-16 22:52:07.624 CST [12924] STATEMENT:  SELECT another_missing_col FROM first_err_items
+2026-12-16 22:52:08.038 CST [20916] ERROR:  column "missing_col_of_previous_txn" does not exist at character 8
+2026-12-16 22:52:08.038 CST [20916] STATEMENT:  SELECT missing_col_of_previous_txn FROM first_err_items
+2026-12-16 22:52:08.040 CST [20916] ERROR:  duplicate key value violates unique constraint "first_err_items_code_key"
+2026-12-16 22:52:08.040 CST [20916] DETAIL:  Key (code)=(V1) already exists.
+2026-12-16 22:52:08.040 CST [20916] STATEMENT:  INSERT INTO first_err_items(id,label,code) VALUES($1,$2,$3)
+2026-12-16 22:52:08.491 CST [4124] ERROR:  duplicate key value violates unique constraint "first_err_items_code_key"
+2026-12-16 22:52:08.491 CST [4124] DETAIL:  Key (code)=(W1) already exists.
+2026-12-16 22:52:08.491 CST [4124] STATEMENT:  INSERT INTO first_err_items(id,label,code) VALUES($1,$2,$3)
+2026-12-16 22:52:20.246 CST [10856] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:52:34.978 CST [19192] ERROR:  duplicate key value violates unique constraint "sync_items_code_key"
+2026-12-16 22:52:34.978 CST [19192] DETAIL:  Key (code)=(F1) already exists.
+2026-12-16 22:52:34.978 CST [19192] STATEMENT:  INSERT INTO sync_items(id,label,code) VALUES($1,$2,$3)
+2026-12-16 22:52:47.652 CST [15000] ERROR:  duplicate key value violates unique constraint "sync_items_code_key"
+2026-12-16 22:52:47.652 CST [15000] DETAIL:  Key (code)=(S1) already exists.
+2026-12-16 22:52:47.652 CST [15000] STATEMENT:  INSERT INTO sync_items(id,label,code) VALUES($1,$2,$3)
+2026-12-16 22:52:52.047 CST [23008] ERROR:  canceling statement due to lock timeout
+2026-12-16 22:52:52.047 CST [23008] CONTEXT:  SQL statement "DROP SCHEMA IF EXISTS "ecctlx_r_ef31589c_t_sync_bf4539462c" CASCADE"
+	PL/pgSQL function inline_code_block line 1 at EXECUTE
+2026-12-16 22:52:52.047 CST [23008] STATEMENT:  DO $reap$ BEGIN PERFORM pg_advisory_lock(hashtext('ec-clinical/control-store-schema:ecctlx_r_ef31589c_t_sync_bf4539462c')); DELETE FROM public.ecctlx_schema_owners WHERE schema_name = 'ecctlx_r_ef31589c_t_sync_bf4539462c' AND pid = 21608; IF FOUND THEN EXECUTE 'DROP SCHEMA IF EXISTS "ecctlx_r_ef31589c_t_sync_bf4539462c" CASCADE'; END IF; PERFORM pg_advisory_unlock(hashtext('ec-clinical/control-store-schema:ecctlx_r_ef31589c_t_sync_bf4539462c')); END $reap$;
+2026-12-16 22:52:53.324 CST [22840] LOG:  could not receive data from client: An established connection was aborted by the software in your host machine.
+	
+2026-12-16 22:52:53.324 CST [22840] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:53:01.355 CST [1716] ERROR:  duplicate key value violates unique constraint "decision_packages_pkey"
+2026-12-16 22:53:01.355 CST [1716] DETAIL:  Key (package_id)=(pkg-a) already exists.
+2026-12-16 22:53:01.355 CST [1716] STATEMENT:  INSERT INTO decision_packages(package_id,run_id,work_id,scenario_id,subject,status,level,valid_until,document,created_at,updated_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+2026-12-16 22:53:06.338 CST [19652] ERROR:  relation "missing_table" does not exist at character 13
+2026-12-16 22:53:06.338 CST [19652] STATEMENT:  INSERT INTO missing_table (id) VALUES (1)
+2026-12-16 22:53:45.403 CST [21144] ERROR:  duplicate key value violates unique constraint "release_tier_receipts_pkey"
+2026-12-16 22:53:45.403 CST [21144] DETAIL:  Key (receipt_id)=(receipt-a) already exists.
+2026-12-16 22:53:45.403 CST [21144] STATEMENT:  INSERT INTO release_tier_receipts(receipt_id,app_id,app_version,release_digest,tier,auto_releasable,environment,data_class,independence,decided_at,actor,document)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+2026-12-16 22:53:45.406 CST [21144] ERROR:  new row for relation "release_tier_receipts" violates check constraint "release_tier_receipts_tier_check"
+2026-12-16 22:53:45.406 CST [21144] DETAIL:  Failing row contains (receipt-bad, app-1, 1.0.0, digest-1, B9, 1, production, clinical, independent, 2026-01-01T00:00:00.000Z, operator-1, {"verdict":"pass"}).
+2026-12-16 22:53:45.406 CST [21144] STATEMENT:  INSERT INTO release_tier_receipts(receipt_id,app_id,app_version,release_digest,tier,auto_releasable,environment,data_class,independence,decided_at,actor,document)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+2026-12-16 22:53:47.553 CST [5172] ERROR:  duplicate key value violates unique constraint "role_evaluation_sets_pkey"
+2026-12-16 22:53:47.553 CST [5172] DETAIL:  Key (set_id)=(set-a) already exists.
+2026-12-16 22:53:47.553 CST [5172] STATEMENT:  INSERT INTO role_evaluation_sets(set_id,role_id,scenario_id,revision,state,locked_at,entries,master_digest,min_pass_rate,min_samples,created_by,created_at,updated_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+2026-12-16 22:53:47.586 CST [5172] ERROR:  duplicate key value violates unique constraint "role_evaluation_runs_run_id_key"
+2026-12-16 22:53:47.586 CST [5172] DETAIL:  Key (run_id)=(run-1) already exists.
+2026-12-16 22:53:47.586 CST [5172] STATEMENT:  INSERT INTO role_evaluation_runs(run_id,set_id,set_revision,role_id,scenario_id,samples,pass_rate,verdict,actor,created_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+2026-12-16 22:54:01.753 CST [22556] ERROR:  duplicate key value violates unique constraint "spawn_permit_launch"
+2026-12-16 22:54:01.753 CST [22556] DETAIL:  Key (launch_id)=(launch-race) already exists.
+2026-12-16 22:54:01.753 CST [22556] STATEMENT:  INSERT INTO spawn_permits(permit_id,run_id,launch_id,fencing_token,state,granted_at,recovery_epoch) VALUES($1,$2,$3,$4,$5,$6,$7)
+2026-12-16 22:54:04.349 CST [19608] ERROR:  duplicate key value violates unique constraint "formation_handoffs_formation_id_from_step_to_step_revision_key"
+2026-12-16 22:54:04.349 CST [19608] DETAIL:  Key (formation_id, from_step, to_step, revision)=(f-1, s-a, s-b, r1) already exists.
+2026-12-16 22:54:04.349 CST [19608] STATEMENT:  INSERT INTO formation_handoffs(handoff_id,formation_id,from_step,to_step,run_id,artifact_digest,revision,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+2026-12-16 22:55:54.786 CST [16952] ERROR:  duplicate key value violates unique constraint "project_profile_pkey"
+2026-12-16 22:55:54.786 CST [16952] DETAIL:  Key (project_id, version)=(prj-1, 1) already exists.
+2026-12-16 22:55:54.786 CST [16952] STATEMENT:  INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability) VALUES ($1, $2, $3, $4, $5, $6, $7)
+2026-12-16 22:56:47.865 CST [22972] ERROR:  new row for relation "recovery_fence" violates check constraint "recovery_fence_phase_check"
+2026-12-16 22:56:47.865 CST [22972] DETAIL:  Failing row contains (1, 1, PAUSED, 2026-01-01T00:00:10.000Z, user:op, null).
+2026-12-16 22:56:47.865 CST [22972] STATEMENT:  INSERT INTO recovery_fence(fence_id,installed_epoch,phase,installed_at,actor,reason) VALUES(1,1,$1,$2,$3,NULL)
+2026-12-16 22:57:03.397 CST [21608] ERROR:  BLOCKED
+2026-12-16 22:57:03.397 CST [21608] CONTEXT:  PL/pgSQL function pg_temp_29.block_permit_update() line 1 at RAISE
+2026-12-16 22:57:03.397 CST [21608] STATEMENT:  UPDATE spawn_permits SET state='REVOKED', reason='RECOVERY_EPOCH_SUPERSEDED', ended_at=$1 WHERE state='GRANTED' AND recovery_epoch < $2
+2026-12-16 22:57:04.843 CST [8912] ERROR:  BLOCKED
+2026-12-16 22:57:04.843 CST [8912] CONTEXT:  PL/pgSQL function pg_temp_37.block_permit_update() line 1 at RAISE
+2026-12-16 22:57:04.843 CST [8912] STATEMENT:  UPDATE spawn_permits SET state='REVOKED', reason='RECOVERY_EPOCH_SUPERSEDED', ended_at=$1 WHERE state='GRANTED' AND recovery_epoch < $2
+2026-12-16 22:57:36.937 CST [21452] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:57:44.432 CST [22760] ERROR:  duplicate key value violates unique constraint "release_tier_receipts_pkey"
+2026-12-16 22:57:44.432 CST [22760] DETAIL:  Key (receipt_id)=(receipt-a1) already exists.
+2026-12-16 22:57:44.432 CST [22760] STATEMENT:  INSERT INTO release_tier_receipts(receipt_id,app_id,app_version,release_digest,tier,auto_releasable,environment,data_class,independence,decided_at,actor,document)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+2026-12-16 22:57:46.182 CST [3520] ERROR:  duplicate key value violates unique constraint "release_tier_receipts_pkey"
+2026-12-16 22:57:46.182 CST [3520] DETAIL:  Key (receipt_id)=(receipt-1) already exists.
+2026-12-16 22:57:46.182 CST [3520] STATEMENT:  INSERT INTO release_tier_receipts(receipt_id,app_id,app_version,release_digest,tier,auto_releasable,environment,data_class,independence,decided_at,actor,document)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+2026-12-16 22:59:28.237 CST [23388] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.240 CST [10144] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.242 CST [2240] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.244 CST [15752] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.246 CST [20020] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.248 CST [384] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.251 CST [208] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.253 CST [4500] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.256 CST [8468] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.258 CST [11964] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.261 CST [10840] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:28.264 CST [22260] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:32.636 CST [13572] ERROR:  duplicate key value violates unique constraint "role_evaluation_sets_role_id_scenario_id_key"
+2026-12-16 22:59:32.636 CST [13572] DETAIL:  Key (role_id, scenario_id)=(role-reviewer, scenario-s1) already exists.
+2026-12-16 22:59:32.636 CST [13572] STATEMENT:  INSERT INTO role_evaluation_sets(set_id,role_id,scenario_id,revision,state,locked_at,entries,master_digest,min_pass_rate,min_samples,created_by,created_at,updated_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+2026-12-16 22:59:34.364 CST [7608] ERROR:  duplicate key value violates unique constraint "role_evaluation_sets_role_id_scenario_id_key"
+2026-12-16 22:59:34.364 CST [7608] DETAIL:  Key (role_id, scenario_id)=(role-reviewer, scenario-s1) already exists.
+2026-12-16 22:59:34.364 CST [7608] STATEMENT:  INSERT INTO role_evaluation_sets(set_id,role_id,scenario_id,revision,state,locked_at,entries,master_digest,min_pass_rate,min_samples,created_by,created_at,updated_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+2026-12-16 22:59:34.367 CST [7608] ERROR:  duplicate key value violates unique constraint "role_evaluation_sets_pkey"
+2026-12-16 22:59:34.367 CST [7608] DETAIL:  Key (set_id)=(set-1) already exists.
+2026-12-16 22:59:34.367 CST [7608] STATEMENT:  INSERT INTO role_evaluation_sets(set_id,role_id,scenario_id,revision,state,locked_at,entries,master_digest,min_pass_rate,min_samples,created_by,created_at,updated_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+2026-12-16 22:59:35.911 CST [14872] ERROR:  duplicate key value violates unique constraint "role_evaluation_runs_run_id_key"
+2026-12-16 22:59:35.911 CST [14872] DETAIL:  Key (run_id)=(run-1) already exists.
+2026-12-16 22:59:35.911 CST [14872] STATEMENT:  INSERT INTO role_evaluation_runs(run_id,set_id,set_revision,role_id,scenario_id,samples,pass_rate,verdict,actor,created_at)
+	     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+2026-12-16 22:59:38.367 CST [20080] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 22:59:53.035 CST [22316] ERROR:  duplicate key value violates unique constraint "runs_one_active_per_formation_step"
+2026-12-16 22:59:53.035 CST [22316] DETAIL:  Key (work_id, sqlite_json_extract(body, '$.context.formation.formationId'::text), sqlite_json_extract(body, '$.context.formation.stepId'::text))=(e906596f-63a1-4476-9413-db4e506ccb2a, form-run-01, step-a) already exists.
+2026-12-16 22:59:53.035 CST [22316] STATEMENT:  INSERT INTO runs(run_id,work_id,idempotency_key,dispatched_through,result_body,app_id,app_version,release_digest,plan_digest,state,revision,input_digest,input_body,body,created_at,updated_at)
+	         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+2026-12-16 23:00:13.600 CST [15136] LOG:  checkpoint complete: wrote 7810 buffers (47.7%), wrote 4 SLRU buffers; 0 WAL file(s) added, 89 removed, 0 recycled; write=206.278 s, sync=658.637 s, total=921.313 s; sync files=195287, longest=0.142 s, average=0.004 s; distance=1470959 kB, estimate=1470959 kB; lsn=0/DBB36F08, redo lsn=0/7BCC7DE0
+2026-12-16 23:00:13.615 CST [15136] LOG:  checkpoint starting: wal time
+2026-12-16 23:05:18.648 CST [3556] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:05:18.652 CST [3344] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:05:18.654 CST [4600] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:05:20.007 CST [20532] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:05:20.007 CST [2612] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:05:20.594 CST [21288] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:05:20.594 CST [23264] LOG:  unexpected EOF on client connection with an open transaction
+2026-12-16 23:07:15.347 CST [22552] ERROR:  duplicate key value violates unique constraint "usage_reports_pkey"
+2026-12-16 23:07:15.347 CST [22552] DETAIL:  Key (work_id, source, report_id)=(work-1, worker-receipt, report-1) already exists.
+2026-12-16 23:07:15.347 CST [22552] STATEMENT:  INSERT INTO usage_reports(report_id,tenant_id,project_id,work_id,source,completeness,
+	           payload,payload_digest,reported_at,received_at)
+	         VALUES('report-1','tenant-1','project-1',$1,$2,'COMPLETE','{}','digest-x',
+	           '2026-01-03T00:00:00.000Z','2026-01-03T00:00:01.000Z')
+2026-12-16 23:07:16.024 CST [5604] LOG:  could not reserve shared memory region (addr=0000023B1B540000) for child 000000000000095C: error code 487
+2026-12-16 23:09:19.661 CST [5604] LOG:  received fast shutdown request
+2026-12-16 23:09:19.671 CST [5604] LOG:  aborting any active transactions
+2026-12-16 23:09:19.678 CST [5604] LOG:  background worker "logical replication launcher" (PID 16544) exited with exit code 1
+2026-12-16 23:09:52.875 CST [5604] LOG:  received immediate shutdown request
+2026-12-16 23:09:57.961 CST [5604] LOG:  issuing SIGKILL to recalcitrant children
+2026-12-16 23:09:58.001 CST [5604] LOG:  database system is shut down

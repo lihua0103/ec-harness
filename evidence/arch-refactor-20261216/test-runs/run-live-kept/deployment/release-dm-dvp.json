@@ -1,0 +1,188 @@
+{
+  "clinicalRoles": {
+    "version": "1",
+    "roles": [
+      {
+        "id": "clinical.dbd",
+        "version": "1.0.0",
+        "topics": [
+          "database-design",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.database-design"
+        ],
+        "priority": 100,
+        "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.dm",
+        "version": "1.0.0",
+        "topics": [
+          "review",
+          "data-management"
+        ],
+        "capabilities": [
+          "clinical.review",
+          "clinical.data-management"
+        ],
+        "priority": 100,
+        "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.medical",
+        "version": "1.0.0",
+        "topics": [
+          "medical-review",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.medical-review"
+        ],
+        "priority": 100,
+        "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.pm",
+        "version": "1.0.0",
+        "topics": [
+          "project-management",
+          "delivery"
+        ],
+        "capabilities": [
+          "clinical.project-management"
+        ],
+        "priority": 100,
+        "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      },
+      {
+        "id": "clinical.stats",
+        "version": "1.0.0",
+        "topics": [
+          "analysis",
+          "review"
+        ],
+        "capabilities": [
+          "clinical.statistics",
+          "clinical.review"
+        ],
+        "priority": 100,
+        "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions.",
+        "provider": {
+          "pluginId": "ec-platform-knowledge",
+          "pluginVersion": "0.1.0",
+          "agentVersion": "1.1.0",
+          "manifestDigest": "9f87682a3f25a001c9587726d04457d217b1d4a5a5c57933c29e06aa197dc093"
+        }
+      }
+    ],
+    "requirements": [
+      {
+        "pluginId": "dm-dvp",
+        "id": "clinical.dbd",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "dm-dvp",
+        "id": "clinical.dm",
+        "version": "1.0.0"
+      },
+      {
+        "pluginId": "dm-dvp",
+        "id": "clinical.stats",
+        "version": "1.0.0"
+      }
+    ],
+    "digest": "109f73660345071f940eb61e055dfb8ff4414a03a486e98ebcc7951086b09910"
+  },
+  "descriptor": {
+    "appId": "ec.dvp",
+    "version": "0.3.31",
+    "displayName": "DVP 数据核查计划",
+    "description": "根据方案和公司模板形成或修订数据核查规则、问题清单与测试用例候选。输出需业务复核，不代表已在 EDC 实施或通过 UAT。",
+    "materialRoles": [
+      "研究方案",
+      "DVP 模板",
+      "数据库结构（如有）",
+      "已有规则（可选）"
+    ],
+    "resultTypes": [
+      "DVP 候选工作簿",
+      "规则诊断",
+      "用例候选"
+    ],
+    "knowledgePluginId": "dm-dvp",
+    "clinicalRoleTopicHints": {
+      "dvp_check_sheet": [
+        "review",
+        "data-management"
+      ],
+      "check_rule_sheet": [
+        "review",
+        "data-management"
+      ],
+      "summary_report": [
+        "project-management",
+        "delivery"
+      ]
+    },
+    "defaultScenario": "dvp.produce",
+    "accountability": {
+      "businessOwner": "clinical.dm-lead",
+      "capabilityLimits": [
+        "输入限于研究方案、DVP 模板、数据库结构与已有规则",
+        "输出限于 DVP 候选工作簿、规则诊断、用例候选",
+        "输出为候选，需业务复核；不代表已在 EDC 实施或通过 UAT"
+      ],
+      "acceptanceSamples": [
+        "plugins/dm-dvp/tests/rules.test.ts",
+        "plugins/dm-dvp/tests/cases.test.ts",
+        "plugins/dm-dvp/tests/coverage.test.ts"
+      ]
+    }
+  },
+  "requiredCapabilities": [
+    {
+      "capabilityId": "ec.dvp.develop",
+      "version": "1.0.0"
+    }
+  ],
+  "providers": [
+    {
+      "capabilityId": "ec.dvp.develop",
+      "version": "1.0.0",
+      "pluginId": "ec-clinical-dm-dvp",
+      "pluginVersion": "0.3.31",
+      "artifactDigest": "4ee9dd9a7a61c38b9272e5c7aa1574b01941a5dfdfd2f5acc666e6a66c0c286f",
+      "protocolVersion": "1",
+      "inputSchemaVersion": "1",
+      "outputSchemaVersion": "1",
+      "dependencies": []
+    }
+  ],
+  "runtimeBundleDigest": "e3bff6659568e4aa5ce646439dd10fa13f4e013d230b486d6325995374761be2"
+}

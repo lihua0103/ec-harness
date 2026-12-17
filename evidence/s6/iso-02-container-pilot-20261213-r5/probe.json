@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "ms": 1091,
+  "body": {
+    "kind": "podman",
+    "available": true,
+    "version": "podman version 5.4.2"
+  }
+}

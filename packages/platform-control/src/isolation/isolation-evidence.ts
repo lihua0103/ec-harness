@@ -9,7 +9,7 @@
  *  - Job Object：子进程必须确实在一个 Job 内（探针回报 jobAssigned=true）。junction 与独立进程
  *    都不算沙箱，所以没有 Job 证据一律按未通过。
  *  汇总规则：三项全 ok 才 pass；任一缺探针或判否即整体 fail，缺项在 evidence 里写明缺的是哪项。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 三项隔离证据的封闭名称集合；落库与汇总都按这个顺序。 */
@@ -215,7 +215,7 @@ export const isolationEvidenceFailure = (report: IsolationEvidenceReport): Platf
 /** 单行证据覆盖写：名称不限三项集合，供 ISO-02 试点等扩展证据复用同一张表。
  *  调用方自带事务。副作用：写一行。 */
 export function isolationEvidenceUpsertItem(
-  db: DatabaseSync,
+  db: PgConnection,
   name: string,
   ok: boolean,
   evidence: string,
@@ -229,14 +229,14 @@ export function isolationEvidenceUpsertItem(
 
 /** 把一次汇总写入 isolation_evidence：按 evidence_name 覆盖写，同一项重复取证以最后一次为准。
  *  调用方自带事务。副作用：写三行。 */
-export function isolationEvidenceUpsert(db: DatabaseSync, report: IsolationEvidenceReport): void {
+export function isolationEvidenceUpsert(db: PgConnection, report: IsolationEvidenceReport): void {
   for (const item of report.items) {
     isolationEvidenceUpsertItem(db, item.name, item.ok, item.evidence, item.measuredAt);
   }
 }
 
 /** 读出全部隔离证据，按固定名称顺序；缺项不在结果里，调用方自行判「未取证」。 */
-export function isolationEvidenceList(db: DatabaseSync): IsolationEvidenceItem[] {
+export function isolationEvidenceList(db: PgConnection): IsolationEvidenceItem[] {
   const rows = db.prepare('SELECT evidence_name, ok, evidence, measured_at FROM isolation_evidence').all() as Array<
     Record<string, unknown>
   >;

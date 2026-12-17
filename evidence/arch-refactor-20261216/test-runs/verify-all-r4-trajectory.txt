@@ -1,0 +1,148 @@
+109:✔ IDN-03: an in-flight run stops after its current step, seals artifacts, releases nothing (0.2048ms)
+190:✔ FAL-12: exceeding the retry budget fails as retryable MODEL_GATEWAY_UNAVAILABLE (0.1005ms)
+198:✔ a plan budget beyond the scenario cap is rejected (0.2141ms)
+199:✔ a per-step budget beyond the plan budget is rejected (0.227ms)
+230:✔ token 预算用尽：PROPOSAL_BUDGET_EXCEEDED (0.0773ms)
+233:✔ missing, conflicting, cyclic and version-mismatched providers fail at release time (8.3703ms)
+327:✔ leaseEpoch 小于 1 或 runId/roleRef 缺失时签发无效 (0.3409ms)
+362:✔ token 预算耗尽后停止派发，未派发条目标 TOKEN_BUDGET (5.3033ms)
+428:✔ pre-aborted artifact writes preserve reason and create nothing (36.4739ms)
+459:✔ pre-aborted sealing creates nothing, aborted verification fails, post-commit cancellation keeps history (86.1206ms)
+637:✔ a conversation bound to this application (any release) keeps the entry (0.1879ms)
+668:✔ an aborted old run cannot publish even when transport ignores abort (0.4635ms)
+681:✔ a failed retain is classified into a stable code (unknown/cross-home, released, other) (0.2457ms)
+825:✔ binding carries the real session id and the context release digest (0.4931ms)
+902:✔ P07: dm_viz_methods AbortError during execution retains host cancellation identity (17.8756ms)
+903:✔ P07: dm_viz_methods ASK_ABORTED during execution retains host cancellation identity (15.4929ms)
+934:✔ P07: dm_viz_methods AbortError during execution retains host cancellation identity (11.5294ms)
+935:✔ P07: dm_viz_methods ASK_ABORTED during execution retains host cancellation identity (27.4227ms)
+1017:✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (95.2988ms)
+1018:✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (167.7503ms)
+1055:✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (15.0051ms)
+1056:✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (9.0774ms)
+1273:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:24:45.599Z","engine":"postgresql","enabled":false}
+1274:OK ec.dvp@0.3.31 release=eacfcbdcd134 plan=485fb0b508df [app=0.3.31 cap=ec.dvp.develop@1.0.0 pkg=ec-clinical-dm-dvp@0.3.31]
+1275:OK ec.listing@0.2.12 release=fc8daad04667 plan=9d31c7f9b5cc [app=0.2.12 cap=ec.listing.develop@1.0.0 pkg=ec-clinical-dm-listing@0.2.12]
+1276:OK ec.participants@0.1.10 release=bb24accf9c0c plan=d4e1850306df [app=0.1.10 cap=ec.participants.profile@1.0.0 pkg=ec-clinical-dm-participants@0.1.10]
+1277:OK ec.viz@0.1.10 release=2b0c0f7586d2 plan=bbcbc3feba7d [app=0.1.10 cap=ec.viz.deliver@1.0.0 pkg=ec-clinical-dm-viz@0.1.10]
+1278:OK ec.build@0.1.0 release=b87db53d336b plan=eac397586f56 [app=0.1.0 cap=ec.build.compile@1.0.0 pkg=ec-clinical-edc-build@0.1.0]
+1290:coverage 8/8 managed plugins; 0 pending release blockers
+1297:✔ pending platform plugins are reported in repo mode and block only the release gate (650.9861ms)
+1460:✔ heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe (72.8344ms)
+1471:✔ budget abort tree-kills the whole descendant chain and settles on the direct child close, not a lost grandchild (Windows) (874.6032ms)
+1483:✔ budget abort stops new dispatches, notifies running children, and fails the gate (246.8094ms)
+1484:✔ a budget that never aborts leaves the round untouched — no premature teardown (78.8018ms)
+1547:hint: 28 G0 §3 code(s) not present in code (informational only): ALREADY_TERMINAL, ANSWER_SUBMISSION_UNKNOWN, ARM_COMPARISON_LOCK_MISSING, CANDIDATE_REVISION_CONFLICT, COMPLETION_FACTS_INCOMPLETE, COMPLETION_PROOF_MISSING, CUTOVER_RESTORE_DRILL_REQUIRED, DEFECT_PATTERN_NOT_RECURRING, EDC_ADAPTER_FAMILY_MISMATCH, EDC_ADAPTER_FAMILY_VALUE_UNKNOWN, EDC_ADAPTER_FIELD_INVALID, FINALIZATION_CONFLICT, KNOWLEDGE_REGION_WATERMARK_UNTRUSTED, KNOWLEDGE_RELEASE_UNAVAILABLE, LEDGER_SCOPE_DENIED, ORCHESTRATION_PLAN_DEPTH_EXCEEDED, POINTER_CONFLICT, RECEIPT_CONFLICT, RECOVERY_NOT_PROVEN, RELEASE_SHRINK_BLOCKED, RETRIEVAL_CALL_INVALID, ROUND_ATTESTATION_INCOMPLETE, STALE_INTERACTION, STALE_RECEIPT, TEMPLATE_FORBIDDEN, TRAINING_ROUND_ATTESTATION_INCOMPLETE, VALIDATION_SCOPE_INSUFFICIENT, VALIDATOR_UNAVAILABLE
+1823:[heartbeat] @ec-clinical/platform-control alive 5m ✔88 ✖0
+1824:[heartbeat] @ec-clinical/platform-knowledge alive 5m ✔37 ✖0
+1825:[heartbeat] engine-agnostic storage contract suite (STG-02) alive 5m ✔0 ✖0
+1826:[heartbeat] @ec-clinical/dsh-dm-dvp alive 5m ✔81 ✖0
+1827:[heartbeat] @ec-clinical/dsh-dm-listing alive 5m ✔76 ✖0
+1848:CTL-WR-01  单一写者  PASS  甲持租约（epoch=1）期间乙开库被拒（WRITER_LEASE_HELD）；甲 close 且 TTL 过期后丙以 epoch=2 接管并提交 model_catalog 写入（行数=1）。PG…
+1849:CTL-WR-02  单一写者  PASS  甲持租约（owner=0728LO38149951|27576|793…，epoch=1）期间第二持有者开库被拒（WRITER_LEASE_HELD）；writer_handoffs 行数=0（未新…
+1851:CTL-WR-04  单一写者  PASS  旧写者（epoch 落后）事务写入与直写均被拒（WRITER_LEASE_LOST），model_catalog 行数=0。
+1852:CTL-WR-05  单一写者  PASS  甲（epoch=1）close 后 released_at 已写，乙接管 epoch=2，writer_handoffs 末条 reason=released。
+1863:KNW-IDEM-04  幂等  PASS  第一次撤回成功、第二次撤回不报错（幂等空操作）；knowledge_release_withdrawals 行数=1（不重复），两次台账查询一致=true，发布状态=WITHDRAWN
+1873:KNW-CONC-03  并发  PASS  两进程同 expectedVersion=1 切换：成功=1，RELEASE_VERSION_STALE=1（另一进程报错=[无 | RELEASE_VERSION_STALE]）；指针终值 rel…
+1875:KNW-WR-02  单一写者  PASS  甲关闭后乙接管：writer_lease epoch=2，writer_handoffs 4 条，末条 c75134eb-94a8-43cb-948b-66cd64d11020→c75134eb-9…
+2034:✔ an already-aborted exec signal makes a read tool reject with AbortError at the entry (15.5262ms)
+2035:✔ cancellation after Workbook.open surfaces as an AbortError failure, not a {ok:false} envelope (19.5967ms)
+2041:✔ readInputWorkbook rejects when the signal is already aborted after Workbook.open (13.9789ms)
+2042:✔ parseDvpWorkbook honours an aborted signal after Workbook.open (28.717ms)
+2080:[heartbeat] @ec-clinical/platform-control alive 10m ✔288 ✖0
+2081:[heartbeat] @ec-clinical/platform-knowledge alive 10m ✔71 ✖0
+2082:[heartbeat] @ec-clinical/dsh-dm-listing alive 10m ✔76 ✖0
+2122:✔ duplicate full keys abort with a positive duplicate count (0.3323ms)
+2130:✔ shared strings release only selected cell references; formulas are never evaluated (6.754ms)
+2147:✔ published release binds to the run; retrieval and declared-EDC filter both admit it (2965.876ms)
+2196:✔ an already-aborted exec signal makes a read tool reject with AbortError at the entry (9.4374ms)
+2197:✔ host cancellation inside the action surfaces as an AbortError failure, not a CANCELLED envelope (4.1749ms)
+2198:✔ an ASK_ABORTED-coded error is also promoted to an AbortError tool failure (3.1223ms)
+2219:[heartbeat] @ec-clinical/platform-control alive 15m ✔584 ✖10
+2220:[heartbeat] @ec-clinical/platform-knowledge alive 15m ✔135 ✖0
+2221:[heartbeat] @ec-clinical/platform-control alive 20m ✔807 ✖22
+2222:[heartbeat] @ec-clinical/platform-knowledge alive 20m ✔281 ✖0
+2223:[heartbeat] @ec-clinical/platform-control alive 25m ✔996 ✖26
+2224:[heartbeat] @ec-clinical/platform-knowledge alive 25m ✔351 ✖0
+2225:[heartbeat] @ec-clinical/platform-control alive 30m ✔1090 ✖26
+2226:[heartbeat] @ec-clinical/platform-knowledge alive 30m ✔413 ✖0
+2227:[heartbeat] @ec-clinical/platform-control alive 35m ✔1277 ✖26
+2228:[heartbeat] @ec-clinical/platform-knowledge alive 35m ✔516 ✖6
+2229:[heartbeat] @ec-clinical/platform-control alive 40m ✔1354 ✖26
+2230:[heartbeat] @ec-clinical/platform-knowledge alive 40m ✔549 ✖6
+2292:✔ learningBudgetGate：20% 上限 CAS 扣减与归还 (746.3474ms)
+2427:✔ H04-01：缩减超上限 → RELEASE_SHRINK_BLOCKED；上限内允许 (14450.2977ms)
+2433:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:55:44.687Z","engine":"postgresql","enabled":false}
+2435:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:55:47.747Z","engine":"postgresql","enabled":false}
+2437:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:55:50.399Z","engine":"postgresql","enabled":false}
+2440:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:00.372Z","engine":"postgresql","enabled":false}
+2442:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:12.871Z","engine":"postgresql","enabled":false}
+2443:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:28.264Z","engine":"postgresql","enabled":false}
+2445:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:39.962Z","engine":"postgresql","enabled":false}
+2447:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:56:58.707Z","engine":"postgresql","enabled":false}
+2449:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:57:16.668Z","engine":"postgresql","enabled":false}
+2451:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:57:32.024Z","engine":"postgresql","enabled":false}
+2453:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:57:49.383Z","engine":"postgresql","enabled":false}
+2454:✔ sink 返回确切 reason=BUDGET_EXCEEDED → 死信不计 done、不自动重试；审计 reason 固定；正常 PENDING_ANALYSIS 仍完成 (20221.4258ms)
+2455:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:10.049Z","engine":"postgresql","enabled":false}
+2456:✔ BUDGET_EXCEEDED 死信走 CAS：结算前租约被接管（claim_token 失配）→ 不冒认死信、STALE_CLAIM 审计、不自动重试 (17839.2679ms)
+2457:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:23.682Z","engine":"postgresql","enabled":false}
+2458:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:26.565Z","engine":"postgresql","enabled":false}
+2462:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:36.600Z","engine":"postgresql","enabled":false}
+2463:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:45.360Z","engine":"postgresql","enabled":false}
+2464:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:58:58.146Z","engine":"postgresql","enabled":false}
+2465:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:07.837Z","engine":"postgresql","enabled":false}
+2476:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:16.011Z","engine":"postgresql","enabled":false}
+2477:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:16.420Z","engine":"postgresql","enabled":false}
+2478:✔ a dispatched launch carries a supervision lease that renewal extends (4253.812ms)
+2479:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:19.793Z","engine":"postgresql","enabled":false}
+2480:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:20.218Z","engine":"postgresql","enabled":false}
+2481:{"level":"warn","event":"run_unknown_source","at":"2026-12-16T06:59:20.373Z","source":"launch_lease_expired","runId":"2ff9c7bd-f209-4db0-90be-5be29d23f339","launchId":"worker-2ff9c7bd-f209-4db0-90be-5be29d23f339-2436fb21-bd1c-43b1-87a8-b5be46d1e6bc"}
+2482:{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T06:59:20.377Z","runId":"2ff9c7bd-f209-4db0-90be-5be29d23f339","launchId":"worker-2ff9c7bd-f209-4db0-90be-5be29d23f339-2436fb21-bd1c-43b1-87a8-b5be46d1e6bc","reason":"LAUNCH_LEASE_EXPIRED"}
+2483:{"level":"warn","event":"launch.lease_expired","at":"2026-12-16T06:59:20.419Z","runId":"2ff9c7bd-f209-4db0-90be-5be29d23f339","launchId":"worker-2ff9c7bd-f209-4db0-90be-5be29d23f339-2436fb21-bd1c-43b1-87a8-b5be46d1e6bc"}
+2484:✔ an expired lease reconciles to UNKNOWN rather than silently restarting (3894.6693ms)
+2485:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:25.406Z","engine":"postgresql","enabled":false}
+2486:✔ a live lease is not reconciled and the run stays supervised (5115.8646ms)
+2487:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:28.822Z","engine":"postgresql","enabled":false}
+2488:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:29.384Z","engine":"postgresql","enabled":false}
+2491:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:29.963Z","engine":"postgresql","enabled":false}
+2492:✔ startup reconciliation clears the stale lease and records UNKNOWN (4416.4085ms)
+2516:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:42.319Z","engine":"postgresql","enabled":false}
+2518:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:46.218Z","engine":"postgresql","enabled":false}
+2520:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:50.309Z","engine":"postgresql","enabled":false}
+2522:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:53.799Z","engine":"postgresql","enabled":false}
+2528:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:59:59.551Z","engine":"postgresql","enabled":false}
+2530:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:05.080Z","engine":"postgresql","enabled":false}
+2532:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:09.355Z","engine":"postgresql","enabled":false}
+2534:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:13.628Z","engine":"postgresql","enabled":false}
+2536:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:19.954Z","engine":"postgresql","enabled":false}
+2538:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:23.648Z","engine":"postgresql","enabled":false}
+2540:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:27.359Z","engine":"postgresql","enabled":false}
+2542:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:31.420Z","engine":"postgresql","enabled":false}
+2544:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:37.492Z","engine":"postgresql","enabled":false}
+2546:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:43.322Z","engine":"postgresql","enabled":false}
+2548:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:49.009Z","engine":"postgresql","enabled":false}
+2549:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:49.663Z","engine":"postgresql","enabled":false}
+2551:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:54.847Z","engine":"postgresql","enabled":false}
+2553:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:00:58.190Z","engine":"postgresql","enabled":false}
+2555:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:01.379Z","engine":"postgresql","enabled":false}
+2557:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:05.537Z","engine":"postgresql","enabled":false}
+2558:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:10.275Z","engine":"postgresql","enabled":false}
+2565:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:17.639Z","engine":"postgresql","enabled":false}
+2567:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:21.893Z","engine":"postgresql","enabled":false}
+2569:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:25.572Z","engine":"postgresql","enabled":false}
+2571:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:29.395Z","engine":"postgresql","enabled":false}
+2573:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:33.240Z","engine":"postgresql","enabled":false}
+2575:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:36.507Z","engine":"postgresql","enabled":false}
+2577:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:40.059Z","engine":"postgresql","enabled":false}
+2579:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:43.169Z","engine":"postgresql","enabled":false}
+2580:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:46.181Z","engine":"postgresql","enabled":false}
+2581:✔ catalog registration is idempotent, audited, and rejects a bundle outside the release (6109.3854ms)
+2582:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:49.780Z","engine":"postgresql","enabled":false}
+2584:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:53.012Z","engine":"postgresql","enabled":false}
+2586:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:01:56.552Z","engine":"postgresql","enabled":false}
+2608:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:08.331Z","engine":"postgresql","enabled":false}
+2627:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:19.099Z","engine":"postgresql","enabled":false}
+2629:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:25.067Z","engine":"postgresql","enabled":false}
+2631:{"level":"info","event":"writer_lease_startup","at":"2026-12-16T07:02:31.281Z","engine":"postgresql","enabled":false}
+2639:[isolated-pg] host lease released run=a3498ca63cd7

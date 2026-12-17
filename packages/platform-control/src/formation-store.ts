@@ -2,7 +2,7 @@
  *  formation_handoffs 四张表的读写。每步同一时刻至多一个活动 attempt 的互斥由
  *  formation_step_claims 的主键表达：认领成功即插一行，RUNNING 与 UNKNOWN 都算占用，
  *  按证据处置后才释放。全部函数收 db 参数，供 PlatformStore 一行委托；多语句方法不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { PlatformError } from './registry.js';
 import type { Principal } from './policy.js';
 
@@ -191,11 +191,15 @@ const decodeFormationRow = (row: Record<string, unknown>): FormationRecord => ({
  *  的库没有这些列，按库内已有列裁剪（升级后存量行按建表缺省读回）。步骤行同理按 formation_steps
  *  已有列裁剪，级别列缺失时只是不写该列。
  *  不自带事务。副作用：formations 插一行、formation_steps 插 steps.length 行。 */
-export function formationInsert(db: DatabaseSync, formation: FormationRecord, steps: readonly FormationStepRecord[]): void {
-  const columns = db.prepare('PRAGMA table_info(formations)').all() as Array<{ name: string }>;
-  const present = new Set(columns.map((column) => column.name));
-  const stepColumns = (db.prepare('PRAGMA table_info(formation_steps)').all() as Array<{ name: string }>)
-    .map((column) => column.name);
+export function formationInsert(db: PgConnection, formation: FormationRecord, steps: readonly FormationStepRecord[]): void {
+  // PG 无 PRAGMA：按库内已有列裁剪走 information_schema（同 formation-decision.ts 的 tableColumns）。
+  const tableColumns = (table: string): string[] =>
+    (
+      db.prepare('SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? ORDER BY ordinal_position')
+        .all(table) as Array<{ column_name: string }>
+    ).map((row) => String(row.column_name));
+  const present = new Set(tableColumns('formations'));
+  const stepColumns = tableColumns('formation_steps');
   const values = ([
     ['formation_id', formation.formationId],
     ['work_id', formation.workId],
@@ -246,14 +250,14 @@ export function formationInsert(db: DatabaseSync, formation: FormationRecord, st
 }
 
 /** 读取队形与全部步骤（步骤按 position 升序）；队形不存在返回 undefined。只读。 */
-export function formationGet(db: DatabaseSync, formationId: string): FormationSnapshot | undefined {
+export function formationGet(db: PgConnection, formationId: string): FormationSnapshot | undefined {
   const row = db.prepare('SELECT * FROM formations WHERE formation_id=?').get(formationId);
   if (!row) return undefined;
   return { formation: decodeFormationRow(row), steps: formationStepsList(db, formationId) };
 }
 
 /** 某 Work 的最新一个队形（创建时间倒序取一个，同刻按 formation_id 稳定排序）；没有返回 undefined。只读。 */
-export function formationLatestByWork(db: DatabaseSync, workId: string): FormationSnapshot | undefined {
+export function formationLatestByWork(db: PgConnection, workId: string): FormationSnapshot | undefined {
   const row = db
     .prepare('SELECT * FROM formations WHERE work_id=? ORDER BY created_at DESC, formation_id DESC LIMIT 1')
     .get(workId);
@@ -263,7 +267,7 @@ export function formationLatestByWork(db: DatabaseSync, workId: string): Formati
 
 /** 仍有至少一步处于非终态（PENDING/RUNNING/UNKNOWN）的队形，按创建时间升序。只读。
  *  终态集合与 formation-executor 的 TERMINAL_STEP_STATES 同域：DONE/FAILED/CANCELLED/SKIPPED/DEGRADED。 */
-export function formationListActive(db: DatabaseSync): FormationSnapshot[] {
+export function formationListActive(db: PgConnection): FormationSnapshot[] {
   const placeholders = NON_TERMINAL_STEP_STATES.map((state) => `'${state}'`).join(',');
   const rows = db
     .prepare(
@@ -280,14 +284,14 @@ export function formationListActive(db: DatabaseSync): FormationSnapshot[] {
  *  该 (formation_id, step_id)）同样返回 false 且零写入。成功同时把步骤置 RUNNING、
  *  active_run_id 记 runId、attempts 加一并更新 updated_at。不自带事务。
  *  副作用：成功时 claims 插一行、steps 改一行；失败时零写入。 */
-export function formationStepClaim(db: DatabaseSync, formationId: string, stepId: string, runId: string): boolean {
+export function formationStepClaim(db: PgConnection, formationId: string, stepId: string, runId: string): boolean {
   const stepExists = db
     .prepare('SELECT 1 AS one FROM formation_steps WHERE formation_id=? AND step_id=?')
     .get(formationId, stepId);
   if (!stepExists) return false;
   const claimedAt = new Date().toISOString();
   const result = db
-    .prepare('INSERT OR IGNORE INTO formation_step_claims(formation_id,step_id,run_id,claimed_at) VALUES(?,?,?,?)')
+    .prepare('INSERT INTO formation_step_claims(formation_id,step_id,run_id,claimed_at) VALUES(?,?,?,?) ON CONFLICT (formation_id, step_id) DO NOTHING')
     .run(formationId, stepId, runId, claimedAt);
   if (Number(result.changes) === 0) return false;
   db.prepare(
@@ -299,7 +303,7 @@ export function formationStepClaim(db: DatabaseSync, formationId: string, stepId
 /** 释放步骤槽位：仅当 claims 行的 run_id 与传入一致才删除（旧 runId 晚到不释放、返回 false）。
  *  成功时顺带清掉步骤上的 active_run_id；状态本身由 formationStepUpdate 按处置证据改。
  *  不自带事务。副作用：成功时 claims 删一行、steps 改一行 active_run_id；失败时零写入。 */
-export function formationStepRelease(db: DatabaseSync, formationId: string, stepId: string, runId: string): boolean {
+export function formationStepRelease(db: PgConnection, formationId: string, stepId: string, runId: string): boolean {
   const result = db
     .prepare('DELETE FROM formation_step_claims WHERE formation_id=? AND step_id=? AND run_id=?')
     .run(formationId, stepId, runId);
@@ -309,10 +313,54 @@ export function formationStepRelease(db: DatabaseSync, formationId: string, step
   return true;
 }
 
+/** IDN-03：队形头行状态回写。formations.state 是开放字符串（无 schema 变更）；STOPPED 是撤权
+ *  封存的终态语义——重新授权后不自动恢复，只由显式重建队形打开。返回是否命中一行。
+ *  不自带事务。副作用：至多改一行。 */
+export function formationStateUpdate(db: PgConnection, formationId: string, state: string): boolean {
+  const result = db
+    .prepare('UPDATE formations SET state=?, updated_at=? WHERE formation_id=?')
+    .run(state, new Date().toISOString(), formationId);
+  return Number(result.changes) === 1;
+}
+
+/** IDN-03：把仍处 QUEUED 的 Run 取消为 CANCELLED（最小路径，专供队形停编排例程；完整取消流程
+ *  仍走控制面 cancelRun）。带 revision 护栏并写 run_events 留痕；非 QUEUED（已派发或已终态）
+ *  一律不动，返回 false。不自带事务。副作用：至多改 runs 一行、插 run_events 一行。 */
+export function runStateCancel(db: PgConnection, runId: string, actor: string): boolean {
+  const row = db.prepare('SELECT revision, body FROM runs WHERE run_id=?').get(runId) as
+    | { revision: unknown; body: unknown }
+    | undefined;
+  if (row === undefined) return false;
+  const record = JSON.parse(String(row.body)) as {
+    snapshot?: { state?: string; cancelRequested?: boolean; reason?: string };
+  };
+  const snapshot = record.snapshot;
+  if (snapshot === undefined || snapshot.state !== 'QUEUED') return false;
+  const nextRevision = Number(row.revision) + 1;
+  const next = {
+    ...record,
+    snapshot: {
+      ...snapshot,
+      state: 'CANCELLED' as const,
+      cancelRequested: true,
+      reason: 'FORMATION_STOPPED_ACCESS_REVOKED',
+      revision: nextRevision,
+    },
+  };
+  const at = new Date().toISOString();
+  const update = db
+    .prepare('UPDATE runs SET state=?, revision=?, body=?, updated_at=? WHERE run_id=? AND revision=?')
+    .run('CANCELLED', nextRevision, JSON.stringify(next), at, runId, Number(row.revision));
+  if (Number(update.changes) !== 1) return false;
+  db.prepare('INSERT INTO run_events(run_id,revision,event,actor,created_at) VALUES(?,?,?,?,?)')
+    .run(runId, nextRevision, JSON.stringify({ type: 'cancel' }), actor, at);
+  return true;
+}
+
 /** 更新步骤的可达字段（state / active_run_id / 输入输出修订 / 降级目标 / 升级级别 / 尝试数），
  *  updated_at 必带。
  *  返回是否命中一行（步骤不存在返回 false）。不自带事务。副作用：至多改一行。 */
-export function formationStepUpdate(db: DatabaseSync, formationId: string, stepId: string, patch: FormationStepPatch): boolean {
+export function formationStepUpdate(db: PgConnection, formationId: string, stepId: string, patch: FormationStepPatch): boolean {
   const values: Array<string | number | null> = [];
   const sets: string[] = [];
   for (const entry of PATCH_COLUMNS) {
@@ -329,7 +377,7 @@ export function formationStepUpdate(db: DatabaseSync, formationId: string, stepI
 }
 
 /** 某队形的全部步骤，按 position 升序（同位次按 step_id 稳定排序）；没有返回空数组。只读。 */
-export function formationStepsList(db: DatabaseSync, formationId: string): FormationStepRecord[] {
+export function formationStepsList(db: PgConnection, formationId: string): FormationStepRecord[] {
   const rows = db.prepare('SELECT * FROM formation_steps WHERE formation_id=? ORDER BY position, step_id')
     .all(formationId);
   return rows.map((row) => decodeStepRow(row));
@@ -337,7 +385,7 @@ export function formationStepsList(db: DatabaseSync, formationId: string): Forma
 
 /** 追加一次交接记录；(formation_id, from_step, to_step, revision) 重复由 UNIQUE 当场拒绝
  *  （原始 SqliteError 向上抛）。不自带事务。副作用：插一行。 */
-export function formationHandoffAppend(db: DatabaseSync, handoff: FormationHandoffRecord): void {
+export function formationHandoffAppend(db: PgConnection, handoff: FormationHandoffRecord): void {
   db.prepare(
     'INSERT INTO formation_handoffs(handoff_id,formation_id,from_step,to_step,run_id,artifact_digest,revision,created_at) VALUES(?,?,?,?,?,?,?,?)',
   ).run(

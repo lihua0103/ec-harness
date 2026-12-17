@@ -23,12 +23,12 @@ const KNOWLEDGE_SQL = path.join(repoRoot, 'packages', 'platform-knowledge', 'pg'
 const CONTROL_IDENTITY = path.join(repoRoot, 'packages', 'platform-control', 'pg', 'identity.sql');
 const KNOWLEDGE_IDENTITY = path.join(repoRoot, 'packages', 'platform-knowledge', 'pg', 'identity.sql');
 
-// 控制面 84 张表（packages/platform-control/pg/control-schema.sql 的 CREATE TABLE 全量；
+// 控制面 86 张表（packages/platform-control/pg/control-schema.sql 的 CREATE TABLE 全量；
 // 与 registry.mjs control 登记、app.rls_ledger 台账三方同集合）。
 const CONTROL_TABLES = [
   'app_default_releases', 'app_releases', 'artifact_provenance', 'audit_events', 'autonomy_audit_events',
   'autonomy_overrides', 'context_budgets', 'decision_audit', 'decision_packages', 'decision_policies',
-  'decision_policy', 'delivery_fact_records', 'delivery_facts', 'delivery_packages', 'delivery_reviews',
+  'decision_policy', 'defect_ledger', 'delivery_fact_records', 'delivery_facts', 'delivery_packages', 'delivery_reviews',
   'dispatch_claims', 'evaluation_runs', 'evaluation_sets', 'execution_domains', 'external_handoffs',
   'fault_catalog', 'finding_answers', 'formation_declaration', 'formation_handoffs', 'formation_step_attempts',
   'formation_step_claims', 'formation_steps', 'formations', 'global_stop', 'idempotency_records',
@@ -36,7 +36,8 @@ const CONTROL_TABLES = [
   'knowledge_usage_outbox', 'launch_attempts', 'launch_exit_evidence', 'learning_episodes',
   'membership_channel_events', 'model_approvals', 'model_catalog', 'model_health', 'model_preferences',
   'orchestration_plans', 'outbox_messages', 'peer_review_runs', 'project_experience_ledgers', 'project_profile',
-  'project_workspaces', 'projects', 'readiness_observations', 'ready_conditions', 'recovery_fence',
+  'project_workspaces', 'projects', 'readiness_observations', 'ready_conditions', 'recall_requests',
+  'recovery_fence',
   'recovery_fence_events', 'release_approvals', 'release_default_pointer', 'release_tier_receipts',
   'role_evaluation_runs', 'role_evaluation_sets', 'role_model_routing', 'run_artifacts', 'run_clinical_judgments',
   'run_command_outbox', 'run_events', 'run_findings', 'run_inputs', 'run_interactions', 'run_read_receipts', 'runs',
@@ -298,7 +299,7 @@ function main() {
   checkCrossTenantPrimaryKey(KNOWLEDGE_DB);
   checkOpsCrossTenant(KNOWLEDGE_DB, '知识包');
   checkWriterBoundary(CONTROL_DB, KNOWLEDGE_DB);
-  checkIdentity(CONTROL_DB, 'platform-control', 8);
+  checkIdentity(CONTROL_DB, 'platform-control', 11);
   checkIdentity(KNOWLEDGE_DB, 'platform-knowledge', 20);
 
   const failed = results.filter((item) => !item.pass);

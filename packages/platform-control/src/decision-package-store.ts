@@ -1,7 +1,7 @@
 /** 决定包的持久化（decision-package-store）：decision_packages 一张表的读写。document 列存
  *  决定包的规范化 JSON 字符串，模块不解释其内容；到期查询只认 PENDING/ESCALATED。
  *  全部函数收 db 参数，供 PlatformStore 一行委托；多语句方法不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { PlatformError } from './registry.js';
 
 /** 决定包状态的封闭枚举；只有 PENDING/ESCALATED 算未决。 */
@@ -56,7 +56,7 @@ const decodeRow = (row: Record<string, unknown>): DecisionPackageRecord => ({
 });
 
 /** 插入一条决定包；package_id 重复由主键当场拒绝。不自带事务。副作用：插一行。 */
-export function decisionPackageInsert(db: DatabaseSync, record: DecisionPackageRecord): void {
+export function decisionPackageInsert(db: PgConnection, record: DecisionPackageRecord): void {
   db.prepare(
     `INSERT INTO decision_packages(package_id,run_id,work_id,scenario_id,subject,status,level,valid_until,document,created_at,updated_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -67,14 +67,14 @@ export function decisionPackageInsert(db: DatabaseSync, record: DecisionPackageR
 }
 
 /** 按 package_id 读取一条决定包；不存在返回 undefined。只读。 */
-export function decisionPackageGet(db: DatabaseSync, packageId: string): DecisionPackageRecord | undefined {
+export function decisionPackageGet(db: PgConnection, packageId: string): DecisionPackageRecord | undefined {
   const row = db.prepare('SELECT * FROM decision_packages WHERE package_id=?').get(packageId);
   return row ? decodeRow(row) : undefined;
 }
 
 /** 按 package_id 整体更新 status/level/valid_until/document/updated_at；返回是否命中一行，
  *  不存在返回 false 且零写入。不自带事务。副作用：至多改一行。 */
-export function decisionPackageSave(db: DatabaseSync, record: DecisionPackageRecord): boolean {
+export function decisionPackageSave(db: PgConnection, record: DecisionPackageRecord): boolean {
   const result = db.prepare(
     'UPDATE decision_packages SET status=?, level=?, valid_until=?, document=?, updated_at=? WHERE package_id=?',
   ).run(record.status, record.level, record.validUntil, record.document, record.updatedAt, record.packageId);
@@ -83,7 +83,7 @@ export function decisionPackageSave(db: DatabaseSync, record: DecisionPackageRec
 
 /** 列出已到期且未决（PENDING/ESCALATED）的决定包，按 valid_until 升序、package_id 稳定排序；
  *  最多 limit 条，没有返回空数组。只读。 */
-export function decisionPackageDue(db: DatabaseSync, now: string, limit: number): DecisionPackageRecord[] {
+export function decisionPackageDue(db: PgConnection, now: string, limit: number): DecisionPackageRecord[] {
   const rows = db.prepare(
     "SELECT * FROM decision_packages WHERE status IN ('PENDING','ESCALATED') AND valid_until<=? ORDER BY valid_until, package_id LIMIT ?",
   ).all(now, limit);
@@ -95,7 +95,7 @@ export function decisionPackageDue(db: DatabaseSync, now: string, limit: number)
  *  行未决但状态或层级已被别人改过抛 DECISION_PACKAGE_CHANGED（调用方刷新后重试）。
  *  valid_until/document/updated_at 与 decisionPackageSave 同口径整列覆盖。不自带事务。副作用：至多改一行。 */
 export function decisionPackageCompareAndSave(
-  db: DatabaseSync,
+  db: PgConnection,
   record: DecisionPackageRecord,
   expected: { status: DecisionPackageStatus; level: number },
 ): 'SAVED' {
@@ -118,7 +118,7 @@ export function decisionPackageCompareAndSave(
  *  package_id 键集排序；after 为上一页最后一行（updated_at 与 packageId），null 表示从头读。
  *  不设 valid_until 的包也参与（到期与否由内核判），最多 limit 条。只读。 */
 export function decisionPackageDueOpen(
-  db: DatabaseSync,
+  db: PgConnection,
   staleBefore: string,
   after: { updatedAt: string; packageId: string } | null,
   limit: number,
@@ -137,14 +137,14 @@ export function decisionPackageDueOpen(
 }
 
 /** 某 Run 的全部决定包，按 created_at、package_id 升序；没有返回空数组。只读。 */
-export function decisionPackageListByRun(db: DatabaseSync, runId: string): DecisionPackageRecord[] {
+export function decisionPackageListByRun(db: PgConnection, runId: string): DecisionPackageRecord[] {
   const rows = db.prepare('SELECT * FROM decision_packages WHERE run_id=? ORDER BY created_at, package_id')
     .all(runId);
   return rows.map((row) => decodeRow(row));
 }
 
 /** 全部未决（PENDING/ESCALATED）决定包，按 created_at、package_id 升序；没有返回空数组。只读。 */
-export function decisionPackageListOpen(db: DatabaseSync): DecisionPackageRecord[] {
+export function decisionPackageListOpen(db: PgConnection): DecisionPackageRecord[] {
   const rows = db.prepare(
     "SELECT * FROM decision_packages WHERE status IN ('PENDING','ESCALATED') ORDER BY created_at, package_id",
   ).all();
@@ -175,9 +175,14 @@ const QUERY_LIMIT_MAX = 200;
 /** 未决的 SQL 片段，与模块顶部「只有 PENDING/ESCALATED 算未决」一致。 */
 const OPEN_STATUS_CLAUSE = "status IN ('PENDING','ESCALATED')";
 
-/** 候选人匹配：document 不是合法 JSON 时 json_each 收到 NULL，等价于没有候选人。 */
-const ASSIGNEE_CLAUSE = "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(decision_packages.document)"
-  + " THEN decision_packages.document END,'$.routing.assignees') WHERE json_each.value=?)";
+/** 候选人匹配：document 不是合法 JSON、或 routing.assignees 不是数组时等价于没有候选人。
+ *  SQLite 的 json_valid/json_each 在 PG 侧用 pg_input_is_valid + jsonb_array_elements_text 表达；
+ *  嵌套 CASE 保证非法 JSON 不会被强转。 */
+const ASSIGNEE_CLAUSE = 'EXISTS (SELECT 1 FROM jsonb_array_elements_text('
+  + "CASE WHEN pg_input_is_valid(decision_packages.document,'jsonb')"
+  + " THEN CASE WHEN jsonb_typeof(decision_packages.document::jsonb->'routing'->'assignees')='array'"
+  + " THEN decision_packages.document::jsonb->'routing'->'assignees' END END) AS t(assignee)"
+  + ' WHERE assignee=?)';
 
 /** 窗口校验：limit 必须 1..200、offset 必须 ≥ 0 的整数，越界以字段名报错。 */
 function assertQueryWindow(limit: number, offset: number): void {
@@ -216,7 +221,7 @@ function queryFilter(query: DecisionPackageQuery): { where: string; params: (str
 
 /** 共用的一页读取：同一份条件先数总数再取当页，两者之间不加锁、不自带事务。只读。 */
 function queryPage(
-  db: DatabaseSync,
+  db: PgConnection,
   query: DecisionPackageQuery,
   orderBy: string,
 ): DecisionPackagePage {
@@ -233,7 +238,7 @@ function queryPage(
 /** 按 run/work/status/assignee 组合筛选并分页，条件之间是 AND；排序 created_at 降序、package_id
  *  升序，total 是过滤后、窗口前的命中总数。limit 1..200、offset ≥ 0，越界抛
  *  DECISION_PACKAGE_QUERY_INVALID（message 为越界字段名）。只读。 */
-export function decisionPackageQuery(db: DatabaseSync, query: DecisionPackageQuery): DecisionPackagePage {
+export function decisionPackageQuery(db: PgConnection, query: DecisionPackageQuery): DecisionPackagePage {
   return queryPage(db, query, 'created_at DESC, package_id ASC');
 }
 
@@ -241,7 +246,7 @@ export function decisionPackageQuery(db: DatabaseSync, query: DecisionPackageQue
  *  package_id 升序（最早到期在前，valid_until 为 null 的按 SQLite 升序排在最前）；窗口规则与
  *  total 语义同 decisionPackageQuery。只读。 */
 export function decisionPackageListForAssignee(
-  db: DatabaseSync,
+  db: PgConnection,
   assignee: string,
   limit: number,
   offset: number,

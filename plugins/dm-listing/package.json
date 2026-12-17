@@ -33,7 +33,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node ../../scripts/lib/run-tests-with-d-tmp.mjs tsx --test tests/*.test.ts",
     "verify": "node scripts/verify.mjs",
     "release:candidate": "node scripts/release.mjs",
     "review:demo": "node --import tsx scripts/review.ts --demo"
@@ -63,6 +63,7 @@
     "@deepseek-ai/dsh-user-questions": "link:../../upstream/deepseek-harness-git/packages/interaction/user-questions",
     "@ec-clinical/platform-knowledge": "link:../../packages/platform-knowledge",
     "@ec-clinical/platform-workbook": "link:../../packages/platform-workbook",
+    "@ec-clinical/plugin-client-common": "link:../../packages/plugin-client-common",
     "@types/node": "22.20.1",
     "@types/react": "~19.3.2",
     "@types/yauzl": "2.10.3",

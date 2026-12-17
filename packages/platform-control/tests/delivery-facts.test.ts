@@ -3,17 +3,18 @@
  *  「QC/UAT 通过、临床批准未提交、受众发布未录」这个组合能表示且视图无总体结论字段；
  *  非法取值被拒且零写入；写一轴不动其他轴；历史逐条追加；包不存在；路由匹配与透传
  *  （最小 node:http 适配层，只做协议转换）。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { DeliveryPackageState } from '../src/store.js';
 import { typedErrorCodeStatus } from '../src/http-error-status.js';
 import { applyDeliveryFactsSchema } from '../src/delivery/delivery-facts-schema.js';
 import { deliveryFactHistory, deliveryFactsOf } from '../src/delivery/delivery-facts-store.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   createDeliveryFactsService,
   type DeliveryFactsService,
@@ -30,14 +31,14 @@ const isPlatformError = (code: string) => (error: unknown) =>
 
 /** 一套内存库 + 两个合成交付包 + 服务；now 每次调用前进一秒，鉴权记下被请求的动作。
  *  states 覆盖各包状态（缺省 SEALED），终态包用来验证写入门禁。 */
-const openService = (states: Record<string, DeliveryPackageState> = {}): {
+const openService = (t: TestContext, states: Record<string, DeliveryPackageState> = {}): {
   service: DeliveryFactsService;
-  db: DatabaseSync;
+  db: PgConnection;
   actions: string[];
   setState(packageId: string, state: DeliveryPackageState): void;
   close(): void;
 } => {
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   applyDeliveryFactsSchema(db);
   const packages = new Map<string, DeliveryPackageState>([
     ['pkg-1', states['pkg-1'] ?? 'SEALED'],
@@ -61,12 +62,12 @@ const openService = (states: Record<string, DeliveryPackageState> = {}): {
     db,
     actions,
     setState: (packageId, state) => packages.set(packageId, state),
-    close: () => db.close(),
+    close: () => closeFixtureDb(db),
   };
 };
 
-test('四轴各自录入后分别查询，四轴各是各的值', () => {
-  const opened = openService();
+test('四轴各自录入后分别查询，四轴各是各的值', (t) => {
+  const opened = openService(t);
   try {
     opened.service.record('pkg-1', 'knowledgeState', { state: 'ACTIVE' }, principal);
     opened.service.record('pkg-1', 'audienceRelease', { released: true, revision: 3 }, principal);
@@ -93,8 +94,8 @@ test('四轴各自录入后分别查询，四轴各是各的值', () => {
   }
 });
 
-test('只录一轴时其余三轴缺省，完备性只对已录轴为 true', () => {
-  const opened = openService();
+test('只录一轴时其余三轴缺省，完备性只对已录轴为 true', (t) => {
+  const opened = openService(t);
   try {
     opened.service.record('pkg-1', 'qcUat', { state: 'PASSED' }, principal);
     const view = opened.service.factsOf('pkg-1', principal);
@@ -113,8 +114,8 @@ test('只录一轴时其余三轴缺省，完备性只对已录轴为 true', () 
   }
 });
 
-test('QC/UAT 通过、临床批准未提交、受众发布未录可表示，且视图没有总体结论字段', () => {
-  const opened = openService();
+test('QC/UAT 通过、临床批准未提交、受众发布未录可表示，且视图没有总体结论字段', (t) => {
+  const opened = openService(t);
   try {
     opened.service.record('pkg-1', 'qcUat', { state: 'PASSED', evidenceRef: 'qa:run-1' }, principal);
     opened.service.record('pkg-1', 'clinicalApproval', { state: 'NOT_SUBMITTED' }, principal);
@@ -134,8 +135,8 @@ test('QC/UAT 通过、临床批准未提交、受众发布未录可表示，且�
   }
 });
 
-test('非法取值被拒且零写入', () => {
-  const opened = openService();
+test('非法取值被拒且零写入', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.record('pkg-1', 'qcUat', { state: 'MAYBE' }, principal),
@@ -168,8 +169,8 @@ test('非法取值被拒且零写入', () => {
   }
 });
 
-test('写一个轴不读取也不改动其他轴', () => {
-  const opened = openService();
+test('写一个轴不读取也不改动其他轴', (t) => {
+  const opened = openService(t);
   try {
     opened.service.record('pkg-1', 'knowledgeState', { state: 'ACTIVE' }, principal);
     opened.service.record('pkg-1', 'qcUat', { state: 'FAILED' }, principal);
@@ -189,8 +190,8 @@ test('写一个轴不读取也不改动其他轴', () => {
   }
 });
 
-test('历史逐条追加，序号在同一包同一轴内从 1 递增', () => {
-  const opened = openService();
+test('历史逐条追加，序号在同一包同一轴内从 1 递增', (t) => {
+  const opened = openService(t);
   try {
     const first = opened.service.record('pkg-1', 'knowledgeState', { state: 'CANDIDATE' }, principal);
     const second = opened.service.record('pkg-1', 'knowledgeState', { state: 'ACTIVE', note: '放行' }, principal);
@@ -218,8 +219,8 @@ test('历史逐条追加，序号在同一包同一轴内从 1 递增', () => {
   }
 });
 
-test('包不存在：读与写都抛 DELIVERY_PACKAGE_NOT_FOUND 且零写入', () => {
-  const opened = openService();
+test('包不存在：读与写都抛 DELIVERY_PACKAGE_NOT_FOUND 且零写入', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.factsOf('pkg-missing', principal),
@@ -236,8 +237,8 @@ test('包不存在：读与写都抛 DELIVERY_PACKAGE_NOT_FOUND 且零写入', (
   }
 });
 
-test('按轴与状态列包：只列该轴该状态的包，分页总数是窗口前命中数', () => {
-  const opened = openService();
+test('按轴与状态列包：只列该轴该状态的包，分页总数是窗口前命中数', (t) => {
+  const opened = openService(t);
   try {
     opened.service.record('pkg-1', 'qcUat', { state: 'PASSED' }, principal);
     opened.service.record('pkg-2', 'qcUat', { state: 'PASSED' }, principal);
@@ -265,9 +266,9 @@ test('按轴与状态列包：只列该轴该状态的包，分页总数是窗�
   }
 });
 
-test('撤回或已替代的包拒绝写入四轴事实，读取照常', () => {
+test('撤回或已替代的包拒绝写入四轴事实，读取照常', (t) => {
   for (const state of ['WITHDRAWN', 'SUPERSEDED'] as const) {
-    const opened = openService({ 'pkg-1': state });
+    const opened = openService(t, { 'pkg-1': state });
     try {
       // 终态包写任何一轴都被拒，且零写入。
       assert.throws(
@@ -288,8 +289,8 @@ test('撤回或已替代的包拒绝写入四轴事实，读取照常', () => {
   }
 });
 
-test('终态包的历史事实仍可读，只是不能再写', () => {
-  const opened = openService();
+test('终态包的历史事实仍可读，只是不能再写', (t) => {
+  const opened = openService(t);
   try {
     opened.service.record('pkg-1', 'knowledgeState', { state: 'ACTIVE' }, principal);
     // 包被撤回后，已录的轴仍可读；再写才被拒。
@@ -306,8 +307,8 @@ test('终态包的历史事实仍可读，只是不能再写', () => {
   }
 });
 
-test('byAxis 的状态按该轴枚举校验，非法状态报 DELIVERY_FACT_INVALID', () => {
-  const opened = openService();
+test('byAxis 的状态按该轴枚举校验，非法状态报 DELIVERY_FACT_INVALID', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.byAxis('qcUat', 'ACTIVE', principal),
@@ -333,7 +334,7 @@ test('byAxis 的状态按该轴枚举校验，非法状态报 DELIVERY_FACT_INVA
   }
 });
 
-test('matchDeliveryFactsRoute：方法与路径分段决定 op，非本路由返回 null', () => {
+test('matchDeliveryFactsRoute：方法与路径分段决定 op，非本路由返回 null', (t) => {
   assert.deepEqual(
     matchDeliveryFactsRoute('GET', ['api', 'delivery-packages', 'pkg-1', 'facts']),
     { op: 'facts.get', params: { packageId: 'pkg-1' } },
@@ -407,7 +408,7 @@ const call = async (api: { url: string }, method: string, path: string, body?: u
 };
 
 test('路由透传：PUT 分轴录入、GET 四轴视图、GET 按轴列包，错误按例外表映射', async (t) => {
-  const opened = openService();
+  const opened = openService(t);
   const api = await startAdapter(opened.service);
   t.after(async () => {
     await api.close();

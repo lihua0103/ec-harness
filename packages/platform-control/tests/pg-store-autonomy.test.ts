@@ -1,10 +1,9 @@
-/** pg/store/autonomy-attempts 合同测试：连真实 PostgreSQL（测试库 ecpgaut_test），
- *  每个用例前重建库并应用 control-schema.sql。覆盖自治/编排 15 个与 attempt/租约 11 个方法。 */
+/** pg/store/autonomy-attempts 合同测试：连隔离器本轮应用库的本例专属 schema，
+ *  覆盖自治/编排 15 个与 attempt/租约 11 个方法。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   activeRunCountForProject, activeRunForWork, attemptClearLease, attemptExitProven, attemptGet,
   attemptHeartbeat, attemptInsert, attemptSetExitProven, attemptSetLease, attemptSetProcess,
@@ -16,33 +15,9 @@ import {
 import type { LaunchAttempt, ProjectLedgerRecord, RunRecord } from '../src/store.js';
 import type { OrchestrationPlanRecord } from '../src/orchestration-plan-store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgaut_test';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const NOW = '2026-01-01T00:00:00.000Z';
 
 let conn: PgConnection;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const attempt = (launchId: string, overrides: Partial<LaunchAttempt> = {}): LaunchAttempt => ({
   launchId,
@@ -88,8 +63,7 @@ const runRecord = (runId: string, state: string, workId: string | null): RunReco
 } as RunRecord);
 
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'autonomy'));
 });
 
 after(() => {

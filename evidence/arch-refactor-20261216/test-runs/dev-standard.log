@@ -1,0 +1,37 @@
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+EXIT=0

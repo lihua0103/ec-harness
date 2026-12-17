@@ -1,0 +1,17 @@
+✔ C1/C2/C3 配置面：合法形状收下，非法形状拒绝 (9.6198ms)
+✔ C1：控制身份可写的目录被守卫识别；ACL 拒写后通过 (903.0163ms)
+✔ C2：出网白名单按补丁声明主机校验，未列出即拒绝 (1.1987ms)
+✔ C3：短时凭据租约按环境变量与 TTL 解析；缺失即拒绝 (0.9053ms)
+✔ C1 派发级：workspaceAclGuard 下控制身份可写的目录在 spawn 前拒绝 (415.296ms)
+✔ C2 派发级：补丁声明的白名单外主机在 spawn 前拒绝 (261.2084ms)
+DEBUG knowledge= {"bindingMode":"file","boundAt":"2026-12-13T04:49:08.454Z","declaration":"consumes","pluginId":"kn-p","projectId":"SYN-001","records":[{"contentDigest":"1bbf46682d10e6b9be3af43e121bdd51215b361ff24da25c14d11b25c4cafd25","knowledgeId":"acme.method","revision":1}],"snapshotDigest":"417c3c2c0e1c0e57d156b58e33f8ba4f6e2bea25c1832b09bafda623a46ef651","total":1}
+✔ C3 派发级：租约环境变量缺失在 spawn 前拒绝 (449.7388ms)
+✔ B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通道存在时） (850.2916ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6252.8443

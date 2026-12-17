@@ -41,14 +41,9 @@ export type {
 } from './store.js';
 export { FileAuditAnchorSink } from './audit-anchor-file.js';
 export * from './corpus.js';
-export {
-  computeSnapshotDigest,
-  readSnapshot,
-  readReleasePointer,
-  readActivePreferenceRefs,
-  verifySnapshotDigest,
-} from './snapshot-readonly.js';
+export { verifySnapshotDigest } from './snapshot-readonly.js';
 export type { KnowledgeSnapshot, ReadOnlySnapshot } from './snapshot-readonly.js';
+export { computeSnapshotDigest, readSnapshot } from './pg/snapshot-readonly.js';
 export * from './validation-protocol.js';
 export * from './knowledge-seeds.js';
 export * from './access.js';

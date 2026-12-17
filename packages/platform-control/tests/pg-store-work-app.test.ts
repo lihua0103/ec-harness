@@ -1,53 +1,18 @@
-/** PostgreSQL 版 work/app 域 7 个移植函数的合同测试：连真实 PostgreSQL（临时库，跑完删库），
+/** PostgreSQL 版 work/app 域 7 个移植函数的合同测试：连隔离器本轮应用库的本例专属 schema，
  *  覆盖 workInsert/workList 的正常路径与 appActive/appList/appInsert/appRevoke/appReplaceEnvelope
  *  的正常路径，以及 appRevoke、appReplaceEnvelope 各一条「记录不存在」的边界断言。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   appActive, appGet, appInsert, appList, appReplaceEnvelope, appRevoke, workInsert, workList,
 } from '../src/pg/store/work-crud.js';
 import { canonical, type AppRecord, type WorkRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-/** 临时库名带进程号与时间戳后缀，避免与其他 PG 测试库冲突；after 里删库。 */
-const TEST_DB = `ecpg_workapp_${process.pid}_${Date.now().toString(36)}`;
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
-
 let conn: PgConnection;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
-
-const dropDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
-};
 
 const workRecord = (workId: string, projectId: string, overrides: Partial<WorkRecord> = {}): WorkRecord => ({
   workId,
@@ -74,13 +39,11 @@ const appRecord = (appId: string, appVersion: string, overrides: Partial<AppReco
 });
 
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'workapp'));
 });
 
 after(() => {
   conn?.close();
-  dropDatabase();
 });
 
 test('① workInsert + workList 过滤、可见性与分页', () => {

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformControlService } from '../src/service.js';
 import { PlatformStore } from '../src/store.js';
 import { runDoctor } from '../src/doctor.js';
@@ -53,26 +52,6 @@ test('an existing store is checked for identity, integrity and facts', async () 
   }
 });
 
-test('a store from another product or a corrupted file fails the doctor', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'platform-doctor-bad-'));
-  try {
-    const foreign = join(root, 'foreign.sqlite');
-    const db = new DatabaseSync(foreign);
-    db.exec('CREATE TABLE something(value TEXT); PRAGMA user_version=7;');
-    db.close();
-    const foreignReport = await runDoctor({ storePath: foreign, checkSdk: false });
-    assert.equal(foreignReport.ok, false);
-    assert.equal(check(foreignReport, 'store.identity')?.status, 'fail');
-
-    const corrupt = join(root, 'corrupt.sqlite');
-    await writeFile(corrupt, Buffer.from('this is not a sqlite database at all', 'utf8'));
-    const corruptReport = await runDoctor({ storePath: corrupt, checkSdk: false });
-    assert.equal(corruptReport.ok, false);
-    assert.equal(check(corruptReport, 'store.integrity')?.status, 'fail');
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test('worker configuration problems are reported as failures, not hidden', async () => {
   const root = await mkdtemp(join(tmpdir(), 'platform-doctor-worker-'));

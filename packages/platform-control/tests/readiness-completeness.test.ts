@@ -1,10 +1,11 @@
 /** 就绪视图的完整性判定用例：在内存库上装真实就绪服务，核对分母已知时的百分比与 complete、
  *  部分收到时的两位小数、无来源信息时不产出百分比、未覆盖原因按键归集，以及既有字段与接线前一致。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   createReadinessService,
   type ReadinessService,
@@ -13,8 +14,8 @@ import {
 const principal: Principal = { actorId: 'op-delivery', kind: 'operator' };
 
 /** 一套内存库 + 一个合成应用与一个 Work + 服务；now 每次调用前进一秒。 */
-const openService = (): { service: ReadinessService; db: DatabaseSync; close(): void } => {
-  const db = new DatabaseSync(':memory:');
+const openService = (t: TestContext): { service: ReadinessService; db: PgConnection; close(): void } => {
+  const db = openFixtureDb(t);
   const works = new Map([['work-1', 'app-1']]);
   let tick = 0;
   const service = createReadinessService({
@@ -28,11 +29,11 @@ const openService = (): { service: ReadinessService; db: DatabaseSync; close(): 
     },
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
-  return { service, db, close: () => db.close() };
+  return { service, db, close: () => closeFixtureDb(db) };
 };
 
-test('分母已知且全部收到并查过时为 100% 且 complete', () => {
-  const opened = openService();
+test('分母已知且全部收到并查过时为 100% 且 complete', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a', 'b'] }, principal);
     opened.service.recordObservation('work-1', { item: 'a', state: 'CHECKED' }, principal);
@@ -48,8 +49,8 @@ test('分母已知且全部收到并查过时为 100% 且 complete', () => {
   }
 });
 
-test('部分收到时百分比为两位小数且小于 100，complete 为否', () => {
-  const opened = openService();
+test('部分收到时百分比为两位小数且小于 100，complete 为否', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a', 'b', 'c'] }, principal);
     opened.service.recordObservation('work-1', { item: 'a', state: 'RECEIVED' }, principal);
@@ -64,8 +65,8 @@ test('部分收到时百分比为两位小数且小于 100，complete 为否', (
   }
 });
 
-test('条件行没有来源信息时来源为 unknown，百分比为 null 且不是 0 或 100', () => {
-  const opened = openService();
+test('条件行没有来源信息时来源为 unknown，百分比为 null 且不是 0 或 100', (t) => {
+  const opened = openService(t);
   try {
     // 旧条件行只带必需条目、没有登记人与登记时刻，模拟缺来源的历史数据。
     opened.db.prepare(
@@ -85,8 +86,8 @@ test('条件行没有来源信息时来源为 unknown，百分比为 null 且不
   }
 });
 
-test('未覆盖原因按原因分组、从未收到的必需项归到 not-received，合计等于各值之和', () => {
-  const opened = openService();
+test('未覆盖原因按原因分组、从未收到的必需项归到 not-received，合计等于各值之和', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a', 'b', 'c', 'd'] }, principal);
     opened.service.recordObservation('work-1', { item: 'a', state: 'UNCOVERED', reason: 'MISSING_PAGE' }, principal);
@@ -105,8 +106,8 @@ test('未覆盖原因按原因分组、从未收到的必需项归到 not-receiv
   }
 });
 
-test('既有字段与接线前的字面值一致', () => {
-  const opened = openService();
+test('既有字段与接线前的字面值一致', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a', 'b'] }, principal);
     opened.service.recordObservation('work-1', { item: 'a', state: 'CHECKED' }, principal);

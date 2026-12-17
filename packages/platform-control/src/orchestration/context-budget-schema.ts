@@ -2,7 +2,7 @@
  *  DDL 风格与 formation-schema / orchestration-schema 一致（CHECK 封闭状态域；STRICT 已去掉：
  *  SQLite 专有，PG 不支持）。
  *  本表自带独立 apply 入口，不并入 store.ts 的建表阶梯。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 分段策略封闭枚举：single 单段装入；fixed-window 按 max_tokens 窗口强制分段。 */
 export type SegmentPolicy = 'single' | 'fixed-window';
@@ -27,6 +27,6 @@ export const CONTEXT_BUDGET_SCHEMA_DDL = `
 `;
 
 /** 执行 context_budgets 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表。 */
-export function applyContextBudgetSchema(db: DatabaseSync): void {
+export function applyContextBudgetSchema(db: PgConnection): void {
   db.exec(CONTEXT_BUDGET_SCHEMA_DDL);
 }

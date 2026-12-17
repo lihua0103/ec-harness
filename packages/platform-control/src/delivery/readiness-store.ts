@@ -2,7 +2,7 @@
  *  条件按 (app_id, version) 一行，登记即新版本，旧版本原样保留；观察按 (work_id, item, sequence) 只追加，
  *  sequence 在同一 Work 同一条目内从 1 递增。构造时建表，重复构造无副作用。
  *  全部方法收本模块的 db，供服务层一行委托；写方法自带事务，其余只读。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import {
   READINESS_OBSERVATION_STATES,
@@ -139,14 +139,14 @@ const decodeObservationRow = (row: Record<string, unknown>): ReadinessObservatio
 });
 
 /** 某应用的下一个版本号：当前最大值加一，没有登记从 1 起。只读。 */
-function nextVersion(db: DatabaseSync, appId: string): number {
+function nextVersion(db: PgConnection, appId: string): number {
   const row = db.prepare('SELECT COALESCE(MAX(version),0)+1 AS next FROM ready_conditions WHERE app_id=?')
     .get(appId);
   return Number(row?.next ?? 1);
 }
 
 /** 某 Work 某条目的下一个序号：当前最大值加一，没有观察从 1 起。只读。 */
-function nextSequence(db: DatabaseSync, workId: string, item: string): number {
+function nextSequence(db: PgConnection, workId: string, item: string): number {
   const row = db.prepare(
     'SELECT COALESCE(MAX(sequence),0)+1 AS next FROM readiness_observations WHERE work_id=? AND item=?',
   ).get(workId, item);
@@ -155,7 +155,7 @@ function nextSequence(db: DatabaseSync, workId: string, item: string): number {
 
 /** 追加一个新版本条件：事务内取下一个版本号并插入，返回写入的行。
  *  副作用：至多插入一行。 */
-function insertCondition(db: DatabaseSync, draft: ReadyConditionDraft): ReadyConditionRow {
+function insertCondition(db: PgConnection, draft: ReadyConditionDraft): ReadyConditionRow {
   db.exec('BEGIN IMMEDIATE');
   let version = 0;
   try {
@@ -192,7 +192,7 @@ function requireReasonOf(draft: ReadinessObservationDraft): void {
 
 /** 追加一条观察：取下一个序号并插入，返回写入的行。
  *  取号与插入在同一事务内；UNCOVERED 缺原因直接拒绝。副作用：插入一行。 */
-function insertObservation(db: DatabaseSync, draft: ReadinessObservationDraft): ReadinessObservationRow {
+function insertObservation(db: PgConnection, draft: ReadinessObservationDraft): ReadinessObservationRow {
   requireReasonOf(draft);
   db.exec('BEGIN IMMEDIATE');
   let sequence = 0;
@@ -211,7 +211,7 @@ function insertObservation(db: DatabaseSync, draft: ReadinessObservationDraft): 
 }
 
 /** 某 Work 每个条目的最新一条观察：子查询取每个条目的最大序号再回连。只读。 */
-function selectLatestObservations(db: DatabaseSync, workId: string): ReadinessObservationRow[] {
+function selectLatestObservations(db: PgConnection, workId: string): ReadinessObservationRow[] {
   const rows = db.prepare(
     `SELECT o.* FROM readiness_observations o
        JOIN (SELECT item, MAX(sequence) AS sequence FROM readiness_observations WHERE work_id=? GROUP BY item) m
@@ -223,7 +223,7 @@ function selectLatestObservations(db: DatabaseSync, workId: string): ReadinessOb
 }
 
 /** 打开读写口：先建表再返回方法集。副作用：可能建表、建索引；重复调用无副作用。 */
-export function openReadinessStore(db: DatabaseSync): ReadinessStore {
+export function openReadinessStore(db: PgConnection): ReadinessStore {
   applyReadinessSchema(db);
 
   return {

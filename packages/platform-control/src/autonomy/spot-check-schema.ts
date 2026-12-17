@@ -2,7 +2,7 @@
  *  （CHECK 封闭状态域；STRICT 已去掉：SQLite 专有，PG 不支持）；同一来源只允许一条样本由
  *  UNIQUE(source_kind, source_ref) 在库内强制。
  *  本文件只建表，读写口在 spot-check-store.ts。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 三张抽检表的 DDL 原文（含三条查询索引），由 applySpotCheckSchema 执行。 */
 export const SPOT_CHECK_SCHEMA_DDL = `
@@ -55,11 +55,15 @@ export const SPOT_CHECK_SCHEMA_DDL = `
 `;
 
 /** 在事务内执行三张抽检表的 CREATE TABLE IF NOT EXISTS 与三条索引；已建到第 7 级的存量库
- *  由 CREATE TABLE IF NOT EXISTS 补不了新列，故处置汇总列单独补一次。副作用：可能建表建索引、补列。 */
-export function applySpotCheckSchema(db: DatabaseSync): void {
+ *  由 CREATE TABLE IF NOT EXISTS 补不了新列，故处置汇总列单独补一次。
+ *  列探测用 information_schema（PG 无 PRAGMA，同 misc-crud.ts 的 revision 补列写法）。
+ *  副作用：可能建表建索引、补列。 */
+export function applySpotCheckSchema(db: PgConnection): void {
   db.exec(SPOT_CHECK_SCHEMA_DDL);
-  const columns = db.prepare('PRAGMA table_info(spot_checks)').all() as Array<{ name: string }>;
-  if (!columns.some((entry) => entry.name === 'applied_summary_json')) {
+  const columns = db
+    .prepare("SELECT 1 AS hit FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='spot_checks' AND column_name='applied_summary_json'")
+    .all();
+  if (columns.length === 0) {
     db.exec('ALTER TABLE spot_checks ADD COLUMN applied_summary_json TEXT');
   }
 }

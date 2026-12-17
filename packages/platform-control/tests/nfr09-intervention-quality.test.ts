@@ -4,7 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
@@ -15,6 +14,8 @@ import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import { decisionPackageInsert } from '../src/decision-package-store.js';
 import { spotCheckInsert, type SpotCheckRecord } from '../src/autonomy/spot-check-store.js';
 import { scenarioInterventionQuality } from '../src/autonomy/intervention-quality-query.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const operator: Principal = { actorId: 'session:nfr09', kind: 'operator' };
 const probe = (service: PlatformControlService) => service as unknown as { store: PlatformStore };
@@ -22,7 +23,7 @@ const T0 = '2026-12-01T00:00:00.000Z';
 const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000).toISOString();
 
 const insertDecided = (
-  db: DatabaseSync,
+  db: PgConnection,
   packageId: string,
   patch: { scenarioId?: string; level?: number; reviewSeconds: number },
 ): void => {
@@ -70,8 +71,8 @@ const sampleOf = (packageId: string, status: SpotCheckRecord['status']): SpotChe
   appliedAt: null,
 });
 
-test('NFR-09：按场景聚合一次通过率、审阅中位时长与抽检误判率', () => {
-  const db = new DatabaseSync(':memory:');
+test('NFR-09：按场景聚合一次通过率、审阅中位时长与抽检误判率', (t) => {
+  const db = openFixtureDb(t);
   try {
     applyAutonomySchema(db);
     applySpotCheckSchema(db);
@@ -92,11 +93,11 @@ test('NFR-09：按场景聚合一次通过率、审阅中位时长与抽检误�
     assert.equal(scenarioB!.firstPassRate, 1);
     assert.equal(scenarioB!.spotCheckMisjudgeRate, null, '无抽检样本时不补零');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('NFR-09：控制面查询接口返回同一口径，且按抽检读权限鉴权', async () => {
+test('NFR-09：控制面查询接口返回同一口径，且按抽检读权限鉴权', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'nfr09-quality-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, {
     requireArtifacts: false,

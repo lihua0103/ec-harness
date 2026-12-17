@@ -27,22 +27,42 @@ import type {
   KnowledgeReleasePointer,
   KnowledgeReleaseRecord,
 } from '../learning.js';
-import type { RetrievalProfile } from '../profile/confirm.js';
+import type { ProfileConfirmInput, RetrievalProfile } from '../profile/confirm.js';
+import type { ProfileCorrectionInput, ProfileCorrectionResult } from '../profile/correction.js';
+import {
+  profileRevision,
+  registerProfileExtraction,
+  type ProfileImpactRecorder,
+  type ProfileRegistrationInput,
+  type ProfileRegistrationResult,
+  type ProfileRevisionRecord,
+} from '../profile/register.js';
+import type { PersonalDraftRecord, PersonalSettingRecord } from '../preferences.js';
 import type { ConsumptionStore } from '../consumption/consumption-store.js';
+import type { BusinessOwnerBindingStore } from '../consumption/business-owners.js';
+import type { ListTermsQuery, ResolveTermQuery, TaxonomyTermInput, TaxonomyTermView, TermResolution } from '../taxonomy/terms.js';
+import type { RegionWatermarkState } from '../revocation/watermark.js';
+import type { RetrievalCallRow } from '../retrieval/retrieval-call-ledger.js';
+import type { UsageFact } from '../usage/usage-facts.js';
+import type { LearningBudgetGate } from '../learning/learning-budget-schema.js';
 import type {
   AuditAnchorSink,
   CitationRecord,
+  ImpactChangeKind,
   ImpactIndexRow,
   ImpactIndexStatus,
   ProjectionOutcome,
   ProjectionRecord,
+  ReceiptPermissionRow,
   ReceiptRecord,
   ReleaseTombstoneRow,
+  RevalidationRequestRow,
   RunRuleUsageRow,
   RunUsageRow,
   RunUsageSummary,
   TemplateRegistryRecord,
   TemplateRegistrySummary,
+  TriageDecisionRow,
   ValidationOutcomeRow,
   ValidationRequestRow,
   ValidationTaskRow,
@@ -75,7 +95,25 @@ import * as sources from './store/sources.js';
 import type { SourceChangeImpactSink, SourceRegistration, SourceRegistrationResult } from '../sources/registry.js';
 import * as templates from './store/templates.js';
 import * as usage from './store/usage.js';
+import * as usageFacts from './store/usage-facts.js';
 import * as backup from './store/backup.js';
+import * as taxonomy from './store/taxonomy.js';
+import * as profileCorrection from './store/profile-correction.js';
+import * as revocationWatermark from './store/revocation-watermark.js';
+import * as retrievalCalls from './store/retrieval-calls.js';
+import * as triage from './store/triage.js';
+import * as changeImpact from './store/change-impact.js';
+import * as businessOwners from './store/business-owners.js';
+import * as listStates from './store/list-states.js';
+import * as personal from './store/personal.js';
+import * as profileConfirm from './store/profile-confirm.js';
+import { canonical, normalizeDraft } from '../schema.js';
+
+/** KNW-26：翻译版本身份——i18n.translation 的规范编码；缺省与显式空区分，用于判定版本是否变化。
+ *  与 store.ts 同名私有助手同语义（PG 迁移口在此补挂翻译变更影响，避免 store↔change-impact 初始化环）。 */
+function translationIdentity(value: KnowledgeDraft): string {
+  return value.i18n?.translation === undefined ? '' : canonical(value.i18n.translation);
+}
 
 interface PgRunResult { changes: number }
 interface PgStatement {
@@ -114,6 +152,11 @@ async function run(op, payload) {
       const result = await client.query(payload.sql, payload.params ?? []);
       return { rows: result.rows, rowCount: result.rowCount ?? 0, command: result.command };
     }
+    case 'sql': {
+      // 无参数的简单查询协议：允许一条调用携带多条语句（bootstrap 建库/应用 schema 用）。
+      const result = await client.query(payload.sql);
+      return { rows: result.rows, rowCount: result.rowCount ?? 0, command: result.command };
+    }
     case 'begin': await client.query('BEGIN'); return true;
     case 'commit': await client.query('COMMIT'); return true;
     case 'rollback': await client.query('ROLLBACK'); return true;
@@ -142,8 +185,9 @@ const DEFAULT_BRIDGE_TIMEOUT_MS = Number(process.env.PG_BRIDGE_TIMEOUT_MS) || 60
 /** 写者租约 TTL：接管判据只看 expires_at；本实例不心跳，写路径也不做租约强制。 */
 const WRITER_LEASE_TTL_MS = 60_000;
 
-/** 同步桥：主线程阻塞等待 worker 回包；worker 死亡以共享标记感知（对齐 control 包 pg-sync-bridge.ts）。 */
-class PgWorkerBridge {
+/** 同步桥：主线程阻塞等待 worker 回包；worker 死亡以共享标记感知（对齐 control 包 pg-sync-bridge.ts）。
+ *  导出给 pg/bootstrap.ts 复用（KnowledgeStore 门面的建库/应用 schema 也走同一同步桥）。 */
+export class PgWorkerBridge {
   private readonly worker: Worker;
   private readonly port: MessagePort;
   private readonly flag: Int32Array;
@@ -251,6 +295,7 @@ export class PgKnowledgeStore {
       execute: (sql, params) => this.execute(sql, params),
       transaction: (action) => this.transaction(action),
       auditRetryLimit: this.auditRetryLimit,
+      anchorState: this.anchorState,
     };
     // 审计链元数据基线：空库水位线 0、高水位 0；prev_hash 唯一索引状态按实际索引记。
     this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
@@ -296,6 +341,7 @@ export class PgKnowledgeStore {
   transaction<T>(action: () => T): T {
     if (this.transactionDepth > 0) {
       const savepoint = `sp_${this.transactionDepth}`;
+      const anchorMark = (this.anchorState.pending ?? []).length;
       this.db.call('savepoint', { name: savepoint });
       this.transactionDepth++;
       try {
@@ -303,6 +349,8 @@ export class PgKnowledgeStore {
         this.db.call('releaseSavepoint', { name: savepoint });
         return result;
       } catch (error) {
+        // 保存点回滚：嵌套作用域内排队的库外锚点一并作废——它们指向的链头没有落库。
+        if (this.anchorState.pending) this.anchorState.pending.length = Math.min(this.anchorState.pending.length, anchorMark);
         try {
           this.db.call('rollbackToSavepoint', { name: savepoint });
           this.db.call('releaseSavepoint', { name: savepoint });
@@ -318,6 +366,10 @@ export class PgKnowledgeStore {
     this.transactionDepth = 1;
     try {
       const result = action();
+      // REG-07：库外锚点**先于提交**落盘（写前见证）。顺序反过来（先提交再写锚点）时，锚点写失败会留下
+      // 「库内有锚点、库外无见证」的不可检测缺口；写前见证最坏只留下「库外有、库内无」的可检测不一致
+      // （EXTERNAL_ANCHOR_MISSING_IN_DB），由校验报出并须经批准重设基线。锚点写不出去 = 本事务整体回滚。
+      anchors.flushExternalAnchors(this.conn, this.anchorState);
       try {
         this.db.call('commit', {});
       } catch (error) {
@@ -327,6 +379,7 @@ export class PgKnowledgeStore {
       }
       return result;
     } catch (error) {
+      this.anchorState.pending = undefined;
       try {
         this.db.call('rollback', {}, 5000);
       } catch {
@@ -399,7 +452,7 @@ export class PgKnowledgeStore {
 
   /** 转发到 auditChain.event；合同说明见该文件同名函数。 */
   event(id: string, revision: number, operation: string, details: unknown): void {
-    return auditChain.event(this.conn, id, revision, operation, details);
+    return auditChain.event(this.conn, this.anchorState, id, revision, operation, details);
   }
 
   /** 转发到 auditChain.verifyAuditChain；合同说明见该文件同名函数。 */
@@ -415,7 +468,7 @@ export class PgKnowledgeStore {
     anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null;
     external: { configured: boolean; entries: number; live: number; missing: number[]; mismatched: number[]; superseded: number[]; problems: string[] };
   } {
-    return auditChain.verifyAuditChain(this.conn);
+    return auditChain.verifyAuditChain(this.conn, this.anchorState);
   }
 
   /** 转发到 auditChain.auditExport；合同说明见该文件同名函数。 */
@@ -440,18 +493,42 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 coreCrud.get；合同说明见该文件同名函数。 */
-  get(id: string, revision?: number): KnowledgeRecord | undefined {
-    return coreCrud.get(this.conn, id, revision);
+  get(id: string, revision?: number, namespace?: { orgId: string; region: string }): KnowledgeRecord | undefined {
+    // v21（STG-08）：租户命名空间按 KnowledgeStore 契约（service.ts get 第三参）透传——同 id 同修订跨租户各取各行。
+    return coreCrud.get(this.conn, id, revision, namespace);
   }
 
   /** 转发到 coreCrud.insert；合同说明见该文件同名函数。 */
   insert(value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord {
-    return coreCrud.insert(this.conn, value, expectedRevision);
+    // KNW-26：翻译版本变更（i18n.translation 变化）是变更事件——新修订落影响索引并复用重评队列。
+    // 与 PG 迁移前旧 SQLite 口 store.ts insert 同语义：影响挂新修订、指向被替代的旧修订；
+    // 内容摘要未变时 coreCrud.insert 幂等返回原修订（revision 相同），不触发。
+    const body = normalizeDraft(value);
+    const previous = coreCrud.get(this.conn, body.knowledgeId, undefined, { orgId: body.orgId ?? '', region: body.region ?? '' });
+    const record = coreCrud.insert(this.conn, value, expectedRevision);
+    if (
+      previous !== undefined &&
+      previous.revision !== record.revision &&
+      translationIdentity(previous) !== translationIdentity(record)
+    )
+      changeImpact.recordChangeImpact(this.conn, {
+        knowledgeId: body.knowledgeId,
+        revision: record.revision,
+        changeKind: 'TRANSLATION_CHANGED',
+        actor: 'system:knowledge-write',
+        affectedRevision: previous.revision,
+      });
+    return record;
   }
 
   /** 转发到 coreCrud.setState；合同说明见该文件同名函数。 */
   setState(id: string, revision: number, state: State, details: unknown): void {
     return coreCrud.setState(this.conn, id, revision, state, details);
+  }
+
+  /** 转发到 coreCrud.supersedeActive；合同说明见该文件同名函数。 */
+  supersedeActive(id: string, exceptRevision: number): void {
+    return coreCrud.supersedeActive(this.conn, id, exceptRevision);
   }
 
   /** 转发到 coreCrud.feedbackInsert；合同说明见该文件同名函数。 */
@@ -484,6 +561,11 @@ export class PgKnowledgeStore {
     return validation.validationTaskComplete(this.conn, taskId, executorId, epoch, requestId, outcome, detail, updatedAt);
   }
 
+  /** 转发到 validation.validationTaskRetry；合同说明见该文件同名函数。 */
+  validationTaskRetry(taskId: string, executorId: string, epoch: number, nextAttemptAt: string, reason: string, dead: boolean, updatedAt: string): boolean {
+    return validation.validationTaskRetry(this.conn, taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt);
+  }
+
   /** 转发到 validation.validationTasks；合同说明见该文件同名函数。 */
   validationTasks(limit = 100): ValidationTaskRow[] {
     return validation.validationTasks(this.conn, limit);
@@ -507,6 +589,15 @@ export class PgKnowledgeStore {
   /** 转发到 release.releaseGet；合同说明见该文件同名函数。 */
   releaseGet(releaseId: string): KnowledgeReleaseRecord | undefined {
     return release.releaseGet(this.conn, releaseId);
+  }
+
+  /** 转发到 release.releasesList；合同说明见该文件同名函数。 */
+  releasesList(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    options: { state?: KnowledgeReleaseRecord['state']; limit?: number } = {},
+  ): KnowledgeReleaseRecord[] {
+    return release.releasesList(this.conn, tenant, pluginId, options);
   }
 
   /** 转发到 release.releasePointer；合同说明见该文件同名函数。 */
@@ -613,6 +704,51 @@ export class PgKnowledgeStore {
     return citations.citationsForRun(this.conn, runId, tenant);
   }
 
+  /** 转发到 citations.validation；合同说明见该文件同名函数。 */
+  validation(id: string, record: KnowledgeRecord, body: unknown): void {
+    return citations.validation(this.conn, id, record, body);
+  }
+
+  /** 转发到 citations.validationRequestInsert；合同说明见该文件同名函数。 */
+  validationRequestInsert(value: ValidationRequestRow): void {
+    return citations.validationRequestInsert(this.conn, value);
+  }
+
+  /** 转发到 citations.validationRequestByKey；合同说明见该文件同名函数。 */
+  validationRequestByKey(idempotencyKey: string): ValidationRequestRow | undefined {
+    return citations.validationRequestByKey(this.conn, idempotencyKey);
+  }
+
+  /** 转发到 citations.receiptPermissionInsert；合同说明见该文件同名函数。 */
+  receiptPermissionInsert(value: ReceiptPermissionRow): void {
+    return citations.receiptPermissionInsert(this.conn, value);
+  }
+
+  /** 转发到 citations.receiptPermission；合同说明见该文件同名函数。 */
+  receiptPermission(permissionId: string): ReceiptPermissionRow | undefined {
+    return citations.receiptPermission(this.conn, permissionId);
+  }
+
+  /** 转发到 citations.consumeReceiptPermission；合同说明见该文件同名函数。 */
+  consumeReceiptPermission(permissionId: string, receiptDigestValue: string, at: string): boolean {
+    return citations.consumeReceiptPermission(this.conn, permissionId, receiptDigestValue, at);
+  }
+
+  /** 转发到 citations.receiptByDigest；合同说明见该文件同名函数。 */
+  receiptByDigest(receiptDigestValue: string): ReceiptRecord | undefined {
+    return citations.receiptByDigest(this.conn, receiptDigestValue);
+  }
+
+  /** 转发到 citations.receiptByRequest；合同说明见该文件同名函数。 */
+  receiptByRequest(requestId: string): ReceiptRecord | undefined {
+    return citations.receiptByRequest(this.conn, requestId);
+  }
+
+  /** 转发到 citations.recordReceipt；合同说明见该文件同名函数。 */
+  recordReceipt(value: ReceiptRecord): void {
+    return citations.recordReceipt(this.conn, value);
+  }
+
   /** 转发到 citations.validationsFor；合同说明见该文件同名函数。 */
   validationsFor(knowledgeId: string, revision: number): Array<{ id: string; digest: string; passed: boolean; scope: string }> {
     return citations.validationsFor(this.conn, knowledgeId, revision);
@@ -696,6 +832,21 @@ export class PgKnowledgeStore {
     return learning.learningCaseGet(this.conn, caseId);
   }
 
+  /** 转发到 learning.learningCaseInsert；合同说明见该文件同名函数。 */
+  learningCaseInsert(record: LearningCaseRecord): void {
+    return learning.learningCaseInsert(this.conn, record);
+  }
+
+  /** 转发到 learning.learningCaseByEventKey；合同说明见该文件同名函数。 */
+  learningCaseByEventKey(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    eventId: string,
+    hypothesisKey: string,
+  ): LearningCaseRecord | undefined {
+    return learning.learningCaseByEventKey(this.conn, tenant, pluginId, eventId, hypothesisKey);
+  }
+
   /** 转发到 learning.learningCaseUpdateStatus；合同说明见该文件同名函数。 */
   learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal): LearningCaseRecord {
     return learning.learningCaseUpdateStatus(this.conn, caseId, status, proposal);
@@ -711,6 +862,31 @@ export class PgKnowledgeStore {
     return learning.learningCaseProjectStats(this.conn, tenant, pluginId, status, projectId);
   }
 
+  /** 转发到 learning.learningCasesList；合同说明见该文件同名函数。 */
+  learningCasesList(
+    tenant: { orgId?: string; region?: string; projectId?: string },
+    pluginId: string,
+    options: { status?: LearningCaseStatus; limit?: number } = {},
+  ): LearningCaseRecord[] {
+    return learning.learningCasesList(this.conn, tenant, pluginId, options);
+  }
+
+  /** 转发到 learning.learningProposalGet；合同说明见该文件同名函数。 */
+  learningProposalGet(
+    tenant: { orgId?: string; region?: string },
+    idempotencyKey: string,
+  ): { caseId: string; knowledgeId: string; revision: number; contentDigest: string; draftDigest: string } | undefined {
+    return learning.learningProposalGet(this.conn, tenant, idempotencyKey);
+  }
+
+  /** 转发到 learning.learningProposalInsert；合同说明见该文件同名函数。 */
+  learningProposalInsert(input: {
+    orgId?: string; region?: string; idempotencyKey: string; caseId: string; knowledgeId: string;
+    revision: number; contentDigest: string; draftDigest: string;
+  }): void {
+    return learning.learningProposalInsert(this.conn, input);
+  }
+
   /** 转发到 misc.nextBindingEpoch；合同说明见该文件同名函数。 */
   nextBindingEpoch(releaseVersion: number): number {
     return misc.nextBindingEpoch(this.conn, releaseVersion);
@@ -719,6 +895,16 @@ export class PgKnowledgeStore {
   /** 转发到 misc.revalidationOpenTargets；合同说明见该文件同名函数。 */
   revalidationOpenTargets(keys: ReadonlyArray<{ knowledgeId: string; revision: number }>): Set<string> {
     return misc.revalidationOpenTargets(this.conn, keys);
+  }
+
+  /** 转发到 misc.revalidationInsert；合同说明见该文件同名函数。 */
+  revalidationInsert(value: RevalidationRequestRow): { record: RevalidationRequestRow; duplicate: boolean } {
+    return misc.revalidationInsert(this.conn, value);
+  }
+
+  /** 转发到 misc.revalidationList；合同说明见该文件同名函数。 */
+  revalidationList(knowledgeId: string | undefined, state: 'OPEN' | 'DONE' | undefined, limit = 100): RevalidationRequestRow[] {
+    return misc.revalidationList(this.conn, knowledgeId, state, limit);
   }
 
   /** 转发到 misc.releaseSetStage；合同说明见该文件同名函数。 */
@@ -754,6 +940,14 @@ export class PgKnowledgeStore {
   /** 转发到 search.scoped；合同说明见该文件同名函数。 */
   scoped(pluginId: string, projectId?: string, tenant?: { orgId?: string; region?: string }): KnowledgeRecord[] {
     return search.scoped(this.conn, pluginId, projectId, tenant);
+  }
+
+  /** 转发到 listStates.listStatesLean；合同说明见该文件同名函数（覆盖矩阵精简行，不分页）。 */
+  listStatesLean(
+    states: readonly State[],
+    tenant?: { orgId?: string; region?: string },
+  ): Array<{ pluginId: string; knowledgeId: string; revision: number; state: State; cardMeta: unknown }> {
+    return listStates.listStatesLean(this.conn, states, tenant);
   }
 
   /** 转发到 search.ftsPage；合同说明见该文件同名函数。 */
@@ -870,5 +1064,198 @@ export class PgKnowledgeStore {
     pluginId: string,
   ): { delivered: number; pendingAnalysis: number; claimed: number; candidate: number; noReusable: number } {
     return projections.projectionMetrics(this.conn, pluginId);
+  }
+
+  // ---------- 服务面补齐（WP-A）：SQLite 口 KnowledgeStore 其余被服务依赖的成员 ----------
+
+  /** 转发到 usageFacts.usageFactRecord；合同说明见该文件同名函数（KNW-13）。 */
+  usageFactRecord(fact: UsageFact): boolean {
+    return usageFacts.usageFactRecord(this.conn, fact);
+  }
+
+  /** 转发到 usageFacts.learningBudgetGate；SQLite 口签名是 (scopeId, totalCases, capPct=20)，此处保持同形。 */
+  learningBudgetGate(scopeId: string, totalCases: number, capPct = 20): LearningBudgetGate {
+    return usageFacts.learningBudgetGate(this.conn, { scopeId, totalCases, capPct });
+  }
+
+  /** 转发到 retrievalCalls.retrievalCallRecord；合同说明见该文件同名函数（KNW-23）。 */
+  retrievalCallRecord(call: RetrievalCallRow): boolean {
+    return retrievalCalls.retrievalCallRecord(this.conn, call);
+  }
+
+  /** 转发到 retrievalCalls.retrievalCallsFor；合同说明见该文件同名函数（KNW-23）。 */
+  retrievalCallsFor(runId: string): RetrievalCallRow[] {
+    return retrievalCalls.retrievalCallsFor(this.conn, runId);
+  }
+
+  /** 转发到 triage.triageDecisionUpsert；合同说明见该文件同名函数（KNW-30）。 */
+  triageDecisionUpsert(record: TriageDecisionRow): void {
+    return triage.triageDecisionUpsert(this.conn, record);
+  }
+
+  /** 转发到 triage.triageDecisionGet；合同说明见该文件同名函数（KNW-30）。 */
+  triageDecisionGet(caseId: string): TriageDecisionRow | undefined {
+    return triage.triageDecisionGet(this.conn, caseId);
+  }
+
+  /** 转发到 revocationWatermark.regionRevocationState；合同说明见该文件同名函数（FAL-10）。 */
+  regionRevocationState(orgId: string, region: string): RegionWatermarkState {
+    return revocationWatermark.regionRevocationState(this.conn, orgId, region);
+  }
+
+  /** 转发到 revocationWatermark.regionWatermarkRecord；合同说明见该文件同名函数（FAL-10）。 */
+  regionWatermarkRecord(orgId: string, region: string, watermark: number, recordedAt: string): { watermark: number; raised: boolean } {
+    return revocationWatermark.regionWatermarkRecord(this.conn, orgId, region, watermark, recordedAt);
+  }
+
+  /** 转发到 changeImpact.recordChangeImpact；合同说明见该文件同名函数（KNW-26）。 */
+  recordChangeImpact(input: {
+    knowledgeId: string;
+    revision: number;
+    changeKind: ImpactChangeKind;
+    /** 发起变更的系统写者标识：来自服务代码，不来自调用方输入。 */
+    actor: string;
+    /** 受影响发布的引用修订：缺省取本次修订；翻译版本变更指向被替代的旧修订。 */
+    affectedRevision?: number;
+  }): boolean {
+    return changeImpact.recordChangeImpact(this.conn, input);
+  }
+
+  /** 转发到 profileCorrection.applyProfileCorrection；合同说明见该文件同名函数（PRJ-05）。 */
+  applyProfileCorrection(input: ProfileCorrectionInput): ProfileCorrectionResult {
+    return profileCorrection.applyProfileCorrection(this.conn, input);
+  }
+
+  /** 转发到 register.registerProfileExtraction；合同说明见该文件同名函数（PRJ-02/04）。
+   *  同 (projectId, inputDigest) 幂等返回原修订；换版建新修订并对项目下已有知识记
+   *  INPUT_PROTOCOL_CHANGED（影响经调用方注入的 sink 落库）。 */
+  registerProfileExtraction(input: ProfileRegistrationInput, impact?: ProfileImpactRecorder): ProfileRegistrationResult {
+    return registerProfileExtraction(this.conn, input, impact);
+  }
+
+  /** 转发到 register.profileRevision；合同说明见该文件同名函数（PRJ-04 固定修订读）。 */
+  profileRevision(projectId: string, revision: number): ProfileRevisionRecord | undefined {
+    return profileRevision(this.conn, projectId, revision);
+  }
+
+  /** 转发到 taxonomy.registerTaxonomyTerm；合同说明见该文件同名函数（KNW-19）。 */
+  registerTaxonomyTerm(term: TaxonomyTermInput, actor: string): void {
+    return taxonomy.registerTaxonomyTerm(this.conn, term, actor);
+  }
+
+  /** 转发到 taxonomy.listTaxonomyTerms；合同说明见该文件同名函数（KNW-19）。 */
+  listTaxonomyTerms(query: ListTermsQuery): TaxonomyTermView[] {
+    return taxonomy.listTaxonomyTerms(this.conn, query);
+  }
+
+  /** 转发到 taxonomy.resolveTaxonomyTerm；合同说明见该文件同名函数（KNW-19）。 */
+  resolveTaxonomyTerm(query: ResolveTermQuery): TermResolution {
+    return taxonomy.resolveTaxonomyTerm(this.conn, query);
+  }
+
+  /** 负责人绑定面：SQLite 版构造期建好（readonly 字段），PG 侧按连接即时构造（getter）。 */
+  get businessOwners(): BusinessOwnerBindingStore {
+    return businessOwners.createBusinessOwnerBindingStore(this.conn);
+  }
+
+  // ---------- 既有 SQLite KnowledgeStore 方法面的收口补齐（与 store.ts 同名方法同契约） ----------
+
+  /** 转发到 anchors.auditStoreId；合同说明见该文件同名函数（库标识首开固化）。 */
+  auditStoreId(): string {
+    return anchors.auditStoreId(this.conn, this.anchorState);
+  }
+
+  /** 转发到 coreCrud.listByStates；合同说明见该文件同名函数（review 域供数）。 */
+  listByStates(states: readonly State[], tenant?: { orgId?: string; region?: string }, limit = 500): KnowledgeRecord[] {
+    return coreCrud.listByStates(this.conn, states, tenant, limit);
+  }
+
+  /** 转发到 coreCrud.feedbackList；合同说明见该文件同名函数（反馈台账分页）。 */
+  feedbackList(knowledgeId: string, options: { revision?: number; offset?: number; limit?: number } = {}): { items: FeedbackRecord[]; total: number } {
+    return coreCrud.feedbackList(this.conn, knowledgeId, options);
+  }
+
+  /** 转发到 learning.learningCaseByKnowledgeId；合同说明见该文件同名函数（review 旧案回看）。 */
+  learningCaseByKnowledgeId(knowledgeId: string): LearningCaseRecord | undefined {
+    return learning.learningCaseByKnowledgeId(this.conn, knowledgeId);
+  }
+
+  /** 转发到 misc.revalidationClose；合同说明见该文件同名函数（台账关闭 CAS 语义）。 */
+  revalidationClose(requestId: string, at: string): void {
+    return misc.revalidationClose(this.conn, requestId, at);
+  }
+
+  /** 转发到 citations.receiptPermissionByRequest；合同说明见该文件同名函数（V-02 重复投递定位）。 */
+  receiptPermissionByRequest(requestId: string, executionEpoch: number): ReceiptPermissionRow | undefined {
+    return citations.receiptPermissionByRequest(this.conn, requestId, executionEpoch);
+  }
+
+  /** 转发到 validation.validationTask / validationTaskByKey；合同说明见各同名函数。 */
+  validationTask(taskId: string): ValidationTaskRow | undefined {
+    return validation.validationTask(this.conn, taskId);
+  }
+
+  validationTaskByKey(idempotencyKey: string): ValidationTaskRow | undefined {
+    return validation.validationTaskByKey(this.conn, idempotencyKey);
+  }
+
+  /** 转发到 templates.templateByDigest / templateGetVersion；合同说明见各同名函数。 */
+  templateByDigest(tenant: { orgId?: string; region?: string }, pluginId: string, sha256: string): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+    return templates.templateByDigest(this.conn, tenant, pluginId, sha256);
+  }
+
+  templateGetVersion(tenant: { orgId?: string; region?: string }, pluginId: string, version: number): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+    return templates.templateGetVersion(this.conn, tenant, pluginId, version);
+  }
+
+  /** 转发到 usageFacts.usageFactsFor；合同说明见该文件同名函数（KNW-13 读回）。 */
+  usageFactsFor(runId: string): UsageFact[] {
+    return usageFacts.usageFactsFor(this.conn, runId);
+  }
+
+  /** 转发到 profileConfirm.confirmProjectProfile / profileAuditRows；合同说明见该文件同名函数（PRJ-05/07）。 */
+  confirmProjectProfile(input: ProfileConfirmInput): ProfileRevisionRecord {
+    return profileConfirm.confirmProjectProfile(this.conn, input);
+  }
+
+  profileAuditRows(projectId: string, options: { limit?: number } = {}): Array<Record<string, unknown>> {
+    return profileConfirm.profileAuditRows(this.conn, projectId, options);
+  }
+
+  /** 转发到 personal 域九法；合同说明见 store.ts 同名方法（L1 偏好 / L2 私人草稿）。 */
+  personalSetting(tenant: { orgId?: string; region?: string }, owner: string, pluginKey: string, key: string): PersonalSettingRecord | undefined {
+    return personal.personalSetting(this.conn, tenant, owner, pluginKey, key);
+  }
+
+  personalSettingsForOwner(tenant: { orgId?: string; region?: string }, owner: string): PersonalSettingRecord[] {
+    return personal.personalSettingsForOwner(this.conn, tenant, owner);
+  }
+
+  personalSettingUpsert(input: { orgId?: string; region?: string; owner: string; pluginKey: string; key: string; value: string | boolean }, expectedRevision: number): PersonalSettingRecord {
+    return personal.personalSettingUpsert(this.conn, input, expectedRevision);
+  }
+
+  personalSettingSetState(tenant: { orgId?: string; region?: string }, owner: string, pluginKey: string, key: string, state: 'PAUSED' | 'ACTIVE' | 'DELETED'): PersonalSettingRecord {
+    return personal.personalSettingSetState(this.conn, tenant, owner, pluginKey, key, state);
+  }
+
+  personalDraftInsert(input: { draftId: string; orgId?: string; region?: string; owner: string; pluginId?: string; title: string; body: string; digest: string }): PersonalDraftRecord {
+    return personal.personalDraftInsert(this.conn, input);
+  }
+
+  personalDraftGet(draftId: string): PersonalDraftRecord | undefined {
+    return personal.personalDraftGet(this.conn, draftId);
+  }
+
+  personalDraftsForOwner(tenant: { orgId?: string; region?: string }, owner: string): PersonalDraftRecord[] {
+    return personal.personalDraftsForOwner(this.conn, tenant, owner);
+  }
+
+  personalDraftUpdate(tenant: { orgId?: string; region?: string }, draftId: string, owner: string, expectedRevision: number, patch: { title: string; body: string; digest: string }): PersonalDraftRecord {
+    return personal.personalDraftUpdate(this.conn, tenant, draftId, owner, expectedRevision, patch);
+  }
+
+  personalDraftDelete(tenant: { orgId?: string; region?: string }, draftId: string, owner: string): PersonalDraftRecord {
+    return personal.personalDraftDelete(this.conn, tenant, draftId, owner);
   }
 }

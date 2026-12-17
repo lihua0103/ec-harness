@@ -1,6 +1,7 @@
-/** STG-02（批次 B0）：引擎无关的存储合同集——知识库（KnowledgeStore/SQLite）部分。
+/** STG-02（批次 B0）：引擎无关的存储合同集——知识库（KnowledgeStore）部分。
  *  每条合同是一个可执行探针的声明：target 是架构目标的一句话，check 是探针做法的一句话。
- *  适配器 adapters/knowledge-sqlite.ts 按本清单逐条执行，给出 PASS/GAP/ERROR 与证据；
+ *  适配器 adapters/knowledge-pg.ts 按本清单逐条执行，给出 PASS/GAP/ERROR 与证据
+ *  （原 SQLite 适配器已随 SQLite 退役删除，2026-12-13）；
  *  目标未实测达成的合同登记到 gaps/knowledge.json。 */
 
 export const CONTRACTS = [

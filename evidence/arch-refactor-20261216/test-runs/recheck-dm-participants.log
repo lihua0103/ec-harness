@@ -1,0 +1,73 @@
+[isolated-pg] run=aa038aea4b90 datadir=D:\ec-isolated-pg\run-aa038aea4b90\data port=44571
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+✔ P03: Participants sessions using the fixed page ID receive separate immutable artifacts (420.1342ms)
+✔ P05: the actual Participants page is sealed, hashed and tamper-evident (614.0161ms)
+✔ 模型：24 参与者、字段派生、确定性 (11.1737ms)
+✔ builder：18 张图齐全、顺序正确、custom 类型在场 (8.3806ms)
+✔ builder：宽度分支生效且配对无关（rotate/splitNumber/dataZoom） (1.5812ms)
+✔ 重建：7 张 custom 图的平台 JSON 等价物函数无关且数据保留 (5.7218ms)
+✔ 模型：策展面板参数化——fixture 策展复现设计稿，缺省数据驱动且不回退 (4.0361ms)
+✔ 页面：PT_DATA 注入、来源标记与徽章按数据来源渲染 (11.1902ms)
+✔ 验收：平台 Bundle 配置级全绿、digest 稳定、live 配对自洽 (52.7865ms)
+✔ 生成队列：按既有登记标签生成演示参与者，id 原样保留且可复现 (18.6777ms)
+✔ 导入：九表全量 → 派生量、旗标与 provenance (301.696ms)
+✔ 诚实规则：可选域整表缺席 → unknownDomains + 警告，不编造 (80.5865ms)
+✔ 诚实规则：缺列显式报错、重复 ID、越界分级、必需表缺席 (653.1015ms)
+✔ 导入：文本中心/队列保留，筛选与中心排序支持混合标识 (41.4255ms)
+✔ P07: pt_viz_methods unexpected Error becomes sanitized isError (89.8827ms)
+✔ P07: pt_viz_methods non-Error thrown value becomes sanitized isError (22.0169ms)
+✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (54.4249ms)
+✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (26.9564ms)
+✔ P07: pre-cancelled pt_viz_methods never enters the dependency (36.2022ms)
+✔ P07 host: real missing workbook I/O is sanitized isError (32.4586ms)
+✔ P07 host: real artifact mkdir failure (not permission simulation) (143.37ms)
+✔ P07 host: real permission-denied artifact write (1057.9425ms)
+✔ P07 host: legitimate pending acceptance is business output, not isError (283.9813ms)
+✔ D2: pt_viz_design_pair parse failure keeps the structured envelope free of raw input (189.974ms)
+✔ D2: no-detail VizError still renders message equal to its code (51.1161ms)
+✔ 个案开立后按目录核准提出公共候选：CANDIDATE 落库、个案转 PROPOSED (1893.2788ms)
+✔ 本套件验证种子候选（V 回执路径）：passed + CONTENT_CLAIMS → ACTIVE (1202.0222ms)
+✔ 绑定：ACTIVE 种子进入固定绑定快照，未激活候选被排除 (716.2209ms)
+✔ adoptionGate：资格不齐拒绝开案；可迁移资格过闸开案 (900.9026ms)
+✔ usage：运行知识使用入账并可按知识回读 (347.7969ms)
+✔ 跨 org：org-a 候选对 org-b 不可见；未声明租户的种子全租户可见 (1548.3599ms)
+✔ 撤回：REVOKED 后退出默认检索，不再可见 ACTIVE (953.7349ms)
+✔ 全链 drain（PG 权威面）：个案→工厂挂套件提案→drain V-01/V-02 激活→发布绑定→检索→usage fact→撤回/跨 org 掩蔽 (11015.0204ms)
+[pg-budget] databases=18 growthBytes=0 reclaimed=0 failed=0
+✔ validate tool is registered with knowledgeId/revision/validatorId required (15767.9199ms)
+✔ registered suite runs via the tool into a self-check receipt; state stays CANDIDATE (12747.5957ms)
+✔ subset selection runs only the selected registered cases (12797.3907ms)
+✔ foreign case ids are rejected before running anything (12915.8234ms)
+✔ unregistered validator target is rejected (13195.5148ms)
+✔ non-CANDIDATE records are refused: the model can trigger but never re-activate (14568.2246ms)
+✔ suite cases reproduce installed helpers: positive, negative, boundary (6.6869ms)
+✔ unconfirmed pairs must fail and never default to pass; diffs stay recorded without blocking (0.3935ms)
+✔ pairing seed claims are covered by the suite and activate as CONTENT_CLAIMS (16757.5359ms)
+✔ suites missing a case group are refused registration or activation (13184.1558ms)
+✔ digest mismatch keeps the candidate pending (TOOL_REGRESSION_ONLY, no silent activation) (13647.9226ms)
+✔ malformed registration shapes are rejected by the platform (3231.2598ms)
+✔ participants seeds import as CANDIDATE with the installed checker and every topic resolves by keyword (20100.7175ms)
+✔ manifest matches the registered seeds, topics and every registered business tool (1.3147ms)
+✔ missing checker fails closed before persistence; partial catalogue rejects the whole batch (6347.2073ms)
+✔ legacy draft capture and unapproved abstraction stay rejected (4617.6543ms)
+✔ without a deployment checker plugin assembly still mounts and reports seedImport degradation (16282.0091ms)
+✔ P07: real pt_viz_status domain rejection is a non-isError structured result (52.7379ms)
+✔ P07: pt_viz_methods permission/write failure injected at the knowledge boundary becomes sanitized isError (18.8379ms)
+✔ P07: pt_viz_methods unexpected Error becomes sanitized isError (13.0697ms)
+✔ P07: pt_viz_methods non-Error thrown value becomes sanitized isError (11.2556ms)
+✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (8.4237ms)
+✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (11.2946ms)
+✔ P07: pre-cancelled pt_viz_methods never enters the dependency (15.131ms)
+ℹ tests 57
+ℹ suites 0
+ℹ pass 57
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 84833.0879
+[pg-budget] databases=19 growthBytes=0 reclaimed=0 failed=0
+[isolated-pg] host lease released run=aa038aea4b90
+[isolated-pg] cleanup outcome=removed run=aa038aea4b90
+EXIT=0

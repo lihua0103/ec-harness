@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
 import {
   formationAttemptByRun,
@@ -14,7 +13,6 @@ import {
 } from '../src/formation-attempt-store.js';
 
 /** 独立写连接：PlatformStore 负责建表，模块函数直接收这条连接。 */
-const writable = (path: string): DatabaseSync => new DatabaseSync(path, { allowExtension: false });
 
 const attemptRecord = (
   stepId: string,
@@ -36,7 +34,7 @@ test('attempts round-trip with unsettled nulls and list by step_id then attempt'
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       formationAttemptInsert(db, attemptRecord('review', 1));
       formationAttemptInsert(db, attemptRecord('draft', 2, { runId: 'run-draft-2' }));
@@ -50,7 +48,7 @@ test('attempts round-trip with unsettled nulls and list by step_id then attempt'
       assert.equal(formationAttemptByRun(db, 'run-absent'), undefined);
       assert.deepEqual(formationAttemptList(db, 'formation-absent'), []);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -63,7 +61,7 @@ test('settling an attempt succeeds once and a second settlement is refused', () 
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       formationAttemptInsert(db, attemptRecord('draft', 1));
       assert.equal(
@@ -84,7 +82,7 @@ test('settling an attempt succeeds once and a second settlement is refused', () 
         false,
       );
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -97,13 +95,13 @@ test('a duplicate (formation, step, attempt) is rejected by the primary key', ()
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       formationAttemptInsert(db, attemptRecord('draft', 1));
       assert.throws(() => formationAttemptInsert(db, attemptRecord('draft', 1)), /UNIQUE/);
       assert.equal(formationAttemptList(db, 'formation-1').length, 1);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -116,7 +114,7 @@ test('a settled attempt keeps its outcome while other steps stay untouched', () 
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       formationAttemptInsert(db, attemptRecord('draft', 1, { runId: 'run-d', outcome: 'CANCELLED', settledAt: '2026-01-01T00:01:00.000Z' }));
       formationAttemptInsert(db, attemptRecord('draft', 2, { runId: 'run-d2' }));
@@ -130,7 +128,7 @@ test('a settled attempt keeps its outcome while other steps stay untouched', () 
       assert.equal(formationAttemptByRun(db, 'run-d2')?.outcome, null);
       assert.equal(formationAttemptByRun(db, 'run-d')?.settledAt, '2026-01-01T00:01:00.000Z');
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {

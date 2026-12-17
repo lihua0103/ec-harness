@@ -10,22 +10,22 @@
 ## 怎么跑
 
 ```bash
-node scripts/storage-contract/run.mjs                          # 全部适配器
-node scripts/storage-contract/run.mjs --adapter control-sqlite # 只跑控制面 SQLite
-node scripts/storage-contract/run.mjs --out <文件>              # 另存结果 JSON
-node scripts/storage-contract/run.mjs --adapter control-sqlite --update-reference
+node scripts/storage-contract/run.mjs                        # 全部适配器
+node scripts/storage-contract/run.mjs --adapter control-pg   # 只跑控制面 PG
+node scripts/storage-contract/run.mjs --out <文件>            # 另存结果 JSON
+node scripts/storage-contract/run.mjs --adapter control-pg --update-reference
 ```
 
-SQLite 适配器实际在 `packages/platform-control` 包根用 `node node_modules/tsx/dist/cli.mjs
-<适配器绝对路径> <输出文件绝对路径>` 启动（与包内测试同方式），超时 10 分钟。
+PG 适配器实际在对应包根用 `node node_modules/tsx/dist/cli.mjs
+<适配器绝对路径> <输出文件绝对路径>` 启动（与包内测试同方式），连接参数取 `PG*` 环境变量
+（原 SQLite 适配器已随 SQLite 退役删除，2026-12-13；PostgreSQL 为唯一存储后端）。
 
 ## 四个状态
 
 - **PASS**：探针实测达到 `target` 写明的架构目标。
 - **GAP**：探针实测未达到目标。每条 GAP 必须登记进 `gaps/<域>.json`（`{ id, owner, basis }`，
   owner 写归属工作包、找不到写「待排」，basis 写架构/需求原句与现状），否则运行器判 FAIL。
-- **NOT_RUN**：本批未执行——PG 属 B2（需求 STG-02：B2 写切换前两引擎全过同版合同），或适配器
-  尚未接入。
+- **NOT_RUN**：本批未执行——适配器尚未接入。
 - **FAIL**：适配器 ERROR、缺结果、参考结果为 PASS 而现在不是 PASS、或 GAP 未登记。任何 FAIL
   使退出码为 1（末行 `STORAGE_CONTRACT_EXIT=1`）。
 
@@ -40,19 +40,19 @@ SQLite 适配器实际在 `packages/platform-control` 包根用 `node node_modul
 - `lib/`：`parse-args.mjs`（参数解析）、`run-adapter.mjs`（适配器启动与 NOT_RUN 合成）、
   `judge.mjs`（判定规则与参考结果读取）、`report.mjs`（表格/汇总、--out、参考文件写入）。
 - `contracts/control.mjs`：控制面合同清单（id、类别、需求、目标、探针做法）。
-- `adapters/control-sqlite.ts`：控制面 SQLite 适配器入口（只做接线）。
-- `adapters/control/`：探针按类别拆分——`support.ts`（临时库/只读核对/子进程辅助）、
-  `constraints.ts`、`idempotency.ts`、`transactions.ts`（含快照隔离）、`ordering.ts`、
-  `concurrency.ts`、`writers.ts`、`baseline.ts`。
-- `workers/control-*.ts`：多进程用例子进程（认领、派发争抢、文件锁甲/乙），各做一件事，
+- `adapters/control-pg.ts`、`adapters/knowledge-pg.ts`：控制面/知识库 PG 适配器入口（只做接线）。
+- `adapters/control-pg/`、`adapters/knowledge-pg/`：探针按类别拆分——`support.ts`（临时库/只读
+  核对/子进程辅助）、`schema.ts`、`constraints.ts`、`idempotency.ts`、`transactions.ts`（含快照
+  隔离）、`ordering.ts`、`concurrency.ts`、`writers.ts`、`baseline.ts`、`rls-registry.ts`。
+- `workers/*.ts`：多进程用例子进程（认领、派发争抢、租约持有），各做一件事，
   结果一行 JSON 打到 stdout。
 - `gaps/control.json`：控制面 GAP 登记；`reference/`：参考结果。
 
-## B2 接 PG 适配器时的约定
+## PG 适配器约定（已接入）
 
-- 文件放 `adapters/control-pg.ts`、`adapters/knowledge-pg.ts`，按 `contracts/<域>.mjs` 的
+- 文件在 `adapters/control-pg.ts`、`adapters/knowledge-pg.ts`，按 `contracts/<域>.mjs` 的
   id 实现全部合同。
-- 运行方式与 SQLite 相同：在对应包根用 `node node_modules/tsx/dist/cli.mjs <适配器绝对路径>
+- 运行方式：在对应包根用 `node node_modules/tsx/dist/cli.mjs <适配器绝对路径>
   <输出文件绝对路径>` 启动；`process.argv[2]` 是输出文件路径。
 - 每条合同独立临时库（`os.tmpdir()` 下 `mkdtemp`，结束清理），只写合成数据；写入走 store 方法，
   只读核对用只读连接。

@@ -4,7 +4,7 @@
  *  码值全部取自 packages/platform-control/src 下已登记的 PlatformError / code 属性
  *  （证据清单 evidence/wp-03/reason-codes.json，扫描器 scripts/lib/reason-codes/scan.mjs），
  *  不新造码；本文件只做编目与查询，不接线运行链。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 异常结局的六类封闭枚举，与 auto-disposition-recorder 的失败/死信/阻塞/拒绝/过期/挂起对齐。 */
 export type FaultCategory = 'failure' | 'dead-letter' | 'blocked' | 'rejected' | 'expired' | 'suspended';
@@ -176,22 +176,20 @@ export function catalogEntryOf(faultCode: string): FaultCatalogEntry | undefined
   return FAULT_CATALOG_V1.find((entry) => entry.faultCode === faultCode);
 }
 
-/** 写入方言：SQLite 用 INSERT OR IGNORE，PG 用 INSERT ... ON CONFLICT DO NOTHING，幂等语义一致。 */
-export type FaultCatalogDialect = 'sqlite' | 'pg';
+/** 写入方言：SQLite 已退役，只剩 PG 原生 INSERT ... ON CONFLICT DO NOTHING（原 INSERT OR IGNORE 的幂等语义）。
+ *  类型收窄为 'pg'：既有调用点显式传 'pg'（bootstrap.ts、fal-01 测试），保留参数位使签名不变。 */
+export type FaultCatalogDialect = 'pg';
 
 /** 用途：把编目清单写入 fault_catalog；已存在的码不覆盖（幂等）。
- *  参数：db 为已建表的库，createdAt 可指定写入时刻（缺省取当前时间），dialect 选 SQL 方言。
+ *  参数：db 为已建表的库，createdAt 可指定写入时刻（缺省取当前时间），dialect 仅接受 'pg'（缺省即 'pg'）。
  *  返回：本次实际新插入的行数。 */
 export function seedFaultCatalog(
-  db: DatabaseSync,
+  db: PgConnection,
   createdAt: string = nowIso(),
-  dialect: FaultCatalogDialect = 'sqlite',
+  dialect: FaultCatalogDialect = 'pg',
 ): number {
-  const insert = db.prepare(dialect === 'pg'
-    ? `INSERT INTO fault_catalog(fault_code, category, disposition, retry_policy, timeout_ms, break_mechanism, owner_role, created_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
-    : `INSERT OR IGNORE INTO fault_catalog(fault_code, category, disposition, retry_policy, timeout_ms, break_mechanism, owner_role, created_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insert = db.prepare(`INSERT INTO fault_catalog(fault_code, category, disposition, retry_policy, timeout_ms, break_mechanism, owner_role, created_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
   let inserted = 0;
   for (const entry of FAULT_CATALOG_V1) {
     const result = insert.run(
@@ -212,7 +210,7 @@ export function seedFaultCatalog(
 /** 用途：按码查库里的处置视图，是 FAL-01 的合同查询口。
  *  参数：db 为已建表的库，faultCode 为异常码。
  *  返回：命中处置；未编目返回 undefined（调用方须当作合同缺失）。 */
-export function lookupDisposition(db: DatabaseSync, faultCode: string): FaultDisposition | undefined {
+export function lookupDisposition(db: PgConnection, faultCode: string): FaultDisposition | undefined {
   const row = db.prepare(
     `SELECT category, disposition, retry_policy, timeout_ms, break_mechanism, owner_role
      FROM fault_catalog WHERE fault_code = ? ORDER BY category LIMIT 1`,

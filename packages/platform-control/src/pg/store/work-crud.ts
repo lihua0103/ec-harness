@@ -8,11 +8,11 @@
  *  - `result.changes` 由 PgConnection.run 换算行数（rowCount）；
  *  - `BEGIN IMMEDIATE` 的评论插入改用 connection.transaction（PG 侧由唯一约束兜底 seq 冲突）。 */
 import type { PgConnection } from '../pg-connection.js';
-import {
-  canonical, decodeCursor, encodeCursor, workRevisionOf,
-  type AppRecord, type AppState, type ProjectRecord, type ReviewRecord, type StoredAppBody,
-  type WorkDraftRecord, type WorkFacetBucket, type WorkFacets, type WorkFilter, type WorkRecord, type WorkState,
-  type WorkspaceRecord,
+import { canonical, decodeCursor, encodeCursor, workRevisionOf } from '../../canonical.js';
+import type {
+  AppRecord, AppState, ProjectRecord, ReviewRecord, StoredAppBody,
+  WorkDraftRecord, WorkFacetBucket, WorkFacets, WorkFilter, WorkRecord, WorkState,
+  WorkspaceRecord,
 } from '../../store.js';
 import type {
   WorkCommentInsertInput, WorkCommentPage, WorkCommentRecord,
@@ -337,7 +337,9 @@ export function draftGet(conn: PgConnection, workId: string, actorId: string): W
     : { text: '', revision: 0, updatedAt: '' };
 }
 
-/** 写草稿：修订号不符返回 null 且零写入，成功则修订号加一并返回新记录。 */
+/** 写草稿：修订号不符返回 null 且零写入，成功则修订号加一并返回新记录。
+ *  比较同时下推为条件写（ON CONFLICT … WHERE revision=期望值）：READ COMMITTED 下
+ *  并发写都通过读取比较时，条件写保证恰好一胜，败者零写入返回 null。 */
 export function draftPut(
   conn: PgConnection,
   workId: string,
@@ -349,10 +351,12 @@ export function draftPut(
     const current = draftGet(conn, workId, actorId);
     if (current.revision !== expectedRevision) return null;
     const next = { text, revision: current.revision + 1, updatedAt: new Date().toISOString() };
-    conn.prepare(`INSERT INTO work_drafts(work_id,actor_id,text,revision,updated_at) VALUES(?,?,?,?,?)
-      ON CONFLICT(work_id,actor_id) DO UPDATE SET text=excluded.text,revision=excluded.revision,updated_at=excluded.updated_at`)
-      .run(workId, actorId, next.text, next.revision, next.updatedAt);
-    return next;
+    const row = conn.prepare(`INSERT INTO work_drafts(work_id,actor_id,text,revision,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(work_id,actor_id) DO UPDATE SET text=excluded.text,revision=excluded.revision,updated_at=excluded.updated_at
+      WHERE work_drafts.revision=? RETURNING revision`)
+      .get(workId, actorId, next.text, next.revision, next.updatedAt, expectedRevision) as { revision: string | number } | undefined;
+    if (!row) return null;
+    return { text, revision: Number(row.revision), updatedAt: next.updatedAt };
   });
 }
 

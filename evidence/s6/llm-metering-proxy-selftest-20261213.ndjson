@@ -1,0 +1,2 @@
+{"at":"2026-12-13T04:09:08.376Z","method":"POST","path":"/api/anthropic/v1/messages","model":"glm-5.3-flash","status":200,"durationMs":875,"requestId":"c1a2de89-484b-4992-97a2-d5cedd7c22a9","requestIdSource":"x-request-id","inputTokens":17,"outputTokens":16,"stream":false}
+{"at":"2026-12-13T04:10:28.609Z","method":"POST","path":"/api/anthropic/v1/messages","model":"glm-5.3-flash","status":200,"durationMs":1006,"requestId":"9bd7c834-9f8e-4ff7-8076-77cc7df29f18","requestIdSource":"x-request-id","inputTokens":17,"outputTokens":16,"stream":true}

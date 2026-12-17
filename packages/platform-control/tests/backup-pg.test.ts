@@ -1,7 +1,8 @@
-/** PostgreSQL backup/restore contract tests: real PostgreSQL, temporary databases only.
+/** PostgreSQL backup/restore contract tests: isolated per-run PostgreSQL, unique random databases only.
  *
- *  Every database is named `bk_<random>` (source), `bk_<random>_r` (restore target) and dropped in
- *  `after`, so the tests never touch a real project database. Covers the drill's contract:
+ *  Every database is named `ecctlx_bk_<random>` (source), `ecctlx_bk_<random>_r` (restore target) and created
+ *  through the unified entry createFixtureDatabase (deferred-drop bookkeeping included, no runtime DROP),
+ *  so the tests never touch a shared database. Covers the drill's contract:
  *  backup → verify → tamper one byte → verify refuses → restore to a fresh database → the content
  *  digest recorded at backup time equals the digest recomputed from the restored database.
  */
@@ -12,46 +13,31 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
 import { backupControlStore, restoreBackup, verifyBackup } from '../src/backup.js';
 import { pgContentDigest } from '../src/backup-pg.js';
 import { PlatformError } from '../src/registry.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
+// 任何连接前先过隔离守卫：缺本轮标志或不一致在模块加载时直接抛错，绝不回落连共享/普通 PG。
+const pg = requireIsolatedPg();
+const connectionString = (database: string): string => {
+  const url = new URL(pg.url);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+};
 
 const suffix = randomBytes(4).toString('hex');
-const SOURCE_DB = `bk_${suffix}`;
-const TARGET_DB = `bk_${suffix}_r`;
+const SOURCE_DB = `ecctlx_bk_${suffix}`;
+const TARGET_DB = `ecctlx_bk_${suffix}_r`;
 const SOURCE_URL = connectionString(SOURCE_DB);
 const TARGET_URL = connectionString(TARGET_DB);
 
 let root: string;
 
-const admin = (sql: string): void => {
-  const conn = new PgConnection(connectionString('postgres'));
-  try {
-    conn.exec(sql);
-  } finally {
-    conn.close();
-  }
-};
-
-const dropDatabase = (database: string): void => {
-  try {
-    admin(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-  } catch {
-    /* 清理失败不掩盖测试结论 */
-  }
-};
-
 before(() => {
-  dropDatabase(SOURCE_DB);
-  dropDatabase(TARGET_DB);
-  admin(`CREATE DATABASE ${SOURCE_DB}`);
-  admin(`CREATE DATABASE ${TARGET_DB}`);
+  createFixtureDatabase({ prefix: 'bk', name: SOURCE_DB });
+  createFixtureDatabase({ prefix: 'bk', name: TARGET_DB });
   const seed = new PgConnection(SOURCE_URL);
   try {
     seed.exec('CREATE TABLE items (id integer PRIMARY KEY, name text NOT NULL)');
@@ -65,8 +51,6 @@ before(() => {
 });
 
 after(() => {
-  dropDatabase(SOURCE_DB);
-  dropDatabase(TARGET_DB);
   rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
@@ -133,16 +117,12 @@ test('PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 �
 });
 
 test('PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE）', async () => {
-  const emptyDb = `bk_${suffix}_e`;
-  admin(`CREATE DATABASE ${emptyDb}`);
-  try {
-    await assert.rejects(
-      backupControlStore({ storePath: connectionString(emptyDb), outDir: join(root, 'backup-empty') }),
-      (error: unknown) => error instanceof PlatformError && error.code === 'BACKUP_SOURCE_NOT_A_DATABASE',
-    );
-  } finally {
-    dropDatabase(emptyDb);
-  }
+  const emptyDb = `ecctlx_bk_${suffix}_e`;
+  createFixtureDatabase({ prefix: 'bk', name: emptyDb });
+  await assert.rejects(
+    backupControlStore({ storePath: connectionString(emptyDb), outDir: join(root, 'backup-empty') }),
+    (error: unknown) => error instanceof PlatformError && error.code === 'BACKUP_SOURCE_NOT_A_DATABASE',
+  );
 });
 
 test('PG：知识库与主库同库型才允许同批备份（混用引擎拒绝）', async () => {
@@ -155,31 +135,26 @@ test('PG：知识库与主库同库型才允许同批备份（混用引擎拒绝
 });
 
 test('PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致', async () => {
-  const knowledgeDb = `bk_${suffix}_k`;
-  const knowledgeTargetDb = `bk_${suffix}_kr`;
-  admin(`CREATE DATABASE ${knowledgeDb}`);
-  admin(`CREATE DATABASE ${knowledgeTargetDb}`);
+  const knowledgeDb = `ecctlx_bk_${suffix}_k`;
+  const knowledgeTargetDb = `ecctlx_bk_${suffix}_kr`;
+  createFixtureDatabase({ prefix: 'bk', name: knowledgeDb });
+  createFixtureDatabase({ prefix: 'bk', name: knowledgeTargetDb });
+  const knowledgeUrl = connectionString(knowledgeDb);
+  const seed = new PgConnection(knowledgeUrl);
   try {
-    const knowledgeUrl = connectionString(knowledgeDb);
-    const seed = new PgConnection(knowledgeUrl);
-    try {
-      seed.exec('CREATE TABLE templates (id integer PRIMARY KEY, sha text NOT NULL)');
-      seed.exec("INSERT INTO templates (id, sha) VALUES (1,'aa'),(2,'bb')");
-    } finally {
-      seed.close();
-    }
-    const backupDir = join(root, 'backup-knowledge');
-    const backup = await backupControlStore({ storePath: SOURCE_URL, knowledgeStorePath: knowledgeUrl, outDir: backupDir });
-    assert.equal(backup.manifest.knowledge?.file, 'knowledge.pgdump');
-    assert.match(String(backup.manifest.pg?.knowledgeContentDigest), /^[a-f0-9]{64}$/);
-    assert.deepEqual((await verifyBackup(backupDir)).problems, []);
-
-    const targetUrl = connectionString(knowledgeTargetDb);
-    const restored = await restoreBackup({ backupDir, targetStorePath: TARGET_URL, targetKnowledgePath: targetUrl });
-    assert.equal(restored.ok, true);
-    assert.equal(pgContentDigest(targetUrl), backup.manifest.pg?.knowledgeContentDigest);
+    seed.exec('CREATE TABLE templates (id integer PRIMARY KEY, sha text NOT NULL)');
+    seed.exec("INSERT INTO templates (id, sha) VALUES (1,'aa'),(2,'bb')");
   } finally {
-    dropDatabase(knowledgeDb);
-    dropDatabase(knowledgeTargetDb);
+    seed.close();
   }
+  const backupDir = join(root, 'backup-knowledge');
+  const backup = await backupControlStore({ storePath: SOURCE_URL, knowledgeStorePath: knowledgeUrl, outDir: backupDir });
+  assert.equal(backup.manifest.knowledge?.file, 'knowledge.pgdump');
+  assert.match(String(backup.manifest.pg?.knowledgeContentDigest), /^[a-f0-9]{64}$/);
+  assert.deepEqual((await verifyBackup(backupDir)).problems, []);
+
+  const targetUrl = connectionString(knowledgeTargetDb);
+  const restored = await restoreBackup({ backupDir, targetStorePath: TARGET_URL, targetKnowledgePath: targetUrl });
+  assert.equal(restored.ok, true);
+  assert.equal(pgContentDigest(targetUrl), backup.manifest.pg?.knowledgeContentDigest);
 });

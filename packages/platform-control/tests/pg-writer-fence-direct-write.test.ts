@@ -1,23 +1,17 @@
 /** CTL-WR-04 围栏回归：租约被接管后，旧实例的**直写**（不经 transaction）与事务写入都必须
  *  以 WRITER_LEASE_LOST 拒绝，且 model_catalog 不新增行。
  *  直写围栏实现在 PgPlatformStore 的连接收口（FencedPgConnection），与 transaction() 入口共用判据。 */
-import test, { before, after } from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import { PlatformError } from '../src/registry.js';
 import type { ModelCatalogRecord } from '../src/models.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgfence_test';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
+/** 本例专属 schema 的连接串：文件级 before 经统一夹具入口创建（默认灌 pg/control-schema.sql），
+ *  运行期不 DROP（隔离实例停止时统一回收）。惰性求值：模块加载不校验、不连库。 */
+let DB_URL = '';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 
@@ -32,22 +26,6 @@ const catalogRow = (catalogId: string): ModelCatalogRecord => ({
 
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms: number): void => { Atomics.wait(sleepBuffer, 0, 0, ms); };
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const conn = new PgConnection(DB_URL);
-  try {
-    conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    conn.close();
-  }
-};
 
 const countCatalogRows = (): number => {
   const conn = new PgConnection(DB_URL);
@@ -71,8 +49,9 @@ const clearLease = (): void => {
 const isLeaseLost = (error: unknown): boolean =>
   error instanceof PlatformError && error.code === 'WRITER_LEASE_LOST';
 
-before(() => resetDatabase());
-after(() => clearLease());
+before(() => {
+  DB_URL = openFixtureSchemaUrl(undefined, 'writer-fence');
+});
 
 test('① 租约被接管后旧实例直写 modelCatalogPut 抛 WRITER_LEASE_LOST 且不落库', () => {
   clearLease();

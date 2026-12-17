@@ -4,7 +4,7 @@
  *  评论序号，UNIQUE(work_id, seq) 保证同一工作内不重号；edited_at 只在改过时非空，
  *  withdrawn_at 只在撤回后非空，撤回的行保留正文供审计。
  *  DDL 风格与 training/role-evaluation-schema 一致，重复执行无副作用。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { WORK_SHARE_SCHEMA_DDL } from './work-share-store.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
@@ -28,6 +28,6 @@ export const WORK_COMMENT_SCHEMA_DDL = `
 ` + WORK_SHARE_SCHEMA_DDL;
 
 /** 执行 work_comments 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表；重复执行无副作用。 */
-export function applyWorkCommentSchema(db: DatabaseSync): void {
+export function applyWorkCommentSchema(db: PgConnection): void {
   db.exec(WORK_COMMENT_SCHEMA_DDL);
 }

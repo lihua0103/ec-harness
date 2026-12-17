@@ -1,0 +1,24 @@
+✔ TABLE_UNREGISTERED：库里有表没登记 → 违例 (1.9955ms)
+✔ ENTRY_STALE：登记了库里不存在的表 → 违例 (0.1856ms)
+✔ ENABLED_WITHOUT_NEGATIVE_TEST：启用行级安全但负测清单为空 → 违例 (0.1626ms)
+✔ DISABLED_WITHOUT_REASON：未启用行级安全且没写原因 → 违例 (0.1524ms)
+✔ NEGATIVE_TEST_FILE_MISSING：负测清单里的文件不存在 → 违例 (0.4282ms)
+✔ NEGATIVE_TEST_PATH_INVALID：绝对路径或跳出仓库根的负测路径 → 违例（防止填假路径） (1.3394ms)
+✔ DUPLICATE_ENTRY：同一表名登记多条 → 一条违例 (0.1569ms)
+✔ ENTRY_INVALID：条目缺字段（table 缺失 / rls 非布尔）→ 违例 (0.1448ms)
+✔ 登记齐全且条目合法 → ok=true 无违例（含 rls=true 且负测文件存在的形态） (0.4276ms)
+✔ 静态对账：控制面登记表与源码 CREATE TABLE 一一对应（双向） (0.3677ms)
+✔ 静态对账：知识库登记表与源码 CREATE TABLE 一一对应（双向） (0.1959ms)
+✔ 静态对账：PG DDL 里启用 RLS 的表（control）必须登记为 rls=true（双向） (1.0659ms)
+✔ 负测路径齐备：control 每个 rls=true 条目都有仓库内负测文件 (4.6578ms)
+✔ 静态对账：PG DDL 里启用 RLS 的表（knowledge）必须登记为 rls=true（双向） (0.599ms)
+✔ 负测路径齐备：knowledge 每个 rls=true 条目都有仓库内负测文件 (2.4185ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 286.5248
+EXIT=0

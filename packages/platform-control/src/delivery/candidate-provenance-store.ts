@@ -1,7 +1,7 @@
 /** 候选工件来源登记的持久化（DLV-04）：artifact_provenance 一张表的读写。
  *  每个候选工件一行，body 存整份来源记录 JSON；同键重复登记在一个事务内把 revision 加一并覆盖 body。
  *  store 在构造时建表；读函数只读，未登记返回 null（缺项如实缺，不补空记录）。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import { applyCandidateProvenanceSchema } from './candidate-provenance-schema.js';
 import type { ProvenanceRecord } from './candidate-provenance-model.js';
@@ -53,10 +53,18 @@ const decodeRow = (row: Record<string, unknown>): CandidateProvenanceRow => ({
 });
 
 /** 打开 store：构造时执行建表 DDL（重复执行无副作用），之后只读写 artifact_provenance。 */
-export function openCandidateProvenanceStore(db: DatabaseSync): CandidateProvenanceStore {
+export function openCandidateProvenanceStore(db: PgConnection): CandidateProvenanceStore {
   applyCandidateProvenanceSchema(db);
   return {
     register(runId, artifactName, record, registeredBy, registeredAt) {
+      // 绑定契约与 SQLite 驱动一致：undefined 绑定抛原始 TypeError；PG 驱动会把 undefined 绑成 NULL，
+      // 落到 NOT NULL 列就成了 23502，故在绑定前先抛驱动层的原始错误，不碰库。
+      if (
+        runId === undefined || artifactName === undefined ||
+        registeredBy === undefined || registeredAt === undefined
+      ) {
+        throw new TypeError('Invalid value');
+      }
       const body = JSON.stringify(record);
       // 调用方已开事务时沿用其事务，不自己开也不自己提交；否则本函数自己开一个并在出错时回滚。
       const own = !db.isTransaction;

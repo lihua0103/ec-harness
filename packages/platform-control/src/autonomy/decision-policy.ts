@@ -2,7 +2,8 @@
  *  查询按 specificity 取最具体一条：场景精确 > 场景通配（'*'），角色精确 > 角色通配（'*'）；
  *  同分取版本高者、再取生效时间晚者。未命中返回 undefined，调用方按最保守档 A0 处理（AUT-02）。
  *  全局停止生效时的档位校正见 resolveEffectiveLevel（AUT-09）：A2/A3 降为 A1，A0/A1 不变。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
+import { AuthorizationError, type Principal } from '../policy.js';
 import {
   adjustedAutonomyLevel,
   shiftAutonomyByTier,
@@ -67,7 +68,7 @@ function assertRule(record: DecisionPolicyRule): void {
 }
 
 /** 写入一条策略规则；同 (policy_id, version) 覆盖写。不自带事务。副作用：插入或覆盖一行。 */
-export function decisionPolicyRulePut(db: DatabaseSync, record: DecisionPolicyRule): void {
+export function decisionPolicyRulePut(db: PgConnection, record: DecisionPolicyRule): void {
   assertRule(record);
   db.prepare(
     `INSERT INTO decision_policy(policy_id,scenario_id,role_id,action,level,version,effective_from,created_at)
@@ -93,7 +94,7 @@ const decodeRuleRow = (row: Record<string, unknown>): DecisionPolicyRule => ({
 
 /** 解析一条规则的完整记录（供调用方写审计依据）：返回命中的规则；未命中返回 undefined。只读。 */
 export function resolvePolicyRule(
-  db: DatabaseSync,
+  db: PgConnection,
   query: { scenarioId: string; roleId: string; action: string; at?: string },
 ): DecisionPolicyRule | undefined {
   const rows = db.prepare(
@@ -133,7 +134,7 @@ export interface PolicyTrackAdjustment {
  *  给了 adjustment 时在命中档位上按战绩收紧/放宽；未命中策略返回 undefined。
  *  方向供调用方判定「首次放宽」是否要人确认（AUT-05），本函数只算不写。 */
 export function resolvePolicyAdjustment(
-  db: DatabaseSync,
+  db: PgConnection,
   scenarioId: string,
   roleId: string,
   action: string,
@@ -157,7 +158,7 @@ export function resolvePolicyAdjustment(
  *  给了 adjustment 时在命中档位上按战绩收紧/放宽（区间沿用 runtime 的 ACTION_RANGES）：
  *  tier 先平移一档，再由 adjustedAutonomyLevel 按被纠正率与完成数调整。只读。 */
 export function resolvePolicy(
-  db: DatabaseSync,
+  db: PgConnection,
   scenarioId: string,
   roleId: string,
   action: string,
@@ -247,9 +248,23 @@ export function decisionSwitchViolation(
 }
 
 /** 列出某场景的全部规则版本（按版本倒序），供策略变更审计与导出使用。只读。 */
-export function decisionPolicyRulesForScenario(db: DatabaseSync, scenarioId: string): DecisionPolicyRule[] {
+export function decisionPolicyRulesForScenario(db: PgConnection, scenarioId: string): DecisionPolicyRule[] {
   const rows = db.prepare(
     'SELECT * FROM decision_policy WHERE scenario_id=? OR scenario_id=? ORDER BY version DESC, policy_id',
   ).all(scenarioId, POLICY_WILDCARD);
   return rows.map((row) => decodeRuleRow(row));
+}
+
+/** AUT-05：规则与阈值只能由具名管理员修改。具名口径：
+ *  部署名单（ServiceOptions.autonomyAdminActors）给出且非空时按 actorId 点名放行——名单即
+ *  部署的显式授权，命中即管理员；名单未配置时按平台角色口径放行——operator 主体缺省角色
+ *  （旧 operator 全量）或 admin 角色，与 http.ts isIntegrationAuthorized 同口径。
+ *  其余主体一律 AuthorizationError('AUTONOMY_POLICY_RULE_FORBIDDEN')（HTTP 403），
+ *  调用方在写库前先走本门，拒绝路径零写入。 */
+export function assertAutonomyPolicyAdmin(principal: Principal, adminActors?: readonly string[]): void {
+  const operatorAdmin = principal.kind === 'operator' && (principal.role === undefined || principal.role === 'admin');
+  const named = adminActors !== undefined && adminActors.length > 0
+    ? adminActors.includes(principal.actorId)
+    : operatorAdmin;
+  if (!named) throw new AuthorizationError('AUTONOMY_POLICY_RULE_FORBIDDEN', principal.actorId);
 }

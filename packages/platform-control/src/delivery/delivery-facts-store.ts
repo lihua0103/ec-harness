@@ -2,7 +2,7 @@
  *  当前值每包每轴一行；历史逐次追加，sequence 在同一包同一轴内从 1 递增。detail 列存该轴的
  *  证据段（受众发布的 released / revision，以及可空的 evidenceRef / note）的 JSON。
  *  全部函数收 db 参数，供服务层一行委托；写函数自带事务，其余只读。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { DELIVERY_FACT_AXES, type DeliveryFactAxis } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 
@@ -88,7 +88,7 @@ const decodeHistoryRow = (row: Record<string, unknown>): DeliveryFactHistoryReco
 });
 
 /** 某包四轴的当前值，按四轴固定键序返回；没有的轴不出现在结果里（缺轴如实缺）。只读。 */
-export function deliveryFactsOf(db: DatabaseSync, packageId: string): DeliveryFactRecord[] {
+export function deliveryFactsOf(db: PgConnection, packageId: string): DeliveryFactRecord[] {
   const rows = db.prepare(
     `SELECT * FROM delivery_facts WHERE package_id=?
       ORDER BY CASE axis WHEN 'knowledgeState' THEN 0 WHEN 'audienceRelease' THEN 1
@@ -99,7 +99,7 @@ export function deliveryFactsOf(db: DatabaseSync, packageId: string): DeliveryFa
 
 /** 某包某轴的历史，按追加序号升序；没有返回空数组。只读。 */
 export function deliveryFactHistory(
-  db: DatabaseSync,
+  db: PgConnection,
   packageId: string,
   axis: DeliveryFactAxis,
 ): DeliveryFactHistoryRecord[] {
@@ -111,7 +111,7 @@ export function deliveryFactHistory(
 
 /** 按轴写入：一个事务内覆盖该轴的当前值并追加一条历史，返回新历史序号（从 1 起）。
  *  只触碰这一个 (package_id, axis) 键，不读也不改其他轴。副作用：至多覆盖一行、追加一行。 */
-export function deliveryFactRecord(db: DatabaseSync, record: DeliveryFactRecord): number {
+export function deliveryFactRecord(db: PgConnection, record: DeliveryFactRecord): number {
   const detail = JSON.stringify(record.detail);
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -148,7 +148,7 @@ function assertWindow(limit: number, offset: number): void {
 
 /** 某轴处于某状态的包，按 package_id 升序分页；total 是忽略窗口后的命中总数。只读。 */
 export function deliveryFactPageByAxisState(
-  db: DatabaseSync,
+  db: PgConnection,
   axis: DeliveryFactAxis,
   state: string,
   limit: number,

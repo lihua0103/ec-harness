@@ -1,7 +1,7 @@
 /** 问题台账的持久化（issue-ledger-store）：issue_ledgers 一张表的读写。ledger 列存整份
  *  IssueLedger 的 JSON 字符串，模块不解释其内容；revision 列做乐观并发。全部函数收 db 参数，
  *  供后续一行委托；不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { IssueLedger } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 
@@ -24,7 +24,7 @@ const decodeLedger = (appId: string, text: string): IssueLedger => {
 };
 
 /** 按 app_id 读取一份台账；没有行返回 undefined。只读。 */
-export function issueLedgerGet(db: DatabaseSync, appId: string): IssueLedgerRow | undefined {
+export function issueLedgerGet(db: PgConnection, appId: string): IssueLedgerRow | undefined {
   const row = db.prepare('SELECT ledger, revision, updated_at FROM issue_ledgers WHERE app_id=?').get(appId);
   if (row === undefined) return undefined;
   return {
@@ -38,7 +38,7 @@ export function issueLedgerGet(db: DatabaseSync, appId: string): IssueLedgerRow 
  *  否则要求当前修订号与之相等后加一。修订号不符抛 ISSUE_LEDGER_REVISION_STALE，零写入。
  *  不自带事务。副作用：插入或覆盖一行。 */
 export function issueLedgerSave(
-  db: DatabaseSync,
+  db: PgConnection,
   appId: string,
   ledger: IssueLedger,
   expectedRevision: number | null,

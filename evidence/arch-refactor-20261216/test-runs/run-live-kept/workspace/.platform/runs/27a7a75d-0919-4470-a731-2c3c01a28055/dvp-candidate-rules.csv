@@ -1,0 +1,13 @@
+checkId,ruleId,domain,category,severity,visitScope,checkDescription,logicSummary,population,missingValueHandling,queryText,sourceRef,status
+DVP-CR-001,SYN-R-001,DEM,missing,Error,SCR,筛选访视必填字段（年龄、性别）缺失,"isBlank(AGE) OR isBlank(SEX)",全部合成受试者的SCR记录,缺失即触发核查；不插补,"（候选问题，合成）请补充筛选期人口学必填字段。",SYN-PROT-001 A1/A5（合成假设）,candidate
+DVP-CR-002,SYN-R-002,VS,range,Warning,"SCR;V1;V2;EOT;FU",生命体征超出合成合理范围,"NOT (60<=SBP<=260) OR NOT (40<=DBP<=150)",全部合成受试者的全部访视VS记录,缺失不触发本核查,"（候选问题，合成）生命体征数值超出预设范围，请核对原始记录或确认异常。",SYN-PROT-001 A4（合成假设）,candidate
+DVP-CR-003,SYN-R-003,IE/EX,logic-date,Error,"SCR;V1",知情同意日期晚于首次给药日期,"ICF_DATE > FIRST_DOSE_DATE",有首次给药记录的合成受试者,任一日期缺失时标记为待澄清不判错误,"（候选问题，合成）首次给药日期早于知情同意日期，请核对日期录入。",SYN-PROT-001 A2（合成假设）,candidate
+DVP-CR-004,SYN-R-004,AE/IE,cross-form,Error,ALL,不良事件起始日期早于知情同意日期,"AE.START_DATE < ICF_DATE",全部合成受试者的AE记录,任一日期缺失标记为待澄清,"（候选问题，合成）不良事件起始日期早于知情同意日期，请核实时间线。",SYN-PROT-001 A2（合成假设）,candidate
+DVP-CR-005,SYN-R-005,VISIT,visit-window,Warning,"V1;V2",访视日期超出合成访视窗口,"V1: -3~+7天; V2: +24~+38天（相对首次给药）",有首次给药日期的合成受试者,首给药日期缺失时跳过并记入待澄清清单,"（候选问题，合成）访视日期超出方案窗口（合成窗口），请说明偏离原因。",SYN-PROT-001 A3（合成假设）,candidate
+DVP-CR-006,SYN-R-006,LB,duplicate,Warning,ALL,同一访视同参数重复记录,"COUNT(subject,visit,PARAM,sample_date)>1",全部合成受试者的LB记录,采样日期缺失的记录单列为待澄清,"（候选问题，合成）同一访视同一检测参数存在多条记录，请确认是否重复录入。",SYN-DVP-TPL-1 通用核查项（合成模板）,candidate
+DVP-CR-007,SYN-R-007,DEM,codelist,Error,SCR,性别字段超出合成限定术语,"SEX NOT IN {M,F,U}",全部合成受试者的SCR记录,缺失由DVP-CR-001覆盖本核查不重复触发,"（候选问题，合成）性别取值不在限定术语范围内，请按codelist修正。",SYN-PROT-001 A5（合成假设）,candidate
+DVP-CR-008,SYN-R-008,AE,logic-missing,Warning,ALL,未结束事件缺少持续标记,"isBlank(END_DATE) AND ONGOING NOT IN {Y,N}",AE.END_DATE缺失的合成记录,以ONGOING标记替代缺失结束日期,"（候选问题，合成）事件未填写结束日期，请确认是否持续中并补充标记。",SYN-PROT-001 A5（合成假设）,candidate
+DVP-CR-009,SYN-R-009,EX,logic-date,Error,ALL,停药日期早于给药日期,"STOP_DATE < START_DATE",全部合成受试者的EX记录,任一日期缺失标记为待澄清,"（候选问题，合成）用药结束日期早于开始日期，请核对。",SYN-DVP-TPL-1 通用核查项（合成模板）,candidate
+DVP-CR-010,SYN-R-010,DS/EX,cross-form,Error,"EOT;FU",研究完成日期早于末次给药日期,"COMPLETION_DATE < LAST_DOSE_DATE",有末次给药记录的合成受试者,任一日期缺失标记为待澄清,"（候选问题，合成）研究结束日期早于末次给药日期，请核对时间线。",SYN-PROT-001 A1（合成假设）,candidate
+DVP-CR-011,SYN-R-011,CM,coverage,Info,"V1;V2;EOT",治疗期合并用药记录覆盖提示,"treatment_period_record_count(CM)=0",处于治疗期的合成受试者,不适用（本核查即覆盖性提示）,"（候选问题，合成）治疗期内未记录合并用药，请确认无合并用药或补充记录。",SYN-DVP-TPL-1 通用核查项（合成模板）,candidate
+DVP-CR-012,SYN-R-012,DEM,range,Error,SCR,年龄超出合成入排界值,"NOT (18<=AGE<=75)",全部合成受试者的SCR记录,缺失由DVP-CR-001覆盖,"（候选问题，合成）年龄超出入选标准范围（合成界值18-75），请核对或记录方案偏离。",SYN-PROT-001 A2（合成假设）,candidate

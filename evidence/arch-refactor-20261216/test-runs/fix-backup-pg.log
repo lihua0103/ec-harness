@@ -1,0 +1,17 @@
+[isolated-pg] run=431107fe0886 datadir=D:\ec-isolated-pg\run-431107fe0886\data port=29789
+[isolated-pg] command timeout 1800000
+✔ PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 → 内容摘要一致 (5710.6467ms)
+✔ PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE） (1261.6121ms)
+✔ PG：知识库与主库同库型才允许同批备份（混用引擎拒绝） (340.1311ms)
+✔ PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致 (6911.5819ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 17807.4955
+[isolated-pg] host lease released run=431107fe0886
+[isolated-pg] cleanup outcome=removed run=431107fe0886
+EXIT=0

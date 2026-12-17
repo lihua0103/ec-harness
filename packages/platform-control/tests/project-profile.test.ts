@@ -2,8 +2,8 @@
  *  档案用途白名单。只经公开入口断言，不读库内部结构。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   ARCHIVE_USAGE_PURPOSES,
   DEFAULT_CONFIDENCE_THRESHOLD,
@@ -53,7 +53,7 @@ const profileV1 = (overrides: Partial<ProjectProfileVersion> = {}): ProjectProfi
   ...overrides,
 });
 
-test('PRJ-01 档案十字段形状与证据可回溯校验', () => {
+test('PRJ-01 档案十字段形状与证据可回溯校验', (t) => {
   const fields = validateProfileFields(fieldsWith());
   assert.equal(PROFILE_FIELD_KEYS.length, 10);
   assert.deepEqual(Object.keys(fields).sort(), [...PROFILE_FIELD_KEYS].sort());
@@ -73,7 +73,7 @@ test('PRJ-01 档案十字段形状与证据可回溯校验', () => {
   );
 });
 
-test('PRJ-03 低置信与未知字段标待确认，整档案只进草稿', () => {
+test('PRJ-03 低置信与未知字段标待确认，整档案只进草稿', (t) => {
   const profile = profileV1({
     status: 'confirmed',
     fields: fieldsWith({
@@ -97,7 +97,7 @@ test('PRJ-03 低置信与未知字段标待确认，整档案只进草稿', () =
   assert.throws(() => markLowConfidenceDraft(profile, 1.5), isPlatformError('PROJECT_PROFILE_INVALID'));
 });
 
-test('PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留', () => {
+test('PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留', (t) => {
   const oldRevision = sources('proto-1', 'als-1');
   assert.deepEqual(detectSourceRevisionChange(oldRevision, sources('proto-1', 'als-1')), {
     reExtractRequired: false,
@@ -129,7 +129,7 @@ test('PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留'
   assert.equal(drafted.fields.protocolVersion.needsConfirmation, true);
 
   // 落库后两个版本都在：旧版本仍可按版本号读回原值。
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   const store = new ProjectProfileStore(db);
   store.append(previous);
   store.append(next);
@@ -138,10 +138,10 @@ test('PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留'
   assert.equal(store.get('prj-1', 1)?.fields.protocolVersion.value, 'protocolVersion-v1');
   // 同项目同版本号重复登记拒绝（版本只增不改）。
   assert.throws(() => store.append(previous), isPlatformError('PROJECT_PROFILE_VERSION_EXISTS'));
-  db.close();
+  closeFixtureDb(db);
 });
 
-test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同版本', () => {
+test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同版本', (t) => {
   // 未声明适用范围 = UNKNOWN，不再按「全中心全时点」自动采用。
   assert.equal(centerApplicabilityOf(profileV1(), 'center-a', '2026-06-01'), 'UNKNOWN');
   assert.equal(profileAppliesToCenter(profileV1(), 'center-a', '2026-06-01'), false);
@@ -153,7 +153,7 @@ test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同�
   assert.equal(centerApplicabilityOf(dated, 'center-a', '2026-05-31'), 'NOT_APPLICABLE');
   assert.equal(centerApplicabilityOf(dated, 'center-a', '2026-12-31'), 'APPLICABLE');
 
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   const store = new ProjectProfileStore(db);
   const v1 = profileV1({ applicability: { centerIds: ['center-a'] } });
   const v2 = profileV1({ version: 2, applicability: { centerIds: ['center-b'] } });
@@ -173,10 +173,10 @@ test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同�
     () => store.bindCenter('prj-1', 'center-c', 9, 'session:prj08', '2026-01-02T00:00:00.000Z'),
     isPlatformError('PROJECT_PROFILE_VERSION_NOT_FOUND'),
   );
-  db.close();
+  closeFixtureDb(db);
 });
 
-test('PRJ-06 档案用途白名单：三通过一拒绝', () => {
+test('PRJ-06 档案用途白名单：三通过一拒绝', (t) => {
   assert.equal(ARCHIVE_USAGE_PURPOSES.length, 3);
   assert.equal(assertArchiveUsage('binding-narrowing'), 'binding-narrowing');
   assert.equal(assertArchiveUsage('statistics'), 'statistics');

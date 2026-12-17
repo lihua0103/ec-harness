@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import type { AutonomyAuditEvent } from '@ec-clinical/platform-runtime';
 import { PlatformStore } from '../src/store.js';
 import type { Principal } from '../src/policy.js';
@@ -14,6 +13,7 @@ import { PlatformError } from '../src/registry.js';
 import type { AutonomyAuditRow } from '../src/autonomy-audit-store.js';
 import { autonomyAuditCompletenessOf, autonomyAuditRecordOf } from '../src/autonomy/audit-recorder.js';
 import { auditChainHead, auditIntegrityOf } from '../src/autonomy/audit-integrity.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   handleAuditRequest,
   matchAuditRoute,
@@ -72,7 +72,7 @@ const autonomyRows = (store: PlatformStore, filter: AutonomyAuditFilterQuery & {
 /** 端口适配：操作审计用 store.auditList 取全量后过滤分页；完整性用 auditIntegrityOf（锚点未确认）。 */
 const auditDeps = (
   store: PlatformStore,
-  db: DatabaseSync,
+  db: PgConnection,
   authorize: AuditRouteDeps['authorize'] = () => undefined,
 ): AuditRouteDeps => ({
   authorize,
@@ -96,9 +96,9 @@ const fixture = (t: import('node:test').TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'ctrl-audit-routes-'));
   const path = join(dir, 'control.sqlite');
   const store = new PlatformStore(path);
-  const db = new DatabaseSync(path, { allowExtension: false });
+  const db = store.db;
   t.after(() => {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   });

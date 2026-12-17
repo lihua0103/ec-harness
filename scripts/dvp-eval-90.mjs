@@ -36,6 +36,8 @@
 // 用法：
 //   node scripts/dvp-eval-90.mjs                 # 用内嵌默认合成夹具输出评测报告
 //   node scripts/dvp-eval-90.mjs --fixture <path> # 用指定合成演示夹具（JSON，synthetic:true 强制）
+//   node scripts/dvp-eval-90.mjs --knowledge-arm <path> # 知识对照臂规则列表（JSON，synthetic:true + generated 行集；
+//                                     # 与主夹具同母本、同 scoreLayer 口径、同预算评分，报表加 current/candidate 列）
 //   node scripts/dvp-eval-90.mjs --selftest      # 已知答案自测，全过打印 PASS，失败非零退出
 //   node scripts/dvp-eval-90.mjs --help
 // ============================================================================
@@ -478,6 +480,23 @@ export function validateFixture(fx) {
     if (!Array.isArray(bc.publishedCards)) errors.push('blindCheck.publishedCards 必须是数组');
     if (!Array.isArray(bc.trainingRecords)) errors.push('blindCheck.trainingRecords 必须是数组');
   }
+  // 知识对照臂（可选）：与主夹具同母本、同口径评分的候选规则列表；同样只接受 synthetic:true 强制标记
+  //（数据红线不变：对照臂文件也是合成演示数据）。
+  if (fx.knowledgeArm !== undefined && fx.knowledgeArm !== null) {
+    const arm = fx.knowledgeArm;
+    if (arm && typeof arm === 'object' && !Array.isArray(arm)) {
+      if (arm.synthetic !== true) {
+        errors.push('knowledgeArm 缺少强制合成标记 synthetic:true —— 对照臂同样只接受合成演示文件');
+      }
+      if (!Array.isArray(arm.generated)) {
+        errors.push('knowledgeArm.generated 必须是数组（对照臂规则行集）');
+      } else {
+        arm.generated.forEach((r, i) => checkRow(r, 'knowledgeArm.generated', i));
+      }
+    } else {
+      errors.push('knowledgeArm 必须是对象（synthetic:true + generated 规则行集）');
+    }
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -506,11 +525,20 @@ function metricCell(score, field, textField) {
 /**
  * buildReport(fixture, sourceLabel) -> 报告文本（末行为 90% 判定与阈值来源）。
  * 判定由 applyVerdict 计算（DEV-D07 阈值 0.90），不改动既有分层指标字段。
+ * 知识对照臂（fx.knowledgeArm，可选）：candidate 列 = 对照臂行集按同一 scoreLayer 与同一母本评分；
+ * current 列 = 当前夹具生成行集的同式 p/r 文本；两列均沿用基线列样式（分母 0 输出 —）。
  */
 export function buildReport(fx, sourceLabel = '内嵌默认合成夹具') {
   const lines = [];
   const motherRows = fx.mother;
   const generatedRows = fx.generated;
+  const armRows = fx.knowledgeArm && Array.isArray(fx.knowledgeArm.generated) ? fx.knowledgeArm.generated : null;
+  /** 对照臂 p/r 文本（与基线列同一样式；分母 0 输出 —）。 */
+  const armCell = (layer) => {
+    const c = scoreLayer(motherRows, armRows, layer);
+    return `${c.precisionText ?? '—'}/${c.recallText ?? '—'}`;
+  };
+  const prText = (s) => `${s.precisionText ?? '—'}/${s.recallText ?? '—'}`;
 
   lines.push('================================================================');
   lines.push('DVP 评测协议报告（KT-6 · 架构文档 §8.3 口径 · 评分端专用）');
@@ -527,13 +555,14 @@ export function buildReport(fx, sourceLabel = '内嵌默认合成夹具') {
   lines.push('');
   lines.push('—— 分层指标（EC / MR / Dynamic 三层主指标；FEC / FORMAT 另计，不并入三层）——');
   lines.push(
-    `${pad('Layer', 24)}|${padL('母本', 5)}|${padL('生成', 5)}|${padL('TP', 4)}|${padL('FP', 4)}|${padL('FN', 4)}|${pad('Precision', 16)}|${pad('Recall', 16)}|基线`,
+    `${pad('Layer', 24)}|${padL('母本', 5)}|${padL('生成', 5)}|${padL('TP', 4)}|${padL('FP', 4)}|${padL('FN', 4)}|${pad('Precision', 16)}|${pad('Recall', 16)}|${pad('current', 16)}|${pad('candidate', 16)}|基线`,
   );
   const rowFor = (label, layer) => {
     const s = scoreLayer(motherRows, generatedRows, layer);
     const base = fx.baseline && fx.baseline[layer] ? `${fx.baseline[layer].precisionText ?? '—'}/${fx.baseline[layer].recallText ?? '—'}` : '—';
+    const candidateCell = armRows ? armCell(layer) : '—';
     lines.push(
-      `${pad(label, 24)}|${padL(s.motherCount, 5)}|${padL(s.generatedCount, 5)}|${padL(s.tp, 4)}|${padL(s.fp, 4)}|${padL(s.fn, 4)}|${pad(metricCell(s, 'precision', 'precisionText'), 16)}|${pad(metricCell(s, 'recall', 'recallText'), 16)}|${base}`,
+      `${pad(label, 24)}|${padL(s.motherCount, 5)}|${padL(s.generatedCount, 5)}|${padL(s.tp, 4)}|${padL(s.fp, 4)}|${padL(s.fn, 4)}|${pad(metricCell(s, 'precision', 'precisionText'), 16)}|${pad(metricCell(s, 'recall', 'recallText'), 16)}|${pad(prText(s), 16)}|${pad(candidateCell, 16)}|${base}`,
     );
   };
   for (const layer of MAIN_LAYERS) rowFor(layer, layer);
@@ -546,13 +575,26 @@ export function buildReport(fx, sourceLabel = '内嵌默认合成夹具') {
   const sumGen = mainScores.reduce((a, s) => a + s.generatedCount, 0);
   const pTot = ratio(sumTp, sumTp + sumFp);
   const rTot = ratio(sumTp, sumTp + sumFn);
+  const armMainScores = armRows ? MAIN_LAYERS.map((l) => scoreLayer(motherRows, armRows, l)) : [];
+  const armSumTp = armMainScores.reduce((a, s) => a + s.tp, 0);
+  const armSumFp = armMainScores.reduce((a, s) => a + s.fp, 0);
+  const armSumFn = armMainScores.reduce((a, s) => a + s.fn, 0);
+  const armPTot = armRows ? ratio(armSumTp, armSumTp + armSumFp) : null;
+  const armRTot = armRows ? ratio(armSumTp, armSumTp + armSumFn) : null;
+  const armTotCell = armRows ? `${armPTot?.text ?? '—'}/${armRTot?.text ?? '—'}` : '—';
   lines.push(
-    `${pad('三层小计(EC/MR/Dynamic)', 24)}|${padL(sumMother, 5)}|${padL(sumGen, 5)}|${padL(sumTp, 4)}|${padL(sumFp, 4)}|${padL(sumFn, 4)}|${pad(pTot.text === null ? '—' : `${pTot.text} (${pTot.value.toFixed(3)})`, 16)}|${pad(rTot.text === null ? '—' : `${rTot.text} (${rTot.value.toFixed(3)})`, 16)}|—`,
+    `${pad('三层小计(EC/MR/Dynamic)', 24)}|${padL(sumMother, 5)}|${padL(sumGen, 5)}|${padL(sumTp, 4)}|${padL(sumFp, 4)}|${padL(sumFn, 4)}|${pad(pTot.text === null ? '—' : `${pTot.text} (${pTot.value.toFixed(3)})`, 16)}|${pad(rTot.text === null ? '—' : `${rTot.text} (${rTot.value.toFixed(3)})`, 16)}|${pad(prText({ precisionText: pTot.text, recallText: rTot.text }), 16)}|${pad(armTotCell, 16)}|—`,
   );
   for (const layer of SIDE_LAYERS) rowFor(`${layer}（另计）`, layer);
   lines.push('说明：Precision = TP/(TP+FP)，Recall = TP/(TP+FN)；分母为 0 时输出 —（null，不编造数值）。');
   lines.push('判定键：(page, ruleId) 行集匹配，禁按位置对齐；语义错判行（correct=false）与');
   lines.push('无证据引用行（欠证）不计入分子、计为 FP，对应母本行计为 FN。');
+  if (armRows) {
+    lines.push(
+      `知识对照臂：候选规则 ${armRows.length} 行——与当前臂同母本、同 scoreLayer 口径、同预算（无独立评分开销）；`,
+    );
+    lines.push('current/candidate 列为同式 p/r 精确分数文本（precisionText/recallText），沿用基线列样式。');
+  }
   lines.push('');
 
   const crit = listCriticalMisses(motherRows, generatedRows);
@@ -777,6 +819,47 @@ function selftest() {
   const badFx = { mother: [{ page: 'EC', ruleId: 'R', severity: 'minor', pattern: 'P', evidence: ['E'] }], generated: [] };
   eq('无合成标记 => 校验拒绝', validateFixture(badFx).ok, false);
 
+  // --- F1 知识对照臂：三臂（baseline/current/candidate）同母本同口径（scoreLayer 口径不变） ---
+  const armEvidence = [JSON.stringify({ contentDigest: 'e'.repeat(64) })];
+  const armMother = [
+    { page: 'EC', ruleId: 'KA-EC-1', severity: 'major', pattern: 'KA', evidence: [JSON.stringify({ contentDigest: 'f'.repeat(64) })] },
+    { page: 'EC', ruleId: 'KA-EC-2', severity: 'minor', pattern: 'KA', evidence: [JSON.stringify({ contentDigest: 'g'.repeat(64) })] },
+    { page: 'MR', ruleId: 'KA-MR-1', severity: 'major', pattern: 'KA', evidence: [JSON.stringify({ contentDigest: 'h'.repeat(64) })] },
+  ];
+  const armRow = (ruleId, page, correct, withEvidence) => ({
+    page,
+    ruleId,
+    severity: 'major',
+    pattern: 'KA',
+    evidence: withEvidence ? armEvidence : [],
+    ...(correct === undefined ? {} : { correct }),
+  });
+  const currentArm = [armRow('KA-EC-1', 'EC', true, true), armRow('KA-EC-2', 'EC', false, true), armRow('KA-MR-1', 'MR', true, true)];
+  const candidateArm = [armRow('KA-EC-1', 'EC', true, true), armRow('KA-EC-2', 'EC', true, true), armRow('KA-MR-1', 'MR', true, true)];
+  const armFx = {
+    synthetic: true,
+    mother: armMother,
+    generated: currentArm,
+    knowledgeArm: { synthetic: true, generated: candidateArm },
+    baseline: { EC: { precisionText: '1/2', recallText: '1/2' } },
+  };
+  eq('对照臂夹具（三臂）校验通过', validateFixture(armFx).ok, true);
+  eq('对照臂缺 synthetic:true => 校验拒绝', validateFixture({ synthetic: true, mother: armMother, generated: [], knowledgeArm: { generated: candidateArm } }).ok, false);
+  eq('对照臂行集缺 generated => 校验拒绝', validateFixture({ synthetic: true, mother: armMother, generated: [], knowledgeArm: { synthetic: true } }).ok, false);
+  const curEc = scoreLayer(armMother, currentArm, 'EC');
+  eq('current EC precision 1/2（口径不变）', curEc.precisionText, '1/2');
+  const candEc = scoreLayer(armMother, candidateArm, 'EC');
+  eq('candidate EC tp=2', candEc.tp, 2);
+  eq('candidate EC fp=0', candEc.fp, 0);
+  eq('candidate EC precision 1/1（与 current 同一 scoreLayer 口径）', candEc.precisionText, '1/1');
+  eq('candidate EC recall 1/1', candEc.recallText, '1/1');
+  eq('candidate 虚构行照旧计 FP（多行/虚构口径不变）', scoreLayer(armMother, [...candidateArm, armRow('KA-GHOST', 'EC', true, true)], 'EC').fp, 1);
+  const armReport = buildReport(armFx);
+  ck('对照臂报表含 current/candidate 列', armReport.includes('|current') && armReport.includes('candidate'), '缺对照臂列');
+  ck('对照臂报表含臂注（同母本同口径同预算）', armReport.includes('知识对照臂') && armReport.includes('同预算'), '缺臂注');
+  ck('对照臂报表沿用基线列样式', armReport.includes('1/2/1/2'), '缺基线 p/r 文本');
+  eq('默认报表无对照臂注', buildReport(DEFAULT_FIXTURE).includes('知识对照臂'), false);
+
   // --- 独立评分门正负例（D29 要求） ---
   // 正例：correct=true + 带 contentDigest 的证据引用 => TP
   const posRow = { page: 'EC', ruleId: 'P-1', severity: 'major', pattern: 'P', evidence: [JSON.stringify({ contentDigest: 'a'.repeat(64) })], correct: true };
@@ -840,6 +923,7 @@ function usage() {
       '用法：',
       '  node scripts/dvp-eval-90.mjs                  # 内嵌默认合成夹具输出评测报告',
       '  node scripts/dvp-eval-90.mjs --fixture <path> # 指定合成演示夹具（JSON，须含 synthetic:true）',
+      '  node scripts/dvp-eval-90.mjs --knowledge-arm <path> # 知识对照臂规则列表（JSON，synthetic:true + generated 行集）',
       '  node scripts/dvp-eval-90.mjs --selftest       # 已知答案自测（全过打印 PASS）',
       '  node scripts/dvp-eval-90.mjs --help',
       '',
@@ -866,6 +950,15 @@ function main() {
       return 2;
     }
   }
+  let knowledgeArmPath;
+  const ki = args.indexOf('--knowledge-arm');
+  if (ki >= 0) {
+    knowledgeArmPath = args[ki + 1];
+    if (!knowledgeArmPath) {
+      process.stderr.write('错误：--knowledge-arm 需要一个文件路径参数\n');
+      return 2;
+    }
+  }
   let fx = DEFAULT_FIXTURE;
   let sourceLabel = '内嵌默认合成夹具';
   if (fixturePath) {
@@ -875,6 +968,16 @@ function main() {
       return 2;
     }
     sourceLabel = `--fixture ${fixturePath}`;
+  }
+  // 知识对照臂：规则列表与主夹具合并后统一过夹具校验（臂内同 fixture 同预算，评分口径同 scoreLayer）。
+  if (knowledgeArmPath) {
+    const arm = loadFixtureFile(knowledgeArmPath);
+    if (arm && arm.error) {
+      process.stderr.write(`错误：知识对照臂${arm.error}\n`);
+      return 2;
+    }
+    fx = { ...fx, knowledgeArm: arm };
+    sourceLabel += `；知识对照臂 --knowledge-arm ${knowledgeArmPath}`;
   }
   const v = validateFixture(fx);
   if (!v.ok) {

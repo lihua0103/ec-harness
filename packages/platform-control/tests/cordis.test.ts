@@ -1,8 +1,9 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import Tools from '@deepseek-ai/dsh-tools';
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,29 @@ import * as Plugin from '../src/cordis.ts';
 import { draft } from './helpers.js';
 import { AuthorizationError, type Principal } from '../src/policy.js';
 import { validateConfig } from '../src/config.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
+
+// 本套件测的就是门面克隆路径：在任何 store/service 构造之前显式切回，跑完恢复。
+process.env.EC_TEST_CONTROL_FACADE = 'clone';
+after(() => { delete process.env.EC_TEST_CONTROL_FACADE; });
+
+// 控制存储 PG 已成唯一口径（SQLite 回落已删除）：bundle 装配缺 PG 连接即拒绝启动。本套件
+// 自给自足——经隔离守卫取本轮唯一连接参数（缺本轮标志或不一致直接抛错，绝不回落连共享/
+// 普通 PG），随机唯一名测试库经统一建库入口 before 自建（建库即记账延迟删库）；门面库由
+// DSH_HOME 下的存储路径派生，库段只提供同机坐标。
+const pg = requireIsolatedPg();
+const connectionString = (database: string): string => {
+  const url = new URL(pg.url);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+};
+const DB_NAME = `ecctlx_cordis_${process.pid}_${randomBytes(3).toString('hex')}`;
+const DB_URL = connectionString(DB_NAME);
+
+before(() => {
+  createFixtureDatabase({ prefix: 'cordis', name: DB_NAME });
+});
 
 test('the control bundle mounts its tools and service without a worker executor', async () => {
   const ctx = new Context();
@@ -22,7 +46,7 @@ test('the control bundle mounts its tools and service without a worker executor'
     await ctx.plugin(Tools);
     // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
     ctx.tools.setRoot(new NativeToolRegistry());
-    const fiber = ctx.plugin(Plugin);
+    const fiber = ctx.plugin(Plugin, { controlPgUrl: DB_URL });
     await fiber;
     assert(ctx.platformControl);
     for (const name of [
@@ -75,7 +99,7 @@ test('bundle config is validated and allowedApps restricts the local operator', 
     await ctx.plugin(Tools);
     // alpha.4 resolves tool lookups through a mounted root; install the native one as the host does.
     ctx.tools.setRoot(new NativeToolRegistry());
-    const fiber = ctx.plugin(Plugin, { allowedApps: ['listing'] });
+    const fiber = ctx.plugin(Plugin, { allowedApps: ['listing'], controlPgUrl: DB_URL });
     await fiber;
     assert.equal(ctx.platformControl.registerApp(draft('listing'), principal).appId, 'listing');
     assert.throws(

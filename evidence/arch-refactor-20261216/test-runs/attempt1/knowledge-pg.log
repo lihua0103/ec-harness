@@ -1,0 +1,61 @@
+[isolated-pg] run=c956f7c58ea2 datadir=D:\ec-isolated-pg\run-c956f7c58ea2\data port=24353
+[isolated-pg] command timeout 1800000
+✔ KA16: backup 生成可读的 pg_dump 归档（文件 custom / 目录 directory） (10211.7437ms)
+✔ FTS 页长1：首条异族不挤占名额，total 保持原始候选数，跨页 nextOffset 不重不漏 (1602.8959ms)
+✔ FTS 页长2：候选[异族,A,B,C] 第1页为 A 和 B，下一页为 C (961.4827ms)
+✔ FTS 全量走查（页长1）：三次取页并集恰为可用集，无重复无遗漏无越界条目 (1277.5612ms)
+✔ FTS 关键词只命中异族：全排除返回空页并如实给原因 (313.6356ms)
+✔ 空查询（作用域子串路径）：声明过滤在分页前完成，可用集完整且排除有因 (465.256ms)
+✔ 租户隔离：org-b 记录只对 org-b 可见，org-a 原始候选数不含它 (1926.0558ms)
+✔ 项目隔离：project 作用域记录只在归属项目可见，档案按项目各自解析 (1923.9314ms)
+✔ 活库快照：只取各 id 的最新 ACTIVE，按 project/plugin/shared 排序，摘要可重算 (1642.3137ms)
+✔ 发布感知快照：清单条目剔除撤回/摘要不符，并并入 project 域 ACTIVE (1556.8332ms)
+✔ 坏指针失败关闭：指针存在但 release 行缺失时返回 undefined，绝不回落活库 (499.9316ms)
+✔ 偏好引用：只返回 ACTIVE 的全局键与插件覆盖，不含值与 PAUSED (374.9082ms)
+✔ 空表边界：schema 在但无 ACTIVE 记录 → 空快照（total 0），不伪造成 undefined (683.468ms)
+✔ 库不可达边界：连接查询失败时如实返回 undefined/[]，不抛给调用方 (0.3683ms)
+✔ InProcessKnowledgeAccess.getRelease：本租户可读；跨租户与不存在同形 undefined（掩蔽） (1.6286ms)
+✔ HttpKnowledgeAccess.getRelease：复用 /releases/list 单读分流；null→undefined；混合即拒；列表行为不变 (357.8549ms)
+✔ HttpKnowledgeAccess.getRelease：旧服务按列表形状应答时拒按单条采信 (2.7661ms)
+✔ 跨租户读写被拒：knowledge_revisions (3453.347ms)
+✔ 跨租户读写被拒：knowledge_validation_requests (3431.2207ms)
+✔ 跨租户读写被拒：knowledge_validation_tasks (1976.5621ms)
+✔ 跨租户读写被拒：personal_settings (2141.6734ms)
+✔ 跨租户读写被拒：personal_drafts (2404.3458ms)
+✔ 跨租户读写被拒：learning_cases (2819.6725ms)
+✔ 跨租户读写被拒：learning_proposals (2306.4604ms)
+✔ 跨租户读写被拒：knowledge_releases (1981.5105ms)
+✔ 跨租户读写被拒：knowledge_release_pointers (2143.5329ms)
+✔ 跨租户读写被拒：knowledge_feedback (2392.7149ms)
+✔ 跨租户读写被拒：knowledge_revalidation_requests (2332.5925ms)
+✔ 跨租户读写被拒：knowledge_asset_versions (1961.0523ms)
+✔ 跨租户读写被拒：consumption_licenses (2149.7435ms)
+✔ 跨租户读写被拒：knowledge_assets (1665.1913ms)
+✔ 跨租户读写被拒：knowledge_chunks (1938.2634ms)
+✔ 跨租户读写被拒：knowledge_citations (2825.7998ms)
+✔ 跨租户读写被拒：knowledge_events (2034.4981ms)
+✔ 跨租户读写被拒：knowledge_tags (2296.5465ms)
+✔ 跨租户读写被拒：knowledge_impact_index (2217.9366ms)
+✔ 跨租户读写被拒：knowledge_projections (2406.1409ms)
+✔ 跨租户读写被拒：knowledge_receipt_permissions (1968.1237ms)
+✔ 跨租户读写被拒：knowledge_receipts (2151.956ms)
+✔ 跨租户读写被拒：knowledge_validations (1775.511ms)
+✔ 跨租户读写被拒：project_profiles (2901.1276ms)
+✔ 跨租户读写被拒：revision_lifecycles (2281.8569ms)
+✔ 跨租户读写被拒：work_baselines (2669.0715ms)
+✔ 跨租户读写被拒：work_baseline_bindings (2651.1756ms)
+✔ 绕过①直连：以 ec_app 整会话身份读写另一租户的行 → 被 RLS 过滤或拒绝 (3257.3632ms)
+✔ 绕过②owner/超级用户直连的防线：租户表全部 FORCE RLS，且服务角色无 SUPERUSER/BYPASSRLS (2131.9399ms)
+✔ 绕过③函数调用：SECURITY DEFINER 函数（属主为受限角色）读写另一租户行 → 仍被 RLS 过滤/拒绝 (1630.8302ms)
+✔ store 取租约、关闭释放、后实例接管 epoch+1 并留下交接记录 (6687.6005ms)
+ℹ tests 48
+ℹ suites 0
+ℹ pass 48
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 79316.8283
+[isolated-pg] host lease released run=c956f7c58ea2
+[isolated-pg] cleanup outcome=removed run=c956f7c58ea2
+EXIT=0

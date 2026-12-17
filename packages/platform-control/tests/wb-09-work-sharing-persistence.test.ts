@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { WorkRecord } from '../src/store.js';
 import type { WorkCommentRecord } from '../src/collaboration/work-comment-store.js';
 import { applyWorkCommentSchema } from '../src/collaboration/work-comment-schema.js';
+import { closeFixtureDb, openFixtureDb, openFixtureDbCommitted, reopenFixtureDb } from './pg-fixture.js';
 import {
   createWorkCollabService,
   type WorkCollabServiceDeps,
@@ -50,35 +50,31 @@ const depsWithoutShareStore = (work: WorkRecord): WorkCollabServiceDeps => ({
   now: () => AT,
 });
 
-test('work_shares schema 可重复执行且表名与标识固定', () => {
-  const db = new DatabaseSync(':memory:');
+test('work_shares schema 可重复执行且表名与标识固定', (t) => {
+  const db = openFixtureDb(t);
   try {
     // 第 7 级阶梯步（applyWorkCommentSchema）同时建出 work_shares，再单独重放也无副作用。
     applyWorkCommentSchema(db);
     applyWorkShareSchema(db);
     applyWorkShareSchema(db);
     assert.equal(WORK_SHARE_SCHEMA_ID, 'dsh.work-shares/1');
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+    const tables = db
+      .prepare('SELECT table_name AS name FROM information_schema.tables WHERE table_schema=current_schema() ORDER BY table_name')
+      .all()
       .map((row) => String(row.name));
     assert.ok(tables.includes('work_shares'));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('授予后重开同一库文件仍能读到共享范围', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'wb09-share-'));
-  const file = join(dir, 'control.sqlite');
+test('授予后重开同一库文件仍能读到共享范围', (t) => {
+  const first = openFixtureDbCommitted(t, 'wb09');
   try {
-    const first = new DatabaseSync(file);
-    try {
-      applyWorkShareSchema(first);
-      createWorkShareStore(first, { principalId: operator.actorId, now: () => AT }).set('work-1', 'project');
-    } finally {
-      first.close();
-    }
-    const reopened = new DatabaseSync(file);
-    try {
+    applyWorkShareSchema(first);
+    createWorkShareStore(first, { principalId: operator.actorId, now: () => AT }).set('work-1', 'project');
+    const reopened = reopenFixtureDb(first);
+    {
       const store = createWorkShareStore(reopened, { principalId: operator.actorId });
       assert.equal(store.get('work-1'), 'project');
       assert.equal(store.get('work-missing'), undefined);
@@ -88,16 +84,16 @@ test('授予后重开同一库文件仍能读到共享范围', () => {
       assert.equal(String(row.principal_id), operator.actorId);
       assert.equal(String(row.granted_by), operator.actorId);
       assert.equal(String(row.granted_at), AT);
-    } finally {
-      reopened.close();
     }
+    closeFixtureDb(reopened);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // 重开已换新连接；首连接仍登记着同一临时库名，用它删库。
+    closeFixtureDb(first);
   }
 });
 
-test('重复授予幂等：同一主键只一行并刷新授予时刻', () => {
-  const db = new DatabaseSync(':memory:');
+test('重复授予幂等：同一主键只一行并刷新授予时刻', (t) => {
+  const db = openFixtureDb(t);
   try {
     applyWorkShareSchema(db);
     createWorkShareStore(db, { principalId: operator.actorId, now: () => AT }).set('work-1', 'project');
@@ -109,11 +105,11 @@ test('重复授予幂等：同一主键只一行并刷新授予时刻', () => {
     assert.equal(String(rows[0]?.scope), 'project');
     assert.equal(String(rows[0]?.granted_at), '2026-12-11T00:01:00.000Z');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('未装配 shareStore 时回退内存端口仍可用', () => {
+test('未装配 shareStore 时回退内存端口仍可用', (t) => {
   const service = createWorkCollabService(depsWithoutShareStore(workRecord('work-fallback')));
   assert.deepEqual(service.shareScope(operator, 'work-fallback'),
     { workId: 'work-fallback', scope: 'private' });

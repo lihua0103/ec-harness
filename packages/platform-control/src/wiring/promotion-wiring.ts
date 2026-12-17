@@ -1,7 +1,7 @@
 /** 晋级门的接线层：把库连接与时钟装成 role-evaluation-service，对外只暴露升档门入口。
  *  gate 原样转调服务的 promotionGate——只看该角色该场景最近一次评测结论，没有记录或未通过
  *  一律 allowed=false；本模块不重算通过率、不改阈值、不读时钟（now 由调用方给）、不旁路鉴权。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import {
   createRoleEvaluationService,
   type PromotionGate,
@@ -20,7 +20,7 @@ import {
 
 /** 工厂依赖：库连接与时钟；seenCaseIds 与服务的依赖同口径，缺省视为没看过任何用例。 */
 export interface PromotionWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   now(): string;
   seenCaseIds?(roleId: string, scenarioId: string): readonly string[];
 }

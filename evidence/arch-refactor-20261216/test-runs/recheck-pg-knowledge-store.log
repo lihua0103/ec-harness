@@ -1,0 +1,26 @@
+[isolated-pg] run=6249cd58a283 datadir=D:\ec-isolated-pg\run-6249cd58a283\data port=27739
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+(node:8748) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 建表后 store 可实例化并读到 41 张表 (202.4347ms)
+✔ insert + get 回读（details/created_at 保持 TEXT 原字节） (1102.7913ms)
+✔ transaction 提交与回滚 (2040.4378ms)
+✔ 嵌套 savepoint 内层回滚外层保留 (3016.4341ms)
+✔ event 追加后链有效 (450.4359ms)
+✔ event 幂等：同 (id,revision,operation,details) 两次只落 1 行 (1364.6883ms)
+✔ 审计链并发：两连接同时 event，FOR UPDATE 不分叉 (5354.4153ms)
+✔ 验证任务/结局、反馈、发布与撤回往返 (1980.4184ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18363.5724
+[pg-budget] databases=2 growthBytes=0 reclaimed=0 failed=0
+[isolated-pg] host lease released run=6249cd58a283
+[isolated-pg] cleanup outcome=removed run=6249cd58a283
+EXIT=0

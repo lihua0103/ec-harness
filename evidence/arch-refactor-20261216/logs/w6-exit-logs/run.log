@@ -1,0 +1,39 @@
+[isolated-pg] run=9b5c59516854 datadir=D:\ec-isolated-pg\run-9b5c59516854\data port=35901
+生成隔离部署到临时目录 D:\ec-isolated-pg\run-9b5c59516854\tmp\dsh-run-live-nnZdhu
+等待知识权威服务健康 http://127.0.0.1:4310/health
+等待控制面健康 http://127.0.0.1:3197/api/health
+apps[0] 键名：{ appId: string, appVersion: string, state: string, descriptor: { accountability: {…}, appId: string, clinicalRoleTopicHints: {…}, defaultScenario: string, description: string, displayName: string, knowledgePluginId: string, materialRoles: […], resultTypes: […], version: string }, requiredCapabilities: [{…}], runtimeBundleDigest: string, planDigest: string, releaseDigest: string, createdAt: string }
+默认发布指针已设置 appId=ec.dvp version=0.3.31
+前置建立完成 projectId=4625647e-9e3e-402b-bb5c-b9b8780933be workspaceId=1e5d33b6-4aff-4dcd-bcdb-48c8cbd3d728 workId=dfdf270b-6900-4cb4-92a7-a29c69a3b179
+RUN_INPUT（发起运行请求体的业务口径，集中定义在 scripts/lib/run-live/scenarios.mjs）：{"goal":"合成验证目标：按方案与模板生成 DVP 候选规则清单，全部为合成数据。"}
+S1 运行已发起 runId=4b8190e4-cef6-409a-bfab-bd1763920dfe，首次响应键名：{ scenario: { id: string, formation: string, match: string, annotation: string }, workspace: { createdAt: string, createdBy: string, directory: string, name: string, outputDirectory: string, projectId: string, revision: number, workspaceId: string }, knowledge: { snapshotDigest: string, total: number, pluginId: string, projectId: string, boundAt: string, records: […], declaration: string, bindingMode: string }, runId: string, workId: string, appId: string, appVersion: string, releaseDigest: string, planDigest: string, inputDigest: string, model: { selectionId: string, provider: string, model: string, adapter: string, adapterVersion: string, catalogId: string, catalogDigest: string, runtimeBundleDigest: string, verification: string, capabilities: {…}, options: {…}, selectionSource: string, selectedAt: string }, dispatchedThrough: object, result: object, snapshot: { runId: string, state: string, revision: number, cancelRequested: boolean, fencingToken: string, barrier: {…} }, createdAt: string, updatedAt: string, admission: { scenario: string, riskLevel: string, idempotencyKey: object, role: string, actorId: string, policyConfigured: boolean } }
+S1 状态序列：STARTING -> RUNNING -> FAILED
+[S1] 判定=PASS
+[S2] 判定=NOT_RUN
+[S3] 判定=PASS
+writer-lease-wait:fallback:32148ms reason=42P01 relation "writer_lease" does not exist
+[S4] 判定=PASS
+[S5] 判定=PASS
+[S6] 判定=PASS
+S1 [PASS] S1 发起并观察运行状态推进
+    期望：POST /runs 被接受，且在时限内到达真实终态
+    实际：状态序列 STARTING -> RUNNING -> FAILED ｜ 备注：末态 FAILED
+S2 [NOT_RUN] S2 同一工作不能并发第二个运行
+    期望：存在非终态运行时再次发起被控制面拒绝（非 2xx）
+    实际：首个运行已处于终态 FAILED，无法验证并发约束
+S3 [PASS] S3 中途取消运行
+    期望：取消被接受，终态为 CANCELLED 或 UNKNOWN，且事件流含取消记录
+    实际：终态 CANCELLED，事件流含取消记录 ｜ 备注：状态序列 CANCELLED
+S4 [PASS] S4 控制面重启后记录仍在
+    期望：重启后工作仍列出、运行记录仍在且状态与重启前一致
+    实际：工作仍在列表中，运行状态保持 CANCELLED ｜ 备注：重启前状态 CANCELLED
+S5 [PASS] S5 产物/发现/事件接口可用
+    期望：artifacts、findings、events 三个接口均返回 HTTP 200
+    实际：artifacts=200 findings=200 events=200 ｜ 备注：事件条数=1
+S6 [PASS] S6 终态后同一工作可再发起
+    期望：当前无非终态运行时再次发起返回 2xx
+    实际：HTTP 201，新 runId=829933ab-9bc1-466e-ac33-f0dc670b0f90 ｜ 备注：新运行交由环境清理处理
+汇总：共 6 个场景，PASS=5 FAIL=0 NOT_RUN=1
+JSON 报告已写入：D:/tmp/run-live-w6-exit.json
+[isolated-pg] host lease released run=9b5c59516854
+[isolated-pg] cleanup outcome=removed run=9b5c59516854

@@ -98,7 +98,10 @@ export type PlatformAction =
   | 'spot-check.verdict'
   // OPS-05：五类对象保留策略的读写（读给读权限底座，写只给平台负责人）。
   | 'retention.read'
-  | 'retention.manage';
+  | 'retention.manage'
+  // I18-02：区域驻留计划与取证（读给读权限底座，计划写入只给平台负责人）。
+  | 'residency.read'
+  | 'residency.manage';
 export interface ResourceScope {
   appId?: string;
   modelSelectionId?: string;

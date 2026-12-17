@@ -2,17 +2,17 @@
  *  来源事实投影与路由转调。覆盖：未匹配路径返回 null；Run 不存在时 sourceOf 返回 undefined；
  *  库中没有数据源的字段一律 null（不伪造）；有源字段按库取值；
  *  登记后路由返回 200 且八段按事实判定（装配证据缺失即 UNKNOWN，不冒充 PRESENT）。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import type { InputCommit, ReviewRecord, RunRecord, WorkRecord } from '../src/store.js';
 import type { FormationSnapshot } from '../src/formation-store.js';
 import { createCandidateProvenanceService } from '../src/delivery/candidate-provenance-service.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   createCandidateProvenanceWiring,
   type CandidateProvenanceWiring,
@@ -136,14 +136,12 @@ const inputCommit = (sequence: number, state: InputCommit['state']): InputCommit
 });
 
 /** 临时目录里自建库 + 一份合成来源；读口按 runId/workId 命中，鉴权动作记下来备查。 */
-const openWiring = (runs: Record<string, RunRecord> = { 'run-1': runRecord() }): {
+const openWiring = (t: TestContext, runs: Record<string, RunRecord> = { 'run-1': runRecord() }): {
   wiring: CandidateProvenanceWiring;
-  root: string;
   actions: string[];
   close(): void;
 } => {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-candidate-provenance-wiring-'));
-  const db = new DatabaseSync(join(root, 'provenance.sqlite'));
+  const db = openFixtureDb(t, 'cpw');
   const actions: string[] = [];
   const wiring = createCandidateProvenanceWiring({
     db,
@@ -159,19 +157,17 @@ const openWiring = (runs: Record<string, RunRecord> = { 'run-1': runRecord() }):
   });
   return {
     wiring,
-    root,
     actions,
     close: () => {
-      db.close();
-      rmSync(root, { recursive: true, force: true });
+      closeFixtureDb(db);
     },
   };
 };
 
 const bodyOf = (value: unknown) => async () => value;
 
-test('未匹配路径返回 null', () => {
-  const opened = openWiring();
+test('未匹配路径返回 null', (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     assert.equal(
@@ -188,8 +184,8 @@ test('未匹配路径返回 null', () => {
   }
 });
 
-test('Run 不存在时 sourceOf 返回 undefined，不编造来源', () => {
-  const opened = openWiring();
+test('Run 不存在时 sourceOf 返回 undefined，不编造来源', (t) => {
+  const opened = openWiring(t);
   try {
     assert.equal(opened.wiring.sourceOf('run-missing'), undefined);
   } finally {
@@ -197,8 +193,8 @@ test('Run 不存在时 sourceOf 返回 undefined，不编造来源', () => {
   }
 });
 
-test('有源字段按库取值，无源字段一律 null', () => {
-  const opened = openWiring();
+test('有源字段按库取值，无源字段一律 null', (t) => {
+  const opened = openWiring(t);
   try {
     const source = opened.wiring.sourceOf('run-1');
     assert.notEqual(source, undefined);
@@ -234,8 +230,8 @@ test('有源字段按库取值，无源字段一律 null', () => {
   }
 });
 
-test('无 Work 绑定时 work 与队形为 null，不伪造', () => {
-  const opened = openWiring({ 'run-1': runRecord({ workId: null, knowledge: undefined }) });
+test('无 Work 绑定时 work 与队形为 null，不伪造', (t) => {
+  const opened = openWiring(t, { 'run-1': runRecord({ workId: null, knowledge: undefined }) });
   try {
     const source = opened.wiring.sourceOf('run-1');
     assert.notEqual(source, undefined);
@@ -249,8 +245,8 @@ test('无 Work 绑定时 work 与队形为 null，不伪造', () => {
   }
 });
 
-test('未登记时路由抛 NOT_FOUND，登记后返回 200 且缺项如实标注', () => {
-  const opened = openWiring();
+test('未登记时路由抛 NOT_FOUND，登记后返回 200 且缺项如实标注', (t) => {
+  const opened = openWiring(t);
   try {
     const { wiring } = opened;
     const segments = ['api', 'runs', 'run-1', 'artifacts', 'candidate.json', 'provenance'];
@@ -260,7 +256,7 @@ test('未登记时路由抛 NOT_FOUND，登记后返回 200 且缺项如实标�
     );
     // 用同一份 sourceOf 走真实服务的登记入口，再读回路由视图。
     const service = createCandidateProvenanceService({
-      db: new DatabaseSync(':memory:'),
+      db: openFixtureDb(t),
       sourceOf: (runId) => wiring.sourceOf(runId),
       authorize: () => undefined,
       now: () => '2026-12-10T02:00:00.000Z',

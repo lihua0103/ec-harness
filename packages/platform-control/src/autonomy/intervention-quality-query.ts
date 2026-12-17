@@ -1,7 +1,7 @@
 /** NFR-09：场景级人工介入质量的只读取数：把已裁决决定包与对应抽检裁决读成内核口径的事实，
  *  再交给 runtime 的纯函数聚合（一次裁决通过率 / 审阅中位时长 / 抽检误判率）。
  *  只做「读行 → 事实」映射：不判档位、不打分、不写库，也不把「人工介入越少越好」当目标。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import {
   interventionQuality,
   type DecisionPackageOutcome,
@@ -24,7 +24,7 @@ const parseRecord = (text: string): Record<string, unknown> | undefined => {
 
 /** 场景级人工介入质量：缺审阅事实的包不参与聚合（不补零），无样本的指标由内核给 null。只读。 */
 export function scenarioInterventionQuality(
-  db: DatabaseSync,
+  db: PgConnection,
   options: { limit?: number } = {},
 ): ScenarioInterventionQuality[] {
   const limit = options.limit ?? DEFAULT_INTERVENTION_QUALITY_LIMIT;

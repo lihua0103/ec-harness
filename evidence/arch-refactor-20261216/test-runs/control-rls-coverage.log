@@ -1,0 +1,11 @@
+✔ STG-08 静态对账：control-schema 带 org_id 列的表都在 rls-policies 租户/全局数组登记 (4.7761ms)
+✔ STG-08/W4：recall_requests 登记在租户表数组（消费拍须走租户事务） (0.9993ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 684.975
+EXIT=0

@@ -1,31 +1,37 @@
-// STG-12：启用行级安全的租户业务表「跨租户读写被拒」负测（真实 PostgreSQL，临时库 stg12rls_<随机>，测试后 drop）。
+// STG-12：启用行级安全的租户业务表「跨租户读写被拒」负测（真实 PostgreSQL，统一建库入口 createFixtureDatabase 建 ecpknw_ 族临时库）。
 // 覆盖 pg/rls-policies.sql tenant_tables 的全部表（25 张原有 + KNW-03/PLT-01 追加的 work_baselines /
 // work_baseline_bindings，共 27 张）：以租户 A 写入一行后切到租户 B，断言 SELECT 不可见、
 // UPDATE / DELETE 影响 0 行；再切回 A 断言该行仍在。
 // 另有三条绕过路径负测：①直连（整会话以受限角色身份，不经事务内 set local role）、
 // ②表 owner / 超级用户直连的防线（FORCE RLS + 服务角色无 BYPASSRLS/SUPERUSER，目录断言逐表核对）、
 // ③SECURITY DEFINER 函数调用（属主为受限角色时函数内仍受 RLS 约束；属主为超级用户/BYPASSRLS 即绕过，由目录断言禁止）。
-// 无本地 PostgreSQL 时全部用例 skip 并打印原因（不伪造通过）；门禁仍会执行本文件，skip 不等于通过。
+// 仅隔离包装器自建实例运行（EC_TEST_PG_RUN 未设置时全部用例 skip，不伪造通过）；门禁仍会执行本文件，skip 不等于通过。
 // 运行（包目录内）：node scripts/run-tests.mjs tests/stg-12-rls-negative.test.ts
 import test from 'node:test';
+import { isolatedPgTarget, testPgUrl } from './deferred-drop.mjs';
+import { createFixtureDatabase } from '../../platform-control/tests/pg-fixture.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PSQL = 'C:/Program Files/PostgreSQL/18/bin/psql.exe';
+// 隔离实例标记：集中校验包装器注入的真实 PG 配置（绝不回落硬编码 PSQL 路径/缺省口令）。
+const PG = isolatedPgTarget();
+const PG_READY = PG !== null;
+const SKIP_REASON = '只在隔离自建实例运行（EC_TEST_PG_RUN 未设置）';
 const SCHEMA = join(PACKAGE_ROOT, 'pg', 'knowledge-schema.sql');
 const IDENTITY = join(PACKAGE_ROOT, 'pg', 'identity.sql');
 const LADDER = join(PACKAGE_ROOT, 'pg', 'schema-ladder.sql');
 const RLS = join(PACKAGE_ROOT, 'pg', 'rls-policies.sql');
-const DATABASE = `stg12rls_${randomBytes(4).toString('hex')}`;
-const env = { ...process.env, PGPASSWORD: process.env.PGPASSWORD ?? '123456' };
+// 统一建库入口建库（before 里判隔离 env 后调用）：库名 ecpknw_ 族随机，记账延迟删库在入口内完成。
+let DATABASE: string;
+const env = { ...process.env };
 const TS = "'2026-01-01T00:00:00Z'";
 
 function psql(args: string[]): string {
-  const result = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', ...args], { env, encoding: 'utf8' });
+  if (!PG) throw new Error(SKIP_REASON);
+  const result = spawnSync(PG.psqlBin, ['-v', 'ON_ERROR_STOP=1', ...args], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, `psql ${args.join(' ')} failed: ${result.error?.message ?? result.stderr}`);
   return result.stdout;
 }
@@ -56,7 +62,8 @@ function affectedAs(tenant: 'A' | 'B', table: string, verb: 'update' | 'delete')
 
 /** 不吞错地跑一段 SQL：返回退出码与 SQLSTATE，供「越权必须被拒」的断言使用。 */
 function psqlTry(sql: string): { status: number | null; stdout: string; stderr: string; sqlState: string | undefined } {
-  const result = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose',
+  if (!PG) throw new Error(SKIP_REASON);
+  const result = spawnSync(PG.psqlBin, ['-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose',
     '-tA', '-d', DATABASE, '-c', sql], { env, encoding: 'utf8' });
   return {
     status: result.status,
@@ -123,28 +130,19 @@ const TABLES: Array<{ table: string; insert: string }> = [
   { table: 'work_baseline_bindings', insert: `insert into public.work_baseline_bindings (work_id, baseline_version, role_id, binding_ref, context_digest, created_at, org_id) values ('w1', 1, 'role-1', 'br1', 'cd1', ${TS}, 'A')` },
 ];
 
-// 无本地 PostgreSQL（psql 缺失或连接失败）时逐表 skip 并打印原因，不伪造通过。
-const probe = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-d', 'postgres', '-tAc', 'select 1'], { env, encoding: 'utf8' });
-const UNAVAILABLE = probe.error
-  ? `psql 不可用：${probe.error.message}`
-  : probe.status !== 0
-    ? `本地 PostgreSQL 连接失败（PGPASSWORD=${process.env.PGPASSWORD === undefined ? '未设，使用默认值' : '已设'}）：${(probe.stderr ?? '').trim()}`
-    : null;
+// 未在隔离包装器环境（EC_TEST_PG_RUN 未设置）时逐用例 skip 并打印原因，不伪造通过；绝不探测/连接既有实例。
+const UNAVAILABLE = PG_READY ? null : SKIP_REASON;
 
 test.before(() => {
   if (UNAVAILABLE) return;
-  psql(['-d', 'postgres', '-c', `drop database if exists ${DATABASE} with (force)`]);
-  psql(['-d', 'postgres', '-c', `create database ${DATABASE}`]);
-  psql(['-d', DATABASE, '-f', SCHEMA]);
-  psql(['-d', DATABASE, '-f', IDENTITY]);
-  psql(['-d', DATABASE, '-f', LADDER]);
-  psql(['-d', DATABASE, '-f', RLS]);
+  // 统一建库入口建库 + 记账延迟删库（运行期零 DROP）；identity/ladder/RLS 首行是 \encoding 元命令，
+  // 只能仍走 psql -f 灌库（knowledge-schema.sql 为纯 SQL，一并保持 psql -f 原口径）。
+  ({ database: DATABASE } = createFixtureDatabase({ prefix: 'ecpknw_' }));
+  psql(['-d', testPgUrl(DATABASE), '-f', SCHEMA]);
+  psql(['-d', testPgUrl(DATABASE), '-f', IDENTITY]);
+  psql(['-d', testPgUrl(DATABASE), '-f', LADDER]);
+  psql(['-d', testPgUrl(DATABASE), '-f', RLS]);
   ensureDefinerFunctions();
-});
-
-test.after(() => {
-  if (UNAVAILABLE) return;
-  psql(['-d', 'postgres', '-c', `drop database if exists ${DATABASE} with (force)`]);
 });
 
 for (const spec of TABLES) {

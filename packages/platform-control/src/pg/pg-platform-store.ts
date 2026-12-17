@@ -12,27 +12,34 @@ import { resolvePgConnectionString, type PgStoreOptions, type PgWriterLeaseOptio
 import * as workCrud from './store/work-crud.js';
 import * as runArtifacts from './store/run-artifacts.js';
 import * as deliveryOutbox from './store/delivery-outbox.js';
+import * as recallRequests from './store/recall-requests.js';
+import type { RecallRequestKey, RecallRequestRecord, RecallRequestRow } from './store/recall-requests.js';
 import * as formationDecision from './store/formation-decision.js';
 import * as autonomyAttempts from './store/autonomy-attempts.js';
 import * as knowledgeTraining from './store/knowledge-training.js';
 import * as miscCrud from './store/misc-crud.js';
 import * as domainBindingSubmission from './store/domain-binding-submission.js';
 import * as runCommand from './store/run-command.js';
+import {
+  commandQueueClaim, commandQueueDue, commandQueueEnqueue, commandQueueReclaimExpired, commandQueueSettle,
+  type CommandQueueReclaimResult, type CommandQueueVerdict,
+} from './store/command-queue.js';
 import * as formationSteps from './store/formation-steps.js';
 import * as learningEpisodes from './store/learning-episodes.js';
 import * as roleEvaluation from './store/role-evaluation.js';
 import * as releaseReceipt from './store/release-receipt.js';
 import * as handoffIssueRecovery from './store/handoff-issue-recovery.js';
-import { canonical, type AppDefaultReleaseRecord, type AppRecord, type ArtifactRecord,
-  type AttemptState, type AuditEntry, type DeliveryPackageRecord, type EvaluationRunRecord,
-  type EvaluationSetRecord, type InputBaselineRecord, type InputCommit, type InteractionRecord, type InteractionState,
-  type KnowledgeOutboxMessage, type LaunchAttempt, type LearningEpisodeRecord,
-  type ModelApprovalRecord, type ModelHealthRecord, type OutboxMessage, type ProjectLedgerEntry,
-  type ProjectLedgerRecord, type ProjectLedgerState, type ProjectRecord, type ReleaseApprovalRecord,
-  type ReviewRecord, type ReleaseWithdrawalRecord, type RunRecord, type SpawnPermit, type WorkDraftRecord, type WorkFacets,
-  type WorkRecord, type WorkState, type WorkspaceRecord,
-  type AppState, type ExecutionDomainRecord, type GovernedSessionSubjectRecord, type InputState, type LearningEpisodeState,
-  type SubmissionRecord, type SubmissionState, type WorkFilter, type WorkSessionBindingRecord } from '../store.js';
+import { canonical } from '../canonical.js';
+import type { AppDefaultReleaseRecord, AppRecord, ArtifactRecord,
+  AttemptState, AuditEntry, DeliveryPackageRecord, EvaluationRunRecord,
+  EvaluationSetRecord, InputBaselineRecord, InputCommit, InteractionRecord, InteractionState,
+  KnowledgeOutboxMessage, LaunchAttempt, LearningEpisodeRecord,
+  ModelApprovalRecord, ModelHealthRecord, OutboxMessage, ProjectLedgerEntry,
+  ProjectLedgerRecord, ProjectLedgerState, ProjectRecord, ReleaseApprovalRecord,
+  ReviewRecord, ReleaseWithdrawalRecord, RunRecord, SpawnPermit, WorkDraftRecord, WorkFacets,
+  WorkRecord, WorkState, WorkspaceRecord,
+  AppState, ExecutionDomainRecord, GovernedSessionSubjectRecord, InputState, LearningEpisodeState,
+  SubmissionRecord, SubmissionState, WorkFilter, WorkSessionBindingRecord } from '../store.js';
 import type {
   FormationHandoffRecord, FormationRecord, FormationSnapshot, FormationStepPatch, FormationStepRecord,
 } from '../formation-store.js';
@@ -56,14 +63,11 @@ import type { RunCommandMessage, RunCommandRecord } from '../command-outbox-stor
 import type { UsageReportRecord } from '../integration/usage-report-store.js';
 import type { WorkCommentInsertInput, WorkCommentPage, WorkCommentRecord } from '../collaboration/work-comment-store.js';
 import type { RunFinding, RunKnowledgeBindingResult } from '../service.js';
-import type { DatabaseSync } from 'node:sqlite';
 import type { ModelCatalogRecord } from '../models.js';
 import { currentCorrelation } from '../observability.js';
 import { PlatformError } from '../registry.js';
 import { parseKnowledgeCaseEvent } from '../knowledge-case-payload.js';
 
-/** 审计链追加的全局咨询锁键（'ECLPAUDI' 的十六进制），事务结束自动释放。 */
-const AUDIT_CHAIN_LOCK_KEY = '4990916719633843273';
 /** 审计链追加冲突重试：最多 3 次，间隔 25/50/100ms 递增。 */
 const AUDIT_APPEND_ATTEMPTS = 3;
 /** 可重试的冲突类：唯一冲突、序列化失败、死锁。 */
@@ -188,11 +192,11 @@ export class PgPlatformStore {
     return this.locationLabel;
   }
 
-  /** SQLite 句柄的对应物：同一个 PgConnection 的兼容视图。prepare 已把问号占位符转成 $n，
-   *  所以 store 模块按 SQLite 风格写下的单语句查询与 exec 可原样工作；SQLite 专有的
-   *  BEGIN IMMEDIATE 之类语句不在方言改写范围内，调用方需自行保证。 */
-  get db(): DatabaseSync {
-    return this.connection as unknown as DatabaseSync;
+  /** store 模块共用的连接视图：prepare 已把问号占位符转成 $n，所以按 SQLite 风格写下的
+   *  单语句查询与 exec 可原样工作；SQLite 专有的 BEGIN IMMEDIATE 之类语句不在方言改写
+   *  范围内，调用方需自行保证。 */
+  get db(): PgConnection {
+    return this.connection;
   }
   close(): void {
     if (this.closed) return;
@@ -202,6 +206,26 @@ export class PgPlatformStore {
     }
     this.connection.close();
     this.closed = true;
+  }
+
+  /** PG 版完整性检查（SQLite 版 PRAGMA quick_check + application_id 校验的对应物）：连接活性
+   *  加权威 schema 的核心表在场核对；表缺失或查询失败如实记入 messages，不做任何修复。 */
+  integrityCheck(): { ok: boolean; messages: string[] } {
+    const messages: string[] = [];
+    let ok = true;
+    try {
+      for (const table of ['app_releases', 'runs', 'works', 'audit_events']) {
+        const row = this.connection
+          // 连接自身 schema（clone/生产为 public，隔离 schema 策略为门面专属 schema）解析表名。
+          .prepare('SELECT to_regclass(current_schema() || ?) AS oid')
+          .get(`.${table}`) as { oid: string | null } | undefined;
+        if (!row || row.oid === null) { ok = false; messages.push(`missing core table ${table}`); }
+      }
+    } catch (error) {
+      ok = false;
+      messages.push(error instanceof Error ? error.message : 'INTEGRITY_CHECK_FAILED');
+    }
+    return { ok, messages };
   }
 
   /** 单写者租约状态；未启用租约时返回 null（与 SQLite 版同语义）。 */
@@ -324,7 +348,11 @@ export class PgPlatformStore {
   audit(actor: string, action: string, target: string, details: unknown): void {
     const correlation = currentCorrelation();
     const append = (): void => {
-      this.connection.prepare('SELECT pg_advisory_xact_lock(?::bigint) AS locked').get(AUDIT_CHAIN_LOCK_KEY);
+      // 咨询锁键混入连接当前 schema：同 schema 内互斥语义不变；schema 策略下不同 store 的
+      // 并发测试进程同库不同 schema，不再互撞同一把全库锁。
+      this.connection
+        .prepare("SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':control-audit-chain', 0)) AS locked")
+        .get();
       // 链头行锁：后写者阻塞到前一条提交，避免同读链头后各写各的（空表时由上面的咨询锁兜底）。
       this.connection.prepare('SELECT sequence FROM audit_events ORDER BY sequence DESC LIMIT 1 FOR UPDATE').get();
       this.connection
@@ -929,9 +957,46 @@ export class PgPlatformStore {
     return deliveryOutbox.spawnPermitExpire(this.connection, launchId, at, reason);
   }
 
-  /** 转发到 deliveryOutbox.runCommandEnqueue；合同说明见该文件同名函数。 */
+  /** 带租户的入队走 command-queue 的意图判定（同键重复兼容、异摘要/异 hash 明确抛冲突），
+   *  无租户的旧口径仍走 deliveryOutbox；UNKNOWN（幂等键缺失，行以 DEAD+UNKNOWN 阻塞同实体）
+   *  对旧契约折算为 DUPLICATE——无可派发的新消息。 */
   runCommandEnqueue(record: RunCommandRecord): 'ENQUEUED' | 'DUPLICATE' {
+    if (record.tenantId !== undefined) {
+      const verdict = this.transaction(() => commandQueueEnqueue(this.connection, record.tenantId as string, record));
+      return verdict.status === 'ENQUEUED' ? 'ENQUEUED' : 'DUPLICATE';
+    }
     return deliveryOutbox.runCommandEnqueue(this.connection, record);
+  }
+
+  /** 转发到 commandQueue.commandQueueEnqueue；合同说明见该文件同名函数（冲突抛
+   *  RUN_COMMAND_INTENT_CONFLICT）。 */
+  commandQueueEnqueue(tenantId: string, record: RunCommandRecord): CommandQueueVerdict {
+    return this.transaction(() => commandQueueEnqueue(this.connection, tenantId, record));
+  }
+
+  /** 转发到 commandQueue.commandQueueDue；合同说明见该文件同名函数（实体串行单源）。只读。 */
+  commandQueueDue(now: string, limit: number): RunCommandMessage[] {
+    return commandQueueDue(this.connection, now, limit);
+  }
+
+  /** 转发到 commandQueue.commandQueueClaim；合同说明见该文件同名函数（行锁 + 部分唯一索引）。 */
+  commandQueueClaim(
+    messageId: string,
+    claimedBy: string,
+    now: string,
+    leaseMs: number,
+  ): RunCommandMessage | undefined {
+    return this.transaction(() => commandQueueClaim(this.connection, messageId, claimedBy, now, leaseMs));
+  }
+
+  /** 转发到 commandQueue.commandQueueSettle；合同说明见该文件同名函数（APPLIED/SAME 结 DONE）。 */
+  commandQueueSettle(messageId: string, claimEpoch: number, effectResult: 'APPLIED' | 'SAME'): boolean {
+    return this.transaction(() => commandQueueSettle(this.connection, messageId, claimEpoch, effectResult));
+  }
+
+  /** 转发到 commandQueue.commandQueueReclaimExpired；合同说明见该文件同名函数（按效果结果结算）。 */
+  commandQueueReclaimExpired(now: string): CommandQueueReclaimResult {
+    return this.transaction(() => commandQueueReclaimExpired(this.connection, now));
   }
 
   /** 转发到 deliveryOutbox.runCommandDead；合同说明见该文件同名函数。 */
@@ -1334,6 +1399,11 @@ export class PgPlatformStore {
     return miscCrud.auditRowsForTarget(this.connection, target, limit);
   }
 
+  /** 转发到 miscCrud.auditRowsByAction；合同说明见该文件同名函数。 */
+  auditRowsByAction(action: string, limit = 1000): AuditEntry[] {
+    return miscCrud.auditRowsByAction(this.connection, action, limit);
+  }
+
   /** 转发到 miscCrud.defaultReleaseGet；合同说明见该文件同名函数。 */
   defaultReleaseGet(appId: string): AppDefaultReleaseRecord | undefined {
     return miscCrud.defaultReleaseGet(this.connection, appId);
@@ -1375,13 +1445,23 @@ export class PgPlatformStore {
   }
 
   /** 转发到 miscCrud.releaseWithdrawalUpsert；合同说明见该文件同名函数。 */
-  releaseWithdrawalUpsert(releaseId: string, withdrawnAt: string, reason?: string): void {
-    return miscCrud.releaseWithdrawalUpsert(this.connection, releaseId, withdrawnAt, reason);
+  releaseWithdrawalUpsert(orgId: string | undefined, region: string | undefined, releaseId: string, withdrawnAt: string, reason?: string): void {
+    return miscCrud.releaseWithdrawalUpsert(this.connection, orgId, region, releaseId, withdrawnAt, reason);
   }
 
   /** 转发到 miscCrud.releaseWithdrawalGet；合同说明见该文件同名函数。 */
-  releaseWithdrawalGet(releaseId: string): ReleaseWithdrawalRecord | undefined {
-    return miscCrud.releaseWithdrawalGet(this.connection, releaseId);
+  releaseWithdrawalGet(orgId: string | undefined, region: string | undefined, releaseId: string): ReleaseWithdrawalRecord | undefined {
+    return miscCrud.releaseWithdrawalGet(this.connection, orgId, region, releaseId);
+  }
+
+  /** 转发到 miscCrud.releaseWithdrawalGetForUpdate；合同说明见该文件同名函数。 */
+  releaseWithdrawalGetForUpdate(orgId: string | undefined, region: string | undefined, releaseId: string): ReleaseWithdrawalRecord | undefined {
+    return miscCrud.releaseWithdrawalGetForUpdate(this.connection, orgId, region, releaseId);
+  }
+
+  /** 转发到 miscCrud.releaseWithdrawalListByOrg；合同说明见该文件同名函数。 */
+  releaseWithdrawalListByOrg(orgId: string | undefined): Array<ReleaseWithdrawalRecord & { region: string }> {
+    return miscCrud.releaseWithdrawalListByOrg(this.connection, orgId);
   }
 
   /** 转发到 miscCrud.interactionInsert；合同说明见该文件同名函数。 */
@@ -1772,6 +1852,39 @@ export class PgPlatformStore {
   /** 转发到 deliveryOutbox.packageUpdate；合同说明见该文件同名函数。 */
   packageUpdate(record: DeliveryPackageRecord, expectedRevision: number): boolean {
     return this.transaction(() => deliveryOutbox.packageUpdate(this.connection, record, expectedRevision));
+  }
+
+  // ── W4 召回请求（recall_requests）────────────────────────────────────────────
+
+  /** 转发到 recallRequests.recallRequestInsert；合同说明见该文件同名函数。调用方要把入队与
+   *  审计放同一事务时自行包 transaction（本方法不自带事务）。 */
+  recallRequestInsert(record: RecallRequestRecord): 'ENQUEUED' | 'DUPLICATE' | 'CONFLICT' {
+    return recallRequests.recallRequestInsert(this.connection, record);
+  }
+
+  /** 转发到 recallRequests.recallRequestDue；合同说明见该文件同名函数。只读。 */
+  recallRequestDue(limit: number): RecallRequestRow[] {
+    return recallRequests.recallRequestDue(this.connection, limit);
+  }
+
+  /** 转发到 recallRequests.recallRequestDueTenants；合同说明见该文件同名函数。只读。 */
+  recallRequestDueTenants(limit: number): string[] {
+    return recallRequests.recallRequestDueTenants(this.connection, limit);
+  }
+
+  /** 转发到 recallRequests.recallRequestClaim；合同说明见该文件同名函数（单条 UPDATE 原子）。 */
+  recallRequestClaim(key: RecallRequestKey, now: string): RecallRequestRow | undefined {
+    return recallRequests.recallRequestClaim(this.connection, key, now);
+  }
+
+  /** 转发到 recallRequests.recallRequestAck；合同说明见该文件同名函数（claim_epoch 围栏）。 */
+  recallRequestAck(key: RecallRequestKey, claimEpoch: number, now: string): boolean {
+    return recallRequests.recallRequestAck(this.connection, key, claimEpoch, now);
+  }
+
+  /** 转发到 recallRequests.recallRequestRetry；合同说明见该文件同名函数（超限落 DEAD）。 */
+  recallRequestRetry(key: RecallRequestKey, claimEpoch: number, now: string): 'PENDING' | 'DEAD' | false {
+    return recallRequests.recallRequestRetry(this.connection, key, claimEpoch, now);
   }
 
   /** 转发到 miscCrud.spawnPermitsOpen；合同说明见该文件同名函数。 */

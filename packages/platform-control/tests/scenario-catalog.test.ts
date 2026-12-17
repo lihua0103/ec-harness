@@ -1,8 +1,7 @@
 // 场景目录与队形声明（SCN-02/03/04）：内存库建表后验证五场景登记可查、七种队形声明格式校验、
 // 合著结构决定默认队形、匹配依据与默认队形标注、必备角色下限与允许角色上限。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { applyScenarioAutonomySchema } from '../src/scenario-autonomy-schema.js';
 import { applyScenarioCatalogSchema } from '../src/scenario-catalog-schema.js';
 import {
@@ -20,6 +19,8 @@ import {
   type CoauthorDeclaration,
 } from '../src/scenario-catalog.js';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const REQUIRED_SCENARIOS = [
@@ -27,14 +28,14 @@ const REQUIRED_SCENARIOS = [
 ];
 
 /** 建内存库并只建场景目录两张表（不注册阶梯），调用方负责 close。 */
-const catalogDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const catalogDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyScenarioCatalogSchema(db);
   return db;
 };
 
 /** 五场景全部落库：目录行 + 每场景默认队形的一份声明。 */
-const seedCatalog = (db: DatabaseSync): void => {
+const seedCatalog = (db: PgConnection): void => {
   for (const entry of SCENARIO_CATALOG_V1) scenarioCatalogPut(db, entry, T0);
 };
 
@@ -50,8 +51,8 @@ const dvpCoauthor: CoauthorDeclaration = {
   independentReview: { roleId: 'clinical.qc' },
 };
 
-test('five scenarios are registered and readable back by id (SCN-02)', () => {
-  const db = catalogDb();
+test('five scenarios are registered and readable back by id (SCN-02)', (t) => {
+  const db = catalogDb(t);
   try {
     seedCatalog(db);
     const active = scenarioCatalogListActive(db);
@@ -66,11 +67,11 @@ test('five scenarios are registered and readable back by id (SCN-02)', () => {
     assert.equal(scenarioCatalogGet(db, 'dvp.produce')!.defaultFormation, 'coauthor');
     assert.equal(scenarioCatalogGet(db, 'missing.scenario'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('seven formation declaration formats validate; missing fields are rejected (SCN-03)', () => {
+test('seven formation declaration formats validate; missing fields are rejected (SCN-03)', (t) => {
   assert.equal(FORMATION_DECLARATION_FORMATS.length, 7);
   const valid = [
     { formationId: 'coauthor', leadAuthor: { roleId: 'clinical.dm-programmer' }, contributions: [{ contributorRoles: ['clinical.dm'] }] },
@@ -96,8 +97,8 @@ test('seven formation declaration formats validate; missing fields are rejected 
   assert.equal(validateFormationDeclaration({ formationId: 'huddle' }).ok, false);
 });
 
-test('default formation and match criteria are readable, coauthor structure decides the formation', () => {
-  const db = catalogDb();
+test('default formation and match criteria are readable, coauthor structure decides the formation', (t) => {
+  const db = catalogDb(t);
   try {
     seedCatalog(db);
     const dvp = scenarioCatalogGet(db, 'dvp.produce')!;
@@ -125,11 +126,11 @@ test('default formation and match criteria are readable, coauthor structure deci
       (error: unknown) => error instanceof PlatformError && error.code === 'FORMATION_DECLARATION_INVALID',
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('unmatched run falls back to the app default formation with an annotation (SCN-04)', () => {
+test('unmatched run falls back to the app default formation with an annotation (SCN-04)', (t) => {
   const entries = SCENARIO_CATALOG_V1;
   const declared = matchScenarioInCatalog(entries, { appId: 'ec.dvp', inputArtifactTypes: [], declaredScenarioId: 'dvp.revise' });
   assert.equal(declared.match, 'declared');
@@ -147,7 +148,7 @@ test('unmatched run falls back to the app default formation with an annotation (
   assert.equal(noDefault.annotation, 'SCENARIO_FALLBACK_APP_DEFAULT');
 });
 
-test('required roles are a floor, allowed roles a ceiling, coauthor must not degrade (SCN-03)', () => {
+test('required roles are a floor, allowed roles a ceiling, coauthor must not degrade (SCN-03)', (t) => {
   const dvp = SCENARIO_CATALOG_V1.find((entry) => entry.scenarioId === 'dvp.produce')!;
   const bounds = {
     requiredRoles: ['clinical.dm-programmer', 'clinical.qc'],
@@ -165,12 +166,14 @@ test('required roles are a floor, allowed roles a ceiling, coauthor must not deg
   assert.ok(degraded.problems.some((problem) => problem.startsWith('SCENARIO_COAUTHOR_DEGRADED')));
 });
 
-test('aggregate schema entry is idempotent and creates both scenario and policy tables', () => {
-  const db = new DatabaseSync(':memory:');
+test('aggregate schema entry is idempotent and creates both scenario and policy tables', (t) => {
+  const db = openFixtureDb(t);
   try {
     applyScenarioAutonomySchema(db);
     applyScenarioAutonomySchema(db);
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+    const tables = db.prepare(
+      'SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name',
+    ).all()
       .map((row) => String(row.name));
     assert.ok(tables.includes('scenario_catalog'));
     assert.ok(tables.includes('formation_declaration'));
@@ -178,6 +181,6 @@ test('aggregate schema entry is idempotent and creates both scenario and policy 
     scenarioCatalogPut(db, SCENARIO_CATALOG_V1[0]!, T0);
     assert.equal(scenarioCatalogGet(db, SCENARIO_CATALOG_V1[0]!.scenarioId)?.version, 1);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

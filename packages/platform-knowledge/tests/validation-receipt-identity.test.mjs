@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { KnowledgeStore } from '../lib/store.js';
 import {
   KnowledgeService,
   createValidationReceiptV2,
@@ -54,12 +54,12 @@ const executeCases = (suite) => suite.cases.map((testCase) => ({
 
 /** 直接改库模拟"权限已过期"：服务没有改时钟入口，部署里过期就是 expires_at 已过。 */
 const expirePermission = (dbPath, permissionId) => {
-  const db = new DatabaseSync(dbPath);
+  // SQLite 文件口退役：经 PG 连接口改行（knw-23-27 的 writerOf 同款临时 store），服务实例不中断。
+  const store = new KnowledgeStore(dbPath);
   try {
-    db.prepare('UPDATE knowledge_receipt_permissions SET expires_at=? WHERE permission_id=?')
-      .run('2000-01-01T00:00:00.000Z', permissionId);
+    store.getConnection().execute('UPDATE knowledge_receipt_permissions SET expires_at=? WHERE permission_id=?', ['2000-01-01T00:00:00.000Z', permissionId]);
   } finally {
-    db.close();
+    store.close();
   }
 };
 

@@ -83,6 +83,8 @@ export interface FormationExecutorPorts {
   createStepRun(request: StepRunRequest): string;
   /** 派发一次步骤 Run；单个派发失败以异常表达。 */
   dispatchStepRun(runId: string): Promise<void>;
+  /** IDN-03：释放一个步骤的认领槽（撤权派发失败时归还该步）；未注入时撤权路径只计失败。 */
+  formationStepRelease?(formationId: string, stepId: string, runId: string): boolean;
   /** 取步骤 Run 的终态结果；尚未产生结果返回 undefined。 */
   runResultOf(runId: string): StepRunResult | undefined;
   /** 当前时刻（UTC ISO 8601），由接线方注入，模块不读系统时钟。 */
@@ -325,7 +327,9 @@ export function degradeExhaustedSteps(
   return exhausted;
 }
 
-/** 逐个派发步骤 Run：单个抛错计入 failed 并继续，其余照常派发。 */
+/** 逐个派发步骤 Run：单个抛错计入 failed 并继续，其余照常派发。IDN-03：派发遇成员撤权
+ *  （ACCESS_REVOKED）时归还该步骤的认领槽，让该步随停编排例程收尾；归还失败也吞掉
+ *  （不外抛、不中断整拍），其余错误维持现状只计失败。 */
 export async function dispatchStepRuns(
   ports: FormationExecutorPorts,
   runIds: readonly string[],
@@ -336,7 +340,17 @@ export async function dispatchStepRuns(
     try {
       await ports.dispatchStepRun(runId);
       dispatched += 1;
-    } catch {
+    } catch (error) {
+      if (error instanceof PlatformError && error.code === 'ACCESS_REVOKED') {
+        try {
+          const attempt = ports.formationAttemptByRun(runId);
+          if (attempt !== undefined) {
+            ports.formationStepRelease?.(attempt.formationId, attempt.stepId, runId);
+          }
+        } catch {
+          // 归还失败不外抛：整轮泵不能因单个撤权派发崩掉。
+        }
+      }
       failed += 1;
     }
   }

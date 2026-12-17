@@ -27,6 +27,7 @@
       "id": "control-canonical",
       "class": "control",
       "file": "control.sqlite",
+      "scope": "primary",
       "pathPattern": "<DSH_HOME>/platform/control.sqlite；DSH_HOME 未设时为 .runtime/dsh-home/platform/control.sqlite",
       "pathSource": [
         "packages/platform-control/src/config.ts:669",
@@ -52,6 +53,7 @@
       "id": "control-deployment",
       "class": "control",
       "file": "control.sqlite",
+      "scope": "primary",
       "pathPattern": "<outDir>/control.sqlite，默认 outDir=<仓库根>/.runtime/workbench",
       "pathSource": [
         "scripts/workbench-deployment.cjs:406",
@@ -73,6 +75,7 @@
       "id": "control-startup",
       "class": "control",
       "file": "workbench-startup.sqlite",
+      "scope": "primary",
       "pathPattern": ".runtime/platform-live/workbench-startup.sqlite（来源见 pathSource；本任务按约束只读仓库证据，未读取 .runtime 目录核对磁盘现状）",
       "pathSource": [
         "scripts/migrate-control-store.cjs:4-9（记录 .runtime/platform-live/ 下三库并存，且 start-control.ps1 的 --store 指向 workbench-startup.sqlite）",
@@ -95,6 +98,7 @@
       "id": "control-native",
       "class": "control",
       "file": "native-workbench.sqlite",
+      "scope": "primary",
       "pathPattern": "<home>/platform/native-workbench.sqlite（local：descriptor.home；hosted：<仓库根>/.runtime/native-workbench-hosted），均经 --store 传入",
       "pathSource": [
         "scripts/native-workbench-start.cjs:118",
@@ -113,12 +117,37 @@
       "writable": false,
       "failover": false,
       "status": "isolated-environment",
-      "notes": "属隔离环境（架构 docs/clinical-doc/01-系统架构设计.md:584：工作台启动脚本经 --store 传入的控制库）。隔离环境自有控制库，独立部署单元，非本控制面权威（架构 docs/clinical-doc/01-系统架构设计.md:112）。"
+      "notes": "属隔离环境（架构 docs/clinical-doc/01-系统架构设计.md:584：工作台启动脚本经 --store 传入的控制库）。隔离环境自有控制库，独立部署单元，非本控制面权威（架构 docs/clinical-doc/01-系统架构设计.md:112）。2026-12-13 起按 scope 分范围判定：本条是 primary 范围内对该文件的登记（primary 范围内不可写）；isolated 范围内的权威见 control-native-isolated 条目。"
+    },
+    {
+      "id": "control-native-isolated",
+      "class": "control",
+      "file": "native-workbench.sqlite",
+      "scope": "isolated",
+      "pathPattern": "<home>/platform/native-workbench.sqlite（local：descriptor.home；hosted：<仓库根>/.runtime/native-workbench-hosted），均经 --store 传入（与 control-native 条目同一物理文件名，属隔离环境部署单元）",
+      "pathSource": [
+        "scripts/native-workbench-start.cjs:118",
+        "scripts/native-workbench-start.cjs:152",
+        "evidence/wp-02/store-layout-20261212.json:18-21"
+      ],
+      "openedBy": [
+        "api-cli.ts（native local/hosted 入口经 --store 传入后打开，可写）",
+        "native-workbench-seed-reports.mjs / native-workbench-seed-t12.mjs 播种，可写"
+      ],
+      "writerProcess": "隔离环境（native local/hosted）自己的控制面进程与播种脚本",
+      "lock": "同 PlatformStore：WAL、busy_timeout=5000、synchronous=FULL、写事务 BEGIN IMMEDIATE（store.ts:795,797）",
+      "recovery": "backup-cli restore 机制适用（--store 指向该文件时）；隔离环境是否实际纳入备份节奏未核实（见 STG-10-D4）",
+      "authority": true,
+      "writable": true,
+      "failover": false,
+      "status": "isolated-environment",
+      "notes": "隔离环境（独立部署单元）内自己的可写权威；在主环境范围内见 control-native 条目。scope=isolated 是分范围判定，不是豁免：isolated 范围内同样要求恰有一个可写权威。"
     },
     {
       "id": "knowledge-canonical",
       "class": "knowledge",
       "file": "knowledge.sqlite",
+      "scope": "primary",
       "pathPattern": "<DSH_HOME>/platform/knowledge.sqlite",
       "pathSource": [
         "packages/platform-knowledge/src/cordis.ts:278",
@@ -142,6 +171,7 @@
       "id": "knowledge-deployment",
       "class": "knowledge",
       "file": "knowledge.sqlite",
+      "scope": "primary",
       "pathPattern": "<outDir>/knowledge/knowledge.sqlite，默认 outDir=<仓库根>/.runtime/workbench",
       "pathSource": [
         "scripts/workbench-deployment.cjs:389",
@@ -163,6 +193,7 @@
       "id": "plugin-tasks",
       "class": "plugin-local",
       "file": "tasks.sqlite",
+      "scope": "primary",
       "pathPattern": "dm-listing 插件数据目录下的 tasks.sqlite（root 由插件构造时给定）",
       "pathSource": [
         "plugins/dm-listing/src/storage.ts:26",
@@ -223,6 +254,19 @@
       "blockedUntil": "负责人同意读取 .runtime 脚本并确认指向方案后",
       "status": "open",
       "openEvidence": "2026-12-12 布局取证：常驻控制面服务按 scripts/migrate-control-store.cjs:8 仍指向 .runtime/platform-live/workbench-startup.sqlite（authority=false、writable=false），校验器 L1 判 FAIL（见 evidence/wp-02/store-authorities-layout-20261212.json）。收口建议：先停监管（scripts/supervise-services.ps1:37-38 会自动重启），把 --store 改为 <DSH_HOME>/platform/control.sqlite，旧库改名封存；迁移脚本 scripts/migrate-control-store.cjs 已备好只迁系统配置数据的路径。"
+    },
+    {
+      "id": "STG-10-D4",
+      "question": "隔离环境（native local/hosted）控制面库 native-workbench.sqlite 的运维细节：是否纳入备份节奏、隔离环境磁盘现状如何核实？",
+      "options": [
+        "把 <home>/platform/native-workbench.sqlite 纳入 backup-cadence / drill-backup-restore 演练",
+        "隔离环境可由播种脚本重建，不纳入备份节奏，登记表注明",
+        "读取隔离环境部署目录核实磁盘现状（需负责人授权，本任务未读 .runtime）"
+      ],
+      "recommendation": "scope=isolated 只是分范围判定，不是豁免；isolated 范围内已按 control-native-isolated 收口「恰有一个可写权威」。备份节奏与磁盘现状属运行态核实项，不知道的字段不编造。",
+      "blockedUntil": "负责人确认隔离环境备份策略并授权核实磁盘现状后",
+      "status": "open",
+      "openEvidence": "2026-12-13：登记表与布局补 scope（primary/isolated），规则按范围分判（scripts/lib/store-authority-rules.mjs）；control-native-isolated 的 recovery 字段只写了 backup-cli 机制的可用性，隔离环境是否实际纳入备份节奏未核实。"
     }
   ]
 }

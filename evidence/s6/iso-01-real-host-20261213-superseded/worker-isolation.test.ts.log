@@ -1,0 +1,25 @@
+✔ DP06-T01: configuration preserves isolation options and owns its allowlist copy (3.6639ms)
+✔ OS domain policy is explicit: required refuses in-process or a missing execution domain (2.2075ms)
+✔ DP06-T01/T03: invalid types, names, reserved keys and unsupported modes fail closed (3.2999ms)
+✔ bootstrap rejects unsupported options even when configuration parsing is bypassed (186.3362ms)
+✔ an isolated run home refuses to start when the deployed profile is missing (221.9091ms)
+✔ DP06-T01/T03 synthetic standard entry / child boundary: allowed (1223.6991ms)
+✔ DP06-T01/T03 synthetic standard entry / child boundary: empty (1394.9129ms)
+✔ DP06-T01/T03 synthetic standard entry / child boundary: reserved-direct (1232.1766ms)
+✔ DP06-T01/T03 synthetic standard entry / child boundary: inherited-direct (1483.4005ms)
+✔ D15: a development double may inherit env and share home, but only when explicitly marked (791.2867ms)
+✔ D15: the worker entrance re-verifies the release envelope; a byte divergence is WORKER_ENVELOPE_MISMATCH (25.8412ms)
+✔ D15: a managed dispatch refuses a tampered envelope before any launch (298.9695ms)
+✔ D15: per-Run credentials enter only through the env allowlist and never the job file (701.9599ms)
+✔ D15: a credential echoed back on stderr is redacted from the settled error (477.0588ms)
+✔ D15: a credential for an undeclared env name is refused before spawn (252.1412ms)
+✔ D15: an expired credential lease is refused before spawn (257.5333ms)
+✔ D15: a detected leftover process for the run yields UNKNOWN and refuses the new launch (234.7678ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10444.0346

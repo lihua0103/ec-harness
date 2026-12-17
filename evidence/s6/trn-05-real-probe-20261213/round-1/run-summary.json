@@ -1,0 +1,30 @@
+{
+  "arm": "single",
+  "scenarioId": "dvp.produce",
+  "formationId": null,
+  "formationKind": null,
+  "workId": "2b527d15-641a-4ada-ba55-bbd2cd6f28ec",
+  "formation": null,
+  "steps": [],
+  "modelSelections": [],
+  "wallMs": 1507,
+  "artifacts": [],
+  "usage": null,
+  "usageNote": "本轮未走到用量采集",
+  "usageEvents": [],
+  "env": {
+    "knowledgePort": 4310,
+    "controlPort": 3197,
+    "controlBaseUrl": "http://127.0.0.1:3197",
+    "providerDeclared": "zai-coding-cn",
+    "modelDeclared": "glm-5.3-flash",
+    "providerEnvVar": "ZAI_CODING_CN_API_KEY"
+  },
+  "outcome": {
+    "status": "failed",
+    "reason": "普通单 Run 两次发起均被拒（声明 HTTP 500 / 裸 HTTP 500）：{\"ok\":false,\"code\":\"PLATFORM_OPERATION_FAILED\",\"detail\":\"操作未完成；控制面未返回可公开的错误正文。\"}"
+  },
+  "notes": [],
+  "formationAttempt": [],
+  "roundAt": "2026-12-13T04:25:56.226Z"
+}

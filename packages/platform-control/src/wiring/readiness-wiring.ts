@@ -2,7 +2,7 @@
  *  readiness-service.ts 需要的依赖，再把路由请求转给 readiness-routes.ts 的入口。
  *  只做装配与转调，不读库、不做判定；鉴权动作仍由服务自己按 'delivery.read' /
  *  'work.delivery' 发起，本模块不旁路。http.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { Principal } from '../policy.js';
 import {
   createReadinessService,
@@ -20,7 +20,7 @@ export interface WorkAppRecord {
 
 /** 工厂依赖：库、Work 读取、鉴权与时钟；PlatformStore.workGet 可直传。 */
 export interface ReadinessWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   workGet(workId: string): WorkAppRecord | undefined;
   authorize(principal: Principal, action: ReadinessAction): void;
   now(): string;

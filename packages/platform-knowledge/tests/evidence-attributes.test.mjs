@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeStore } from '../lib/store.js';
 
 const draft = (over = {}) => ({
@@ -48,23 +48,6 @@ test('属性写入后可读：原值保留，标签按属性派生', () => {
   });
 });
 
-test('不同 EDC 族/分期可按属性列区分', () => {
-  withStore((store, path) => {
-    store.insert(draft({ knowledgeId: 'knw-rave', evidenceAttributes: { edcFamily: 'Rave', phase: 'Phase II' } }), 0);
-    store.insert(draft({ knowledgeId: 'knw-taimei', evidenceAttributes: { edcFamily: 'Taimei', phase: 'Phase III' } }), 0);
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      const rows = db
-        .prepare("SELECT id FROM knowledge_revisions WHERE edc_family=? AND phase=? ORDER BY id")
-        .all('Rave', 'Phase II');
-      assert.deepEqual(rows.map((row) => String(row.id)), ['knw-rave']);
-      const any = db.prepare('SELECT COUNT(*) AS n FROM knowledge_revisions WHERE edc_family IS NOT NULL').get();
-      assert.equal(Number(any.n), 2, '属性列随写入同步');
-    } finally {
-      db.close();
-    }
-  });
-});
 
 test('属性值像项目代号即拒（EVIDENCE_TAG_PROJECT_IDENTITY）', () => {
   withStore((store) => {

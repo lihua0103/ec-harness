@@ -1,7 +1,7 @@
 /** 启动退出证据的持久化（exit-evidence-store）：launch_exit_evidence 一张表的读写。
  *  process_tree_exited 是 0/1/NULL 三态（NULL 表示未知），在模块里转 boolean|null。
  *  全部函数收 db 参数，供 PlatformStore 一行委托；不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** launch_exit_evidence 一行的内存形态；processTreeExited=null 表示进程树是否退出未知。 */
 export interface LaunchExitEvidenceRecord {
@@ -38,7 +38,7 @@ const decodeRow = (row: Record<string, unknown>): LaunchExitEvidenceRecord => ({
 });
 
 /** 按 launch_id 做 UPSERT，覆盖整条证据；不自带事务。副作用：插入或覆盖一行。 */
-export function launchExitEvidencePut(db: DatabaseSync, record: LaunchExitEvidenceRecord): void {
+export function launchExitEvidencePut(db: PgConnection, record: LaunchExitEvidenceRecord): void {
   db.prepare(
     `INSERT INTO launch_exit_evidence(launch_id,run_id,exit_scope,process_tree_exited,evidence_ref,observed_at)
      VALUES(?,?,?,?,?,?)
@@ -53,13 +53,13 @@ export function launchExitEvidencePut(db: DatabaseSync, record: LaunchExitEviden
 }
 
 /** 按 launch_id 读取一条退出证据；不存在返回 undefined。只读。 */
-export function launchExitEvidenceGet(db: DatabaseSync, launchId: string): LaunchExitEvidenceRecord | undefined {
+export function launchExitEvidenceGet(db: PgConnection, launchId: string): LaunchExitEvidenceRecord | undefined {
   const row = db.prepare('SELECT * FROM launch_exit_evidence WHERE launch_id=?').get(launchId);
   return row ? decodeRow(row) : undefined;
 }
 
 /** 某 Run 的全部退出证据，按 observed_at、launch_id 升序；没有返回空数组。只读。 */
-export function launchExitEvidenceListByRun(db: DatabaseSync, runId: string): LaunchExitEvidenceRecord[] {
+export function launchExitEvidenceListByRun(db: PgConnection, runId: string): LaunchExitEvidenceRecord[] {
   const rows = db.prepare('SELECT * FROM launch_exit_evidence WHERE run_id=? ORDER BY observed_at, launch_id')
     .all(runId);
   return rows.map((row) => decodeRow(row));

@@ -1,0 +1,149 @@
+{
+  "schema": "dsh.store-authority-layout-result/1",
+  "capturedAt": "2026-12-13",
+  "command": "node scripts/store-authority-check.mjs --registry evidence/wp-02/store-authorities.json --layout evidence/wp-02/store-layout-20261212.json",
+  "registry": "evidence/wp-02/store-authorities.json",
+  "layout": "evidence/wp-02/store-layout-20261212.json",
+  "exitCode": 0,
+  "summary": {
+    "total": 17,
+    "pass": 17,
+    "fail": 0,
+    "pending": 0
+  },
+  "conclusion": {
+    "closed": [
+      "隔离环境权威收口：control-service（隔离环境 native local/hosted）指向 native-workbench.sqlite，登记表新增 isolated 范围的权威条目 control-native-isolated（authority=true、writable=true），L1 PASS——2026-12-12 记录的那条隔离环境 L1 FAIL 已按新口径闭环。",
+      "主环境（primary）收口保持 2026-12-12 结论：常驻控制面（2026-12-13 收口后指向 control.sqlite）、部署生成的控制面、常驻与部署生成的知识服务，在 primary 范围内各自指向权威且可写的库，L1 全部 PASS。",
+      "库文件清单：storeFiles 里 7 个文件名全部在登记表里（L2 PASS），没有出现登记表之外的库文件。"
+    ],
+    "open": [
+      "STG-10-D4（新增，open）：隔离环境控制面库 native-workbench.sqlite 是否纳入备份节奏、隔离环境磁盘现状如何核实，待负责人确认（见 store-authorities.json 的 STG-10-D4）。",
+      "运行态待核实：常驻控制面进程若尚未重启，可能仍持旧库 workbench-startup.sqlite（见 store-layout-20261212.json sourceNote）；2026-12-13 只读核实端口 3096/4310 均未监听，见 notVerified。"
+    ],
+    "ruleLimitation": [
+      "2026-12-12 记录的规则口径问题已落地：登记表 store 条目与布局 service 条目补 scope（primary/isolated，缺省 primary），规则 R2/R3/R4/L1 按范围分组后各判各的——隔离环境是独立部署单元（架构 01:112），它的库在 isolated 范围内是自己的可写权威，在主环境范围内不是权威。这是按 scope 分范围判定，不是豁免；磁盘现状仍未核实。"
+    ],
+    "notVerified": [
+      "按任务约束未读取 .runtime：各服务指向来自仓库可见证据（native-workbench-start.cjs:118、:152、workbench-deployment.cjs 等）与布局取证文件；磁盘上各文件是否存在、字节数、数据量均未核实（含隔离环境 native-workbench.sqlite）。",
+      "2026-12-13 运行态只读核实：netstat -ano 中端口 3096 未监听、端口 4310 未监听（本次校验为纯文件校验，未涉及任何运行进程）。"
+    ]
+  },
+  "findings": [
+    {
+      "rule": "R1",
+      "level": "PASS",
+      "message": "全部 8 份库的 class/file/pathSource/writerProcess/lock/recovery 齐备",
+      "stage": "registry"
+    },
+    {
+      "rule": "R2",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "control 类恰有一个权威：control-canonical",
+      "stage": "registry"
+    },
+    {
+      "rule": "R2",
+      "level": "PASS",
+      "scope": "isolated",
+      "message": "control 类恰有一个权威：control-native-isolated",
+      "stage": "registry"
+    },
+    {
+      "rule": "R2",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "knowledge 类恰有一个权威：knowledge-canonical",
+      "stage": "registry"
+    },
+    {
+      "rule": "R3",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "全部 5 份非权威库均 writable===false 且 failover===false",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "control 类唯一可写库 control-canonical 即该类权威",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "scope": "isolated",
+      "message": "control 类唯一可写库 control-native-isolated 即该类权威",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "knowledge 类唯一可写库 knowledge-canonical 即该类权威",
+      "stage": "registry"
+    },
+    {
+      "rule": "R4",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "plugin-local 类没有 writable===true 的库",
+      "stage": "registry"
+    },
+    {
+      "rule": "R5",
+      "level": "PASS",
+      "message": "没有 authority/writable 留空的库",
+      "stage": "registry"
+    },
+    {
+      "rule": "R6",
+      "level": "PASS",
+      "message": "control 与 knowledge 写者职责不同：『控制面进程写控制库（api-cli 拉起的 PlatformStore 是控制库唯一写者）』 / 『知识服务（KnowledgeService）是知识数据唯一写者，控制面对知识库只读』",
+      "stage": "registry"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "服务 control-service（常驻控制面，端口 3096） 指向 control.sqlite → 权威且可写：control-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "服务 knowledge-service（KnowledgeService 常驻权威） 指向 knowledge.sqlite → 权威且可写：knowledge-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "scope": "isolated",
+      "message": "服务 control-service（隔离环境 native local/hosted） 指向 native-workbench.sqlite → 权威且可写：control-native-isolated",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "服务 control-service（部署生成，outDir 默认 .runtime/workbench） 指向 control.sqlite → 权威且可写：control-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L1",
+      "level": "PASS",
+      "scope": "primary",
+      "message": "服务 knowledge-service（部署生成，outDir 默认 .runtime/workbench） 指向 knowledge.sqlite → 权威且可写：knowledge-canonical",
+      "stage": "layout"
+    },
+    {
+      "rule": "L2",
+      "level": "PASS",
+      "message": "storeFiles 里 7 个文件都已登记",
+      "stage": "layout"
+    }
+  ]
+}

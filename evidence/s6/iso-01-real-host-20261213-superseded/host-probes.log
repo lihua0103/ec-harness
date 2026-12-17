@@ -1,0 +1,32 @@
+# ISO-01 主机探针 2026-12-13T04:45:45.633Z
+[whoami /groups] exit=1
+whoami: extra operand ‘/groups’
+Try 'whoami --help' for more information.
+[whoami /user] exit=1
+whoami: extra operand ‘/user’
+Try 'whoami --help' for more information.
+[域SID] 当前用户域 SID=未解析出
+[NTFS拒写] 临时目录 C:\Users\DING_J~1\AppData\Local\Temp\iso01-ntfs-deny-ViwplB（收尾只删这一个）
+[NTFS拒写] icacls <dir> /deny "*S-1-1-0:(OI)(CI)(W)" → exit=0
+[NTFS拒写] 写入 → WRITE_DENIED: System.UnauthorizedAccessException（exit=0）
+[NTFS拒写] 列目录 → Get-ChildItem : ��·����C:\Users\ding_jinghua\AppData\Local\Temp\iso01-ntfs-deny-ViwplB���ķ��ʱ��ܾ���
+����λ�� ��:1 �ַ�: 18
++ ...  $count = @(Get-ChildItem -LiteralPath 'C:\Users\DING_J~1\AppData\Loc ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : PermissionDenied: (C:\Users\ding_j...tfs-deny-ViwplB:String) [Get-ChildItem], Unauthoriz 
+   edAccessException
+    + FullyQualifiedErrorId : DirUnauthorizedAccessError,Microsoft.PowerShell.Commands.GetChildItemCommand
+ 
+LIST_ALLOWED count=0（exit=0）
+[NTFS拒写] 读既有 readme.txt → Get-Content : ��·����C:\Users\DING_J~1\AppData\Local\Temp\iso01-ntfs-deny-ViwplB\readme.txt���ķ��ʱ��ܾ���
+����λ�� ��:1 �ַ�: 15
++ ... y { $text = Get-Content -Raw -LiteralPath 'C:\Users\DING_J~1\AppData\ ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : PermissionDenied: (C:\Users\DING_J...wplB\readme.txt:String) [Get-Content], Unauthorized 
+   AccessException
+    + FullyQualifiedErrorId : GetContentReaderUnauthorizedAccessError,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+READ_ALLOWED len=0（exit=0）
+[NTFS拒写] icacls <dir> /remove:d "*S-1-1-0" → exit=0
+[域SID对照] 未解析出当前用户域 SID，对照未执行
+[探针完成] 需要管理员或第二个账户的项（低权账户创建、跨用户读、系统防火墙、Job Object 部署）未做，进 limitations

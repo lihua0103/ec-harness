@@ -1,0 +1,75 @@
+[isolated-pg] run=55677f7b36fc datadir=D:\ec-isolated-pg\run-55677f7b36fc\data port=26353
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+✖ dm-dvp mounts with the platform knowledge bundle and no dm-listing package (2228.2275ms)
+✔ dm-dvp source and package metadata contain no dm-listing dependency (92.7675ms)
+✖ F1 学习全链（PG）：semantics 开案→提案（含反例）→独立验证→激活→采用门→绑定→检索采用→使用账→撤回 (2257.1467ms)
+✖ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (2319.5165ms)
+✖ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (1918.9473ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 1
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5235.7838
+
+✖ failing tests:
+
+test at tests\independence.test.ts:23:1
+✖ dm-dvp mounts with the platform knowledge bundle and no dm-listing package (2228.2275ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\independence.test.ts:25:31)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\knowledge-learning-chain.test.ts:143:1
+✖ F1 学习全链（PG）：semantics 开案→提案（含反例）→独立验证→激活→采用门→绑定→检索采用→使用账→撤回 (2257.1467ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\knowledge-learning-chain.test.ts:145:50)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\template-registry-migration.test.ts:58:1
+✖ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (2319.5165ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at openScratchService (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:41:29)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:61:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+
+test at tests\template-registry-migration.test.ts:98:1
+✖ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (1918.9473ms)
+  Error: 连接串与本轮规范目标不一致（不得指向别的实例/端口/库）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]
+      at assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:148:11)
+      at assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+      at new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:312:18)
+      at openScratchService (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:41:29)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:99:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+[pg-budget] databases=5 growthBytes=50167808 reclaimed=0 failed=0
+[isolated-pg] host lease released run=55677f7b36fc
+[isolated-pg] cleanup outcome=removed run=55677f7b36fc

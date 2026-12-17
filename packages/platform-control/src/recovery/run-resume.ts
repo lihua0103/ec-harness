@@ -3,7 +3,7 @@
  *  Run 的正文（body JSON）就是执行位点：dispatchedThrough 记录已派发到的输入序号，
  *  snapshot.state 记录进程退出前的状态。重启后只对 `RUNNING` 且租约失效（没有仍有效的
  *  launch_attempts 租约）的 Run 续跑，位点取自正文；其他状态一律不续跑，避免重复执行。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { RunSnapshot } from '@ec-clinical/platform-runtime';
 import { canonical, type RunRecord } from '../store.js';
 
@@ -29,7 +29,7 @@ export function persistedExecutionPosition(record: RunRecord): ExecutionPosition
 
 /** 重启后的续跑候选：state='RUNNING' 且没有仍有效的 launch_attempts 租约（STARTING/RUNNING
  *  attempt 的 lease_expires_at 为空或已过期）。按 updated_at 升序返回位点，最多 limit 条。只读。 */
-export function resumableRuns(db: DatabaseSync, now: string, limit = 50): ExecutionPosition[] {
+export function resumableRuns(db: PgConnection, now: string, limit = 50): ExecutionPosition[] {
   const rows = db.prepare(
     `SELECT body FROM runs r
       WHERE r.state='RUNNING'
@@ -56,7 +56,7 @@ export type ResumeResetResult =
 
 /** 同一 Work 的另一个活动 Run（不含本 Run）；已人工对账的 UNKNOWN 不再算占用，与 store 的
  *  activeRunForWork 同口径。队形步骤 Run 按 formation_step_claims 互斥、不受 Work 级限制。 */
-const otherActiveRunOf = (db: DatabaseSync, record: RunRecord): string | undefined => {
+const otherActiveRunOf = (db: PgConnection, record: RunRecord): string | undefined => {
   const step = (record.context as RunRecord['context'] & { formation?: { stepId: string } })?.formation;
   if (record.workId === null || step !== undefined) return undefined;
   const rows = db.prepare(
@@ -76,7 +76,7 @@ const otherActiveRunOf = (db: DatabaseSync, record: RunRecord): string | undefin
  *  完成栅栏原样保留；QUEUED 不再携带 launchId。同一 Work 另有活动 Run 时拒绝复位（RUN-01），
  *  由调用方跳过并审计。派发消息与审计由调用方在同一事务里补写，本函数只改 runs/run_events。 */
 export function resetResumableRun(
-  db: DatabaseSync,
+  db: PgConnection,
   position: ExecutionPosition,
   now: string,
   actor = 'service:startup',

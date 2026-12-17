@@ -51,6 +51,50 @@ export function templateInsert(
   });
 }
 
+/** 按条件取单版本（templateByDigest / templateGetVersion 共用）：行映射与 templateResolveLatest 一致，
+ *  bytes 为空同样显式失败关闭，不返回空 Buffer 冒充内容。 */
+function assetVersionRow(
+  conn: PgKnowledgeConn,
+  tenant: { orgId?: string; region?: string },
+  pluginId: string,
+  predicate: string,
+  value: string | number,
+): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+  const row = conn.query(
+    `SELECT v.*, a.bytes AS asset_bytes FROM knowledge_asset_versions v
+       LEFT JOIN knowledge_assets a ON a.asset_id=v.asset_id
+      WHERE v.owner_plugin_id=? AND v.org_id=? AND v.region=? AND ${predicate}`,
+    [pluginId, tenant.orgId ?? '', tenant.region ?? '', value],
+  )[0];
+  if (!row) return undefined;
+  if (row.asset_bytes === null || row.asset_bytes === undefined) throw new Error('KNOWLEDGE_ASSET_BYTES_UNAVAILABLE');
+  // 同步桥经 structuredClone 回传：pg 的 Buffer 到了主线程是 Uint8Array，统一转回 Buffer。
+  const asset = Buffer.isBuffer(row.asset_bytes) ? row.asset_bytes : Buffer.from(row.asset_bytes as Uint8Array);
+  return {
+    pluginId: String(row.owner_plugin_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    version: Number(row.version),
+    sha256: String(row.asset_id),
+    asset,
+    ...(row.source_project === null || row.source_project === undefined ? {} : { sourceProject: String(row.source_project) }),
+    ...(row.note === null || row.note === undefined ? {} : { note: String(row.note) }),
+    registeredBy: row.registered_by === null || row.registered_by === undefined ? '' : String(row.registered_by),
+    registeredAt: String(row.registered_at),
+    pinned: Number(row.pinned) === 1,
+  };
+}
+
+/** 按内容摘要取版本（store.ts templateByDigest 同契约）：asset_id 即 sha256。 */
+export function templateByDigest(conn: PgKnowledgeConn, tenant: { orgId?: string; region?: string }, pluginId: string, sha256: string): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+  return assetVersionRow(conn, tenant, pluginId, 'v.asset_id=?', sha256);
+}
+
+/** 按版本号取版本（store.ts templateGetVersion 同契约）。 */
+export function templateGetVersion(conn: PgKnowledgeConn, tenant: { orgId?: string; region?: string }, pluginId: string, version: number): (TemplateRegistryRecord & { asset: Buffer }) | undefined {
+  return assetVersionRow(conn, tenant, pluginId, 'v.version=?', version);
+}
+
 /** 解析生效版本：有 pin 用 pin（pin 指向不存在的版本时回退最新），都没有则返回 undefined。
  *  版本行存在但 bytes 为空（只登记了元数据）：显式失败关闭（抛 KNOWLEDGE_ASSET_BYTES_UNAVAILABLE），
  *  不返回空 Buffer、也不假装未登记（见文件头）。 */

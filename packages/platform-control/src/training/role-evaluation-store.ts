@@ -1,7 +1,7 @@
 /** 角色 × 场景评测集的持久化（TRN-01）：role_evaluation_sets 与 role_evaluation_runs 两张表的
  *  读写。entries 列存用例与留出集的规范化 JSON，模块不解释其内容；master_digest 列存评分母本
  *  的摘要，母本正文不进库。revision 列做乐观并发。全部函数收 db 参数，不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { EvaluationCase } from './evaluation-set.js';
 import { PlatformError } from '../registry.js';
 
@@ -104,7 +104,7 @@ const decodeRunRow = (row: Record<string, unknown>): RoleEvaluationRunRecord => 
 
 /** 按 set_id 读取一套评测集；不存在返回 undefined。只读。 */
 export function roleEvaluationSetGetById(
-  db: DatabaseSync,
+  db: PgConnection,
   setId: string,
 ): RoleEvaluationSetRecord | undefined {
   const row = db.prepare('SELECT * FROM role_evaluation_sets WHERE set_id=?').get(setId);
@@ -113,7 +113,7 @@ export function roleEvaluationSetGetById(
 
 /** 按角色 + 场景读取评测集（每个组合至多一套）；不存在返回 undefined。只读。 */
 export function roleEvaluationSetGetByRoleScenario(
-  db: DatabaseSync,
+  db: PgConnection,
   roleId: string,
   scenarioId: string,
 ): RoleEvaluationSetRecord | undefined {
@@ -124,7 +124,7 @@ export function roleEvaluationSetGetByRoleScenario(
 
 /** 插入一套评测集；set_id 重复或角色 + 场景重复由唯一约束当场拒绝。不自带事务。
  *  副作用：插一行。 */
-export function roleEvaluationSetInsert(db: DatabaseSync, record: RoleEvaluationSetRecord): void {
+export function roleEvaluationSetInsert(db: PgConnection, record: RoleEvaluationSetRecord): void {
   db.prepare(
     `INSERT INTO role_evaluation_sets(set_id,role_id,scenario_id,revision,state,locked_at,entries,master_digest,min_pass_rate,min_samples,created_by,created_at,updated_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -139,7 +139,7 @@ export function roleEvaluationSetInsert(db: DatabaseSync, record: RoleEvaluation
  *  要求当前 revision 等于 expectedRevision（不符抛 ROLE_EVALUATION_REVISION_STALE，零写入），
  *  命中后把 revision 置为 expectedRevision + 1 并返回。不自带事务。副作用：至多改一行。 */
 export function roleEvaluationSetUpdate(
-  db: DatabaseSync,
+  db: PgConnection,
   record: RoleEvaluationSetRecord,
   expectedRevision: number,
 ): number {
@@ -174,7 +174,7 @@ export function roleEvaluationSetUpdate(
  *  ROLE_EVALUATION_REVISION_STALE，零写入），只改 state/locked_at/updated_at，不动 revision
  *  与条目——冻结不改变条目版本，评测记录按此 revision 落库。不自带事务。副作用：至多改一行。 */
 export function roleEvaluationSetMarkLocked(
-  db: DatabaseSync,
+  db: PgConnection,
   record: RoleEvaluationSetRecord,
   expectedRevision: number,
 ): void {
@@ -201,7 +201,7 @@ export function roleEvaluationSetMarkLocked(
 /** 列出评测集，可按 roleId / scenarioId 过滤，按 role_id、scenario_id 稳定排序；
  *  没有返回空数组。只读。 */
 export function roleEvaluationSetList(
-  db: DatabaseSync,
+  db: PgConnection,
   filter: { roleId?: string; scenarioId?: string } = {},
 ): RoleEvaluationSetRecord[] {
   const where: string[] = [];
@@ -220,7 +220,7 @@ export function roleEvaluationSetList(
 }
 
 /** 插入一条评测运行记录；run_id 重复由唯一约束当场拒绝。不自带事务。副作用：插一行。 */
-export function roleEvaluationRunInsert(db: DatabaseSync, record: RoleEvaluationRunRecord): void {
+export function roleEvaluationRunInsert(db: PgConnection, record: RoleEvaluationRunRecord): void {
   db.prepare(
     `INSERT INTO role_evaluation_runs(run_id,set_id,set_revision,role_id,scenario_id,samples,pass_rate,verdict,actor,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?)`,
@@ -232,7 +232,7 @@ export function roleEvaluationRunInsert(db: DatabaseSync, record: RoleEvaluation
 
 /** 某套评测集的全部运行记录，按落库序号升序（同一毫秒内的多次评测也保持落库先后）；
  *  没有返回空数组。只读。 */
-export function roleEvaluationRunListFor(db: DatabaseSync, setId: string): RoleEvaluationRunRecord[] {
+export function roleEvaluationRunListFor(db: PgConnection, setId: string): RoleEvaluationRunRecord[] {
   const rows = db.prepare(
     'SELECT * FROM role_evaluation_runs WHERE set_id=? ORDER BY sequence',
   ).all(setId);

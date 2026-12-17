@@ -9,6 +9,19 @@ import type { KnowledgeForm } from './consumption/form-promotion.js';
 
 export type LearningCaseStatus = 'PENDING' | 'NO_REUSABLE' | 'PROPOSED' | 'CONFLICT';
 
+/** WP-B：correction / review.commented 信号的受控语义段（与控制面事件合同同界：
+ *  note ≤2000 且 trim 非空；evidence.runId 必须与来源事件顶层 runId 一致）。 */
+export interface LearningCaseEventSemantics {
+  note: string;
+  evidence: {
+    runId: string;
+    correctionId?: string;
+    reviewId?: string;
+    artifactDigest?: string;
+    inputDigest?: string;
+  };
+}
+
 /** 个案来源事件：与投影台账同一套标识（真实事件，不由模型自报）。 */
 export interface LearningCaseSourceEvent {
   eventId: string;
@@ -18,6 +31,12 @@ export interface LearningCaseSourceEvent {
     | 'run.succeeded' | 'decision.approved' | 'revision.manual_edited' | 'review.commented';
   runId: string;
   inputDigest?: string;
+  /** 制品摘要（控制面事件有则随行；历史来源无此键，行为不变）。 */
+  artifactDigest?: string;
+  /** WP-B：payload 契约版本（v2 起允许 semantics 段）；缺省视为 v1 旧形状。 */
+  payloadVersion?: number;
+  /** WP-B：受控语义段；不参与开案幂等键，仅随个案留痕。 */
+  semantics?: LearningCaseEventSemantics;
 }
 
 export interface LearningCaseProposal {
@@ -49,6 +68,36 @@ export interface LearningCaseRecord {
   updatedAt: string;
 }
 
+/** WP-B：id/摘要形态（与控制面事件合同同界：非空、≤200、不含空白与路径分隔符）。 */
+const boundedReference = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
+
+/** WP-B：semantics 段界校验（note ≤2000 且 trim 非空；evidence.runId 必须与来源事件顶层 runId
+ *  一致，引用键全部是 id/摘要形态）。不符即按既有来源事件错误码拒绝。 */
+function validSemantics(semantics: unknown, topRunId: string): semantics is LearningCaseEventSemantics {
+  if (!semantics || typeof semantics !== 'object' || Array.isArray(semantics)) return false;
+  const value = semantics as Record<string, unknown>;
+  if (Object.keys(value).some((key) => key !== 'note' && key !== 'evidence')) return false;
+  if (typeof value.note !== 'string' || value.note.length > 2000 || value.note.trim() === '') return false;
+  const evidence = value.evidence;
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return false;
+  const record = evidence as Record<string, unknown>;
+  if (
+    Object.keys(record).some(
+      (key) => key !== 'runId' && !['correctionId', 'reviewId', 'artifactDigest', 'inputDigest'].includes(key),
+    )
+  )
+    return false;
+  if (!boundedReference(record.runId) || record.runId !== topRunId) return false;
+  if (
+    ['correctionId', 'reviewId', 'artifactDigest', 'inputDigest'].some(
+      (key) => record[key] !== undefined && !boundedReference(record[key]),
+    )
+  )
+    return false;
+  return true;
+}
+
 export function parseLearningCaseSourceEvent(value: unknown): LearningCaseSourceEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
   const event = value as Record<string, unknown>;
@@ -67,6 +116,13 @@ export function parseLearningCaseSourceEvent(value: unknown): LearningCaseSource
   if (event.runId.length > 160) throw new Error('LEARNING_CASE_SOURCE_INVALID');
   if (event.inputDigest !== undefined && !/^[a-f0-9]{64}$/.test(String(event.inputDigest)))
     throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  // WP-B：扩展形状（artifactDigest / payloadVersion / semantics）有则校验界并随行；
+  // 旧形状（无这些键）行为完全不变。semantics 不参与开案幂等键。
+  if (event.artifactDigest !== undefined && !boundedReference(event.artifactDigest))
+    throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (event.payloadVersion !== undefined && event.payloadVersion !== 2) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (event.semantics !== undefined && !validSemantics(event.semantics, event.runId))
+    throw new Error('LEARNING_CASE_SOURCE_INVALID');
   return {
     eventId: event.eventId,
     contributor: event.contributor,
@@ -74,6 +130,9 @@ export function parseLearningCaseSourceEvent(value: unknown): LearningCaseSource
     kind: event.kind as LearningCaseSourceEvent['kind'],
     runId: event.runId,
     ...(event.inputDigest !== undefined ? { inputDigest: String(event.inputDigest) } : {}),
+    ...(event.artifactDigest !== undefined ? { artifactDigest: String(event.artifactDigest) } : {}),
+    ...(event.payloadVersion !== undefined ? { payloadVersion: event.payloadVersion } : {}),
+    ...(event.semantics !== undefined ? { semantics: event.semantics } : {}),
   };
 }
 

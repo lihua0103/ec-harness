@@ -3,10 +3,8 @@
  *  guarded-restore-pg 推进）。本文件只读该单行，把 `recovery_epoch` 落后于已装代次的在途行作废
  *  （outbox 转 DEAD、GRANTED 许可转 REVOKED），并把受影响的在途 Run 经端口记 UNKNOWN + 审计。
  *
- *  与 epoch-fence.ts 的 supersedeStaleRows 同口径，但入参连接既可以是 SQLite DatabaseSync 也可以是
- *  PgConnection（两者的 prepare/run/get/all 面兼容，见 pg-platform-store 的 db 视图）。刻意不写
+ *  与 epoch-fence.ts 的 supersedeStaleRows 同口径，入参连接是 PgConnection。刻意不写
  *  recovery_fence：installed_epoch 只由恢复路径推进，启动扫描不得改动它，也不新增表。 */
-import { DatabaseSync } from 'node:sqlite';
 import type { PgConnection } from '../pg/pg-connection.js';
 import {
   RECOVERY_EPOCH_SUPERSEDED,
@@ -17,8 +15,8 @@ import {
   type StartupFencePorts,
 } from './startup-fence.js';
 
-/** 可执行本扫描的连接：SQLite 句柄或 PG 连接的兼容视图。 */
-export type ReconcileConnection = DatabaseSync | PgConnection;
+/** 可执行本扫描的连接：PG 控制面连接。 */
+export type ReconcileConnection = PgConnection;
 
 /** 扫描入参：db 只读 recovery_fence；ports 与控制面服务同形；actor/now 原样用于审计与时间列。 */
 export interface SupersededReconcileOptions {

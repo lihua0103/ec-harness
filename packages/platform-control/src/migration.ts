@@ -1,7 +1,7 @@
 /** Read-only migration inventory for the old workbench records (T10).
  *
- *  This module never writes: it opens the control-plane SQLite file read-only and counts what a
- *  migration would carry over, so an operator can compare the numbers before anything is changed.
+ *  This module never writes: it opens the control-plane PostgreSQL store read-only and counts what
+ *  a migration would carry over, so an operator can compare the numbers before anything is changed.
  *  Old browser-local records are parsed as data; a corrupt or partial record is counted and kept
  *  out of the totals rather than invented. Run activities that lived only in memory are reported
  *  as absent, never reconstructed.
@@ -9,7 +9,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { isPostgresTarget } from './backup.js';
+import { facadePgUrlForStore } from './store.js';
+import { PgConnection } from './pg/pg-connection.js';
 
 export interface BrowserStorageSummary {
   kind: 'none' | 'v4' | 'v3' | 'unknown';
@@ -130,15 +132,26 @@ export function summarizeBrowserStorage(raw: unknown): BrowserStorageSummary {
   return { ...empty, kind: 'unknown', error: '记录版本不是可迁移的 v4 或 v3。' };
 }
 
-function tableExists(db: DatabaseSync, name: string): boolean {
-  const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) as { name?: string } | undefined;
-  return row?.name === name;
+function tableExists(db: PgConnection, name: string): boolean {
+  // 连接自身 schema（clone/生产为 public，隔离 schema 策略为门面专属 schema）解析表名。
+  const row = db.prepare('SELECT to_regclass(current_schema() || ?) AS reg').get(`.${name}`) as { reg?: string | null } | undefined;
+  return Boolean(row?.reg);
 }
 
-function count(db: DatabaseSync, table: string): number {
+function count(db: PgConnection, table: string): number {
   if (!tableExists(db, table)) return 0;
   const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number };
   return Number(row.count);
+}
+
+/** 「库里什么都没有」的空部署报告：MISSING 即真实空态，与首次部署连不上（clone 策略）
+ *  或专属 schema 尚未灌表（隔离 schema 策略）同一口径。 */
+function missingSummary(detail: string): ControlStoreSummary {
+  return {
+    status: 'MISSING', counts: {}, works: [], unboundWorks: 0, decisions: { verifiedSession: 0, readOnly: 0, unknownSession: 0 },
+    digest: createHash('sha256').update('missing').digest('hex'),
+    error: detail,
+  };
 }
 
 /** Whether the DSH sessions home holds a durable directory for this session id. */
@@ -155,18 +168,14 @@ function sessionDirectoryExists(sessionsHome: string | undefined, sessionId: str
   return false;
 }
 
-/** Read-only inventory of the control-plane store; a missing file is a real "nothing here". */
-export function summarizeControlStore(storePath: string, sessionsHome?: string): ControlStoreSummary {
-  if (!existsSync(storePath)) {
-    return {
-      status: 'MISSING', counts: {}, works: [], unboundWorks: 0, decisions: { verifiedSession: 0, readOnly: 0, unknownSession: 0 },
-      digest: createHash('sha256').update('missing').digest('hex'),
-      error: '控制面库不存在；没有可迁移的运行记录。',
-    };
-  }
-  let db: DatabaseSync | undefined;
+/** Read-only inventory of the control-plane store; an unreachable database is a real "nothing here". */
+export function summarizeControlStore(storePath: string, sessionsHome?: string, baseUrl?: string): ControlStoreSummary {
+  const pgUrl = isPostgresTarget(storePath) ? storePath.trim() : facadePgUrlForStore(storePath, baseUrl);
+  let db: PgConnection | undefined;
+  let opened = false;
   try {
-    db = new DatabaseSync(storePath, { readOnly: true, allowExtension: false });
+    db = new PgConnection(pgUrl);
+    opened = true;
     const counts: Record<string, number> = {};
     for (const table of [
       'projects', 'project_workspaces', 'works', 'runs', 'run_inputs', 'run_artifacts',
@@ -174,6 +183,11 @@ export function summarizeControlStore(storePath: string, sessionsHome?: string):
       'submissions', 'execution_domains', 'input_baselines', 'app_releases', 'app_default_releases', 'model_catalog',
     ]) {
       if (tableExists(db, table)) counts[table] = count(db, table);
+    }
+    // 隔离 schema 策略下连接本身总可达（应用库在、专属 schema 未灌表）：核心表全无按空部署
+    // 报告 MISSING，与 clone 策略「库不存在连不上」的语义一致。
+    if (Object.keys(counts).length === 0) {
+      return missingSummary('控制面 store 未部署任何核心表；没有可迁移的运行记录。');
     }
     const body = (value: unknown): Record<string, unknown> => {
       if (typeof value !== 'string') return {};
@@ -238,10 +252,15 @@ export function summarizeControlStore(storePath: string, sessionsHome?: string):
       digest: createHash('sha256').update(digestLines.sort().join('\n')).digest('hex'),
     };
   } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    // 连不上按「库里什么都没有」报告（首次部署的真实空态）；连上了但查询失败才是不可读。
+    if (!opened) {
+      return missingSummary(`控制面库不存在或不可达；没有可迁移的运行记录。${detail}`);
+    }
     return {
       status: 'UNREADABLE', counts: {}, works: [], unboundWorks: 0, decisions: { verifiedSession: 0, readOnly: 0, unknownSession: 0 },
       digest: createHash('sha256').update('unreadable').digest('hex'),
-      error: error instanceof Error ? error.message : String(error),
+      error: detail,
     };
   } finally {
     db?.close();

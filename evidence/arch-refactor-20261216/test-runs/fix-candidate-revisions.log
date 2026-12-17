@@ -1,0 +1,25 @@
+[isolated-pg] run=2137962a9e22 datadir=D:\ec-isolated-pg\run-2137962a9e22\data port=22460
+[isolated-pg] command timeout 1800000
+✔ revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象 (453.6685ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:17:59.376Z","engine":"postgresql","enabled":false}
+✔ 未注入候选修订来源时，绑定不存在的修订仍成功落库 (2789.2399ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:18:00.981Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定已登记修订的发现通过校验并落库 (1601.9159ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:18:02.864Z","engine":"postgresql","enabled":false}
+✔ 注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库 (1883.7581ms)
+✔ failureFindingKindOf：失败原因码按前缀映射发现 kind (0.6547ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:18:05.560Z","engine":"postgresql","enabled":false}
+✔ W6/W5：failed 收口落 findings / fail 事件 / attempts detail (1934.15ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T06:18:07.397Z","engine":"postgresql","enabled":false}
+✔ W6/W5：直连 runs.apply 的 fail 也落失败原因发现（不经 service 失败收口） (1775.3297ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12532.7074
+[isolated-pg] host lease released run=2137962a9e22
+[isolated-pg] cleanup outcome=removed run=2137962a9e22
+EXIT=0

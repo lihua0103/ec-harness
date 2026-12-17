@@ -1,0 +1,8 @@
+[
+  {
+    "evidence_name": "container-pilot",
+    "ok": "1",
+    "evidence": "podman 试点通过：非 root、无网络、只读挂载下 node -e \"console.log(1)\" 输出 1",
+    "measured_at": "2026-12-13T04:47:36.583Z"
+  }
+]

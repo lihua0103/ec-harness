@@ -4,7 +4,7 @@
  *  装配证据（assembled）、运行期模型选用（modelSelections/modelSelectionVerdict）、终态原因
  *  （finishReason/reasonCode）、尝试序号（attempt）与当前清单摘要（currentManifestDigest）在库中没有数据源，
  *  按 null 给出，让八段如实记为缺项。http.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { PlatformAction, Principal } from '../policy.js';
 import type { InputCommit, ReviewRecord, RunRecord, WorkRecord } from '../store.js';
 import { workRevisionOf } from '../store.js';
@@ -27,7 +27,7 @@ const TERMINAL_RUN_STATES: readonly string[] = ['SUCCEEDED', 'FAILED', 'CANCELLE
 
 /** 工厂依赖：库、各来源读口、鉴权与时钟；读口与 PlatformStore 的同名方法同形，可直接传入。 */
 export interface CandidateProvenanceWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
   runGet(runId: string): RunRecord | undefined;
   workGet(workId: string): WorkRecord | undefined;
   formationLatestByWork(workId: string): FormationSnapshot | undefined;

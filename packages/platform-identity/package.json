@@ -15,7 +15,7 @@
   "engines": { "node": "^24.22.3 || >=26.13.1" },
   "scripts": {
     "build": "node build.mjs",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node ../../scripts/lib/run-tests-with-d-tmp.mjs tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm run test && npm run build"
   }

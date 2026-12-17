@@ -9,7 +9,7 @@
  *  - PRJ-06 档案只允许三种用途：绑定收窄、覆盖统计、使用账维度。
  *
  *  本文件自带独立入口（含落库 store），不改 store.ts / projects.ts 的既有实现。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import { applyProjectProfileSchema } from './profile-schema.js';
 
@@ -266,7 +266,7 @@ interface ProjectProfileRow {
 
 /** 档案版本的持久化入口：只追加新版本，旧版本保持只读；不触碰控制面 store.ts。 */
 export class ProjectProfileStore {
-  constructor(private readonly db: DatabaseSync) {
+  constructor(private readonly db: PgConnection) {
     applyProjectProfileSchema(db);
   }
 

@@ -42,7 +42,6 @@ const exitEvidence = (service: PlatformControlService) => ({
   read: (launchId: string) => service.readExitEvidence(launchId),
 });
 import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/safety';
-import { readSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
 
 const probe = (s: PlatformControlService) => s as unknown as { store: PlatformStore; runs: RunRepository };
 const operator = { actorId: 'session:hardening', kind: 'operator' as const };
@@ -313,6 +312,5 @@ test('B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通
   assert.equal(item?.runUsage.runs, 1);
   assert.equal(item?.runUsage.failed, 1);
   assert.equal(item?.runUsage.failureRate, 1);
-  // 绑定摘要仍可由文件口复算（既有合同不回归）。
-  assert.ok(readSnapshot(knowledgePath, { pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'acme', region: 'eu' }));
+  // 文件版快照只读口已删；只读快照合同由 platform-knowledge 的 PG 合同测试覆盖。
 });

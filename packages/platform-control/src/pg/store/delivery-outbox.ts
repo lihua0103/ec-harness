@@ -9,7 +9,8 @@
  *  - 时间列是 TEXT，字典序比较口径与 SQLite 一致，不做显式类型转换。 */
 import { PgConnection } from '../pg-connection.js';
 import type { DeliveryPackageRecord, OutboxMessage, SpawnPermit, SpawnPermitState } from '../../store.js';
-import { canonical } from '../../store.js';
+import { canonical } from '../../canonical.js';
+import { runCommandDead as runCommandDeadShared, runCommandEnqueue as runCommandEnqueueShared } from '../../command-outbox-store.js';
 import type { RunCommandMessage, RunCommandRecord } from '../../command-outbox-store.js';
 import type { UsageReportRecord } from '../../integration/usage-report-store.js';
 
@@ -41,26 +42,6 @@ const decodeOutbox = (row: Record<string, unknown>): OutboxMessage => ({
   ...(row.claimed_by ? { claimedBy: String(row.claimed_by) } : {}),
   ...(row.claim_expires_at ? { claimExpiresAt: String(row.claim_expires_at) } : {}),
   ...(row.last_error ? { lastError: String(row.last_error) } : {}),
-  createdAt: String(row.created_at),
-  updatedAt: String(row.updated_at),
-});
-
-const decodeRunCommandRow = (row: Record<string, unknown>): RunCommandMessage => ({
-  messageId: String(row.message_id),
-  kind: String(row.kind),
-  runId: String(row.run_id),
-  idempotencyKey: String(row.idempotency_key),
-  payloadVersion: Number(row.payload_version),
-  payloadDigest: String(row.payload_digest),
-  payload: String(row.payload),
-  state: String(row.state) as RunCommandMessage['state'],
-  attempts: Number(row.attempts),
-  nextAttemptAt: String(row.next_attempt_at),
-  claimedBy: nullableText(row.claimed_by),
-  claimExpiresAt: nullableText(row.claim_expires_at),
-  claimEpoch: Number(row.claim_epoch),
-  lastError: nullableText(row.last_error),
-  expectedRevision: nullableNumber(row.expected_revision),
   createdAt: String(row.created_at),
   updatedAt: String(row.updated_at),
 });
@@ -250,30 +231,17 @@ export function spawnPermitExpire(conn: PgConnection, launchId: string, at: stri
 
 // ── Run command outbox ──────────────────────────────────────────────────────
 
-/** 入队一条运行命令：初始 PENDING、attempts=0、claim_epoch=0，next_attempt_at 取 createdAt。
- *  idempotency_key 已存在时不插行、返回 DUPLICATE；message_id 主键重复仍抛原始唯一约束错误。 */
+/** 入队一条运行命令：与共享合同模块同一 SQL（两路共用，W3 起带 tenantId 时落租户意图七列）。
+ *  初始 PENDING、attempts=0、claim_epoch=0，next_attempt_at 取 createdAt。idempotency_key 已存在
+ *  时不插行、返回 DUPLICATE；message_id 主键重复仍抛原始唯一约束错误。 */
 export function runCommandEnqueue(conn: PgConnection, record: RunCommandRecord): 'ENQUEUED' | 'DUPLICATE' {
-  const result = conn
-    .prepare(
-      `INSERT INTO run_command_outbox(message_id,kind,run_id,idempotency_key,payload_version,payload_digest,payload,
-         state,attempts,next_attempt_at,claim_epoch,expected_revision,created_at,updated_at)
-       VALUES(?,?,?,?,?,?,?,'PENDING',0,?,0,?,?,?)
-       ON CONFLICT(idempotency_key) DO NOTHING`,
-    )
-    .run(
-      record.messageId, record.kind, record.runId, record.idempotencyKey, record.payloadVersion,
-      record.payloadDigest, record.payload, record.createdAt, record.expectedRevision, record.createdAt,
-      record.createdAt,
-    );
-  return result.changes === 1 ? 'ENQUEUED' : 'DUPLICATE';
+  return runCommandEnqueueShared(conn, record);
 }
 
-/** 某 kind 的死信消息：state='DEAD' 且 kind 相符，按 updated_at、message_id 升序取前 limit 条。只读。 */
+/** 某 kind 的死信消息：与共享合同模块同一 SQL（两路共用）；state='DEAD' 且 kind 相符，按
+ *  updated_at、message_id 升序取前 limit 条。只读。 */
 export function runCommandDead(conn: PgConnection, kind: string, limit: number): RunCommandMessage[] {
-  const rows = conn
-    .prepare("SELECT * FROM run_command_outbox WHERE state='DEAD' AND kind=? ORDER BY updated_at, message_id LIMIT ?")
-    .all(kind, limit) as Array<Record<string, unknown>>;
-  return rows.map(decodeRunCommandRow);
+  return runCommandDeadShared(conn, kind, limit);
 }
 
 // ── Usage reports（WB-07 / ENT-07）──────────────────────────────────────────

@@ -1,0 +1,19 @@
+[isolated-pg] run=2f8a5d1b6fa5 datadir=D:\ec-isolated-pg\run-2f8a5d1b6fa5\data port=21421
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+✔ PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 → 内容摘要一致 (6412.9571ms)
+✔ PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE） (1457.858ms)
+✔ PG：知识库与主库同库型才允许同批备份（混用引擎拒绝） (383.0402ms)
+✔ PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致 (9158.1833ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 21917.0604
+[pg-budget] databases=6 growthBytes=0 reclaimed=0 failed=0
+[isolated-pg] host lease released run=2f8a5d1b6fa5
+[isolated-pg] cleanup outcome=removed run=2f8a5d1b6fa5
+EXIT=0

@@ -1,0 +1,389 @@
+[isolated-pg] run=fb5384f2bf83 datadir=D:\ec-isolated-pg\run-fb5384f2bf83\data port=21202
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+== START @ec-clinical/platform-control (npm run verify) ==
+== ONLY @ec-clinical/platform-control ==
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=8 dead=8 dropped=8 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=8 dropped=8 failed=0 skipped=0
+[pg-budget] databases=1 growthBytes=183959552 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=12 dropped=12 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=11 dropped=11 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=17 dead=10 dropped=10 failed=0 skipped=0
+[pg-budget] databases=1 growthBytes=428593152 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=20 dead=20 dropped=20 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=16 dead=14 dropped=14 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=12 dropped=12 failed=0 skipped=0
+[pg-budget] databases=1 growthBytes=566816768 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=5 dropped=5 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=18 dropped=18 failed=0 skipped=0
+[pg-budget] databases=1 growthBytes=782135296 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=13 dropped=13 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=6 dead=2 dropped=2 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=6 dropped=6 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 5m ✔288 ✖0
+[pg-schema-reap] db=ec_clinical_test owners=7 dead=7 dropped=7 failed=0 skipped=0
+[pg-budget] databases=13 growthBytes=994836480 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=6 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=21 growthBytes=1172271104 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=8 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=14 dropped=14 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=11 dropped=11 failed=0 skipped=0
+[pg-budget] databases=22 growthBytes=1331871744 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=5 dropped=5 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=4 dead=4 dropped=4 failed=0 skipped=0
+[pg-budget] databases=39 growthBytes=1738993664 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=12 dropped=12 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=8 dropped=8 failed=0 skipped=0
+[pg-budget] databases=39 growthBytes=1933475840 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=13 dropped=13 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 10m ✔698 ✖0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=7 dropped=7 failed=0 skipped=0
+[pg-budget] databases=39 growthBytes=2040381440 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=10 dropped=10 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=8 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=2 dropped=2 failed=0 skipped=0
+[pg-budget] databases=43 growthBytes=2186883072 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=6 dead=6 dropped=6 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=15 dead=5 dropped=5 failed=0 skipped=0
+[pg-budget] databases=43 growthBytes=2372890624 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=22 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=17 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=48 growthBytes=2530164736 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=16 dead=10 dropped=10 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=19 dead=18 dropped=18 failed=0 skipped=0
+[pg-budget] databases=48 growthBytes=2701864960 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=14 dropped=14 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=9 dropped=9 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 15m ✔1069 ✖0
+[pg-schema-reap] db=ec_clinical_test owners=16 dead=14 dropped=14 failed=0 skipped=0
+[pg-budget] databases=48 growthBytes=2327371776 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=17 dead=16 dropped=16 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=15 dead=14 dropped=14 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=11 dropped=11 failed=0 skipped=0
+[pg-budget] databases=48 growthBytes=2506358784 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=4 dropped=4 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=58 growthBytes=2734080000 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=8 dead=8 dropped=8 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=8 dead=8 dropped=8 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=12 dropped=12 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=2 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=63 growthBytes=2916216832 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=7 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=71 growthBytes=3089674240 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=10 dropped=10 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=4 dead=4 dropped=4 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=8 dropped=8 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 20m ✔1371 ✖1
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=8 dropped=8 failed=0 skipped=0
+[pg-budget] databases=74 growthBytes=3237195776 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=8 dropped=8 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=15 dead=15 dropped=15 failed=0 skipped=0
+[pg-budget] databases=74 growthBytes=3372785664 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=5 dropped=5 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=15 dead=14 dropped=14 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=12 dropped=12 failed=0 skipped=0
+[pg-budget] databases=74 growthBytes=3532480512 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=2 dropped=2 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=10 dropped=9 failed=0 skipped=0
+[pg-budget] databases=79 growthBytes=3643510784 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=3 dropped=3 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=6 dropped=6 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=8 dead=7 dropped=7 failed=0 skipped=0
+[pg-budget] databases=80 growthBytes=3745415168 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=8 dropped=8 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=6 dead=5 dropped=5 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 25m ✔1897 ✖1
+[pg-budget] databases=84 growthBytes=3921928192 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=10 dropped=10 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=11 dropped=11 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=86 growthBytes=4093173760 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=19 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=7 dead=5 dropped=5 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=4 dropped=4 failed=0 skipped=0
+[pg-budget] databases=87 growthBytes=4172759040 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=12 dropped=12 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=12 dead=4 dropped=4 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=12 dropped=12 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=4 dead=3 dropped=3 failed=0 skipped=0
+[pg-budget] databases=89 growthBytes=4287082496 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=4 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=6 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=7 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=94 growthBytes=4402036736 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=16 dead=16 dropped=16 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 30m ✔2212 ✖2
+[pg-schema-reap] db=ec_clinical_test owners=7 dead=4 dropped=4 failed=0 skipped=0
+[pg-budget] databases=94 growthBytes=4495937536 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=10 dropped=10 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=17 dead=14 dropped=14 failed=0 skipped=0
+[pg-budget] databases=96 growthBytes=3233923072 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=11 dropped=11 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=7 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=109 growthBytes=3518132224 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=2 dropped=2 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=115 growthBytes=3646758912 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=15 dead=9 dropped=9 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=19 dead=0 dropped=0 failed=0 skipped=0
+[pg-budget] databases=115 growthBytes=3857285120 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=30 dead=26 dropped=26 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=19 dead=15 dropped=15 failed=0 skipped=0
+[heartbeat] @ec-clinical/platform-control alive 35m ✔2454 ✖2
+[pg-schema-reap] db=ec_clinical_test owners=17 dead=17 dropped=17 failed=0 skipped=0
+[pg-budget] databases=115 growthBytes=3965054976 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=9 dead=7 dropped=7 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=3 dropped=3 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=14 dead=10 dropped=10 failed=0 skipped=0
+[pg-budget] databases=115 growthBytes=4113141760 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=14 dropped=14 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=18 dead=17 dropped=17 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=11 dead=11 dropped=11 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=3 dead=3 dropped=3 failed=0 skipped=0
+[pg-budget] databases=118 growthBytes=4252651520 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=4 dead=4 dropped=4 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=5 dead=2 dropped=2 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=12 dropped=12 failed=0 skipped=0
+[pg-budget] databases=120 growthBytes=4411518976 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=13 dead=13 dropped=13 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=10 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=19 dead=14 dropped=14 failed=0 skipped=0
+[pg-budget] databases=120 growthBytes=4556431360 reclaimed=0 failed=0
+== DONE @ec-clinical/platform-control (exit 1, 39m20s) ==
+✔ same Work admits at most one non-terminal run; a terminal run frees the next attempt (2044.5942ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:04.088Z","engine":"postgresql","enabled":false}
+✔ archived Work refuses new runs and retries but keeps history readable (1192.788ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:05.290Z","engine":"postgresql","enabled":false}
+✔ Work creation validates identifiers and requires an ACTIVE app release (1135.4928ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:06.503Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:06.750Z","engine":"postgresql","enabled":false}
+✔ works and run bindings survive a control restart (1433.8227ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:08.005Z","engine":"postgresql","enabled":false}
+✔ dispatch delivers every accepted input, not only the first page (1669.2305ms)
+✔ a local deployment requires explicit absolute home and workspace and a valid port (1.3962ms)
+✔ hosted requires control URL, allow-listed origins and unique domains (0.3276ms)
+✔ a URL with embedded credentials or a query string is refused (0.1061ms)
+✔ the hosted entry only admits allow-listed browser origins (0.1075ms)
+✔ F09: the entry descriptor can name the control execution config explicitly (0.1232ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:10.598Z","engine":"postgresql","enabled":false}
+✔ DVP-06 成功路径：close resolve → exitProven=true，终态 SUCCEEDED（旧实现恒 UNKNOWN 的回归） (1432.8809ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:11.871Z","engine":"postgresql","enabled":false}
+✔ DVP-06 成功路径：harness 报 domain scope 时 exitScope=domain（不冒称，也不降级） (1174.6474ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:13.084Z","engine":"postgresql","enabled":false}
+✔ DVP-06 超时：close 不结算 → WORKER_CLOSE_TIMEOUT（与失败可区分），所有权扣留 (1451.8453ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:14.766Z","engine":"postgresql","enabled":false}
+✔ DVP-06 失败：close 拒绝 → WORKER_CLOSE_FAILED:<原因>（与超时可区分） (1447.475ms)
+✔ DVP-06 sdkCloseSettlement：成功返回 runtime-process scope（不再成功后仍抛） (0.4064ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:16.354Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:16.446Z","source":"exit_scope","runId":"a5034a44-d1bb-4601-ab58-53f43627ae68","launchId":"worker-a5034a44-d1bb-4601-ab58-53f43627ae68-16923ec0-09a5-4d07-bda6-ae16ba57a65b","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:16.448Z","runId":"a5034a44-d1bb-4601-ab58-53f43627ae68","launchId":"worker-a5034a44-d1bb-4601-ab58-53f43627ae68-16923ec0-09a5-4d07-bda6-ae16ba57a65b","reason":"WORKER_EXIT_UNPROVEN:WORKER_CLOSE_FAILED:descendants unsettled"}
+✔ DVP-06 服务面：关闭失败/超时都在审计里留可诊断事实，终态仍是 UNKNOWN (1638.6815ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:17.833Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:17.934Z","source":"exit_scope","runId":"e59c8c8f-a254-49aa-9a81-449e7540f53b","launchId":"worker-e59c8c8f-a254-49aa-9a81-449e7540f53b-5fb67903-a3bd-4539-a794-241c77f519f2","code":"EXIT_SCOPE_INSUFFICIENT"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:17.937Z","runId":"e59c8c8f-a254-49aa-9a81-449e7540f53b","launchId":"worker-e59c8c8f-a254-49aa-9a81-449e7540f53b-5fb67903-a3bd-4539-a794-241c77f519f2","reason":"EXIT_SCOPE_INSUFFICIENT:"}
+✔ DVP-06 required 策略：exitScope=runtime-process（非 OS 域）→ UNKNOWN（EXIT_SCOPE_INSUFFICIENT） (1488.5902ms)
+✔ DP06-T01: configuration preserves isolation options and owns its allowlist copy (2.194ms)
+✔ OS domain policy is explicit: required refuses in-process or a missing execution domain (0.662ms)
+✔ DP06-T01/T03: invalid types, names, reserved keys and unsupported modes fail closed (1.2011ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:20.567Z","engine":"postgresql","enabled":false}
+✔ bootstrap rejects unsupported options even when configuration parsing is bypassed (1926.2046ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:22.698Z","engine":"postgresql","enabled":false}
+✔ an isolated run home refuses to start when the deployed profile is missing (2265.18ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:24.224Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T15:08:24.599Z","database":"ecpknw_05a2c4f01e5118fb771dd617","storePath":"D:\\ec-isolated-pg\\run-fb5384f2bf83\\tmp\\dp06-boundary-5ARdKf\\absent-knowledge.sqlite"}
+✔ DP06-T01/T03 synthetic standard entry / child boundary: allowed (2443.0132ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:26.811Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T15:08:27.084Z","database":"ecpknw_71ee29a2c394184432b2f906","storePath":"D:\\ec-isolated-pg\\run-fb5384f2bf83\\tmp\\dp06-boundary-Nn3CBy\\absent-knowledge.sqlite"}
+✔ DP06-T01/T03 synthetic standard entry / child boundary: empty (2508.3156ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:29.220Z","engine":"postgresql","enabled":false}
+✔ DP06-T01/T03 synthetic standard entry / child boundary: reserved-direct (1927.4743ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:31.085Z","engine":"postgresql","enabled":false}
+✔ DP06-T01/T03 synthetic standard entry / child boundary: inherited-direct (1846.4015ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:33.022Z","engine":"postgresql","enabled":false}
+✔ D15: a development double may inherit env and share home, but only when explicitly marked (1715.3112ms)
+✔ D15: the worker entrance re-verifies the release envelope; a byte divergence is WORKER_ENVELOPE_MISMATCH (9.7045ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:34.753Z","engine":"postgresql","enabled":false}
+✔ D15: a managed dispatch refuses a tampered envelope before any launch (1581.7875ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:36.272Z","engine":"postgresql","enabled":false}
+✔ D15: per-Run credentials enter only through the env allowlist and never the job file (1663.8672ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:37.986Z","engine":"postgresql","enabled":false}
+✔ D15: a credential echoed back on stderr is redacted from the settled error (1699.3553ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:39.757Z","engine":"postgresql","enabled":false}
+✔ D15: a credential for an undeclared env name is refused before spawn (1643.8687ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:41.212Z","engine":"postgresql","enabled":false}
+✔ D15: an expired credential lease is refused before spawn (1455.7898ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:42.786Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"worker_launch_unknown","at":"2026-12-16T15:08:42.864Z","code":"WORKER_PROCESS_TREE_RESIDUAL","reason":"residual-launch"}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:42.874Z","source":"exit_scope","runId":"e224d755-7626-4d4f-a5ab-aedc01fa0250","launchId":"worker-e224d755-7626-4d4f-a5ab-aedc01fa0250-e702790e-e7b0-4f1e-b2c2-57902622e815","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:42.877Z","runId":"e224d755-7626-4d4f-a5ab-aedc01fa0250","launchId":"worker-e224d755-7626-4d4f-a5ab-aedc01fa0250-e702790e-e7b0-4f1e-b2c2-57902622e815","reason":"WORKER_EXIT_UNPROVEN:WORKER_PROCESS_TREE_RESIDUAL:prev-launch-xyz pids=424242"}
+✔ D15: a detected leftover process for the run yields UNKNOWN and refuses the new launch (1563.3142ms)
+✔ parsePatchEntries：解析真实 cordis.patch.yml 形状 (6.9691ms)
+✔ parsePatchEntries：两个 patch 常量（单键 config，含 JSON 转义路径） (0.4048ms)
+✔ parsePatchEntries：scopes block 列表与流式数组、嵌套对象 (0.4158ms)
+✔ parsePatchEntries：子集外语法一律抛错（多行标量 / 锚点 / tab） (0.5286ms)
+✔ composePatches：部署 patch + review patch 同 id → config 键级合并，scopes 原样保留 (8.8416ms)
+✔ composePatches：部署 storePath + 随单 runBindingFile 同 id 合并；不同 id 不合并（返回 null） (12.9056ms)
+✔ mergedPatchYaml：稳定键序 + 幂等（对合并产物再 parse 结果一致） (0.3974ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:45.017Z","engine":"postgresql","enabled":false}
+✔ dispatch 集成：部署 patch 与随单绑定 patch 同 id → 合并单文件投递，config.patches 被抑制 (1574.9665ms)
+✔ inbox evidence requires exact prompt admission and claim, not cancellation or text (1.0041ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:47.349Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:47.484Z","source":"completion_facts","runId":"c43b4300-1e08-40d4-add3-63a26df7c7ce","launchId":"worker-c43b4300-1e08-40d4-add3-63a26df7c7ce-22f871aa-d95f-4b58-b059-46fd1b289fc7","missing":["descendantsDone","artifactsRegistered"]}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:47.488Z","runId":"c43b4300-1e08-40d4-add3-63a26df7c7ce","launchId":"worker-c43b4300-1e08-40d4-add3-63a26df7c7ce-22f871aa-d95f-4b58-b059-46fd1b289fc7","reason":"COMPLETION_FACTS_INCOMPLETE:descendantsDone,artifactsRegistered"}
+✔ duplicate and mismatched descendant notifications cannot balance into completion (1743.155ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:48.901Z","engine":"postgresql","enabled":false}
+✔ DshProfileExecutor records the worker manifest artifacts through the control plane (1592.4663ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:50.492Z","engine":"postgresql","enabled":false}
+✔ cancelling a running DSH worker settles only after the harness closes (1516.5188ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:52.062Z","engine":"postgresql","enabled":false}
+✔ a manifest path outside the worker workspace fails the run (1571.0313ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:53.603Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:53.701Z","source":"exit_scope","runId":"c1a8cdce-7dc3-46c4-b0d0-d9552ce80186","launchId":"worker-c1a8cdce-7dc3-46c4-b0d0-d9552ce80186-1e86320b-0c07-4f02-b0d8-fa13032ee64a","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:53.703Z","runId":"c1a8cdce-7dc3-46c4-b0d0-d9552ce80186","launchId":"worker-c1a8cdce-7dc3-46c4-b0d0-d9552ce80186-1e86320b-0c07-4f02-b0d8-fa13032ee64a","reason":"WORKER_EXIT_UNPROVEN:WORKER_CLOSE_FAILED:process did not exit"}
+✔ a worker whose process exit cannot be proven never reaches a terminal success (1529.3333ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:55.555Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:55.760Z","source":"completion_facts","runId":"a603475f-bba4-493f-9564-3086ee0e2799","launchId":"worker-a603475f-bba4-493f-9564-3086ee0e2799-7f60f79b-ebdc-4048-8a4a-d70b34448f78","missing":["artifactsRegistered"]}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:55.765Z","runId":"a603475f-bba4-493f-9564-3086ee0e2799","launchId":"worker-a603475f-bba4-493f-9564-3086ee0e2799-7f60f79b-ebdc-4048-8a4a-d70b34448f78","reason":"COMPLETION_FACTS_INCOMPLETE:artifactsRegistered"}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:56.098Z","engine":"postgresql","enabled":false}
+✔ v3 plans dispatch across bundle metadata (per-plugin bytes rule); v2 plans still pin the exact bundle (2512.9976ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:08:58.282Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:08:58.421Z","source":"exit_scope","runId":"89c3ad0a-5ae1-4204-bd9d-b54e394308ea","launchId":"worker-89c3ad0a-5ae1-4204-bd9d-b54e394308ea-3d019569-d329-455f-89ba-e3dba11e2e91","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:08:58.424Z","runId":"89c3ad0a-5ae1-4204-bd9d-b54e394308ea","launchId":"worker-89c3ad0a-5ae1-4204-bd9d-b54e394308ea-3d019569-d329-455f-89ba-e3dba11e2e91","reason":"WORKER_EXIT_UNPROVEN:WORKER_CLOSE_FAILED:process did not exit"}
+✔ cancel without proven exit evidence returns false (close-failure and unknown launch) (2272.3391ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:00.276Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:09:00.502Z","source":"exit_scope","runId":"d88c6a9a-c747-483f-a2b9-4940a4002504","launchId":"worker-d88c6a9a-c747-483f-a2b9-4940a4002504-c19d60ec-9e1c-4660-a914-cbab360c6307","code":"WORKER_EXIT_UNPROVEN"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:09:00.504Z","runId":"d88c6a9a-c747-483f-a2b9-4940a4002504","launchId":"worker-d88c6a9a-c747-483f-a2b9-4940a4002504-c19d60ec-9e1c-4660-a914-cbab360c6307","reason":"WORKER_EXIT_UNPROVEN:WORKER_CLOSE_FAILED:no exit"}
+✔ exit evidence is durable: a restarted executor settles cancel from launch_attempts (2013.5221ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:01.928Z","engine":"postgresql","enabled":false}
+✔ the run model snapshot is passed to the worker harness (1510.7554ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:03.497Z","engine":"postgresql","enabled":false}
+✔ dispatch rejects a run model route implemented by a different worker adapter (1587.813ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:05.146Z","engine":"postgresql","enabled":false}
+✔ a bound project workspace is the cwd and keeps this run artifacts inside it (1728.2401ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:06.940Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_unknown_source","at":"2026-12-16T15:09:07.115Z","source":"host_restarted","runId":"7ba5b7a0-329f-4415-8f2a-e83f108067ff","launchId":"worker-7ba5b7a0-329f-4415-8f2a-e83f108067ff-6e0d9ec0-cf44-4b24-8cd0-ca133c213ff2"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T15:09:07.117Z","runId":"7ba5b7a0-329f-4415-8f2a-e83f108067ff","launchId":"worker-7ba5b7a0-329f-4415-8f2a-e83f108067ff-6e0d9ec0-cf44-4b24-8cd0-ca133c213ff2","reason":"HOST_RESTARTED_RECONCILIATION_REQUIRED"}
+✔ an operator can reconcile an UNKNOWN run and release its workspace for a new run (1865.4624ms)
+✔ the worker manifest contract names the artifact-name rule (0.4779ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:09.495Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:11.097Z","engine":"postgresql","enabled":false}
+✔ config: 未声明 decisionSwitches 时保持缺省（不注入字段），声明时补全七个 off (1.5359ms)
+✔ config: 未知开关键与非布尔值按 PLATFORM_CONFIG_INVALID 拒绝 (0.3625ms)
+✔ P-K knowledge.auto-adoption: 关闭时自动采纳拒绝，打开后需独立授权 (0.6801ms)
+✔ P-B knowledge.binding-service-mode: 关闭保留旧通道，打开要求服务绑定 (0.1544ms)
+✔ P-O run.multi-step-mode: 关闭只准单步，打开允许多步 (0.1597ms)
+✔ P-T tenant.region-keys: 关闭不校验，打开要求租户与区域 (0.1512ms)
+✔ P-X domain.namespace-dictionary: 关闭不校验，打开要求命名空间版本 (0.1623ms)
+✔ P-R release.stop-propagation: 关闭时普通更新放行，打开时停止意图立即拒绝新增访问 (0.1751ms)
+✔ P-G plugin.shared-controlled-channel: 关闭拒绝 shared 请求，打开要求显式受众 (0.2042ms)
+✔ service: setDecisionSwitches 装配后 run.create 命中开关按 A0 拒绝 (1611.0768ms)
+✔ service: 未装配开关时缺省 off 放行 run.create (1601.3357ms)
+✔ 未授权：正文、标题/摘要、交接摘要三入口的阈值改写均被屏蔽 (1.0879ms)
+✔ 授权整合岗：三个入口原样返回，屏蔽标记不出现 (0.1966ms)
+✔ 正常文本不受影响：不含阈值改写的文本原样返回且不触发审计 (0.0825ms)
+✔ 审计记录一次：同一文本两处命中只回调一次，回传命中条数 (0.4782ms)
+✔ 交接摘要：未授权阶段备注被屏蔽，授权整合岗原样保留 (2.92ms)
+✔ 路由：授权整合岗的阶段备注原样保留，不记屏蔽审计 (0.7852ms)
+✔ 路由：未授权请求的阶段备注被屏蔽，且审计一次 (0.2553ms)
+✔ 生产注入：授权主体备注原样保留，未授权主体被屏蔽且审计一次 (0.6179ms)
+✔ ① 合成 DVP 1+4+1+1 计划为七步，依赖与岗位正确 (1.5221ms)
+✔ ④ 整合门禁：四供稿未齐备保持等待，全部 DONE 或获准降级后放行 (1.1561ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T15:09:14.135Z","engine":"postgresql","enabled":false}
+✔ ②③④⑤ 1+4+1+1 经服务泵跑通：整合待四供稿齐备，平级复核只读可见输入，QC 发现绑候选修订，审计齐全 (2504.2845ms)
+✔ a queued write is not external confirmation (1.2649ms)
+✔ an external receipt confirms the write exactly once (0.1298ms)
+✔ a duplicate receipt is idempotent: state and count do not move (0.0944ms)
+✔ distinct receipts keep counting while the status stays CONFIRMED (0.0788ms)
+✔ manual reconciliation settles a write even without any receipt (0.1629ms)
+✔ reconciliation after a receipt stays RECONCILED and later receipts cannot regress it (0.2048ms)
+✔ re-queueing the same key and redelivery after a disconnect stay one record (0.1557ms)
+✔ a receipt or reconciliation for an unknown key is refused (0.5438ms)
+✔ an unknown key reads as undefined (0.2122ms)
+✔ a queued write without a scope records the default none scope (0.3051ms)
+✔ a declared project scope is recorded and repeating it stays allowed (0.2392ms)
+✔ widening the scope of an existing key in place is refused (0.1933ms)
+✔ narrowing the scope of an existing key is allowed and keeps the original scope (0.1437ms)
+ℹ tests 2819
+ℹ suites 0
+ℹ pass 2816
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 2344726.2751
+
+✖ failing tests:
+
+test at tests\migration.test.ts:67:1
+✖ a missing control store is an empty deployment, not a migration failure (354.665ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'OK' !== 'MISSING'
+  
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\migration.test.ts:69:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'OK',
+    expected: 'MISSING',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests\recovery-fence.test.ts:73:1
+✖ applyLevel7Schema 重复执行无副作用：三表有代次列、两张新表存在 (1429.5739ms)
+  AssertionError [ERR_ASSERTION]: outbox_messages 缺 recovery_epoch
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\recovery-fence.test.ts:79:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+0/1 verification commands passed (packages, tooling and prototypes are distinct checks).
+
+FAILED:
+- @ec-clinical/platform-control: check failed (exit 1)
+[pg-schema-reap] db=ec_clinical_test owners=15 dead=14 dropped=14 failed=0 skipped=0
+[pg-budget] databases=120 growthBytes=4536623104 reclaimed=0 failed=0
+[isolated-pg] host lease released run=fb5384f2bf83
+[isolated-pg] cleanup outcome=removed run=fb5384f2bf83
+EXIT=1

@@ -1,8 +1,7 @@
 // REL-02/REL-03 接线：ACTIVE 放行成功后自动置默认指针；带发布清单时复算 source/effective 摘要，
 // 不符按 RELEASE_MANIFEST_DIGEST_MISMATCH 拒绝；不带清单或非 ACTIVE 时保持既有行为。
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { ReleaseTierConfig } from '../src/config-autonomy.js';
 import type { Scenario } from '../src/scenarios/scenario-schema.js';
@@ -13,6 +12,8 @@ import { readDefaultPointer } from '../src/release/default-pointer.js';
 import { buildReleaseEnvelope } from '../src/release-manifest.js';
 import { checkManifestDigests, MANIFEST_DIGEST_MISMATCH } from '../src/release/manifest-digest-check.js';
 import { createReleaseWiring, type ReleaseWiring } from '../src/wiring/release-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 /** 开发+合成、不受监管、签署规则已知、租户上限 A2：判定恒 A2 可自动发布。 */
 const developmentSynthetic: ReleaseTierConfig = {
@@ -35,8 +36,8 @@ const meta = { decidedAt: '2026-12-11T00:00:00.000Z', actor: 'session:release' }
 const target = { receiptId: 'receipt-rel', appId: 'app.clinical', appVersion: '1.2.0', releaseDigest: 'sha256:release' };
 
 /** 内存库：回执、决策审计与默认指针三张表；调用方负责 close。 */
-function fixture(): { db: DatabaseSync; wiring: ReleaseWiring } {
-  const db = new DatabaseSync(':memory:');
+function fixture(t: TestContext): { db: PgConnection; wiring: ReleaseWiring } {
+  const db = openFixtureDb(t);
   applyAutonomySchema(db);
   applyDecisionSchema(db);
   applyDefaultPointerSchema(db);
@@ -75,8 +76,8 @@ function sealedManifest() {
   });
 }
 
-test('ACTIVE 且门禁通过后自动置默认指针', () => {
-  const { db, wiring } = fixture();
+test('ACTIVE 且门禁通过后自动置默认指针', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const admitted = wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target, releaseState: 'ACTIVE' });
     assert.equal(admitted.verdict.tier, 'A2');
@@ -85,24 +86,24 @@ test('ACTIVE 且门禁通过后自动置默认指针', () => {
     assert.equal(readDefaultPointer(db, 'default')?.releaseId, 'app.clinical@1.2.0');
     assert.equal(readDefaultPointer(db, 'default')?.promotedAt, meta.decidedAt);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('非 ACTIVE 不提升指针，回执照常落库', () => {
-  const { db, wiring } = fixture();
+test('非 ACTIVE 不提升指针，回执照常落库', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const admitted = wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target, releaseState: 'REVOKED' });
     assert.equal(admitted.pointerPromotion, undefined);
     assert.equal(readDefaultPointer(db, 'default'), null);
     assert.equal(wiring.receipt('receipt-rel')?.tier, 'A2');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('清单两段摘要一致时放行；实测摘要不符给出拒绝码', () => {
-  const { db, wiring } = fixture();
+test('清单两段摘要一致时放行；实测摘要不符给出拒绝码', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const manifest = sealedManifest();
     const admitted = wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target, manifest });
@@ -113,12 +114,12 @@ test('清单两段摘要一致时放行；实测摘要不符给出拒绝码', ()
     assert.equal(measured.refusal, MANIFEST_DIGEST_MISMATCH);
     assert.equal(measured.segment, 'effective');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('清单摘要不符时按 RELEASE_MANIFEST_DIGEST_MISMATCH 拒绝且不落回执', () => {
-  const { db, wiring } = fixture();
+test('清单摘要不符时按 RELEASE_MANIFEST_DIGEST_MISMATCH 拒绝且不落回执', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const sealed = sealedManifest();
     const tampered = { ...sealed, effective: { ...sealed.effective, profile: 'tampered' } };
@@ -129,12 +130,12 @@ test('清单摘要不符时按 RELEASE_MANIFEST_DIGEST_MISMATCH 拒绝且不落�
     assert.equal(wiring.receipt('receipt-rel'), undefined);
     assert.equal(readDefaultPointer(db, 'default'), null);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('不带清单、不声明 ACTIVE 时保持既有放行逻辑', () => {
-  const { db, wiring } = fixture();
+test('不带清单、不声明 ACTIVE 时保持既有放行逻辑', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const admitted = wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target });
     assert.equal(admitted.receiptId, 'receipt-rel');
@@ -142,6 +143,6 @@ test('不带清单、不声明 ACTIVE 时保持既有放行逻辑', () => {
     assert.equal(admitted.pointerPromotion, undefined);
     assert.equal(readDefaultPointer(db, 'default'), null);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

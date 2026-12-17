@@ -1,15 +1,12 @@
-/** PG 控制面启动时的「恢复后作废行扫描」合同测试：连真实 PostgreSQL，只用临时库 `pgsf_<random>`，
- *  `after` 里 DROP 并复核库不存在。
+/** PG 控制面启动时的「恢复后作废行扫描」合同测试：连隔离实例的应用库，用本例专属 schema
+ *  （before 经统一夹具入口创建，运行期零 DROP，隔离实例停止时统一回收）。
  *
  *  覆盖：无栅栏行 → skipped；两行旧代次 → 对应 Run 记 UNKNOWN + 审计、外发物作废，第二次调用
  *  reconciled=0 且 installed_epoch 不变；本代次行不处置；端口拒绝迁移只计入 runsSkipped。 */
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { RunState } from '@ec-clinical/platform-runtime';
-import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import { RunRepository } from '../src/runs.js';
 import { reconcileSupersededAfterRestore } from '../src/recovery/superseded-reconcile.js';
@@ -22,32 +19,11 @@ import {
 } from '../src/recovery/startup-fence.js';
 import type { PlatformStorePort, RunRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const DB = `pgsf_${randomBytes(4).toString('hex')}`;
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(DB);
-
-const admin = (sql: string): void => {
-  const conn = new PgConnection(connectionString('postgres'));
-  try {
-    conn.exec(sql);
-  } finally {
-    conn.close();
-  }
-};
-
-const dropDatabase = (database: string): void => {
-  try {
-    admin(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-  } catch {
-    /* 清理失败不掩盖测试结论 */
-  }
-};
+/** 本例专属 schema 的连接串：before 经统一夹具入口创建（默认灌 pg/control-schema.sql），
+ *  运行期不 DROP（隔离实例停止时统一回收）。惰性求值：模块加载不校验、不连库。 */
+let DB_URL = '';
 
 let store: PgPlatformStore;
 let runs: RunRepository;
@@ -107,14 +83,7 @@ const countOf = (sql: string, ...params: (string | number)[]): number =>
   Number((store.db.prepare(sql).get(...params) as { count: unknown }).count);
 
 before(() => {
-  dropDatabase(DB);
-  admin(`CREATE DATABASE ${DB}`);
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
+  DB_URL = openFixtureSchemaUrl(undefined, 'startup-fence');
   store = new PgPlatformStore(DB_URL);
   // PgPlatformStore 尚未实现服务的全部公共面，按接缝类型注入（与 bootstrap 的注入口径一致）。
   runs = new RunRepository(store as unknown as PlatformStorePort);
@@ -122,14 +91,6 @@ before(() => {
 
 after(() => {
   store?.close();
-  dropDatabase(DB);
-  // 复核临时库确已删除：pg_database 里不得再出现这个库名。
-  const check = new PgConnection(connectionString('postgres'));
-  try {
-    assert.equal(check.prepare('SELECT 1 AS present FROM pg_database WHERE datname = ?').get(DB), undefined);
-  } finally {
-    check.close();
-  }
 });
 
 test('① 没有栅栏行 → skipped，不处置任何行', () => {

@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage } from 'node:http';
 import { PlatformControlService } from '../src/service.js';
+import { facadePgUrlForStore } from '../src/store.js';
+import { PgConnection } from '../src/pg/pg-connection.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
 import type { Principal } from '../src/policy.js';
 
@@ -22,7 +23,7 @@ interface Ctx {
   root: string;
   service: PlatformControlService;
   api: RunningWorkbenchApi;
-  seed: DatabaseSync;
+  seed: PgConnection;
 }
 
 /** 主体按请求头派生：缺省 operator，带 x-test-principal: service 时换成服务主体。 */
@@ -31,7 +32,7 @@ const setup = async (): Promise<Ctx> => {
   const storePath = join(root, 'control.sqlite');
   const service = new PlatformControlService(storePath);
   // 合成交付包：四轴事实读口只按包号与状态判存在性，这里落一行 SEALED 记录。
-  const seed = new DatabaseSync(storePath);
+  const seed = new PgConnection(facadePgUrlForStore(storePath));
   seed
     .prepare(
       'INSERT INTO delivery_packages(package_id,work_id,run_id,app_id,state,package_digest,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',

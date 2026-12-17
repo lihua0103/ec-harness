@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import type { RunFinding } from '../src/service.js';
 import { PlatformStore, type DeliveryPackageRecord } from '../src/store.js';
 import { answersForRun, appendAnswer } from '../src/api-data/issue-answer-store.js';
@@ -135,27 +134,3 @@ test('packageUpdate 后 version 更新，未带 version 时落回 undefined', ()
   }
 });
 
-test('旧库缺 version 列时首次写入自动补列，旧行读作 undefined', () => {
-  const { dir, path, store } = freshStore();
-  store.packageInsert(packageRecord('pkg-old'));
-  store.close();
-  const bare = new DatabaseSync(path);
-  try {
-    bare.exec('ALTER TABLE delivery_packages DROP COLUMN version');
-    const columns = bare.prepare('PRAGMA table_info(delivery_packages)').all() as Array<{ name: string }>;
-    assert.equal(columns.some((column) => column.name === 'version'), false);
-  } finally {
-    bare.close();
-  }
-  const reopened = new PlatformStore(path);
-  try {
-    assert.equal(reopened.packageGet('pkg-old')?.version, undefined);
-    reopened.packageInsert(packageRecord('pkg-new', { version: 7 }));
-    assert.equal(reopened.packageGet('pkg-new')?.version, 7);
-    const columns = reopened.db.prepare('PRAGMA table_info(delivery_packages)').all() as Array<{ name: string }>;
-    assert.equal(columns.some((column) => column.name === 'version'), true);
-  } finally {
-    reopened.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});

@@ -5,7 +5,7 @@
  *  a second writer is refused while the lease is valid; takeover after expiry or owner death leaves
  *  a handoff record in writer_handoffs; a fenced old writer has every write rejected at the engine
  *  level by the TEMP triggers installed in src/writer-lease-schema.ts. */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { PlatformError } from './registry.js';
@@ -24,7 +24,7 @@ export interface WriterLeaseHandle {
   owner: string;
   epoch: number;
   /** 当前库里的租约行是否仍属于本进程且 epoch 相同。只读。 */
-  held(db: DatabaseSync): boolean;
+  held(db: PgConnection): boolean;
   /** Heartbeat timer, exposed so store.close() can clear it. */
   timer?: NodeJS.Timeout;
   /** Tables that could not be fenced (only when a table name contains a double quote). */
@@ -64,13 +64,13 @@ function isOwnerAlive(owner: string, localHostname: string): boolean {
 }
 
 /** 读 lease_id=1 的租约行；没有行返回 undefined。只读。 */
-function readLeaseRow(db: DatabaseSync): LeaseRow | undefined {
+function readLeaseRow(db: PgConnection): LeaseRow | undefined {
   return db.prepare('SELECT owner, epoch, expires_at FROM writer_lease WHERE lease_id=1').get() as LeaseRow | undefined;
 }
 
 /** 接管/复用既有租约行：owner 换成自己、epoch+1、刷新三个时间、清 released_at，并写一条交接记录。
  *  调用方须已在事务内。reason：released=前任正常释放；expired=过期；owner_dead=进程已死。 */
-function takeOverLease(db: DatabaseSync, previous: LeaseRow, owner: string, epoch: number, isoAt: string, expiresAt: number, reason: 'released' | 'expired' | 'owner_dead'): void {
+function takeOverLease(db: PgConnection, previous: LeaseRow, owner: string, epoch: number, isoAt: string, expiresAt: number, reason: 'released' | 'expired' | 'owner_dead'): void {
   db.prepare('UPDATE writer_lease SET owner=?, epoch=?, acquired_at=?, heartbeat_at=?, expires_at=?, released_at=NULL WHERE lease_id=1')
     .run(owner, epoch, isoAt, isoAt, expiresAt);
   db.prepare('INSERT INTO writer_handoffs(from_owner, to_owner, epoch, reason, at) VALUES (?, ?, ?, ?, ?)')
@@ -79,7 +79,7 @@ function takeOverLease(db: DatabaseSync, previous: LeaseRow, owner: string, epoc
 
 /** 心跳定时器：每 heartbeatMs 续一次租（同一 owner+epoch 才生效）；改动行数不是 1 或出错即自停。
  *  定时器 unref，不阻止进程退出。副作用：周期性 BEGIN IMMEDIATE 写 writer_lease。 */
-function startHeartbeat(db: DatabaseSync, handle: WriterLeaseHandle, ttlMs: number, heartbeatMs: number, now: () => number): NodeJS.Timeout {
+function startHeartbeat(db: PgConnection, handle: WriterLeaseHandle, ttlMs: number, heartbeatMs: number, now: () => number): NodeJS.Timeout {
   const timer = setInterval(() => {
     try {
       const stamp = now();
@@ -102,7 +102,7 @@ function startHeartbeat(db: DatabaseSync, handle: WriterLeaseHandle, ttlMs: numb
  *  则接管（epoch+1，交接记录 released/expired/owner_dead）；对方仍持有时回滚并抛
  *  PlatformError('WRITER_LEASE_HELD')。副作用：writer_lease/writer_handoffs 写入、TEMP 围栏触发器、
  *  心跳定时器（heartbeatMs>0 时）。 */
-export function acquireWriterLease(db: DatabaseSync, options: WriterLeaseOptions = {}): WriterLeaseHandle {
+export function acquireWriterLease(db: PgConnection, options: WriterLeaseOptions = {}): WriterLeaseHandle {
   const ttlMs = options.ttlMs ?? 30000;
   const heartbeatMs = options.heartbeatMs ?? Math.floor(ttlMs / 3);
   const now = options.now ?? Date.now;
@@ -143,7 +143,7 @@ export function acquireWriterLease(db: DatabaseSync, options: WriterLeaseOptions
     owner,
     epoch,
     unfencedTables: [],
-    held: (target: DatabaseSync): boolean => {
+    held: (target: PgConnection): boolean => {
       const current = readLeaseRow(target);
       return current !== undefined && current.owner === owner && Number(current.epoch) === epoch;
     },
@@ -155,7 +155,7 @@ export function acquireWriterLease(db: DatabaseSync, options: WriterLeaseOptions
 
 /** 释放租约：行 owner 与 epoch 都匹配本 handle 才置空 owner、写 released_at，并记一条
  *  released 交接（to_owner 是自己）；不匹配则不动任何行。副作用：清心跳定时器、写库。 */
-export function releaseWriterLease(db: DatabaseSync, lease: WriterLeaseHandle): void {
+export function releaseWriterLease(db: PgConnection, lease: WriterLeaseHandle): void {
   if (lease.timer) clearInterval(lease.timer);
   db.exec('BEGIN IMMEDIATE');
   try {

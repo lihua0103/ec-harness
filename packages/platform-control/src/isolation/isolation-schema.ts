@@ -3,7 +3,7 @@
  *  判定结论与判定依据原文。三项证据（低权账户 / NTFS ACL / Job Object）按 evidence_name 各占一行，
  *  ok 用 0/1 落库，evidence 存判定依据的摘要文本，measured_at 是取证时刻。
  *  DDL 风格与 training/role-evaluation-schema 一致，重复执行无副作用。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
 export const ISOLATION_SCHEMA_ID = 'dsh.isolation-evidence/1';
@@ -20,6 +20,6 @@ export const ISOLATION_SCHEMA_DDL = `
 `;
 
 /** 执行 isolation_evidence 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表；重复执行无副作用。 */
-export function applyIsolationSchema(db: DatabaseSync): void {
+export function applyIsolationSchema(db: PgConnection): void {
   db.exec(ISOLATION_SCHEMA_DDL);
 }

@@ -1,0 +1,421 @@
+=== pg-run-budget.test.cjs ===
+✔ 正常：启动/结束均采，返回值透传，峰值上报，结束后无定时器泄漏 (71.2768ms)
+✔ 启动不足：首拍低于预留下限即 abort，仍等 callback(signal) 结束后才抛 (48.1591ms)
+✔ 中途跨阈：卷增长越过上限即 abort，回调收到信号并收尾后才抛 (68.1294ms)
+✔ 探测异常：statfs 抛错按 abort 口径处理并传播 (25.7194ms)
+✔ 最后一拍：callback 正常结束后的结束采发现超限也要抛 (27.4769ms)
+✔ 回调报错：预算未超限也原样传播回调错误，且停表无泄漏 (43.1742ms)
+✔ 取消后无泄漏：abort 抛出后再跑一轮仍干净，无定时器累积 (53.6867ms)
+✔ 范围守卫：缺 runId、非回环、标记缺失或不匹配一律拒绝 (263.7855ms)
+✔ 非法阈值拒绝：负数/小数/过小采样间隔 (0.6972ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 884.3692
+EXIT=0
+=== verify-all.test.cjs ===
+✔ rejects typecheck-only package instead of choosing a fallback (162.0667ms)
+✔ rejects test-only package instead of choosing a fallback (309.1509ms)
+✔ rejects build-only package instead of choosing a fallback (188.2104ms)
+✔ accepts config-only bundle with manifest-selected nested patch and shared commands (186.6084ms)
+✔ does not require src, build.mjs or tests directory for alternative script layouts (188.7486ms)
+✔ rejects invalid bundle patch undefined (127.047ms)
+✔ rejects invalid bundle patch "" (114.099ms)
+✔ rejects invalid bundle patch "./missing.yml" (195.9097ms)
+✔ rejects invalid bundle patch "../outside.yml" (130.5147ms)
+✔ does not substitute a hardcoded cordis.patch.yml for a missing declared patch (121.7985ms)
+✔ requires checker and aggregator self-test files (122.6575ms)
+✔ discovers all package groups, checker self-test, and separate prototype verification (229.1527ms)
+✔ missing prototype verifier, malformed manifest and manifestless package fail discovery (223.4422ms)
+✔ failed child cannot pass (1) (269.0604ms)
+✔ failed child cannot pass (SIGTERM) (150.9959ms)
+✔ failed child cannot pass (spawn failed) (126.8273ms)
+✔ a thrown executor error is reported as failure (165.1508ms)
+✔ a rejected executor promise is reported as failure, not an unhandled rejection (226.4753ms)
+✔ a vanished target process is recorded as an interrupted failure, no timeout involved (227.4441ms)
+✔ START and DONE markers bracket every target with its captured output tail (194.6394ms)
+✔ heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe (167.8077ms)
+✔ executeTarget counts ✔/✖ incrementally from captured output, surviving ring truncation, and reports them on probe (424.7799ms)
+✔ the worker pool runs up to `concurrency` normal targets plus one mutex target at once (429.7102ms)
+✔ storage contract targets never overlap while pooled targets run concurrently (290.67ms)
+✔ invalid concurrency is rejected before any target runs (139.6435ms)
+✔ orphan containment walks the live root tree leaves-first, ignores pre-existing pids, and sweeps stragglers (0.7283ms)
+✔ process table parsing is column-order independent and understands both datetime shapes (0.6006ms)
+✔ orphan containment terminates a real descendant chain while the root is still alive (Windows) (2296.1135ms)
+✔ killing only the root leaves deeper descendants alive — why containment must precede the root kill (Windows) (561.1484ms)
+✔ killProcessTree shells out to taskkill /PID /T /F on Windows and rejects invalid pids (0.9655ms)
+✔ killProcessTree off Windows keeps the kill-group contract and reports false when the target is gone (0.1393ms)
+✔ budget abort tree-kills the whole descendant chain and settles on the direct child close, not a lost grandchild (Windows) (849.4086ms)
+✔ outer concurrency 6 no longer multiplies into nested test concurrency: every target gets EC_TEST_CONCURRENCY=1 (154.8848ms)
+✔ real subprocesses execute synthetic tooling and prototype checks without recursion (7756.0292ms)
+✔ storage-contract adapter retries once when the result file is missing, but not on a real crash (6.4174ms)
+✔ supported Node versions preserve minimum 24.9 gate (0.1171ms)
+✔ boundary ratchet baseline must exist and be well formed (190.5965ms)
+✔ post-run cleanup invokes the sweeper with --yes, prints one summary line, and never changes the exit code (0.4442ms)
+✔ runGate runs the whole gate inside an isolated PG round and passes that env to every spawn (134.1819ms)
+✔ isolated PG startup failure fails the gate before any target runs (118.9052ms)
+✔ shutdown/recycle failure after a fully passing run still fails the gate (106.0072ms)
+✔ isolated keys beat the parent env and survive task mutation; process.env is never rewritten (201.3099ms)
+✔ the default gate path no longer auto-invokes the reverse cleanup sweeper (182.0998ms)
+✔ budget abort stops new dispatches, notifies running children, and fails the gate (19116.3753ms)
+✔ a budget that never aborts leaves the round untouched — no premature teardown (137.0148ms)
+✔ boundary ratchet mechanics: empty baseline fails, contracted baseline passes with a hint, new violations fail (6.1784ms)
+✔ 预算模块缺失或导出损坏一律硬失败，绝不静默按无预算继续 (2.8148ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 37200.5775
+EXIT=0
+
+=== r3: pg-run-budget.test.cjs ===
+✔ 正常：启动/结束均采，返回值透传，峰值上报，结束后无定时器泄漏 (71.8922ms)
+✔ 启动不足：首拍低于预留下限即 abort，仍等 callback(signal) 结束后才抛 (43.5162ms)
+✔ 中途跨阈：卷增长越过上限即 abort，回调收到信号并收尾后才抛 (66.7216ms)
+✔ 探测异常：statfs 抛错按 abort 口径处理并传播 (26.1828ms)
+✔ 最后一拍：callback 正常结束后的结束采发现超限也要抛 (24.1039ms)
+✔ 回调报错：预算未超限也原样传播回调错误，且停表无泄漏 (30.7969ms)
+✔ 取消后无泄漏：abort 抛出后再跑一轮仍干净，无定时器累积 (34.2567ms)
+✔ 范围守卫：缺 runId、非回环、标记缺失或不匹配一律拒绝 (93.826ms)
+✔ 非法阈值拒绝：负数/小数/过小采样间隔 (0.6573ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 604.311
+EXIT=0
+=== r3: verify-all.test.cjs ===
+✔ rejects typecheck-only package instead of choosing a fallback (188.4013ms)
+✔ rejects test-only package instead of choosing a fallback (139.0971ms)
+✔ rejects build-only package instead of choosing a fallback (116.5966ms)
+✔ accepts config-only bundle with manifest-selected nested patch and shared commands (159.6657ms)
+✔ does not require src, build.mjs or tests directory for alternative script layouts (114.7343ms)
+✔ rejects invalid bundle patch undefined (153.4552ms)
+✔ rejects invalid bundle patch "" (133.8673ms)
+✔ rejects invalid bundle patch "./missing.yml" (188.4168ms)
+✔ rejects invalid bundle patch "../outside.yml" (141.396ms)
+✔ does not substitute a hardcoded cordis.patch.yml for a missing declared patch (119.1222ms)
+✔ requires checker and aggregator self-test files (92.0253ms)
+✔ discovers all package groups, checker self-test, and separate prototype verification (143.4454ms)
+✔ missing prototype verifier, malformed manifest and manifestless package fail discovery (115.0202ms)
+✔ failed child cannot pass (1) (95.8308ms)
+✔ failed child cannot pass (SIGTERM) (128.8119ms)
+✔ failed child cannot pass (spawn failed) (94.4982ms)
+✔ a thrown executor error is reported as failure (82.9604ms)
+✔ a rejected executor promise is reported as failure, not an unhandled rejection (141.8797ms)
+✔ a vanished target process is recorded as an interrupted failure, no timeout involved (85.7501ms)
+✔ START and DONE markers bracket every target with its captured output tail (86.5396ms)
+✔ heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe (80.08ms)
+✔ executeTarget counts ✔/✖ incrementally from captured output, surviving ring truncation, and reports them on probe (435.9835ms)
+✔ the worker pool runs up to `concurrency` normal targets plus one mutex target at once (372.0824ms)
+✔ storage contract targets never overlap while pooled targets run concurrently (335.7339ms)
+✔ invalid concurrency is rejected before any target runs (75.6161ms)
+✔ orphan containment walks the live root tree leaves-first, ignores pre-existing pids, and sweeps stragglers (0.7083ms)
+✔ process table parsing is column-order independent and understands both datetime shapes (0.5995ms)
+✔ orphan containment terminates a real descendant chain while the root is still alive (Windows) (1879.8297ms)
+✔ killing only the root leaves deeper descendants alive — why containment must precede the root kill (Windows) (485.4955ms)
+✔ killProcessTree shells out to taskkill /PID /T /F on Windows and rejects invalid pids (0.5737ms)
+✔ killProcessTree off Windows keeps the kill-group contract and reports false when the target is gone (0.1465ms)
+✔ budget abort tree-kills the whole descendant chain and settles on the direct child close, not a lost grandchild (Windows) (912.0924ms)
+✔ outer concurrency 6 no longer multiplies into nested test concurrency: every target gets EC_TEST_CONCURRENCY=1 (96.6679ms)
+✔ real subprocesses execute synthetic tooling and prototype checks without recursion (8459.4767ms)
+✔ storage-contract adapter retries once when the result file is missing, but not on a real crash (13.1101ms)
+✔ supported Node versions preserve minimum 24.9 gate (0.133ms)
+✔ boundary ratchet baseline must exist and be well formed (280.1293ms)
+✔ post-run cleanup invokes the sweeper with --yes, prints one summary line, and never changes the exit code (0.7934ms)
+✔ runGate runs the whole gate inside an isolated PG round and passes that env to every spawn (121.8925ms)
+✔ isolated PG startup failure fails the gate before any target runs (102.5702ms)
+✔ shutdown/recycle failure after a fully passing run still fails the gate (106.1234ms)
+✔ isolated keys beat the parent env and survive task mutation; process.env is never rewritten (112.3255ms)
+✔ the default gate path no longer auto-invokes the reverse cleanup sweeper (210.8334ms)
+✔ budget abort stops new dispatches, notifies running children, and fails the gate (17709.2264ms)
+✔ a budget that never aborts leaves the round untouched — no premature teardown (122.4507ms)
+✔ boundary ratchet mechanics: empty baseline fails, contracted baseline passes with a hint, new violations fail (5.6025ms)
+✔ 预算模块缺失或导出损坏一律硬失败，绝不静默按无预算继续 (1.1949ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34704.8651
+EXIT=0
+=== r3: check-development-standard ===
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+EXIT=0
+
+=== r4: pg-run-budget.test.cjs ===
+✔ 正常：启动/结束均采，返回值透传，峰值上报，结束后无定时器泄漏 (61.0047ms)
+✔ 启动不足：首拍低于预留下限即 abort，仍等 callback(signal) 结束后才抛 (45.7057ms)
+✔ 中途跨阈：卷增长越过上限即 abort，回调收到信号并收尾后才抛 (49.9863ms)
+✔ 探测异常：statfs 抛错按 abort 口径处理并传播 (20.3294ms)
+✔ 最后一拍：callback 正常结束后的结束采发现超限也要抛 (19.4455ms)
+✔ 回调报错：预算未超限也原样传播回调错误，且停表无泄漏 (19.9568ms)
+✔ 取消后无泄漏：abort 抛出后再跑一轮仍干净，无定时器累积 (73.9452ms)
+✔ 范围守卫：缺 runId、非回环、标记缺失或不匹配一律拒绝 (75.3567ms)
+✔ 非法阈值拒绝：负数/小数/过小采样间隔 (0.3625ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 589.4866
+EXIT=0
+=== r4: verify-all.test.cjs ===
+✔ rejects typecheck-only package instead of choosing a fallback (104.7035ms)
+✔ rejects test-only package instead of choosing a fallback (86.2976ms)
+✔ rejects build-only package instead of choosing a fallback (87.5935ms)
+✔ accepts config-only bundle with manifest-selected nested patch and shared commands (85.7578ms)
+✔ does not require src, build.mjs or tests directory for alternative script layouts (82.8244ms)
+✔ rejects invalid bundle patch undefined (105.21ms)
+✔ rejects invalid bundle patch "" (73.7004ms)
+✔ rejects invalid bundle patch "./missing.yml" (74.5757ms)
+✔ rejects invalid bundle patch "../outside.yml" (73.8449ms)
+✔ does not substitute a hardcoded cordis.patch.yml for a missing declared patch (78.2575ms)
+✔ requires checker and aggregator self-test files (81.3939ms)
+✔ discovers all package groups, checker self-test, and separate prototype verification (182.1655ms)
+✔ missing prototype verifier, malformed manifest and manifestless package fail discovery (117.2072ms)
+✔ failed child cannot pass (1) (71.3256ms)
+✔ failed child cannot pass (SIGTERM) (64.5369ms)
+✔ failed child cannot pass (spawn failed) (65.9376ms)
+✔ a thrown executor error is reported as failure (63.8655ms)
+✔ a rejected executor promise is reported as failure, not an unhandled rejection (65.8483ms)
+✔ a vanished target process is recorded as an interrupted failure, no timeout involved (67.0242ms)
+✔ START and DONE markers bracket every target with its captured output tail (65.3248ms)
+✔ heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe (69.5405ms)
+✔ executeTarget counts ✔/✖ incrementally from captured output, surviving ring truncation, and reports them on probe (264.8067ms)
+✔ the worker pool runs up to `concurrency` normal targets plus one mutex target at once (338.4764ms)
+✔ storage contract targets never overlap while pooled targets run concurrently (334.113ms)
+✔ invalid concurrency is rejected before any target runs (68.254ms)
+✔ orphan containment walks the live root tree leaves-first, ignores pre-existing pids, and sweeps stragglers (0.5486ms)
+✔ process table parsing is column-order independent and understands both datetime shapes (0.4177ms)
+✔ orphan containment terminates a real descendant chain while the root is still alive (Windows) (1696.4184ms)
+✔ killing only the root leaves deeper descendants alive — why containment must precede the root kill (Windows) (359.0868ms)
+✔ killProcessTree shells out to taskkill /PID /T /F on Windows and rejects invalid pids (0.3334ms)
+✔ killProcessTree off Windows keeps the kill-group contract and reports false when the target is gone (0.1017ms)
+✔ budget abort tree-kills the whole descendant chain and settles on the direct child close, not a lost grandchild (Windows) (703.5494ms)
+✔ outer concurrency 6 no longer multiplies into nested test concurrency: every target gets EC_TEST_CONCURRENCY=1 (74.6009ms)
+✔ real subprocesses execute synthetic tooling and prototype checks without recursion (5246.6847ms)
+✔ storage-contract adapter retries once when the result file is missing, but not on a real crash (4.7419ms)
+✔ supported Node versions preserve minimum 24.9 gate (0.1097ms)
+✔ boundary ratchet baseline must exist and be well formed (130.6231ms)
+✔ post-run cleanup invokes the sweeper with --yes, prints one summary line, and never changes the exit code (0.4779ms)
+✔ runGate runs the whole gate inside an isolated PG round and passes that env to every spawn (81.6253ms)
+✔ isolated PG startup failure fails the gate before any target runs (100.7005ms)
+✔ shutdown/recycle failure after a fully passing run still fails the gate (68.3135ms)
+✔ isolated keys beat the parent env and survive task mutation; process.env is never rewritten (69.6227ms)
+✔ the default gate path no longer auto-invokes the reverse cleanup sweeper (69.0482ms)
+✔ budget abort stops new dispatches, notifies running children, and fails the gate (209.7225ms)
+✔ a budget that never aborts leaves the round untouched — no premature teardown (83.7005ms)
+✔ boundary ratchet mechanics: empty baseline fails, contracted baseline passes with a hint, new violations fail (5.0028ms)
+✔ 预算模块缺失或导出损坏一律硬失败，绝不静默按无预算继续 (2.2456ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20694.0542
+EXIT=0
+=== r4: check-development-standard ===
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+EXIT=0
+
+=== r5: pg-run-budget.test.cjs ===
+✔ 正常：启动/结束均采，返回值透传，峰值上报，结束后无定时器泄漏 (96.1555ms)
+✔ 启动不足：首拍低于预留下限即 abort，仍等 callback(signal) 结束后才抛 (44.6577ms)
+✔ 中途跨阈：卷增长越过上限即 abort，回调收到信号并收尾后才抛 (89.4356ms)
+✔ 探测异常：statfs 抛错按 abort 口径处理并传播 (28.334ms)
+✔ 最后一拍：callback 正常结束后的结束采发现超限也要抛 (23.3931ms)
+✔ 回调报错：预算未超限也原样传播回调错误，且停表无泄漏 (30.7114ms)
+✔ 取消后无泄漏：abort 抛出后再跑一轮仍干净，无定时器累积 (49.936ms)
+✔ 范围守卫：缺 runId、非回环、标记缺失或不匹配一律拒绝 (128.0423ms)
+✔ 非法阈值拒绝：负数/小数/过小采样间隔 (0.4057ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 736.3268
+EXIT=0
+=== r5: verify-all.test.cjs ===
+✔ rejects typecheck-only package instead of choosing a fallback (236.9964ms)
+✔ rejects test-only package instead of choosing a fallback (242.5569ms)
+✔ rejects build-only package instead of choosing a fallback (269.9022ms)
+✔ accepts config-only bundle with manifest-selected nested patch and shared commands (196.6158ms)
+✔ does not require src, build.mjs or tests directory for alternative script layouts (139.7872ms)
+✔ rejects invalid bundle patch undefined (142.8387ms)
+✔ rejects invalid bundle patch "" (143.1754ms)
+✔ rejects invalid bundle patch "./missing.yml" (158.9205ms)
+✔ rejects invalid bundle patch "../outside.yml" (140.4949ms)
+✔ does not substitute a hardcoded cordis.patch.yml for a missing declared patch (190.3022ms)
+✔ requires checker and aggregator self-test files (119.4425ms)
+✔ discovers all package groups, checker self-test, and separate prototype verification (219.3716ms)
+✔ missing prototype verifier, malformed manifest and manifestless package fail discovery (162.0965ms)
+✔ failed child cannot pass (1) (137.9306ms)
+✔ failed child cannot pass (SIGTERM) (173.8291ms)
+✔ failed child cannot pass (spawn failed) (179.7558ms)
+✔ a thrown executor error is reported as failure (199.5928ms)
+✔ a rejected executor promise is reported as failure, not an unhandled rejection (190.3193ms)
+✔ a vanished target process is recorded as an interrupted failure, no timeout involved (191.6895ms)
+✔ START and DONE markers bracket every target with its captured output tail (192.1235ms)
+✔ heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe (156.128ms)
+✔ executeTarget counts ✔/✖ incrementally from captured output, surviving ring truncation, and reports them on probe (403.4151ms)
+✔ the worker pool runs up to `concurrency` normal targets plus one mutex target at once (352.0256ms)
+✔ storage contract targets never overlap while pooled targets run concurrently (286.0193ms)
+✔ invalid concurrency is rejected before any target runs (99.079ms)
+✔ orphan containment walks the live root tree leaves-first, ignores pre-existing pids, and sweeps stragglers (0.562ms)
+✔ process table parsing is column-order independent and understands both datetime shapes (0.5193ms)
+✔ orphan containment terminates a real descendant chain while the root is still alive (Windows) (2625.8483ms)
+✔ killing only the root leaves deeper descendants alive — why containment must precede the root kill (Windows) (581.9544ms)
+✔ killProcessTree shells out to taskkill /PID /T /F on Windows and rejects invalid pids (0.6ms)
+✔ killProcessTree off Windows keeps the kill-group contract and reports false when the target is gone (0.1213ms)
+✔ budget abort tree-kills the whole descendant chain and settles on the direct child close, not a lost grandchild (Windows) (904.4425ms)
+✔ outer concurrency 6 no longer multiplies into nested test concurrency: every target gets EC_TEST_CONCURRENCY=1 (135.0144ms)
+✔ real subprocesses execute synthetic tooling and prototype checks without recursion (10156.5189ms)
+✔ storage-contract adapter retries once when the result file is missing, but not on a real crash (10.2836ms)
+✔ supported Node versions preserve minimum 24.9 gate (0.2171ms)
+✔ boundary ratchet baseline must exist and be well formed (275.2093ms)
+✔ post-run cleanup invokes the sweeper with --yes, prints one summary line, and never changes the exit code (0.9102ms)
+✔ runGate runs the whole gate inside an isolated PG round and passes that env to every spawn (241.8188ms)
+✔ isolated PG startup failure fails the gate before any target runs (191.9624ms)
+✔ shutdown/recycle failure after a fully passing run still fails the gate (196.8115ms)
+✔ isolated keys beat the parent env and survive task mutation; process.env is never rewritten (201.2894ms)
+✔ the default gate path no longer auto-invokes the reverse cleanup sweeper (124.5981ms)
+✔ budget abort stops new dispatches, notifies running children, and fails the gate (359.3875ms)
+✔ a budget that never aborts leaves the round untouched — no premature teardown (126.8078ms)
+✔ boundary ratchet mechanics: empty baseline fails, contracted baseline passes with a hint, new violations fail (8.0162ms)
+✔ 预算模块缺失或导出损坏一律硬失败，绝不静默按无预算继续 (3.6392ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24383.3403
+EXIT=0
+=== r5: check-development-standard ===
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+EXIT=0

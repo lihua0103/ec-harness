@@ -1,0 +1,83 @@
+{
+  "config": {
+    "storePath": "D:\\ec-isolated-pg\\run-8a23a1a3a145\\tmp\\dsh-run-live-67c9Sa\\deployment\\control.sqlite",
+    "requireArtifacts": false,
+    "scheduler": {
+      "intervalMs": 1000
+    },
+    "knowledgeStorePath": "D:\\ec-isolated-pg\\run-8a23a1a3a145\\tmp\\dsh-run-live-67c9Sa\\deployment\\knowledge\\knowledge.sqlite",
+    "knowledgeServiceUrl": "http://127.0.0.1:4310",
+    "knowledgeServiceToken": "env:DSH_KNOWLEDGE_HTTP_TOKEN",
+    "worker": {
+      "profile": "worker",
+      "dshHome": "D:\\project\\company\\ec-clinical-dsh\\.runtime\\worker-home",
+      "workspace": "D:\\ec-isolated-pg\\run-8a23a1a3a145\\tmp\\dsh-run-live-67c9Sa\\deployment\\runs",
+      "patches": [
+        "D:\\ec-isolated-pg\\run-8a23a1a3a145\\tmp\\dsh-run-live-67c9Sa\\deployment\\model-route.patch.yml"
+      ],
+      "runtimeBundleDigest": "d0c1ba63738d20fd36520c15725c8ff3c770affb01cca1ad2bc9c9a748878d84",
+      "pluginArtifactPaths": {
+        "ec-clinical-dm-dvp": "D:\\project\\company\\ec-clinical-dsh\\plugins\\dm-dvp\\lib",
+        "ec-clinical-dm-listing": "D:\\project\\company\\ec-clinical-dsh\\plugins\\dm-listing\\lib",
+        "ec-clinical-dm-participants": "D:\\project\\company\\ec-clinical-dsh\\plugins\\dm-participants\\lib",
+        "ec-clinical-dm-viz": "D:\\project\\company\\ec-clinical-dsh\\plugins\\dm-viz\\lib",
+        "ec-clinical-edc-build": "D:\\project\\company\\ec-clinical-dsh\\plugins\\edc-build\\lib"
+      },
+      "timeoutMs": 900000,
+      "initializeTimeoutMs": 120000,
+      "mode": "child-process",
+      "isolateRunHome": true,
+      "envAllowlist": [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "ZAI_CODING_CN_API_KEY",
+        "WM_BRIDGE_API_KEY"
+      ],
+      "osDomainPolicy": "required",
+      "executionDomain": {
+        "kind": "windows-job"
+      }
+    }
+  },
+  "applications": [
+    "release-dm-dvp.json",
+    "release-dm-listing.json",
+    "release-dm-participants.json",
+    "release-dm-viz.json",
+    "release-edc-build.json"
+  ],
+  "catalog": {
+    "catalogId": "local.zai-coding-cn",
+    "runtimeBundleDigest": "d0c1ba63738d20fd36520c15725c8ff3c770affb01cca1ad2bc9c9a748878d84",
+    "defaultSelectionId": "model.glm-5.3-flash",
+    "entries": [
+      {
+        "selectionId": "model.glm-5.3-flash",
+        "provider": "zai-coding-cn",
+        "model": "glm-5.3-flash",
+        "displayName": "GLM-5.3-Flash",
+        "description": "部署配置的模型路由；可用性以实际运行结果为准。",
+        "adapter": "pi-ai",
+        "adapterVersion": "0.2.3-alpha.4",
+        "enabled": true,
+        "verification": "provider-declared",
+        "capabilities": {
+          "contextWindow": 1000000,
+          "modalities": [
+            "text"
+          ]
+        },
+        "parameters": {
+          "maxTokens": true
+        }
+      }
+    ]
+  }
+}

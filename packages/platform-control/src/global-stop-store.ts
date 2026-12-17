@@ -1,6 +1,6 @@
 /** 全局停止开关的持久化（global-stop-store）：global_stop 单行表的读写。id 固定为 1，
  *  epoch 随每次停止/释放递增；未落库时按全零值（未停止）对待，不隐式写行。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** global_stop 一行的内存形态；触发行与释放行的四个可空列未发生时均为 null，
  *  confirmationBy 只在解除时出现（未解除时缺省不写，读回也不带该键）。 */
@@ -33,16 +33,19 @@ const decodeRow = (row: Record<string, unknown>): GlobalStopRecord => {
 };
 
 /** 存量库补 confirmation_by 列；列已有则不动，重复执行无副作用。
- *  新库的建表 DDL 不带该列，首次写入时按需补上。 */
-const ensureConfirmationColumn = (db: DatabaseSync): void => {
-  const columns = db.prepare('PRAGMA table_info(global_stop)').all() as Array<{ name: string }>;
-  if (!columns.some((column) => column.name === 'confirmation_by')) {
+ *  新库的建表 DDL 不带该列，首次写入时按需补上。
+ *  列探测用 information_schema（PG 无 PRAGMA，同 misc-crud.ts 的 revision 补列写法）。 */
+const ensureConfirmationColumn = (db: PgConnection): void => {
+  const columns = db
+    .prepare("SELECT 1 AS hit FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='global_stop' AND column_name='confirmation_by'")
+    .all();
+  if (columns.length === 0) {
     db.exec('ALTER TABLE global_stop ADD COLUMN confirmation_by TEXT');
   }
 };
 
 /** 读取全局停止状态；没有行时返回全零值（active=false、epoch=0、其余 null），不写库。只读。 */
-export function globalStopGet(db: DatabaseSync): GlobalStopRecord {
+export function globalStopGet(db: PgConnection): GlobalStopRecord {
   const row = db.prepare('SELECT * FROM global_stop WHERE id=1').get();
   if (!row) {
     return { active: false, epoch: 0, triggeredBy: null, triggeredAt: null, releasedBy: null, releasedAt: null };
@@ -52,7 +55,7 @@ export function globalStopGet(db: DatabaseSync): GlobalStopRecord {
 
 /** 对 id=1 做 UPSERT，覆盖整行状态；解除确认人非空时一并写入。
  *  不自带事务。副作用：可能补一列、插入或覆盖一行。 */
-export function globalStopSet(db: DatabaseSync, record: GlobalStopRecord): void {
+export function globalStopSet(db: PgConnection, record: GlobalStopRecord): void {
   ensureConfirmationColumn(db);
   db.prepare(
     `INSERT INTO global_stop(id,active,epoch,triggered_by,triggered_at,released_by,released_at,confirmation_by)

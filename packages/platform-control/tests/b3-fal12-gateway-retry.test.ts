@@ -38,7 +38,10 @@ const codeOf = (action: () => unknown): string => {
 };
 
 test('FAL-12：运行中网关重派复位为 QUEUED，保留代次并清掉旧 launch', () => {
-  const next = transition(runningSnapshot(), { type: 'retry', reason: 'MODEL_GATEWAY_RETRY' });
+  const next = transition(runningSnapshot(), {
+    type: 'retry',
+    reason: 'MODEL_GATEWAY_RETRY:GATEWAY_5XX:gateway responded 503 (attempt 1)',
+  });
   assert.equal(next.state, 'QUEUED');
   assert.equal(next.revision, 4);
   assert.equal(next.fencingToken, 2, '代次不在这里抬，留给下一次派发');

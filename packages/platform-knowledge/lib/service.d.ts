@@ -5,8 +5,10 @@ export declare const TEMPLATE_MAX_BASE64_CHARS = 43000000;
 import { type SafeSeed, type SafetyChecker, type SafeCaptureInput, type SafeCaptureResult, type CardScenarioFamily } from './safety.js';
 import { type HygieneChecker } from './hygiene.js';
 import { KnowledgeStore } from './store.js';
-import type { AuditAnchorSink, CitationRecord, ProjectionOutcome, ProjectionRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageSummary, TemplateRegistrySummary, TriageDecisionRow } from './store.js';
-import { type KnowledgeSnapshot } from './snapshot-readonly.js';
+import type { AuditAnchorSink, CitationRecord, ImpactChangeKind, ProjectionOutcome, ProjectionRecord, ReceiptRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageRow, RunUsageSummary, RunRuleUsageRow, TemplateRegistryRecord, TemplateRegistrySummary, TriageDecisionRow, ValidationRequestRow, ValidationTaskRow } from './store.js';
+import type { CorpusChunk } from './corpus.js';
+import type { ConsumptionStore } from './consumption/consumption-store.js';
+import { type KnowledgeSnapshot, type ReadOnlySnapshot } from './snapshot-readonly.js';
 import { type RunInputManifest } from './retrieval.js';
 import { type AdoptionEligibility, type TriageDecision } from './triage/learning-triage.js';
 import { type ContextBudget } from './context-assembly.js';
@@ -21,17 +23,20 @@ import type { EdcApplicabilityCard } from './applicability/edc-narrowing.js';
 import { type AuthorityEscalation } from './authority/escalation.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import { type PersonalDraftRecord, type PersonalSettingRecord, type PreferenceRef } from './preferences.js';
-import { type KnowledgeReleaseEntry, type KnowledgeReleasePointer, type KnowledgeReleaseRecord, type LearningCaseRecord, type LearningCaseSourceEvent, type LearningCaseStatus } from './learning.js';
+import { type KnowledgeReleaseEntry, type KnowledgeReleasePointer, type KnowledgeReleaseRecord, type LearningCaseProposal, type LearningCaseRecord, type LearningCaseSourceEvent, type LearningCaseStatus } from './learning.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
-import { type FeedbackInput, type FeedbackRecord, type LearningFlagCode, type RevocationCode } from './feedback.js';
+import { type FeedbackInput, type FeedbackKind, type FeedbackRecord, type LearningFlagCode, type RevocationCode } from './feedback.js';
 import { type ValidationReceipt, type ValidationReceiptV2, type ValidationRequest, type ValidationRequestV2 } from './validation-protocol.js';
 import { type ApprovedSuiteRecord } from './validation/suite-catalogue.js';
 import { type DraftedSuite } from './validation/suite-drafting.js';
 import { type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord, type PluginContribution, type State, type ValidationSuite } from './schema.js';
 import * as releaseModule from './release.js';
 import * as reviewModule from './review.js';
+import type { LearningBudgetGate } from './learning/learning-budget-schema.js';
+import { type UsageFact } from './usage/usage-facts.js';
 import { type RetrievalCallRow } from './retrieval/retrieval-call-ledger.js';
 import { type ReadableVerdict } from './i18n/translation-freshness.js';
+import { type RegionWatermarkState } from './revocation/watermark.js';
 import * as validationTaskModule from './validation-task.js';
 import * as scopePromotionModule from './scope-promotion/promote.js';
 import * as businessDecisionModule from './consumption/business-decision.js';
@@ -45,6 +50,7 @@ import type { CrossRegionConsumptionRequest } from './residency/cross-region-bar
 import type { KnowledgeForm } from './consumption/form-promotion.js';
 import type { ListTermsQuery, ResolveTermQuery, TaxonomyTermInput, TaxonomyTermView, TermResolution } from './taxonomy/terms.js';
 import type { ProfileCorrectionInput, ProfileCorrectionResult } from './profile/correction.js';
+import type { ProfileImpactRecorder, ProfileRegistrationInput, ProfileRegistrationResult } from './profile/register.js';
 export interface SearchOptions {
     query?: string;
     topics?: string[];
@@ -71,6 +77,298 @@ export interface SearchOptions {
         edcFamily?: string;
         purpose?: string;
     };
+}
+/** 服务实际用到的存储成员面（WP-A）：SQLite 的 KnowledgeStore 与 PG 的 PgKnowledgeStore 都按
+ *  结构满足本接口，服务不再绑死 SQLite 实现。签名以 SQLite 口为合同原文；PG 侧缺失参数
+ *  （get/setState/event 的 tenant 尾参）按「少参可赋值」结构兼容。 */
+export interface KnowledgeStoreLike {
+    /** 库定位（快照公式与只读绑定口共用）：SQLite 为库文件路径，PG 为不含凭据的连接标识。 */
+    readonly path: string;
+    readonly ftsEnabled: boolean;
+    readonly chunksFtsEnabled: boolean;
+    readonly businessOwners: businessOwnerModule.BusinessOwnerBindingStore;
+    readonly consumption: ConsumptionStore;
+    transaction<T>(action: () => T): T;
+    close(): void;
+    backup(targetPath: string): void;
+    get(id: string, revision?: number, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): KnowledgeRecord | undefined;
+    insert(value: KnowledgeDraft, expectedRevision: number): KnowledgeRecord;
+    setState(id: string, revision: number, state: State, details: unknown, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): void;
+    event(id: string, revision: number, operation: string, details: unknown, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): void;
+    countEvents(id: string): number;
+    recentEvents(id: string, offset: number, limit: number): Array<{
+        sequence: number;
+        id: string;
+        revision: number;
+        operation: string;
+        details: unknown;
+        createdAt: string;
+    }>;
+    verifyAuditChain(): {
+        chainValid: boolean;
+        total: number;
+        breaks: Array<{
+            sequence: number;
+            id: string;
+            expectedPrevHash: string;
+            actualPrevHash: string | null;
+        }>;
+        problems: string[];
+        genesis: string;
+        legacyRows: number;
+        watermark: number;
+        headSequence: number;
+        anchor: {
+            anchorId: number;
+            headSequence: number;
+            headHash: string | null;
+            total: number;
+        } | null;
+        external: {
+            configured: boolean;
+            entries: number;
+            live: number;
+            missing: number[];
+            mismatched: number[];
+            superseded: number[];
+            problems: string[];
+        };
+    };
+    auditExport(): Array<{
+        sequence: number;
+        id: string;
+        revision: number;
+        operation: string;
+        details: unknown;
+        createdAt: string;
+        prevHash: string | null;
+        computedHash: string;
+        ok: boolean;
+        legacy: boolean;
+    }>;
+    auditWitnessState(): {
+        configured: boolean;
+        problem?: string;
+    };
+    auditChainHead(): {
+        headSequence: number;
+        headHash: string | null;
+        total: number;
+    };
+    recordAuditAnchor(reason: string): {
+        anchorId: number;
+        headSequence: number;
+        headHash: string | null;
+        total: number;
+        recordedAt: string;
+        reason: string;
+    };
+    auditAnchorRebaseline(reason: string, ticket: string): {
+        superseded: number[];
+        head: {
+            headSequence: number;
+            headHash: string | null;
+            total: number;
+        };
+        fileEntries: number;
+    };
+    setExternalAuditAnchorSink(sink: AuditAnchorSink | undefined): void;
+    saveSnapshot(id: string, body: unknown): void;
+    optionalSnapshot(id: string): unknown | undefined;
+    snapshot(id: string): unknown;
+    searchChunksFts(match: string, offset: number, limit: number, docPrefixes?: readonly string[]): {
+        items: Array<Record<string, unknown>>;
+        total: number;
+    };
+    searchChunksLike(terms: readonly string[], offset: number, limit: number, docPrefixes?: readonly string[]): {
+        items: Array<Record<string, unknown>>;
+        total: number;
+    };
+    replaceDocChunks(docPath: string, docDigest: string, chunks: ReadonlyArray<CorpusChunk>): {
+        docPath: string;
+        docDigest: string;
+        chunks: number;
+    };
+    corpusDocState(docPath: string): {
+        docDigest: string;
+        chunks: number;
+    } | undefined;
+    feedbackCounts(knowledgeId: string, revision: number): Record<FeedbackKind, number>;
+    recordCitation(value: CitationRecord, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): 'new' | 'existing';
+    citationsForRun(runId: string, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): CitationRecord[];
+    flags(key: string): {
+        value: string;
+        code?: string;
+        updatedBy: string;
+        updatedAt: string;
+    } | undefined;
+    flagSet(key: string, value: 'ENABLED' | 'DISABLED', actor: string, at: string, code?: string): void;
+    flagEvents(key: string, limit?: number): Array<{
+        value: string;
+        code?: string;
+        actor: string;
+        createdAt: string;
+    }>;
+    validationsFor(knowledgeId: string, revision: number): Array<{
+        id: string;
+        digest: string;
+        passed: boolean;
+        scope: string;
+    }>;
+    receiptsFor(knowledgeId: string, revision?: number): ReceiptRecord[];
+    validationRequest(requestId: string): ValidationRequestRow | undefined;
+    validationTasks(limit?: number): ValidationTaskRow[];
+    releaseGet(releaseId: string): KnowledgeReleaseRecord | undefined;
+    releasePointer(pluginId: string, tenant: {
+        orgId?: string;
+        region?: string;
+    }): KnowledgeReleasePointer | undefined;
+    releaseSetStage(releaseId: string, from: string, to: string): boolean;
+    releaseWithdrawal(knowledgeId: string, revision: number): {
+        releaseId: string;
+        reason: string;
+        code: RevocationCode;
+    } | undefined;
+    linkKnowledgeSource(input: {
+        knowledgeId: string;
+        revision: number;
+        sourceId: string;
+        sourceRevision: number;
+    }): void;
+    knowledgeLinkedToSource(sourceId: string): Array<{
+        knowledgeId: string;
+        revision: number;
+    }>;
+    recordChangeImpact(input: {
+        knowledgeId: string;
+        revision: number;
+        changeKind: ImpactChangeKind;
+        /** 发起变更的系统写者标识：来自服务代码，不来自调用方输入。 */
+        actor: string;
+        /** 受影响发布的引用修订：缺省取本次修订；翻译版本变更指向被替代的旧修订。 */
+        affectedRevision?: number;
+    }): boolean;
+    nextBindingEpoch(releaseVersion: number): number;
+    revalidationOpenTargets(keys: ReadonlyArray<{
+        knowledgeId: string;
+        revision: number;
+    }>): Set<string>;
+    learningBudgetGate(scopeId: string, totalCases: number, capPct?: number): LearningBudgetGate;
+    usageFactRecord(fact: UsageFact): boolean;
+    retrievalCallRecord(call: RetrievalCallRow): boolean;
+    retrievalCallsFor(runId: string): RetrievalCallRow[];
+    regionRevocationState(orgId: string, region: string): RegionWatermarkState;
+    regionWatermarkRecord(orgId: string, region: string, watermark: number, recordedAt: string): {
+        watermark: number;
+        raised: boolean;
+    };
+    triageDecisionUpsert(record: TriageDecisionRow): void;
+    triageDecisionGet(caseId: string): TriageDecisionRow | undefined;
+    runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void;
+    runUsageFor(knowledgeId: string, revision: number): RunUsageSummary;
+    runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void;
+    runRuleUsageFor(runId: string): RunRuleUsageRow[];
+    projection(key: string): ProjectionRecord | undefined;
+    projectionsFor(pluginId: string, limit: number, outcome?: ProjectionOutcome): ProjectionRecord[];
+    recordProjection(value: ProjectionRecord): void;
+    claimProjection(projectionKey: string, claimant: string, claimedAt: string): boolean;
+    projectionMetrics(pluginId: string): {
+        delivered: number;
+        pendingAnalysis: number;
+        claimed: number;
+        candidate: number;
+        noReusable: number;
+    };
+    seedImport(pluginId: string, version: string, hash: string): 'new' | 'existing';
+    seedState(pluginId: string, knowledgeId: string): {
+        digest: string;
+        packageVersion: string;
+    } | undefined;
+    setSeedState(pluginId: string, knowledgeId: string, digest: string, packageVersion: string): void;
+    templateInsert(record: Omit<TemplateRegistryRecord, 'version' | 'pinned' | 'orgId' | 'region'> & {
+        orgId: string;
+        region: string;
+        asset: Buffer;
+    }): {
+        version: number;
+        duplicate: boolean;
+    };
+    templateResolveLatest(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string): {
+        record: TemplateRegistryRecord & {
+            asset: Buffer;
+        };
+        pinnedVersion: number | null;
+    } | undefined;
+    templateList(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string): TemplateRegistrySummary[];
+    templateSetPin(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string, version: number | null): void;
+    profileForRetrieval(projectId: string): RetrievalProfile | undefined;
+    scoped(pluginId: string, projectId?: string, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): KnowledgeRecord[];
+    listStatesLean(states: readonly State[], tenant?: {
+        orgId?: string;
+        region?: string;
+    }): Array<{
+        pluginId: string;
+        knowledgeId: string;
+        revision: number;
+        state: State;
+        cardMeta: unknown;
+    }>;
+    learningCaseGet(caseId: string): LearningCaseRecord | undefined;
+    learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal): LearningCaseRecord;
+    learningCaseProjectStats(tenant: {
+        orgId?: string;
+        region?: string;
+    }, pluginId: string, status?: LearningCaseStatus, projectId?: string): Array<{
+        projectId: string;
+        total: number;
+        pending: number;
+    }>;
+    ftsPage(match: string, states: readonly State[], pluginId: string, projectId: string | undefined, facets: Partial<Record<'scenarios' | 'edc' | 'topics', string[]>>, offset: number, limit: number, tenant?: {
+        orgId?: string;
+        region?: string;
+    }): {
+        items: KnowledgeRecord[];
+        total: number;
+        refs: Array<{
+            id: string;
+            revision: number;
+            digest: string;
+            state: string;
+        }>;
+    };
+    applyProfileCorrection(input: ProfileCorrectionInput): ProfileCorrectionResult;
+    /** PRJ-02/04：抽取登记（同 inputDigest 幂等；换版新修订并对项目知识记 INPUT_PROTOCOL_CHANGED）。 */
+    registerProfileExtraction(input: ProfileRegistrationInput, impact?: ProfileImpactRecorder): ProfileRegistrationResult;
+    registerTaxonomyTerm(term: TaxonomyTermInput, actor: string): void;
+    listTaxonomyTerms(query: ListTermsQuery): TaxonomyTermView[];
+    resolveTaxonomyTerm(query: ResolveTermQuery): TermResolution;
 }
 /** V-02 结构核验失败 → D05 登记码；未登记的形态错误统一以 KNOWLEDGE_RECEIPT_REJECTED:<reason> 拒绝（400）。 */
 export declare class KnowledgeService {
@@ -105,7 +403,7 @@ export declare class KnowledgeService {
     private readonly learningBudgetTotalCases;
     /** TRN-04：EDC 适配器注册表（缺省即 KNW-02 九族）；族归一与按族收窄都经此。 */
     private readonly edcAdapters;
-    constructor(path: string, options?: {
+    constructor(path: string | KnowledgeStoreLike, options?: {
         safetyChecker?: SafetyChecker;
         topicVocabulary?: ReadonlySet<string>;
         hygieneChecker?: HygieneChecker | null;
@@ -148,6 +446,10 @@ export declare class KnowledgeService {
     /** 由插件 bundle 在装配时注册自己的 manifest；卸载时只撤销本次注册的版本。 */
     registerAgentManifest(value: unknown): () => void;
     close(): void;
+    /** WP-A：旧辅助模块（validation/release/review/personal/learning-cases/feedback-ledger 等域文件）
+     *  仍按 SQLite 实现的 KnowledgeStore 形状收参，注入 PG 存储时这些路径是未收口的遗留面；
+     *  断言只放宽编译期形状，不改变运行时行为，域文件收口后应删除。 */
+    private get legacyStore();
     /** 库文件路径（快照公式与只读绑定口共用；HTTP /snapshot/resolve 用它读库）。 */
     get storePath(): string;
     registerContribution(value: PluginContribution): () => void;
@@ -279,6 +581,10 @@ export declare class KnowledgeService {
     resolveTaxonomyTerm(principal: KnowledgePrincipal, query: ResolveTermQuery): TermResolution;
     /** PRJ-05：项目档案人工更正——operator 治理动作；actor 取连接身份，留痕与学习信号由更正事务写入。 */
     correctProjectProfile(principal: KnowledgePrincipal, input: Omit<ProfileCorrectionInput, 'actor'>): ProfileCorrectionResult;
+    /** PRJ-02/04：项目档案抽取登记——执行域插件提取的方案/ALS 档案经控制面校验后按修订登记；
+     *  operator/service 治理动作，actor 取连接身份（请求体不得自报）。同输入幂等返回原修订；
+     *  方案换版产生新修订并对该项目下已有知识记 INPUT_PROTOCOL_CHANGED（经 store 影响口落库）。 */
+    registerProfileExtraction(principal: KnowledgePrincipal, input: Omit<ProfileRegistrationInput, 'actor'>): ProfileRegistrationResult;
     /** KNW-30：按事件个案读持久化分诊记录并重建采用资格；无个案或未登记时 undefined。 */
     private triageAdoption;
     /** M2-02 智能体侧链路：按插件读取最近的投影台账，供智能体把 PENDING_ANALYSIS 事故
@@ -371,6 +677,9 @@ export declare class KnowledgeService {
         searchMode: "SCOPED_UNICODE_SUBSTRING";
         excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
     };
+    /** WP-A：只读快照经 PG 适配的同一实现（pg/snapshot-readonly：发布感知/撤回台账/可见性语义）取快照。
+     *  公开给 HTTP /snapshot/resolve 复用（SQLite 文件口已退役）。 */
+    readOnlySnapshot(context: KnowledgeContext): ReadOnlySnapshot | undefined;
     /** 绑定快照必须来自同一可信上下文，且摘要可由实际修订集合重新计算。 */
     private boundSnapshot;
     /** M1-02：在 Run 创建时绑定的固定修订集合内检索。
@@ -615,10 +924,12 @@ export declare class KnowledgeService {
         case: LearningCaseRecord;
         duplicate: boolean;
     };
-    /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。 */
+    /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。
+     *  options.caseId 给出时按主键精确取单条（scope 精确匹配、status 叠加），不可见或不存在返回 []。 */
     learningCases(context: KnowledgeContext, options?: {
         status?: LearningCaseStatus;
         limit?: number;
+        caseId?: string;
     }): LearningCaseRecord[];
     /** 个案处置：无需复用（NO_REUSABLE）与暂挂（PENDING）都是有效结局；已提案个案不可改判。 */
     learningCaseDispose(context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): LearningCaseRecord;
@@ -769,7 +1080,7 @@ export declare class KnowledgeService {
     /** 验证任务台账（operator/service 可见；按租户过滤，不返回候选正文）。 */
     validationTasks(principal: KnowledgePrincipal, options?: {
         limit?: number;
-    }): import("./store.js").ValidationTaskRow[];
+    }): ValidationTaskRow[];
     /** KNW-11：项目业务负责人映射端口（部署装配方注入；置 undefined = 未配置，一律待裁定）。 */
     private businessOwnerResolver?;
     setBusinessOwnerResolver(resolver: ((projectId: string) => readonly string[] | undefined) | undefined): void;

@@ -9,13 +9,15 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createKnowledgeServiceServer, headerIdentityAuthenticator } from './http.js';
+import { createKnowledgeAuthorityStore } from './authority-store.js';
 import { KnowledgeService } from './service.js';
 import { parseKnowledgeManifest } from './manifest.js';
 import { trustedDigestRef, validateReleasePolicyShape } from './release.js';
 import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
 
 export interface KnowledgeAuthorityConfig {
-  storePath: string;
+  /** PG 命名空间派生路径（KnowledgeStore 门面命名契约）：显式传入才按该路径派生命名空间；缺省走权威存储工厂（PG 连接串），缺配置启动失败。 */
+  storePath?: string;
   port: number;
   host?: string;
   /** 通道 token：字面量或 `env:VAR` secretRef。回环监听可缺省（受控回环开发模式）。 */
@@ -58,14 +60,14 @@ const resolveSecretRef = (value: string, field: string): string => {
 };
 
 /** 启动前封闭校验（与知识插件 validateConfig 同一严格度）。 */
-export function validateAuthorityConfig(value: unknown): Required<Pick<KnowledgeAuthorityConfig, 'storePath' | 'port'>> & KnowledgeAuthorityConfig {
+export function validateAuthorityConfig(value: unknown): Required<Pick<KnowledgeAuthorityConfig, 'port'>> & KnowledgeAuthorityConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) authorityFail('config');
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (!AUTHORITY_ALLOWED_KEYS.has(key)) authorityFail(key);
   }
   const storePath = record.storePath;
-  if (typeof storePath !== 'string' || !storePath.trim()) authorityFail('storePath');
+  if (storePath !== undefined && (typeof storePath !== 'string' || !storePath.trim())) authorityFail('storePath');
   const port = record.port;
   // port 0 仅用于测试/开发态的临时端口（OS 分配）；部署声明必须落在 1..65535。
   if (typeof port !== 'number' || !Number.isSafeInteger(port) || port < 0 || port > 65535) authorityFail('port');
@@ -138,7 +140,7 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
     authorityFail('lensViewerDirectoryFile');
   }
   return {
-    storePath: storePath as string,
+    ...(storePath !== undefined ? { storePath: storePath as string } : {}),
     port: port as number,
     host: listenHost,
     ...(token !== undefined ? { token } : {}),
@@ -161,7 +163,11 @@ export async function startKnowledgeAuthority(config: KnowledgeAuthorityConfig):
   const validated = validateAuthorityConfig(config);
   // 审计链库外锚点（REG-07）：声明了锚点文件才有独立见证，损坏即拒绝启动。
   const { FileAuditAnchorSink } = await import('./audit-anchor-file.js');
-  const service = new KnowledgeService(validated.storePath, {
+  // WP-A：显式 storePath → 按路径派生 PG 命名空间（KnowledgeStore 门面）；缺省 → 权威存储工厂（PG 连接串）。
+  // 工厂失败（如 AUTHORITY_STORE_PG_REQUIRED）原样上抛，由调用方（CLI 顶层 catch）打印错误码并非零退出。
+  const service = new KnowledgeService(createKnowledgeAuthorityStore(
+    validated.storePath !== undefined ? { storePath: validated.storePath } : {},
+  ), {
     enforceReleasePolicy: validated.enforceReleasePolicy === true,
     ...(validated.releasePolicy !== undefined ? { releasePolicy: validated.releasePolicy as never } : {}),
     ...(validated.auditAnchorFile !== undefined ? { auditAnchorSink: new FileAuditAnchorSink(validated.auditAnchorFile) } : {}),

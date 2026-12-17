@@ -6,7 +6,7 @@
  *  authenticator and put this behind their identity-aware proxy/BFF.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -43,6 +43,7 @@ import type { FormationSnapshot } from './formation-store.js';
 import type { TrainingWiring } from './wiring/training-wiring.js';
 import type { ConnectorDescriptor } from './integration/connector-contract.js';
 import type { ConnectorStore } from './integration/connector-store.js';
+import { exportAuditToSiem } from './integration/siem-export.js';
 import {
   AuthorizationError,
   type PlatformAction,
@@ -50,9 +51,12 @@ import {
   type Principal,
   type ResourceScope,
 } from './policy.js';
-import { RunError } from '@ec-clinical/platform-runtime';
+import { RunError, type AutonomyLevel, type DefectRef } from '@ec-clinical/platform-runtime';
+import type { RegionResidencyPlan } from '@ec-clinical/platform-knowledge/residency';
+import type { DecisionPolicyRule } from './autonomy/decision-policy.js';
+import type { DefectStatus } from './ops/defect-ledger.js';
 import { TEMPLATE_MAX_BASE64_CHARS } from '@ec-clinical/platform-knowledge';
-import type { WorkBaselineProjection } from '@ec-clinical/platform-knowledge/binding';
+import type { WorkBaselineProjection } from './pg/store/knowledge-work-baseline.js';
 import type { AssetStatus, AssetType } from './enterprise/asset-catalog.js';
 import { publicCatalog } from './models.js';
 import { currentControlRuntime } from './bootstrap.js';
@@ -457,7 +461,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
   //    鉴权动作、租户口径与 Work 归属判定全部留在各模块内部，本层只转调，不另加也不放宽。
   const bridge = service as unknown as {
     store?: HandoffStorePorts & {
-      db: DatabaseSync;
+      db: PgConnection;
       packageGet(packageId: string): DeliveryPackageStateRecord | undefined;
       workGet(workId: string): WorkRecord | undefined;
       runGet(runId: string): RunRecord | undefined;
@@ -696,7 +700,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (policy === undefined) throw new PlatformError('PLATFORM_POLICY_UNAVAILABLE');
       policy.authorize(principal, action);
     };
-    const rollbackDb = (): DatabaseSync => {
+    const rollbackDb = (): PgConnection => {
       const db = bridge.store?.db;
       if (db === undefined) throw new PlatformError('ROLLBACK_WINDOW_STORE_UNAVAILABLE');
       return db;
@@ -776,6 +780,18 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (connectors === undefined) throw new PlatformError('INTEGRATION_CONNECTOR_STORE_UNAVAILABLE');
       if (method === 'POST') {
         const body = objectBody(await readBody(req));
+        // kind 与获准目标要落台账供 SIEM 出口裁决：kind 非字符串按未声明忽略；
+        // approvedTargets 逐项 trim、去空、去重后再交给 store 校验与落库。
+        if (typeof body.kind !== 'string') delete body.kind;
+        if (Array.isArray(body.approvedTargets)) {
+          const targets: string[] = [];
+          for (const item of body.approvedTargets) {
+            if (typeof item !== 'string') continue;
+            const target = item.trim();
+            if (target !== '' && !targets.includes(target)) targets.push(target);
+          }
+          body.approvedTargets = targets;
+        }
         json(res, 200, { connector: connectors.register(body as unknown as ConnectorDescriptor) });
         return;
       }
@@ -784,6 +800,34 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, { items, total: items.length });
         return;
       }
+    }
+    // ENT-05 SIEM 出口：按连接器登记的获准目标，把审计事件最小化字段后送出（NDJSON 文件或 HTTP）。
+    // 鉴权在 service.auditExport 内做（audit.read）；台账未装配是部署缺口，沿用连接器登记的降级。
+    if (segments[1] === 'integration' && segments[2] === 'siem' && segments[3] === 'export'
+      && segments.length === 4 && method === 'POST') {
+      const connectors = options.connectors;
+      if (connectors === undefined) throw new PlatformError('INTEGRATION_CONNECTOR_STORE_UNAVAILABLE');
+      const body = objectBody(await readBody(req));
+      if (typeof body.connectorId !== 'string' || body.connectorId === ''
+        || typeof body.target !== 'string' || body.target === '') {
+        throw new PlatformError('INTEGRATION_SINK_INPUT_INVALID', 'connectorId/target');
+      }
+      const limit = body.limit === undefined ? 500 : body.limit;
+      if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 5000) {
+        throw new PlatformError('INTEGRATION_SINK_INPUT_INVALID', 'limit 须为 1..5000 的整数，缺省 500');
+      }
+      const after = body.after === undefined ? 0 : body.after;
+      if (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0) {
+        throw new PlatformError('INTEGRATION_SINK_INPUT_INVALID', 'after 须为非负整数');
+      }
+      const exported = service.auditExport(principal, { after, limit });
+      json(res, 200, await exportAuditToSiem({
+        connectors,
+        connectorId: body.connectorId,
+        target: body.target,
+        lines: exported.lines,
+      }));
+      return;
     }
     // ISO-01 基线隔离取证：GET 查最近一次三项证据（含 PASS/FAIL/UNVERIFIED），
     // POST /collect 真正跑探针并落库。未装配取证服务按 503 如实降级。
@@ -1341,7 +1385,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (segments.length === 5 && segments[4] === 'emergency-ban' && method === 'POST') {
         const body = objectBody(await readBody(req));
         const level = body.level === 'safety' ? 'safety' : 'normal';
-        json(res, 200, service.emergencyBanRelease(
+        json(res, 200, await service.emergencyBanRelease(
           segments[2], segments[3], String(body.reason ?? ''), level, principal,
         ));
         return;
@@ -1469,6 +1513,24 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, { item: service.trackRecord(roleId, scenarioId, principal) });
       return;
     }
+    // AUT-05：逐条决策策略规则（decision_policy 表）的修改面：只接受具名管理员——校验在服务
+    // 方法内（名单/角色口径，拒绝零写入），档位/版本/生效时间的封闭校验抛 DECISION_POLICY_INVALID；
+    // createdAt 由服务端补齐，不接受请求体指派。
+    if (segments[1] === 'decision-policy-rules' && segments.length === 2 && method === 'PUT') {
+      const body = objectBody(await readBody(req));
+      const record: DecisionPolicyRule = {
+        policyId: String(body.policyId ?? ''),
+        scenarioId: String(body.scenarioId ?? ''),
+        roleId: String(body.roleId ?? ''),
+        action: String(body.action ?? ''),
+        level: body.level as AutonomyLevel,
+        version: Number(body.version),
+        effectiveFrom: String(body.effectiveFrom ?? ''),
+        createdAt: new Date().toISOString(),
+      };
+      json(res, 201, service.putDecisionPolicyRule(record, principal));
+      return;
+    }
     // ORC-07：缺陷模式验证与责任岗位预检清单。
     if (segments[1] === 'defect-patterns' && segments.length === 4 && segments[3] === 'verify' && method === 'POST') {
       const body = objectBody(await readBody(req));
@@ -1488,6 +1550,29 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
     if (segments[1] === 'defect-patterns' && segments.length === 2 && method === 'GET') {
       json(res, 200, { items: service.defectPrecheck(identifier(url.searchParams.get('roleId')), principal) });
       return;
+    }
+    // OPS-04：缺陷台账登记与查询（授权在服务方法内：登记 run.reconcile，查询 audit.read；
+    // 同编号幂等——重复登记返回 200 与既有行，首次登记返回 201）。
+    if (segments[1] === 'defects') {
+      if (segments.length === 2 && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        const result = service.recordDefect({
+          defectId: String(body.defectId ?? ''),
+          rootCause: String(body.rootCause ?? ''),
+          ...(Array.isArray(body.reproRefs) ? { reproRefs: body.reproRefs.map(String) } : {}),
+          ...(typeof body.status === 'string' ? { status: body.status as DefectStatus } : {}),
+        }, principal);
+        json(res, result.created ? 201 : 200, result);
+        return;
+      }
+      if (segments.length === 2 && method === 'GET') {
+        json(res, 200, service.defects(principal));
+        return;
+      }
+      if (segments.length === 3 && method === 'GET') {
+        json(res, 200, { item: service.defect(identifier(segments[2]), principal) ?? null });
+        return;
+      }
     }
     // SCN-05：跨应用接力交接留痕读口（只读；登记只来自部署配置）。
     if (segments[1] === 'relays' && segments[2] === 'handoffs' && segments.length === 3 && method === 'GET') {
@@ -1680,6 +1765,16 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 200, service.workUsage(segments[3], principal));
       return;
     }
+    // ── ENT-07 用量上报入库与对账（鉴权在 service 方法内，路由不重复判定） ──
+    if (segments[1] === 'usage' && segments[2] === 'works' && segments.length === 5 && segments[4] === 'reports' && method === 'POST') {
+      const outcome = service.submitUsageReport(segments[3], objectBody(await readBody(req)), principal, idempotencyKeyOf(req));
+      json(res, outcome.outcome === 'INSERTED' ? 201 : 200, outcome);
+      return;
+    }
+    if (segments[1] === 'usage' && segments[2] === 'works' && segments.length === 5 && segments[4] === 'reconcile' && method === 'POST') {
+      json(res, 200, service.reconcileUsage(segments[3], objectBody(await readBody(req)), principal));
+      return;
+    }
     if (segments[1] === 'usage' && segments[2] === 'diagnosis' && segments.length === 3 && method === 'GET') {
       json(res, 200, service.runDiagnosis(principal));
       return;
@@ -1718,6 +1813,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           json(res, 201, await service.createWorkspace({
             projectId: segments[2], name: body.name as string, directory: body.directory as string,
             ...(body.outputDirectory !== undefined ? { outputDirectory: body.outputDirectory as string } : {}),
+            ...(body.executionDirectory !== undefined ? { executionDirectory: body.executionDirectory as string } : {}),
           }, principal));
           return;
         }
@@ -2205,6 +2301,45 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         }
       }
     }
+    if (segments[1] === 'recalls' && segments.length === 3 && method === 'POST') {
+      // DLV-05：缺陷召回——impact 只读查影响面；request 经专用撤回通道派发（不走普通队列）。
+      const body = objectBody(await readBody(req));
+      const defect = objectBody(body.defect);
+      if (segments[2] === 'impact') {
+        json(res, 200, service.recallImpactQuery(principal, defect as DefectRef));
+        return;
+      }
+      if (segments[2] === 'request') {
+        const dispatch = objectBody(body.dispatch);
+        json(res, 200, service.recallRequest(principal, defect as DefectRef, {
+          tenantId: String(dispatch.tenantId ?? ''),
+          ...(typeof dispatch.requestId === 'string' && dispatch.requestId.trim()
+            ? { requestId: dispatch.requestId }
+            : {}),
+        }));
+        return;
+      }
+    }
+    if (segments[1] === 'residency') {
+      // I18-02：区域驻留——计划读写与多区域五面取证；计划形状校验在 service 内完成。
+      if (segments.length === 3 && segments[2] === 'plan' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        json(res, 200, service.residencyPlanPut(objectBody(body.plan) as unknown as RegionResidencyPlan, principal));
+        return;
+      }
+      if (segments.length === 2 && method === 'GET') {
+        json(res, 200, { plan: service.residencyPlanOf(principal) });
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'evidence' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        const regions = (Array.isArray(body.regions) ? body.regions : [])
+          .filter((region): region is string => typeof region === 'string' && region.trim().length > 0)
+          .map((region) => region.trim());
+        json(res, 200, { items: service.residencyEvidence(regions, principal) });
+        return;
+      }
+    }
     if (segments[1] === 'runs') {
       // ORC-08：人工纠正写入口——纠正事实落库并留审计，知识信号按服务既有降级发出；
       // 未装配知识服务时仍记录纠正并返回 200，不伪造信号。
@@ -2244,8 +2379,14 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, publicRun(service.reconcileUnknown(segments[2], principal)));
         return;
       }
+      if (segments.length === 4 && segments[3] === 'producer-view' && method === 'GET') {
+        // QCP-02：生产者侧源 Run 可见面——无推理痕迹与基准件；发现回流只带缺陷描述与定位。
+        json(res, 200, service.producerRunView(segments[2], principal));
+        return;
+      }
       if (segments.length === 3 && method === 'GET') {
-        json(res, 200, publicRun(service.getRun(segments[2], principal)));
+        const runRecord = service.getRun(segments[2], principal);
+        json(res, 200, { ...publicRun(runRecord), environment: service.runEnvironmentOf(runRecord) });
         return;
       }
       if (segments.length === 5 && segments[3] === 'activities' && segments[4] === 'stream' && method === 'GET') {
@@ -2495,6 +2636,12 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
       if (segments.length === 4 && segments[3] === 'findings' && method === 'GET') {
         json(res, 200, { items: service.findings(segments[2], principal) });
+        return;
+      }
+      // W6/W5 可观测性：某 Run 的 launch 尝试（state/ended_at/detail，detail 经审计脱敏）；
+      // 授权在 service.runAttempts 内按既有 run 读口径（getRun → run.read）收口。
+      if (segments.length === 4 && segments[3] === 'attempts' && method === 'GET') {
+        json(res, 200, { items: service.runAttempts(segments[2], principal) });
         return;
       }
       // 发现项回答（POST /api/runs/:runId/findings/:key/answer）：先按路径匹配，命中才读 JSON 体。

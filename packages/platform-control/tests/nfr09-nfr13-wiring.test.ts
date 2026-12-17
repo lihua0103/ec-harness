@@ -5,9 +5,8 @@
  *    恰好等于上限不判；泵从用量账本读 token 合计并写进告警审计。
  *  库用内存 sqlite，队形端口为内存假实现。 */
 
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import type { Formation, FormationStep, PlanBudget, SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
@@ -35,6 +34,8 @@ import {
 } from '../src/formation-executor/formation-mapping.js';
 import { createFormationService, type FormationServiceDeps } from '../src/formation-executor/formation-service.js';
 import type { Principal } from '../src/policy.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000).toISOString();
@@ -42,8 +43,8 @@ const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000
 // ---------- NFR-09：抽检自动入选阈值 ----------
 
 /** 建内存库：决定包、审计与抽检表；调用方负责 close。 */
-const memoryDb = (): DatabaseSync => {
-  const db = new DatabaseSync(':memory:');
+const memoryDb = (t: TestContext): PgConnection => {
+  const db = openFixtureDb(t);
   applyDecisionSchema(db);
   applyAutonomySchema(db);
   applySpotCheckSchema(db);
@@ -52,7 +53,7 @@ const memoryDb = (): DatabaseSync => {
 
 /** 插入一个已裁决的决定包；outcome 决定同场景一次通过率，createdAt/decidedAt 决定审阅时长。 */
 const insertDecidedPackage = (
-  db: DatabaseSync,
+  db: PgConnection,
   packageId: string,
   patch: { outcome: 'approve' | 'reject'; createdAt: string; decidedAt: string },
 ): void => {
@@ -80,7 +81,7 @@ const insertDecidedPackage = (
 const zeroRatePolicy: SpotCheckPolicy = { rateByLevel: { A2: 0, A3: 0 }, seed: 'nfr09-seed' };
 
 /** 比例 0 下采样一轮，返回结果与库内样本。 */
-const sampleAtZeroRate = (db: DatabaseSync): { result: SpotCheckSampleResult; rows: SpotCheckRecord[] } => {
+const sampleAtZeroRate = (db: PgConnection): { result: SpotCheckSampleResult; rows: SpotCheckRecord[] } => {
   const service = createSpotCheckService({
     db,
     policyOf: () => zeroRatePolicy,
@@ -93,8 +94,8 @@ const sampleAtZeroRate = (db: DatabaseSync): { result: SpotCheckSampleResult; ro
   return { result, rows };
 };
 
-test('NFR-09：一次通过率高于 95% 的包在比例 0 下也自动入选', () => {
-  const db = memoryDb();
+test('NFR-09：一次通过率高于 95% 的包在比例 0 下也自动入选', (t) => {
+  const db = memoryDb(t);
   try {
     // 同场景 20 个已裁决包全部 approve → 一次通过率 1.0 > 0.95；审阅 10 分钟不触发时长阈值。
     for (let index = 1; index <= 20; index += 1) {
@@ -114,12 +115,12 @@ test('NFR-09：一次通过率高于 95% 的包在比例 0 下也自动入选', 
     assert.equal(result.byReason.HIGH_APPROVAL_RATE, 20);
     assert.equal(rows.find((row) => row.sourceRef === 'pkg-1')?.reason, 'HIGH_APPROVAL_RATE');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('NFR-09：中位审阅时长低于 2 分钟的包在比例 0 下也自动入选', () => {
-  const db = memoryDb();
+test('NFR-09：中位审阅时长低于 2 分钟的包在比例 0 下也自动入选', (t) => {
+  const db = memoryDb(t);
   try {
     // 一次通过率 0.5 不达 95%；审阅 60 秒 < 120 秒。
     insertDecidedPackage(db, 'pkg-1', { outcome: 'approve', createdAt: at(0), decidedAt: at(60) });
@@ -134,12 +135,12 @@ test('NFR-09：中位审阅时长低于 2 分钟的包在比例 0 下也自动�
     assert.equal(result.byReason.SHORT_REVIEW, 2);
     assert.equal(rows.find((row) => row.sourceRef === 'pkg-1')?.reason, 'SHORT_REVIEW');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('NFR-09：通过率不高于 95% 且审阅时长不低于 2 分钟的包不自动入选', () => {
-  const db = memoryDb();
+test('NFR-09：通过率不高于 95% 且审阅时长不低于 2 分钟的包不自动入选', (t) => {
+  const db = memoryDb(t);
   try {
     // 1 approve / 1 reject = 0.5 不高于 95%；审阅 10 分钟不低于 2 分钟。
     insertDecidedPackage(db, 'pkg-1', { outcome: 'approve', createdAt: at(0), decidedAt: at(600) });
@@ -148,7 +149,7 @@ test('NFR-09：通过率不高于 95% 且审阅时长不低于 2 分钟的包不
     const { result } = sampleAtZeroRate(db);
     assert.equal(result.sampled, 0);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
@@ -194,19 +195,19 @@ const budgetInputOf = (overrides: Partial<BudgetDegradeInput> = {}): BudgetDegra
   ...overrides,
 });
 
-test('NFR-13：token 超过主路径基线 5 倍即判耗尽（停派发）', () => {
+test('NFR-13：token 超过主路径基线 5 倍即判耗尽（停派发）', (t) => {
   const input = budgetInputOf({ used: { steps: 0, tokens: 5001, durationMs: 0 } });
   assert.equal(budgetExhausted(input), true);
   assert.equal(budgetExhaustionReason(input), 'MULTIPLIER');
 });
 
-test('NFR-13：耗时超过主路径基线 3 倍即判耗尽（停派发）', () => {
+test('NFR-13：耗时超过主路径基线 3 倍即判耗尽（停派发）', (t) => {
   const input = budgetInputOf({ used: { steps: 0, tokens: 0, durationMs: 180_001 } });
   assert.equal(budgetExhausted(input), true);
   assert.equal(budgetExhaustionReason(input), 'MULTIPLIER');
 });
 
-test('NFR-13：恰好 5 倍 token 与 3 倍耗时未超限则放行', () => {
+test('NFR-13：恰好 5 倍 token 与 3 倍耗时未超限则放行', (t) => {
   const input = budgetInputOf({ used: { steps: 0, tokens: 5000, durationMs: 180_000 } });
   assert.equal(budgetExhausted(input), false);
   assert.equal(budgetExhaustionReason(input), 'NONE');
@@ -396,7 +397,7 @@ const seeded = (): ReturnType<typeof createPorts> => {
 const budgetAudits = (audits: readonly AuditCall[]): AuditCall[] =>
   audits.filter((item) => item.action === 'FORMATION_BUDGET_EXHAUSTED');
 
-test('NFR-13：泵从用量账本读 token 合计，超 5 倍时写倍数告警审计', async () => {
+test('NFR-13：泵从用量账本读 token 合计，超 5 倍时写倍数告警审计', async (t) => {
   const state = seeded();
   const audits: AuditCall[] = [];
   await createFormationService(depsOf(state, audits, 5001)).pump(PRINCIPAL);
@@ -408,14 +409,14 @@ test('NFR-13：泵从用量账本读 token 合计，超 5 倍时写倍数告警�
   assert.equal(details.baselineTokens, 1000);
 });
 
-test('NFR-13：泵读到 token 合计恰好 5 倍时不告警、不停止派发', async () => {
+test('NFR-13：泵读到 token 合计恰好 5 倍时不告警、不停止派发', async (t) => {
   const state = seeded();
   const audits: AuditCall[] = [];
   await createFormationService(depsOf(state, audits, 5000)).pump(PRINCIPAL);
   assert.equal(budgetAudits(audits).length, 0);
 });
 
-test('NFR-13：用量账本无数据时 token 维度不判，不误报超限', async () => {
+test('NFR-13：用量账本无数据时 token 维度不判，不误报超限', async (t) => {
   const state = seeded();
   const audits: AuditCall[] = [];
   await createFormationService(depsOf(state, audits, undefined)).pump(PRINCIPAL);

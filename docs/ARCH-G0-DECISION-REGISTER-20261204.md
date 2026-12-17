@@ -125,6 +125,82 @@
 | `EDC_ADAPTER_FIELD_INVALID` | 族记录字段类型不符（适用族/旧值须为字符串或字符串数组）（TRN-04） | 400 |
 | `EDC_ADAPTER_FAMILY_VALUE_UNKNOWN` | 族声明值不在本族别名与九族注册表内，拒写不猜（TRN-04） | 422 |
 | `EDC_ADAPTER_NOT_IMPLEMENTED` | 请求的 EDC 族尚无具体适配器（TRN-04） | 501 |
+| `AUTHORITY_STORE_PG_REQUIRED` | 知识权威存储必须配 PG 连接（未配时失败关闭，不落 SQLite） | 400 |
+| `DIRECTORY_FETCH_FAILED` | 身份目录 HTTP 拉取失败（非 2xx 或网络异常） | 400 |
+| `DIRECTORY_SNAPSHOT_INVALID` | 身份目录快照解析失败（结构不合法） | 400 |
+| `IDENTITY_IDP_KEYS_UNREACHABLE` | 身份提供方密钥表不可达/不合法 | 400 |
+| `IDENTITY_REVOCATION_UNREACHABLE` | 撤销清单不可达/不完整 | 400 |
+| `INTEGRATION_CONNECTOR_NOT_FOUND` | SIEM 导出连接器未登记 | 404 |
+| `INTEGRATION_SINK_INPUT_INVALID` | SIEM sink 输入字段不合法（connectorId/target/limit/after） | 400 |
+| `INTEGRATION_SINK_UNSUPPORTED` | 目标 sink 类型不受支持 | 400 |
+| `KNOWLEDGE_REVIEW_CASE_INVALID` | 复盘个案字段不合法 | 400 |
+| `KNOWLEDGE_REVIEW_CONTEXT_INVALID` | 复盘上下文字段不合法（组织/区域/插件/项目） | 400 |
+| `KNOWLEDGE_REVIEW_LAUNCH_INVALID` | 复盘启动参数不合法（launchId/patch/context） | 400 |
+| `KNOWLEDGE_REVIEW_PATCH_INVALID` | 复盘 patch 非 canonical 或字段不合法 | 400 |
+| `PG_COMMIT_OUTCOME_UNKNOWN` | PG 提交结果不明（需按幂等键核验） | 400 |
+| `PG_TXN_LOST_AFTER_DISCONNECT` | PG 断连后事务已在服务端回滚 | 409 |
+| `USAGE_RECONCILE_INVALID` | 用量对账 expectedSources 不合法 | 400 |
+| `USAGE_REPORT_CONFLICT` | 用量上报幂等冲突（库侧） | 409 |
+| `PARTICIPANTS_PAIRING_SEED_MISSING` | dm-participants 配对验收种子缺失（启动时失败关闭） | 400 |
+| `VIZ_ACCEPTANCE_SEED_MISSING` | dm-viz 验收种子缺失（启动时失败关闭） | 400 |
+| `VIZ_SUITE_OPTION_SHAPE_UNEXPECTED` | dm-viz 验收套件渲染选项形状不符（合成夹具失败） | 409 |
+| `VIZ_SUITE_RENDERED_CHART_MISSING` | dm-viz 验收套件渲染图表缺失（合成夹具失败） | 400 |
+| `WORKER_PATCH_COMPOSE_INVALID` | 派发前同 id patch 合并失败：patch 文件不可读或语法超出严格子集（失败关闭，不投递） | 400 |
+| `AUTONOMY_POLICY_RULE_FORBIDDEN` | 自治规则与阈值的修改面只认具名管理员：主体不在部署名单且非 operator/admin 角色一律拒绝（AUT-05） | 403 |
+| `DEFECT_LEDGER_INPUT_INVALID` | 缺陷台账登记字段不合法：编号形状、根因结论空白、复现引用含非字符串或状态越界（OPS-04） | 400 |
+| `ALS_XML_INVALID` | SpreadsheetML 不合法：含 DOCTYPE/ENTITY、未过校验或缺 Workbook 根元素 | 400 |
+| `ALS_SHEET_NAME_MISSING` | Worksheet 缺少 ss:Name 属性 | 400 |
+| `ALS_CELL_INDEX_INVALID` | ALS 单元格 ss:Index 非法或回退（递减/重复），fail-closed | 400 |
+| `ALS_COLUMN_MISSING` | ALS sheet 缺必需列（按列名取列，列名不符即拒，不按位置猜） | 400 |
+| `ALS_SHEET_EMPTY` | ALS sheet 没有表头行 | 400 |
+| `ALS_SHEET_MISSING` | SpreadsheetML 缺少必需 sheet（Forms/Fields/Folders/Matrix 网格） | 400 |
+| `ALS_OUTPUT_TOO_LARGE` | 构建产物 base64 超出内联回传上限，改回摘要与定位码 | 413 |
+| `DRAFT_META_INVALID` | 草案元数据不合法：date 非 yyyy-mm-dd 或 project/draftVersion 含白名单外字符 | 400 |
+| `EDC_BUILD_DRAFT_LOGIC_DRIFTED` | 内核自检发现草案逻辑套件种子与实现漂移（fail-closed） | 409 |
+| `EDC_BUILD_OPERATION_CANCELLED` | EDC 构建操作被取消（AbortError 经宿主管道转为工具失败） | 409 |
+| `EDC_FAMILY_UNKNOWN` | 未知 EDC 族：不在九族注册表内，拒绝猜测族格式 | 400 |
+| `INPUT_EMPTY` | base64 输入为空 | 400 |
+| `INPUT_BASE64_INVALID` | base64 输入含非法字符或解码回读不一致（长度/填充非法） | 400 |
+| `MATRIX_PARSE_FAILED` | CRF Matrix 打开失败或没有可见工作表 | 400 |
+| `MATRIX_FORMOID_COLUMN_MISSING` | CRF Matrix 缺 FormOID 列 | 400 |
+| `MATRIX_FORM_OID_MISSING` | Matrix 行既无 FormOID 也无表名（或缺 FormOID 无法按 OID 迁移） | 400 |
+| `MATRIX_VISIT_COLUMNS_MISSING` | CRF Matrix 访视列必须从 Participant Identifier 到 Unscheduled Visit | 400 |
+| `MATRIX_GRID_MISMATCH` | 矩阵只有声明没有网格（gridMissing），声明与网格须一一对应，禁止产出 | 409 |
+| `VISIT_FOLDER_MAPPING_MISSING` | Matrix 访视标记没有 visitFolderMap 映射，无法落位 | 400 |
+| `OID_EMPTY` | 新建 OID 为空 | 400 |
+| `OID_TOO_LONG` | 新建 OID 超过 8 字符上限（fail-closed，不静默截断） | 400 |
+| `RULINGS_JSON_INVALID` | 裁决参数不是合法 JSON | 400 |
+| `RULINGS_INVALID` | 裁决形状不合法：必须是数组、条目必须是对象、ops 必须是数组 | 400 |
+| `RULING_ROW_INVALID` | 裁决行号必须是正整数（或 Matrix C/X 行缺裁决） | 400 |
+| `RULING_DUPLICATE_ROW` | 同一行号出现多条裁决（只应用第一条等于静默丢弃其余，fail-closed） | 400 |
+| `RULING_OID_INVALID` | 裁决缺 OID | 400 |
+| `RULING_KIND_INVALID` | 裁决 kind 不在封闭词汇表内 | 400 |
+| `RULING_SRC_REQUIRED` | kind=C/X 的裁决必须携带 src（参考表 OID） | 400 |
+| `RULING_SOURCE_MISSING` | 参考 ALS 中找不到裁决指向的表单 | 404 |
+| `RULING_OP_INVALID` | 裁决出现未知操作类型 | 400 |
+| `RULING_OP_PAYLOAD_INVALID` | 裁决操作载荷不合法：缺合法字段或形状不符（逐型校验） | 400 |
+| `SET_CELLS_KEY_INVALID` | set_cells 键不在白名单（oid/variableOid 另过 OID 校验） | 400 |
+| `RECONCILE_EMPTY` | 对账两侧都没有任何表单，无法对账 | 400 |
+| `VALIDATION_INPUT_INVALID` | 知识验证套件输入不合法（如 logicMode 非 draft/full） | 400 |
+| `KNOWLEDGE_OPERATOR_ACCEPTANCE_INPUT_INVALID` | 操作者验收证据输入不合法（缺 pluginId/knowledgeId/documents） | 400 |
+| `KNOWLEDGE_PG_URL_REQUIRED` | 知识 PG 连接串环境变量全缺（KNOWLEDGE_PG_URL/EC_CLINICAL_PG_URL/DATABASE_URL），不回落带口令缺省串 | 400 |
+| `KNOWLEDGE_PG_DB_MAP_INVALID_NAME` | KNOWLEDGE_PG_DB_MAP 映射出的库名不合法 | 400 |
+| `KNOWLEDGE_PG_DB_MAP_INVALID_JSON` | PG 库映射串不是合法 JSON（KNOWLEDGE_PG_DB_MAP） | 400 |
+| `KNOWLEDGE_PG_SCHEMA_MISSING` | 知识 PG 库缺必需表或 prev_hash 索引（结构不完整，失败关闭） | 409 |
+| `KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE` | 知识库 store_identity schema_version 缺失或超过兼容上限 | 409 |
+| `KNOWLEDGE_PG_MAP_TARGET_MISSING` | 显式映射指向的知识库不在场，拒绝克隆空库顶替旧项目 | 404 |
+| `KNOWLEDGE_PG_LEGACY_DATABASE_PRESENT` | 同路径旧 PID 派生库在场（旧版本已写过数据），要求显式映射，禁止误建空库 | 409 |
+| `RELEASE_LOOKUP_INPUT_MIXED` | /releases/list 单读（releaseId）与列表参数混合即拒，不猜意图 | 400 |
+| `RELEASE_LOOKUP_LIST_UNEXPECTED` | 单读发布请求收到列表形状应答，拒按单条采信 | 409 |
+| `MODEL_ROUTE_RESIDENCY_DENIED` | 模型路由驻留裁决 deny（区域不符），拒绝选用该模型 | 403 |
+| `RESIDENCY_PLAN_MISSING` | 驻留计划状态未写入即请求驻留取证，先拒绝 | 404 |
+| `PG_RECONNECT_IN_TRANSACTION` | 事务内 reconnect 被拒：重建桥会丢弃服务端事务并把深度清零 | 409 |
+| `RECALL_REQUEST_IMPACT_CONFLICT` | 同一召回键已登记不同的影响结论 | 409 |
+| `RECALL_REQUEST_ACK_FENCED` | 召回请求 ACK 围栏不符（claim/epoch 失效），零写回交重试 | 409 |
+| `RUN_COMMAND_EFFECT_FENCED` | 绑定写回效果 FENCED：claim/state/tenant/intent 不符，零写回 | 409 |
+| `RUN_KNOWLEDGE_BINDING_SCOPE_MISMATCH` | bind 命令声明的 org 越出租户（归属校验，失败关闭） | 403 |
+| `RUN_KNOWLEDGE_TENANT_CONTEXT_MISMATCH` | RLS 租户上下文已设置且与本次租户不同，拒绝绑定（防串租户） | 403 |
+| `WORKER_LAUNCH_UNCERTAIN` | worker 启动结果不明（无法证实启动/未启动），保持 UNKNOWN 保守路径 | 409 |
 
 ## 4. 签署与生效
 

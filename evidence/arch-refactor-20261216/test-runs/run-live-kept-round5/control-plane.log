@@ -1,0 +1,15 @@
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T03:25:59.852Z","engine":"postgresql","enabled":true}
+file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/api-cli.js:515
+    throw new PlatformError("APP_SCENARIO_UNKNOWN", descriptor.defaultScenario);
+          ^
+
+PlatformError: edc.build
+    at validateScenarioDescriptorFields (file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/api-cli.js:515:11)
+    at validateDraft (file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/api-cli.js:554:3)
+    at ApplicationRegistry.register (file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/api-cli.js:722:9)
+    at PlatformControlService.registerApp (file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/api-cli.js:24894:26)
+    at file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/api-cli.js:42695:62 {
+  code: 'APP_SCENARIO_UNKNOWN'
+}
+
+Node.js v24.23.0

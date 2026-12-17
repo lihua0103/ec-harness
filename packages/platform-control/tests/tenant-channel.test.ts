@@ -2,8 +2,8 @@
  *  成员撤权事件可订阅且撤权立即可见；在途 Run 停止封存不放行；历史来源可回读。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   B1_B8_BLOCKERS,
   InMemoryMembershipChannel,
@@ -50,7 +50,7 @@ const idp = (assertionOverrides: Partial<TrustedAssertion> = {}): TrustedIdpPort
 const allClosed = (): BlockerClosure[] =>
   B1_B8_BLOCKERS.map((blocker) => ({ blockerId: blocker.id, closed: true, evidenceRef: `evidence-${blocker.id}` }));
 
-test('IDN-02 B1–B8 八项未全关时准入被拒，逐项关闭后才放行', () => {
+test('IDN-02 B1–B8 八项未全关时准入被拒，逐项关闭后才放行', (t) => {
   assert.equal(B1_B8_BLOCKERS.length, 8);
   assert.deepEqual(B1_B8_BLOCKERS.map((blocker) => blocker.id), ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8']);
   // 一项未关即拒，报错列出缺的编号。
@@ -63,7 +63,7 @@ test('IDN-02 B1–B8 八项未全关时准入被拒，逐项关闭后才放行',
   assert.doesNotThrow(() => assertBlockersClosed(allClosed()));
 
   // 落库后的关闭状态与证据可回读，且缺证据的 closed=1 由库侧 CHECK 拒绝。
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   const store = new TenantChannelStore(db);
   store.recordBlocker('B1', true, 'evidence-B1');
   store.recordBlocker('B2', false, undefined);
@@ -72,10 +72,10 @@ test('IDN-02 B1–B8 八项未全关时准入被拒，逐项关闭后才放行',
   assert.equal(closures[0]?.closed, true);
   assert.throws(() => store.recordBlocker('B3', true, '  '), isPlatformError('IDENTITY_BLOCKER_EVIDENCE_MISSING'));
   assert.throws(() => store.recordBlocker('B9', true, 'x'), isPlatformError('IDENTITY_BLOCKER_UNKNOWN'));
-  db.close();
+  closeFixtureDb(db);
 });
 
-test('IDN-02 受信断言：缺断言、本地回落、错受众、过期、非白名单签发方均被拒', () => {
+test('IDN-02 受信断言：缺断言、本地回落、错受众、过期、非白名单签发方均被拒', (t) => {
   const port = idp();
   assert.doesNotThrow(() => acceptTrustedAssertion(port, port.token, { audience: 'ec-clinical-control', now }));
   assert.throws(() => acceptTrustedAssertion(port, undefined, { audience: 'ec-clinical-control', now }),
@@ -97,7 +97,7 @@ test('IDN-02 受信断言：缺断言、本地回落、错受众、过期、非�
     isPlatformError('IDENTITY_ASSERTION_INVALID'));
 });
 
-test('IDN-03 成员撤权事件可订阅，撤权立即影响后续取用', () => {
+test('IDN-03 成员撤权事件可订阅，撤权立即影响后续取用', (t) => {
   const channel = new InMemoryMembershipChannel();
   const received: MembershipEvent[] = [];
   const unsubscribe = channel.subscribe((event) => received.push(event));
@@ -125,8 +125,8 @@ test('IDN-03 成员撤权事件可订阅，撤权立即影响后续取用', () =
   assert.equal(inFlightRunPolicy(false), undefined);
 });
 
-test('IDN-03 撤权历史落库可回读，重新授予后恢复取用', () => {
-  const db = new DatabaseSync(':memory:');
+test('IDN-03 撤权历史落库可回读，重新授予后恢复取用', (t) => {
+  const db = openFixtureDb(t);
   const store = new TenantChannelStore(db);
   store.appendEvent({ eventId: 'e1', kind: 'granted', projectId: 'prj-9', subjectId: 'bob', effectiveAt: now - 5000, source: 'corp' });
   store.appendEvent({ eventId: 'e2', kind: 'revoked', projectId: 'prj-9', subjectId: 'bob', effectiveAt: now - 1000, source: 'corp' });
@@ -141,5 +141,5 @@ test('IDN-03 撤权历史落库可回读，重新授予后恢复取用', () => {
   // 之后重新授予：晚于撤权时刻的 granted 恢复取用。
   channel.publish({ eventId: 'e3', kind: 'granted', projectId: 'prj-9', subjectId: 'bob', effectiveAt: now - 500, source: 'corp' });
   assert.doesNotThrow(() => assertMembershipActive(channel, { projectId: 'prj-9', subjectId: 'bob', now }));
-  db.close();
+  closeFixtureDb(db);
 });

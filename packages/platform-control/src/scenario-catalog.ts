@@ -2,7 +2,7 @@
  *  场景取值照 docs/clinical-doc/01-系统架构设计.md §4.6 与 src/scenarios/scenarios.v1.ts 的既有声明，
  *  本文件只做目录层（可落库、可校验、可匹配），不改场景注册表的登记边界。
  *  合著结构决定队形：供稿岗位数大于零即合著队形；必备角色是下限、允许角色是上限。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { PlatformError } from './registry.js';
 import { FORMATION_IDS, type FormationId } from './scenarios/formations.js';
 import { SCENARIOS_V1 } from './scenarios/scenarios.v1.js';
@@ -191,7 +191,7 @@ const decodeCatalogRow = (row: Record<string, unknown>): ScenarioCatalogRow => {
 };
 
 /** 写入一条场景目录行；不自带事务。副作用：插入或覆盖同主键一行。 */
-export function scenarioCatalogPut(db: DatabaseSync, entry: ScenarioCatalogEntry, createdAt: string): void {
+export function scenarioCatalogPut(db: PgConnection, entry: ScenarioCatalogEntry, createdAt: string): void {
   db.prepare(
     `INSERT INTO scenario_catalog(scenario_id,name,version,default_formation,match_criteria,status,created_at)
      VALUES(?,?,?,?,?,?,?)
@@ -205,13 +205,13 @@ export function scenarioCatalogPut(db: DatabaseSync, entry: ScenarioCatalogEntry
 }
 
 /** 按场景 ID 读最高版本的一行；不存在返回 undefined。只读。 */
-export function scenarioCatalogGet(db: DatabaseSync, scenarioId: string): ScenarioCatalogRow | undefined {
+export function scenarioCatalogGet(db: PgConnection, scenarioId: string): ScenarioCatalogRow | undefined {
   const row = db.prepare('SELECT * FROM scenario_catalog WHERE scenario_id=? ORDER BY version DESC LIMIT 1').get(scenarioId);
   return row ? decodeCatalogRow(row) : undefined;
 }
 
 /** 列出全部 active 场景（各取最高版本），按场景 ID 排序。只读。 */
-export function scenarioCatalogListActive(db: DatabaseSync): ScenarioCatalogRow[] {
+export function scenarioCatalogListActive(db: PgConnection): ScenarioCatalogRow[] {
   const rows = db.prepare(
     `SELECT * FROM scenario_catalog c WHERE c.status='active'
        AND c.version=(SELECT MAX(version) FROM scenario_catalog x WHERE x.scenario_id=c.scenario_id)
@@ -244,7 +244,7 @@ const decodeDeclarationRow = (row: Record<string, unknown>): FormationDeclaratio
 /** 写入一份队形声明：先校验声明格式，不合法抛 FORMATION_DECLARATION_INVALID（零写入）。
  *  不自带事务。副作用：插入或覆盖同主键一行。 */
 export function formationDeclarationPut(
-  db: DatabaseSync,
+  db: PgConnection,
   record: { formationId: FormationId; scenarioId: string; version: number; declaration: unknown; coauthorStructure?: CoauthorDeclaration; createdAt: string },
 ): void {
   const check = validateFormationDeclaration(record.declaration);
@@ -262,7 +262,7 @@ export function formationDeclarationPut(
 
 /** 按队形 × 场景读最高版本的一份声明；不存在返回 undefined。只读。 */
 export function formationDeclarationGet(
-  db: DatabaseSync,
+  db: PgConnection,
   formationId: FormationId,
   scenarioId: string,
 ): FormationDeclarationRow | undefined {

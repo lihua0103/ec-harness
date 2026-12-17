@@ -2,7 +2,7 @@
  *  关闭判据来自需求：窗口到期（now ≥ closes_at）且未触发回退、恢复演练通过，三者同时满足才允许
  *  关闭；任一不满足都返回拒绝原因，不做部分写入。表由本模块的 CREATE TABLE IF NOT EXISTS 自带，
  *  SQLite 与 PG 两套 schema 文件只追加同构 DDL。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 回退窗口默认天数（STG-05：写切换后保留 30 天回退窗口）。 */
@@ -54,12 +54,12 @@ export interface RollbackCloseResult {
 }
 
 /** 建表（幂等）。副作用：可能建表。 */
-export function ensureRollbackWindowSchema(db: DatabaseSync): void {
+export function ensureRollbackWindowSchema(db: PgConnection): void {
   db.exec(ROLLBACK_WINDOW_SCHEMA_DDL);
 }
 
 /** 第 10 级阶梯入口：建 rollback_window；CREATE TABLE IF NOT EXISTS 可重放。 */
-export function applyRollbackWindowSchema(db: DatabaseSync): void {
+export function applyRollbackWindowSchema(db: PgConnection): void {
   ensureRollbackWindowSchema(db);
 }
 
@@ -77,22 +77,22 @@ const decodeRow = (row: unknown): RollbackWindowRecord | undefined => {
 };
 
 /** 读当前窗口；尚未开启时返回 undefined。 */
-export function rollbackWindowOf(db: DatabaseSync): RollbackWindowRecord | undefined {
+export function rollbackWindowOf(db: PgConnection): RollbackWindowRecord | undefined {
   ensureRollbackWindowSchema(db);
   return decodeRow(db.prepare('SELECT * FROM rollback_window WHERE window_id = 1').get());
 }
 
 /** 开启回退窗口：已存在（无论是否关闭）时幂等返回既有行，不移动 opened_at/closes_at。
  *  now 为窗口开启时刻，closes_at = opened_at + days（默认 30）天。 */
-export function openRollbackWindow(db: DatabaseSync, now: string, days = ROLLBACK_WINDOW_DAYS): RollbackWindowRecord {
+export function openRollbackWindow(db: PgConnection, now: string, days = ROLLBACK_WINDOW_DAYS): RollbackWindowRecord {
   if (!Number.isSafeInteger(days) || days < 1) throw new PlatformError('ROLLBACK_WINDOW_DAYS_INVALID');
   const openedAt = new Date(now);
   if (Number.isNaN(openedAt.getTime())) throw new PlatformError('ROLLBACK_WINDOW_TIME_INVALID');
   ensureRollbackWindowSchema(db);
   const closesAt = new Date(openedAt.getTime() + days * DAY_MS).toISOString();
   db.prepare(
-    `INSERT OR IGNORE INTO rollback_window(window_id, opened_at, closes_at, closed_at, rollback_triggered, restore_drill_passed)
-     VALUES(1, ?, ?, NULL, 0, 0)`,
+    `INSERT INTO rollback_window(window_id, opened_at, closes_at, closed_at, rollback_triggered, restore_drill_passed)
+     VALUES(1, ?, ?, NULL, 0, 0) ON CONFLICT DO NOTHING`,
   ).run(openedAt.toISOString(), closesAt);
   const window = rollbackWindowOf(db);
   if (!window) throw new PlatformError('ROLLBACK_WINDOW_OPEN_FAILED');
@@ -102,7 +102,7 @@ export function openRollbackWindow(db: DatabaseSync, now: string, days = ROLLBAC
 /** 按判据关闭窗口：窗口存在、未关闭、已到 closes_at、未触发回退且恢复演练通过，才落 closed_at。
  *  任一不满足返回拒绝原因，不写库。 */
 export function closeRollbackWindow(
-  db: DatabaseSync,
+  db: PgConnection,
   now: string,
   input: RollbackCloseInput,
 ): RollbackCloseResult {

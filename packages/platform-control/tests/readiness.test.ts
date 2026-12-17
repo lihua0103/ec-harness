@@ -1,12 +1,13 @@
 /** 完整性分母与就绪条件（DLV-07）用例：内存库上验证带版本条件的登记与回溯、按条目只追加观察、
  *  分母只来自已登记条件、未登记不出百分比、从未观察的必需项进 notReceived 与 unmet、获准例外
  *  使该项不进 unmet，以及四条路由的状态码与未授权抛错。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { openReadinessStore } from '../src/delivery/readiness-store.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   createReadinessService,
   type ReadinessService,
@@ -25,13 +26,13 @@ const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
 /** 一套内存库 + 两个合成应用与两个 Work + 服务；now 每次调用前进一秒，鉴权记下被请求的动作。 */
-const openService = (): {
+const openService = (t: TestContext): {
   service: ReadinessService;
-  db: DatabaseSync;
+  db: PgConnection;
   actions: string[];
   close(): void;
 } => {
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   const works = new Map([['work-1', 'app-1'], ['work-2', 'app-2']]);
   const actions: string[] = [];
   let tick = 0;
@@ -47,11 +48,11 @@ const openService = (): {
     },
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
-  return { service, db, actions, close: () => db.close() };
+  return { service, db, actions, close: () => closeFixtureDb(db) };
 };
 
-test('未登记条件时不输出百分比，条件与分母都为未知', () => {
-  const opened = openService();
+test('未登记条件时不输出百分比，条件与分母都为未知', (t) => {
+  const opened = openService(t);
   try {
     const view = opened.service.readinessOf('work-1', principal);
     assert.equal(view.condition, null);
@@ -67,8 +68,8 @@ test('未登记条件时不输出百分比，条件与分母都为未知', () =>
   }
 });
 
-test('两次登记得到版本 1 与 2，按 version 能取回旧版本且旧版本原样保留', () => {
-  const opened = openService();
+test('两次登记得到版本 1 与 2，按 version 能取回旧版本且旧版本原样保留', (t) => {
+  const opened = openService(t);
   try {
     const first = opened.service.registerCondition('app-1', { required: ['a', 'b'] }, principal);
     const second = opened.service.registerCondition('app-1', { required: ['a', 'b', 'c'] }, principal);
@@ -90,8 +91,8 @@ test('两次登记得到版本 1 与 2，按 version 能取回旧版本且旧版
   }
 });
 
-test('同一条目先 RECEIVED 再 CHECKED，按最新一条算已查', () => {
-  const opened = openService();
+test('同一条目先 RECEIVED 再 CHECKED，按最新一条算已查', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a', 'b'] }, principal);
     opened.service.recordObservation('work-1', { item: 'a', state: 'RECEIVED' }, principal);
@@ -116,8 +117,8 @@ test('同一条目先 RECEIVED 再 CHECKED，按最新一条算已查', () => {
   }
 });
 
-test('UNCOVERED 缺原因抛 READINESS_REASON_REQUIRED 且零写入', () => {
-  const opened = openService();
+test('UNCOVERED 缺原因抛 READINESS_REASON_REQUIRED 且零写入', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.recordObservation('work-1', { item: 'a', state: 'UNCOVERED' }, principal),
@@ -141,8 +142,8 @@ test('UNCOVERED 缺原因抛 READINESS_REASON_REQUIRED 且零写入', () => {
   }
 });
 
-test('必需项从无观察：进 notReceived 与 unmet，就绪为 false', () => {
-  const opened = openService();
+test('必需项从无观察：进 notReceived 与 unmet，就绪为 false', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a', 'b'] }, principal);
     opened.service.recordObservation('work-1', { item: 'a', state: 'CHECKED' }, principal);
@@ -159,8 +160,8 @@ test('必需项从无观察：进 notReceived 与 unmet，就绪为 false', () =
   }
 });
 
-test('获准例外使该项不进 unmet，其余必需项仍照常判定', () => {
-  const opened = openService();
+test('获准例外使该项不进 unmet，其余必需项仍照常判定', (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition(
       'app-1',
@@ -180,8 +181,8 @@ test('获准例外使该项不进 unmet，其余必需项仍照常判定', () =>
   }
 });
 
-test('非法 required 抛 READY_CONDITION_REQUIRED_INVALID 且不落库', () => {
-  const opened = openService();
+test('非法 required 抛 READY_CONDITION_REQUIRED_INVALID 且不落库', (t) => {
+  const opened = openService(t);
   try {
     for (const bad of [[], ['a', 'a'], ['a', ''], ['a', '  '], [1], 'a', undefined]) {
       assert.throws(
@@ -202,8 +203,8 @@ test('非法 required 抛 READY_CONDITION_REQUIRED_INVALID 且不落库', () => 
   }
 });
 
-test('观察条目或状态非法抛 READINESS_OBSERVATION_INVALID；Work 不存在抛 READY_WORK_NOT_FOUND', () => {
-  const opened = openService();
+test('观察条目或状态非法抛 READINESS_OBSERVATION_INVALID；Work 不存在抛 READY_WORK_NOT_FOUND', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.recordObservation('work-1', { item: '', state: 'RECEIVED' }, principal),
@@ -252,7 +253,7 @@ const call = async (
   return result as ReadinessRouteResult;
 };
 
-test('matchReadinessRoute：方法与路径分段决定 op，非本路由返回 null', () => {
+test('matchReadinessRoute：方法与路径分段决定 op，非本路由返回 null', (t) => {
   assert.deepEqual(
     matchReadinessRoute('POST', ['api', 'apps', 'app-1', 'ready-conditions']),
     { op: 'condition.register', params: { appId: 'app-1' } },
@@ -276,8 +277,8 @@ test('matchReadinessRoute：方法与路径分段决定 op，非本路由返回 
   assert.equal(matchReadinessRoute('GET', ['api', 'delivery-facts']), null);
 });
 
-test('四条路由：状态码与响应形状，未授权与非法入参原样抛错', async () => {
-  const opened = openService();
+test('四条路由：状态码与响应形状，未授权与非法入参原样抛错', async (t) => {
+  const opened = openService(t);
   try {
     const registered = await call(opened.service, 'POST', '/api/apps/app-1/ready-conditions', {
       required: ['a', 'b'],
@@ -336,8 +337,8 @@ test('四条路由：状态码与响应形状，未授权与非法入参原样�
   }
 });
 
-test('被拒主体发非法请求体或非法查询参数，得到的是授权错误而不是入参错误', async () => {
-  const opened = openService();
+test('被拒主体发非法请求体或非法查询参数，得到的是授权错误而不是入参错误', async (t) => {
+  const opened = openService(t);
   try {
     // 请求体是数组：读体前就该被拒，错误必须是授权错误。
     await assert.rejects(
@@ -363,8 +364,8 @@ test('被拒主体发非法请求体或非法查询参数，得到的是授权�
   }
 });
 
-test('显式指定不存在的版本抛 READY_CONDITION_VERSION_NOT_FOUND；不给版本仍按最新', async () => {
-  const opened = openService();
+test('显式指定不存在的版本抛 READY_CONDITION_VERSION_NOT_FOUND；不给版本仍按最新', async (t) => {
+  const opened = openService(t);
   try {
     opened.service.registerCondition('app-1', { required: ['a'] }, principal);
     assert.throws(
@@ -390,8 +391,8 @@ test('显式指定不存在的版本抛 READY_CONDITION_VERSION_NOT_FOUND；不�
   }
 });
 
-test('store 层拒收缺原因的 UNCOVERED，零写入', () => {
-  const opened = openService();
+test('store 层拒收缺原因的 UNCOVERED，零写入', (t) => {
+  const opened = openService(t);
   try {
     const store = openReadinessStore(opened.db);
     assert.throws(
@@ -412,8 +413,8 @@ test('store 层拒收缺原因的 UNCOVERED，零写入', () => {
   }
 });
 
-test("条目名先 trim：' a' 与 'a' 同时出现算重复，条目按 trim 后的名字落库", () => {
-  const opened = openService();
+test("条目名先 trim：' a' 与 'a' 同时出现算重复，条目按 trim 后的名字落库", (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.registerCondition('app-1', { required: [' a', 'a'] }, principal),
@@ -432,8 +433,8 @@ test("条目名先 trim：' a' 与 'a' 同时出现算重复，条目按 trim �
   }
 });
 
-test('记观察先校验 Work：不存在的 Work 抛 READY_WORK_NOT_FOUND 且零写入', () => {
-  const opened = openService();
+test('记观察先校验 Work：不存在的 Work 抛 READY_WORK_NOT_FOUND 且零写入', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.recordObservation('work-missing', { item: 'a', state: 'RECEIVED' }, principal),
@@ -445,8 +446,8 @@ test('记观察先校验 Work：不存在的 Work 抛 READY_WORK_NOT_FOUND 且�
   }
 });
 
-test('获准例外的条目必须出现在 required 里，否则抛 READY_CONDITION_EXCEPTION_INVALID', () => {
-  const opened = openService();
+test('获准例外的条目必须出现在 required 里，否则抛 READY_CONDITION_EXCEPTION_INVALID', (t) => {
+  const opened = openService(t);
   try {
     assert.throws(
       () => opened.service.registerCondition(

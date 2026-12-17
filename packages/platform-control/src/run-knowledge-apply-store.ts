@@ -1,7 +1,7 @@
 /** Run 绑定写回与派发消息存在性的裸 SQL（run-knowledge-apply-store）：把异步取到的绑定投影成
  *  记录体 knowledge、按读到的修订号条件推进，并在同一调用里补入派发消息。全部函数收 db 参数，
  *  供 PlatformStore 一行委托；不自带事务——绑定写回与派发消息必须由调用方包在同一事务里。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import type { RunKnowledgeBindingResult, RunKnowledgeRecord } from './service.js';
 import type { RunRecord } from './store.js';
 
@@ -48,7 +48,7 @@ export function knowledgeOfBinding(binding: RunKnowledgeBindingResult): RunKnowl
 }
 
 /** 查派发意图 dispatch-<runId> 是否已存在；只读。 */
-export function outboxDispatchExists(db: DatabaseSync, runId: string): boolean {
+export function outboxDispatchExists(db: PgConnection, runId: string): boolean {
   return db.prepare('SELECT 1 FROM outbox_messages WHERE message_id=?').get(`dispatch-${runId}`) !== undefined;
 }
 
@@ -60,7 +60,7 @@ export function outboxDispatchExists(db: DatabaseSync, runId: string): boolean {
  *    修订号）返回 CONFLICT 且零写入。
  *  副作用：至多一次 runs 行更新与一次派发消息入队（经 enqueueDispatch）。 */
 export function runApplyKnowledge(
-  db: DatabaseSync,
+  db: PgConnection,
   runId: string,
   binding: RunKnowledgeBindingResult,
   now: string,

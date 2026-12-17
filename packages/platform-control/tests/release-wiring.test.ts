@@ -2,9 +2,8 @@
  *  无数据时的空结果。覆盖：admit 成功返回 { verdict, receipt, receiptId } 且回执可按 id 取回；
  *  basisState 空库返回 NONE；invalidate 未知 run 抛既有 DECISION_BASIS_NOT_FOUND；
  *  basisState 空入参抛既有 DECISION_INVALIDATION_INPUT_INVALID；未落回执的 id 返回 undefined。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { ReleaseTierConfig } from '../src/config-autonomy.js';
 import type { Scenario } from '../src/scenarios/scenario-schema.js';
@@ -12,6 +11,8 @@ import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { decisionAuditAppend } from '../src/decision-store.js';
 import { createReleaseWiring, type ReleaseWiring } from '../src/wiring/release-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
@@ -44,15 +45,15 @@ const target = {
 };
 
 /** 内存库 + 回执表与决策审计表；调用方负责 close。 */
-function fixture(): { db: DatabaseSync; wiring: ReleaseWiring } {
-  const db = new DatabaseSync(':memory:');
+function fixture(t: TestContext): { db: PgConnection; wiring: ReleaseWiring } {
+  const db = openFixtureDb(t);
   applyAutonomySchema(db);
   applyDecisionSchema(db);
   return { db, wiring: createReleaseWiring({ db }) };
 }
 
-test('admit 判定成功后才落回执，回执可按 id 取回且字段与判定一致', () => {
-  const { db, wiring } = fixture();
+test('admit 判定成功后才落回执，回执可按 id 取回且字段与判定一致', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const admitted = wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target });
     assert.equal(admitted.verdict.tier, 'A2');
@@ -80,37 +81,38 @@ test('admit 判定成功后才落回执，回执可按 id 取回且字段与判�
     assert.deepEqual(JSON.parse(stored?.document ?? '{}'), admitted.receipt);
     assert.equal(wiring.latestReceipt('app.clinical', '1.2.0', 'sha256:release')?.receiptId, 'receipt-1');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('回执主键重复由存储当场拒绝，判定结论本身不受影响', () => {
-  const { db, wiring } = fixture();
+test('回执主键重复由存储当场拒绝，判定结论本身不受影响', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target });
+    // 用 savepoint 隔离期望失败：主键冲突回滚到保存点，外层事务不残留中止状态，后续查询照常。
     assert.throws(
-      () => wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target }),
+      () => db.transaction(() => wiring.admit({ config: developmentSynthetic, scenario: reviewedScenario, meta, target })),
       (error: unknown) => error instanceof Error && /UNIQUE|PRIMARY/i.test(error.message),
     );
     assert.equal(wiring.receipt('receipt-1')?.receiptId, 'receipt-1');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('空库上 basisState 返回 NONE，未落回执的 id 返回 undefined，不编造数据', () => {
-  const { db, wiring } = fixture();
+test('空库上 basisState 返回 NONE，未落回执的 id 返回 undefined，不编造数据', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     assert.deepEqual(wiring.basisState('run-missing', 'run.dispatch'), { state: 'NONE' });
     assert.equal(wiring.receipt('receipt-missing'), undefined);
     assert.equal(wiring.latestReceipt('app.clinical', '1.2.0', 'sha256:release'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('invalidate 转调既有写口，空入参与未知 run 抛既有错误码', () => {
-  const { db, wiring } = fixture();
+test('invalidate 转调既有写口，空入参与未知 run 抛既有错误码', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     decisionAuditAppend(db, {
       runId: 'run-1',
@@ -154,6 +156,6 @@ test('invalidate 转调既有写口，空入参与未知 run 抛既有错误码'
       isPlatformError('DECISION_BASIS_NOT_FOUND'),
     );
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

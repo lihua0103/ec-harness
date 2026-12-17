@@ -7,7 +7,6 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import {
   PlatformControlService,
   type RunExecutor,
@@ -18,6 +17,7 @@ import type { Principal } from '../src/policy.js';
 import { openCandidateProvenanceStore } from '../src/delivery/candidate-provenance-store.js';
 import type { ProvenanceRecord } from '../src/delivery/candidate-provenance-model.js';
 import { draft } from './helpers.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const operator: Principal = { actorId: 'session:candidate-revisions', kind: 'operator' };
 const supervisor: Principal = { actorId: 'service:candidate-revisions', kind: 'service' };
@@ -108,8 +108,8 @@ const bound = (revision: string): RunFinding => ({
   boundCandidateRevision: revision,
 });
 
-test('revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象', () => {
-  const db = new DatabaseSync(':memory:');
+test('revisionsForRun 按 runId 返回全部登记工件，未登记的 runId 返回空对象', (t) => {
+  const db = openFixtureDb(t);
   try {
     const store = openCandidateProvenanceStore(db);
     store.register('run-1', 'candidate-b.json', recordFor('run-1', 'candidate-b.json'), 'system', '2026-01-01T00:00:00.000Z');
@@ -120,11 +120,11 @@ test('revisionsForRun 按 runId 返回全部登记工件，未登记的 runId �
     // 返回对象冻结：调用方不能顺手改坏它。
     assert.equal(Object.isFrozen(store.revisionsForRun('run-1')), true);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('未注入候选修订来源时，绑定不存在的修订仍成功落库', async () => {
+test('未注入候选修订来源时，绑定不存在的修订仍成功落库', async (t) => {
   const { root, service, work } = await setup(() => [bound('rev-absent')]);
   try {
     const runId = await runOnce(service, work.workId, 'run-0');
@@ -138,7 +138,7 @@ test('未注入候选修订来源时，绑定不存在的修订仍成功落库',
   }
 });
 
-test('注入后绑定已登记修订的发现通过校验并落库', async () => {
+test('注入后绑定已登记修订的发现通过校验并落库', async (t) => {
   const { root, service, work } = await setup(() => [bound('1')]);
   try {
     const store = openCandidateProvenanceStore(service.database);
@@ -158,7 +158,7 @@ test('注入后绑定已登记修订的发现通过校验并落库', async () =>
   }
 });
 
-test('注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库', async () => {
+test('注入后绑定不存在的修订使 Run 以 RUN_FINDING_INVALID 失败且不落库', async (t) => {
   const { root, service, work } = await setup(() => [bound('rev-absent')]);
   try {
     const store = openCandidateProvenanceStore(service.database);

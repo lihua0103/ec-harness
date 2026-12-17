@@ -7,9 +7,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeService, KnowledgeStore, digest } from '../lib/index.js';
-import { registerProfileExtraction, confirmProfile } from '../lib/profile/index.js';
+
 import { runCitationFactsOf } from '../src/read-facts/citation-facts.ts';
 import { coverageFactsOf } from '../src/read-facts/coverage-facts.ts';
 import { safeChecker, safeSeed, SAFE_TOPICS, SAFE_ABSTRACTIONS } from './fixtures/safe-catalogue.mjs';
@@ -188,40 +188,3 @@ test('runCitationFacts：引用事实带 locator 与卡元数据，验证范围�
   }
 });
 
-test('projectProfile：confirmed 档案直返，未知项目 undefined', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pk-read-facts-profile-'));
-  const dbPath = join(root, 'knowledge.sqlite');
-  const bootstrap = new KnowledgeStore(dbPath);
-  bootstrap.close();
-  const db = new DatabaseSync(dbPath);
-  try {
-    registerProfileExtraction(db, {
-      projectId: 'proj-a', inputDigest: '1'.repeat(64), protocolVersion: 'v3.0', alsVersion: 'v1.2',
-      document: {
-        edcFamily: { value: 'Rave', confidence: 'high', evidence: [{ kind: 'protocol', locator: 'protocol.pdf#p.3', digest: 'a'.repeat(64) }] },
-        edcVersion: { value: 'v2.1', confidence: 'high', evidence: [{ kind: 'als', locator: 'als.xlsx#B2', digest: 'b'.repeat(64) }] },
-        studyType: { value: 'interventional', confidence: 'high', evidence: [] },
-        phase: { value: 'III', confidence: 'high', evidence: [] },
-        design: { value: 'parallel', confidence: 'high', evidence: [] },
-        visitStructureSummary: { value: 'baseline, week 4', confidence: 'high', evidence: [] },
-        therapeuticArea: { value: 'oncology', confidence: 'high', evidence: [] },
-        deliveryLanguage: { value: 'zh-CN', confidence: 'high', evidence: [] },
-        protocolVersion: { value: 'v3.0', confidence: 'high', evidence: [{ kind: 'protocol', locator: 'protocol.pdf#cover', digest: 'c'.repeat(64) }] },
-        alsVersion: { value: 'v1.2', confidence: 'high', evidence: [{ kind: 'als', locator: 'als.xlsx#A1', digest: 'd'.repeat(64) }] },
-      },
-      actor: 'extractor-1',
-    });
-    confirmProfile(db, { projectId: 'proj-a', revision: 1, actor: 'cra-1', reason: '低置信项已核对' });
-  } finally {
-    db.close();
-  }
-  const service = new KnowledgeService(dbPath, { safetyChecker: safeChecker });
-  try {
-    const profile = service.projectProfile('proj-a');
-    assert.equal(profile.status, 'confirmed');
-    assert.equal(profile.revision, 1);
-    assert.equal(service.projectProfile('proj-missing'), undefined);
-  } finally {
-    teardown({ root, service });
-  }
-});

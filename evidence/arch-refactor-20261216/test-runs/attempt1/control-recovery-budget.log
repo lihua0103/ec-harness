@@ -1,0 +1,105 @@
+[isolated-pg] run=5e3d9f3d4a43 datadir=D:\ec-isolated-pg\run-5e3d9f3d4a43\data port=40807
+[isolated-pg] command timeout 1800000
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:45.209Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:37:45.714Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"error","event":"knowledge_review.preflight_failed","at":"2026-12-16T01:37:45.806Z","reason":"runner_missing"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:37:46.312Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"error","event":"knowledge_review.preflight_failed","at":"2026-12-16T01:37:46.372Z","reason":"scopes_missing"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:37:47.241Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"error","event":"knowledge_review.preflight_failed","at":"2026-12-16T01:37:47.317Z","reason":"dispatch_loop_missing"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:37:47.940Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+✔ 未配置/预检失败：编排器缺席，知识端桩零消耗 (12407.2344ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:52.975Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:37:52.978Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:37:53.579Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"warn","event":"knowledge_review.poll_failed","at":"2026-12-16T01:37:53.685Z","error":"kn-review@1.0.0"}
+✔ 应用晚注册：注册前 poll 不取案；注册后 poll 真实入队一次，二次不双派，无外部派发 (5792.5133ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:59.349Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:03.138Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:03.142Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:03.577Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:03.669Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:04.184Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:05.001Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T01:38:05.598Z","runId":"df64b62b-3cfd-46cd-b895-3fbaaa7cd35b","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 双实例：getter 按实例取 job，A 开启、B 换 scope/关闭互不串台 (11718.9214ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:10.208Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:10.210Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:11.170Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:11.411Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:12.077Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+[control] knowledge review restore: launches=1
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T01:38:12.649Z","runId":"ebae81ed-8c3a-425e-8b0b-ec8cbfcb1437","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T01:38:13.078Z","runId":"e0e4b283-43f7-4703-8f69-e631bdd554e5","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 启动重建：startControlRuntime 把在飞复盘 Run 的派发标记回灌 registry，重启后同 caseId 不再派发 (7478.5067ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:17.149Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:17.151Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:17.542Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:17.678Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:18.078Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+[control] knowledge review restore: launches=1
+{"level":"info","event":"knowledge_review.restore_settled","at":"2026-12-16T01:38:18.165Z","caseId":"case-1","runId":"c751b98e-c800-42b8-b9df-76de105159b3","status":"NO_REUSABLE"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T01:38:18.648Z","runId":"a448aa67-8ec2-4b0d-b7d0-410d451fc416","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 权威回灌后可 settle：重启回灌 watching，Run SUCCEEDED 且个案离开 PENDING → restore_completed，done 占去重键 (5569.2432ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:22.716Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:22.719Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:23.267Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_review.enabled","at":"2026-12-16T01:38:23.494Z","runner":"kn-review@1.0.0","principal":"service:knowledge-review","scopes":1,"plan":"plan-knowledge-review"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T01:38:24.144Z","database":"ecpknw_40cc06d9f4eddca689af9b3a","storePath":"D:\\project\\company\\ec-clinical-dsh\\.runtime\\dsh-home\\platform\\knowledge.sqlite"}
+[control] knowledge review restore: launches=1
+{"level":"warn","event":"knowledge_review.restore_case_unconfirmed","at":"2026-12-16T01:38:24.263Z","caseId":"case-1","runId":"ebe526ed-b0a5-46d7-bd95-207cf81deda5","status":"PENDING"}
+{"level":"warn","event":"knowledge_review.outcome_read_failed","at":"2026-12-16T01:38:24.829Z","runId":"c751b98e-c800-42b8-b9df-76de105159b3","error":"pg bridge is closed (pg connection rebuilt; retry the idempotent operation)"}
+✔ 权威回灌不误结算：Run SUCCEEDED 但个案仍 PENDING → restore_unconfirmed 落 failed，不重派不建新 Run (6182.0507ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:51.293Z","engine":"postgresql","enabled":false}
+✔ FAILED 且绑定知识的运行终态恰好入队一行；payload 只有标识与摘要（键集合与值形态受限） (19886.3182ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:07.632Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:23.296Z","engine":"postgresql","enabled":false}
+✔ SUCCEEDED 且绑定知识的运行入队 run.succeeded 并经真实 outbox 投递；复盘自身/未绑定不入队 (29955.6428ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:33.082Z","engine":"postgresql","enabled":false}
+✔ CANCELLED 终态不入队（学习个案只来自 FAILED/UNKNOWN） (10097.519ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:38:45.221Z","engine":"postgresql","enabled":false}
+✔ sink 返回 RETRY_REQUIRED → attempts+1 退避；连续失败到预算 → DEAD + 审计；Run 状态不变 (12270.4141ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:39:02.692Z","engine":"postgresql","enabled":false}
+✔ sink 抛错同样退避重试；恢复后事件不丢失 (17391.8903ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:39:19.225Z","engine":"postgresql","enabled":false}
+✔ payload 键集合超出允许集（篡改多出一个键）→ 死信 PAYLOAD_SHAPE_INVALID (18360.9025ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:39:39.110Z","engine":"postgresql","enabled":false}
+✔ sink 返回确切 reason=BUDGET_EXCEEDED → 死信不计 done、不自动重试；审计 reason 固定；正常 PENDING_ANALYSIS 仍完成 (22209.5781ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:39:58.237Z","engine":"postgresql","enabled":false}
+✔ BUDGET_EXCEEDED 死信走 CAS：结算前租约被接管（claim_token 失配）→ 不冒认死信、STALE_CLAIM 审计、不自动重试 (16552.4528ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:40:17.762Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:40:20.718Z","engine":"postgresql","enabled":false}
+✔ 服务重启后 DONE 事件不复活、队列无重复行 (19402.9455ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:36.758Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:37.868Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:39.359Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:40.395Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:41.714Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:42.976Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:44.295Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:45.305Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:46.377Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:47.682Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:49.197Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:50.306Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:51.459Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:52.877Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:54.173Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:55.627Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:57.514Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T01:37:58.944Z","engine":"postgresql","enabled":true}
+✔ across 13 rounds on the fixed slot schema, writes never survive into the next round (18086.4771ms)
+✔ a round that throws after writing rolls everything back and passes the exception through (2694.1039ms)
+✔ async callbacks are rejected outright before the rollback sentinel fires (1519.7984ms)
+✔ reconnect inside the rollback transaction is refused fail-closed and the same-transaction write still rolls back with the example (3253.5644ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 170820.4444
+[isolated-pg] host lease released run=5e3d9f3d4a43
+[isolated-pg] cleanup outcome=removed run=5e3d9f3d4a43
+EXIT=0

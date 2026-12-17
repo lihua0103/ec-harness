@@ -4,7 +4,7 @@
  *  - 租约续期 / 状态推进用 `UPDATE ... WHERE 原值 RETURNING` 判行数（CAS）；
  *  - TEXT 时间列与 SQLite 同为一律 ISO 串，比较仍按字典序。
  */
-import { canonical } from '../../store.js';
+import { canonical } from '../../canonical.js';
 import type {
   AttemptState, InteractionRecord, LaunchAttempt, ProjectLedgerEntry, ProjectLedgerRecord,
   ProjectLedgerState, ReviewRecord, RunRecord,

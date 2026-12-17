@@ -1,16 +1,16 @@
 /** STG-05：写切换前排空在途 Run 并暂停调度器；回退窗口的 30 天默认值与关闭判据。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { drainAndPause } from '../src/bootstrap.js';
 import type { StartupFenceRun } from '../src/recovery/startup-fence.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   closeRollbackWindow,
   openRollbackWindow,
   rollbackWindowOf,
 } from '../src/cutover/rollback-window.js';
 
-test('drainAndPause stops the scheduler and marks the remaining in-flight run UNKNOWN via the existing disposal', async () => {
+test('drainAndPause stops the scheduler and marks the remaining in-flight run UNKNOWN via the existing disposal', async (t) => {
   // 1 条 RUNNING + 1 条 SUCCEEDED（终态）：只有在途的 RUNNING 参与排空，终态 Run 不计数。
   const runs: StartupFenceRun[] = [
     { runId: 'run-running', state: 'RUNNING', revision: 2 },
@@ -37,8 +37,8 @@ test('drainAndPause stops the scheduler and marks the remaining in-flight run UN
   assert.equal(runs[1].state, 'SUCCEEDED', '已到终态的 Run 不被改写');
 });
 
-test('rollback window: 30-day default, closing refused until due and criteria met, then closes', () => {
-  const db = new DatabaseSync(':memory:');
+test('rollback window: 30-day default, closing refused until due and criteria met, then closes', (t) => {
+  const db = openFixtureDb(t);
   try {
     const openedAt = '2026-01-01T00:00:00.000Z';
     const window = openRollbackWindow(db, openedAt);
@@ -81,6 +81,6 @@ test('rollback window: 30-day default, closing refused until due and criteria me
     // 已开启的窗口幂等：再次 open 不移动 opened_at/closes_at。
     assert.equal(openRollbackWindow(db, '2026-03-01T00:00:00.000Z').openedAt, openedAt);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

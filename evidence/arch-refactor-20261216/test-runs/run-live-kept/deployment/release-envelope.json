@@ -1,0 +1,123 @@
+{
+  "envelopeVersion": "1",
+  "source": {
+    "engine": {
+      "checkout": "deepseek-harness-git",
+      "commit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+      "package": "@deepseek-ai/dsh-root",
+      "version": "0.3.0-rc.1"
+    },
+    "packages": [
+      {
+        "name": "@deepseek-ai/dsh-base",
+        "version": "0.3.0-rc.1"
+      },
+      {
+        "name": "@deepseek-ai/dsh-sdk-app",
+        "version": "0.3.0-rc.1"
+      }
+    ],
+    "generator": {
+      "script": "scripts/workbench-deployment.cjs",
+      "inputs": {
+        "managed": true,
+        "developmentDouble": true,
+        "profile": "dsh-profile-worker",
+        "plugins": [
+          "dm-dvp:@ec-clinical/dsh-dm-dvp@0.3.31",
+          "dm-listing:@ec-clinical/dsh-dm-listing@0.2.12",
+          "dm-participants:@ec-clinical/dsh-dm-participants@0.1.10",
+          "dm-viz:@ec-clinical/dsh-dm-viz@0.1.10",
+          "edc-build:@ec-clinical/dsh-edc-build@0.1.0"
+        ],
+        "provider": "zai-coding-cn",
+        "model": "glm-5.3-flash",
+        "defaultSelectionId": "model.glm-5.3-flash",
+        "envAllowlist": [
+          "PATH",
+          "HOME",
+          "USERPROFILE",
+          "SYSTEMROOT",
+          "TEMP",
+          "TMP",
+          "TMPDIR",
+          "LANG",
+          "LC_ALL",
+          "ZAI_CODING_CN_API_KEY",
+          "WM_BRIDGE_API_KEY"
+        ]
+      }
+    },
+    "developmentDouble": true,
+    "digest": "490e269687ffcc29c8678bc47387e500d560db8b24109ee22b51b530d6668c74"
+  },
+  "effective": {
+    "profile": "dsh-profile-worker",
+    "runtimeBundleDigest": "e3bff6659568e4aa5ce646439dd10fa13f4e013d230b486d6325995374761be2",
+    "bundles": [
+      "@deepseek-ai/dsh-base",
+      "@deepseek-ai/dsh-sdk-app",
+      "@ec-clinical/platform-knowledge",
+      "@ec-clinical/dsh-dm-listing",
+      "@ec-clinical/dsh-dm-dvp",
+      "@ec-clinical/dsh-dm-viz"
+    ],
+    "patches": [
+      {
+        "id": "profile-cordis",
+        "digest": "6ece50afbf7d719806bbea5329ec720fb9b00d04a61614e230db3d13db561c0c"
+      },
+      {
+        "id": "model-route",
+        "digest": "56414758bae0eb8c632a58c92405fb63e600242de39921277ae86ac853a6d040"
+      }
+    ],
+    "overlays": [],
+    "sdk": {
+      "client": "@deepseek-ai/dsh-sdk-client",
+      "version": "0.3.0-rc.1"
+    },
+    "dependencies": {
+      "lock": {
+        "id": "profiles/worker/pnpm-lock.yaml",
+        "digest": "70d3a5977a9376e76df41c423bdb4bcfca0d21c885d80de7c3786d878d19d3b0"
+      }
+    },
+    "plugins": [
+      {
+        "packageId": "@ec-clinical/dsh-dm-dvp@0.3.31",
+        "lib": "4ee9dd9a7a61c38b9272e5c7aa1574b01941a5dfdfd2f5acc666e6a66c0c286f"
+      },
+      {
+        "packageId": "@ec-clinical/dsh-dm-listing@0.2.12",
+        "lib": "bcf802da755f61ad96bc171014273a717e94a791b78de7306a9e7567412335f9"
+      },
+      {
+        "packageId": "@ec-clinical/dsh-dm-participants@0.1.10",
+        "lib": "2f4d978098fa9c823b1ad60ca7f1b994ecb951339daffcbead925bd628335565"
+      },
+      {
+        "packageId": "@ec-clinical/dsh-dm-viz@0.1.10",
+        "lib": "fb89fabe6637fd9c48f1501f5a4f09d927e75d921c2d0c922c125e1208410cb5"
+      },
+      {
+        "packageId": "@ec-clinical/dsh-edc-build@0.1.0",
+        "lib": "5c4a00ad1f1dfdbd297eebfd2f0652c136b5ff074d5720abd282ec5b3b12b815"
+      }
+    ],
+    "model": {
+      "defaultSelectionId": "model.glm-5.3-flash",
+      "routes": [
+        {
+          "provider": "zai-coding-cn",
+          "model": "glm-5.3-flash",
+          "baseURL": "https://open.bigmodel.cn/api/anthropic",
+          "apiKeyEnv": "ZAI_CODING_CN_API_KEY",
+          "adapter": "pi-ai",
+          "adapterVersion": "0.3.0-rc.1"
+        }
+      ]
+    },
+    "digest": "c1062c1dbfcf53f6db4a13d30effdc715b7be57e3a878687929deb1f92b00e16"
+  }
+}

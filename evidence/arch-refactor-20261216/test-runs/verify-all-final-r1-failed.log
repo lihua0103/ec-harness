@@ -1,0 +1,1500 @@
+[isolated-pg] run=b9a23a14f5e4 datadir=D:\ec-isolated-pg\run-b9a23a14f5e4\data port=27842
+== START @ec-clinical/platform-control (npm run verify) ==
+== START @ec-clinical/platform-identity (npm run verify) ==
+== START @ec-clinical/platform-knowledge (npm run verify) ==
+== START @ec-clinical/platform-runtime (npm run verify) ==
+== START @ec-clinical/platform-viz (npm run verify) ==
+== START @ec-clinical/platform-workbench (npm run verify) ==
+== START storage contract judge self-test ==
+== DONE storage contract judge self-test (exit 0, 0m00s) ==
+✔ 参考与现状都是 PASS：终态 PASS，无参考结果需更新提示 (2.6855ms)
+✔ 参考 PASS 现在 GAP（GAP 已登记）：FAIL，note 写明参考为 PASS (0.3529ms)
+✔ GAP 未登记：FAIL，note 指明 gaps 文件 (0.2293ms)
+✔ GAP 已登记且参考一致：终态 GAP (0.4899ms)
+✔ 参考 GAP 现在 PASS：终态 PASS，note 与 hints 提示参考结果需更新 (0.374ms)
+✔ 适配器回 ERROR：FAIL，note 携带 observed 摘要 (0.193ms)
+✔ 回执缺一条合同：缺的那条 FAIL，其余不受影响 (0.1585ms)
+✔ 回执带清单外 id：附加一条 FAIL，不掩盖其余判定 (0.1644ms)
+✔ 非法状态（NOT_RUN/拼错/缺字段）：一律 FAIL，note 写 非法状态 <值> (0.2306ms)
+✔ 合成 NOT_RUN 且已有参考结果：整组 FAIL，防止已冻结适配器静默退回 (0.4558ms)
+✔ 合成 NOT_RUN 且无参考结果（PG 等未接入适配器）：保持 NOT_RUN (0.1811ms)
+✔ 适配器崩溃（executed=false 且无行）：清单内全部 FAIL 缺少结果 (0.1611ms)
+✔ 合同清单缺失：无参考时原样透传，有参考时合成行判 FAIL (0.1671ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 191.3608
+== START storage contract RLS registry self-test ==
+== DONE storage contract RLS registry self-test (exit 1, 0m00s) ==
+✔ TABLE_UNREGISTERED：库里有表没登记 → 违例 (1.3596ms)
+✔ ENTRY_STALE：登记了库里不存在的表 → 违例 (0.1961ms)
+✔ ENABLED_WITHOUT_NEGATIVE_TEST：启用行级安全但负测清单为空 → 违例 (0.1699ms)
+✔ DISABLED_WITHOUT_REASON：未启用行级安全且没写原因 → 违例 (0.1315ms)
+✔ NEGATIVE_TEST_FILE_MISSING：负测清单里的文件不存在 → 违例 (0.3613ms)
+✔ NEGATIVE_TEST_PATH_INVALID：绝对路径或跳出仓库根的负测路径 → 违例（防止填假路径） (1.2364ms)
+✔ DUPLICATE_ENTRY：同一表名登记多条 → 一条违例 (0.1381ms)
+✔ ENTRY_INVALID：条目缺字段（table 缺失 / rls 非布尔）→ 违例 (0.1377ms)
+✔ 登记齐全且条目合法 → ok=true 无违例（含 rls=true 且负测文件存在的形态） (0.3393ms)
+✖ 静态对账：控制面登记表与源码 CREATE TABLE 一一对应（双向） (2.2605ms)
+✔ 静态对账：知识库登记表与源码 CREATE TABLE 一一对应（双向） (0.2096ms)
+✖ 静态对账：PG DDL 里启用 RLS 的表（control）必须登记为 rls=true（双向） (1.0834ms)
+✔ 负测路径齐备：control 每个 rls=true 条目都有仓库内负测文件 (4.4354ms)
+✔ 静态对账：PG DDL 里启用 RLS 的表（knowledge）必须登记为 rls=true（双向） (0.6228ms)
+✔ 负测路径齐备：knowledge 每个 rls=true 条目都有仓库内负测文件 (3.0657ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 13
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 308.1751
+
+✖ failing tests:
+
+test at scripts\storage-contract\rls\registry.test.mjs:184:1
+✖ 静态对账：控制面登记表与源码 CREATE TABLE 一一对应（双向） (2.2605ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      'app_default_releases',
+      'app_releases',
+      'artifact_provenance',
+      'asset_catalog',
+  ...
+      'decision_policy',
+  -   'defect_ledger',
+      'defect_patterns',
+      'delivery_fact_records',
+      'delivery_facts',
+      'delivery_packages',
+      'delivery_reviews',
+  ...
+      'ready_conditions',
+  -   'recall_requests',
+      'recovery_fence',
+      'recovery_fence_events',
+      'region_data_authority',
+      'region_replica_grant',
+      'region_topology',
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/scripts/storage-contract/rls/registry.test.mjs:185:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [
+      'app_default_releases',                'app_releases',               'artifact_provenance',
+      'asset_catalog',                       'asset_impact_actions',       'audit_events',
+      'autonomy_audit_events',               'autonomy_overrides',         'autonomy_relaxations',
+      'command_outbox_idempotency_unknowns', 'consult_conclusions',        'context_budgets',
+      'deadlock_arbitrations',               'decision_audit',             'decision_packages',
+      'decision_policies',                   'decision_policy',            'defect_patterns',
+      'delivery_fact_records',               'delivery_facts',             'delivery_packages',
+      'delivery_reviews',                    'dispatch_claims',            'evaluation_runs',
+      'evaluation_sets',                     'execution_domains',          'external_handoffs',
+      'fault_catalog',                       'finding_answers',            'formation_declaration',
+      'formation_handoffs',                  'formation_step_attempts',    'formation_step_claims',
+      'formation_steps',                     'formations',                 'global_stop',
+      'governed_session_subjects',           'idempotency_records',        'identity_blocker_state',
+      'input_baselines',                     'integration_connectors',     'integration_write_ledger',
+      'isolation_evidence',                  'issue_ledgers',              'knowledge_bindings',
+      'knowledge_capture_outbox',            'knowledge_usage_outbox',     'launch_attempts',
+      'launch_exit_evidence',                'learning_episodes',          'membership_channel_events',
+      'model_approvals',                     'model_catalog',              'model_health',
+      'model_preferences',                   'orchestration_plans',        'outbox_messages',
+      'peer_review_runs',                    'project_experience_ledgers', 'project_profile',
+      'project_profile_center_bindings',     'project_workspaces',         'projects',
+      'quota_policy',                        'quota_usage',                'readiness_observations',
+      'ready_conditions',                    'recovery_fence',             'recovery_fence_events',
+      'region_data_authority',               'region_replica_grant',       'region_topology',
+      'relay_handoffs',                      'release_approvals',          'release_compat_window',
+      'release_default_pointer',             'release_rollout_plan',       'release_tier_receipts',
+      'release_withdrawals',                 'restore_drills',             'retention_policies',
+      'revision_verifications',              'role_evaluation_runs',       'role_evaluation_sets',
+      'role_model_routing',                  'rollback_window',            'run_artifacts',
+      'run_clinical_judgments',              'run_command_outbox',         'run_context_summaries',
+      'run_corrections',                     'run_events',                 'run_findings',
+      'run_inputs',                          'run_interactions',           'run_read_receipts',
+      'runs',                                'scenario_catalog',           'slo_targets',
+      'spawn_permits',
+      ... 19 more items
+    ],
+    expected: [
+      'app_default_releases',                'app_releases',                    'artifact_provenance',
+      'asset_catalog',                       'asset_impact_actions',            'audit_events',
+      'autonomy_audit_events',               'autonomy_overrides',              'autonomy_relaxations',
+      'command_outbox_idempotency_unknowns', 'consult_conclusions',             'context_budgets',
+      'deadlock_arbitrations',               'decision_audit',                  'decision_packages',
+      'decision_policies',                   'decision_policy',                 'defect_ledger',
+      'defect_patterns',                     'delivery_fact_records',           'delivery_facts',
+      'delivery_packages',                   'delivery_reviews',                'dispatch_claims',
+      'evaluation_runs',                     'evaluation_sets',                 'execution_domains',
+      'external_handoffs',                   'fault_catalog',                   'finding_answers',
+      'formation_declaration',               'formation_handoffs',              'formation_step_attempts',
+      'formation_step_claims',               'formation_steps',                 'formations',
+      'global_stop',                         'governed_session_subjects',       'idempotency_records',
+      'identity_blocker_state',              'input_baselines',                 'integration_connectors',
+      'integration_write_ledger',            'isolation_evidence',              'issue_ledgers',
+      'knowledge_bindings',                  'knowledge_capture_outbox',        'knowledge_usage_outbox',
+      'launch_attempts',                     'launch_exit_evidence',            'learning_episodes',
+      'membership_channel_events',           'model_approvals',                 'model_catalog',
+      'model_health',                        'model_preferences',               'orchestration_plans',
+      'outbox_messages',                     'peer_review_runs',                'project_experience_ledgers',
+      'project_profile',                     'project_profile_center_bindings', 'project_workspaces',
+      'projects',                            'quota_policy',                    'quota_usage',
+      'readiness_observations',              'ready_conditions',                'recall_requests',
+      'recovery_fence',                      'recovery_fence_events',           'region_data_authority',
+      'region_replica_grant',                'region_topology',                 'relay_handoffs',
+      'release_approvals',                   'release_compat_window',           'release_default_pointer',
+      'release_rollout_plan',                'release_tier_receipts',           'release_withdrawals',
+      'restore_drills',                      'retention_policies',              'revision_verifications',
+      'role_evaluation_runs',                'role_evaluation_sets',            'role_model_routing',
+      'rollback_window',                     'run_artifacts',                   'run_clinical_judgments',
+      'run_command_outbox',                  'run_context_summaries',           'run_corrections',
+      'run_events',                          'run_findings',                    'run_inputs',
+      'run_interactions',                    'run_read_receipts',               'runs',
+      'scenario_catalog',
+      ... 21 more items
+    ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at scripts\storage-contract\rls\registry.test.mjs:205:3
+✖ 静态对账：PG DDL 里启用 RLS 的表（control）必须登记为 rls=true（双向） (1.0834ms)
+  AssertionError [ERR_ASSERTION]: control：PG DDL 已启用 RLS 但登记表未标 rls=true 的表（新增表漏登记即失败）
+  + actual - expected
+  
+  + [
+  +   'recall_requests',
+  +   'run_command_outbox'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///D:/project/company/ec-clinical-dsh/scripts/storage-contract/rls/registry.test.mjs:211:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ 'recall_requests', 'run_command_outbox' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+== START engine-agnostic storage contract suite (STG-02) ==
+== DONE @ec-clinical/platform-identity (exit 0, 0m23s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 verify
+> npm run typecheck && npm run test && npm run build
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 test
+> tsx --test tests/*.test.ts
+
+✔ refuses to issue a permit with fewer than two distinct signers (1.9158ms)
+✔ refuses to issue with an inverted validity window or an empty scope (0.2581ms)
+✔ admits when the permit is live and all seven gates carry valid evidence (1.2576ms)
+✔ rejects with ADMISSION_EVIDENCE_MISSING when one gate has no evidence (0.3883ms)
+✔ rejects with ADMISSION_EVIDENCE_MISSING when an evidenceRef is empty (0.1976ms)
+✔ treats evidence dated in the future as missing (0.1864ms)
+✔ rejects with ADMISSION_GATE_FAILED when a gate is marked not passed (0.1583ms)
+✔ rejects with ADMISSION_GRANT_EXPIRED once the permit window has passed (0.1707ms)
+✔ rejects with ADMISSION_GRANT_REVOKED after the permit is revoked (0.362ms)
+✔ rejects with ADMISSION_SCOPE_MISMATCH when the tenant is outside the scope (0.2162ms)
+✔ rejects with ADMISSION_NO_GRANT when no permit is registered (0.1345ms)
+✔ picks the live permit when several are registered (0.2064ms)
+✔ findValid returns the live permit and undefined once revoked (0.2099ms)
+✔ DP05: a valid signed assertion yields a principal and roles from the signed payload only (18.0828ms)
+✔ DP05: tampered fields, an unknown key, a wrong audience and a bad signature are refused (2.3928ms)
+✔ DP05: the clock window honours a bounded tolerance and refuses an over-long lifetime (1.9207ms)
+✔ DP05: one assertion id is accepted once; a replay guard failure is an error, not an allow (2.0348ms)
+✔ DP05: a revoked assertion never yields a principal, and an unavailable revocation source blocks (7.886ms)
+✔ DP05: malformed envelopes are rejected before signature work (0.746ms)
+✔ DP05: the in-memory replay guard prunes expired ids and refuses capacity pressure (0.3417ms)
+✔ IDN-02: a valid trusted assertion verifies and carries tenant and post (1.862ms)
+✔ IDN-02: a missing assertion is refused and never becomes a local identity (1.1516ms)
+✔ IDN-02: local-identity substitutes are rejected without any fallback principal (0.2194ms)
+✔ IDN-02: untrusted issuer, wrong audience, expired and not-yet-valid are each refused (0.3442ms)
+✔ IDN-03: the next access after revocation is refused, earlier access is untouched (0.9199ms)
+✔ IDN-03: replayed bindings, queued requests and cache hits draw nothing after revocation (0.2809ms)
+✔ IDN-03: an in-flight run stops after its current step, seals artifacts, releases nothing (0.1819ms)
+✔ IDN-03: the revocation history stays readable and cannot be written back (0.1875ms)
+✔ ENT-01: tenant registration refuses to default any of the six required fields (0.76ms)
+✔ ENT-01: every lifecycle change bumps the version and records responsible and reason (0.5668ms)
+✔ ENT-01/PRJ-09: keys are tenant-scoped and external-id rebinds keep history queryable (0.3818ms)
+✔ PRJ-10: re-registering a workspace keeps historical Work ownership in place (0.3746ms)
+✔ IDN-05: each operation class admits its granted post and refuses a non-granted post (0.3811ms)
+✔ I01: malformed, not-yet-valid and expired assertions never yield a principal (1.9387ms)
+✔ I04: the principal comes from the assertion subject, never from a caller-supplied actor (0.2325ms)
+✔ I05: a worker service principal is run-scoped and distinct from any operator (0.2409ms)
+✔ I02: non-members, other orgs and missing grants are denied without leaking locations (1.353ms)
+✔ I03: revoking membership or grant takes effect on the next resolution (0.3089ms)
+✔ membership and grant expiry are enforced, and service principals get no project access (0.2877ms)
+✔ grants are validated on entry and returned as copies callers cannot mutate (0.2474ms)
+✔ issuer: a fresh assertion verifies as-is and yields the signed principal (11.3046ms)
+✔ issuer: an assertion for another audience is refused (1.0238ms)
+✔ issuer: an expired assertion is refused (0.447ms)
+✔ issuer: a tampered payload no longer matches the signature (1.523ms)
+✔ issuer: an untrusted keyId is refused before any signature work matters (0.565ms)
+✔ IDN-01: a well-formed deployment mapping parses unchanged (2.0594ms)
+✔ IDN-01: parser rejects non-object values and missing required fields (0.6163ms)
+✔ IDN-01: parser rejects wrong schema and non-transitional documents (0.1405ms)
+✔ IDN-01: parser rejects a missing or non-ISO expiry date (0.3827ms)
+✔ IDN-01: parser rejects empty or duplicated post ids (0.5309ms)
+✔ IDN-01: parser rejects empty holder lists, empty names and duplicates (0.2716ms)
+✔ IDN-01: before expiry the mapping resolves the incumbents as transitional (0.2487ms)
+✔ IDN-01: after expiry resolution refuses instead of routing automatically (0.1223ms)
+✔ IDN-01: a post outside the mapping is unknown, not empty (0.1661ms)
+✔ IDN-01: an enterprise source answers verbatim with transitional false (0.2962ms)
+✔ IDN-01: an expired mapping produces no directory entries for automatic routing (0.1895ms)
+✔ IDN-01: days remaining rounds up and clamps to zero after expiry (0.1751ms)
+✔ revocation source: refresh snapshots the list; assertionId and subject/org hits revoke (55.1769ms)
+✔ revocation source: no snapshot or a stale snapshot is unreachable, never "not revoked" (1.0414ms)
+✔ revocation source: a failed refresh keeps the previous snapshot untouched (1.1133ms)
+✔ revocation source: refresh GETs the endpoint; concurrent refreshes share one flight (174.3255ms)
+✔ accepts a trusted, in-window service presentation and passes subject and delegation through (9.2389ms)
+✔ rejects with SERVICE_SUBJECT_UNTRUSTED when the service is not a trusted upstream (0.2321ms)
+✔ rejects with SERVICE_AUDIENCE_MISMATCH when the audience differs from the entry audience (0.1583ms)
+✔ rejects with SERVICE_PURPOSE_NOT_GRANTED when the credential does not grant the purpose (0.1524ms)
+✔ rejects with SERVICE_PURPOSE_NOT_ACCEPTED when the entry does not accept the purpose (0.1348ms)
+✔ rejects with SERVICE_TIME_INVALID when an instant cannot be parsed (0.1988ms)
+✔ rejects with SERVICE_TIME_INVALID when the request falls outside the window (0.1606ms)
+✔ rejects with SERVICE_DELEGATION_SUBJECT_MISSING when there is no delegation (0.1567ms)
+✔ rejects with SERVICE_DELEGATION_SUBJECT_MISSING when the delegation subject is blank (0.208ms)
+✔ accepts at exactly notBefore and at exactly notAfter (0.2972ms)
+✔ reports SERVICE_SUBJECT_UNTRUSTED before the audience check (0.1184ms)
+✔ isServiceCredentialExpiring is true only inside the window and within the horizon (0.1261ms)
+✔ isServiceCredentialExpiring is false for an unparseable instant (0.0796ms)
+✔ does not modify its inputs (0.1423ms)
+✔ D09: a valid signed assertion on the authorization header yields its principal (11.0724ms)
+✔ D09 N-04: a missing assertion is refused unless an explicit development double is configured (0.6868ms)
+✔ D09 N-04: malformed envelopes and wrong schemes are refused before signature work (0.3108ms)
+✔ D09 N-04/N-05/N-06/N-07: forged, expired, wrong-audience, untrusted and replayed assertions are refused (2.3985ms)
+✔ D09 N-09: a revoked subject or an unavailable revocation source blocks (never falls back) (2.0156ms)
+✔ D09 P12: enterprise resolution demands the full verifier and forbids a development double or test directory (0.9388ms)
+✔ D09 F11: local-operator requires an explicit development double (no implicit fixed principal) (0.2501ms)
+ℹ tests 82
+ℹ suites 0
+ℹ pass 82
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2998.3654
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-identity@0.1.0 build
+> node build.mjs
+
+Platform identity bundle built.
+== START @ec-clinical/platform-workbook (npm run verify) ==
+== DONE @ec-clinical/platform-runtime (exit 0, 0m29s) ==
+✔ FAL-04: injection samples in input text are detected by rule (0.4771ms)
+✔ FAL-04: quarantined text no longer contains the matched fragments and rescans clean (0.2298ms)
+✔ FAL-04: clean text has no hits (0.119ms)
+✔ FAL-04: a tool outside the role surface is rejected with audit fields; inside is allowed (0.3009ms)
+✔ FAL-12: gateway errors back off exponentially and cap at maxDelayMs (0.2211ms)
+✔ FAL-12: exceeding the retry budget fails as retryable MODEL_GATEWAY_UNAVAILABLE (0.0956ms)
+✔ FAL-12: switching models without an explicit designation is rejected (0.2427ms)
+✔ a well-formed plan passes validation and every completion condition has a named adjudicator (3.4592ms)
+✔ R07: an unregistered predicate is rejected before dispatch (0.5229ms)
+✔ R07: removing the required review predicate is rejected (0.257ms)
+✔ R07: replacing machine verification with model self-report is rejected (0.3659ms)
+✔ a role outside the allowed range is rejected (0.1912ms)
+✔ a nonexistent role is rejected even when the range lists it (0.1985ms)
+✔ a plan budget beyond the scenario cap is rejected (0.3079ms)
+✔ a per-step budget beyond the plan budget is rejected (0.2568ms)
+✔ a dependency cycle is rejected (0.2843ms)
+✔ a dependency pointing at a missing step is rejected (0.2961ms)
+✔ parseOrchestrationPlan rejects unknown keys, bad versions and duplicate step ids (1.8132ms)
+✔ a revision without the current version reference is rejected (0.436ms)
+✔ a revision without trigger observation or change reason is rejected (0.386ms)
+✔ touching a started step is rejected (0.6032ms)
+✔ a valid revision bumps the version, points back at the parent and leaves the old plan untouched (0.5167ms)
+✔ an invalid reissue is allowed once and hits the reissue limit at two (0.3257ms)
+✔ oversized documents and oversized single lines are segmented under the segment strategy (0.5385ms)
+✔ the extract strategy switches to an extraction tool instead of reading everything (0.1986ms)
+✔ a compressed summary missing any mandatory item is rejected (0.6205ms)
+✔ 字段来源明确：给第一个获准抽取工具核验 (2.2051ms)
+✔ 别名冲突：允许数据库设计师时给出核对依据加会诊 (0.2513ms)
+✔ 别名冲突：无数据库设计师时只提出核对依据 (0.127ms)
+✔ 来源未知：待补证，不给出任何工具或会诊 (0.0978ms)
+✔ 字段来源明确但没有获准抽取工具：落待补证 (0.1239ms)
+✔ 待补证建议不含工具或会诊字段 (0.1529ms)
+✔ 解析三种合法建议 (0.8649ms)
+✔ kind 与 target 不对应：抛 PROPOSAL_INVALID (0.7263ms)
+✔ 缺理由或缺预期观察：抛 PROPOSAL_INVALID (0.2835ms)
+✔ 未知键：抛 PROPOSAL_INVALID (0.304ms)
+✔ 空对象与非法修订号：抛 PROPOSAL_INVALID (0.201ms)
+✔ 全部合规：接受 (0.4545ms)
+✔ 计划修订过期：PROPOSAL_PLAN_REVISION_STALE (0.1462ms)
+✔ 证据引用为空：PROPOSAL_EVIDENCE_MISSING（臆测不得替代操作） (0.123ms)
+✔ 证据引用不存在：PROPOSAL_EVIDENCE_MISSING (0.1062ms)
+✔ 工具不在授权范围：PROPOSAL_TOOL_OUT_OF_SCOPE (0.1032ms)
+✔ 会诊角色不允许：PROPOSAL_CONSULT_ROLE_NOT_ALLOWED (0.0906ms)
+✔ 工具调用到场景上限：PROPOSAL_CAP_EXCEEDED (0.0955ms)
+✔ 会诊次数到场景上限：PROPOSAL_CAP_EXCEEDED (0.086ms)
+✔ token 预算用尽：PROPOSAL_BUDGET_EXCEEDED (0.0752ms)
+✔ 次数未到上限但只剩一次额度：接受 (0.1098ms)
+✔ capability resolution is deterministic regardless of provider order (20.5896ms)
+✔ missing, conflicting, cyclic and version-mismatched providers fail at release time (14.3984ms)
+✔ v2 identity fixes descriptor and contract facts; a missing view is recorded as explicit null (1.7632ms)
+✔ plan contract formats are mutually exclusive at verification (5.4398ms)
+✔ three independent version axes assemble and each moves the plan identity (0.6139ms)
+✔ 同一任务在三个档位下的记录互不相等，自治档位与并发随档位调整 (2.1815ms)
+✔ 档位未知时按初阶最保守处理并如实标未知 (0.2559ms)
+✔ 初阶要求独立复核、缺复核记缺口；场景有复核或资深不要求则无缺口 (0.1591ms)
+✔ 场景并发不是不小于 1 的整数即拒绝 (0.6474ms)
+✔ 自治档位封顶按顺序表下标取较小者 (0.172ms)
+✔ 部署策略可按档覆盖默认调整 (0.1913ms)
+✔ 判定结果与默认策略均深冻结不可变 (0.1334ms)
+✔ 分母未知：不显示百分比、比例为 null、就绪为假 (1.9437ms)
+✔ 分母已知：给出应收率与已查率并显示百分比 (0.1989ms)
+✔ 就绪条件带版本并出现在报告中 (0.1309ms)
+✔ 必需项不在未覆盖清单即视为满足 (0.1689ms)
+✔ 未覆盖又无例外：进入 unmet 并带原因，就绪为假 (0.3332ms)
+✔ 获准例外生效：未覆盖但已获准的必需项不阻塞就绪 (0.1603ms)
+✔ 分母已知但非正数：不显示百分比、比例为 null，分母仍算已知 (0.1301ms)
+✔ 头部租户突发占满队列时撤回仍入队，并在派发顺序上先于普通任务 (3.7147ms)
+✔ 降额（并发上限=1）时撤回优先于普通任务 (0.3449ms)
+✔ 连续 3 轮突发下撤回不被普通任务饿死 (44.5724ms)
+✔ 没有撤回待办时预留槽不改变普通公平性：开关两种策略结果一致 (0.4405ms)
+✔ 关闭 reserveRecallSlot 后撤回按普通条目排队，不插队 (0.8155ms)
+✔ reserveRecallSlot 非布尔值抛 FAIR_QUEUE_POLICY_INVALID (2.0091ms)
+✔ 撤回通道经 delivery 入口导出：降额时入队即转成召回条目并优先派发 (0.7092ms)
+✔ 按程序引用命中：只列程序一致的交付物，matchedBy 记命中的程序引用 (3.7129ms)
+✔ 按规则引用命中：缺陷规则与交付物规则列表相交即受影响 (0.3879ms)
+✔ 按环境版本命中：环境版本一致即受影响 (0.236ms)
+✔ 缺陷给了某类引用而交付物该类无事实：交付 id 进 unknown，不猜测 (0.1795ms)
+✔ 交付物命中一类但另一类无事实：既受影响也进 unknown (0.2389ms)
+✔ 已撤回的交付物命中后仍列出且 alreadyWithdrawn 为 true (0.2424ms)
+✔ 多交付物的接收对象与受影响 Run 去重并按字典序排序 (0.1814ms)
+✔ 缺陷三类引用全空抛 RECALL_DEFECT_REF_EMPTY (0.6059ms)
+✔ 构建召回影响不改入参 (0.4618ms)
+✔ 程序与环境版本两侧带首尾空白仍判为命中，matchedBy 记去空白后的引用 (12.3703ms)
+✔ 规则引用重复给出只记一次命中，保持首次出现顺序 (0.3821ms)
+✔ each missing settlement fact maps to exactly its own gap (19.0212ms)
+✔ a present but non-recomputable artifact manifest is still a gap (0.2251ms)
+✔ complete evidence settles FAILED automatically with the reconciled audit code (0.3306ms)
+✔ cancelRequested settles CANCELLED with the same audit code (0.2234ms)
+✔ redispatch is always none, whether settling automatically or escalating (0.2232ms)
+✔ insufficient evidence stays UNKNOWN with the full gap list (0.1999ms)
+✔ human decision cites exit reference and manifest digest with a gap-naming reason (0.2583ms)
+✔ with no evidence refs at all the human decision cites an empty list (0.1528ms)
+✔ only UNKNOWN may be reconciled (0.8378ms)
+✔ 代次只增不减：每轮完整恢复推进一代，非 SERVING 不可再次开始 (1.9047ms)
+✔ 代次必须为非负整数 (0.2719ms)
+✔ 未全部确认栅栏不能恢复服务；未知写入口被拒 (0.2988ms)
+✔ 外部结果未知不能恢复服务，核对完成且未知事项为零才恢复 (0.2247ms)
+✔ 旧代次回执只供对账，其余旧代次许可被拒 (0.1903ms)
+✔ 当前代次许可仅在 SERVING 放行，恢复中一律拒绝 (0.1442ms)
+✔ 旧备份不能覆盖新事实（NFR-04） (0.2992ms)
+✔ 外部结果未知不重派；旧代次与恢复中不重派，验权完成才准重派 (0.1899ms)
+✔ 三类动作效力不同：回退与迁移回退不阻断，普通与安全封禁阻断面不同 (2.1167ms)
+✔ 指针回滚不影响在途 Work：受影响的派发与放行仍放行（只改变新 Work 默认解析） (0.2223ms)
+✔ 普通封禁阻断读取派发放行下载，不波及输入与回答 (0.2093ms)
+✔ 安全封禁再拒绝新增输入与交互回答；不受影响的请求放行 (0.1874ms)
+✔ 证据缺失记 UNKNOWN（禁止重派），null 先于 false 判定 (0.2028ms)
+✔ 三项全真才允许受控重试，任一为假继续扣住 (0.1393ms)
+✔ ORC-05 五级分类：severity 一一映射到裁决级别，未知级别报错 (2.6832ms)
+✔ ORC-05 阻断级：两轮内生产者自修且每轮新 Run，超轮次保留「未通过 QC」不交付 (0.4452ms)
+✔ ORC-05 重要级：数字数据管理负责人裁决，两轮不过取保守口径并标注 (0.1737ms)
+✔ ORC-05 供稿意见对立：上限 1 轮由负责人裁，超限两条意见都进 A1 决定包不静默择一 (0.136ms)
+✔ ORC-05 僵局：换模型族的仲裁 Run 新 Run 起裁，仲裁轮次上限 1，仍不定转 A1 带双方证据 (0.1478ms)
+✔ ORC-05 同一发现反复出现：非僵局级别升级为僵局仲裁，仲裁轮次从 0 起算 (0.1253ms)
+✔ ORC-05 业务裁定：现任岗位的人以 A1 决定包处理，无轮次上限 (0.127ms)
+✔ ORC-05 僵局仲裁只裁被指定的那一条发现，目标缺失报错 (0.2698ms)
+✔ ORC-05 返修请求：只含受影响行区间（重叠合并），新 Run 编号与被修 Run 不同 (0.9639ms)
+✔ ORC-05 范围校验：未涉行与原版本一致放行，未涉行被改动抛 REPAIR_SCOPE_VIOLATION (0.6002ms)
+✔ ORC-05 修改说明绑定新修订；两轮仍不合格转裁决或保留「未通过」 (0.3542ms)
+✔ QCP-03: parseFinding 接受结构化发现并冻结，拒绝未知键、坏枚举与坏摘要 (2.8331ms)
+✔ QCP-03: 合成稿一处错误引用记 defect、另一处缺证降 unresolved，均绑定该候选修订 (1.4681ms)
+✔ QCP-03: 发现绑定修订与候选修订不一致即拒绝 (1.3632ms)
+✔ QCP-02: 复核视图剔除生产者推理字段并保留基准件 (0.6208ms)
+✔ QCP-02: 生产者视图不含基准件字段 (0.2925ms)
+✔ QCP-02: 发现回流生产者只带缺陷描述与定位，不带基准件引用与内容 (0.4136ms)
+✔ QCP-01: 复核 Run 计划生成独立身份、会话、绑定、可见输入、只读工具面与异族路由 (0.9382ms)
+✔ QCP-01: 复核者兼任本修订生产者或批准者被拒绝 (0.3213ms)
+✔ QCP-01: 与生产者同模型族需显式 waiver，放行后留痕 (0.321ms)
+✔ QCP-07: 编造的输入与知识标识符各有一例被拦下 (0.8713ms)
+✔ QCP-07: 不在绑定、摘要过期、方法引为裁定、缺前提均拒 (0.4011ms)
+✔ QCP-07: 合格引用通过；连续两轮不合格判 calibration-failed 不交付 (0.296ms)
+✔ returns null when the record does not reach the junior completion threshold (8.6131ms)
+✔ maps each boundary value to junior, senior or expert (0.3643ms)
+✔ uses the pre-registered thresholds and honours an explicit override (0.134ms)
+✔ output domain equals the declared experience level set (8.397ms)
+✔ 凭据 actions 是发起人授权与角色工具面的交集 (3.0683ms)
+✔ 发起人没有的工具权限：角色卡列了也不进凭据，调用被拒 (0.6851ms)
+✔ 角色卡没有的工具：发起人有也不行（交集语义） (0.2236ms)
+✔ 交集为空时凭据不含任何工具 (0.2006ms)
+✔ 凭据可查发起人与角色两方来源 (0.1982ms)
+✔ 凭据签发后不可改，事后声明与篡改都改变不了有效凭据 (0.3241ms)
+✔ 凭据时效不能超过 Run 生命周期（runEndsAt） (0.1627ms)
+✔ 凭据时效不能超过 maxTtlMs (0.1289ms)
+✔ leaseEpoch 小于 1 或 runId/roleRef 缺失时签发无效 (0.2816ms)
+✔ 当前时间已过期的凭据校验失败 (0.3373ms)
+✔ 受众、runId、fencingToken、epoch、签名各自独立拒绝 (0.2792ms)
+✔ 数据可见面之外的范围读取被拒 (0.1565ms)
+✔ 同一 (runId, epoch) 的启动许可只能消费一次 (0.3746ms)
+✔ epoch 落后与已撤销的许可都被拒 (0.1995ms)
+✔ 许可登记的输入校验与未登记查询 (0.2851ms)
+✔ cancel before dispatch wins and dispatch cannot start afterwards (2.1587ms)
+✔ cancel after dispatch persists intent; completion is blocked until the launch is settled (0.4092ms)
+✔ completion requires every barrier fact and stale writers are rejected (0.3516ms)
+✔ fencing token must strictly increase per run (0.2243ms)
+✔ a persisted snapshot can be restored and continues with the same revision (1.2415ms)
+✔ A1 candidates are never selected even when the level rate selects everything (2.3543ms)
+✔ rate 0 selects only forced candidates, rate 1 selects every A2/A3 candidate (0.4372ms)
+✔ selection is deterministic and independent of input order (0.4383ms)
+✔ unusually high approval rate forces selection and wins over short review (0.2059ms)
+✔ unusually short review forces selection only below the threshold (0.192ms)
+✔ policy parsing rejects a missing or empty seed and an out-of-range rate (0.8235ms)
+✔ downgradeOneLevel steps A3 to A0 and keeps A0 (0.228ms)
+✔ misjudgment plan covers package, suspension, rollback, downgrade and the learning case (1.5336ms)
+✔ FAL-11 中心号-受试者号被拦下：停步、隔离、告警数据保护负责人（A0）、不写产物与知识 (1.6917ms)
+✔ FAL-11 字母前缀编号被拦下：处置字段齐全且告警审计各一条 (0.4166ms)
+✔ FAL-11 日期加特征组合被拦下：隔离片段不落产物与知识 (0.5052ms)
+✔ FAL-11 无受试者级形态的文本放行：clean 为 true，无处置对象 (0.9686ms)
+✔ relaxes one level within the action range when completed and corrected-rate thresholds are met (2.1695ms)
+✔ tightens one level when the corrected rate reaches the tighten threshold (0.2656ms)
+✔ never relaxes past the tenant cap (0.1388ms)
+✔ resets to the base level after a validator or model-routing change (0.1398ms)
+✔ counts only control-plane, validation-receipt and human-correction sources (0.3355ms)
+✔ returns null for ratios with a zero denominator and real values for all four metrics (0.1593ms)
+✔ rejects threshold edits from a role other than the named administrator (0.6773ms)
+✔ 交互与批处理各自排队：批处理满载不占用交互容量 (3.5422ms)
+✔ 同类别内按租户轮转，不让大租户一次占满并发槽 (0.6245ms)
+✔ 单租户在途上限让同租户后续条目等待前一条完成 (0.4328ms)
+✔ p95 等待按最近秩计算，饿死率按阈值与未派发计数 (0.3219ms)
+✔ token 预算耗尽后停止派发，未派发条目标 TOKEN_BUDGET (0.3351ms)
+✔ 窗口结束即停止派发，未派发条目标注真实阻塞原因 (0.2587ms)
+✔ 分租户指标按租户汇总，无样本时为 null 不补零 (0.5971ms)
+✔ 同样输入两次输出完全相同，且不改入参 (0.4457ms)
+✔ 非法容量或条目抛 WORKLOAD_QUEUE_INPUT_INVALID (1.1169ms)
+ℹ tests 377
+ℹ suites 0
+ℹ pass 377
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10118.3567
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-runtime@0.1.0 build
+> node build.mjs
+
+Platform runtime bundle built.
+== START @ec-clinical/plugin-client-common (npm run verify) ==
+== DONE @ec-clinical/platform-viz (exit 0, 0m31s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 verify
+> npm run typecheck && npm run build && npm run test
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 build
+> tsc -p tsconfig.build.json
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-viz@0.1.0 test
+> tsx --test tests/*.test.ts
+
+✔ passes when every item renders data and layout is clean (3.6883ms)
+✔ fails on a blank item and names it (1.2678ms)
+✔ fails on overlapping items (0.5527ms)
+✔ pending design pairs keep the result from passing (0.5909ms)
+✔ acceptance digest follows the configuration, not the render (0.605ms)
+✔ session, execution and attempt isolation survives sequential and concurrent same-name writes (1774.2405ms)
+✔ rejects forged capabilities, traversal, Windows devices and alternate streams (90.3379ms)
+✔ pre-aborted artifact writes preserve reason and create nothing (83.4197ms)
+✔ P02: store bundles and all delivery bytes exclude unreferenced datasets (29.803ms)
+✔ P02: direct delivery callers also get a minimal dependency closure (7.0209ms)
+✔ P02: shared dependencies are included exactly once (6.9787ms)
+✔ P02: a missing dependency fails before any delivery content is produced (1.0198ms)
+✔ P06: unknown chart type preserves all existing state (1.5832ms)
+✔ P06: missing dataset preserves all existing state (0.8541ms)
+✔ P06: missing layout reference preserves all existing state (0.8883ms)
+✔ P06: rejected candidate build preserves existing page and digest (0.6478ms)
+✔ seals snapshot, page and acceptance with per-file digests (1713.8661ms)
+✔ re-sealing the same configuration yields identical file digests (408.5139ms)
+✔ a failing page is refused: nothing is sealed and DELIVERY_ACCEPTANCE_REQUIRED is reported (17.7364ms)
+✔ delivery content is deterministic for the same bundle (18.1491ms)
+✔ actual primary page is the returned, hashed file; manifest excludes only itself (260.6059ms)
+✔ same page and execution, concurrent sessions all preserve history (710.0225ms)
+✔ pending pairs are refused at seal time (DELIVERY_ACCEPTANCE_REQUIRED) (58.1893ms)
+✔ page IDs never enter filesystem paths; primary names and root mismatch are rejected (514.7017ms)
+✔ injected failure before-write snapshot.json never publishes or changes history (449.1703ms)
+✔ injected failure after-write snapshot.json never publishes or changes history (213.8874ms)
+✔ injected failure before-write page.html never publishes or changes history (187.8705ms)
+✔ injected failure after-write page.html never publishes or changes history (193.2173ms)
+✔ injected failure before-write acceptance.json never publishes or changes history (210.2765ms)
+✔ injected failure after-write acceptance.json never publishes or changes history (172.4805ms)
+✔ injected failure before-write manifest.json never publishes or changes history (218.7234ms)
+✔ injected failure after-write manifest.json never publishes or changes history (159.5435ms)
+✔ injected before-verify error does not publish (56.469ms)
+✔ injected before-publish error does not publish (222.3963ms)
+✔ cancellation at before-write retains only private staging (140.7519ms)
+✔ cancellation at after-write retains only private staging (104.341ms)
+✔ cancellation at before-verify retains only private staging (94.7956ms)
+✔ cancellation at before-publish retains only private staging (143.5598ms)
+✔ pre-aborted sealing creates nothing, aborted verification fails, post-commit cancellation keeps history (238.143ms)
+✔ staged corruption is caught before publication (123.9608ms)
+✔ exclusive filesystem write rejects existing snapshot.json (120.2602ms)
+✔ exclusive filesystem write rejects existing page.html (103.0678ms)
+✔ exclusive filesystem write rejects existing acceptance.json (204.4774ms)
+✔ exclusive filesystem write rejects existing manifest.json (163.4659ms)
+✔ actual commit rename failure retains unpublished complete staging (267.5152ms)
+✔ initial directory I/O failure propagates without publishing (128.5982ms)
+✔ verification rejects missing (292.2909ms)
+✔ verification rejects extra (78.2289ms)
+✔ verification rejects manifest-path (65.9787ms)
+✔ verification rejects duplicate (80.8743ms)
+✔ verification rejects metadata (96.7901ms)
+✔ verification rejects directory (73.1519ms)
+✔ verification rejects hardlink (107.0214ms)
+✔ numeric label text becomes {c} (1.6516ms)
+✔ text label becomes data names with {b} (1.2262ms)
+✔ unreliable label text is skipped instead of baked (0.1902ms)
+✔ heatmap items keep itemStyle and take the label from raw (0.7825ms)
+✔ heatmap without visualMap gets a minimal mapping (0.2586ms)
+✔ object items prefer the computed label text (0.1719ms)
+✔ compile keeps design order and reports unsupported types (0.6018ms)
+﹣ extracts runtime options in DOM order (0.98ms) # DM_VIZ_CHROME not set
+﹣ self-authored design page matches the configured bundle 100% (0.136ms) # DM_VIZ_CHROME / DM_VIZ_ECHARTS not set
+✔ notes shift the grid and add graphic texts (2.7221ms)
+✔ applying twice does not stack reserves or duplicate texts (0.5328ms)
+✔ cards without notes are returned unchanged (0.1748ms)
+✔ identical options produce no diffs (2.3951ms)
+✔ detects data differences (0.337ms)
+✔ detects series count and type differences (0.3513ms)
+✔ detects category axis orientation and values (0.2998ms)
+✔ ignores ECharts default palette but compares explicit colors (0.3491ms)
+✔ compares pie slices by name and value (0.2429ms)
+✔ pairs charts in order and marks match, diff and pending (3.5456ms)
+✔ wide form builds one series per value slot with SUM (5.9188ms)
+✔ stacked preset sets stack on every series (0.4395ms)
+✔ long form splits series by the series column (0.6795ms)
+✔ aggregate AVG and COUNT follow the declared aggregate (0.4591ms)
+✔ heatmap builds triple coordinates (0.6065ms)
+✔ boxplot consumes five numeric columns (0.4649ms)
+✔ sankey builds nodes and links (0.5579ms)
+✔ scatter skips rows with a missing coordinate and groups by series column (0.6137ms)
+✔ cards and table produce non-chart models (1.1593ms)
+✔ style keys change the option without touching data (0.5899ms)
+✔ itemColors colors a single series per category (0.2829ms)
+✔ baked specs return their own option and count points (0.2244ms)
+✔ empty data yields zero points (1.1206ms)
+✔ P1 page: 14 charts across 12+ types with a divider (8.3251ms)
+✔ P1 page passes config-level acceptance with zero failures (1.9192ms)
+✔ P1 page renders deterministically (13.9961ms)
+✔ password encryption matches CryptoJS AES-CFB (6.1901ms)
+✔ client logs in, prepares dataset, type, config and layout through HTTP (189.6115ms)
+✔ participant profile scope saves type=2 config with patient slot and type=2 layout (79.5638ms)
+✔ config save validation failure (10014) surfaces instead of silently passing (52.1123ms)
+✔ NoDataTheChart (sql yields no rows) surfaces as RBQM_CONFIG_NODATA (43.3357ms)
+✔ saveConfig rerun updates the existing config in place (detail + overwrite by id) (66.4692ms)
+✔ executeDiagramsSql populates patient registry and surfaces backend rejection (51.3054ms)
+✔ missing patient column is reported, not silently omitted (41.9972ms)
+✔ upload success requires Operation Successful and carries the xlsx filename (45.3836ms)
+✔ upload session kick (10001) triggers relogin and retries once (56.3954ms)
+✔ upload that lands in another study is reported, not silently accepted (6084.6067ms)
+✔ import processing failure (fileStatus=5) surfaces with the backend reason (54.5643ms)
+✔ upload catch-all rejection surfaces instead of silently passing (19.8555ms)
+✔ PP type declares the participant slot; multi-number scope maps every value column (39.602ms)
+✔ registry write uses saveDiagramsData (persisting), not the preview endpoint (63.194ms)
+✔ buildModel resolves every item kind (10.7478ms)
+✔ renderHtml contains each title and the chart mount point (10.3711ms)
+✔ REG/ECharts：默认内联随包本地固定版本，页面不发 CDN 出站请求 (11.1659ms)
+✔ renderHtml escapes markup in titles and payload (4.2895ms)
+✔ renderHtml escapes markup inside the embedded option payload (4.1946ms)
+✔ escapeHtml covers the five markup characters (0.2597ms)
+✔ the inline render shell parses as JavaScript (81.1759ms)
+✔ accepts a valid bundle (3.2185ms)
+✔ rejects a text column bound to SUM (0.5271ms)
+✔ allows COUNT on a text column (0.2172ms)
+✔ requires an option for baked specs (0.1658ms)
+✔ rejects unknown chart types (0.1597ms)
+✔ allows a table without slots (0.1799ms)
+✔ reports duplicate layout keys (0.2708ms)
+✔ reports overlap, out-of-grid and orphans (0.2087ms)
+✔ orders items by row, column and key (1.0181ms)
+✔ page digest ignores object key order (0.868ms)
+✔ infers column types from actual values (4.3165ms)
+✔ de-duplicates repeated headers and treats blanks as null (0.3059ms)
+✔ explicit column type overrides inference (0.2122ms)
+✔ rejects sheets beyond the row limit (0.5971ms)
+✔ reads a real xlsx workbook through platform-workbook (53.4776ms)
+✔ a text column bound to SUM is rejected with a locatable error (32.7656ms)
+ℹ tests 126
+ℹ suites 0
+ℹ pass 124
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 12892.4172
+== START @ec-clinical/dsh-dm-dvp (npm run verify) ==
+== DONE @ec-clinical/platform-workbook (exit 0, 0m13s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 verify
+> npm run typecheck && npm run build && npm run test
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 build
+> tsc -p tsconfig.build.json
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-workbook@0.1.0 test
+> node node_modules/tsx/dist/cli.mjs --test tests/*.test.ts
+
+✔ rejects path traversal entry (zip-slip) (10.2156ms)
+✔ rejects absolute path entry (15.6096ms)
+✔ rejects windows drive-letter entry (8.2357ms)
+✔ rejects encrypted entry (1.5867ms)
+✔ rejects vbaProject.bin (macro) (2.4586ms)
+✔ rejects archive larger than MAX_ARCHIVE (0.3523ms)
+✔ rejects non-zip buffer (1.3128ms)
+✔ rejects duplicate entry names (case-insensitive) (0.7926ms)
+✔ opens a minimal valid workbook and lists sheets (14.5521ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1418.8032
+== START @ec-clinical/dsh-dm-listing (npm run verify) ==
+== DONE @ec-clinical/plugin-client-common (exit 0, 0m13s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/plugin-client-common@0.1.0 verify
+> npm run typecheck && npm run build && tsx --test tests/*.test.ts
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/plugin-client-common@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/plugin-client-common@0.1.0 build
+> node build.mjs
+
+Plugin client common bundle built.
+✔ without a bound application the entry shows (1.0401ms)
+✔ a conversation bound to this application (any release) keeps the entry (0.1205ms)
+✔ a conversation bound to another application hides the entry (0.0893ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1467.3699
+== START @ec-clinical/dsh-dm-participants (npm run verify) ==
+== DONE @ec-clinical/dsh-dm-dvp (exit 2, 0m18s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 verify
+> npm run typecheck && npm run test && npm run build
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-dvp@0.3.31 typecheck
+> tsc --noEmit
+
+tests/knowledge-validators-pure.test.ts(23,23): error TS18048: 'dvpMethodSuite.coverage' is possibly 'undefined'.
+tests/knowledge-validators-pure.test.ts(24,28): error TS18048: 'entry.evidence' is possibly 'undefined'.
+== START @ec-clinical/dsh-dm-viz (npm run verify) ==
+== DONE @ec-clinical/platform-workbench (exit 0, 0m56s) ==
+✔ run state labels are honest for unknown or missing states (0.1008ms)
+✔ byte formatting never invents a size (0.122ms)
+✔ activity labels are derived from a recorded time, never invented for a missing one (4.1968ms)
+✔ tile monograms come from the title itself and never render an empty tile (0.3529ms)
+✔ only recorded run states get a health colour (0.1296ms)
+✔ queue search covers title, project and application, case-insensitively (25.9455ms)
+✔ the state filter separates archived work without losing it (1.7828ms)
+✔ recent order puts unrecorded activity last; title and project orders are stable (0.4466ms)
+✔ publish keeps the snapshot reference until something really changes (1.3599ms)
+✔ the command bus runs only while a handler is mounted (0.9942ms)
+✔ each subscriber sees every notification and unsubscribe is isolated (0.2209ms)
+✔ history 0: count and completeness are honest (22.3224ms)
+✔ history 50: count and completeness are honest (9.9083ms)
+✔ history 127: count and completeness are honest (7.2821ms)
+✔ unknown totals remain unknown; full pages are not declared complete (0.6643ms)
+✔ an append between descending offset pages triggers a fresh prefix, without missing or duplicate rows (5.1883ms)
+✔ continuous appends fail in bounded attempts rather than claiming completeness (0.9288ms)
+✔ duplicate rows in a stable-looking prefix cannot establish completeness (0.2054ms)
+✔ page failures are surfaced for explicit retry (0.3088ms)
+✔ an aborted old run cannot publish even when transport ignores abort (15.5582ms)
+✔ F05: returning to the conversation invalidates every in-flight run open (1.1399ms)
+✔ F06: a run switch withdraws the previous run view at start and on failure (0.3295ms)
+✔ F07: live events and polling both re-read pending questions (0.2757ms)
+✔ subagent-origin and blank sessions are not continuable conversations (24.4779ms)
+✔ a missing summary row is skipped instead of painting an empty conversation (0.2338ms)
+✔ an unchanged row keeps its object across a whole-catalogue re-projection (0.5855ms)
+✔ only the row that actually changed gets a new object (0.2696ms)
+✔ a cwd appearing or disappearing is a change, an equal cwd is not (0.1887ms)
+✔ status and keyword filters combine and never mutate the input rows (0.5008ms)
+✔ title sort is locale-aware and leaves the input array in place (16.1722ms)
+✔ a run with a recorded native session id is bound to that exact session (1.6804ms)
+✔ a run without a native session id is honestly unavailable — never a blank/fabricated chat (0.7062ms)
+✔ a failed retain is classified into a stable code (unknown/cross-home, released, other) (0.2325ms)
+✔ the run view shows a stable notice, commits nothing on failure and never adopts a substitute (10.7117ms)
+✔ the way back is one synchronous retain → adopt → clear batch; a superseded run swap commits nothing (3.0692ms)
+✔ the Work session slot has one page-level writer; the run view never writes it (no dual owner) (2.5903ms)
+✔ the same Work is auto-bound at most once; an existing binding is never silently re-created (2.3211ms)
+✔ UNKNOWN and REJECTED receipts are surfaced honestly and never re-sent (0.8719ms)
+✔ the observer reconciles durable records idempotently and never blocks or replays a live submit (1.3673ms)
+✔ runs and artifacts come only from the server; a withheld (cross-project) result renders empty, never fabricated (47.8041ms)
+✔ 列表渲染：每个样本一行，来源/原因/状态按控制面取值显示 (476.0962ms)
+✔ 筛选参数：默认不带筛选，选择后按 state/sourceKind 重新读取 (158.5147ms)
+✔ 影响范围：点行展开该样本的运行与交付包，state 原样显示，空工作号如实标注 (81.8267ms)
+✔ 拒绝态：平台拒绝码映射为拒绝文案，页面保留失败态且不画样本 (41.0613ms)
+✔ 影响范围读取失败时给出拒绝文案，不把空表画成「没有受影响」 (51.8254ms)
+✔ 不出现结论性字样，也不提供任何裁决或处置入口 (25.6607ms)
+✔ a new native message is recorded, acknowledged with its seq and consumed once (1.9295ms)
+✔ a repeated live event converges on the consumed record instead of recording twice (0.1936ms)
+✔ a reload resumes an intent left RECORDED or ACCEPTED by a crash (0.1969ms)
+✔ an UNKNOWN receipt is never automatically replayed (0.1301ms)
+✔ a control-plane failure is surfaced, not converted into a success (0.5593ms)
+✔ 项目端点：清单与详情走 GET，登记走 POST 且母本摘要随登记体提交 (4.4403ms)
+✔ 基线端点：首冻与重算分两个路径，请求体都带九项基线 (1.0468ms)
+✔ 项目状态迁移带目标状态与读取时的修订号 (0.7016ms)
+✔ 轮次端点：清单按 projectId 过滤，详情与各写操作的路径与请求体一一对应 (0.7743ms)
+✔ 臂端点：计划、绑定、评分与增量各走一条路径，绑定体不夹带修订号 (0.4882ms)
+✔ 修订号过期与记录缺失按控制面码透出，不被吞成成功 (0.8131ms)
+✔ 写失败判定：过期修订号单独成态，其他错误原样保留 code 与 detail (0.3604ms)
+✔ 绑定入参整形：五项冻结指纹必填，快照只在给出内容时带上 (0.3895ms)
+✔ 评分体整形：空值留 null 不伪装 0，空指标名丢弃 (0.4076ms)
+✔ 轮次事实：按台账验收键（structure / published）组装前置闸输入 (0.4539ms)
+✔ 训练页已登记进视图清单、可深链页与侧栏导航 (155.5293ms)
+✔ 训练页文案中英文齐备，且与面板实际使用的键一致 (161.0176ms)
+✔ 首冻入口可达：REGISTERED + baselineVersion=1 给「冻结基线」并调首冻端点 (12412.9003ms)
+✔ 已冻结项目给「重算基线另起新列」并调重算端点 (297.0591ms)
+✔ U-01：缺任一必填项不能提交且逐条枚举；齐全可提交 (2.281ms)
+✔ U-02：九项缺一不可冻结；冻结后 onlyEntry=recompute-new-column（无原地改值） (0.3699ms)
+✔ U-03：R1 前置闸缺失逐条枚举；R5 需发布+H-06/H-07/H-09；暂停项目禁推进 (0.3712ms)
+✔ U-03：R4 闸要分类 100%；R3 闸要过程审计先出 (0.2216ms)
+✔ U-04：覆盖率 <100% 关轮禁用；100% 放行 (0.2622ms)
+✔ U-05：候选恒「候选（未验证）」；撤回且被 Run 引用显「引用已撤回」 (1.5831ms)
+✔ U-06：边界未生效/门未过/阈值未签署任一 → 恒「候选/参考」；全过才到「达标（待签署确认）」 (0.8229ms)
+✔ WB-07 UNKNOWN usage renders every value as null, never as 0 (2.0748ms)
+✔ WB-07 REPORTED usage keeps the reported numbers as they are (3.7661ms)
+✔ WB-07 PARTIAL usage with no totals stays unknown instead of showing zeros (0.2234ms)
+✔ WB-07 a model without a recorded version keeps null, and the diagnosis maps all three dimensions (0.347ms)
+✔ page styles are scoped and never modify the native shell globally (36.9822ms)
+✔ page styles use host design tokens with readable fallbacks (0.2503ms)
+✔ keyboard focus, narrow layout, dark theme, compact density and reduced motion are explicit (0.5289ms)
+✔ the concept draft surfaces are present in the page stylesheet (7.9708ms)
+✔ text token pairs meet WCAG AA contrast (4.5:1) in light and dark themes (E4-4) (4.3355ms)
+✔ keyboard path: skip link and palette focus affordances exist in the page source (E4-4) (66.2238ms)
+✔ the center is one native Chat stream whose session follows the rail run selection (28.7872ms)
+✔ the desk index add button dispatches the global create intent from the session desk too (29.7719ms)
+✔ the desk index header renders real DOM text, not injected pseudo-element labels (23.7441ms)
+✔ the create wizard closes on every navigation away from the works-home coordinate (9.5421ms)
+✔ the 2026-11-17 experience pass surfaces are present and scoped (0.4076ms)
+✔ the console gives the native thread a bounded height instead of growing the page (0.5028ms)
+✔ dark theme re-inks filled buttons after the generic outline rule (0.1112ms)
+✔ the desk shell surfaces are present and scoped (0.4148ms)
+✔ the temporary desk panel is an overlay inside the desk root, never fixed (0.2638ms)
+✔ the desk index previews a Work without opening, binding or running it (7.0654ms)
+✔ the desk width contract lives in container queries, not JS width state (0.6169ms)
+✔ the session desk carries the index and the materials rail as shell geometry only (5.2382ms)
+✔ the desk grid declares its columns once — no later rule may override the narrow fallback (7.0726ms)
+✔ the work-materials rail stays reachable at every width (20.6043ms)
+✔ no text is set below the 12px floor (CJK needs it; the floor was 8–11.5px) (0.6431ms)
+✔ the collapsed rail carries icons, tooltips and a pending badge — never text labels (32.8524ms)
+✔ the work index mounts once — the desk grid places it, only the overlay adds a copy (32.8941ms)
+✔ a Work without a run shows an honest activity empty state, never a permanent loading line (32.8792ms)
+✔ index row chips follow the interface language (3.8672ms)
+✔ run history is collapsed by default; stop/retry live behind a more menu (30.8052ms)
+✔ a missing execution domain surfaces an explicit registration entry, never a silent return (13.7732ms)
+✔ WB-01: the plan activity view shows goals, plan versions with trigger evidence and separates the two evidence origins (2.3974ms)
+✔ WB-01: raw thinking, restricted baselines and other subjects credentials never enter the output (0.2563ms)
+✔ WB-01: details are trimmed by viewer role and project permissions and listed in removedKeys (0.3002ms)
+✔ WB-01: a targeted self-repair produces a new artifact version reachable from the old one (0.1913ms)
+✔ WB-03: coverage matrix shows active/candidate bases, validators and blank cells across the four dimensions (0.6165ms)
+✔ WB-03: a zero-denominator cell is shown as not-estimable and never counted (0.1998ms)
+✔ WB-03: the profile panel shows fields with confidence and evidence location; low confidence displays pending confirmation (0.3278ms)
+✔ PRJ-07: the phase view carries source and location; a missing source stays unknown (0.1936ms)
+✔ PRJ-07: switching projects keeps every in-flight run bound to its original project (0.4036ms)
+✔ WB-04/ORC-02: reassign applies only to not-started steps and reconciles with the audit summary (0.5914ms)
+✔ WB-04/ORC-02: a reassign touching a queued or running step is refused and those steps stay untouched (0.2426ms)
+✔ WB-04/ORC-02: a stale expected plan revision conflicts and nothing changes (0.1261ms)
+✔ WB-04: a change referencing an unknown step is refused as STEP_NOT_FOUND (0.1143ms)
+✔ WB-04: duplicate changes for one step keep the last target with a single audit entry (0.2014ms)
+✔ I18-01/NFR-10: every new plan/profile/coverage copy key exists in both zh and en (0.1888ms)
+✔ WB-08: all six execution-environment items are shown when recorded (2.2387ms)
+✔ WB-08: the execution directory is its own field, distinct from location and the work directory (0.2767ms)
+✔ WB-08: any missing execution-environment item is honestly null, not fabricated (0.3882ms)
+✔ WB-08: client-supplied paths are display-only — no authorization verdict exists (0.3305ms)
+✔ KNW-17: a citation with all four elements is complete and every element is known (0.3351ms)
+✔ KNW-17: each missing citation element is honestly unknown and breaks completeness (0.2444ms)
+✔ WB-02: each of the four issue categories resolves to its own owning side and owner (0.2998ms)
+✔ WB-02: only business-review tier A1 reaches the human to-do list (0.6566ms)
+✔ WB-02: answering is protected by revision — stale submissions conflict, current ones apply (0.9965ms)
+✔ MDL-01: the four model-route states are distinguishable and empty facts stay unknown (0.3098ms)
+✔ I18-01/NFR-10: every view-model string key exists in both zh and en with no strays (0.3826ms)
+✔ I18-01/NFR-10: every view field, issue category and route state has a copy key (0.2238ms)
+✔ I18-01/NFR-10: a missing entry falls back to the other language and is marked (0.184ms)
+✔ WB-01: a server-trimmed plan-activity payload is displayed as-is — the client never trims twice (0.4479ms)
+✔ I18-01: role and scenario labels exist in both languages and a missing entry falls back to the id, marked (0.3728ms)
+✔ a written coordinate reads back field for field (7.2674ms)
+✔ a partial coordinate keeps absent fields absent (0.2887ms)
+✔ unknown fields, empty strings and malformed JSON read as nothing saved (0.362ms)
+✔ clear removes the coordinate and missing storage reads as nothing saved (0.188ms)
+✔ invalid restoration clears storage and replaces the URL without adding history (0.3516ms)
+✔ a storage-restricted shell degrades to in-memory only instead of throwing (0.277ms)
+✔ deep-link hashes round-trip the view coordinate (ids only, never a grant) (0.4157ms)
+✔ deep-link hashes encode ids and refuse unknown or malformed links (0.1901ms)
+✔ the primary view key ignores the focused run so focus changes replace history (0.2418ms)
+✔ coordinateFor names exactly one open target, in the same shape the mirror persists (0.458ms)
+✔ an archived #/work deep link is a canonicalisation of its #/detail coordinate, not a navigation (0.332ms)
+✔ WB-01: six overview sections keep a fixed order and aggregate the recorded facts (4.2169ms)
+✔ WB-01: a section with no recorded fact stays empty instead of inventing a summary (0.3396ms)
+✔ WB-01: evidence keeps its origin and a missing trigger evidence is not fabricated (0.2605ms)
+✔ WB-08: an unavailable execution-environment route is reported as not provided, not unknown data (0.3099ms)
+✔ I18-02: region residency shows unknown for every missing fact and never infers residency (0.2779ms)
+✔ NFR-10: every copy key added by the WB-01/WB-08/I18-02 cluster is bilingual (0.4456ms)
+✔ WB-08 / I18-02: the api reports a 404 route as null and keeps other failures loud (1.1696ms)
+✔ WB-08: a provided execution-environment route is parsed for the block (0.4001ms)
+✔ the global search palette excludes both its backdrop and its dialog box (9.1717ms)
+✔ the desk panel dialog and the desk tools menu exclude their visible boxes (1.1023ms)
+✔ the desk filter panel excludes its visible box (0.6383ms)
+✔ the sidebar is drag-excluded only while it is the modal drawer (5.7905ms)
+✔ the built client bundle carries the exclusion attribute (6.6371ms)
+✔ getWork reads the Work itself and keeps revision/assignee as reported (2.0993ms)
+✔ assignWork posts the assignee together with the expected revision (5.5256ms)
+✔ updateWork patches only the edited fields with the expected revision (0.8286ms)
+✔ workComments asks for the newest 100 by default and addWorkComment posts the text (0.4966ms)
+✔ a stale revision surfaces as WORK_REVISION_STALE instead of a silent success (0.8161ms)
+✔ the query carries an assignee filter only when one is chosen (0.4273ms)
+✔ writeFailure separates a stale revision from every other failure (0.2306ms)
+✔ revisionOf never invents a revision the read did not report (0.1659ms)
+✔ mergeWork keeps fields the write response omitted and honours an explicit null assignee (2.1085ms)
+✔ commentRows marks edited and withdrawn comments and keeps the server order (0.4848ms)
+✔ appendComment de-duplicates by commentId and orders by createdAt (0.2641ms)
+✔ editRequest sends only changed fields, refuses an empty title and an unknown revision (0.2432ms)
+✔ assignRequest trims the input and turns an empty value into an explicit unassign (0.0995ms)
+✔ a complete work context parses and resolves to its bound native session (4.5694ms)
+✔ an unbound work is an honest needs-binding, never a silent new session (0.3971ms)
+✔ an unbound work without a workspace explains the space gap (0.1841ms)
+✔ a deep link is usable only when it names this work's own bound session (0.2123ms)
+✔ a malformed payload is refused rather than coerced (0.7041ms)
+✔ binding picks a healthy local domain, never an invented id (0.3205ms)
+✔ binding carries the real session id and the context release digest (0.6371ms)
+✔ WB-10 a missing or unreported facet dimension yields an empty option list (1.8082ms)
+✔ WB-10 facet options keep the reported key and count verbatim (0.4723ms)
+✔ WB-10 the list query carries only non-empty filters (0.3304ms)
+✔ WB-10 the list query uses the work-list parameter names for every dimension (0.2578ms)
+✔ WB-10 the all-states view sends no state parameter (0.136ms)
+✔ WB-10 the list query carries the workspace only when one is chosen (0.1635ms)
+✔ WB-10 workspace facet options keep the reported buckets and their labels (0.1792ms)
+✔ recent order groups by the local day boundary into 今天 / 更早 (4.0311ms)
+✔ rows without a usable updatedAt keep an unlabelled trailing section — no invented time (0.4229ms)
+✔ an empty result has no sections and the English locale labels the same groups (0.4376ms)
+✔ row time labels: clock today, weekday within the week, date beyond, nothing when unrecorded (0.5081ms)
+✔ preview selection keeps a still-visible selection before priority and first row (0.2328ms)
+✔ row state: the latest known run wins, archive and no-run stay muted (0.4194ms)
+✔ the works query carries the chosen batch alongside the other filters (9.8839ms)
+✔ an omitted or empty batch leaves the batch parameter out of the URL (0.415ms)
+ℹ tests 422
+ℹ suites 0
+ℹ pass 422
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24207.3676
+== START @ec-clinical/enterprise-workbench (npm run verify) ==
+== DONE @ec-clinical/enterprise-workbench (exit 0, 0m03s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/enterprise-workbench@0.1.0 verify
+> node verify.mjs
+
+✔ history pagination includes record 101 and encodes run identity (1.6489ms)
+✔ empty intermediate page fails instead of claiming complete history (0.8223ms)
+✔ network error after a write reports unknown outcome, not safe replay (3.9327ms)
+✔ concurrent requests merge into one fetch in flight plus one queued slot (5.6377ms)
+✔ a slow older response arriving late is rejected as stale (1.0741ms)
+✔ the newest response is applied once with its seq and payload (0.5531ms)
+✔ refresh delivery never touches a dirty draft (0.683ms)
+✔ a request made while busy is re-dispatched after busy ends and succeeds (0.6076ms)
+✔ a rejected fetch reaches onError and the queue still completes (3.8592ms)
+✔ run states are labelled with honest tone and terminal semantics (1.4168ms)
+✔ run ordering prefers newest creation and finds the active attempt (18.3536ms)
+✔ preference resolution never invents an available model (0.5806ms)
+✔ model descriptions expose route and selection source without guessing (0.273ms)
+✔ executor, notice and action rules keep queued work honest (0.4074ms)
+✔ unknown and finalizing runs never offer unsafe input or retry (0.3561ms)
+✔ supporting labels remain readable (26.0682ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 547.2566
+Enterprise workbench verification passed.
+== START development standard check ==
+== DONE development standard check (exit 0, 0m03s) ==
+边界基线（ratchet）：登记 23 条，命中 0 条，新增违规 0 条。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/artifact-verify.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/assembly.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/child-worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/cordis.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/http.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/registry.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/runs.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/service.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 2 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/store.ts → packages/platform-runtime/src/run.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/src/worker.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/artifact-verify.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/assembly.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/frozen-input.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/input-schema.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/registry.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] packages/platform-control/tests/w6-extension-drill.test.ts → packages/platform-runtime/src/plan.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/accept.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/design.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/core.test.ts → packages/platform-viz/src/spec.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+基线收缩提示: [PACKAGE_SRC_BYPASS] plugins/dm-participants/tests/data.test.ts → packages/platform-viz/src/errors.js 已不再出现（剩余 1 条容量，可运行 --update-baseline 删除）。
+exports 允许但不稳定的导入 31 处（不计失败；整改归属泳道 P）。
+  - packages/platform-control/tests/run-05-persistence-resume-retry.test.ts → packages/platform-workbench/src/work-context.js（@ec-clinical/platform-workbench：./src/*）
+  - packages/platform-viz/src/xlsx.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/index.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/inputs.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/parse.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/src/client/entry-visibility.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-dvp/tests/entry-visibility-contract.test.ts → packages/plugin-client-common（@ec-clinical/plugin-client-common：./lib/entry-visibility.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  - plugins/dm-listing/src/workbook.ts → packages/platform-workbook（@ec-clinical/platform-workbook：./lib/index.d.ts）
+  … 其余 21 处略。
+DEVELOPMENT STANDARD CHECK PASSED: 插件互引、包边界导入与 ratchet 基线未发现新增违规。
+== START development standard checker self-test ==
+== DONE development standard checker self-test (exit 0, 0m01s) ==
+SELF-TEST PASSED: 跨插件导入、包引插件、绕过 exports、包间扫描面、ratchet 基线机制与知识沉淀合同违规均被检出，合规实现不误报。
+== START application registration check ==
+== DONE application registration check (exit 0, 0m10s) ==
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:11.799Z","engine":"postgresql","enabled":false}
+OK ec.dvp@0.3.31 release=eacfcbdcd134 plan=485fb0b508df [app=0.3.31 cap=ec.dvp.develop@1.0.0 pkg=ec-clinical-dm-dvp@0.3.31]
+OK ec.listing@0.2.12 release=fc8daad04667 plan=9d31c7f9b5cc [app=0.2.12 cap=ec.listing.develop@1.0.0 pkg=ec-clinical-dm-listing@0.2.12]
+OK ec.participants@0.1.10 release=bb24accf9c0c plan=d4e1850306df [app=0.1.10 cap=ec.participants.profile@1.0.0 pkg=ec-clinical-dm-participants@0.1.10]
+OK ec.viz@0.1.10 release=2b0c0f7586d2 plan=bbcbc3feba7d [app=0.1.10 cap=ec.viz.deliver@1.0.0 pkg=ec-clinical-dm-viz@0.1.10]
+OK ec.build@0.1.0 release=b87db53d336b plan=eac397586f56 [app=0.1.0 cap=ec.build.compile@1.0.0 pkg=ec-clinical-edc-build@0.1.0]
+5/5 applications registered
+== START knowledge golden retrieval check ==
+== DONE knowledge golden retrieval check (exit 0, 0m40s) ==
+(node:22536) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ KA15 golden：受限种子导入后按 query/facet 召回，no-hit 诚实，跨插件隔离 (19068.9473ms)
+✔ KA15 golden：legacy 插件种子形状与未审定目录条目一律失败关闭、不落库 (12175.6464ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 38485.8394
+== START knowledge agent coverage check ==
+== DONE knowledge agent coverage check (exit 1, 0m01s) ==
+MANAGED packages/platform-control ec-platform-control ec-platform-control.agent@1.0.0 owner=平台控制面负责人 seeds=6 validators=0 golden=4
+MANAGED packages/platform-knowledge ec-platform-knowledge ec-platform-knowledge.agent@1.1.0 owner=平台知识服务负责人 seeds=6 validators=0 golden=4
+MANAGED packages/platform-workbench ec-platform-workbench ec-platform-workbench.agent@1.0.0 owner=工作台负责人 seeds=6 validators=0 golden=4
+MANAGED plugins/dm-dvp dm-dvp dm-dvp.agent@1.1.0 owner=dm-dvp 维护者 seeds=23 validators=1 golden=12
+MANAGED plugins/dm-listing dm-listing dm-listing.agent@1.0.0 owner=dm-listing 维护者 seeds=6 validators=2 golden=7
+MANAGED plugins/dm-participants ec-clinical-dm-participants dm-participants.agent@1.0.0 owner=dm-participants 维护者 seeds=10 validators=0 golden=6
+MANAGED plugins/dm-viz ec-clinical-dm-viz dm-viz.agent@1.0.0 owner=dm-viz 维护者 seeds=7 validators=0 golden=6
+FAIL plugins/edc-build: KNOWLEDGE_ASSEMBLY_UNLISTED
+coverage 7/7 managed plugins; 0 pending release blockers
+== START knowledge coverage gate self-test ==
+== DONE knowledge coverage gate self-test (exit 0, 0m03s) ==
+✔ a complete managed assembly passes with full coverage (328.1067ms)
+✔ an undeclared plugin directory and a missing manifest both block the gate (523.7411ms)
+✔ dangling golden evidence and plugin identity mismatches are rejected (492.6111ms)
+✔ a managed manifest must actually ship in the package files list (612.5153ms)
+✔ pending platform plugins are reported in repo mode and block only the release gate (561.1409ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2942.5091
+== START knowledge retrieval latency smoke (NFR-01) ==
+== DONE knowledge retrieval latency smoke (NFR-01) (exit 0, 0m10s) ==
+合成检索基准：engine=pg rows=2000 repeat=20 seed=1 warmup=5 concurrency=1
+  firstQueryMs=24.034 ms
+  hit : p50=13.317 ms p95=14.432 ms samples=20
+  miss: p50=9.75 ms p95=11.321 ms samples=20
+  phases: refs=11.94ms body=1.1ms decode=0.078ms
+  targets: p50<=30 ms, p95<=120 ms; pass=true
+== START i18n coverage gate (NFR-10) ==
+== DONE i18n coverage gate (NFR-10) (exit 0, 0m00s) ==
+i18n coverage: 856/856 keys (100.00%)
+== START knowledge acceptance by real roles ==
+== DONE @ec-clinical/dsh-dm-viz (exit 1, 1m30s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 verify
+> npm run typecheck && npm run test && npm run build
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-viz@0.1.10 test
+> tsx --test tests/*.test.ts
+
+✔ P03: identical page IDs in two host sessions never overwrite or cross content (2483.5225ms)
+✔ P06: a failed dm_viz_build leaves every visible page fact unchanged (31.3217ms)
+✔ central option draws every theme and KPI card (2.7845ms)
+✔ central option draws one card rectangle per theme and KPI (0.5373ms)
+✔ central option scales horizontal geometry to canvas width (0.4065ms)
+✔ text width estimate grows with length and weight (0.1426ms)
+✔ window chart becomes range bars plus confirmed scatter (3.1415ms)
+✔ custom series never survives the rebuild (1.6302ms)
+✔ error-bar chart keeps interval bounds as markLine segments (0.282ms)
+✔ b11p2 splits temperature bands into uniform-color series instead of per-point colors (0.3487ms)
+✔ b11p2 neutralizes leftover piecewise visualMap so it cannot swallow band colors (0.375ms)
+✔ b11p2 normalizes xAxis and guards value axis against alignAxisType (0.3568ms)
+✔ unsupported card is refused instead of silently dropped (0.5884ms)
+✔ line option: primitives → axis + named series replacement with seed rows (4.56ms)
+✔ pie option: {name,value} points → categoryValue shape with axis off (0.5649ms)
+✔ unnamed pie series: measure name VALUE is synthesized on the option and header (0.2949ms)
+✔ bar option with {value,itemStyle} per-point objects: axis categories + plain series entry (0.6793ms)
+✔ helper pie series keeps its __ name and stays out of the dataset (0.2053ms)
+✔ helper series and unmappable pair data are skipped; none left → not dynamic (0.2383ms)
+✔ renderer contract round-trip: seed rows → fake item → wanted series receive original data (0.3246ms)
+✔ buildDynamicXlsx + configFieldList produce dataset artifacts (1.6258ms)
+✔ unnamed non-pie series get synthesized VALUE names written back (0.3261ms)
+✔ null missing points are tolerated and carried into seed rows (0.306ms)
+✔ category axis length wins over shorter series; tails null-filled (0.2354ms)
+✔ P07: dm_viz_methods unexpected Error becomes sanitized isError (298.064ms)
+✔ P07: dm_viz_methods non-Error thrown value becomes sanitized isError (177.6005ms)
+✔ P07: dm_viz_methods AbortError during execution retains host cancellation identity (21.5241ms)
+✔ P07: dm_viz_methods ASK_ABORTED during execution retains host cancellation identity (96.7708ms)
+✔ P07: pre-cancelled dm_viz_methods never enters the dependency (158.2255ms)
+✔ P07 host: real missing workbook I/O is sanitized isError (150.6866ms)
+✔ P07 host: real artifact mkdir failure (not permission simulation) (433.0843ms)
+✔ P07 host: real permission-denied artifact write (9093.4096ms)
+✔ P07 host: legitimate pending acceptance is business output, not isError (78.0114ms)
+✔ no source imports another plugin or its package (10.2667ms)
+✔ manifest declares the plugin name and the workbook reader runtime dependencies (0.9705ms)
+✔ D2: dm_viz_plan parse failure keeps the structured envelope free of raw input (140.9659ms)
+✔ D2: dm_viz_define_dataset parse failure never echoes raw input at the host boundary (82.6332ms)
+✔ D2: no-detail VizError still renders message equal to its code (60.8627ms)
+✔ F4 学习全链（PG 权威库）：个案→提案（含反例）→drain 激活→采用门→发布绑定→检索采用→使用账→撤回→租户隔离 (21684.6839ms)
+== DONE @ec-clinical/dsh-dm-participants (exit 1, 1m36s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 verify
+> npm run typecheck && npm run build && npm run test
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 build
+> node build.mjs
+
+DM PARTICIPANTS host bundle built.
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-participants@0.1.10 test
+> tsx --test tests/*.test.ts
+
+✔ P03: Participants sessions using the fixed page ID receive separate immutable artifacts (1483.0504ms)
+✔ P05: the actual Participants page is sealed, hashed and tamper-evident (1937.4995ms)
+✔ 模型：24 参与者、字段派生、确定性 (255.2961ms)
+✔ builder：18 张图齐全、顺序正确、custom 类型在场 (131.6834ms)
+✔ builder：宽度分支生效且配对无关（rotate/splitNumber/dataZoom） (77.9057ms)
+✔ 重建：7 张 custom 图的平台 JSON 等价物函数无关且数据保留 (51.66ms)
+✔ 模型：策展面板参数化——fixture 策展复现设计稿，缺省数据驱动且不回退 (3.5367ms)
+✔ 页面：PT_DATA 注入、来源标记与徽章按数据来源渲染 (6.6027ms)
+✔ 验收：平台 Bundle 配置级全绿、digest 稳定、live 配对自洽 (79.2412ms)
+✔ 生成队列：按既有登记标签生成演示参与者，id 原样保留且可复现 (15.0366ms)
+✔ 导入：九表全量 → 派生量、旗标与 provenance (1429.1911ms)
+✔ 诚实规则：可选域整表缺席 → unknownDomains + 警告，不编造 (18.8578ms)
+✔ 诚实规则：缺列显式报错、重复 ID、越界分级、必需表缺席 (2761.3543ms)
+✔ 导入：文本中心/队列保留，筛选与中心排序支持混合标识 (275.6422ms)
+✔ P07: pt_viz_methods unexpected Error becomes sanitized isError (95.6342ms)
+✔ P07: pt_viz_methods non-Error thrown value becomes sanitized isError (84.8442ms)
+✔ P07: pt_viz_methods AbortError during execution retains host cancellation identity (49.3108ms)
+✔ P07: pt_viz_methods ASK_ABORTED during execution retains host cancellation identity (154.5871ms)
+✔ P07: pre-cancelled pt_viz_methods never enters the dependency (55.1306ms)
+✔ P07 host: real missing workbook I/O is sanitized isError (117.9451ms)
+✔ P07 host: real artifact mkdir failure (not permission simulation) (304.2679ms)
+✔ P07 host: real permission-denied artifact write (8681.8273ms)
+✔ P07 host: legitimate pending acceptance is business output, not isError (96.8514ms)
+✔ D2: pt_viz_design_pair parse failure keeps the structured envelope free of raw input (260.5607ms)
+✔ D2: no-detail VizError still renders message equal to its code (131.2542ms)
+✔ 个案开立后按目录核准提出公共候选：CANDIDATE 落库、个案转 PROPOSED (2018.2103ms)
+✔ 本套件验证种子候选（V 回执路径）：passed + CONTENT_CLAIMS → ACTIVE (1414.3385ms)
+✔ 绑定：ACTIVE 种子进入固定绑定快照，未激活候选被排除 (835.1673ms)
+✔ adoptionGate：资格不齐拒绝开案；可迁移资格过闸开案 (1181.4281ms)
+✔ usage：运行知识使用入账并可按知识回读 (393.6351ms)
+✔ 跨 org：org-a 候选对 org-b 不可见；未声明租户的种子全租户可见 (1707.3388ms)
+✔ 撤回：REVOKED 后退出默认检索，不再可见 ACTIVE (1027.7637ms)
+✔ 全链 drain（PG 权威面）：个案→工厂挂套件提案→drain V-01/V-02 激活→发布绑定→检索→usage fact→撤回/跨 org 掩蔽 (11618.418ms)
+== DONE @ec-clinical/dsh-dm-listing (exit 1, 1m42s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/dsh-dm-listing@0.2.12 verify
+> node scripts/verify.mjs
+
+
+== TypeScript host/client (v24.23.0) ==
+
+== Tests including actual synthetic R execution (v24.23.0) ==
+✔ token derivation mirrors the delivered R program: value, sans-ext, tokens, combos, numbers (2992.0459ms)
+✔ password candidates follow the delivered order: explicit -> project tokens -> sidecar -> zip name -> stems -> empty (50.6979ms)
+✔ ZipCrypto archive extracts with sidecar-derived password; bytes roundtrip identical (304.7518ms)
+✔ describeDataset reads synthetic sas7bdat directly through local R (3409.9699ms)
+✔ describeDataset opens an encrypted zip data package end-to-end (derive password -> extract -> R describe) (4150.4672ms)
+✔ unresolvable password fails explicitly with the tried-candidate count (417.6469ms)
+✔ AES-encrypted archives fall back to the operator 7z with derived password (3013.24ms)
+✔ non-empty destinations are rejected without removing caller content (22.8788ms)
+✔ invalid archives do not damage an existing empty destination (9.6042ms)
+✔ plain unencrypted zip extracts without decryption (38.1143ms)
+✔ path-traversal entries are rejected before any byte is written (11.4708ms)
+✔ CSV alone, RDS type/class/missing/trailing changes and Excel value changes cannot pass (39525.1257ms)
+✔ Excel rejects formulas, extra/hidden cells, external references, wrong cell types and unsupported parts (2340.7466ms)
+✔ delivery binds Excel/RDS snapshots and refuses altered or missing format evidence (8456.6598ms)
+✔ portable candidate is reproducible, self contained and rejects altered artifacts (13811.653ms)
+✔ distribution approval is an explicit provenance-recorded step on a verified blocker-free candidate (3893.8172ms)
+✔ the entry is owned by the application this plugin ships (1.3122ms)
+✔ the entry shows without a bound application, for its own application, and hides for another one (0.2631ms)
+✔ every declared Listing mode stays selectable and reaches the inserted prompt (0.3511ms)
+✔ the platform hook arrives through hook-free layers, so a late root contribution cannot change hook order (0.3542ms)
+✔ the conditional return comes after every hook, so the hook order never depends on the application (0.251ms)
+✔ contract constants are exported and stable (1.6656ms)
+✔ key plans take the max common candidate subset of both sides in candidate order (0.3917ms)
+✔ key plan degrades to subject fallback then positional, never throwing (0.1585ms)
+✔ empty side column lists do not crash and yield positional pairing (0.1011ms)
+✔ sequence numbers groups per base key starting at 1 and keeps twin rows distinct (0.2088ms)
+✔ missing key columns in a row are treated as NA text, not a crash (0.091ms)
+✔ duplicate full keys abort with a positive duplicate count (0.1532ms)
+✔ readiness: missing baseline or engine skips, main listing never affected (0.1729ms)
+✔ methods body carries the self-contained delivery contract and incident-derived rules (0.3356ms)
+✔ comparison seed binds the installed suite coverage to the safe candidate digest (13166.8909ms)
+✔ four scenarios share exactly three material channels; PK is explicit (3.4759ms)
+✔ sheet discovery is metadata-only; Cover reads like any sheet and reads stay per-sheet (59.4655ms)
+✔ a worksheet alias resolves identically for both sheet names; no name-based denial (6.4915ms)
+✔ archive rejects traversal and XML entities without returning content (3.2797ms)
+✔ shared strings release only selected cell references; formulas are never evaluated (19.1535ms)
+✔ ambiguity waits for human; unknown choices and cancellation do not authorize reads (5581.4204ms)
+✔ all scenario paths deliver drafts with NOT_RUN status and no original data (9061.9421ms)
+✔ pre-cancelled R work does not spawn and its owned temporary directory is cleaned (68.8231ms)
+✔ cancelled R run settles only after child close and removes its owned temporary directory (33.2879ms)
+✔ single-column CSV keeps columns as a one-element array after jsonlite normalization (864.0096ms)
+✔ describe reports real columnStats and never a placeholder object error (753.9702ms)
+✔ RDS named listing lists expose one table per data.frame under its own name (1394.0682ms)
+✔ RDS unnamed lists fall back to positional labels and non-frame leaves become skipped warnings (2046.1018ms)
+✔ the plugin re-export is the shared implementation, not a copy (1.1827ms)
+✔ the shared rule and the plugin re-export agree on the visibility matrix (0.2799ms)
+✔ real Cordis services mount and dispose tools/knowledge without changing ordinary tools (10260.7466ms)
+✔ real question service dispatches trusted answers and rejects cancelled requests (3.2068ms)
+✔ reported plugin version follows the shipped package.json instead of a hardcoded copy (3.2934ms)
+✔ learning case opens with semantics and dedupes by (event, hypothesis) key (270.3439ms)
+✔ proposal goes through captureSafeAbstract with sourceCaseId and lists the case (1904.6575ms)
+== DONE engine-agnostic storage contract suite (STG-02) (exit 1, 2m17s) ==
+== storage-contract control-pg ==
+CTL-CON-01  约束  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-CON-02  约束  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-CON-03  约束  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-SCH-01  schema  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-SCH-02  schema  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-SCH-03  schema  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-IDEM-01  幂等  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-IDEM-02  幂等  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-IDEM-03  幂等  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-TXN-01  事务回滚  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-TXN-02  事务回滚  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-TXN-03  事务回滚  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-SNAP-01  快照隔离  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-OOO-01  乱序  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-OOO-02  乱序  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-OOO-03  乱序  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-CONC-01  并发  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-CONC-02  并发  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-WR-01  单一写者  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-WR-02  单一写者  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-WR-03  单一写者  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-WR-04  单一写者  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-WR-05  单一写者  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-BASE-01  基线  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-BASE-02  基线  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+CTL-RLS-01  行级安全  FAIL  探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [ar… [适配器探针 ERROR：探针异常: 连接串与本轮规范目标不一致（不是可解析的 postgres URL）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]]
+storage-contract control-pg: PASS=0 GAP=0 NOT_RUN=0 FAIL=26
+== DONE @ec-clinical/platform-knowledge (exit 1, 2m18s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-knowledge@0.1.0 verify
+> npm run typecheck && npm run build && node scripts/run-tests.mjs "tests/*.test.mjs"
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-knowledge@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-knowledge@0.1.0 build
+> node build.mjs
+
+Platform knowledge bundle built.
+(node:22968) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ a runtime candidate activates when every claim is backed by a passing evidence check (9745.117ms)
+✔ refuses to build a suite that would let a claim through without its own evidence check (9266.7951ms)
+✔ a failing check keeps the candidate CANDIDATE and records the failure (13366.5384ms)
+✔ the suite only accepts the candidate revision it was built for (18366.4415ms)
+✔ jsonPointer resolves objects, arrays and escapes; evaluateAcceptance compares by op (1.0051ms)
+✔ CLI activates a candidate from a spec file (exit 0); a failing spec exits 2 and leaves it CANDIDATE (25297.1213ms)
+(node:3564) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./")); register("file%3A///D%3A/project/company/ec-clinical-dsh/packages/platform-knowledge/tests/src-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+== DONE @ec-clinical/platform-control (exit 1, 2m18s) ==
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-control@0.1.0 verify
+> npm run typecheck && npm run test && npm run build
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-control@0.1.0 typecheck
+> tsc --noEmit
+
+npm warn Unknown env config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "auto-install-peers". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "strict-peer-dependencies". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown user config "prefer-frozen-lockfile". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @ec-clinical/platform-control@0.1.0 test
+> node scripts/run-tests.mjs
+
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:04.275Z","engine":"postgresql","enabled":false}
+✔ defaultScenario must be registered before the application may be declared (11650.4015ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:13.099Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:20.673Z","engine":"postgresql","enabled":false}
+✔ required clinical roles must exist in the injected role dictionary (16252.2706ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:27.116Z","engine":"postgresql","enabled":false}
+✔ ACTIVE requires the accountability triple; missing any item is refused at registration (6437.7464ms)
+✔ 两臂各 20 轮通过协议校验，门槛常量与需求一致 (69.1554ms)
+✔ 臂数不足两臂被拒 (0.8684ms)
+✔ 缺合著或单 Run 臂被拒，重复臂标识被拒 (0.3915ms)
+✔ 每臂轮次低于 20 被拒；入参给更小的门槛也不放宽 (0.3072ms)
+✔ 五类锁定字段缺任一项即拒绝开轮，多缺项一次列全 (5.0505ms)
+✔ 预写固定脚本参照臂可作第三臂；参照臂同样受 ≥20 轮门槛约束 (3.2546ms)
+✔ 按臂汇总：样本、失败数、QC 缺陷、纠正率、token 与耗时 (18.0409ms)
+✔ 样本不足不得宣称改善：返回原因清单 (5.9142ms)
+✔ 参照臂样本不进 AI 臂分母：三臂各 20 轮时 AI 臂样本仍为 20，参照臂单独报告 (37.0895ms)
+✔ 不足 20 轮或缺参照臂时结论只能是不得宣称改善 (1.3214ms)
+✔ 证据缺失（某臂无记录）时不得宣称改善，未声明臂的记录不并入任何分母 (0.969ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:35.104Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:35.900Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:36.472Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:37.077Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:37.765Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:38.313Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:39.083Z","engine":"postgresql","enabled":false}
+✔ F01: non-canonical names (empty / dot / trailing segments, device names) never seal (8863.117ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:44.954Z","engine":"postgresql","enabled":false}
+✔ F01: two spellings of one case-insensitive target are a duplicate, not two artifacts (5896.2025ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:49.677Z","engine":"postgresql","enabled":false}
+✔ F02: a digest failure on the second artifact leaves no first artifact and no staging debris (4821.0863ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:04:55.771Z","engine":"postgresql","enabled":false}
+✔ F02: an existing sealed file is never overwritten; the batch is rolled back around it (6121.8074ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:05:02.154Z","engine":"postgresql","enabled":false}
+✔ dispatch with a tampered install refuses the launch before consuming input (4632.2032ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:05:07.239Z","engine":"postgresql","enabled":false}
+✔ dispatch with a missing install directory reports the artifact as missing (5137.2373ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:05:11.296Z","engine":"postgresql","enabled":false}
+✔ a matching install runs normally and undeclared plugins keep prior behavior (4009.2409ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T05:05:14.235Z","engine":"postgresql","enabled":false}
+== DONE knowledge acceptance by real roles (exit 1, 0m11s) ==
+PASS A01 [发布负责人] 装配清单 13 项：managed=7 pending=0 library=5；发布组合与制品摘要需部署侧留证
+
+40/50 verification commands passed (packages, tooling and prototypes are distinct checks).
+
+FAILED:
+- @ec-clinical/dsh-edc-build: explicit aggregate scripts.verify required; no typecheck/test/build fallback
+- storage contract RLS registry self-test: check failed (exit 1)
+- @ec-clinical/dsh-dm-dvp: check failed (exit 2)
+- knowledge agent coverage check: check failed (exit 1)
+- @ec-clinical/dsh-dm-viz: check failed (exit 1)
+- @ec-clinical/dsh-dm-participants: check failed (exit 1)
+- @ec-clinical/dsh-dm-listing: check failed (exit 1)
+- engine-agnostic storage contract suite (STG-02): check failed (exit 1)
+- @ec-clinical/platform-knowledge: check failed (exit 1)
+- @ec-clinical/platform-control: check failed (exit 1)
+- knowledge acceptance by real roles: check failed (exit 1)
+- budget signal aborted: 25 target(s) not dispatched
+[isolated-pg] host lease released run=b9a23a14f5e4
+[isolated-pg] cleanup outcome=removed run=b9a23a14f5e4
+Verification gate failed: PG 资源预算中止（非系统物理库 65 个超过上限 64 个）；峰值卷增长 1181392896 字节，峰值非系统物理库 65 个，dataDir=D:\ec-isolated-pg\run-b9a23a14f5e4\data
+EXIT=1

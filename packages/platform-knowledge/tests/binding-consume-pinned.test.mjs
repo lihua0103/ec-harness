@@ -203,6 +203,61 @@ test('中心不可达 → 服务不可用：失败关闭（可重试、无回落
   assert.equal(failed.errorDetail.fallback, 'NONE');
 });
 
+test('响应统一校验：快照证明缺失/格式不合法 → RESPONSE_INVALID，不一致 → STALE；失败不带 items、不回落', async () => {
+  const hex = (ch) => ch.repeat(64);
+  const consumerWith = (body) =>
+    new PinnedKnowledgeConsumer(
+      {
+        baseUrl: 'http://127.0.0.1:1',
+        knowledgePluginId: 'demo',
+        principal: { actorId: 'svc:worker-home-b', orgId: 'acme', region: 'eu' },
+      },
+      { readPinned: async () => body } ,
+    );
+  const bind = (snapshotDigest, bindId = 'b-1', bindDigest = hex('d')) => ({
+    bindId, bindingEpoch: 1, bindDigest, snapshotDigest,
+  });
+  const evidenceOf = (digest) => ({ status: 'BOUND', snapshot: { digest, total: 1 } });
+
+  // 缺 evidence.snapshot.digest：此前静默成功，现必须结构化拒绝。
+  const missingEvidence = await consumerWith({
+    bind: bind(hex('a')), items: [{ knowledgeId: 'demo.k1' }], evidence: { status: 'BOUND' },
+  }).searchRun({ runId: 'run-1' });
+  assert.equal(missingEvidence.ok, false);
+  assert.equal(missingEvidence.error, 'KNOWLEDGE_CONSUME_RESPONSE_INVALID');
+  assert.equal(missingEvidence.errorDetail.family, 'CONSUME');
+  assert.equal(missingEvidence.errorDetail.retryable, false);
+  assert.equal(missingEvidence.errorDetail.fallback, 'NONE');
+  assert.equal(missingEvidence.items, undefined, '失败响应不携带任何条目');
+  assert.deepEqual(Object.keys(missingEvidence).sort(), ['error', 'errorDetail', 'ok'], '失败只带结构化错误字段');
+
+  // 缺 bind.snapshotDigest / bind 字段整体缺失：同样拒绝。
+  const missingBind = await consumerWith({ items: [], evidence: evidenceOf(hex('a')) }).searchRun({ runId: 'run-1' });
+  assert.equal(missingBind.ok, false);
+  assert.equal(missingBind.error, 'KNOWLEDGE_CONSUME_RESPONSE_INVALID');
+
+  // 格式不合法（非 sha256 hex）：不进答案。
+  const malformed = await consumerWith({ bind: bind('deadbeef'), items: [], evidence: evidenceOf('deadbeef') })
+    .searchRun({ runId: 'run-1' });
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.error, 'KNOWLEDGE_CONSUME_RESPONSE_INVALID');
+
+  // 两侧都合法但不一致 → 绑定过期/响应被改动。
+  const stale = await consumerWith({ bind: bind(hex('a')), items: [{ knowledgeId: 'demo.k1' }], evidence: evidenceOf(hex('b')) })
+    .searchRun({ runId: 'run-1' });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.error, 'KNOWLEDGE_BIND_STALE');
+  assert.equal(stale.errorDetail.fallback, 'NONE');
+  assert.equal(stale.items, undefined);
+
+  // legacy 内嵌快照（bindId/bindDigest 可空）且两摘要一致 → 正常放行。
+  const legacy = await consumerWith({ bind: bind(hex('a'), null, null), items: [], evidence: evidenceOf(hex('a')) })
+    .searchRun({ runId: 'run-1' });
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.mode, 'PINNED_SERVICE');
+  assert.deepEqual(legacy.items, []);
+});
+
 test('cordis 插件在 consume 模式下只注册固定消费工具，且不创建本机活库', async () => {
   const center = await setupCenter();
   const workerHome = mkdtempSync(join(tmpdir(), 'pk-consume-cordis-'));

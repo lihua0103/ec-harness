@@ -4,7 +4,7 @@
  *  不判定放行档位（那是 delivery/release-admission 的事）。ENG-08 升级门禁由调用方提供证据，
  *  本模块只按同一判定函数决定是否放行；拒绝时的审计由带审计的入口写出。 */
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import { classifySignoffTickets, type SignoffProblem, type SignoffTicket } from './signoff-classification.js';
 import {
@@ -166,7 +166,7 @@ export function promoteDefaultPointerWithUpgradeGate(
 
 /** 把置指针结论落库：只有 promoted=true 才写；已存在同 scope 的行按覆盖写（回滚/换指针都走这里）。
  *  调用方自带事务。副作用：可能写一行。 */
-export function applyDefaultPointer(db: DatabaseSync, outcome: PromoteDefaultPointerOutcome): void {
+export function applyDefaultPointer(db: PgConnection, outcome: PromoteDefaultPointerOutcome): void {
   if (!outcome.promoted || outcome.pointer === undefined) {
     throw new PlatformError('RELEASE_POINTER_NOT_PROMOTED', outcome.refusal ?? '未置默认指针，拒绝写入');
   }
@@ -178,7 +178,7 @@ export function applyDefaultPointer(db: DatabaseSync, outcome: PromoteDefaultPoi
 }
 
 /** 读某个发布范围当前的默认指针；没有时返回 null。 */
-export function readDefaultPointer(db: DatabaseSync, scopeId: string): { scopeId: string; releaseId: string; promotedAt: string; gateDigest: string } | null {
+export function readDefaultPointer(db: PgConnection, scopeId: string): { scopeId: string; releaseId: string; promotedAt: string; gateDigest: string } | null {
   const row = db
     .prepare('SELECT scope_id, release_id, promoted_at, gate_digest FROM release_default_pointer WHERE scope_id = ?')
     .get(scopeId) as Record<string, unknown> | undefined;

@@ -1,6 +1,5 @@
 // KNW-20：来源登记与分片回链。登记受控正文类别/版本、原文定位、所有者与权利；
 // 同一 (category, authority, locator_digest) 只算一个来源，重复导入不新建行；换版新增修订、旧行保留。
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { digest } from '../schema.js';
 
 export interface SourceRights {
@@ -111,48 +110,6 @@ export function validateRegistration(source: SourceRegistration, actor: string):
   if (source.bodyClass === 'project' && source.shared) throw sourceError('SOURCE_PROJECT_BODY_REJECTED', '携带项目正文的来源不得写入共享作用域');
 }
 
-function maxRevision(db: DatabaseSync, sourceId: string): number {
-  const row = db.prepare('SELECT MAX(revision) AS highest FROM knowledge_sources WHERE source_id=?').get(sourceId);
-  const highest = row === undefined ? undefined : row.highest;
-  return typeof highest === 'number' ? highest : 0;
-}
-
-function insertSourceRow(db: DatabaseSync, source: SourceRegistration, actor: string, sourceId: string, revision: number, locatorDigest: string): SourceRegistrationResult {
-  db.prepare(
-    `INSERT INTO knowledge_sources(
-      source_id, revision, category, authority, locator, locator_digest, owner, rights, body_class, supersedes, derived_from, registered_by, registered_at
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(
-    sourceId,
-    revision,
-    source.category,
-    source.authority,
-    JSON.stringify(source.locator),
-    locatorDigest,
-    source.owner,
-    JSON.stringify(source.rights),
-    source.bodyClass,
-    source.supersedes === undefined ? null : source.supersedes,
-    source.derivedFrom === undefined ? null : source.derivedFrom,
-    actor,
-    new Date().toISOString(),
-  );
-  return { sourceId, revision, created: true };
-}
-
-/** 未显式给出来源 ID：按 (category, authority, locator_digest) 去重，命中返回已有 source_id 且不新建行；未命中自动派生 ID。 */
-function registerAutoSource(db: DatabaseSync, source: SourceRegistration, actor: string, locatorDigest: string): SourceRegistrationResult {
-  const hit = db.prepare('SELECT source_id FROM knowledge_sources WHERE category=? AND authority=? AND locator_digest=? ORDER BY source_id LIMIT 1').get(source.category, source.authority, locatorDigest);
-  if (hit !== undefined) {
-    const sourceId = String(hit.source_id);
-    return { sourceId, revision: maxRevision(db, sourceId), created: false };
-  }
-  const sourceId = 'src-' + digest([source.category, source.authority, source.locator]).slice(0, 24);
-  return insertSourceRow(db, source, actor, sourceId, 1, locatorDigest);
-}
-
-/** KNW-26：来源换版的影响上报口——由 KnowledgeStore 实现（linkKnowledgeSource/knowledgeLinkedToSource）。
- *  登记路径只依赖该结构，不 import store，避免与 registry 形成循环引用；未装配时只登记、不记影响。 */
 export interface SourceChangeImpactSink {
   knowledgeLinkedToSource(sourceId: string): Array<{ knowledgeId: string; revision: number }>;
   recordChangeImpact(input: {
@@ -177,73 +134,3 @@ export function notifySourceChanged(impact: SourceChangeImpactSink | undefined, 
 }
 
 /** 显式给出来源 ID：省略修订且来源已存在视为重复导入（不新建行）；给修订则必须递增，旧行保留。 */
-function registerPinnedSource(
-  db: DatabaseSync,
-  source: SourceRegistration,
-  actor: string,
-  locatorDigest: string,
-  sourceId: string,
-  revision: number | undefined,
-  impact: SourceChangeImpactSink | undefined,
-): SourceRegistrationResult {
-  const highest = maxRevision(db, sourceId);
-  if (revision === undefined) {
-    if (highest > 0) return { sourceId, revision: highest, created: false };
-    return insertSourceRow(db, source, actor, sourceId, 1, locatorDigest);
-  }
-  const existing = db.prepare('SELECT 1 FROM knowledge_sources WHERE source_id=? AND revision=?').get(sourceId, revision);
-  if (existing !== undefined) throw sourceError('SOURCE_REVISION_EXISTS', `修订已登记: ${sourceId}@${revision}`);
-  if (highest > 0 && revision <= highest) throw sourceError('SOURCE_REVISION_BACKWARD', `修订号必须递增: ${revision} <= ${highest}`);
-  const result = insertSourceRow(db, source, actor, sourceId, revision, locatorDigest);
-  // 首次登记不是变更事件；已有历史修订后的新修订才触发影响索引与重评。
-  if (highest > 0) notifySourceChanged(impact, sourceId, actor);
-  return result;
-}
-
-/** 登记来源（KNW-20）：权利校验、项目正文共享写入拒绝、按同一性去重；返回 source_id 与是否新建。
- *  KNW-26：显式给修订且来源已有历史修订 = 换版，登记后对引用该来源的知识记 SOURCE_CHANGED 影响。 */
-export function registerSource(
-  db: DatabaseSync,
-  source: SourceRegistration,
-  actor: string,
-  impact?: SourceChangeImpactSink,
-): SourceRegistrationResult {
-  validateRegistration(source, actor);
-  const locatorDigest = digest(source.locator);
-  if (source.sourceId === undefined) return registerAutoSource(db, source, actor, locatorDigest);
-  return registerPinnedSource(db, source, actor, locatorDigest, source.sourceId, source.revision, impact);
-}
-
-/** 分片连回来源与具体修订（幂等）；目标修订必须已登记，否则 SOURCE_REVISION_UNKNOWN。 */
-export function linkChunkToSource(db: DatabaseSync, link: SourceLinkInput): void {
-  assertClosedKeys(link, LINK_FIELDS, 'SOURCE_FIELD_UNKNOWN');
-  if (!Number.isInteger(link.chunkId) || link.chunkId < 0) throw sourceError('SOURCE_FIELD_MISSING', 'chunkId 必须是非负整数');
-  requireTexts([[link.sourceId, 'sourceId']], 'SOURCE_FIELD_MISSING');
-  if (!Number.isInteger(link.revision) || link.revision < 1) throw sourceError('SOURCE_FIELD_MISSING', 'revision 必须是正整数');
-  const registered = db.prepare('SELECT 1 FROM knowledge_sources WHERE source_id=? AND revision=?').get(link.sourceId, link.revision);
-  if (registered === undefined) throw sourceError('SOURCE_REVISION_UNKNOWN', `来源修订未登记: ${link.sourceId}@${link.revision}`);
-  db.prepare('INSERT OR IGNORE INTO knowledge_source_links(chunk_id, source_id, revision) VALUES(?,?,?)').run(link.chunkId, link.sourceId, link.revision);
-}
-
-/** 读取一个分片的全部回链（KNW-20 查询面）：返回 source_id 与 revision 对。 */
-export function sourceLinksForChunk(db: DatabaseSync, chunkId: number): Array<{ sourceId: string; revision: number }> {
-  const rows = db.prepare('SELECT source_id, revision FROM knowledge_source_links WHERE chunk_id=? ORDER BY source_id, revision').all(chunkId);
-  const links: Array<{ sourceId: string; revision: number }> = [];
-  for (const row of rows) {
-    const sourceId = String(row.source_id);
-    const revision = row.revision;
-    if (typeof revision === 'number') links.push({ sourceId, revision });
-  }
-  return links;
-}
-
-/** 读取来源的全部修订行（换版后旧行仍在的核对面），按修订号升序。 */
-export function sourceRevisions(db: DatabaseSync, sourceId: string): Array<{ revision: number; locatorDigest: SQLInputValue }> {
-  const rows = db.prepare('SELECT revision, locator_digest FROM knowledge_sources WHERE source_id=? ORDER BY revision').all(sourceId);
-  const result: Array<{ revision: number; locatorDigest: SQLInputValue }> = [];
-  for (const row of rows) {
-    const revision = row.revision;
-    if (typeof revision === 'number') result.push({ revision, locatorDigest: row.locator_digest });
-  }
-  return result;
-}

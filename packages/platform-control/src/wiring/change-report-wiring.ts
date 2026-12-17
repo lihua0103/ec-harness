@@ -2,7 +2,7 @@
  *  转给 change-report-routes.ts 的入口。只做装配与转调，不写库、不做分类；事实构造仍由 change-facts.ts 负责。
  *  structure 类没有任何数据源，一律置 null，不从其他类推导；environment 取放行回执的最新一条。
  *  http.ts 的挂接由后续任务完成。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import type { PlatformAction, Principal } from '../policy.js';
 import type { RunRecord } from '../store.js';
@@ -19,7 +19,7 @@ export interface ChangeReportWiringDeps {
   runGet(runId: string): RunRecord | undefined;
   findings(runId: string): readonly ChangeFindingFact[];
   /** 放行回执表的库句柄，只读用于取 environment。 */
-  db: DatabaseSync;
+  db: PgConnection;
   authorize(principal: Principal, action: PlatformAction): void;
   now?(): string;
 }

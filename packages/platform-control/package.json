@@ -7,7 +7,8 @@
   "exports": {
     ".": "./lib/index.js",
     "./cordis": "./lib/cordis.js",
-    "./http": "./lib/http.js"
+    "./http": "./lib/http.js",
+    "./tests/pg-fixture": "./tests/pg-fixture.ts"
   },
   "files": ["lib", "scripts", "cordis.patch.yml", "README.md", "knowledge"],
   "description": "应用发布注册、确定性执行计划绑定、持久运行与审计的平台控制面 bundle；不执行应用代码。",
@@ -18,8 +19,7 @@
     "serve:workbench": "node node_modules/tsx/dist/cli.mjs src/api-cli.ts",
     "backup": "node node_modules/tsx/dist/cli.mjs src/backup-cli.ts",
     "doctor": "node node_modules/tsx/dist/cli.mjs src/doctor-cli.ts",
-    "migrate": "node node_modules/tsx/dist/cli.mjs src/migrate-cli.ts",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node scripts/run-tests.mjs",
     "build:job-supervisor": "node scripts/build-job-supervisor.mjs",
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm run test && npm run build"

@@ -5,8 +5,9 @@
  *  FOR UPDATE` 锁行，空表首写与并发写靠 prev_hash 唯一索引兜底，冲突重试（架构 :657）。
  */
 import { canonical } from '../../schema.js';
-import { AUDIT_GENESIS, auditEventHash } from '../../store.js';
+import { AUDIT_GENESIS, auditEventHash } from '../audit-hash.js';
 import type { PgKnowledgeConn } from './connection.js';
+import { assertAuditWritable, externalAnchorDiff, externalAnchorProblems, insertAuditAnchor, type AnchorState } from './anchors.js';
 
 const AUDIT_ANCHOR_INTERVAL = 128;
 
@@ -29,13 +30,6 @@ function readAuditChainHead(conn: PgKnowledgeConn): { headSequence: number; head
   return { headSequence: row ? Number(row.sequence) : 0, headHash, total };
 }
 
-function insertAuditAnchor(conn: PgKnowledgeConn, reason: string): void {
-  const head = readAuditChainHead(conn);
-  conn.execute('INSERT INTO knowledge_audit_anchors(head_sequence,head_hash,total,recorded_at,reason) VALUES(?,?,?,?,?)', [
-    head.headSequence, head.headHash, head.total, new Date().toISOString(), reason,
-  ]);
-}
-
 function isPrevHashConflict(error: unknown): boolean {
   const candidate = error as { code?: string; constraint?: string } | undefined;
   if (candidate?.code !== '23505') return false;
@@ -51,7 +45,9 @@ function isPrevHashConflict(error: unknown): boolean {
  *  唯一索引兜底并重试。KNW-OOO-01 幂等短路：同 (org,id,revision,operation,details) 已落库直接返回。
  *  v19（STG-08）：事件带租户键（取自所属修订），去重与写入都含 org_id；sequence 仍全局唯一，
  *  审计链哈希输入不变。 */
-export function event(conn: PgKnowledgeConn, id: string, revision: number, operation: string, details: unknown): void {
+export function event(conn: PgKnowledgeConn, anchorState: AnchorState, id: string, revision: number, operation: string, details: unknown): void {
+  // REG-07：锚点面不可信（装配时发现不可读/损坏/不属于本库）时，本事件写入失败关闭。
+  assertAuditWritable(anchorState);
   const encoded = canonical(details);
   for (let attempt = 0; ; attempt++) {
     try {
@@ -87,7 +83,8 @@ export function event(conn: PgKnowledgeConn, id: string, revision: number, opera
            WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(excluded.value AS BIGINT)`,
           [String(sequence)],
         );
-        if (sequence % AUDIT_ANCHOR_INTERVAL === 0) insertAuditAnchor(conn, 'interval');
+        // REG-07：周期锚点走 anchors.insertAuditAnchor——库内一行 + 库外一条（写前见证），与原 store 实例口径一致。
+        if (sequence % AUDIT_ANCHOR_INTERVAL === 0) insertAuditAnchor(conn, anchorState, 'interval');
       });
       return;
     } catch (error) {
@@ -97,7 +94,7 @@ export function event(conn: PgKnowledgeConn, id: string, revision: number, opera
   }
 }
 
-export function verifyAuditChain(conn: PgKnowledgeConn): {
+export function verifyAuditChain(conn: PgKnowledgeConn, anchorState?: AnchorState): {
   chainValid: boolean;
   total: number;
   breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }>;
@@ -161,6 +158,30 @@ export function verifyAuditChain(conn: PgKnowledgeConn): {
     }
   }
   if (headSequence < auditHighWater(conn)) problems.push('TRUNCATED_BELOW_HIGH_WATER');
+  // REG-07：库外锚点比对。库外不可读/损坏 = 锚点面不可信，一律判失败（绝不当成「没有锚点」）。
+  const external: { configured: boolean; entries: number; live: number; missing: number[]; mismatched: number[]; superseded: number[]; problems: string[] } = {
+    configured: anchorState?.sink !== undefined,
+    entries: 0, live: 0, missing: [], mismatched: [], superseded: [], problems: [],
+  };
+  if (anchorState?.sink) {
+    try {
+      const diff = externalAnchorDiff(conn, anchorState);
+      const externalProblems = externalAnchorProblems(diff, headSequence, total);
+      problems.push(...externalProblems);
+      external.entries = diff.entries;
+      external.live = diff.live;
+      external.missing = diff.missing;
+      external.mismatched = diff.mismatched;
+      external.superseded = diff.superseded;
+      external.problems = externalProblems;
+    } catch (error) {
+      const code = error instanceof Error && error.message === 'KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE'
+        ? 'EXTERNAL_ANCHOR_UNREADABLE'
+        : 'EXTERNAL_ANCHOR_FILE_BROKEN';
+      problems.push(code);
+      external.problems.push(code);
+    }
+  }
   const uniqueState = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'")[0];
   if (uniqueState?.value !== 'ok') problems.push('PREV_HASH_UNIQUE_INDEX_UNAVAILABLE');
   return {
@@ -173,7 +194,7 @@ export function verifyAuditChain(conn: PgKnowledgeConn): {
     watermark,
     headSequence,
     anchor,
-    external: { configured: false, entries: 0, live: 0, missing: [], mismatched: [], superseded: [], problems: [] },
+    external,
   };
 }
 

@@ -4,7 +4,9 @@
  *  语义：`INSERT OR IGNORE` → `ON CONFLICT DO NOTHING`，ORDER BY 与列名不变。body/detail 保持
  *  TEXT 原字节，读时 JSON.parse（ADR-0007 D7）；BIGINT 列用 Number 归一。
  */
-import type { CitationRecord, ReceiptRecord, ValidationRequestRow } from '../../store.js';
+import { canonical } from '../../schema.js';
+import type { KnowledgeRecord } from '../../schema.js';
+import type { CitationRecord, ReceiptPermissionRow, ReceiptRecord, ValidationRequestRow } from '../../store.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
 
 function decodeReceipt(row: PgRow): ReceiptRecord {
@@ -79,6 +81,19 @@ export function citationsForRun(
   }));
 }
 
+/** V-02 验证回执落库（store.ts validation 同契约；body 存 canonical 原字节，读侧 validationsFor 解析）。 */
+export function validation(
+  conn: PgKnowledgeConn,
+  id: string,
+  record: Pick<KnowledgeRecord, 'knowledgeId' | 'revision' | 'contentDigest'>,
+  body: unknown,
+): void {
+  conn.execute(
+    'INSERT INTO knowledge_validations(id,knowledge_id,revision,candidate_digest,body) VALUES(?,?,?,?,?)',
+    [id, record.knowledgeId, record.revision, record.contentDigest, canonical(body)],
+  );
+}
+
 /** 某修订的全部验证证据；body 解析失败按空对象处理（与 SQLite 同口径）。 */
 export function validationsFor(
   conn: PgKnowledgeConn,
@@ -111,4 +126,84 @@ export function receiptsFor(conn: PgKnowledgeConn, knowledgeId: string, revision
 export function validationRequest(conn: PgKnowledgeConn, requestId: string): ValidationRequestRow | undefined {
   const row = conn.query('SELECT * FROM knowledge_validation_requests WHERE request_id=?', [requestId])[0];
   return row ? decodeValidationRequest(row) : undefined;
+}
+
+/** V-01 请求签发写入（store.ts validationRequestInsert 同契约）；幂等键唯一索引 kvrq_idempotency 兜底并发。 */
+export function validationRequestInsert(conn: PgKnowledgeConn, value: ValidationRequestRow): void {
+  conn.execute(
+    'INSERT INTO knowledge_validation_requests(request_id,idempotency_key,plugin_id,org_id,region,project_id,knowledge_id,revision,candidate_digest,validator_id,validator_version,validator_digest,case_set_digest,execution_epoch,issued_at,body) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    [
+      value.requestId, value.idempotencyKey, value.pluginId, value.orgId, value.region, value.projectId ?? null,
+      value.knowledgeId, value.revision, value.candidateDigest, value.validatorId, value.validatorVersion,
+      value.validatorDigest, value.caseSetDigest, value.executionEpoch, value.issuedAt, canonical(value.body),
+    ],
+  );
+}
+
+export function validationRequestByKey(conn: PgKnowledgeConn, idempotencyKey: string): ValidationRequestRow | undefined {
+  const row = conn.query('SELECT * FROM knowledge_validation_requests WHERE idempotency_key=?', [idempotencyKey])[0];
+  return row ? decodeValidationRequest(row) : undefined;
+}
+
+/** 一次性回执权限：服务端签发、绑定请求与执行实例；consume 只成功一次（UPDATE ... WHERE consumed_by IS NULL）。 */
+export function receiptPermissionInsert(conn: PgKnowledgeConn, value: ReceiptPermissionRow): void {
+  conn.execute(
+    'INSERT INTO knowledge_receipt_permissions(permission_id,request_id,issued_to,execution_epoch,nonce,issued_at,expires_at) VALUES(?,?,?,?,?,?,?)',
+    [value.permissionId, value.requestId, value.issuedTo, value.executionEpoch, value.nonce, value.issuedAt, value.expiresAt],
+  );
+}
+
+function decodeReceiptPermission(row: PgRow): ReceiptPermissionRow {
+  return {
+    permissionId: String(row.permission_id),
+    requestId: String(row.request_id),
+    issuedTo: String(row.issued_to),
+    executionEpoch: Number(row.execution_epoch),
+    nonce: String(row.nonce),
+    issuedAt: String(row.issued_at),
+    expiresAt: String(row.expires_at),
+    ...(row.consumed_by !== null && row.consumed_by !== undefined ? { consumedBy: String(row.consumed_by) } : {}),
+    ...(row.consumed_at !== null && row.consumed_at !== undefined ? { consumedAt: String(row.consumed_at) } : {}),
+  };
+}
+
+export function receiptPermission(conn: PgKnowledgeConn, permissionId: string): ReceiptPermissionRow | undefined {
+  const row = conn.query('SELECT * FROM knowledge_receipt_permissions WHERE permission_id=?', [permissionId])[0];
+  return row ? decodeReceiptPermission(row) : undefined;
+}
+
+/** 按请求+执行代读回许可（store.ts receiptPermissionByRequest 同契约）：V-02 重复投递的定位入口。 */
+export function receiptPermissionByRequest(conn: PgKnowledgeConn, requestId: string, executionEpoch: number): ReceiptPermissionRow | undefined {
+  const row = conn.query('SELECT * FROM knowledge_receipt_permissions WHERE request_id=? AND execution_epoch=?', [requestId, executionEpoch])[0];
+  return row ? decodeReceiptPermission(row) : undefined;
+}
+
+export function consumeReceiptPermission(conn: PgKnowledgeConn, permissionId: string, receiptDigestValue: string, at: string): boolean {
+  return (
+    conn.execute(
+      'UPDATE knowledge_receipt_permissions SET consumed_by=?,consumed_at=? WHERE permission_id=? AND consumed_by IS NULL',
+      [receiptDigestValue, at, permissionId],
+    ) === 1
+  );
+}
+
+/** 已应用回执读回：同一回执摘要重复投递幂等返回原结局；同请求第二份回执拒绝（V-02 CAS 前置）。 */
+export function receiptByDigest(conn: PgKnowledgeConn, receiptDigestValue: string): ReceiptRecord | undefined {
+  const row = conn.query('SELECT * FROM knowledge_receipts WHERE receipt_digest=?', [receiptDigestValue])[0];
+  return row ? decodeReceipt(row) : undefined;
+}
+
+export function receiptByRequest(conn: PgKnowledgeConn, requestId: string): ReceiptRecord | undefined {
+  const row = conn.query('SELECT * FROM knowledge_receipts WHERE request_id=?', [requestId])[0];
+  return row ? decodeReceipt(row) : undefined;
+}
+
+export function recordReceipt(conn: PgKnowledgeConn, value: ReceiptRecord): void {
+  conn.execute(
+    'INSERT INTO knowledge_receipts(receipt_digest,request_id,plugin_id,knowledge_id,revision,executor_id,outcome,validation_scope,detail,applied_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    [
+      value.receiptDigest, value.requestId, value.pluginId, value.knowledgeId, value.revision,
+      value.executorId, value.outcome, value.validationScope, canonical(value.detail), value.appliedAt,
+    ],
+  );
 }

@@ -1,0 +1,35 @@
+[isolated-pg] run=ad0db74e9bb8 datadir=D:\ec-isolated-pg\run-ad0db74e9bb8\data port=41310
+[isolated-pg] command timeout 3600000
+生成隔离部署到临时目录 D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-live-kzT1tH
+Error: KNOWLEDGE_MANIFEST_UNKNOWN_FIELD:appliesTo
+    at fail4 (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/lib/index.js:6499:9)
+    at unknownKeys (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/lib/index.js:6507:64)
+    at parseKnowledgeManifest (file:///D:/project/company/ec-clinical-dsh/packages/platform-knowledge/lib/index.js:6553:5)
+    at file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/index.js:7470:25
+    at Array.flatMap (<anonymous>)
+    at readClinicalRoleManifests (file:///D:/project/company/ec-clinical-dsh/packages/platform-control/lib/index.js:7464:23)
+    at main (D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs:347:33)
+S1 [NOT_RUN] S1 发起并观察运行状态推进
+    期望：POST /runs 被接受，且在时限内到达真实终态
+    实际：前置失败，场景未执行 ｜ 备注：Command failed: D:\package\Nvm\nodejs\node.exe D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs --managed --development-double --out D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-l
+S2 [NOT_RUN] S2 同一工作不能并发第二个运行
+    期望：存在非终态运行时再次发起被控制面拒绝（非 2xx）
+    实际：前置失败，场景未执行 ｜ 备注：Command failed: D:\package\Nvm\nodejs\node.exe D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs --managed --development-double --out D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-l
+S3 [NOT_RUN] S3 中途取消运行
+    期望：取消被接受，终态为 CANCELLED 或 UNKNOWN，且事件流含取消记录
+    实际：前置失败，场景未执行 ｜ 备注：Command failed: D:\package\Nvm\nodejs\node.exe D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs --managed --development-double --out D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-l
+S4 [NOT_RUN] S4 控制面重启后记录仍在
+    期望：重启后工作仍列出、运行记录仍在且状态与重启前一致
+    实际：前置失败，场景未执行 ｜ 备注：Command failed: D:\package\Nvm\nodejs\node.exe D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs --managed --development-double --out D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-l
+S5 [NOT_RUN] S5 产物/发现/事件接口可用
+    期望：artifacts、findings、events 三个接口均返回 HTTP 200
+    实际：前置失败，场景未执行 ｜ 备注：Command failed: D:\package\Nvm\nodejs\node.exe D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs --managed --development-double --out D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-l
+S6 [NOT_RUN] S6 终态后同一工作可再发起
+    期望：当前无非终态运行时再次发起返回 2xx
+    实际：前置失败，场景未执行 ｜ 备注：Command failed: D:\package\Nvm\nodejs\node.exe D:\project\company\ec-clinical-dsh\scripts\workbench-deployment.cjs --managed --development-double --out D:\ec-isolated-pg\run-ad0db74e9bb8\tmp\dsh-run-l
+汇总：共 6 个场景，PASS=0 FAIL=0 NOT_RUN=6
+JSON 报告已写入：D:/project/company/ec-clinical-dsh/evidence/arch-refactor-20261216/reports/final/run-live-final.json
+[isolated-pg] host lease released run=ad0db74e9bb8
+[isolated-pg] cleanup outcome=removed run=ad0db74e9bb8
+EXIT=1
+NETSTAT_LISTEN_GREP_EXIT=1 (1=no listener on 3197/4310)

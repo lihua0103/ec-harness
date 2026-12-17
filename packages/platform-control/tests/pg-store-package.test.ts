@@ -1,45 +1,19 @@
-/** PG 版交付包域函数的合同测试：连真实 PostgreSQL（测试库名带随机后缀，跑完删库），
+/** PG 版交付包域函数的合同测试：连隔离器本轮应用库的本例专属 schema，
  *  覆盖 delivery-outbox.ts 的 packageGet / packagesForWork / packagesByStates /
- *  packageInsert / packageUpdate 五个函数。每个用例前重建库并应用 pg/control-schema.sql。 */
+ *  packageInsert / packageUpdate 五个函数。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   packageGet, packageInsert, packageUpdate, packagesByStates, packagesForWork,
 } from '../src/pg/store/delivery-outbox.js';
 import type { DeliveryPackageRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `ecpgpkg_test_${Math.random().toString(36).slice(2, 8)}`;
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
-
 const NOW = '2026-01-01T00:00:00.000Z';
 const LATER = '2026-01-01T00:05:00.000Z';
 
 let conn: PgConnection;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const packageRecord = (
   packageId: string,
@@ -60,18 +34,11 @@ const packageRecord = (
 });
 
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'package'));
 });
 
 after(() => {
   conn?.close();
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
 });
 
 test('① packageInsert / packageGet：写入后按 package_id 读回，body 解码且 version 往返', () => {

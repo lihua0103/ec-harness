@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-15T20:10:09.197Z",
+  "summary": {
+    "total": 6,
+    "pass": 5,
+    "fail": 0,
+    "notRun": 1,
+    "exitCode": 1
+  },
+  "environment": {
+    "keep": false,
+    "rootDir": "D:\\ec-isolated-pg\\run-9b5c59516854\\tmp\\dsh-run-live-nnZdhu",
+    "deploymentDir": "D:\\ec-isolated-pg\\run-9b5c59516854\\tmp\\dsh-run-live-nnZdhu\\deployment",
+    "controlStore": "D:\\ec-isolated-pg\\run-9b5c59516854\\tmp\\dsh-run-live-nnZdhu\\control-3197.sqlite",
+    "defaultRelease": {
+      "appId": "ec.dvp",
+      "version": "0.3.31"
+    },
+    "note": "报告不含凭据；临时凭据只存在于临时目录文件中，接口响应中的密钥字段已打码"
+  },
+  "results": [
+    {
+      "id": "S1",
+      "title": "S1 发起并观察运行状态推进",
+      "status": "PASS",
+      "expected": "POST /runs 被接受，且在时限内到达真实终态",
+      "observed": "状态序列 STARTING -> RUNNING -> FAILED",
+      "notes": "末态 FAILED"
+    },
+    {
+      "id": "S2",
+      "title": "S2 同一工作不能并发第二个运行",
+      "status": "NOT_RUN",
+      "expected": "存在非终态运行时再次发起被控制面拒绝（非 2xx）",
+      "observed": "首个运行已处于终态 FAILED，无法验证并发约束",
+      "notes": ""
+    },
+    {
+      "id": "S3",
+      "title": "S3 中途取消运行",
+      "status": "PASS",
+      "expected": "取消被接受，终态为 CANCELLED 或 UNKNOWN，且事件流含取消记录",
+      "observed": "终态 CANCELLED，事件流含取消记录",
+      "notes": "状态序列 CANCELLED"
+    },
+    {
+      "id": "S4",
+      "title": "S4 控制面重启后记录仍在",
+      "status": "PASS",
+      "expected": "重启后工作仍列出、运行记录仍在且状态与重启前一致",
+      "observed": "工作仍在列表中，运行状态保持 CANCELLED",
+      "notes": "重启前状态 CANCELLED"
+    },
+    {
+      "id": "S5",
+      "title": "S5 产物/发现/事件接口可用",
+      "status": "PASS",
+      "expected": "artifacts、findings、events 三个接口均返回 HTTP 200",
+      "observed": "artifacts=200 findings=200 events=200",
+      "notes": "事件条数=1"
+    },
+    {
+      "id": "S6",
+      "title": "S6 终态后同一工作可再发起",
+      "status": "PASS",
+      "expected": "当前无非终态运行时再次发起返回 2xx",
+      "observed": "HTTP 201，新 runId=829933ab-9bc1-466e-ac33-f0dc670b0f90",
+      "notes": "新运行交由环境清理处理"
+    }
+  ]
+}

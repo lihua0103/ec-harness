@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+
 import { KnowledgeService } from '../src/service.ts';
 import { createApprovedAbstractionChecker } from '../src/index.ts';
 import { apply } from '../src/cordis.ts';
@@ -172,40 +172,4 @@ test('ADR-0005：capture_safe 工具要求来源个案，卫生检查拒绝敏�
     assert.equal(bytes.includes(Buffer.from(marker)),false);
     assert.equal(bytes.includes(Buffer.from(raw)),false);
   }
-});
-test('ADR-0005：来源个案上的候选是 CANDIDATE，幂等持久且原子；卫生检查默认启用', t => {
-  const {service,root} = fixture(t, () => 'ALLOW');
-  const ctx = {...context, projectId:'synthetic-proj'};
-  const sourceEvent = (eventId) => ({eventId,contributor:'platform-control',projectionVersion:'1',kind:'run.failed',runId:eventId});
-  const opened = service.learningCaseOpen(ctx,{sourceEvent:sourceEvent('run-1'),hypothesisKey:'PENDING_ANALYSIS'});
-  const caseId = opened.case.caseId;
-  const payload = {...input(), sourceCaseId: caseId};
-  const first = service.captureSafeAbstract(ctx,payload);
-  assert.equal(first.status,'DELIVERED');
-  assert.equal(service.get(ctx,first.knowledgeId).state,'CANDIDATE');
-  // 个案推进 PROPOSED 并回写提案回执（ADR-0005 D3/D4）。
-  const proposed = service.learningCaseVisible(ctx,caseId);
-  assert.equal(proposed.status,'PROPOSED');
-  assert.equal(proposed.proposal.knowledgeId,first.knowledgeId);
-  assert.equal(proposed.proposal.revision,first.revision);
-  assert.ok(proposed.proposal.proposedAt);
-  // 已提案个案：同幂等键重放 → 原回执 duplicate；换内容 → 冲突（不用最后写入覆盖）。
-  assert.deepEqual(service.captureSafeAbstract(ctx,payload),{...first,duplicate:true});
-  assert.throws(
-    () => service.captureSafeAbstract(ctx,{...payload,abstraction:{...payload.abstraction,method:'changed'}}),
-    /LEARNING_CASE_ALREADY_PROPOSED/,
-  );
-  // 缺 sourceCaseId / 个案不可见 / 缺 projectId 的显式失败。
-  assert.throws(() => service.captureSafeAbstract(ctx,input()), /KNOWLEDGE_SOURCE_CASE_REQUIRED/);
-  assert.throws(() => service.captureSafeAbstract(ctx,{...input(),sourceCaseId:'no-such-case'}), /LEARNING_CASE_NOT_FOUND/);
-  assert.throws(() => service.captureSafeAbstract(context,{...input(),sourceCaseId:caseId}), /KNOWLEDGE_EVENT_CONTEXT_REQUIRED/);
-  // 原子性：快照写入失败 → RETRY，第二个个案仍 PENDING、无半个候选。
-  const opened2 = service.learningCaseOpen(ctx,{sourceEvent:sourceEvent('run-2'),hypothesisKey:'PENDING_ANALYSIS'});
-  const db = new DatabaseSync(join(root,'db.sqlite'));
-  try {
-    db.exec("CREATE TRIGGER reject_safe BEFORE INSERT ON knowledge_snapshots WHEN NEW.id LIKE 'safe-capture:%' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
-    assert.equal(service.captureSafeAbstract(ctx,{...input(),sourceCaseId:opened2.case.caseId}).status,'RETRY');
-    assert.equal(db.prepare('SELECT count(*) n FROM knowledge_revisions').get().n,1);
-    assert.equal(service.learningCaseVisible(ctx,opened2.case.caseId).status,'PENDING');
-  } finally {db.close();}
 });

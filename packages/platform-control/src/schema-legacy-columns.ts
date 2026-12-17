@@ -1,6 +1,6 @@
 /** 存量库补列（schema-legacy-columns）：原 store.ts 构造函数 1168–1231 行的条件补列收成数据表
  *  驱动。ALTER 语句字面量原样未改，只在目标列缺失时执行。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { IDEMPOTENCY_SCHEMA_DDL } from './api-data/idempotency-schema.js';
 
 export interface LegacyColumnAddition {
@@ -50,16 +50,18 @@ const RUN_FINDING_COLUMN_ADDITIONS: Array<[string, string]> = [
   ['escalation_level', 'TEXT'],
 ];
 
-/** 先 PRAGMA table_info 看列在不在，不在才执行 statement。 */
-function addColumnIfMissing(db: DatabaseSync, table: string, column: string, statement: string): void {
-  const columns = db.prepare(`PRAGMA table_info(${JSON.stringify(table)})`).all() as Array<{ name: string }>;
-  if (!columns.some((entry) => entry.name === column)) db.exec(statement);
+/** 先 information_schema 看列在不在，不在才执行 statement（PG 无 PRAGMA）。 */
+function addColumnIfMissing(db: PgConnection, table: string, column: string, statement: string): void {
+  const columns = db
+    .prepare('SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?')
+    .all(table) as Array<{ column_name: string }>;
+  if (!columns.some((entry) => entry.column_name === column)) db.exec(statement);
 }
 
 /** 发现项的结构化字段（位置/证据引用/建议/绑定候选修订），全部可空。run_findings 在
  *  createReportingTables 里才建表，所以补列放在建表之后单独跑，不并入 LEGACY_COLUMN_ADDITIONS。
  *  副作用：可能执行若干 ALTER TABLE。 */
-export function addRunFindingColumns(db: DatabaseSync): void {
+export function addRunFindingColumns(db: PgConnection): void {
   for (const [column, type] of RUN_FINDING_COLUMN_ADDITIONS) {
     addColumnIfMissing(db, 'run_findings', column, `ALTER TABLE run_findings ADD COLUMN ${column} ${type}`);
   }
@@ -70,20 +72,22 @@ export function addRunFindingColumns(db: DatabaseSync): void {
  *  所以补列由 applyFormationSchema 在建表之后调用，不并入 LEGACY_COLUMN_ADDITIONS。
  *  表不存在时（全新库尚未跑到第 4 级）静默跳过，供每次打开都执行的收尾段直接调用。
  *  副作用：表在且缺列时执行一条 ALTER TABLE。 */
-export function addFormationStepColumns(db: DatabaseSync): void {
-  const table = db.prepare("SELECT 1 AS one FROM sqlite_master WHERE type='table' AND name='formation_steps'").get();
+export function addFormationStepColumns(db: PgConnection): void {
+  const table = db.prepare(
+    "SELECT 1 AS one FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='formation_steps'",
+  ).get();
   if (table === undefined) return;
   addColumnIfMissing(db, 'formation_steps', 'escalation_level', 'ALTER TABLE formation_steps ADD COLUMN escalation_level TEXT');
 }
 
 /** 为存量库补齐后来新增的列；新库各列已存在，逐条跳过。副作用：可能执行若干 ALTER TABLE。 */
-export function addLegacyColumns(db: DatabaseSync): void {
+export function addLegacyColumns(db: PgConnection): void {
   for (const entry of LEGACY_COLUMN_ADDITIONS) addColumnIfMissing(db, entry.table, entry.column, entry.statement);
 }
 
 /** 存量库的幂等键唯一索引（原 store.ts 构造函数 1188–1190 行，在补完 runs.idempotency_key 之后
  *  紧接着执行）；建索引可重入。副作用：可能创建索引。 */
-export function ensureIdempotencyIndex(db: DatabaseSync): void {
+export function ensureIdempotencyIndex(db: PgConnection): void {
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS runs_idempotency ON runs(app_id, idempotency_key) WHERE idempotency_key IS NOT NULL',
   );
@@ -91,6 +95,6 @@ export function ensureIdempotencyIndex(db: DatabaseSync): void {
 
 /** 存量库补创建命令幂等表（idempotency_records）：已宣称第 7 级的库不再重跑 base 步，首次用到该表时
  *  idempotency-store 也会补一次，两处都是 CREATE TABLE IF NOT EXISTS，可重入。副作用：可能建表。 */
-export function ensureIdempotencyRecordsTable(db: DatabaseSync): void {
+export function ensureIdempotencyRecordsTable(db: PgConnection): void {
   db.exec(IDEMPOTENCY_SCHEMA_DDL);
 }

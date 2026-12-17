@@ -4,7 +4,7 @@
  *  readiness_observations 存工作按条目的观察，主键 (work_id, item, sequence)，只追加；
  *  state 封闭在 RECEIVED / CHECKED / UNCOVERED 三个取值；UNCOVERED 的 reason 必填且非空白，由 CHECK 兜住。
  *  DDL 风格与 delivery/delivery-facts-schema 一致，重复执行无副作用。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
 export const READINESS_SCHEMA_ID = 'dsh.readiness/1';
@@ -45,6 +45,6 @@ export const READINESS_SCHEMA_DDL = `
 
 /** 执行两张表的 CREATE TABLE IF NOT EXISTS 与观察索引。副作用：可能建表、建索引；
  *  重复执行无副作用。 */
-export function applyReadinessSchema(db: DatabaseSync): void {
+export function applyReadinessSchema(db: PgConnection): void {
   db.exec(READINESS_SCHEMA_DDL);
 }

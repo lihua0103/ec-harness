@@ -1,0 +1,102 @@
+START 2026-12-15T12:20:38+08:00
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:05.772Z","engine":"postgresql","enabled":false}
+✔ 默认配置经规范路径派生知识门面库：快照源与知识服务同库口径（不落 SQLite 文件） (28346.9503ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:10.504Z","engine":"postgresql","enabled":false}
+✔ hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot (30763.6527ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:27.359Z","engine":"postgresql","enabled":false}
+✔ service-only assembly defers run binding to the command queue (D14 async) (15114.0208ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:50.750Z","engine":"postgresql","enabled":false}
+✔ enterprise scope missing at run creation fails diagnosably instead of binding cross-tenant records (24363.7564ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:11.097Z","engine":"postgresql","enabled":false}
+✔ a principal claiming another org than the deployment ceiling is refused as escalation (20426.3995ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:23.465Z","engine":"postgresql","enabled":false}
+✔ a trusted enterprise scope binds only its org/region records into the Run snapshot (12504.6331ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:35.937Z","engine":"postgresql","enabled":false}
+✔ local mode keeps the explicit standalone binding without tenant claims (12384.7924ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:47.987Z","engine":"postgresql","enabled":false}
+✔ an app without a knowledge domain never demands the enterprise scope (11523.9067ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:52.379Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:52.889Z","engine":"postgresql","enabled":false}
+[control] startup fence skipped: control store has no sidecar recovery-epoch (AUTHORITY_EPOCH_UNAVAILABLE_PG)
+✔ startup reconciliation completes without a scheduler, and a worker-less runtime starts zero loops (3655.8701ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:55.762Z","engine":"postgresql","enabled":false}
+✔ a worker-configured runtime assembles its scheduler and stops it idempotently (2819.3535ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:00.637Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:01.155Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:01.833Z","engine":"postgresql","enabled":true}
+✔ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (15046.863ms)
+✔ ② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒 (1.4379ms)
+✔ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (694.2928ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:20:55.813Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-15T04:20:56.281Z","database":"ecpknw_335f2e87_17844","storePath":"C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\platform-control-mount-d70Ine\\platform\\knowledge.sqlite"}
+✔ the control bundle mounts its tools and service without a worker executor (10420.004ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:10.239Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-15T04:21:10.895Z","database":"ecpknw_0ec15290_17844","storePath":"C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\platform-control-config-PKdkVg\\platform\\knowledge.sqlite"}
+✔ bundle config is validated and allowedApps restricts the local operator (14719.4014ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:20:52.646Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: work-run 创建接线场景/风险/幂等键，响应与审计对同一事实可见；默认值按 D20 语义判定 (7041.1584ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:00.944Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: 重试入口接线相同参数；重试是新 Run，场景准入与幂等键同样生效 (8151.2394ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:23.455Z","engine":"postgresql","enabled":false}
+✔ D26/service: 重试幂等键跨 Work 去重；重试判定失败不落 Run、审计记录拒绝事实 (22635.3965ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:37.729Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-15T04:21:38.175Z","database":"ecpknw_9d80853c_11776","storePath":"C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\platform-control-d26-cordis-Tg7Xg5\\platform\\knowledge.sqlite"}
+✔ D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参数，对账与冻结清单只读开放 (15106.932ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:20:50.481Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:20:56.585Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:20:57.410Z","engine":"postgresql","enabled":false}
+✔ W4/R5: only sealed deliverables can request a review, and the request freezes a server-built immutable manifest (14670.516ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:05.922Z","engine":"postgresql","enabled":false}
+✔ W4/R5: a decision binds the exact target digest — wrong or missing target never takes effect, and only one decision wins (8973.3913ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:15.366Z","engine":"postgresql","enabled":false}
+✔ W4/R5: audit traces a decision back to the exact artifact digests it judged (9497.1391ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:32.263Z","engine":"postgresql","enabled":false}
+✔ W4/R5: an approval never carries over to a different deliverable manifest (17427.2196ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:45.321Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:46.072Z","engine":"postgresql","enabled":false}
+✔ W4/R5: legacy run-only records keep their existing facts and never match a manifest (12837.4325ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:55.773Z","engine":"postgresql","enabled":false}
+✔ DVP sealing requires human approval of the exact deliverable manifest (10106.5393ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:00.956Z","engine":"postgresql","enabled":false}
+✔ W4/R5: execution, sealing and review stay three separate displays (5030.1657ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:05.437Z","engine":"postgresql","enabled":false}
+✔ W4/R5: the decision API requires the bound target digest and keeps honest status codes (4683.0717ms)
+✔ supervisor control file exposes live accounting and accepts a restart-style takeover (993.5793ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:16.061Z","engine":"postgresql","enabled":false}
+✔ reconcileOrphans reads the control file: drained settles by evidence, alive stays RUNNING (12513.4005ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:35.158Z","engine":"postgresql","enabled":false}
+✔ operator takeover: drained settles by evidence; alive honors terminate-file; unbound refuses (19292.4106ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:42.011Z","engine":"postgresql","enabled":false}
+✔ cancel-requested takeover settles CANCELLED, and the HTTP evidence route reflects state (6427.7607ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:21.983Z","engine":"postgresql","enabled":false}
+✔ config.assetAdmission reaches the service and refuses an unapproved asset (10190.7497ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:39.672Z","engine":"postgresql","enabled":false}
+✔ without config.assetAdmission the service keeps prior behavior (admit all) (17672.5019ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:29.528Z","engine":"postgresql","enabled":false}
+✔ an APPROVED, in-region, allowed-provider model asset is admitted (16995.3088ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:51.780Z","engine":"postgresql","enabled":false}
+✔ an unapproved asset is refused with ASSET_NOT_APPROVED (22054.5522ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:00.826Z","engine":"postgresql","enabled":false}
+✔ an asset in another region is refused with ASSET_REGION_MISMATCH (9079.6971ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:05.578Z","engine":"postgresql","enabled":false}
+✔ an asset from a disallowed provider is refused with ASSET_PROVIDER_NOT_ALLOWED (4751.9438ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:10.799Z","engine":"postgresql","enabled":false}
+✔ an unregistered asset is refused with ASSET_CATALOG_NOT_FOUND (5233.7187ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:15.153Z","engine":"postgresql","enabled":false}
+✔ without assetAdmission the resolved route keeps prior behavior (admit all) (4329.936ms)
+✔ ENT-04：影响清单形状非法时拒绝登记（非法 kind / 非数组 / 空 id） (2.7234ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:46.759Z","engine":"postgresql","enabled":false}
+✔ ENT-04：退役资产时逐项处置——停止在途 Run、清缓存、记待重做 (6562.289ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:21:57.473Z","engine":"postgresql","enabled":false}
+✔ FAL-10：撤回前包可送出，撤回后影响面同时返回 Run、交付包与接收者，并落撤回水位 (20653.4408ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-15T04:22:14.597Z","engine":"postgresql","enabled":false}
+✔ FAL-10：未撤回的发布影响面为空，交付出口不受撤回水位影响 (15290.319ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 43
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 136506.6735
+EXIT=0

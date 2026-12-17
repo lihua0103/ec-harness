@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 2,
+  "pluginId": "edc-build",
+  "clinicalRoleRequirements": [
+    {"id": "clinical.edc-builder", "version": "2.0.0"}
+  ],
+
+  "owner": "edc-build 维护者",
+  "source": "src/knowledge-seeds.ts",
+  "taxonomy": {
+    "topics": [
+      "edc-build",
+      "database-design",
+      "convention",
+      "parsing",
+      "als"
+    ],
+    "scenarioAliases": {
+      "als": [
+        "edc-build",
+        "database-design"
+      ],
+      "dbd": [
+        "edc-build",
+        "database-design"
+      ],
+      "draft": [
+        "convention"
+      ],
+      "build": [
+        "edc-build"
+      ]
+    }
+  },
+  "seeds": [
+    {
+      "knowledgeId": "edc-build.rave.structure-draft-first",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "convention"
+      ],
+      "claims": 1,
+      "validator": "V_CONV_DRAFT"
+    },
+    {
+      "knowledgeId": "edc-build.rave.pretext-only",
+      "topics": [
+        "edc-build",
+        "convention"
+      ],
+      "claims": 1,
+      "validator": "V_CONV_PRETEXT"
+    },
+    {
+      "knowledgeId": "edc-build.convention.conventional-controls",
+      "topics": [
+        "edc-build",
+        "convention"
+      ]
+    },
+    {
+      "knowledgeId": "edc-build.rave.other-paired-specify",
+      "topics": [
+        "edc-build",
+        "database-design"
+      ]
+    },
+    {
+      "knowledgeId": "edc-build.rave.two-matrices",
+      "topics": [
+        "edc-build",
+        "database-design"
+      ]
+    },
+    {
+      "knowledgeId": "edc-build.convention.draft-naming",
+      "topics": [
+        "edc-build",
+        "convention"
+      ]
+    },
+    {
+      "knowledgeId": "edc-build.convention.oid-and-structure",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "convention"
+      ],
+      "claims": 1,
+      "validator": "V_OID_LEN"
+    },
+    {
+      "knowledgeId": "edc-build.rave.spreadsheetml-index-shift",
+      "topics": [
+        "edc-build",
+        "parsing",
+        "als"
+      ]
+    }
+  ],
+  "validators": [
+    {
+      "id": "V_CONV_DRAFT",
+      "version": "1.0.0",
+      "covers": [
+        "edc-build.rave.structure-draft-first"
+      ]
+    },
+    {
+      "id": "V_CONV_PRETEXT",
+      "version": "1.0.0",
+      "covers": [
+        "edc-build.rave.pretext-only"
+      ]
+    },
+    {
+      "id": "V_OID_LEN",
+      "version": "1.0.0",
+      "covers": [
+        "edc-build.convention.oid-and-structure"
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "tool": "edc_build_compile",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "als"
+      ]
+    },
+    {
+      "tool": "edc_build_reconcile",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "convention"
+      ]
+    },
+    {
+      "tool": "edc_build_benchmark",
+      "topics": [
+        "edc-build",
+        "convention"
+      ]
+    }
+  ],
+  "noMethodKnowledge": [],
+  "agent": {
+    "id": "edc-build.agent",
+    "version": "1.0.0",
+    "owner": "edc-build 维护者",
+    "topics": [
+      "edc-build",
+      "database-design",
+      "convention",
+      "parsing",
+      "als"
+    ],
+    "tools": [
+      {
+        "tool": "edc_build_compile",
+        "topics": [
+          "edc-build",
+          "database-design",
+          "als"
+        ]
+      },
+      {
+        "tool": "edc_build_reconcile",
+        "topics": [
+          "edc-build",
+          "database-design",
+          "convention"
+        ]
+      },
+      {
+        "tool": "edc_build_benchmark",
+        "topics": [
+          "edc-build",
+          "convention"
+        ]
+      }
+    ],
+    "noMethodTools": []
+  },
+  "feedback": {
+    "events": [
+      "run.failed",
+      "qc.completed",
+      "business.clarified"
+    ],
+    "projectionVersion": "1"
+  },
+  "goldenSet": {
+    "id": "edc-build.golden",
+    "version": "1",
+    "cases": [
+      {
+        "query": "Rave draft 模式下 Edit Check 检查条数应该是多少？",
+        "expect": [
+          "edc-build.rave.structure-draft-first"
+        ]
+      },
+      {
+        "query": "HeaderText and HelpText filling rules for field labels",
+        "expect": [
+          "edc-build.rave.pretext-only"
+        ]
+      },
+      {
+        "query": "码表 Other 选项要不要配同级文本字段？",
+        "expect": [
+          "edc-build.rave.other-paired-specify"
+        ]
+      },
+      {
+        "query": "how many matrices for the full form and the unique form",
+        "expect": [
+          "edc-build.rave.two-matrices"
+        ]
+      },
+      {
+        "query": "构建草稿命名格式是什么？",
+        "expect": [
+          "edc-build.convention.draft-naming"
+        ]
+      },
+      {
+        "query": "maximum length of a newly created OID",
+        "expect": [
+          "edc-build.convention.oid-and-structure"
+        ]
+      },
+      {
+        "query": "SpreadsheetML 解析怎么防列错位？",
+        "expect": [
+          "edc-build.rave.spreadsheetml-index-shift"
+        ]
+      },
+      {
+        "query": "Do I need two matrices in Taimei EDC?",
+        "expect": [
+          "edc-build.convention.conventional-controls",
+          "edc-build.convention.draft-naming",
+          "edc-build.convention.oid-and-structure"
+        ]
+      },
+      {
+        "query": "非 Rave 族的 Specify 列怎么处理？",
+        "expect": [],
+        "expectEmpty": true
+      },
+      {
+        "query": "完全不存在的黄金集探针词",
+        "expect": [],
+        "expectEmpty": true
+      }
+    ]
+  },
+  "scope": {
+    "projects": "all"
+  }
+}

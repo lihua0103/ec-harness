@@ -1,14 +1,22 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readProtocol } from '../src/protocol.js';
 import { DvpError } from '../src/parse.js';
 import { makePdf, type FixtureSpec } from './fixtures/make-pdf.js';
+// @ts-expect-error scripts/lib 下的 .mjs 模块无类型声明
+import { cleanupTempDir, createTempDir } from '../../../scripts/lib/test-temp-dir.mjs';
+
+// 临时目录统一登记，文件跑完后由顶层 after 一次性清理（mkdtemp 在模块级辅助函数里，拿不到 t）。
+const tempDirectories: string[] = [];
+after(() => {
+  for (const directory of tempDirectories) cleanupTempDir(directory);
+});
 
 function withPdf(name: string, spec: FixtureSpec): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'dvp-pdf-'));
+  const dir = createTempDir('dvp-pdf-');
+  tempDirectories.push(dir);
   writeFileSync(path.join(dir, name), makePdf(spec));
   return dir;
 }

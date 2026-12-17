@@ -1,0 +1,136 @@
+{
+  "generatedAt": "2026-12-13T06:04:12.717Z",
+  "script": "scripts/ent-07-usage-siem-drill.mjs",
+  "controlPort": 3298,
+  "flags": {
+    "keep": false,
+    "skipSiem": false,
+    "tag": "r2"
+  },
+  "phases": {
+    "env": {
+      "ok": true,
+      "controlDb": "ent07d_9849e140",
+      "knowledgeDb": "ent07dk_85a9630f",
+      "knowledgePort": 3320,
+      "defaultRelease": {
+        "appId": "ec.dvp",
+        "appVersion": "0.3.31"
+      },
+      "evidence": {
+        "deploymentDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-ent07-xGnNOM\\deployment",
+        "rootDir": "C:\\Users\\DING_J~1\\AppData\\Local\\Temp\\dsh-ent07-xGnNOM"
+      }
+    },
+    "import": {
+      "ok": true,
+      "workId": "a9225fc5-ffe6-4286-82a4-22bcc45cb405",
+      "importExitCode": 0,
+      "counts": {
+        "inserted": 1,
+        "same": 0,
+        "conflict": 0,
+        "error": 0
+      },
+      "ledgerReadBack": {
+        "status": "REPORTED",
+        "reportCount": 1,
+        "totals": {
+          "inputTokens": 34,
+          "outputTokens": 32,
+          "toolCalls": 0,
+          "queueMs": 0,
+          "serviceMs": 941,
+          "validationCost": 0,
+          "failures": 0,
+          "recalls": 0
+        }
+      },
+      "stderrTail": ""
+    },
+    "reconcile": {
+      "ok": true,
+      "cases": [
+        {
+          "name": "reconciled-equal-usage",
+          "expectedStatus": "RECONCILED",
+          "actualStatus": "RECONCILED",
+          "httpStatus": 200,
+          "matched": true
+        },
+        {
+          "name": "discrepancy-unequal-usage",
+          "expectedStatus": "DISCREPANCY",
+          "actualStatus": "DISCREPANCY",
+          "httpStatus": 200,
+          "matched": true
+        },
+        {
+          "name": "unknown-missing-source",
+          "expectedStatus": "UNKNOWN",
+          "actualStatus": "UNKNOWN",
+          "httpStatus": 200,
+          "matched": true
+        }
+      ]
+    },
+    "siem": {
+      "ok": true,
+      "blocked": false,
+      "target": "http://127.0.0.1:59217/siem",
+      "register": {
+        "httpStatus": 200,
+        "body": {
+          "connector": {
+            "connectorId": "connector.ent07-siem-drill",
+            "direction": "outbound",
+            "purpose": "ENT-07 演练：把审计事件推送至本机回环收集器",
+            "dataBoundary": "仅审计元数据，不含报告原文",
+            "idempotencyKey": "audit-event-id",
+            "externalConfirmation": "receipt",
+            "kind": "siem",
+            "approvedTargets": [
+              "http://127.0.0.1:59217/siem"
+            ],
+            "status": "REGISTERED",
+            "compensation": "对端按幂等键去重，误推事件由演练收尾丢弃",
+            "registeredAt": "2026-12-13T06:04:48.169Z"
+          }
+        }
+      },
+      "export": {
+        "httpStatus": 200,
+        "code": null,
+        "message": null,
+        "body": {
+          "connectorId": "connector.ent07-siem-drill",
+          "target": "http://127.0.0.1:59217/siem",
+          "delivered": 10,
+          "skipped": 0,
+          "throttled": true,
+          "lastSequence": 10
+        }
+      },
+      "collectorLines": 10,
+      "firstLine": "{\"schemaVersion\":1,\"connectorId\":\"connector.ent07-siem-drill\",\"emittedAt\":\"2026-12-13T06:04:48.193Z\",\"idempotencyKey\":\"audit-event-id:1\",\"event\":{\"sequence\":1,\"action\":\"APP_RELEASE_REGISTERED\",\"actor\":\"dev:admin\",\"target\":\"ec.dvp@0.3.31\",\"details\":{\"capabilities\":[\"ec.dvp.develop@1.0.0\"],\"planDigest\":\"259a4205d8d2cdf1b31e078a8b3026f3f5bcb8e4b473ec6ae4408faa1c52767a\",\"releaseDigest\":\"a80b6cf51cb26f210e699bb0e3c21775e06853b724c23e3e6e6e785f42721155\"},\"created_at\":\"2026-12-13T06:04:46.102Z\"}}",
+      "result": {
+        "connectorId": "connector.ent07-siem-drill",
+        "target": "http://127.0.0.1:59217/siem",
+        "delivered": 10,
+        "skipped": 0,
+        "throttled": true,
+        "lastSequence": 10
+      },
+      "verdict": "PASS"
+    }
+  },
+  "verdict": "PASS",
+  "blockedReasons": [],
+  "cleanup": {
+    "kept": false,
+    "portsReleased": true,
+    "listeners3298": [],
+    "ent07dResidual": [],
+    "errors": []
+  }
+}

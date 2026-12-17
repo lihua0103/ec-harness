@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "ms": 2902,
+  "body": {
+    "outcome": "PASS",
+    "detail": "podman 试点通过：非 root、无网络、只读挂载下 node -e \"console.log(1)\" 输出 1",
+    "evidenceRef": "isolation_evidence:container-pilot"
+  }
+}

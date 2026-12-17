@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { applyPeerReviewSchema } from '../src/review/peer-review-schema.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   KNOWLEDGE_ACTIVATION_TOOLS,
   PEER_REVIEW_TOOL_FACE,
@@ -21,7 +21,7 @@ const input = (patch: Partial<Parameters<typeof createPeerReviewRunSpec>[0]> = {
   ...patch,
 });
 
-test('平级复核 Run 有独立 runId、sessionId 与 service 主体，kind 为 peer-review', () => {
+test('平级复核 Run 有独立 runId、sessionId 与 service 主体，kind 为 peer-review', (t) => {
   const spec = createPeerReviewRunSpec(input());
   assert.equal(spec.kind, 'peer-review');
   assert.equal(spec.workId, 'work-1');
@@ -32,7 +32,7 @@ test('平级复核 Run 有独立 runId、sessionId 与 service 主体，kind 为
   assert.equal(spec.principal.actorId.includes('role-qc'), true);
 });
 
-test('两次生成得到不同的 runId 与会话，主体随 runId 变化（身份不复用）', () => {
+test('两次生成得到不同的 runId 与会话，主体随 runId 变化（身份不复用）', (t) => {
   const first = createPeerReviewRunSpec(input());
   const second = createPeerReviewRunSpec(input());
   assert.notEqual(first.runId, second.runId);
@@ -40,7 +40,7 @@ test('两次生成得到不同的 runId 与会话，主体随 runId 变化（身
   assert.notEqual(first.principal.actorId, second.principal.actorId);
 });
 
-test('角色绑定绑到新 Run 而不是源 Run，动作只有读与复核', () => {
+test('角色绑定绑到新 Run 而不是源 Run，动作只有读与复核', (t) => {
   const spec = createPeerReviewRunSpec(input());
   assert.equal(spec.roleBinding.roleId, 'role-qc');
   assert.equal(spec.roleBinding.runId, spec.runId);
@@ -48,7 +48,7 @@ test('角色绑定绑到新 Run 而不是源 Run，动作只有读与复核', ()
   assert.deepEqual([...spec.roleBinding.actions], ['run.read', 'run.review']);
 });
 
-test('可见输入按只读快照冻结，改原数组不影响规格', () => {
+test('可见输入按只读快照冻结，改原数组不影响规格', (t) => {
   const visible = ['artifact:input-1'];
   const spec = createPeerReviewRunSpec(input({ visibleInputs: visible }));
   visible.push('artifact:later');
@@ -57,14 +57,14 @@ test('可见输入按只读快照冻结，改原数组不影响规格', () => {
   assert.equal(Object.isFrozen(spec), true);
 });
 
-test('复核岗位落在编写岗位内时抛 PEER_REVIEW_SELF_ASSIGNED（禁止生产者自提自批）', () => {
+test('复核岗位落在编写岗位内时抛 PEER_REVIEW_SELF_ASSIGNED（禁止生产者自提自批）', (t) => {
   assert.throws(
     () => createPeerReviewRunSpec(input({ reviewerRoleId: 'role-lead' })),
     isPlatformError('PEER_REVIEW_SELF_ASSIGNED'),
   );
 });
 
-test('缺字段或空数组时抛 PEER_REVIEW_INPUT_INVALID', () => {
+test('缺字段或空数组时抛 PEER_REVIEW_INPUT_INVALID', (t) => {
   assert.throws(
     () => createPeerReviewRunSpec(input({ workId: ' ' })),
     isPlatformError('PEER_REVIEW_INPUT_INVALID'),
@@ -75,7 +75,7 @@ test('缺字段或空数组时抛 PEER_REVIEW_INPUT_INVALID', () => {
   );
 });
 
-test('工具面白名单不含任何知识激活类工具', () => {
+test('工具面白名单不含任何知识激活类工具', (t) => {
   const spec = createPeerReviewRunSpec(input());
   for (const tool of KNOWLEDGE_ACTIVATION_TOOLS) {
     assert.equal(spec.toolFace.includes(tool), false, `toolFace 不应含 ${tool}`);
@@ -83,7 +83,7 @@ test('工具面白名单不含任何知识激活类工具', () => {
   assert.deepEqual([...spec.toolFace], [...PEER_REVIEW_TOOL_FACE]);
 });
 
-test('路由指向独立复核执行域，且带源 Run 与新 Run 的指向', () => {
+test('路由指向独立复核执行域，且带源 Run 与新 Run 的指向', (t) => {
   const spec = createPeerReviewRunSpec(input());
   assert.equal(spec.route.executionDomain, 'independent-review');
   assert.equal(spec.route.workId, 'work-1');
@@ -91,8 +91,8 @@ test('路由指向独立复核执行域，且带源 Run 与新 Run 的指向', (
   assert.equal(spec.route.runId, spec.runId);
 });
 
-test('applyPeerReviewSchema 建表可重复执行，tool_face 与 visible_inputs 存 JSON 文本', () => {
-  const db = new DatabaseSync(':memory:');
+test('applyPeerReviewSchema 建表可重复执行，tool_face 与 visible_inputs 存 JSON 文本', (t) => {
+  const db = openFixtureDb(t);
   try {
     applyPeerReviewSchema(db);
     applyPeerReviewSchema(db);
@@ -109,6 +109,6 @@ test('applyPeerReviewSchema 建表可重复执行，tool_face 与 visible_inputs
     assert.deepEqual(JSON.parse(String(row['visible_inputs'])), [...spec.visibleInputs]);
     assert.equal(String(row['principal_id']), spec.principal.actorId);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

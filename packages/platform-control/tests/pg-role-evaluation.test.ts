@@ -1,12 +1,10 @@
-/** pg/store 角色评估域 8 个方法的 PostgreSQL 合同测试：连真实 PostgreSQL 临时库
- *  （role_<随机>），用例前建库并应用 pg/control-schema.sql，结束后删库。
+/** pg/store 角色评估域 8 个方法的 PostgreSQL 合同测试：经统一夹具在应用库建本文件专属
+ *  schema（自动应用 pg/control-schema.sql），连接串由 search_path 指向该 schema。
  *  覆盖 src/pg/store/role-evaluation.ts 的 8 个域函数。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   roleEvaluationRunInsert, roleEvaluationRunListFor, roleEvaluationSetGetById,
   roleEvaluationSetGetByRoleScenario, roleEvaluationSetInsert, roleEvaluationSetList,
@@ -14,14 +12,6 @@ import {
 } from '../src/pg/store/role-evaluation.js';
 import type { RoleEvaluationRunRecord, RoleEvaluationSetRecord } from '../src/training/role-evaluation-store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `role_${randomBytes(4).toString('hex')}`;
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const NOW = '2026-01-01T00:00:00.000Z';
 
 let conn: PgConnection;
@@ -66,27 +56,11 @@ const expectCode = (action: () => unknown, code: string): void => {
 };
 
 before(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  conn = new PgConnection(DB_URL);
-  conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'role-evaluation'));
 });
 
 after(() => {
-  try {
-    conn?.close();
-  } finally {
-    const admin = new PgConnection(connectionString('postgres'));
-    try {
-      admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    } finally {
-      admin.close();
-    }
-  }
+  conn?.close();
 });
 
 test('① roleEvaluationSetInsert / GetById：插入可回读，entries 与数值列解码正确，主键重复拒绝', () => {

@@ -1,0 +1,8 @@
+[
+  {
+    "evidence_name": "container-pilot",
+    "ok": "0",
+    "evidence": "podman 试点未成功：podman 退出非零或超时（无网络/只读/非 root 最小负载）",
+    "measured_at": "2026-12-13T04:44:48.387Z"
+  }
+]

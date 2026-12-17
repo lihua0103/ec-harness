@@ -1,7 +1,7 @@
 /** Work 级持久取消（ORC-02）：叫停一个 Work 后不再派发新活，重启也保持取消——取消标记落表，
  *  不是内存开关。级联停止的范围（哪些 Run/排队步骤）与未收口 Run 如实记录，供对账读口使用。
  *  一张表 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 一次 Work 取消的登记：原因、操作人、级联到的 Run 与未收口（执行器未确认停止）的 Run。 */
@@ -17,7 +17,7 @@ export interface WorkCancellationRecord {
 }
 
 /** 建表：一个 Work 至多一条取消登记（持久取消，不因重启失效）。 */
-export function applyWorkCancellationSchema(db: DatabaseSync): void {
+export function applyWorkCancellationSchema(db: PgConnection): void {
   db.exec(`CREATE TABLE IF NOT EXISTS work_cancellations(
     work_id TEXT PRIMARY KEY,
     reason TEXT NOT NULL,
@@ -42,7 +42,7 @@ const requireText = (value: unknown, field: string): string => {
 };
 
 /** 写入取消登记；形状非法抛 WORK_CANCEL_INVALID（零写入）。不自带事务。 */
-export function workCancellationPut(db: DatabaseSync, record: WorkCancellationRecord): void {
+export function workCancellationPut(db: PgConnection, record: WorkCancellationRecord): void {
   const workId = requireText(record.workId, 'workId');
   db.prepare(
     `INSERT INTO work_cancellations(work_id,reason,cancelled_by,cancelled_at,run_ids,unsettled)
@@ -59,7 +59,7 @@ export function workCancellationPut(db: DatabaseSync, record: WorkCancellationRe
 
 /** 级联结束后回填 Run 清单与未收口清单；只允许已登记行更新（无行返回 false）。 */
 export function workCancellationUpdateRuns(
-  db: DatabaseSync,
+  db: PgConnection,
   workId: string,
   runIds: readonly string[],
   unsettled: readonly string[],
@@ -71,7 +71,7 @@ export function workCancellationUpdateRuns(
 }
 
 /** 读取消登记；未取消返回 undefined。只读。 */
-export function workCancellationOf(db: DatabaseSync, workId: string): WorkCancellationRecord | undefined {
+export function workCancellationOf(db: PgConnection, workId: string): WorkCancellationRecord | undefined {
   const row = db.prepare('SELECT * FROM work_cancellations WHERE work_id=?').get(workId);
   if (row === undefined) return undefined;
   const decode = (value: unknown): string[] => {

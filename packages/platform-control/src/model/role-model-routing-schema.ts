@@ -3,7 +3,7 @@
  *  一行存一个角色的模型选择与其模型族。family 用于复核异族校验：复核角色默认异族，
  *  未指定时由路由层显式标「同族审阅」并记录在案。DDL 风格与 training/role-evaluation-schema
  *  一致，重复执行无副作用。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** 本模块 schema 的标识，供迁移与自检对账。 */
 export const ROLE_MODEL_ROUTING_SCHEMA_ID = 'dsh.role-model-routing/1';
@@ -20,6 +20,6 @@ export const ROLE_MODEL_ROUTING_SCHEMA_DDL = `
 `;
 
 /** 执行 role_model_routing 的 CREATE TABLE IF NOT EXISTS。副作用：可能建表；重复执行无副作用。 */
-export function applyRoleModelRoutingSchema(db: DatabaseSync): void {
+export function applyRoleModelRoutingSchema(db: PgConnection): void {
   db.exec(ROLE_MODEL_ROUTING_SCHEMA_DDL);
 }

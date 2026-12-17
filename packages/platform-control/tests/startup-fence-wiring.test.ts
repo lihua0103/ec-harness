@@ -14,7 +14,6 @@ import {
 } from '../src/service.js';
 import { PlatformError } from '../src/registry.js';
 import { startControlRuntime } from '../src/bootstrap.js';
-import { advanceRecoveryEpoch } from '../src/recovery/recovery-epoch.js';
 import {
   RECOVERY_EPOCH_SUPERSEDED,
   SUPERSEDED_RUN_AUDIT_ACTION,
@@ -86,14 +85,15 @@ test('被超代 Run：启动装栅栏后落 UNKNOWN（RECOVERY_EPOCH_SUPERSEDED�
   const service = new PlatformControlService(join(root, 'control.sqlite'), new DeferredExecutor());
   try {
     const store = storeOf(service);
-    // 旁车权威代次推进到 2；库内先装到 1，再让启动路径发现落后。
-    advanceRecoveryEpoch(store.storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
-    advanceRecoveryEpoch(store.storePath, { reason: 'RESTORE', actor: ACTOR, at: T1 });
+    // 库内权威代次（recovery_fence.installed_epoch）先装到 1，派发把在途行盖章到第 1 代；
+    // 再模拟恢复把库内权威推进到 2，让启动对账发现第 1 代的在途 Run 被超代。
+    // 旁车 recovery-epoch 已随 SQLite 删除，启动路径只读库内栅栏（bootstrap.ts startControlRuntime）。
     store.recoveryFenceInstall({ authorityEpoch: 1, actor: ACTOR, now: T0 });
     service.registerApp(draft(), operator);
     const run = service.createRun('listing', '1.0.0', { goal: 'synthetic' }, operator);
     const dispatched = await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(dispatched.snapshot.state, 'STARTING');
+    store.recoveryFenceInstall({ authorityEpoch: 2, actor: ACTOR, now: T1 });
     const runtime = startControlRuntime(service, { reconcileOnStartup: true });
     try {
       const record = service.getRun(run.runId, operator);

@@ -1,0 +1,19 @@
+PASS  控制面：覆盖表数 41 / 总表数 86，台账 86 行，策略 41 条  —  tenant=41 total=86 ledger=86 policy=41
+PASS  控制面：每张表都有 RLS 或书面理由（未覆盖清单）  —  未覆盖=0
+PASS  控制面：租户 A 读不到租户 B 的行（逐表 41 张）  —  41 张全过
+PASS  控制面：租户 A 写租户 B 的行被拒（逐表 41 张，SQLSTATE 42501）  —  41 张全过
+PASS  控制面：ec_app 未设 app.org_id 时零行可见（逐表 41 张）  —  41 张全过
+PASS  知识包：覆盖表数 24 / 总表数 41，台账 41 行，策略 24 条  —  tenant=24 total=41 ledger=41 policy=24
+PASS  知识包：每张表都有 RLS 或书面理由（未覆盖清单）  —  未覆盖=0
+PASS  知识包：租户 A 读不到租户 B 的行（逐表 24 张）  —  24 张全过
+PASS  知识包：租户 A 写租户 B 的行被拒（逐表 24 张，SQLSTATE 42501）  —  24 张全过
+PASS  知识包：ec_app 未设 app.org_id 时零行可见（逐表 24 张）  —  24 张全过
+PASS  跨租户主键冲突被拒（knowledge_revisions 同 id/revision，SQLSTATE 42501）  —  code=3 sqlState=42501
+PASS  主键并入租户键后同 id/revision 各租户可并存（D11）  —  insert=0 B=2 A=1
+PASS  知识包：ec_ops（迁移角色）可跨租户读  —  code=0 count=3
+PASS  D2：知识写角色对控制库零权限  —  code=3 sqlState=42501
+PASS  D2：控制写角色对知识库零权限  —  code=3 sqlState=42501
+PASS  D1：platform-control 标识表 = 11  —  值=platform-control=11
+PASS  D1：platform-knowledge 标识表 = 20  —  值=platform-knowledge=20
+
+汇总：17/17 PASS

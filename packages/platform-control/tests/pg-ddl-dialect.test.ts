@@ -7,8 +7,10 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { createFixtureDatabase } from './pg-fixture.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
 import { applyCandidateProvenanceSchema, CANDIDATE_PROVENANCE_SCHEMA_DDL } from '../src/delivery/candidate-provenance-schema.js';
 import { openCandidateProvenanceStore } from '../src/delivery/candidate-provenance-store.js';
 import { applyReadinessSchema, READINESS_SCHEMA_DDL } from '../src/delivery/readiness-schema.js';
@@ -31,6 +33,7 @@ import { applyTaskStateSchema, TASK_STATE_SCHEMA_DDL } from '../src/task-state/t
 import { applyScenarioCatalogSchema, SCENARIO_CATALOG_SCHEMA_DDL } from '../src/scenario-catalog-schema.js';
 import { applyDecisionPolicySchema, DECISION_POLICY_SCHEMA_DDL } from '../src/autonomy/decision-policy-schema.js';
 import { applyIssueLedgerSchema, ISSUE_LEDGER_SCHEMA_DDL } from '../src/review/issue-ledger-schema.js';
+import { applyDefectLedgerSchema, DEFECT_LEDGER_SCHEMA_DDL } from '../src/ops/defect-ledger.js';
 import { applyAutonomySchema, AUTONOMY_SCHEMA_DDL } from '../src/autonomy-schema.js';
 import { applyDecisionSchema, DECISION_SCHEMA_DDL } from '../src/decision-schema.js';
 import { applyWriterLeaseSchema, WRITER_LEASE_DDL } from '../src/writer-lease-schema.js';
@@ -42,36 +45,34 @@ import { ORCHESTRATION_SCHEMA_DDL } from '../src/orchestration-schema.js';
 import { FORMATION_SCHEMA_DDL } from '../src/formation-schema.js';
 import { RUN_ADMISSION_SCHEMA_DDL } from '../src/run-admission-schema.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgddl_test';
+const TEST_DB = `ecctlx_ddl_${randomBytes(4).toString('hex')}`;
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
+/** 隔离实例连接串：先经统一入口 requireIsolatedPg 校验本轮隔离环境（缺失/不一致在任何连接/探测前
+ *  直接抛错失败、不被 skip 捕获，绝不回落共享实例），再复用校验过的 adminUrl 改 pathname 指向目标库
+ *  （口令沿用运行器注入且已 URL 编码）。连接串惰性求值：模块加载不校验、不连库。 */
+const connectionString = (database: string): string => {
+  const url = new URL(requireIsolatedPg().adminUrl);
+  url.pathname = `/${database}`;
+  return url.toString();
+};
+const DB_URL = (): string => connectionString(TEST_DB);
 
-/** schema 模块的参数类型是 DatabaseSync；运行时传 PgConnection（与 PgPlatformStore.db 同一断言方式）。 */
-const pgDb = (conn: PgConnection): DatabaseSync => conn as unknown as DatabaseSync;
+/** schema 模块的参数类型是 PgConnection；运行时传 PgConnection（与 PgPlatformStore.db 同一断言方式）。 */
+const pgDb = (conn: PgConnection): PgConnection => conn as unknown as PgConnection;
 
 let conn: PgConnection;
 
 const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
+  // 库名本轮随机唯一，只建不删：延迟删除由统一建库入口记账。
+  createFixtureDatabase({ prefix: 'ddl', name: TEST_DB });
+  const fresh = new PgConnection(DB_URL());
   try {
     fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
   } finally {
     fresh.close();
   }
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(DB_URL());
 };
 
 /** 表存在即返回其限定名，否则 null。 */
@@ -128,7 +129,7 @@ test('DDL 原文不再含 SQLite 专有的 STRICT / AUTOINCREMENT', () => {
 
 /** 纯 DDL apply：PG 上原样执行不抛错，目标表存在。 */
 test('纯 DDL 的 applyXxxSchema 在 PG 上原样执行且表存在', () => {
-  const cases: Array<[string, (db: DatabaseSync) => void, readonly string[]]> = [
+  const cases: Array<[string, (db: PgConnection) => void, readonly string[]]> = [
     ['applyCandidateProvenanceSchema', applyCandidateProvenanceSchema, ['artifact_provenance']],
     ['applyReadinessSchema', applyReadinessSchema, ['ready_conditions', 'readiness_observations']],
     ['applyTenantChannelSchema', applyTenantChannelSchema, ['identity_blocker_state', 'membership_channel_events']],
@@ -147,6 +148,7 @@ test('纯 DDL 的 applyXxxSchema 在 PG 上原样执行且表存在', () => {
     ['applyScenarioCatalogSchema', applyScenarioCatalogSchema, ['scenario_catalog', 'formation_declaration']],
     ['applyDecisionPolicySchema', applyDecisionPolicySchema, ['decision_policy']],
     ['applyIssueLedgerSchema', applyIssueLedgerSchema, ['issue_ledgers']],
+    ['applyDefectLedgerSchema', applyDefectLedgerSchema, ['defect_ledger']],
     ['applyAutonomySchema', applyAutonomySchema,
       ['global_stop', 'decision_packages', 'autonomy_audit_events', 'launch_exit_evidence', 'release_tier_receipts']],
     ['applyDecisionSchema', applyDecisionSchema, ['decision_policies', 'decision_audit']],

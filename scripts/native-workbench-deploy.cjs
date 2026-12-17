@@ -75,7 +75,7 @@ async function main() {
   writeFileSync(file, `${JSON.stringify(validated, null, 2)}\n`);
   console.log(`Validated ${validated.mode} deployment written to ${file}`);
   if (validated.mode === 'local') {
-    console.log(`Start: node scripts/native-workbench-start.cjs --deployment "${file}"`);
+    console.log(`Note: the local start script (native-workbench-start.cjs) was removed with the SQLite retirement; "${file}" is kept as a validated manifest only.`);
     console.log('Local mode uses the operator principal as its trust boundary; it is not enterprise SSO.');
   } else {
     console.log('Hosted mode: run one authoritative control service; execution domains attach to it.');

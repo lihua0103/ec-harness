@@ -10,6 +10,8 @@ import type { AppRecord } from '../src/store.js';
 /** 只认表存在性/列清单/主查询三类 SQL；其余（发布指针、偏好）按未配置表返回空。 */
 class StubConn implements PgKnowledgeConn {
   readonly auditRetryLimit = 5;
+  /** 锚点面状态（只读绑定不触碰）；全字段可选，空对象即满足契约。 */
+  readonly anchorState: PgKnowledgeConn['anchorState'] = {};
   readonly queries: string[] = [];
   constructor(
     private readonly rows: PgRow[],

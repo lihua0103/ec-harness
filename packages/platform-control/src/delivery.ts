@@ -92,9 +92,12 @@ export class DeliveryPackageRepository {
   private assertReleaseNotWithdrawn(packageId: string): void {
     const record = this.store.packageGet(packageId);
     if (!record) return; // 包不存在交给 transition 报 DELIVERY_PACKAGE_NOT_FOUND
-    const releaseId = this.store.runGet(record.runId)?.knowledge?.release?.releaseId;
+    const knowledge = this.store.runGet(record.runId)?.knowledge;
+    const releaseId = knowledge?.release?.releaseId;
     if (releaseId === undefined) return;
-    if (this.store.releaseWithdrawalGet(releaseId) !== undefined) {
+    // org/region 取 Run 绑定时冻结的可信租户范围（WP2），缺省按 legacy 口径在 store 内归一；
+    // FOR UPDATE 锁水位行与撤回写入互斥（无行则不阻断），只许在 deliver 的事务内调用。
+    if (this.store.releaseWithdrawalGetForUpdate(knowledge?.orgId, knowledge?.region, releaseId) !== undefined) {
       throw new PlatformError('DELIVERY_RELEASE_WITHDRAWN', `${packageId}:${releaseId}`);
     }
   }
@@ -102,14 +105,18 @@ export class DeliveryPackageRepository {
   /** SEALED → DELIVERED. Recording the act of handing the package over; never reception. */
   deliver(packageId: string, note: unknown, expectedRevision: number, actor: string): DeliveryPackageRecord {
     const noteValue = optionalNote(note, 'note');
-    // FAL-10 交付出口：包绑定的 Run 属于已撤回发布时拒绝送出（撤回水位在发布撤回时落下）。
-    this.assertReleaseNotWithdrawn(packageId);
-    return this.store.transaction(() => this.transition(packageId, expectedRevision, ['SEALED'], 'DELIVERED', actor, 'DELIVERY_PACKAGE_DELIVERED', (record) => ({
-      ...record,
-      state: 'DELIVERED',
-      deliveredAt: new Date().toISOString(),
-      ...(noteValue ? { deliveredNote: noteValue } : {}),
-    })));
+    // FAL-10/R2 交付出口：包绑定的 Run 属于已撤回发布时拒绝送出。撤回检查移入交付同一事务，
+    // 水位行 SELECT...FOR UPDATE 与撤回水位写入互斥，消除「检查通过后撤回并发提交、交付仍
+    // 送出」的竞态；撤回晚于交付只挡后续送出，不回滚已交付的历史。
+    return this.store.transaction(() => {
+      this.assertReleaseNotWithdrawn(packageId);
+      return this.transition(packageId, expectedRevision, ['SEALED'], 'DELIVERED', actor, 'DELIVERY_PACKAGE_DELIVERED', (record) => ({
+        ...record,
+        state: 'DELIVERED',
+        deliveredAt: new Date().toISOString(),
+        ...(noteValue ? { deliveredNote: noteValue } : {}),
+      }));
+    });
   }
 
   /** DELIVERED → RECEIVED. A declared counterpart fact; the platform does not verify receipt. */

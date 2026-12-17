@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-15T18:54:14.123Z",
+  "summary": {
+    "total": 6,
+    "pass": 1,
+    "fail": 2,
+    "notRun": 3,
+    "exitCode": 1
+  },
+  "environment": {
+    "keep": false,
+    "rootDir": "D:\\ec-isolated-pg\\run-266292f6f0f4\\tmp\\dsh-run-live-W1pcnD",
+    "deploymentDir": "D:\\ec-isolated-pg\\run-266292f6f0f4\\tmp\\dsh-run-live-W1pcnD\\deployment",
+    "controlStore": "D:\\ec-isolated-pg\\run-266292f6f0f4\\tmp\\dsh-run-live-W1pcnD\\control-3197.sqlite",
+    "defaultRelease": {
+      "appId": "ec.dvp",
+      "version": "0.3.31"
+    },
+    "note": "报告不含凭据；临时凭据只存在于临时目录文件中，接口响应中的密钥字段已打码"
+  },
+  "results": [
+    {
+      "id": "S1",
+      "title": "S1 发起并观察运行状态推进",
+      "status": "PASS",
+      "expected": "POST /runs 被接受，且在时限内到达真实终态",
+      "observed": "状态序列 STARTING -> RUNNING -> UNKNOWN",
+      "notes": "末态 UNKNOWN"
+    },
+    {
+      "id": "S2",
+      "title": "S2 同一工作不能并发第二个运行",
+      "status": "NOT_RUN",
+      "expected": "存在非终态运行时再次发起被控制面拒绝（非 2xx）",
+      "observed": "首个运行已处于终态 UNKNOWN，无法验证并发约束",
+      "notes": ""
+    },
+    {
+      "id": "S3",
+      "title": "S3 中途取消运行",
+      "status": "NOT_RUN",
+      "expected": "取消被接受，终态为 CANCELLED 或 UNKNOWN，且事件流含取消记录",
+      "observed": "旧运行已终态 UNKNOWN，重新发起失败 HTTP 409",
+      "notes": ""
+    },
+    {
+      "id": "S4",
+      "title": "S4 控制面重启后记录仍在",
+      "status": "FAIL",
+      "expected": "重启后工作仍列出、运行记录仍在且状态与重启前一致",
+      "observed": "控制面重启失败：健康检查超时（120000ms）：http://127.0.0.1:3197/api/health（日志 D:\\ec-isolated-pg\\run-266292f6f0f4\\tmp\\dsh-run-live-W1pcnD\\control-plane.log） {\"level\":\"warn\",\"event\":\"platform_visible_projects_state\",\"at\":\"2026-",
+      "notes": ""
+    },
+    {
+      "id": "S5",
+      "title": "S5 产物/发现/事件接口可用",
+      "status": "FAIL",
+      "expected": "artifacts、findings、events 三个接口均返回 HTTP 200",
+      "observed": "场景执行异常：fetch failed",
+      "notes": ""
+    },
+    {
+      "id": "S6",
+      "title": "S6 终态后同一工作可再发起",
+      "status": "NOT_RUN",
+      "expected": "当前无非终态运行时再次发起返回 2xx",
+      "observed": "查询运行状态失败",
+      "notes": ""
+    }
+  ]
+}

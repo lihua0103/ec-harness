@@ -5,7 +5,6 @@
  *  purpose 为空串 = 项目级负责人（不限用途）；org_id/region 为空串 = 未限定租户。
  */
 import { createHash } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import { canonicalJson } from '../claims/claim-digest.js';
 
 /** 一条负责人绑定登记：谁（owner）在哪个项目、哪个业务用途上被谁（boundBy）登记。 */
@@ -90,69 +89,3 @@ function decode(row: Record<string, unknown>): BusinessOwnerBinding {
 }
 
 /** 建绑定通道读写面：语句在创建时预编译，行为与 schema-business-owners.ts 的表结构对应。 */
-export function createBusinessOwnerBindingStore(db: DatabaseSync): BusinessOwnerBindingStore {
-  const upsert = db.prepare(
-    `INSERT INTO business_owner_bindings(binding_id,project_id,owner,purpose,org_id,region,bound_by,bound_at,valid_until,revoked_at)
-     VALUES(?,?,?,?,?,?,?,?,?,NULL)
-     ON CONFLICT(binding_id) DO UPDATE SET
-       bound_by=excluded.bound_by,bound_at=excluded.bound_at,valid_until=excluded.valid_until,revoked_at=NULL`,
-  );
-  const revokeStmt = db.prepare(
-    'UPDATE business_owner_bindings SET revoked_at=? WHERE project_id=? AND owner=? AND purpose=? AND revoked_at IS NULL',
-  );
-  const byProject = db.prepare(
-    `SELECT DISTINCT owner FROM business_owner_bindings
-     WHERE project_id=? AND revoked_at IS NULL AND (valid_until IS NULL OR valid_until>=?) ORDER BY owner`,
-  );
-  const byProjectPurpose = db.prepare(
-    `SELECT DISTINCT owner FROM business_owner_bindings
-     WHERE project_id=? AND revoked_at IS NULL AND (valid_until IS NULL OR valid_until>=?)
-       AND (purpose='' OR purpose=?) ORDER BY owner`,
-  );
-  const selectAll = db.prepare(
-    'SELECT * FROM business_owner_bindings ORDER BY project_id,purpose,owner',
-  );
-
-  const ownersFor = (projectId: string, purpose?: string): readonly string[] | undefined => {
-    const today = new Date().toISOString().slice(0, 10);
-    const rows = purpose === undefined
-      ? (byProject.all(projectId, today) as Array<{ owner: string }>)
-      : (byProjectPurpose.all(projectId, today, purpose) as Array<{ owner: string }>);
-    return rows.length ? rows.map((row) => String(row.owner)) : undefined;
-  };
-
-  return {
-    bind(input, at) {
-      const projectId = required(input.projectId, 'projectId');
-      const owner = required(input.owner, 'owner');
-      const boundBy = required(input.boundBy, 'boundBy');
-      const purpose = optional(input.purpose, 'purpose');
-      const orgId = optional(input.orgId, 'orgId');
-      const region = optional(input.region, 'region');
-      if (input.validUntil !== undefined && Number.isNaN(Date.parse(input.validUntil))) {
-        throw bindingError('KNOWLEDGE_BUSINESS_OWNER_INVALID:validUntil');
-      }
-      const validUntil = input.validUntil === undefined ? null : input.validUntil;
-      const bindingId = bindingIdOf(input, purpose, orgId, region);
-      upsert.run(bindingId, projectId, owner, purpose, orgId, region, boundBy, at, validUntil);
-      return {
-        bindingId, projectId, owner, purpose, orgId, region, boundBy, boundAt: at,
-        ...(validUntil === null ? {} : { validUntil }),
-      };
-    },
-    revoke(projectId, owner, purpose, at) {
-      return Number(revokeStmt.run(at, projectId, owner, purpose).changes) === 1;
-    },
-    ownersFor,
-    list(filter = {}) {
-      return (selectAll.all() as Array<Record<string, unknown>>)
-        .map(decode)
-        .filter((row) =>
-          (filter.projectId === undefined || row.projectId === filter.projectId) &&
-          (filter.purpose === undefined || row.purpose === filter.purpose || row.purpose === ''));
-    },
-    resolver() {
-      return ownersFor;
-    },
-  };
-}

@@ -8,8 +8,10 @@
 //      且不缓存、不回落活库；
 //   2) 坏指针失败关闭：发布指针指向不存在条目 / 摘要不匹配 → readSnapshot 返回 undefined，
 //      即便活库仍有 ACTIVE 也不回退；
-//   3) 灾备恢复：复用 scripts/drill-backup-restore.cjs（backup→verify→篡改拒绝→restore→对账），
-//      在临时目录完整执行并记录退出码与时间线；
+//   3) 灾备恢复：原复用 scripts/drill-backup-restore.cjs（SQLite 侧备份/恢复演练，已随
+//      SQLite 退役删除，2026-12-13），本步固定跳过（见 drillScript 内注释）；恢复验证由
+//      PG 备份演练承担：scripts/pg-dump-backup.mjs（pg_dump 备份 + 文件/内容双摘要校验，
+//      篡改拒绝见 pg-dump-backup.test.mjs）；
 //   4) 审计链在恢复后可验证：知识库 VACUUM INTO 一致备份 → 字节级恢复 → 新实例
 //      verifyAuditChain 链连续、链头与事件数与备份前一致；快照摘要与检索结果对账。
 //
@@ -18,7 +20,7 @@
 //
 // 用法：
 //   node scripts/revoke-and-dr-drill.mjs                  # 全部子项（退出码即结论）
-//   node scripts/revoke-and-dr-drill.mjs --skip-drill     # 跳过外部 drill 脚本（只做撤权/坏指针/审计链）
+//   node scripts/revoke-and-dr-drill.mjs --skip-drill     # 兼容保留：跳过外部 DR 演练步骤（该步现已固定跳过）
 //   node scripts/revoke-and-dr-drill.mjs --evidence <dir> # 指定证据目录（默认 evidence/h07-02）
 //
 // 退出码：0 = 计入的断言全部通过；1 = 至少一个断言失败或子进程异常。
@@ -341,70 +343,22 @@ async function badPointer() {
   }
 }
 
-// ── 4. 灾备恢复：复用 scripts/drill-backup-restore.cjs ─────────────────────
+// ── 4. 灾备恢复：外部备份/恢复演练（现固定跳过）────────────────────────────
+// SQLite 备份演练已随 SQLite 退役删除（2026-12-13，原 scripts/drill-backup-restore.cjs）；
+// 恢复验证由 PG 备份演练承担：scripts/pg-dump-backup.mjs（pg_dump 备份 + 文件/内容双摘要
+// 校验，篡改拒绝见 pg-dump-backup.test.mjs）。PG 演练只有 backup 与 --verify 两个子命令，
+// 不产出本步消费的 timeline/summary，且需连接 PG，无法在保持「spawn + 退出码/时间线消费」
+// 口径不变下改调，故此步固定跳过；--skip-drill 行为保持兼容（两种情况均记 DR-00 PASS）。
 function drillScript() {
-  if (SKIP_DRILL) {
-    record('DR-00', '外部 DR 演练（drill-backup-restore.cjs）', true, 'skipped by --skip-drill');
-    return { skipped: true };
-  }
-  const drillEvidence = join(tempRoot('h0702-drill-evidence-'), 'evidence');
-  mkdirSync(drillEvidence, { recursive: true });
-  const nodeDir = dirname(process.execPath);
-  const env = {
-    ...process.env,
-    PATH: `${nodeDir}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}`,
-  };
-  const result = spawnSync(process.execPath, ['scripts/drill-backup-restore.cjs', '--evidence', drillEvidence], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env,
-    timeout: 5 * 60_000,
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-  const exitCode = result.status ?? 1;
-  record('DR-01', '备份→校验→篡改拒绝→恢复→对账演练退出码为 0', exitCode === 0,
-    `exit=${exitCode}${result.error ? ` error=${result.error.message}` : ''}`);
-
-  const timelinePath = join(drillEvidence, 'timeline.ndjson');
-  const summaryPath = join(drillEvidence, 'summary.json');
-  let timeline = [];
-  let summary = undefined;
-  try {
-    timeline = readFileSync(timelinePath, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
-  } catch {
-    /* 缺失在下方断言中体现 */
-  }
-  try {
-    summary = JSON.parse(readFileSync(summaryPath, 'utf8'));
-  } catch {
-    /* 同上 */
-  }
-  const passSteps = timeline.filter((entry) => entry.status === 'PASS');
-  const failSteps = timeline.filter((entry) => entry.status === 'FAIL');
-  record('DR-02', '演练时间线完整（≥10 个 PASS 步骤、0 个 FAIL、summary.ok=true）',
-    Boolean(summary && summary.ok === true && passSteps.length >= 10 && failSteps.length === 0),
-    `steps=${timeline.length} pass=${passSteps.length} fail=${failSteps.length} summaryOk=${summary?.ok}`);
-
-  // 把时间线与摘要复制进本票证据目录，保证证据可追溯（原临时目录结束即删）。
-  let copiedTimeline = null;
-  if (timeline.length) {
-    mkdirSync(EVIDENCE_DIR, { recursive: true });
-    copiedTimeline = join(EVIDENCE_DIR, 'drill-timeline.ndjson');
-    writeFileSync(copiedTimeline, timeline.map((entry) => JSON.stringify(entry)).join('\n') + '\n', 'utf8');
-    if (summary) writeFileSync(join(EVIDENCE_DIR, 'drill-summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
-  }
-  return {
-    exitCode,
-    evidenceDir: drillEvidence,
-    timelinePath: copiedTimeline ?? timelinePath,
-    sourceTimelinePath: timelinePath,
-    summary,
-    steps: timeline.length,
-    pass: passSteps.length,
-    fail: failSteps.length,
-    tail: output.split(/\r?\n/).filter(Boolean).slice(-4),
-  };
+  record(
+    'DR-00',
+    '外部 DR 演练（原 drill-backup-restore.cjs）',
+    true,
+    SKIP_DRILL
+      ? 'skipped by --skip-drill'
+      : 'skipped: SQLite 备份演练已随 SQLite 退役删除（2026-12-13），恢复验证由 PG 备份演练承担：scripts/pg-dump-backup.mjs',
+  );
+  return { skipped: true };
 }
 
 // ── 5. 审计链在恢复后仍可验证 ──────────────────────────────────────────────

@@ -23,14 +23,36 @@ export interface RunProgressTracker {
   snapshot(): NoProgressSnapshot;
 }
 
-/** 默认阈值：重复次数来自需求 FAL-03 的「连续三次」，其余按常见派发预算取语义默认值。 */
+/** 阈值键 → 环境变量名：解析为正整数才覆盖默认值，否则回落默认并记一行 warn。 */
+const NO_PROGRESS_LIMIT_ENV_NAMES: Record<keyof NoProgressLimits, string> = {
+  maxIdenticalCalls: 'DSH_NO_PROGRESS_MAX_IDENTICAL_CALLS',
+  maxSteps: 'DSH_NO_PROGRESS_MAX_STEPS',
+  maxDurationMs: 'DSH_NO_PROGRESS_MAX_DURATION_MS',
+  artifactStallMs: 'DSH_NO_PROGRESS_ARTIFACT_STALL_MS',
+};
+
+/** 默认阈值：重复次数来自需求 FAL-03 的「连续三次」，其余按常见派发预算取语义默认值；
+ *  可用 DSH_NO_PROGRESS_* 环境变量按键覆盖（真实 DVP 项目 40 步不够时由 W5 脚本放宽）。 */
 export function defaultNoProgressLimits(): NoProgressLimits {
-  return {
+  const defaults: NoProgressLimits = {
     maxIdenticalCalls: 3,
     maxSteps: 40,
     maxDurationMs: 900_000,
     artifactStallMs: 300_000,
   };
+  const limits = { ...defaults } as { -readonly [K in keyof NoProgressLimits]: NoProgressLimits[K] };
+  for (const key of Object.keys(NO_PROGRESS_LIMIT_ENV_NAMES) as Array<keyof NoProgressLimits>) {
+    const envName = NO_PROGRESS_LIMIT_ENV_NAMES[key];
+    const raw = process.env[envName]?.trim();
+    if (raw === undefined || raw === '') continue;
+    const parsed = Number(raw);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      limits[key] = parsed;
+    } else {
+      console.warn(`[control] ${envName}=${raw} 不是正整数，回落默认 ${String(defaults[key])}`);
+    }
+  }
+  return limits;
 }
 
 /** 创建 Run 级跟踪器：内部只持有一个内核熔断器实例，纠偏放行后立即标记已用。 */

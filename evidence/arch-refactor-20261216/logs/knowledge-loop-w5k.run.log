@@ -1,0 +1,22 @@
+[isolated-pg] run=5f8b5466be1f datadir=D:\ec-isolated-pg\run-5f8b5466be1f\data port=41984
+[isolated-pg] command timeout 5400000
+生成隔离部署到临时目录 D:\ec-isolated-pg\run-5f8b5466be1f\tmp\dsh-run-live-kRsLaf
+等待知识权威服务健康 http://127.0.0.1:4310/health
+等待控制面健康 http://127.0.0.1:3197/api/health
+apps[0] 键名：{ appId: string, appVersion: string, state: string, descriptor: { accountability: {…}, appId: string, clinicalRoleTopicHints: {…}, defaultScenario: string, description: string, displayName: string, knowledgePluginId: string, materialRoles: […], resultTypes: […], version: string }, requiredCapabilities: [{…}], runtimeBundleDigest: string, planDigest: string, releaseDigest: string, createdAt: string }
+默认发布指针已设置 appId=ec.dvp version=0.3.31
+[ENV] 判定=PASS
+[budget] 动作 1/60：control GET /api/apps
+[APP] 判定=PASS
+[budget] 动作 2/60：control POST /api/projects
+[budget] 动作 3/60：control POST /api/projects/d4371e5c-4007-4aaa-ace5-1a038ae75d9f/workspaces
+[budget] 动作 4/60：control POST /api/works
+[WORK] 判定=PASS（检出 2 个 .xlsx，按优先级（Data Validation Plan > _prepared-input > 任意）取基线：4-Data Validation Plan/02y97uu-2021-hkbp4_Data Validation Plan_V2.0_20230222（with test case）-脱敏.xlsx）
+[budget] 动作 5/60：control POST /api/works/b87b7141-d949-4ca1-a74b-253bda089131/runs
+运行已发起 runId=295ea964-88e8-4fa2-8184-b55b0e6d154e
+[R1] 判定=FAIL（时限内未到终态）
+汇总：共 9 步，PASS=3 FAIL=1 NOT_RUN=5
+JSON 报告已写入：D:/tmp/knowledge-loop-w5k.json
+现场已保留（临时目录与日志未清理，本轮服务子进程已停止：control pid=12268、knowledge pid=13160）：D:\ec-isolated-pg\run-5f8b5466be1f\tmp\dsh-run-live-kRsLaf；失败取证可查 control-plane.log：D:\ec-isolated-pg\run-5f8b5466be1f\tmp\dsh-run-live-kRsLaf\control-plane.log
+[isolated-pg] host lease released run=5f8b5466be1f
+[isolated-pg] cleanup outcome=removed run=5f8b5466be1f

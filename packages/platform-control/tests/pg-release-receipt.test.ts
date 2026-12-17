@@ -1,13 +1,12 @@
 /** pg/store 放行回执与绑定写回 5 个方法的 PostgreSQL 合同测试：
- *  连真实 PostgreSQL 临时库（rrcpt_<随机>），用例前建库并应用 pg/control-schema.sql，结束后删库。
+ *  连隔离实例应用库的本例专属 schema（统一夹具 openFixtureSchemaUrl，默认灌 pg/control-schema.sql），
+ *  建一次、全部用例共用，运行期不删库。
  *  覆盖 src/pg/store/release-receipt.ts 新增的 releaseReceiptInsert / releaseReceiptGet /
  *  releaseReceiptLatest / outboxDispatchExists / runApplyKnowledgeBinding。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   outboxDispatchExists, releaseReceiptGet, releaseReceiptInsert, releaseReceiptLatest,
   runApplyKnowledgeBinding,
@@ -15,14 +14,6 @@ import {
 import type { ReleaseTierReceiptRecord } from '../src/release-receipt-store.js';
 import type { RunKnowledgeBindingResult } from '../src/service.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `rrcpt_${randomBytes(4).toString('hex')}`;
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const NOW = '2026-01-01T00:00:00.000Z';
 
 let conn: PgConnection;
@@ -92,27 +83,11 @@ const dispatchEnqueue = (runId: string) => (): void => {
 };
 
 before(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  conn = new PgConnection(DB_URL);
-  conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'release-receipt'));
 });
 
 after(() => {
-  try {
-    conn?.close();
-  } finally {
-    const admin = new PgConnection(connectionString('postgres'));
-    try {
-      admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    } finally {
-      admin.close();
-    }
-  }
+  conn?.close();
 });
 
 test('① releaseReceiptInsert：插入可回读，receipt_id 重复由主键拒绝', () => {

@@ -1,0 +1,27 @@
+[isolated-pg] run=66112243ac41 datadir=D:\ec-isolated-pg\run-66112243ac41\data port=27645
+[isolated-pg] command timeout 1800000
+✔ ① 租户隔离键：commandQueueEnqueue 按租户拆意图键并随行落库，租户只来自入参、不从正文推断 (2084.7972ms)
+✔ ② 重复异摘要拒绝：同意图同 hash DUPLICATE、异 hash CONFLICT 零写入、原行效果 UNKNOWN 重发如实回 UNKNOWN (1700.1205ms)
+✔ ③ 同实体串行：先前未决阻塞后续出队与认领（返回 undefined 非异常），跨实体可认领，结算 DONE 后解除 (1505.0387ms)
+✔ ④ 已成功未 ACK 的过期认领：withCommandEffect 落效果未结算，回收按结果结算 DONE 且不再可认领 (2154.1794ms)
+✔ ⑤ 断连重开：效果随事务提交跨连接保存，重开后回收同样结算 DONE 且不重投 (2334.6046ms)
+[control] DSH_NO_PROGRESS_MAX_IDENTICAL_CALLS=abc 不是正整数，回落默认 3
+[control] DSH_NO_PROGRESS_MAX_STEPS=0 不是正整数，回落默认 40
+[control] DSH_NO_PROGRESS_MAX_DURATION_MS=-100 不是正整数，回落默认 900000
+[control] DSH_NO_PROGRESS_MAX_STEPS=1e21 不是正整数，回落默认 40
+✔ env 有效正整数时逐键覆盖默认阈值 (2.6798ms)
+✔ env 非法值（非正整数/空白）回落默认且不影响其他键 (1.1524ms)
+✔ env 超大数值（超出安全整数范围）回落默认 (0.4917ms)
+✔ env 缺省时返回语义默认值 (0.3069ms)
+✔ an ack rejected on a stale claim epoch is ignored and leaves the row to the current owner (15.2222ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10664.73
+[isolated-pg] host lease released run=66112243ac41
+[isolated-pg] cleanup outcome=removed run=66112243ac41
+EXIT=0

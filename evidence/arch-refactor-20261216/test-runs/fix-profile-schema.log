@@ -1,0 +1,36 @@
+[isolated-pg] run=74bfb916c303 datadir=D:\ec-isolated-pg\run-74bfb916c303\data port=30076
+[isolated-pg] command timeout 1800000
+✔ PRJ-01 档案十字段形状与证据可回溯校验 (1.666ms)
+✔ PRJ-03 低置信与未知字段标待确认，整档案只进草稿 (0.2763ms)
+✔ PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留 (728.0656ms)
+✔ PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同版本 (364.185ms)
+✔ PRJ-06 档案用途白名单：三通过一拒绝 (0.3631ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1850.8601
+[isolated-pg] host lease released run=74bfb916c303
+[isolated-pg] cleanup outcome=removed run=74bfb916c303
+EXIT=0
+[isolated-pg] run=7bc76fa4864a datadir=D:\ec-isolated-pg\run-7bc76fa4864a\data port=41140
+[isolated-pg] command timeout 1800000
+✔ PRJ-01 档案十字段形状与证据可回溯校验 (3.2605ms)
+✔ PRJ-03 低置信与未知字段标待确认，整档案只进草稿 (0.2857ms)
+✔ PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留 (803.834ms)
+✔ PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同版本 (334.8398ms)
+✔ PRJ-06 档案用途白名单：三通过一拒绝 (0.3767ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1679.8522
+[isolated-pg] host lease released run=7bc76fa4864a
+[isolated-pg] cleanup outcome=removed run=7bc76fa4864a
+EXIT=0

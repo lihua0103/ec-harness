@@ -1,66 +1,14 @@
-import test, { after } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PgConnection, toPgPlaceholders } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { SyncBridge } from '../src/pg/pg-sync-bridge.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-/** 库名每次运行唯一：固定库名在并发跑文件或上一次残留时会撞 pg_database_datname_index，
- *  或建库后被别的进程删掉。后缀带 pid 便于清理核对。 */
-const randomSuffix = (): string => Math.random().toString(36).slice(2, 8);
-const TEST_DB = `ecpg_sync_test_${process.pid}_${randomSuffix()}`;
 const WORKER_URL = new URL('../src/pg/pg-connection-worker.mjs', import.meta.url);
-
-function connectionString(database: string): string {
-  return `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-}
-
-/** DROP/CREATE DATABASE 的残留容错：目标库仍有会话（55006）、同名库已存在（42P04）、
- *  并发建同名库（23505）各重试一次；其余错误原样抛出。 */
-const TRANSIENT_DDL_CODES = new Set(['55006', '42P04', '23505']);
-
-function recreateDatabase(): void {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-        admin.exec(`CREATE DATABASE ${TEST_DB}`);
-        return;
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (attempt > 0 || code === undefined || !TRANSIENT_DDL_CODES.has(code)) throw error;
-      }
-    }
-  } finally {
-    admin.close();
-  }
-}
-
-function dropDatabase(): void {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-  } catch {
-    // 清理容错：残留会话让 DROP 失败时留库不影响下次运行（库名每次唯一）。
-  } finally {
-    admin.close();
-  }
-}
-
-function resetDatabase(): void {
-  recreateDatabase();
-}
-
-after(() => {
-  dropDatabase();
-});
 
 function createSchema(conn: PgConnection): void {
   conn.exec('DROP TABLE IF EXISTS sync_items');
@@ -84,9 +32,8 @@ test('toPgPlaceholders 纯函数', () => {
   assert.equal(toPgPlaceholders('SELECT $tag$?$tag$, ?'), 'SELECT $tag$?$tag$, $1');
 });
 
-test('建表 / insert / select 回读', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('建表 / insert / select 回读', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     conn.prepare('INSERT INTO sync_items(id,label,code) VALUES(?,?,?)').run(1, 'alpha', 'A1');
@@ -101,9 +48,8 @@ test('建表 / insert / select 回读', () => {
   }
 });
 
-test('transaction 内抛错全部回滚（事务泄漏防护）', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('transaction 内抛错全部回滚（事务泄漏防护）', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     assert.throws(() => conn.transaction(() => {
@@ -119,9 +65,8 @@ test('transaction 内抛错全部回滚（事务泄漏防护）', () => {
   }
 });
 
-test('嵌套 transaction 内层 savepoint 回滚、外层保留', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('嵌套 transaction 内层 savepoint 回滚、外层保留', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     conn.transaction(() => {
@@ -137,9 +82,8 @@ test('嵌套 transaction 内层 savepoint 回滚、外层保留', () => {
   }
 });
 
-test('唯一冲突抛错带 code=23505 与 constraint 名', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('唯一冲突抛错带 code=23505 与 constraint 名', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     conn.prepare('INSERT INTO sync_items(id,label,code) VALUES(?,?,?)').run(6, 'one', 'F1');
@@ -159,9 +103,8 @@ test('唯一冲突抛错带 code=23505 与 constraint 名', () => {
   }
 });
 
-test('事务中 SELECT ... FOR UPDATE 可用', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('事务中 SELECT ... FOR UPDATE 可用', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     conn.prepare('INSERT INTO sync_items(id,label,code) VALUES(?,?,?)').run(8, 'locked', 'G1');
@@ -172,9 +115,8 @@ test('事务中 SELECT ... FOR UPDATE 可用', () => {
   }
 });
 
-test('桥接连续 60 次同步调用无 not-equal / 正确性回归', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('桥接连续 60 次同步调用无 not-equal / 正确性回归', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     for (let i = 0; i < 60; i++) {
@@ -216,11 +158,10 @@ test('worker 崩溃恢复：未捕获异常抛 PG_BRIDGE_DEAD，reconnect 后可
   }
 });
 
-test('硬杀 worker：超时兜底不永久卡死，reconnect 后恢复', () => {
-  resetDatabase();
-  // 缩短超时，验证「硬杀（worker 侧无任何钩子）→ 超时兜底 → 重建」这条路径。
+test('硬杀 worker：超时错误如实抛出，下一次调用单飞重建后自动恢复成功', (t) => {
+  // 缩短超时，验证「硬杀（worker 侧无任何钩子）→ 超时兜底 → 单飞重建」这条路径。
   // 同一参数也作用于构造期的 connect：并发跑文件时 worker 起线程 + 连库会超过 1.5s，故取 10s。
-  const conn = new PgConnection(connectionString(TEST_DB), { callTimeoutMs: 10000 });
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }), { callTimeoutMs: 10000 });
   try {
     createSchema(conn);
     assert.equal(conn.prepare('SELECT 1 AS one').get()?.one, 1);
@@ -229,24 +170,19 @@ test('硬杀 worker：超时兜底不永久卡死，reconnect 后恢复', () => 
     assert.throws(() => conn.prepare('SELECT 1 AS one').get(), (error: unknown) => {
       return (error as { code?: string }).code === 'PG_BRIDGE_TIMEOUT';
     });
-    // 兜底上限 = 超时参数 10s 再加余量。
+    // 兜底上限 = 超时参数 10s 再加余量（该次调用已内含单飞重建）。
     assert.ok(Date.now() - killed < 20000, 'hard-killed worker must fail instead of hanging forever');
-    // 已死的桥后续调用立即失败，不再次阻塞。
-    const again = Date.now();
-    assert.throws(() => conn.prepare('SELECT 1 AS one').get(), (error: unknown) => {
-      return (error as { code?: string }).code === 'PG_BRIDGE_DEAD';
-    });
-    assert.ok(Date.now() - again < 1000);
-    conn.reconnect();
+    // 新合同：重建在上一次调用内完成，下一次调用自动恢复成功，无需手动 reconnect。
+    const revived = Date.now();
     assert.equal(conn.prepare('SELECT 42 AS answer').get()?.answer, 42);
+    assert.ok(Date.now() - revived < 10000, 'next call must auto-recover via the single-flight rebuild');
   } finally {
     conn.close();
   }
 });
 
-test('事务内约束冲突（桥查询失败）同样回滚，无残留行', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('事务内约束冲突（桥查询失败）同样回滚，无残留行', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     conn.prepare('INSERT INTO sync_items(id,label,code) VALUES(?,?,?)').run(20, 'seed', 'S1');
@@ -264,10 +200,11 @@ test('事务内约束冲突（桥查询失败）同样回滚，无残留行', ()
   }
 });
 
-test('超时语义：抛 PG_BRIDGE_TIMEOUT 且半开事务被数据库回滚', () => {
-  resetDatabase();
+test('超时语义：抛 PG_BRIDGE_TIMEOUT 且半开事务被数据库回滚', (t) => {
+  // 本例专属 schema 连接串：setup、桥内连接、verify 三条连接都必须落同一 schema。
+  const url = openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] });
   // 先用正常连接建表。
-  const setup = new PgConnection(connectionString(TEST_DB));
+  const setup = new PgConnection(url);
   try {
     createSchema(setup);
     setup.prepare('INSERT INTO sync_items(id,label,code) VALUES(?,?,?)').run(9, 'keep', 'K1');
@@ -277,7 +214,7 @@ test('超时语义：抛 PG_BRIDGE_TIMEOUT 且半开事务被数据库回滚', (
   // 用裸桥开事务、写入，再发一条会阻塞的查询并以 300ms 超时放弃。
   const bridge = new SyncBridge(WORKER_URL);
   try {
-    bridge.call('connect', { connectionString: connectionString(TEST_DB) }, 10000);
+    bridge.call('connect', { connectionString: url }, 10000);
     bridge.call('begin', {}, 5000);
     bridge.call('query', { sql: 'INSERT INTO sync_items(id,label,code) VALUES($1,$2,$3)', params: [10, 'ghost', 'L1'] }, 5000);
     assert.throws(() => bridge.call('query', { sql: 'SELECT pg_sleep(5)' }, 300), (error: unknown) => {
@@ -291,7 +228,7 @@ test('超时语义：抛 PG_BRIDGE_TIMEOUT 且半开事务被数据库回滚', (
     bridge.close();
   }
   // 新连接上应看不到未提交的 ghost 行 —— 说明超时连接断开后 PG 已回滚。
-  const verify = new PgConnection(connectionString(TEST_DB));
+  const verify = new PgConnection(url);
   try {
     assert.deepEqual(verify.prepare('SELECT code FROM sync_items ORDER BY id').all(), [{ code: 'K1' }]);
   } finally {
@@ -299,9 +236,8 @@ test('超时语义：抛 PG_BRIDGE_TIMEOUT 且半开事务被数据库回滚', (
   }
 });
 
-test('性能实测：往返 / 100 次查询 / 事务内 10 次操作', () => {
-  resetDatabase();
-  const conn = new PgConnection(connectionString(TEST_DB));
+test('性能实测：往返 / 100 次查询 / 事务内 10 次操作', (t) => {
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }));
   try {
     createSchema(conn);
     conn.prepare('SELECT 1').get();

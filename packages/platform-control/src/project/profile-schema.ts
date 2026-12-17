@@ -5,7 +5,7 @@
  *  只用于绑定收窄、覆盖统计与使用账维度（PRJ-06）。DDL 风格与 store.ts 一致（STRICT 已去掉：
  *  SQLite 专有，PG 不支持），
  *  状态域用 CHECK 封闭，主键为 (project_id, version) 复合键。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** project_profile 的 DDL 原文，由 applyProjectProfileSchema 执行。profile 存十字段 JSON，
  *  confidence 存逐字段置信度 JSON，二者都按档案版本整体落盘，不做逐字段拆表。
@@ -34,11 +34,9 @@ export const PROJECT_PROFILE_SCHEMA_DDL = `
 /** 在事务内执行项目档案建表与索引。已建过的库重复执行无副作用。
  *  PRJ-08：旧库补 applicability 列（探测列是否存在；SQLite/PG 都支持 ADD COLUMN），
  *  不重建表、不动既有行。 */
-export function applyProjectProfileSchema(db: DatabaseSync): void {
+export function applyProjectProfileSchema(db: PgConnection): void {
   db.exec(PROJECT_PROFILE_SCHEMA_DDL);
-  try {
-    db.prepare('SELECT applicability FROM project_profile LIMIT 1').get();
-  } catch {
-    db.exec('ALTER TABLE project_profile ADD COLUMN applicability TEXT');
-  }
+  // 用无条件的 IF NOT EXISTS：条件 ALTER 在并发下第二个进程报 42703（列已存在），
+  // 旧写法 SELECT 抛 42703 会把事务置为 aborted（25P02），catch 里的 ALTER 跟着被拒。
+  db.exec('ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS applicability TEXT');
 }

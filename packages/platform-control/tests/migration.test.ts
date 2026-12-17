@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
+import { PlatformStore, facadePgUrlForStore } from '../src/store.js';
 import { summarizeBrowserStorage, summarizeControlStore, summarizeMigration } from '../src/migration.js';
+import { PgConnection } from '../src/pg/pg-connection.js';
 import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 
@@ -92,10 +94,20 @@ test('the control store is opened read-only and its work/run digest is stable ac
   }
 });
 
-test('a file that is not a SQLite database is UNREADABLE, never treated as empty', async () => {
+test('a store that is not a control-plane database is UNREADABLE, never treated as empty', async () => {
+  // PG 口径：「不可读」= 库连得上但查询失败（不是控制面形状）；库不存在/不可达是 MISSING。
+  // 门面库换成 works 形状不兼容的表，读 inventory 的 SELECT 必失败。
   const root = await mkdtemp(join(tmpdir(), 'platform-migration-bad-'));
   const bad = join(root, 'control.sqlite');
-  await writeFile(bad, 'this is not a database');
+  const store = new PlatformStore(bad);
+  store.close();
+  const raw = new PgConnection(facadePgUrlForStore(resolve(bad)));
+  try {
+    raw.exec('DROP TABLE works CASCADE');
+    raw.exec('CREATE TABLE works(x INTEGER NOT NULL)');
+  } finally {
+    raw.close();
+  }
   try {
     assert.equal(summarizeControlStore(bad).status, 'UNREADABLE');
   } finally {

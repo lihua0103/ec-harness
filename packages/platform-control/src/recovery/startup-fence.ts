@@ -5,7 +5,7 @@
  *  不直接碰 runs 表、不重派、不改旁车、不改栅栏相位。bootstrap.ts 的调用点不在本文件，
  *  入口是 ensureStartupFence。 */
 import { existsSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { RunState } from '@ec-clinical/platform-runtime';
 import {
   installRecoveryFence,
@@ -132,7 +132,7 @@ const candidateRuns = (
  *  副作用：情形 3 可能改写 outbox_messages / spawn_permits / launch_attempts 与两张栅栏表，
  *  并经端口改写 runs 表与写审计；不重派任何 Run，不改旁车。 */
 export function ensureStartupFence(
-  db: DatabaseSync,
+  db: PgConnection,
   ports: StartupFencePorts,
   input: StartupFenceInput,
 ): StartupFenceReport {

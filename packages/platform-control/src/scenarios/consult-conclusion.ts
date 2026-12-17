@@ -1,6 +1,6 @@
 /** 会诊结论（SCN-09）：会诊队形的产出必须是结构化结论——每个议题带结论与证据引用，异议单独成
  *  条；缺失或引用为空即整条拒绝（不落库、不驱动后续判定）。本模块只解析与存取，不读业务正文。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 
 /** 会诊结论在 Run 结果里的字段名（终态自动登记与手工登记共用）。 */
@@ -93,7 +93,7 @@ export function parseConsultConclusion(value: unknown): ConsultConclusion {
 }
 
 /** 建表：一个 Run 至多一条会诊结论（重登记覆盖），CREATE TABLE IF NOT EXISTS。 */
-export function applyConsultConclusionSchema(db: DatabaseSync): void {
+export function applyConsultConclusionSchema(db: PgConnection): void {
   db.exec(`CREATE TABLE IF NOT EXISTS consult_conclusions(
     run_id TEXT PRIMARY KEY,
     formation_id TEXT,
@@ -105,7 +105,7 @@ export function applyConsultConclusionSchema(db: DatabaseSync): void {
 }
 
 /** 落一条会诊结论（同 Run 覆盖）；不自带事务。 */
-export function consultConclusionPut(db: DatabaseSync, record: ConsultConclusionRecord): void {
+export function consultConclusionPut(db: PgConnection, record: ConsultConclusionRecord): void {
   db.prepare(
     `INSERT INTO consult_conclusions(run_id,formation_id,step_id,body,recorded_by,recorded_at)
      VALUES(?,?,?,?,?,?)
@@ -122,7 +122,7 @@ export function consultConclusionPut(db: DatabaseSync, record: ConsultConclusion
 }
 
 /** 按 Run 读会诊结论；没有返回 undefined。只读。 */
-export function consultConclusionOf(db: DatabaseSync, runId: string): ConsultConclusionRecord | undefined {
+export function consultConclusionOf(db: PgConnection, runId: string): ConsultConclusionRecord | undefined {
   const row = db.prepare('SELECT * FROM consult_conclusions WHERE run_id=?').get(runId);
   if (row === undefined) return undefined;
   return {

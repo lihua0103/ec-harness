@@ -2,6 +2,7 @@
 
 > **代际标注（2026-12-09，ENG-02）**：本文是第 1 代历史架构文档，已被现行架构取代，只作专项输入与溯源，不再是架构入口；与现行架构冲突时以下列单一入口为准。现行架构单一入口：[DSH 知识 AI 智能体平台 · 架构核心设计（2.1 开发定稿）](clinical-doc/01-系统架构设计.md)，配套[详细需求说明书](clinical-doc/02-详细需求说明书.md)与[详细开发计划](clinical-doc/03-详细开发计划.md)。
 <!-- doc-generation: role=superseded; generation=1; entry=clinical-doc/01-系统架构设计.md -->
+<!-- 代际：G1；已由 01-系统架构设计.md 取代；现行入口：clinical-doc/01-系统架构设计.md -->
 
 版本：0.3 · 2026-11-17 · 状态：目标架构设计。**P0 + KA01–KA16 工程项已落地并全仓门禁通过（2026-11-17，`verify-all` 18/18；platform-control 113/113；platform-knowledge 21/21 + golden）**：存储 v3（作用域索引 + FTS5 trigram + 标签表 + `knowledge_chunks`/`knowledge_chunks_fts`，v1 库自动原地迁移）、FTS 检索管线（SQL 侧过滤/去重/排序/分页，实测 20 000 条选择性查询 2 ms、未命中 0 ms，对照 v1 全扫描 1 868 ms）、四插件 `knowledge/manifest.json` 沉淀合同与规范检查器五条规则、dm-participants/dm-viz 首次接入 `clinicalKnowledge` 并导入种子、listing/dvp 种子补窄声明（intake/firewhen/uat/changemark 可达 ACTIVE）、`platform-knowledge` 自有测试 20 项 + 黄金集进 verify。文档语料已对真实 `docs/` 57 份 md 建 813 个可定位分片（两次导入全幂等），`platform_knowledge_docs_search` 工具与 `scripts/ingest-knowledge-docs.mjs` 可用；Run 创建按 `descriptor.knowledgePluginId` 绑定只读快照摘要（与 `KnowledgeService.snapshot` 逐字节一致），控制面只读、唯一写者不变。新增：schema v4（orgId/region/i18n/eventRef）、租户/区域 SQL 过滤与上下文盖章、多语别名召回、运行事件候选、跨进程验证请求/回执协议、快照影响检查工具、四插件黄金集（KA15）已落地并纳入 `verify-all`。KA16 已提供 VACUUM INTO 一致备份/恢复冒烟；仍属部署责任且未完成真实生产演练。ClaimEvidence 结构化扩展已落地（coverage[].evidence 绑定 suite/version/caseIds；真实插件验证器已填写 evidence）；真实跨进程 ValidationExecutor 部署身份仍为目标，不属于本文承诺能力。本文其余部分仍为设计正文，不代表已实现。
 

@@ -2,17 +2,17 @@
  *  outside authority sidecar, install once when needed and hand every superseded in-flight Run to
  *  the ports as UNKNOWN / RECOVERY_EPOCH_SUPERSEDED. The module never touches runs itself, so the
  *  tests drive it through fake ports that record what was asked. */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import { PlatformStore } from '../src/store.js';
 import { advanceRecoveryEpoch } from '../src/recovery/recovery-epoch.js';
 import { installRecoveryFence, readRecoveryFence } from '../src/recovery/epoch-fence.js';
 import { applyLevel7Schema } from '../src/recovery/recovery-fence-schema.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   AUTHORITY_EPOCH_ABSENT,
   RECOVERY_EPOCH_SUPERSEDED,
@@ -28,11 +28,11 @@ const T2 = '2026-01-01T00:00:30.000Z';
 const ACTOR = 'service:startup';
 
 /** 临时控制面库：PlatformStore 建到最新级；db 是独立裸连接，旁车落在同一目录下。 */
-function freshDb(): { dir: string; db: DatabaseSync; store: PlatformStore; storePath: string } {
+function freshDb(t: TestContext): { dir: string; db: PgConnection; store: PlatformStore; storePath: string } {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-startup-fence-'));
   const storePath = join(dir, 'control.sqlite');
   const store = new PlatformStore(storePath);
-  const db = new DatabaseSync(storePath);
+  const db = store.db;
   applyLevel7Schema(db);
   return { dir, db, store, storePath };
 }
@@ -68,8 +68,8 @@ function fakePorts(
 const runs = (...ids: Array<[string, number]>): StartupFenceRun[] =>
   ids.map(([runId, revision]) => ({ runId, state: 'RUNNING', revision }));
 
-test('首次启动（无栅栏、无旁车）→ NONE，不写栅栏行', () => {
-  const { dir, db, store } = freshDb();
+test('首次启动（无栅栏、无旁车）→ NONE，不写栅栏行', (t) => {
+  const { dir, db, store } = freshDb(t);
   try {
     const ports = fakePorts(runs(['run-a', 3]));
     const report = ensureStartupFence(db, ports, { storePath: join(dir, 'control.sqlite'), actor: ACTOR, now: T0 });
@@ -80,14 +80,14 @@ test('首次启动（无栅栏、无旁车）→ NONE，不写栅栏行', () => 
     assert.equal(readRecoveryFence(db), undefined, '首次启动不得写栅栏行');
     assert.deepEqual(ports.calls, [], '首次启动不得处置在途 Run');
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('恢复后（库内 1、旁车 2）→ RECOVERY，装到 2，在途 Run 记 UNKNOWN 并各写一条审计', () => {
-  const { dir, db, store, storePath } = freshDb();
+test('恢复后（库内 1、旁车 2）→ RECOVERY，装到 2，在途 Run 记 UNKNOWN 并各写一条审计', (t) => {
+  const { dir, db, store, storePath } = freshDb(t);
   try {
     installRecoveryFence(db, { authorityEpoch: 1, actor: ACTOR, now: T0 });
     advanceRecoveryEpoch(storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
@@ -115,14 +115,14 @@ test('恢复后（库内 1、旁车 2）→ RECOVERY，装到 2，在途 Run 记
       assert.equal((audit.details as { reason: string }).reason, RECOVERY_EPOCH_SUPERSEDED);
     }
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('已是最新且 SERVING → NONE，不动在途 Run', () => {
-  const { dir, db, store, storePath } = freshDb();
+test('已是最新且 SERVING → NONE，不动在途 Run', (t) => {
+  const { dir, db, store, storePath } = freshDb(t);
   try {
     installRecoveryFence(db, { authorityEpoch: 2, actor: ACTOR, now: T0 });
     advanceRecoveryEpoch(storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
@@ -137,14 +137,14 @@ test('已是最新且 SERVING → NONE，不动在途 Run', () => {
     assert.deepEqual(ports.calls, []);
     assert.deepEqual(ports.audits, []);
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('重复启动幂等：第二次 NONE 且不再处置任何 Run', () => {
-  const { dir, db, store, storePath } = freshDb();
+test('重复启动幂等：第二次 NONE 且不再处置任何 Run', (t) => {
+  const { dir, db, store, storePath } = freshDb(t);
   try {
     installRecoveryFence(db, { authorityEpoch: 1, actor: ACTOR, now: T0 });
     advanceRecoveryEpoch(storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
@@ -158,14 +158,14 @@ test('重复启动幂等：第二次 NONE 且不再处置任何 Run', () => {
     assert.deepEqual(second.calls, [], '第二次启动不得再要求记 UNKNOWN');
     assert.deepEqual(second.audits, []);
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('markRunUnknown 返回 false → 记入 runsSkipped，不抛', () => {
-  const { dir, db, store, storePath } = freshDb();
+test('markRunUnknown 返回 false → 记入 runsSkipped，不抛', (t) => {
+  const { dir, db, store, storePath } = freshDb(t);
   try {
     installRecoveryFence(db, { authorityEpoch: 1, actor: ACTOR, now: T0 });
     advanceRecoveryEpoch(storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
@@ -181,14 +181,14 @@ test('markRunUnknown 返回 false → 记入 runsSkipped，不抛', () => {
     assert.equal(report.runsSkipped[0].reason, 'RUN_UNKNOWN_REFUSED');
     assert.equal(ports.audits.length, 1, '被拒的 Run 不写审计');
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('代次回退（库内 2、旁车 1）→ 透传 RECOVERY_EPOCH_REGRESSED，不装不改库', () => {
-  const { dir, db, store, storePath } = freshDb();
+test('代次回退（库内 2、旁车 1）→ 透传 RECOVERY_EPOCH_REGRESSED，不装不改库', (t) => {
+  const { dir, db, store, storePath } = freshDb(t);
   try {
     installRecoveryFence(db, { authorityEpoch: 2, actor: ACTOR, now: T0 });
     advanceRecoveryEpoch(storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
@@ -200,14 +200,14 @@ test('代次回退（库内 2、旁车 1）→ 透传 RECOVERY_EPOCH_REGRESSED�
     assert.equal(readRecoveryFence(db)?.installedEpoch, 2, '回退被拒后库内代次不变');
     assert.deepEqual(ports.calls, [], '回退被拒后不处置在途 Run');
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('无栅栏行但旁车有代次 → FIRST_ADOPTION，在途 Run 全部被要求记 UNKNOWN', () => {
-  const { dir, db, store, storePath } = freshDb();
+test('无栅栏行但旁车有代次 → FIRST_ADOPTION，在途 Run 全部被要求记 UNKNOWN', (t) => {
+  const { dir, db, store, storePath } = freshDb(t);
   try {
     advanceRecoveryEpoch(storePath, { reason: 'RESTORE', actor: ACTOR, at: T0 });
     const ports = fakePorts(runs(['run-a', 5], ['run-b', 9]));
@@ -227,7 +227,7 @@ test('无栅栏行但旁车有代次 → FIRST_ADOPTION，在途 Run 全部被�
     );
     assert.equal(ports.audits.length, 2);
   } finally {
-    db.close();
+    
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }

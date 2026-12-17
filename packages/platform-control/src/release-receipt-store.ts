@@ -1,7 +1,7 @@
 /** 放行分级回执的持久化（release-receipt-store）：release_tier_receipts 一张表的读写。
  *  回执记录某次发布在 A1/A2 分级下的判定事实；"最新"按 decided_at 最大的一条取。
  *  全部函数收 db 参数，供 PlatformStore 一行委托；不自带事务。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 
 /** 放行分级的封闭枚举：A1 为自动放行档，A2 为人工确认档。 */
 export type ReleaseTier = 'A1' | 'A2';
@@ -50,7 +50,7 @@ const decodeRow = (row: Record<string, unknown>): ReleaseTierReceiptRecord => ({
 });
 
 /** 插入一条放行回执；receipt_id 重复由主键当场拒绝。不自带事务。副作用：插一行。 */
-export function releaseReceiptInsert(db: DatabaseSync, record: ReleaseTierReceiptRecord): void {
+export function releaseReceiptInsert(db: PgConnection, record: ReleaseTierReceiptRecord): void {
   db.prepare(
     `INSERT INTO release_tier_receipts(receipt_id,app_id,app_version,release_digest,tier,auto_releasable,environment,data_class,independence,decided_at,actor,document)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -62,7 +62,7 @@ export function releaseReceiptInsert(db: DatabaseSync, record: ReleaseTierReceip
 }
 
 /** 按 receipt_id 读取一条放行回执；不存在返回 undefined。只读。 */
-export function releaseReceiptGet(db: DatabaseSync, receiptId: string): ReleaseTierReceiptRecord | undefined {
+export function releaseReceiptGet(db: PgConnection, receiptId: string): ReleaseTierReceiptRecord | undefined {
   const row = db.prepare('SELECT * FROM release_tier_receipts WHERE receipt_id=?').get(receiptId);
   return row ? decodeRow(row) : undefined;
 }
@@ -70,7 +70,7 @@ export function releaseReceiptGet(db: DatabaseSync, receiptId: string): ReleaseT
 /** 取同一 (app_id, app_version, release_digest) 下 decided_at 最大的一条回执，时刻相同按
  *  receipt_id 倒序稳定取一条；没有返回 undefined。只读。 */
 export function releaseReceiptLatest(
-  db: DatabaseSync,
+  db: PgConnection,
   appId: string,
   appVersion: string,
   releaseDigest: string,

@@ -1,0 +1,53 @@
+[isolated-pg] run=0351b631f8c5 datadir=D:\ec-isolated-pg\run-0351b631f8c5\data port=26362
+[isolated-pg] command timeout 1800000
+✔ 非测试进程（无任何测试信号）放行：生产直连行为不变，不校验不读盘 (0.8453ms)
+✔ 测试进程缺本轮运行器 env：拒绝（fail-closed，绝不连共享 PG） (0.4929ms)
+✔ NODE_TEST_CONTEXT / --test / 测试文件入口任一信号都按测试进程处理 (0.1917ms)
+✔ 连接串指向别的实例/端口/库：拒绝连接覆盖 (0.568ms)
+✔ 管理库 postgres 也是本轮合法目标 (0.41ms)
+✔ PlatformStore 派生控制库（CONTROL_DB_PREFIX 前缀）本轮放行；同 host:port 族外库名仍拒绝 (0.3166ms)
+✔ query 只允许单个 options=-c search_path=<合法标识符>，其余一律拒绝 (0.4413ms)
+✔ 本轮 URL + 三标记同轮：放行（含合法 search_path） (0.2565ms)
+✔ 归属标记串轮 / host lease 串轮或缺失 / 身份标记目录不属于本轮：一律拒绝 (0.4276ms)
+✔ PgConnection：自定义 mock bridge 不受围栏影响（构造行为不变） (0.2465ms)
+✔ PgConnection：测试进程真实 bridge 在构造（连库）之前即被拦截，不产生 worker (0.2736ms)
+✔ PLT-02：PG 存储写者租约默认开启，显式 false 才关闭 (1.4681ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:09:58.664Z","engine":"postgresql","enabled":false}
+✔ PLT-10：交付包撤回落库受影响 Run + 同 Run 交付包 + 接收者清单 (5301.7283ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:01.666Z","engine":"postgresql","enabled":false}
+✔ PLT-10：决定包撤回返回并落库影响面（受影响 Run + 同 Run 存活交付包 + 接收者） (2961.1916ms)
+✔ PLT-12：未配置准入一律拒绝；七门端口按无许可给出 ADMISSION_NO_GRANT (0.7913ms)
+✔ PLT-13：幂等键缺失或摘要不符落 UNKNOWN 并审计，不重放 (927.2443ms)
+✔ STG-10：同一知识库被存活进程持有时拒绝接管，进程已死才允许 (8.5647ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:04.975Z","engine":"postgresql","enabled":false}
+✔ STG-11：重启后只续跑 RUNNING 且租约失效的 Run，位点取自 Run 正文 (2330.9033ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:07.346Z","engine":"postgresql","enabled":false}
+✔ STG-11：启动续跑幂等——复位后不再是候选，不重复复位也不重复写审计 (2402.6351ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:09.869Z","engine":"postgresql","enabled":false}
+✔ STG-11：RUNNING+租约失效复位为 QUEUED 新 attempt，dispatchRun 可接受 (2629.1768ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:12.513Z","engine":"postgresql","enabled":false}
+✔ STG-11：同一 Work 已有其他活动 Run 时跳过复位并审计（RUN-01） (2617.1546ms)
+✔ OPS-01：错误率/延迟/队列积压三类告警与阈值 (1.0823ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:15.454Z","engine":"postgresql","enabled":false}
+✔ REL-01：注入岗位字典后应用登记缺 requiredRoles 即拒；有项时逐项校验 (2829.84ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:18.303Z","engine":"postgresql","enabled":false}
+✔ REL-05：紧急封禁立即阻断派发并写审计 (3006.056ms)
+✔ REL-05：封禁登记表按请求种类裁定（读取/派发阻断，未封禁放行） (0.3533ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:21.459Z","engine":"postgresql","enabled":false}
+✔ PRJ-07：切换当前项目只写用户偏好 (3003.5482ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T08:10:24.355Z","engine":"postgresql","enabled":false}
+✔ WB-08：执行环境返回执行目录/节点/隔离方式，未取证如实标 UNVERIFIED (2947.3232ms)
+✔ PLT-01：基线登记/读回五段（release、运行包、知识快照、档案修订、路由）并参与投影校验 (1633.8866ms)
+✔ STG-07：PG 备份清单纳入角色/RLS 清单与库外审计锚点摘要 (2603.226ms)
+✔ STG-12：PG RLS 跨租户读写被拒（临时库，记账延迟删库） (2940.3942ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 30
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 40844.2055
+[isolated-pg] host lease released run=0351b631f8c5
+[isolated-pg] cleanup outcome=removed run=0351b631f8c5
+EXIT=0

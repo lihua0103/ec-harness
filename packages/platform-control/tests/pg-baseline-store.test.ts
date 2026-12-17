@@ -1,41 +1,16 @@
 /** PostgreSQL 版基线读写（misc-crud 的 baselineInsert / baselinesForWork）的合同测试：
- *  连真实 PostgreSQL（测试库 ecpgbaseline_test），用例前重建库并应用 pg/control-schema.sql，
- *  覆盖「插入一条基线 → 按 workId 查回 → 字段值一致」与「同一 workId 多条基线按 revision 升序返回」。 */
+ *  经统一夹具在应用库建本文件专属 schema（自动应用 pg/control-schema.sql），连接串由
+ *  search_path 指向该 schema，覆盖「插入一条基线 → 按 workId 查回 → 字段值一致」与
+ *  「同一 workId 多条基线按 revision 升序返回」。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import type { InputBaselineRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgbaseline_test';
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
-
 let store: PgPlatformStore;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const baselineRecord = (
   workId: string,
@@ -53,8 +28,7 @@ const baselineRecord = (
 });
 
 before(() => {
-  resetDatabase();
-  store = new PgPlatformStore(DB_URL);
+  store = new PgPlatformStore(openFixtureSchemaUrl(undefined, 'baseline-store'));
 });
 
 after(() => {

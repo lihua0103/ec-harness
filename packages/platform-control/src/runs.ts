@@ -5,8 +5,9 @@ import { PlatformError } from './registry.js';
 import { validateRunInput } from './input-schema.js';
 import { PlatformStorePort, type AppRecord, type InputCommit, type RunRecord } from './store.js';
 import type { ModelConfigSnapshot } from './models.js';
-import { metrics } from './observability.js';
-import type { RunKnowledgeBindingResult } from './service.js';
+import { logger, metrics } from './observability.js';
+import { redactForAudit } from './security/data-security.js';
+import { failureFindingKindOf, type RunKnowledgeBindingResult } from './service.js';
 
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item) => {
@@ -238,9 +239,17 @@ export class RunRepository {
         else if (event.type === 'finish') this.store.attemptUpdate(snapshot.launchId, 'SUCCEEDED');
         else if (event.type === 'fail')
           this.store.attemptUpdate(snapshot.launchId, 'FAILED', (event as { reason?: string }).reason);
-        else if (event.type === 'unknown') this.store.attemptUpdate(snapshot.launchId, 'UNKNOWN', event.reason);
+        else if (event.type === 'unknown') {
+          // W6 可观测性：UNKNOWN 的归因只在控制面日志里留痕（reason 是诊断码，不含业务数据）。
+          logger.warn('run_attempt_unknown', { runId, launchId: snapshot.launchId, reason: event.reason });
+          this.store.attemptUpdate(snapshot.launchId, 'UNKNOWN', event.reason);
+        }
         else if (event.type === 'cancel-settled') this.store.attemptUpdate(snapshot.launchId, 'CANCELLED');
       }
+      // W6/W5 可观测性兜底：台账里 fail 事件恒落 FAILED，是 run→FAILED 的唯一汇聚点。
+      // 不论 launchId 是否已建立、service 层哪条路径触发，都在同一事务补一条失败原因发现
+      // （key 幂等，已有同键发现时跳过；落证失败不改变 FAILED 终态）。
+      if (event.type === 'fail') this.recordFailureFinding(snapshot.runId, event.reason, actor);
       this.store.audit(actor, `RUN_${event.type.replaceAll('-', '_').toUpperCase()}`, runId, {
         from: current.snapshot.state,
         to: snapshot.state,
@@ -255,6 +264,35 @@ export class RunRepository {
       metrics.counter('platform_run_transition', { to: snapshot.state });
       return next;
     });
+  }
+
+  /** W6/W5 可观测性兜底：把 fail 事件的失败原因落成一条 run_findings（service 层的同名落证
+   *  只覆盖 outcome.failed 收口，不经它的失败路径在此补齐）。key 幂等；kind 见
+   *  failureFindingKindOf；摘要是审计脱敏后的原因（≤1800 字符，与 service 侧同口径）；
+   *  落证失败不改变 FAILED 终态。 */
+  private recordFailureFinding(runId: string, reason: string, actor: string): void {
+    // 声明发现未过校验（WORKER_FINDINGS_INVALID）时 service 层已保证 run_findings 一行不落，
+    // 这里不再补兜底失败发现。
+    if (reason.startsWith('WORKER_FINDINGS_INVALID')) return;
+    try {
+      const key = `run-failed.${runId}`;
+      const existing = this.store.findings(runId);
+      if (existing.some((item) => item.key === key)) return;
+      const kind = failureFindingKindOf(reason);
+      this.store.findingsReplace(runId, [
+        ...existing,
+        {
+          key,
+          kind,
+          severity: 'error',
+          summary: String(redactForAudit(reason) ?? '').slice(0, 1800),
+          fields: { code: reason.slice(0, 80) },
+        },
+      ]);
+      this.store.audit(actor, 'RUN_FAILURE_FINDING_RECORDED', runId, { kind, code: reason.slice(0, 80) });
+    } catch {
+      // 失败原因落发现失败不改变 FAILED 终态。
+    }
   }
 
   events(runId: string, offset: number, limit: number) {

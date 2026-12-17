@@ -1,24 +1,14 @@
 /** pg/store 队形步骤领取/释放与尝试列表 3 个方法的 PostgreSQL 合同测试：
- *  连真实 PostgreSQL 临时库（fst_<随机>），用例前建库并应用 pg/control-schema.sql，结束后删库。
- *  覆盖 src/pg/store/formation-steps.ts 新增的 3 个方法。 */
+ *  连隔离实例应用库的本例专属 schema（统一夹具 openFixtureSchemaUrl，默认灌 pg/control-schema.sql），
+ *  建一次、全部用例共用，运行期不删库。覆盖 src/pg/store/formation-steps.ts 新增的 3 个方法。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   formationAttemptList, formationStepClaim, formationStepRelease,
 } from '../src/pg/store/formation-steps.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = `fst_${randomBytes(4).toString('hex')}`;
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
 const NOW = '2026-01-01T00:00:00.000Z';
 
 let conn: PgConnection;
@@ -58,27 +48,11 @@ const claimCount = (formationId: string, stepId: string): number => {
 };
 
 before(() => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  conn = new PgConnection(DB_URL);
-  conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'formation-steps'));
 });
 
 after(() => {
-  try {
-    conn?.close();
-  } finally {
-    const admin = new PgConnection(connectionString('postgres'));
-    try {
-      admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    } finally {
-      admin.close();
-    }
-  }
+  conn?.close();
 });
 
 test('① formationStepClaim：首次领取成功，插 claims 行并把步骤置 RUNNING、attempts+1', () => {

@@ -1,8 +1,9 @@
 // D26 验收（P 泳道）：入口接线 —— HTTP 与 cordis 的 createWork/createRun/createRetry 补传 D20
 // 参数（场景/风险等级、幂等键），授权复核上下文只来自认证主体；缺省按 D20 默认语义并在响应/
 // 审计可见；场景准入在重试路径同样生效。
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,9 +15,32 @@ import { PlatformControlService, type ScenarioAdmissionRequest } from '../src/se
 import { PlatformError } from '../src/registry.js';
 import { type Principal } from '../src/policy.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
+import { requireIsolatedPg } from './isolated-pg-config.js';
+import { createFixtureDatabase } from './pg-fixture.js';
 import { draft } from './helpers.js';
 
+// 本套件测的就是门面克隆路径：在任何 store/service 构造之前显式切回，跑完恢复。
+process.env.EC_TEST_CONTROL_FACADE = 'clone';
+after(() => { delete process.env.EC_TEST_CONTROL_FACADE; });
+
 const operator: Principal = { actorId: 'session:d26-http', kind: 'operator' };
+
+// 控制存储 PG 已成唯一口径（SQLite 回落已删除）：cordis bundle 装配缺 PG 连接即拒绝启动。
+// 本套件自给自足——经隔离守卫取本轮唯一连接参数（缺本轮标志或不一致直接抛错，绝不回落
+// 连共享/普通 PG），随机唯一名测试库经统一建库入口 before 自建（建库即记账延迟删库）；
+// 门面库由存储路径派生，库段只提供同机坐标并作 bundle PG 门禁。
+const pg = requireIsolatedPg();
+const connectionString = (database: string): string => {
+  const url = new URL(pg.url);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+};
+const DB_NAME = `ecctlx_d26_${process.pid}_${randomBytes(3).toString('hex')}`;
+const DB_URL = connectionString(DB_NAME);
+
+before(() => {
+  createFixtureDatabase({ prefix: 'd26', name: DB_NAME });
+});
 
 const code = (expected: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === expected;
@@ -39,7 +63,7 @@ const call = async (api: RunningWorkbenchApi, method: string, path: string, body
 
 const setupHttp = async () => {
   const root = await mkdtemp(join(tmpdir(), 'platform-d26-http-'));
-  const service = new PlatformControlService(join(root, 'control.sqlite'));
+  const service = new PlatformControlService(join(root, 'control.store'));
   service.registerApp(draft(), operator);
   service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
   service.setScenarioAdmissionPolicy(matrix);
@@ -218,7 +242,7 @@ test('D26/HTTP: 重试入口接线相同参数；重试是新 Run，场景准入
 
 test('D26/service: 重试幂等键跨 Work 去重；重试判定失败不落 Run、审计记录拒绝事实', async () => {
   const root = await mkdtemp(join(tmpdir(), 'platform-d26-retry-'));
-  const service = new PlatformControlService(join(root, 'control.sqlite'));
+  const service = new PlatformControlService(join(root, 'control.store'));
   try {
     service.registerApp(draft(), operator);
     service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
@@ -289,7 +313,7 @@ test('D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参�
     await ctx.plugin(Tools);
     // alpha.4 工具查找经挂载的根注册表解析，与宿主一致装上原生注册表。
     ctx.tools.setRoot(new NativeToolRegistry());
-    const fiber = ctx.plugin(Plugin);
+    const fiber = ctx.plugin(Plugin, { controlPgUrl: DB_URL });
     await fiber;
     const service = ctx.platformControl;
     service.registerApp(draft(), { actorId: 'session:d26-cordis', kind: 'operator' });

@@ -1,0 +1,471 @@
+[isolated-pg] run=e8d123ba9515 datadir=D:\ec-isolated-pg\run-e8d123ba9515\data port=28339
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+✔ PG：备份 → 校验 → 篡改一字节被拒绝 → 恢复到新库 → 内容摘要一致 (11013.7114ms)
+✔ PG：空库不是备份——没有表就拒绝（BACKUP_SOURCE_NOT_A_DATABASE） (4054.9509ms)
+✔ PG：知识库与主库同库型才允许同批备份（混用引擎拒绝） (1127.7679ms)
+✔ PG：知识库同批备份 → 校验 → 恢复到新库，内容摘要一致 (16341.9997ms)
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:23:53.016Z","database":"ecpknw_8710b0b1d2cc08f9ff3a907a","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\bootstrap-knowledge-target-20152-dO7gcs\\one\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:24:00.283Z","database":"ecpknw_b831b9e8ce4e562fcaab706f","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\bootstrap-knowledge-target-20152-dO7gcs\\three\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:24:07.446Z","database":"ecpknw_ceb41590d5b8c986ae2fda13","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\bootstrap-knowledge-target-20152-dO7gcs\\five\\knowledge.sqlite"}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:24:10.472Z","database":"ecpknw_ceb41590_999999","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\bootstrap-knowledge-target-20152-dO7gcs\\five\\knowledge.sqlite"}
+✔ ① 同一路径：控制面目标与知识包解析完全一致（database 与 connectionString 相同） (5147.5833ms)
+✔ ② 不同路径：两侧解析出不同目标，互不串库 (3266.7068ms)
+✔ ③ 显式映射：KNOWLEDGE_PG_DB_MAP 授权的旧库名两侧同名命中 (3638.5502ms)
+✔ ④ 未授权/缺失映射：旧 sha_PID 目标不被接手，缺失目标拒绝新建 (7277.2407ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:00.047Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:00.984Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:02.062Z","engine":"postgresql","enabled":true}
+✔ ① 控制 PG URL 存在时解析出 PgPlatformStore，service 收到注入的 store (6664.6443ms)
+✔ ② 基础 URL 缺失时一律拒绝启动（SQLite 回落已删除）；生产/部署装配同拒 (1.5595ms)
+✔ ③ PG 启动 smoke：构造 service、写一条、读回、关闭 (1087.1946ms)
+✔ schema 模式：默认策略返回应用库连接串 + 唯一 options search_path，schema 为 ecctlx_p_ + 24 hex (12.4659ms)
+✔ schema 模式：:memory: 派生 ecctlx_p_mem_<uuid12>_<pid> 随机 schema (6.4863ms)
+✔ clone 模式：EC_TEST_CONTROL_FACADE=clone 回到派生库名，连接串不带 query (15.7484ms)
+✔ clone 模式：EC_TEST_CONTROL_FACADE 非法取值按 schema 处理，不抛错 (3.1327ms)
+✔ 显式绑定：EC_CLINICAL_PG_DB_MAP 命中时结果与原 clone 路径一致 (0.4925ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:23:58.041Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:23:58.710Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:09.445Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:16.834Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:24.490Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:29.937Z","engine":"postgresql","enabled":false}
+✔ ① 派生确定性：持久路径稳定库名不带 pid，:memory: 每次随机 (4.3351ms)
+✔ ② 同路径写后重开读回：两个不共享的连接命中同一稳定库 (11298.0368ms)
+✔ ③ 不同路径隔离：另一路径的稳定库看不到本路径写入 (18187.6179ms)
+✔ ④ 旧 PID 候选拒绝：在场即要求显式绑定，绝不静默新建 (3420.4551ms)
+✔ ⑤ 显式绑定：EC_CLINICAL_PG_DB_MAP 命中旧库；非法名/缺库拒绝 (9529.2779ms)
+✔ ⑥ win32 大小写归一：D:\x 与 d:\x 派生同一稳定库 (0.5851ms)
+✔ ⑦ 非 win32 保持大小写敏感：D:\x 与 d:\x 派生不同库 (0.2029ms)
+✔ ⑧ 同一 path 两次解析一致：resolve 幂等、派生名稳定 (0.2968ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:03.159Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:24:04.023Z","database":"ecpknw_4117f8c07a588966bb56ffd2","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\platform-control-mount-v5zpfR\\platform\\knowledge.sqlite"}
+✔ the control bundle mounts its tools and service without a worker executor (8545.9063ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:12.694Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:24:13.206Z","database":"ecpknw_ee98a8bc1d840710fd06e9bd","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\platform-control-config-vrUf4j\\platform\\knowledge.sqlite"}
+✔ bundle config is validated and allowedApps restricts the local operator (8987.2174ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:23:51.879Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:23:56.545Z","engine":"postgresql","enabled":false}
+✔ ① SQLite：甲晚到完成被拒，消息仍归乙；② 乙完成成功；无持有者只完成非 CLAIMED 行 (3732.8561ms)
+✔ ③ PG：甲晚到完成被拒、乙完成成功 (4627.4715ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:05.119Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: work-run 创建接线场景/风险/幂等键，响应与审计对同一事实可见；默认值按 D20 语义判定 (9049.0146ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:14.782Z","engine":"postgresql","enabled":false}
+✔ D26/HTTP: 重试入口接线相同参数；重试是新 Run，场景准入与幂等键同样生效 (8866.1796ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:20.877Z","engine":"postgresql","enabled":false}
+✔ D26/service: 重试幂等键跨 Work 去重；重试判定失败不落 Run、审计记录拒绝事实 (6219.0195ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:27.844Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"knowledge_snapshot.source_absent","at":"2026-12-16T12:24:28.482Z","database":"ecpknw_d2eaaee551b0f5af5b77d48b","storePath":"D:\\ec-isolated-pg\\run-e8d123ba9515\\tmp\\platform-control-d26-cordis-1JCzKB\\platform\\knowledge.sqlite"}
+✔ D26/cordis: work_run_create / run_create / run_retry 工具补传 D20 参数，对账与冻结清单只读开放 (7659.8429ms)
+✔ 阶梯可重放：第二遍应用不报错，账本仍是 11 级 (281.6341ms)
+✔ 四张登记表由阶梯建出，且模块 DDL 重复执行无副作用 (16.8627ms)
+✔ ENT-01 租户目录：登记、版本 CAS 变更、停用过滤、重复登记拒绝 (27.8818ms)
+✔ ENT-04 资产目录：登记/批准/准入拒绝/退役后不可再批准 (23.1592ms)
+✔ ENT-06 SLO：配置解析、登记表读出、面板在无目标/有目标两种口径下都不冒充达标 (10.8903ms)
+✔ ENT-08 兼容窗：窗内允许旧版本、窗外与撤销均拒绝 (4.9552ms)
+✔ ENT-08 分批发布：观察期未满 HOLD、越线 PAUSE、预算耗尽 ROLLBACK、全过 ADVANCE (22.4136ms)
+✔ 第 11 级阶梯可重放：第二遍应用不报错，账本 11 级 (55.2219ms)
+✔ ENT-02/03 五张表由阶梯建出，模块 DDL 重复执行无副作用 (10.8985ms)
+✔ 两套 PG schema 的新表列集合一致（control-schema.sql 与 schema-ladder.sql） (8.006ms)
+✔ ENT-02 唯一权威写者冲突拒绝、备用节点切换、跨区副本无权利拒绝 (46.2166ms)
+✔ ENT-03 多维配额扣减/超限背压、关键调用不被阻断、公平调度 (49.4013ms)
+(node:12816) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:12816) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 error listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:12816) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 close listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(node:12816) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 13 finish listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+✔ PG 守卫：目标在备份之后写过事实 → BACKUP_STALE_OVER_NEW_FACTS，目标不动 (6637.5787ms)
+[pg-budget] databases=38 growthBytes=727646208 reclaimed=0 failed=0
+✔ PG 守卫：写者租约仍被持有 → RESTORE_WRITER_ACTIVE；显式接管 → 放行并记 owner_dead (13886.4331ms)
+✔ PG 守卫：目标旧且租约已释放 → 放行，内容摘要一致、代次递增 (16236.1496ms)
+✔ 非测试进程（无任何测试信号）放行：生产直连行为不变，不校验不读盘 (1.88ms)
+✔ 测试进程缺本轮运行器 env：拒绝（fail-closed，绝不连共享 PG） (0.9563ms)
+✔ NODE_TEST_CONTEXT / --test / 测试文件入口任一信号都按测试进程处理 (0.4018ms)
+✔ 连接串指向别的实例/端口/库：拒绝连接覆盖 (1.075ms)
+✔ 管理库 postgres 也是本轮合法目标 (0.81ms)
+✔ PlatformStore 派生控制库（CONTROL_DB_PREFIX 前缀）本轮放行；同 host:port 族外库名仍拒绝 (0.6304ms)
+✔ 旧宽前缀库名（ecctl_ 开头的测试自建库族）随围栏收窄一并拒绝 (0.3242ms)
+✔ query 只允许单个 options=-c search_path=<合同内 schema 名>，其余一律拒绝 (1.0968ms)
+✔ 本轮 URL + 三标记同轮：放行（含合法 search_path） (0.6716ms)
+✔ search_path 合法形状逐一放行：门面稳定 schema、门面 :memory: schema、夹具 schema (0.9119ms)
+✔ search_path 非合同形状一律拒绝：public、族外前缀 ecctls_、门面位数不对、两个 query 参数 (0.6622ms)
+✔ 归属标记串轮 / host lease 串轮或缺失 / 身份标记目录不属于本轮：一律拒绝 (0.9619ms)
+✔ PgConnection：自定义 mock bridge 不受围栏影响（构造行为不变） (0.3125ms)
+✔ PgConnection：测试进程真实 bridge 在构造（连库）之前即被拦截，不产生 worker (0.5793ms)
+✖ 测试源码不含内联建库语句（pg-fixture 与本文件除外，扫描 tests 与 control-pg 适配层） (325.1193ms)
+✔ ① decisionPackageListOpen：空表返回空数组 (39.1449ms)
+✔ ② decisionPackageListOpen：只取 PENDING/ESCALATED，按 created_at、package_id 升序 (20.5699ms)
+✔ ③ autonomyAuditGet：按 event_id 读回全部字段，不存在返回 undefined (16.2638ms)
+✔ ④ autonomyAuditList：等值/多值/区间过滤与 sequence 倒序、分页 (16.2615ms)
+✔ ⑤ launchExitEvidencePut：写入可回读，重复写同一 launch_id 覆盖整行 (10.789ms)
+✔ ⑥ launchExitEvidenceListByRun：按 run 过滤并按 observed_at、launch_id 升序 (6.4643ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:19.716Z","engine":"postgresql","enabled":false}
+✔ baselineInsert / baselinesForWork：插入一条后按 workId 查回，字段值一致 (77.6985ms)
+✔ baselinesForWork：同一 workId 多条基线按 revision 升序返回，且不混入其他 Work (9.3579ms)
+✔ exec BEGIN IMMEDIATE / COMMIT：isTransaction 正确切换且数据持久 (2854.0945ms)
+✔ exec BEGIN IMMEDIATE / ROLLBACK：写入不落盘 (1485.6814ms)
+✔ 嵌套 exec BEGIN 走 savepoint：内层 ROLLBACK 只回滚内层 (1258.0242ms)
+✔ 嵌套 exec BEGIN 内层 COMMIT 只释放 savepoint，外层 COMMIT 落盘 (1506.2383ms)
+✔ SAVEPOINT / RELEASE / ROLLBACK TO 透传且不改 depth (1322.874ms)
+✔ BEGIN IMMEDIATE 不再抛语法错误（改前 PG 直接执行会报 syntax error） (1476.5006ms)
+✔ 与 transaction() 混用：外层 transaction 内 exec BEGIN IMMEDIATE 降级为 savepoint (1266.2254ms)
+✔ exec COMMIT / ROLLBACK 在事务外不拦截，原样交给 PG 且不改 depth (1385.5975ms)
+✔ 事务内首错优先：首错 23505 被吞后，后续 25P02 回抛首个错误并带说明 (2420.2505ms)
+✔ 事务内非 25P02 错误原样抛出，不带首错说明 (1300.3099ms)
+✔ 嵌套 savepoint：内层首错随保存点回滚清空，外层后续错误用自己的 code (1250.0458ms)
+✔ 顶层事务结束后新事务的首错不残留：上一事务 42703、新事务首条失败抛 23505 (1233.5179ms)
+✔ 事务外失败语句原样抛出自己的 code，不带首错说明 (1182.1895ms)
+✔ 断桥后非事务调用单飞重建：当次抛原错误并注明已重建，下一次调用成功 (13735.9543ms)
+✔ 重建单飞：断桥失败共享一次重建（只建一个新桥），重建后调用成功 (0.588ms)
+✔ 事务内显式 reconnect 被 fail-closed 拒绝（PG_RECONNECT_IN_TRANSACTION）：桥不重建、深度不清零、finally 真回滚 (1.5292ms)
+✔ 事务中断桥显式报 PG_TXN_LOST_AFTER_DISCONNECT，服务端回滚且连接复活 (12039.5461ms)
+✔ 冷却窗：重建后窗内连续断桥不反复重建，窗过期后才再重建 (2157.2279ms)
+✔ COMMIT 结果未知显式报 PG_COMMIT_OUTCOME_UNKNOWN，须以业务幂等键核实 (0.6569ms)
+✔ toPgPlaceholders 纯函数 (1.3425ms)
+✔ 建表 / insert / select 回读 (2181.6606ms)
+✔ transaction 内抛错全部回滚（事务泄漏防护） (1332.053ms)
+✔ 嵌套 transaction 内层 savepoint 回滚、外层保留 (1284.7082ms)
+✔ 唯一冲突抛错带 code=23505 与 constraint 名 (1122.4873ms)
+✔ 事务中 SELECT ... FOR UPDATE 可用 (1331.3496ms)
+✔ 桥接连续 60 次同步调用无 not-equal / 正确性回归 (1694.336ms)
+[pg-bridge perf] single=0.80ms 100x=67.46ms txn10=37.09ms
+✔ worker 崩溃恢复：未捕获异常抛 PG_BRIDGE_DEAD，reconnect 后可用 (489.5126ms)
+✔ 硬杀 worker：超时错误如实抛出，下一次调用单飞重建后自动恢复成功 (11855.6013ms)
+✔ 事务内约束冲突（桥查询失败）同样回滚，无残留行 (1319.8017ms)
+✔ 超时语义：抛 PG_BRIDGE_TIMEOUT 且半开事务被数据库回滚 (2477.8443ms)
+✔ 性能实测：往返 / 100 次查询 / 事务内 10 次操作 (1388.0762ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:44.674Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:49.810Z","engine":"postgresql","enabled":true}
+[场景 A] pg/control-schema.sql 一份 → {"ok":true,"runId":"3092f4d6-88bc-4028-86f0-6a08675083a8"}
+[场景 B] pg/identity.sql + pg/schema-ladder.sql + 12 张补表 → {"ok":true,"runId":"e5ffa23e-4abf-4e8f-a9ec-ae488e2f44f2"}
+✔ 两种建库口径各建一次 Run 并把结果落成证据 JSON (9962.2241ms)
+✔ DDL 原文不再含 SQLite 专有的 STRICT / AUTOINCREMENT (1.7212ms)
+✔ 纯 DDL 的 applyXxxSchema 在 PG 上原样执行且表存在 (74.1026ms)
+✔ openCandidateProvenanceStore 在 PG 上原样 open 并可登记/读回 (12.5975ms)
+✔ openReadinessStore 在 PG 上原样 open 并可登记条件/追加观察 (14.6847ms)
+✔ TenantChannelStore / ProjectProfileStore 构造即建表，且可写入读回 (22.0788ms)
+✔ ① decisionPackageInsert：插入可回读，package_id 重复由主键拒绝 (17.0998ms)
+✔ ② decisionPackageSave：命中一行返回 true，不存在返回 false 且零写入 (6.5918ms)
+✔ ③ decisionPackageDue：只取未决且已到期，按 valid_until、package_id 升序并受 limit 限制 (12.868ms)
+✔ ④ decisionPackageCompareAndSave：CAS 命中返回 SAVED 并整列覆盖 (4.3151ms)
+✔ ⑤ decisionPackageCompareAndSave：状态/层级被改过抛 DECISION_PACKAGE_CHANGED (3.1608ms)
+✔ ⑥ decisionPackageCompareAndSave：行不存在或已到终态抛 DECISION_PACKAGE_CLOSED (4.449ms)
+✔ ⑦ decisionPackageDueOpen：未决且 updated_at<=staleBefore，键集分页 after 生效 (9.5313ms)
+✔ ⑧ globalStopSet：写入后 globalStopGet 能读到，覆盖整行并带回确认人 (84.8397ms)
+✔ ⑨ autonomyAuditAppend：返回库内 sequence，event_id 重复幂等返回既有 sequence (19.7566ms)
+✔ ⑩ launchExitEvidenceGet：三态解码（1/0/NULL），不存在返回 undefined (18.3011ms)
+✔ domainInsert / domainGet：插入后按 id 查回，字段一致 (16.1016ms)
+✔ domainList：按 owner 过滤，按 created_at 升序 (9.5609ms)
+✔ domainUpdate：修订号相符才写，过期修订号返回 false 且零写入 (15.697ms)
+✔ bindingInsert / bindingsForWork：按 workId 取回，按 created_at 升序 (7.4623ms)
+✔ primaryBindingForWork：只取 relation=primary 的最新一条 (7.4214ms)
+✔ bindingForSession：按 (domainId, sessionId) 取最早一条 (6.3181ms)
+✔ bindingUpdate：修订号相符才写，过期修订号返回 false 且零写入 (13.1341ms)
+✔ submissionInsert / submissionGet：插入后按 id 查回，字段一致 (5.872ms)
+✔ submissionByRequest：唯一自然键命中同一条意图 (3.3389ms)
+✔ submissionsForWork：按 created_at 升序返回 (4.691ms)
+✔ submissionUpdate：期望状态相符才推进，终态不会被盲目改写 (6.4491ms)
+✔ schema 作用域连接串以 ?options= 查询收尾，连上即目标 schema 且默认 DDL 已灌入 (3973.9735ms)
+✔ schemaFiles 传空数组建空 schema：连上即目标 schema 且表数为 0 (1065.8762ms)
+✔ 统一物理库入口：本轮库族随机名可直接连上，返回连接串与库名一致 (2781.4443ms)
+✔ ① formationStepClaim：首次领取成功，插 claims 行并把步骤置 RUNNING、attempts+1 (72.8763ms)
+✔ ② formationStepClaim：槽位已被占用或步骤不存在都返回 false，且零写入 (5.1873ms)
+✔ ③ formationStepRelease：run_id 一致时删 claims 行并清 active_run_id (5.0232ms)
+✔ ④ formationStepRelease：重复释放与旧 runId 晚到都返回 false 且幂等 (8.6883ms)
+✔ ⑤ formationAttemptList：按 step_id、attempt 升序返回全部尝试并解码 outcome (80.9907ms)
+✔ ⑥ formationAttemptList：没有尝试的队形返回空数组 (1.3706ms)
+✔ ① handoffUpsert：新建返回 0，handoffGet 逐字段回读，handoffsForWork 按 created_at、handoff_id 升序 (21.6913ms)
+✔ ② handoffUpsert：expectedRevision=null 重复写抛 HANDOFF_REVISION_STALE，零写入 (4.5052ms)
+✔ ③ handoffUpsert：省略版本号重复写抛 HANDOFF_REVISION_REQUIRED；带期望版本更新推进 revision (4.0179ms)
+✔ ④ handoffGet 未命中返回 undefined；handoffsForWork 无行返回空数组 (1.9115ms)
+✔ ⑤ issueLedgerSave：新建返回 1，issueLedgerGet 回读整份台账与时间 (6.3125ms)
+✔ ⑥ issueLedgerSave：期望修订号命中后加一；不符抛 ISSUE_LEDGER_REVISION_STALE 且零写入 (5.8036ms)
+✔ ⑦ issueLedgerGet 未命中返回 undefined (0.9154ms)
+✔ ⑧ recoveryEpochCurrent：没有栅栏行视为第 0 代 (2.1928ms)
+✔ ⑨ recoveryFenceInstall 首装：FIRST_ADOPTION 盖章在途行、写栅栏单行与事件账 (94.6728ms)
+✔ ⑩ recoveryFenceInstall 二次安装同代次：NORMAL 幂等零计数，不写栅栏行与事件账 (5.8731ms)
+✔ ⑪ recoveryFenceInstall 代次倒退：抛 RECOVERY_EPOCH_REGRESSED，库里什么都没改 (7.6721ms)
+✔ ⑫ recoveryFenceInstall 代次推进：RECOVERY 作废旧代次在途外发物，launch 只收集 (10.7213ms)
+✔ ① learningEpisodesByProject：只取该项目，按 created_at 升序且字段解码一致 (27.6171ms)
+✔ ② learningEpisodesByState：只取该状态，按 created_at 升序且空集返回空数组 (6.3094ms)
+✔ ③ 多项目/多状态过滤：两个方法各按自己的键过滤，互不串行 (11.5694ms)
+✔ issue-answer-store：inTransaction 正常提交，数据持久且 isTransaction 回 false (4854.3417ms)
+✔ issue-answer-store：inTransaction 回调内抛错，ROLLBACK 后数据不落库且连接可继续用 (4640.3848ms)
+✔ spot-check-store：withTransaction 正常提交，数据持久且 isTransaction 回 false (5530.9426ms)
+✔ spot-check-store：withTransaction 回调抛错，ROLLBACK 后不落库 (5201.3483ms)
+✔ spot-check-store：嵌套 withTransaction 内层抛错只回滚内层，外层数据仍在 (5762.5293ms)
+✔ spot-check-store：嵌套 withTransaction 内层成功，外层提交后内外层数据都落库 (5139.9186ms)
+✔ candidate-provenance-store：open 后 register 自开事务并提交，数据持久且 revision 递增 (6243.4806ms)
+✔ candidate-provenance-store：已在外层事务内时 own=false，不自开事务且随外层回滚 (3937.3358ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:50.050Z","engine":"postgresql","enabled":false}
+✔ ① 实例化成功：构造函数连库并可用 (11.8962ms)
+✔ ② runInsert + runByIdempotencyKey 回读 (18.8957ms)
+✔ ③ transaction 提交与回滚 (11.8253ms)
+✔ ④ 嵌套 savepoint 内层回滚外层保留 (8.9393ms)
+✔ ⑤ outboxEnqueue + outboxClaim + outboxComplete 全流程 (16.8604ms)
+✔ ⑥ outboxClaim 并发：SKIP LOCKED 跳过他人未提交行锁，多进程不重复认领 (7757.8421ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:02.526Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:04.592Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:07.053Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:08.632Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:10.710Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:13.649Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:14.949Z","engine":"postgresql","enabled":true}
+✔ ⑦ audit 写入后可读；并发 audit 不产生 sequence 冲突 (2648.2192ms)
+✔ ⑧ dispatchClaimAcquire 同 runId 第二次失败 (9.7717ms)
+✔ ⑨ projectLedgerOpenIdempotent 同键异体抛 IDEMPOTENCY_KEY_CONFLICT (12.8261ms)
+✔ ⑩ 带 writerLease 构造不再抛 WRITER_LEASE_LOST (2962.8321ms)
+✔ ⑪ 租约被持期间第二实例开库抛 WRITER_LEASE_HELD，交接不新增 (2255.5666ms)
+✔ ⑫ TTL 过期后新实例接管：epoch+1，handoff reason=owner_dead (3728.0857ms)
+✔ ⑬ close 释放租约：owner 清空、released_at 落库、handoff reason=released (2804.5683ms)
+✔ ⑭ 过期被接管后旧实例事务写抛 WRITER_LEASE_LOST (2694.9635ms)
+✔ ① releaseReceiptInsert：插入可回读，receipt_id 重复由主键拒绝 (16.8009ms)
+✔ ② releaseReceiptGet：不存在返回 undefined；tier 越界由 CHECK 拒绝 (4.0442ms)
+✔ ③ releaseReceiptLatest：同三元组取 decided_at 最大，时刻相同按 receipt_id 倒序 (10.8687ms)
+✔ ④ outboxDispatchExists：dispatch-<runId> 在库为 true，不在为 false (8.6594ms)
+✔ ⑤ runApplyKnowledgeBinding：无绑定写回 APPLIED，修订号加一并补入派发消息 (17.6213ms)
+✔ ⑥ runApplyKnowledgeBinding：同一绑定重复投递返回 SAME，缺派发消息才补一次 (9.4941ms)
+✔ ⑦ runApplyKnowledgeBinding：已有不同绑定返回 CONFLICT 且零写入 (2.2403ms)
+✔ ⑧ runApplyKnowledgeBinding：Run 不存在/状态非 QUEUED 零写入并如实返回 (5.4388ms)
+✔ ① roleEvaluationSetInsert / GetById：插入可回读，entries 与数值列解码正确，主键重复拒绝 (25.8639ms)
+✔ ② GetByRoleScenario：命中返回该套，未命中返回 undefined (4.2852ms)
+✔ ③ SetUpdate：revision 递增并整列覆盖，陈旧 revision 抛 ROLE_EVALUATION_REVISION_STALE (10.1047ms)
+✔ ④ MarkLocked：冻结不改 revision，同 revision 二次锁定幂等成功，错 revision 拒绝 (13.8061ms)
+✔ ⑤ SetList：按 roleId/scenarioId 过滤并按 role_id、scenario_id 稳定排序 (8.9656ms)
+✔ ⑥ RunInsert / RunListFor：按落库序号升序，可空样本数/通过率如实解码，run_id 重复拒绝 (12.3498ms)
+✔ ① runCommandDue：只取 PENDING 且已到期，按 created_at、message_id 升序并受 limit 限制 (38.0367ms)
+✔ ② runCommandClaim：从 PENDING 单次领取，重复领取返回 undefined 且零写入 (27.3075ms)
+✔ ③ runCommandAck：仅 CLAIMED 且 epoch 一致才置 DONE，错 epoch 返回 false (7.1028ms)
+✔ ④ runCommandRetry：epoch 一致才回 PENDING；attempts 达上限置 DEAD；错 epoch 返回 false (29.2098ms)
+✔ ⑤ runCommandReclaimExpired：只回收租约已过期的 CLAIMED，未过期保持不动 (29.8626ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:24:58.773Z","engine":"postgresql","enabled":false}
+✔ queuedRuns：只返回 QUEUED，按 created_at 升序，limit 生效 (33.4954ms)
+✔ runCommandList：按 created_at、message_id 升序返回，字段一致；未知 runId 返回空数组 (21.9859ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:00.492Z","engine":"postgresql","enabled":false}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:25:00.618Z","runId":"run-a","launchId":"launch-a","reason":"RECOVERY_EPOCH_SUPERSEDED"}
+{"level":"warn","event":"run_attempt_unknown","at":"2026-12-16T12:25:00.637Z","runId":"run-b","launchId":"launch-b","reason":"RECOVERY_EPOCH_SUPERSEDED"}
+✔ ① 没有栅栏行 → skipped，不处置任何行 (7.8123ms)
+✔ ② 两行旧代次 → Run 记 UNKNOWN + 审计，外发物作废；第二次幂等且 installed_epoch 不变 (154.0794ms)
+✔ ③ 本代次行不处置：recovery_epoch 等于已装代次的在途行保持原样 (10.1163ms)
+✔ ④ 端口拒绝迁移 → 计入 runsSkipped，不中断其余处置 (10.5916ms)
+✔ attemptInsert + attemptGet 回读 (25.1472ms)
+✔ attemptSetProcess 写入进程身份 (3.7828ms)
+✔ attemptUpdate 终止态写 ended_at (9.8032ms)
+✔ attemptSetLease 取得租约 (6.5162ms)
+✔ attemptHeartbeat 错 owner 失败，正确 owner 成功 (6.617ms)
+✔ attemptClearLease 清空租约 (2.6812ms)
+✔ attemptSetExitProven + attemptExitProven 三态 (5.5088ms)
+✔ attemptUpdateOpenByRun 只推进在途尝试 (11.7005ms)
+✔ attempts 按 started_at 升序 (2.7248ms)
+✔ expiredAttempts 只返回真正过期的在途尝试 (13.8433ms)
+✔ openAttempts 只返回在途尝试且受 limit 约束 (2.5369ms)
+✔ activeRunCountForProject 返回 number 且只计非终止 (27.2085ms)
+✔ activeRunForWork 返回未对账的在途 Run (2.85ms)
+✔ pendingInteractions 只返回 PENDING，最旧优先 (7.1727ms)
+✔ openReviews 只返回 REQUESTED (91.2289ms)
+✔ globalStopGet 无行返回全零值，有行按列解码 (14.7509ms)
+✔ recoveryFenceRead 无行 undefined，有行按列解码 (9.2291ms)
+✔ orchestrationPlanInsert + Get 回读可空列 (8.1239ms)
+✔ orchestrationPlanActive 取 ACTIVE 最高版本 (7.5835ms)
+✔ orchestrationPlanList 按 version 升序返回全部版本 (3.2933ms)
+✔ orchestrationPlanStatusSet CAS 语义 (4.6137ms)
+✔ projectLedgersByProject 按 created_at 升序 (9.3225ms)
+✔ projectLedgerAdvance 版本不符返回 null（CAS 生效） (7.6869ms)
+✔ projectLedgerAdvance 正确版本推进并自增 version (6.0346ms)
+✔ ① outboxForRun / outboxCounts：按 run 取最新一条，计数转数字 (20.8993ms)
+✔ ② outboxPark：只改 PENDING 行、不动 attempts；非 PENDING 与不存在返回 false (15.1311ms)
+✔ ③ outboxRelease 退回认领预算，outboxRetry 记错误并重新到期 (7.5224ms)
+✔ ④ outboxDeadLetter 转 DEAD；outboxRearmByLastError 只复位同因死信并返回行数 (10.4126ms)
+✔ ⑤ spawnPermit 生命周期：grant/读回/consume CAS/重复消费/revoke/abort/expire (34.9156ms)
+✔ ⑥ spawnPermitConsume 用错 epoch 应失败：代次落后于已装栅栏的 GRANTED 许可不可消费 (10.4004ms)
+✔ ⑦ spawnPermit 并发：两条连接同时申请同一 launch，恰一个成功 (2117.0039ms)
+✔ ⑧ runCommandEnqueue 幂等入队；runCommandDead 按 kind 取死信 (17.8798ms)
+✔ ⑨ usageReportInsert 判 INSERTED/SAME/CONFLICT；两个读口按序返回 (16.017ms)
+✔ ⑩ packagesByState：按 created_at 升序取指定状态，body 解码且不臆造 version (52.1729ms)
+✔ ① formationInsert + formationGet：头行与步骤按 position 读回 (58.1204ms)
+✔ ② formationGet 不存在返回 undefined (1.8014ms)
+✔ ③ formationLatestByWork：同 work 取 created_at 最新 (33.6221ms)
+✔ ④ formationListActive：只列仍有非终态步骤的队形 (35.4377ms)
+✔ ⑤ formationStepUpdate：改状态与 activeRunId，未命中返回 false (6.7091ms)
+✔ ⑥ formationHandoffAppend：追加后可按 work 关联查到；重复键被 UNIQUE 拒绝 (7.867ms)
+✔ ⑦ formationAttemptInsert + formationAttemptByRun：未结算回读 outcome=null (9.6549ms)
+✔ ⑧ formationAttemptSettle：只在未结算时写入，二次结算返回 false (12.1855ms)
+✔ ⑨ decisionPolicyPut + decisionPolicyGetActive：同 scope 只留一条 active (11.2584ms)
+✔ ⑩ decisionPolicyPut：retired 记录不动现役策略 (1.904ms)
+✔ ⑪ decisionPolicyGetActive：scenario 与 global 各自独立 (10.5896ms)
+✔ ⑫ decisionPolicyForScenario：scenario active 优先，缺省回退 global (4.2265ms)
+✔ ⑬ decisionAuditAppend 返回递增 sequence，decisionAuditLatestForRun 只取未拒绝的最新一条 (9.8294ms)
+✔ ⑭ decisionPackageGet + decisionPackageListByRun：按 created_at、package_id 升序 (13.0501ms)
+✔ ⑮ decisionPackageQuery：status/assignee 组合筛选与 total 语义 (20.348ms)
+✔ ⑯ decisionPackageQuery：workId 与 runId 条件叠加 (3.5232ms)
+✔ ⑰ decisionPackageListForAssignee：未决且候选含该人，valid_until 为 NULL 的排最前 (32.7503ms)
+✔ ⑱ decisionPackageListForAssignee：assignees 非数组或非法 JSON 不命中 (5.6191ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:08.599Z","engine":"postgresql","enabled":false}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:14.379Z","engine":"postgresql","enabled":false}
+✔ ① 不注入时默认新建 SQLite store，服务读写照常 (4810.4321ms)
+✔ ② 注入 PgPlatformStore 后服务委托到该实例 (5798.6173ms)
+✔ ① knowledgeOutboxClaim：领取到期 PENDING，分配 token/epoch、递增 attempts (35.4714ms)
+✔ ② knowledgeOutboxComplete：token 匹配才生效，重复完结返回 false (13.7039ms)
+✔ ③ knowledgeOutboxRetry：token 匹配回 PENDING，last_error 截断 2000 (17.3078ms)
+✔ ④ knowledgeOutboxDeadLetter + knowledgeOutboxReplayDead：DEAD 重放回 PENDING 且预算清零 (13.4548ms)
+✔ ⑤ knowledgeUsageEnqueue：ON CONFLICT DO NOTHING 幂等 (7.4645ms)
+✔ ⑥ knowledgeUsageClaim：领取到期行并返回 payload/attempts (7.8607ms)
+✔ ⑦ knowledgeUsageComplete：CLAIMED→DONE (2.0002ms)
+✔ ⑧ knowledgeUsageRetry：attempts+1 且回 PENDING (6.4748ms)
+✔ ⑨ knowledgeUsageDeadLetter：CLAIMED→DEAD (9.9605ms)
+✔ ⑩ evaluationSetInsert + evaluationSetGet 回读 body (5.3567ms)
+✔ ⑪ evaluationSetsByApp：appId 过滤与 undefined 全量、created_at 升序 (6.691ms)
+✔ ⑫ evaluationSetUpdate：state/body/updated_at 更新 (2.4126ms)
+✔ ⑬ evaluationRunInsert + evaluationRunGet 回读 body (6.0185ms)
+✔ ⑭ evaluationRunsBySet：created_at 降序 (10.9038ms)
+✔ ⑮ learningEpisodeClaim：PENDING_ANALYSIS 可领，epoch+1 且扣预算 (16.3696ms)
+✔ ⑯ learningEpisodeClaim：预算耗尽返回 BUDGET_EXHAUSTED (3.1976ms)
+✔ ⑰ learningEpisodeAdvance：epoch 匹配推进，陈旧 epoch 被拒 (9.1394ms)
+✔ ⑱ learningEpisodeReclaimExpired：只回收真正过期的 LEASED 行 (11.3525ms)
+✔ ⑲ epoch 围栏：回收后旧持有者凭旧 epoch 结算被拒 (15.5989ms)
+✔ ⑳ knowledgeOutboxClaim 并发：两连接同时认领不重复 (2150.3558ms)
+✔ spawnPermitsOpen 只回 GRANTED/CONSUMED，按 granted_at 升序 (21.9876ms)
+✔ attemptSetDomain 写入控制文件路径，缺行抛 LAUNCH_ATTEMPT_NOT_FOUND (11.0325ms)
+✔ bindingGet 命中/未命中，bindingCount 按 Work 计数 (14.5626ms)
+✔ baselineGet 命中/未命中，baselineLatestRevision 取最大值 (17.6991ms)
+✔ outboxCancelRun 只把 PENDING/CLAIMED 置 DONE 并记原因 (18.2258ms)
+✔ knowledgeOutboxReclaimStale 只回收过期租约 (11.3235ms)
+✔ knowledgeUsageCounts 按状态计数 (9.315ms)
+✔ projectInsert / projectGet / projectList (20.9427ms)
+✔ workspaceInsert / workspaceGet / workspaceList (15.0603ms)
+✔ auditRowsForTarget 只回该 target 且按 sequence 升序 (15.4848ms)
+✔ defaultReleaseSet / Get / List 的期望修订号语义 (23.7605ms)
+✔ modelPreferenceGet / Set 的 UPSERT (9.8284ms)
+✔ runAttachIdempotencyKey 写列与 body，缺行抛 RUN_NOT_FOUND (19.0583ms)
+✔ runsForWork 分页与总数 (18.1117ms)
+✔ runsBoundToRelease 读 body 里的 knowledge.release.releaseId (4.3834ms)
+✔ interactionInsert / Get / interactionsForRun / Resolve 的 CAS (24.6595ms)
+✔ approvalPut 的 UPSERT 与修订号 CAS (90.2406ms)
+✔ modelApprovalPut / Get / List (11.4313ms)
+✔ modelHealthPut / Get / List (10.4886ms)
+✔ canonical 口径与插入的 body 一致 (2.96ms)
+✔ ① packageInsert / packageGet：写入后按 package_id 读回，body 解码且 version 往返 (68.3069ms)
+✔ ② packagesForWork：同 Work 按 created_at 倒序、package_id 升序 (34.6441ms)
+✔ ③ packagesByStates：按状态集合过滤、偏移分页，空集返回空数组 (35.2142ms)
+✔ ④ packageUpdate：修订号相符才更新；冲突或记录不存在返回 false (41.3271ms)
+✔ ① artifactInsert + artifacts + artifactCount：写入、按 name 排序回读、可空列省略 (20.0061ms)
+✔ ② findingsReplace 替换语义：旧行被删、新行写入，同一事务内可见 (26.3066ms)
+✔ ③ findingsReplace 删掉 no-longer-present 的 finding_answers 行；缺表时跳过 (15.7643ms)
+✔ ④ clinicalJudgmentsReplace 覆盖写 + clinicalJudgmentsGet 回读 (15.6874ms)
+✔ ⑤ insertReadReceipt 幂等去重 + readReceipts 回执 (5.3945ms)
+✔ ⑥ runList：appId 过滤 + total 为 number (15.5377ms)
+✔ ⑦ runList：projectIds 过滤经 works 子查询 (16.6134ms)
+✔ ⑧ runQuery：q 走 jsonb goal 过滤 + keyset cursor (28.4196ms)
+✔ ⑨ runCounts：按 state 聚合且值为 number (7.5816ms)
+✔ ⑩ runCountForProjectDay：project + created_at 前缀过滤 (14.8803ms)
+✔ ⑪ runSetResult：写 result_body 并刷新 updated_at；不存在抛 RUN_NOT_FOUND (12.9077ms)
+✔ ⑫ runMarkReconciled：写 reconciledAt + updatedAt；不存在抛 RUN_NOT_FOUND (9.6721ms)
+✔ ⑬ runEventsAfter：按 sequence 升序截断 (8.5653ms)
+✔ ① activeRunForDirectory：同目录取未结算的非终态 Run；终态/已结算/他目录不命中 (87.0135ms)
+✔ ② runUpdate：CAS 推进 revision + 写 body + 追加 run_events；旧 revision / 缺行抛错 (24.0037ms)
+✔ ③ runSetDispatchedThrough：水位前进写列；Run 不存在抛 RUN_NOT_FOUND (10.0291ms)
+✔ ④ inputs：按 sequence 升序分页，total 与 sequence 为 number，body 反序列化 (12.2681ms)
+✔ ⑤ inputNextSequence：空 Run 返回 1，已有 sequence 1 时返回 2 (5.236ms)
+✔ ⑥ inputMark：命中 1 行改状态；缺行抛 RUN_INPUT_NOT_FOUND (3.7961ms)
+✔ ⑦ runEvents：按 sequence 降序分页，total 正确 (10.8528ms)
+✔ ⑧ runSetDispatchedThrough：回退被忽略（5 → 3 仍为 5） (5.2212ms)
+✔ ⑨ inputNextSequence 并发：两个事务同时取号，得到互不相同的 1、2 且都写入成功 (2406.1128ms)
+✔ ① workInsert + workList 过滤、可见性与分页 (40.7881ms)
+✔ ② appInsert + appActive + appList (12.6707ms)
+✔ ③ appRevoke 正常撤权 + 记录不存在时零写入 (5.4178ms)
+✔ ④ appReplaceEnvelope 替换信封 + 记录不存在时零写入 (16.4413ms)
+✔ ① workGet 回读与缺失 (22.6159ms)
+✔ ② workQuery 过滤 + 分页游标 (29.1826ms)
+✔ ③ workQuery 非法游标抛 WORK_PAGE_INVALID (0.8491ms)
+✔ ④ workUpdate 正常更新递增修订号 (7.9027ms)
+✔ ⑤ workUpdate 旧修订号更新失败（乐观锁） (7.634ms)
+✔ ⑥ workFacets 五维桶（含项目名标签） (18.0863ms)
+✔ ⑦ workCommentInsert 分配工作内 seq (17.7996ms)
+✔ ⑧ workCommentsForWork 分页与 total (2.8944ms)
+✔ ⑨ appGet 按版本与最新一条 (9.6631ms)
+✔ ⑩ reviewInsert + reviewGet (6.7471ms)
+✔ ⑪ reviewsForRun 与 openReviewForRun (8.6538ms)
+✔ ⑫ reviewUpdate 修订号 CAS (7.7962ms)
+✔ ⑬ draftGet 缺省值与回读 (30.4569ms)
+✔ ⑭ draftPut 修订号不符返回 null (3.4597ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:25.456Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:26.685Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:28.151Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:29.238Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:30.850Z","engine":"postgresql","enabled":true}
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:32.153Z","engine":"postgresql","enabled":false}
+✔ ① 租约被接管后旧实例直写 modelCatalogPut 抛 WRITER_LEASE_LOST 且不落库 (2901.8232ms)
+✔ ② 同一场景下事务内写入仍被拒（入口判据不变） (2716.3803ms)
+✔ ③ 持租约实例的直写正常提交（围栏不误伤合法写者） (1456.5533ms)
+✔ ④ 未启用租约的实例直写不受围栏影响 (875.8945ms)
+✔ PLT-02：PG 存储写者租约默认开启，显式 false 才关闭 (1.7119ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:25.802Z","engine":"postgresql","enabled":false}
+✔ PLT-10：交付包撤回落库受影响 Run + 同 Run 交付包 + 接收者清单 (5143.8011ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:29.012Z","engine":"postgresql","enabled":false}
+✔ PLT-10：决定包撤回返回并落库影响面（受影响 Run + 同 Run 存活交付包 + 接收者） (3197.875ms)
+✔ PLT-12：未配置准入一律拒绝；七门端口按无许可给出 ADMISSION_NO_GRANT (1.2896ms)
+✔ PLT-13：幂等键缺失或摘要不符落 UNKNOWN 并审计，不重放 (1546.0361ms)
+✔ STG-10：同一知识库被存活进程持有时拒绝接管，进程已死才允许 (18.4191ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:32.773Z","engine":"postgresql","enabled":false}
+✔ STG-11：重启后只续跑 RUNNING 且租约失效的 Run，位点取自 Run 正文 (2142.6357ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:34.469Z","engine":"postgresql","enabled":false}
+✔ STG-11：启动续跑幂等——复位后不再是候选，不重复复位也不重复写审计 (1682.4758ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:36.339Z","engine":"postgresql","enabled":false}
+✔ STG-11：RUNNING+租约失效复位为 QUEUED 新 attempt，dispatchRun 可接受 (1982.1849ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:38.334Z","engine":"postgresql","enabled":false}
+✔ STG-11：同一 Work 已有其他活动 Run 时跳过复位并审计（RUN-01） (1971.3203ms)
+✔ OPS-01：错误率/延迟/队列积压三类告警与阈值 (1.121ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:40.135Z","engine":"postgresql","enabled":false}
+✔ REL-01：注入岗位字典后应用登记缺 requiredRoles 即拒；有项时逐项校验 (1695.0098ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:41.838Z","engine":"postgresql","enabled":false}
+✔ REL-05：紧急封禁立即阻断派发并写审计 (1798.3596ms)
+✔ REL-05：封禁登记表按请求种类裁定（读取/派发阻断，未封禁放行） (0.498ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:43.642Z","engine":"postgresql","enabled":false}
+✔ PRJ-07：切换当前项目只写用户偏好 (1713.7461ms)
+[pg-budget] databases=40 growthBytes=1118404608 reclaimed=0 failed=0
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:45.663Z","engine":"postgresql","enabled":false}
+✔ WB-08：执行环境返回执行目录/节点/隔离方式，未取证如实标 UNVERIFIED (2040.3203ms)
+✔ PLT-01：基线登记/读回五段（release、运行包、知识快照、档案修订、路由）并参与投影校验 (1829.2794ms)
+✔ STG-07：PG 备份清单纳入角色/RLS 清单与库外审计锚点摘要 (3138.2338ms)
+✔ STG-12：PG RLS 跨租户读写被拒（临时库，记账延迟删库） (3529.7582ms)
+{"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:25:30.693Z","engine":"postgresql","enabled":false}
+✔ recall_requests RLS：受限角色跨租户不可见，租户事务内可见可消费，消费拍按租户推进 (7260.2214ms)
+✔ ① 修订不符返回 null 且零写入 (27.6479ms)
+✔ ② 存量行同修订并发写恰一次成功，修订只进一格 (736.7589ms)
+✔ ③ 两并发首写恰一胜 (763.5976ms)
+✔ ④ 成功路径修订递增且回读一致 (8.8832ms)
+ℹ tests 365
+ℹ suites 0
+ℹ pass 364
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 129563.9534
+
+✖ failing tests:
+
+test at tests\no-inline-create-database.test.ts:75:1
+✖ 测试源码不含内联建库语句（pg-fixture 与本文件除外，扫描 tests 与 control-pg 适配层） (325.1193ms)
+  AssertionError [ERR_ASSERTION]: 测试源码出现内联建库语句（共 3 处）：
+  tests/control-pg-wiring.test.ts:51: admin.exec(`CREATE DATABASE ${DB_NAME}`);
+  tests/cordis.test.ts:38: admin.exec(`CREATE DATABASE ${DB_NAME}`);
+  tests/d26-entry-wiring.test.ts:45: admin.exec(`CREATE DATABASE ${DB_NAME}`);
+  
+  3 !== 0
+  
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\no-inline-create-database.test.ts:79:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+[pg-budget] databases=43 growthBytes=1163157504 reclaimed=0 failed=0
+[isolated-pg] host lease released run=e8d123ba9515
+[isolated-pg] cleanup outcome=removed run=e8d123ba9515

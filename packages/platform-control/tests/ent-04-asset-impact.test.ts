@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
 import type { Principal } from '../src/policy.js';
 import { PlatformError } from '../src/registry.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import { registerProcessCache } from '../src/cache-registry.js';
 import { parseAssetImpact } from '../src/enterprise/asset-impact.js';
 import { draft } from './helpers.js';
@@ -72,7 +73,7 @@ test('ENT-04：退役资产时逐项处置——停止在途 Run、清缓存、�
       ['app:qa', 'cache:binding', `run:${run.runId}`],
       '动作行按清单原文可逐项核对',
     );
-    const audit = (service as unknown as { store: { db: import('node:sqlite').DatabaseSync } }).store.db
+    const audit = (service as unknown as { store: { db: PgConnection } }).store.db
       .prepare("SELECT details FROM audit_events WHERE action='ASSET_RETIRED' AND target='tool.ent04'").get() as
       { details?: string } | undefined;
     assert.ok(audit?.details !== undefined && audit.details.includes('STOP_REQUESTED'));

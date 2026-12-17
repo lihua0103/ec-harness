@@ -323,6 +323,137 @@ function resolveIdentityAuthenticator(config) {
   };
 }
 
+// src/issuer.ts
+import { createPublicKey as createPublicKey2, randomBytes, sign } from "node:crypto";
+var DEFAULT_TTL_MS = 5 * 60 * 1e3;
+function createAssertionIssuer(options) {
+  const { issuer, audience, privateKey, keyId } = options;
+  const now = options.now ?? Date.now;
+  if (!privateKey || privateKey.type !== "private" || privateKey.asymmetricKeyType !== "ed25519") {
+    throw new IdentityError("IDENTITY_ISSUER_KEY_INVALID", "ed25519 private key required");
+  }
+  if (typeof issuer !== "string" || issuer.length === 0) throw new IdentityError("IDENTITY_ASSERTION_INVALID", "issuer");
+  if (typeof audience !== "string" || audience.length === 0) throw new IdentityError("IDENTITY_ASSERTION_INVALID", "audience");
+  if (typeof keyId !== "string" || keyId.length === 0) throw new IdentityError("IDENTITY_ASSERTION_INVALID", "keyId");
+  return {
+    issue(input) {
+      const ttl = input.ttlMs ?? DEFAULT_TTL_MS;
+      if (!Number.isSafeInteger(ttl) || ttl <= 0) throw new IdentityError("IDENTITY_ASSERTION_INVALID", "ttlMs");
+      const issuedAtMs = now();
+      const assertion = {
+        version: 1,
+        issuer,
+        audience,
+        subject: input.subject,
+        orgId: input.orgId,
+        keyId,
+        assertionId: randomBytes(16).toString("hex"),
+        issuedAt: new Date(issuedAtMs).toISOString(),
+        expiresAt: new Date(issuedAtMs + ttl).toISOString(),
+        ...input.roles !== void 0 ? { roles: [...input.roles] } : {},
+        signature: ""
+      };
+      assertion.signature = sign(null, Buffer.from(signedAssertionPayload(assertion), "utf8"), privateKey).toString("base64url");
+      return assertion;
+    },
+    publicKey() {
+      return { issuer, keyId, publicKey: createPublicKey2(privateKey) };
+    }
+  };
+}
+
+// src/revocation-source.ts
+var DEFAULT_TIMEOUT_MS = 2e3;
+var DEFAULT_MAX_STALE_MS = 15e3;
+var isNonEmptyString = (value) => typeof value === "string" && value.trim() !== "";
+function entriesOf(payload) {
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.revoked)) {
+    throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", "revoked list missing");
+  }
+  return payload.revoked.map((entry, index) => {
+    if (!entry || typeof entry !== "object") throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", `revoked[${index}]`);
+    const record = entry;
+    if (!isNonEmptyString(record.issuer) || !isNonEmptyString(record.subject) || !isNonEmptyString(record.orgId)) {
+      throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", `revoked[${index}] fields`);
+    }
+    if (record.assertionId !== void 0 && !isNonEmptyString(record.assertionId)) {
+      throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", `revoked[${index}].assertionId`);
+    }
+    return {
+      issuer: record.issuer,
+      subject: record.subject,
+      orgId: record.orgId,
+      ...record.assertionId !== void 0 ? { assertionId: record.assertionId } : {}
+    };
+  });
+}
+function createHttpRevocationSource(options) {
+  const base = options.url;
+  if (typeof base !== "string" || base.trim() === "") {
+    throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", "url");
+  }
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxStaleMs = options.maxStaleMs ?? DEFAULT_MAX_STALE_MS;
+  const now = options.now ?? Date.now;
+  const doFetch = options.fetch ?? fetch;
+  let snapshot;
+  let inFlight;
+  let timer;
+  const doRefresh = async () => {
+    let response;
+    try {
+      response = await doFetch(base, { signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", error instanceof Error ? error.message : "fetch failed");
+    }
+    if (response.status !== 200) throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", `status ${response.status}`);
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", "invalid json");
+    }
+    const entries = entriesOf(body);
+    snapshot = { entries, fetchedAt: now() };
+  };
+  const refresh = () => {
+    if (inFlight) return inFlight;
+    inFlight = doRefresh().finally(() => {
+      inFlight = void 0;
+    });
+    return inFlight;
+  };
+  const start = (intervalMs) => {
+    stop();
+    timer = setInterval(() => {
+      void refresh().catch(() => void 0);
+    }, intervalMs);
+    timer.unref();
+  };
+  const stop = () => {
+    if (timer !== void 0) {
+      clearInterval(timer);
+      timer = void 0;
+    }
+  };
+  return {
+    source: {
+      isRevoked(input) {
+        if (snapshot === void 0) throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", "no snapshot");
+        if (now() - snapshot.fetchedAt > maxStaleMs) {
+          throw new IdentityError("IDENTITY_REVOCATION_UNREACHABLE", "snapshot stale");
+        }
+        return snapshot.entries.some(
+          (entry) => entry.issuer === input.issuer && (entry.assertionId !== void 0 ? entry.assertionId === input.assertionId : entry.subject === input.subject && entry.orgId === input.orgId)
+        );
+      }
+    },
+    refresh,
+    start,
+    stop
+  };
+}
+
 // src/index.ts
 var DIGEST = /^[a-f0-9]{64}$/;
 var IDENTIFIER2 = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,159}$/;
@@ -407,6 +538,8 @@ export {
   InMemoryAccessDirectory,
   InMemoryReplayGuard,
   assertionAuthenticator,
+  createAssertionIssuer,
+  createHttpRevocationSource,
   derivePrincipal,
   deriveServicePrincipal,
   resolveIdentityAuthenticator,

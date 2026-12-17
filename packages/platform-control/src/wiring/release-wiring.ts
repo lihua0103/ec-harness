@@ -5,7 +5,7 @@
  *  不自带事务，也不旁路任何鉴权。调用方随请求给出兼容窗时，admit 在放行判定前先用它判窗；
  *  请求带发布清单时先复算两段摘要（REL-03，不符即拒）；目标显式 ACTIVE 且放行成功后自动置
  *  默认指针（REL-02），置指针失败只回报原因、不阻断放行。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { ReleaseTierConfig } from '../config-autonomy.js';
 import type { Scenario } from '../scenarios/scenario-schema.js';
 import { PlatformError } from '../registry.js';
@@ -38,7 +38,7 @@ import { checkManifestDigests, MANIFEST_DIGEST_MISMATCH } from '../release/manif
 
 /** 工厂依赖：只取库连接；准入规则、回执写入与失效事实流都复用既有模块。 */
 export interface ReleaseWiringDeps {
-  db: DatabaseSync;
+  db: PgConnection;
 }
 
 /** 回执落库需要的发布身份：receiptId 由调用方给定（重复由主键当场拒绝）。 */
@@ -115,7 +115,7 @@ const compatWindowRefusalOf = (window: CompatWindowRecord | null, now: string): 
 
 /** REL-02：ACTIVE 放行成功后按本次通过的门禁置默认指针。门禁集取准入判定与（已给出且通过的）
  *  兼容窗；读指针或写库失败只回报 writeError，不抛出、不阻断放行。releaseId 用「应用@版本」。 */
-const promoteAfterAdmission = (db: DatabaseSync, request: ReleaseAdmitRequest): ReleasePointerPromotion => {
+const promoteAfterAdmission = (db: PgConnection, request: ReleaseAdmitRequest): ReleasePointerPromotion => {
   const gateResults: GateResult[] = [{ gateId: 'release-admission', ok: true }];
   if (request.compatWindow !== undefined) gateResults.push({ gateId: 'release-compat-window', ok: true });
   try {

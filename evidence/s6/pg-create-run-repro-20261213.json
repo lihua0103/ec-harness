@@ -1,0 +1,19 @@
+{
+  "capturedAt": "2026-12-15T05:06:32.487Z",
+  "scenarioA": {
+    "database": "ecctl_repro_ctl_17464_889814",
+    "dbPolicy": "pg/control-schema.sql 一份",
+    "result": {
+      "ok": true,
+      "runId": "c503accc-38f8-4db7-89b1-0ed9021097c9"
+    }
+  },
+  "scenarioB": {
+    "database": "ecctl_repro_ladder_17464_b3014d",
+    "dbPolicy": "pg/identity.sql + pg/schema-ladder.sql + 12 张补表",
+    "result": {
+      "ok": true,
+      "runId": "b2811370-164e-40f1-93c3-8c52e1dd00d4"
+    }
+  }
+}

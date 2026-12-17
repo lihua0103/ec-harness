@@ -1,10 +1,10 @@
-/** PostgreSQL 版「运行/工件/发现项」方法（第二批）合同测试：连真实 PostgreSQL（测试库 ecpgrun_test），
- *  每个用例前重建库并应用 control-schema.sql。只覆盖本批 16 个函数。 */
+/** PostgreSQL 版「运行/工件/发现项」方法（第二批）合同测试：连隔离实例应用库的本例专属 schema
+ *  （统一夹具 openFixtureSchemaUrl，默认灌 pg/control-schema.sql），建一次、全部用例共用，
+ *  运行期不删库。只覆盖本批 16 个函数。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   artifacts, artifactInsert, artifactCount,
   findings, findingsReplace,
@@ -14,35 +14,10 @@ import {
   runSetResult, runMarkReconciled, runEventsAfter,
 } from '../src/pg/store/run-artifacts.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgrun_test';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
-
 const NOW = '2026-01-01T00:00:00.000Z';
 const BARRIER = { inputsSettled: false, descendantsDone: false, artifactsRegistered: false, cleanedUp: false };
 
 let conn: PgConnection;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 interface SeedRunOptions {
   runId: string;
@@ -111,8 +86,7 @@ const seedWork = (workId: string, projectId: string): void => {
 };
 
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'run-artifacts'));
 });
 
 after(() => {

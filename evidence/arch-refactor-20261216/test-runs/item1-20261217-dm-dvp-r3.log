@@ -1,0 +1,21 @@
+[isolated-pg] run=963314ec88cb datadir=D:\ec-isolated-pg\run-963314ec88cb\data port=23538
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+✔ dm-dvp mounts with the platform knowledge bundle and no dm-listing package (32679.2584ms)
+✔ dm-dvp source and package metadata contain no dm-listing dependency (144.2923ms)
+✔ F1 学习全链（PG）：semantics 开案→提案（含反例）→独立验证→激活→采用门→绑定→检索采用→使用账→撤回 (22157.8217ms)
+✔ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (7680.3583ms)
+✔ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (7023.3767ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34937.107
+[pg-budget] databases=5 growthBytes=77877248 reclaimed=0 failed=0
+[isolated-pg] host lease released run=963314ec88cb
+[isolated-pg] cleanup outcome=removed run=963314ec88cb

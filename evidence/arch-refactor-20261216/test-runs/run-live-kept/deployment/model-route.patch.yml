@@ -1,0 +1,17 @@
+- id: llm-pi-ai
+  config:
+    providers:
+      zai-coding-cn:
+        api: anthropic-messages
+        baseURL: https://open.bigmodel.cn/api/anthropic
+        apiKeyEnv: ZAI_CODING_CN_API_KEY
+        models:
+          - id: glm-5.3-flash
+            name: GLM-5.3-Flash
+            contextWindow: 1000000
+            maxTokens: 32768
+            input: [text]
+- id: agent-default-model
+  config:
+    provider: zai-coding-cn
+    model: glm-5.3-flash

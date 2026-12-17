@@ -1,0 +1,70 @@
+{
+  "name": "@ec-clinical/dsh-edc-build",
+  "version": "0.1.0",
+  "description": "EDC 构建助手：CRF Matrix＋行级裁决＋参考 ALS 编译为 EDC 无关 BuildSpec，经族适配器（Rave SpreadsheetML）出包，并对账与基准比对；生成物需业务审核。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./application.json": "./application.json"
+  },
+  "files": [
+    "lib",
+    "knowledge",
+    "application.json",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.2.3-alpha.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/lib/run-tests-with-d-tmp.mjs tsx --test tests/*.test.ts",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "fast-xml-parser": "5.11.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-user-questions": "0.2.3-alpha.4",
+    "@ec-clinical/platform-knowledge": "0.1.0",
+    "@ec-clinical/platform-workbook": "0.1.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "link:../../upstream/deepseek-harness-git/vendor/cordis",
+    "@deepseek-ai/dsh-tools": "link:../../upstream/deepseek-harness-git/packages/core/tools",
+    "@deepseek-ai/dsh-skill": "link:../../upstream/deepseek-harness-git/packages/skill/skill",
+    "@deepseek-ai/dsh-user-questions": "link:../../upstream/deepseek-harness-git/packages/interaction/user-questions",
+    "@ec-clinical/platform-knowledge": "link:../../packages/platform-knowledge",
+    "@ec-clinical/platform-workbook": "link:../../packages/platform-workbook",
+    "@types/node": "22.20.1",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.2",
+    "fast-xml-parser": "5.11.1",
+    "tsx": "4.23.13",
+    "typescript": "6.0.3"
+  },
+  "license": "UNLICENSED",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "packageManager": "pnpm@11.28.5"
+}

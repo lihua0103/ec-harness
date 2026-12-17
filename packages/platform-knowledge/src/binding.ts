@@ -272,37 +272,11 @@ export function isExpired(bind: Pick<KnowledgeBind, 'validUntil'>, nowMs: number
 
 /** 进程内绑定台账：按 bindId 只读返回；幂等键→内容摘要映射用于 B-01 去重。
  *  持久化（跨重启）由 service.ts 把绑定写入既有 knowledge_snapshots 键值口完成，本类只保管内存副本。 */
-/** KNW-12：持久化权威登记（bindId→runId），复用既有 knowledge_bindings DDL；控制面经本入口接线。 */
-export {
-  SqliteAuthoritativeBindingRegistry,
-  createSqliteAuthoritativeBindingRegistry,
-} from './binding/authoritative-binding-store.js';
 export type {
   KnowledgeBindingRecord,
   KnowledgeBindingStatus,
   RegisterKnowledgeBindingInput,
 } from './binding/authoritative-binding-schema.js';
-/** KNW-03：Work 基线登记与投影校验内核，控制面经本入口接线。 */
-export {
-  WorkBaselineError,
-  recordWorkBaseline,
-  getWorkBaseline,
-  listWorkBaselineBindings,
-  resolveRoleBinding,
-  verifyProjectionIntegrity,
-  projectionOfWorkBaseline,
-  projectionDigestOf,
-  resolveEdcAuthority,
-} from './baseline/work-baseline.js';
-export type {
-  WorkBaselineInput,
-  WorkBaseline,
-  WorkBaselineBindingInput,
-  WorkBaselineBinding,
-  WorkBaselineProjection,
-  ProjectionIntegrityResult,
-  EdcAuthority,
-} from './baseline/work-baseline.js';
 
 export class BindingRegistry {
   private readonly binds = new Map<string, KnowledgeBind>();

@@ -26,9 +26,21 @@ export const DEFAULT_CALL_TIMEOUT_MS = Number(process.env.PG_BRIDGE_TIMEOUT_MS) 
 /** worker 死亡标记；正常回复只做 +1 递增，永远不会落到负数。 */
 const DEAD_FLAG = -1;
 
-function toBridgeError(code: string, message: string): Error & { code?: string } {
-  const error = new Error(message) as Error & { code?: string };
+/**
+ * 对齐 SQLite 时代的错误契约：唯一约束冲突（SQLSTATE 23505）的文案必须含大写 UNIQUE
+ * （SQLite 文案为 `UNIQUE constraint failed: table.column`，调用方按 /UNIQUE/ 匹配），
+ * 而 PG 原生文案是小写的 `duplicate key value violates unique constraint ...`，在此改写。
+ * code 保持 PG 原生 SQLSTATE（'23505'）不动：pg-platform-store 等调用方按 code 分类重试。
+ */
+function toBridgeError(code: string, message: string, constraint?: string, detail?: string)
+  : Error & { code?: string; constraint?: string; detail?: string } {
+  const finalMessage = code === '23505'
+    ? `UNIQUE constraint failed${constraint ? ` (${constraint})` : ''}: ${message}`
+    : message;
+  const error = new Error(finalMessage) as Error & { code?: string; constraint?: string; detail?: string };
   error.code = code;
+  error.constraint = constraint;
+  error.detail = detail;
   return error;
 }
 
@@ -94,11 +106,8 @@ export class SyncBridge {
         const reply = received.message as BridgeReply;
         if (reply.ok) return reply.result;
         const payloadError = reply.error ?? { message: 'PG_BRIDGE_ERROR' };
-        const error = toBridgeError(payloadError.code ?? 'PG_ERROR', payloadError.message);
-        Object.assign(error, {
-          constraint: payloadError.constraint,
-          detail: payloadError.detail,
-        });
+        const error = toBridgeError(payloadError.code ?? 'PG_ERROR', payloadError.message,
+          payloadError.constraint, payloadError.detail);
         throw error;
       }
       if (this.dead) {

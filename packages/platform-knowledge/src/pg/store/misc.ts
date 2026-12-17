@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto';
 import type { ConsumptionLicense } from '../../consumption/license.js';
 import type { ConsumptionLicenseRecord, ConsumptionStore, RevisionLifecycleRecord } from '../../consumption/consumption-store.js';
 import { canonical } from '../../schema.js';
-import type { PgKnowledgeConn } from './connection.js';
+import type { RevalidationRequestRow } from '../../store.js';
+import type { PgKnowledgeConn, PgRow } from './connection.js';
 
 /** 绑定纪元：已落库的最大 bindingEpoch 与 releaseVersion*100000 取大，再 +1；非安全整数报错。 */
 export function nextBindingEpoch(conn: PgKnowledgeConn, releaseVersion: number): number {
@@ -40,6 +41,69 @@ export function revalidationOpenTargets(
     if (row) open.add(`${key.knowledgeId}@${key.revision}`);
   }
   return open;
+}
+
+/** 再验证请求幂等写入（store.ts revalidationInsert 同契约）：同目标已有 OPEN 行时返回原行。 */
+export function revalidationInsert(
+  conn: PgKnowledgeConn,
+  value: RevalidationRequestRow,
+): { record: RevalidationRequestRow; duplicate: boolean } {
+  const existing = conn.query(
+    "SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
+    [value.knowledgeId, value.revision],
+  )[0];
+  if (existing) return { record: decodeRevalidation(existing), duplicate: true };
+  conn.execute(
+    'INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    [
+      value.requestId, value.orgId, value.region, value.pluginId, value.knowledgeId, value.revision,
+      value.reasonCode, value.note ?? null, value.requestedBy, value.state, value.createdAt,
+    ],
+  );
+  return { record: value, duplicate: false };
+}
+
+/** 再验证请求列表（store.ts revalidationList 同契约）：knowledgeId/state 都是可选过滤，新到旧排序。 */
+export function revalidationList(
+  conn: PgKnowledgeConn,
+  knowledgeId: string | undefined,
+  state: 'OPEN' | 'DONE' | undefined,
+  limit = 100,
+): RevalidationRequestRow[] {
+  const clauses: string[] = [];
+  const args: unknown[] = [];
+  if (knowledgeId !== undefined) { clauses.push('knowledge_id=?'); args.push(knowledgeId); }
+  if (state !== undefined) { clauses.push('state=?'); args.push(state); }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  return conn
+    .query(`SELECT * FROM knowledge_revalidation_requests ${where} ORDER BY created_at DESC, request_id DESC LIMIT ?`, [...args, limit])
+    .map((row) => decodeRevalidation(row));
+}
+
+/** 关闭重验请求（store.ts revalidationClose 同契约）：仅 OPEN→DONE；未命中即抛 KNOWLEDGE_REVALIDATION_NOT_OPEN。 */
+export function revalidationClose(conn: PgKnowledgeConn, requestId: string, at: string): void {
+  const changed = conn.execute(
+    "UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE request_id=? AND state='OPEN'",
+    [at, requestId],
+  );
+  if (changed !== 1) throw new Error('KNOWLEDGE_REVALIDATION_NOT_OPEN');
+}
+
+function decodeRevalidation(row: PgRow): RevalidationRequestRow {
+  return {
+    requestId: String(row.request_id),
+    orgId: String(row.org_id),
+    region: String(row.region),
+    pluginId: String(row.plugin_id),
+    knowledgeId: String(row.knowledge_id),
+    revision: Number(row.revision),
+    reasonCode: String(row.reason_code) as RevalidationRequestRow['reasonCode'],
+    ...(row.note !== null && row.note !== undefined ? { note: String(row.note) } : {}),
+    requestedBy: String(row.requested_by),
+    state: String(row.state) as RevalidationRequestRow['state'],
+    createdAt: String(row.created_at),
+    ...(row.closed_at !== null && row.closed_at !== undefined ? { closedAt: String(row.closed_at) } : {}),
+  };
 }
 
 /** 阶段推进持久化：只有库内当前阶段等于 from 才更新，返回是否命中一行。 */

@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_DECISION_ACTION,
   buildDecisionPackage,
@@ -33,6 +32,7 @@ import { createScenarioRegistry } from '../src/scenarios/scenario-registry.js';
 import { runDecisionGate, type DecisionGatePorts } from '../src/decision-gate.js';
 import { SCENARIOS_V1, SCENARIOS_FORMATION_V1, FORMATION_SCENARIO_MAP } from '../src/scenarios/scenarios.v1.js';
 import { formationForScenario } from '../src/scenarios/formations.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   TRAINING_FORMATION_IDS,
   blindTestGateOf,
@@ -44,7 +44,7 @@ const T0 = '2026-12-12T00:00:00.000Z';
 const operator: Principal = { actorId: 'dev:aut-rol-scn', kind: 'operator' };
 
 // ── AUT-04 决定包七要素与默认动作 ────────────────────────────────
-test('AUT-04: decision package carries the seven elements and defaults to view-evidence', () => {
+test('AUT-04: decision package carries the seven elements and defaults to view-evidence', (t) => {
   const pkg = buildDecisionPackage({
     packageId: 'pkg-aut04',
     subject: '批准执行被挡的动作',
@@ -70,8 +70,8 @@ test('AUT-04: decision package carries the seven elements and defaults to view-e
 });
 
 // ── AUT-05 战绩放宽 / 收紧与档位区间 ─────────────────────────────
-test('AUT-05: track record relaxes one level inside the action range and tightens on corrections', () => {
-  const db = new DatabaseSync(':memory:');
+test('AUT-05: track record relaxes one level inside the action range and tightens on corrections', (t) => {
+  const db = openFixtureDb(t);
   applyDecisionPolicySchema(db);
   const rule = (policyId: string, action: string, level: 'A0' | 'A1' | 'A2' | 'A3') => ({
     policyId, scenarioId: 'scn', roleId: 'role', action, level, version: 1,
@@ -93,7 +93,7 @@ test('AUT-05: track record relaxes one level inside the action range and tighten
   assert.equal(resolvePolicy(db, 'scn', 'role', 'other', undefined, {
     record: record({ completed: 1 }), action: 'other', tenantCap: 'A3', thresholds, environmentChanged: false, tier: 'junior',
   }), 'A1', 'junior tier shifts A2 down to A1 before track-record checks');
-  db.close();
+  closeFixtureDb(db);
 });
 
 // ── ROL-06 战绩账：四项指标、无数据为空 ──────────────────────────
@@ -134,7 +134,7 @@ test('ROL-06: service read surface returns the ledger view and null for unknown 
 });
 
 // ── AUT-06 终态学习闭环 ─────────────────────────────────────────
-test('AUT-06: terminal closure plans case, suite activation, receipt and reconcile by state', () => {
+test('AUT-06: terminal closure plans case, suite activation, receipt and reconcile by state', (t) => {
   const base = {
     runId: 'run-1',
     knowledge: { pluginId: 'ec-platform-knowledge', projectId: 'PRJ-1' },
@@ -157,7 +157,7 @@ test('AUT-06: terminal closure plans case, suite activation, receipt and reconci
   assert.ok(noContext.basis.includes('LEARNING_CONTEXT_ABSENT'));
 });
 
-test('AUT-06: closure dispatches the case signal and reuses the UNKNOWN reconcile kernel', () => {
+test('AUT-06: closure dispatches the case signal and reuses the UNKNOWN reconcile kernel', (t) => {
   const evidence: ReconcileEvidencePorts = {
     exitEvidence: () => ({ kind: 'process-tree', reference: 'pid-tree:1', observedAt: T0 }),
     processTreeExited: () => true,
@@ -193,7 +193,7 @@ test('AUT-06: closure dispatches the case signal and reuses the UNKNOWN reconcil
 });
 
 // ── AUT-07 / SCN-01 场景默认自治档位 ────────────────────────────
-test('SCN-01/AUT-07: Scenario accepts defaultAutonomy and falls back to the labelled global default', () => {
+test('SCN-01/AUT-07: Scenario accepts defaultAutonomy and falls back to the labelled global default', (t) => {
   const declared = parseScenario({ ...SCENARIOS_V1[0], defaultAutonomy: 'A2' });
   assert.equal(declared.defaultAutonomy, 'A2');
   assert.equal(resolveScenarioDefault(declared).level, 'A2');
@@ -207,7 +207,7 @@ test('SCN-01/AUT-07: Scenario accepts defaultAutonomy and falls back to the labe
 });
 
 // ── AUT-07 自定义场景默认档位进决策门 ───────────────────────────
-test('AUT-07: injected custom scenario default autonomy reaches the decision gate (missing still A1)', () => {
+test('AUT-07: injected custom scenario default autonomy reaches the decision gate (missing still A1)', (t) => {
   const registry = createScenarioRegistry({ roleExists: () => true });
   registry.register(
     { ...SCENARIOS_V1[0], id: 'custom.scn', defaultAutonomy: 'A2' },
@@ -243,7 +243,7 @@ test('AUT-07: injected custom scenario default autonomy reaches the decision gat
 });
 
 // ── ROL-05 岗位镜头 Run 绑定 ────────────────────────────────────
-test('ROL-05: role lens binding is per role, work and scenario with a stable digest', () => {
+test('ROL-05: role lens binding is per role, work and scenario with a stable digest', (t) => {
   const first = roleLensRunBindingOf('clinical.dm', 'work-1', 'dvp.produce');
   const second = roleLensRunBindingOf('clinical.dm', 'work-1', 'dvp.produce');
   const otherWork = roleLensRunBindingOf('clinical.dm', 'work-2', 'dvp.produce');
@@ -255,7 +255,7 @@ test('ROL-05: role lens binding is per role, work and scenario with a stable dig
 });
 
 // ── ROL-07 经验档位调整队形与自治档 ─────────────────────────────
-test('ROL-07: tier adjustment maps junior to production-QC/tighten and expert to single-direct/relax', () => {
+test('ROL-07: tier adjustment maps junior to production-QC/tighten and expert to single-direct/relax', (t) => {
   assert.equal(tierAdjustmentOf('junior').formation, 'production-qc');
   assert.equal(tierAdjustmentOf('junior').autonomyDelta, -1);
   assert.equal(tierAdjustmentOf('junior').requiresIndependentReview, true);
@@ -269,7 +269,7 @@ test('ROL-07: tier adjustment maps junior to production-QC/tighten and expert to
 });
 
 // ── ROL-09 二期角色卡入册 ───────────────────────────────────────
-test('ROL-09: stat programmer and EDC builder cards are registered in ROLE_CARDS_V2', () => {
+test('ROL-09: stat programmer and EDC builder cards are registered in ROLE_CARDS_V2', (t) => {
   const ids = ROLE_CARDS_V2.map((card) => card.id);
   assert.ok(ids.includes('clinical.stat-programmer'));
   assert.ok(ids.includes('clinical.edc-builder'));
@@ -282,7 +282,7 @@ test('ROL-09: stat programmer and EDC builder cards are registered in ROLE_CARDS
 });
 
 // ── SCN-06 / SCN-09 三种队形场景 ─────────────────────────────────
-test('SCN-06/SCN-09: review-board, consult and sparring scenarios exist with matching formations', () => {
+test('SCN-06/SCN-09: review-board, consult and sparring scenarios exist with matching formations', (t) => {
   const byId = new Map(SCENARIOS_FORMATION_V1.map((scenario) => [scenario.id, scenario]));
   assert.equal(SCENARIOS_FORMATION_V1.length, 3);
   assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP['review-board'])!), 'review-board');
@@ -294,14 +294,14 @@ test('SCN-06/SCN-09: review-board, consult and sparring scenarios exist with mat
 });
 
 // ── TRN-02 对练队形用于训练 ─────────────────────────────────────
-test('TRN-02: training formation whitelist includes sparring and rejects unknown formations', () => {
+test('TRN-02: training formation whitelist includes sparring and rejects unknown formations', (t) => {
   assert.ok(TRAINING_FORMATION_IDS.includes('sparring'));
   assert.equal(isTrainingFormationId('sparring'), true);
   assert.equal(isTrainingFormationId('not-a-formation'), false);
 });
 
 // ── TRN-03 R4/R5 盲测 90% 门 ────────────────────────────────────
-test('TRN-03: R4/R5 blind test applies the 90% gate while the 70% stage gate stays intact', () => {
+test('TRN-03: R4/R5 blind test applies the 90% gate while the 70% stage gate stays intact', (t) => {
   const round = (kind: 'R3' | 'R4' | 'R5', precision: number, recall: number): TrainingRound => ({
     roundId: `round-${kind}`,
     projectId: 'project-1',

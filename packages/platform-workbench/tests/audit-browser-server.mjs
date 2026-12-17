@@ -9,8 +9,8 @@
 // URL, sessionStorage, page content and the request record per navigation step.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { cleanupTempDir, createTempDir } from '../../../scripts/lib/test-temp-dir.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -19,7 +19,9 @@ const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = resolve(pkg, '../..');
 const require = createRequire(join(pkg, 'package.json'));
 const { build } = require('esbuild');
-const temp = mkdtempSync(join(tmpdir(), 'audit-browser-w03-'));
+const temp = createTempDir('audit-browser-w03-');
+// exit 钩子要趁 temp 创建后立刻注册：后面 bundling 等早期步骤抛错时也要清理。
+process.on('exit', () => cleanupTempDir(temp));
 cpSync(join(pkg, 'src'), join(temp, 'src'), { recursive: true });
 const hashes = {};
 function hashTree(dir, prefix = '') {
@@ -215,3 +217,7 @@ server.listen(0, '127.0.0.1', () => {
   console.log(JSON.stringify(metadata));
 });
 setTimeout(() => server.close(), 45 * 60 * 1000).unref();
+// server.close 完成（45 分钟自关路径）时兜底再清一次（幂等；exit 钩子已在创建 temp 后注册）。
+// 驱动 stopFixtureServer 的 child.kill() 在 Windows 上是 TerminateProcess，不会触发这里的钩子，
+// 由驱动保证先读完 evidence 再杀进程。
+server.on('close', () => cleanupTempDir(temp));

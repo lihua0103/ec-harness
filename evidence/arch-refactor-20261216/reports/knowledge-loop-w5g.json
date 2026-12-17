@@ -1,0 +1,145 @@
+{
+  "generatedAt": "2026-12-15T22:16:53.324Z",
+  "script": "scripts/knowledge-loop-acceptance.mjs",
+  "summary": {
+    "total": 9,
+    "pass": 3,
+    "fail": 1,
+    "notRun": 5,
+    "exitCode": 1
+  },
+  "budget": {
+    "maxCalls": 60,
+    "budgetMs": 2700000,
+    "actionCallsUsed": 7,
+    "elapsedMs": 575970,
+    "pollingNote": "运行状态轮询不计入动作预算，只受时钟预算约束"
+  },
+  "options": {
+    "plugin": "dm-dvp",
+    "model": null,
+    "projectDir": "D:\\project\\company\\epro\\Project\\EC-DVP-DSH\\2021-CP101-DVP-DSH",
+    "keep": true
+  },
+  "environment": {
+    "rootDir": "D:\\ec-isolated-pg\\run-f42fec7f1cbc\\tmp\\dsh-run-live-sohk9S",
+    "deploymentDir": "D:\\ec-isolated-pg\\run-f42fec7f1cbc\\tmp\\dsh-run-live-sohk9S\\deployment",
+    "ports": {
+      "knowledge": 4310,
+      "control": 3197
+    },
+    "defaultRelease": {
+      "appId": "ec.dvp",
+      "version": "0.3.31"
+    },
+    "note": "PG 连接串与临时凭据不进入报告；失败时保留现场（临时目录与日志不清理）"
+  },
+  "evidence": {
+    "logPaths": [
+      "D:\\ec-isolated-pg\\run-f42fec7f1cbc\\tmp\\dsh-run-live-sohk9S\\control-plane.log"
+    ]
+  },
+  "results": [
+    {
+      "id": "ENV",
+      "title": "隔离环境与 PG 门",
+      "status": "PASS",
+      "evidence": {
+        "rootDir": "D:\\ec-isolated-pg\\run-f42fec7f1cbc\\tmp\\dsh-run-live-sohk9S",
+        "ports": {
+          "knowledge": 4310,
+          "control": 3197
+        },
+        "controlBaseUrl": "http://127.0.0.1:3197",
+        "knowledgeBaseUrl": "http://127.0.0.1:4310",
+        "defaultRelease": {
+          "appId": "ec.dvp",
+          "version": "0.3.31"
+        },
+        "pgGate": "EC_CLINICAL_PG_URL 与 KNOWLEDGE_PG_URL 已由外部包装器注入（值不入报告）"
+      },
+      "notes": ""
+    },
+    {
+      "id": "APP",
+      "title": "选择声明知识插件的应用",
+      "status": "PASS",
+      "evidence": {
+        "appId": "ec.dvp",
+        "appVersion": "0.3.31",
+        "knowledgePluginId": "dm-dvp"
+      },
+      "notes": ""
+    },
+    {
+      "id": "WORK",
+      "title": "项目文件入工作空间并建工作",
+      "status": "PASS",
+      "evidence": {
+        "projectId": "abfe31df-bdad-479d-84f8-301a522ec44b",
+        "workspaceId": "86f5f2a9-d1d2-4686-8d41-30625e839f13",
+        "workId": "dea3ccc5-129b-4968-99b0-873769e39fc5",
+        "appId": "ec.dvp",
+        "copiedCount": 11,
+        "baselineFile": "4-Data Validation Plan/02y97uu-2021-hkbp4_Data Validation Plan_V2.0_20230222（with test case）-脱敏.xlsx",
+        "workbookCount": 2
+      },
+      "notes": "检出 2 个 .xlsx，按优先级（Data Validation Plan > _prepared-input > 任意）取基线：4-Data Validation Plan/02y97uu-2021-hkbp4_Data Validation Plan_V2.0_20230222（with test case）-脱敏.xlsx"
+    },
+    {
+      "id": "R1",
+      "title": "R1 发起运行并等终态",
+      "status": "FAIL",
+      "evidence": {
+        "runId": "f62db9f8-b15a-4931-9f7d-b58cf1195eec",
+        "finalState": "FAILED",
+        "states": [
+          "QUEUED",
+          "RUNNING",
+          "FAILED"
+        ],
+        "failureDetails": {
+          "findings": [],
+          "events": [],
+          "notes": []
+        }
+      },
+      "notes": "运行未成功（无可对比产物）"
+    },
+    {
+      "id": "DIFF",
+      "title": "注册母本并产出差异集 manifest",
+      "status": "NOT_RUN",
+      "evidence": {},
+      "notes": "前序步骤失败，按「失败即停」未执行"
+    },
+    {
+      "id": "CAPTURE",
+      "title": "PENDING 个案沉淀候选知识",
+      "status": "NOT_RUN",
+      "evidence": {},
+      "notes": "前序步骤失败，按「失败即停」未执行"
+    },
+    {
+      "id": "ACCEPT",
+      "title": "证据闸验收激活候选",
+      "status": "NOT_RUN",
+      "evidence": {},
+      "notes": "前序步骤失败，按「失败即停」未执行"
+    },
+    {
+      "id": "R2",
+      "title": "R2 同项目再发起（发起时冻结知识绑定）",
+      "status": "NOT_RUN",
+      "evidence": {},
+      "notes": "前序步骤失败，按「失败即停」未执行"
+    },
+    {
+      "id": "RETRIEVAL",
+      "title": "按 R2 run_id 核对检索账命中",
+      "status": "NOT_RUN",
+      "evidence": {},
+      "notes": "前序步骤失败，按「失败即停」未执行"
+    }
+  ]
+}

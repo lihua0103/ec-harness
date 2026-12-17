@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
 import {
   runCommandAck,
@@ -17,7 +16,6 @@ import {
 } from '../src/command-outbox-store.js';
 
 /** 独立写连接：PlatformStore 负责建表，模块函数直接收这条连接。 */
-const writable = (path: string): DatabaseSync => new DatabaseSync(path, { allowExtension: false });
 
 const commandRecord = (messageId: string, overrides: Partial<RunCommandRecord> = {}): RunCommandRecord => ({
   messageId,
@@ -37,7 +35,7 @@ test('enqueue is idempotent by key and the message round-trips with its initial 
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       assert.equal(runCommandEnqueue(db, commandRecord('m-1')), 'ENQUEUED');
       // 同一 idempotency_key 再入队：不插行。
@@ -56,7 +54,7 @@ test('enqueue is idempotent by key and the message round-trips with its initial 
       assert.equal(message.nextAttemptAt, message.createdAt);
       assert.deepEqual(runCommandList(db, 'run-absent'), []);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -69,7 +67,7 @@ test('due picks only PENDING rows at or before now, oldest first, capped by limi
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       runCommandEnqueue(db, commandRecord('m-late', { createdAt: '2026-01-01T00:03:00.000Z' }));
       runCommandEnqueue(db, commandRecord('m-early', { createdAt: '2026-01-01T00:01:00.000Z' }));
@@ -90,7 +88,7 @@ test('due picks only PENDING rows at or before now, oldest first, capped by limi
         ['m-mid', 'm-late'],
       );
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -103,7 +101,7 @@ test('claim bumps attempts and epoch, and ack needs the matching epoch', () => {
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       runCommandEnqueue(db, commandRecord('m-1'));
       // 非 PENDING 的前置条件：消息不存在时认领返回 undefined。
@@ -128,7 +126,7 @@ test('claim bumps attempts and epoch, and ack needs the matching epoch', () => {
       // DONE 之后再 ack 不成立。
       assert.equal(runCommandAck(db, 'm-1', 1), false);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -141,7 +139,7 @@ test('expired claims are reclaimed and a stale epoch can no longer ack or retry'
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       runCommandEnqueue(db, commandRecord('m-1'));
       runCommandEnqueue(db, commandRecord('m-2'));
@@ -161,7 +159,7 @@ test('expired claims are reclaimed and a stale epoch can no longer ack or retry'
       assert.equal(runCommandClaim(db, 'm-1', 'worker-2', '2026-01-01T00:03:00.000Z', 60000)?.claimEpoch, 2);
       assert.equal(runCommandAck(db, 'm-1', 2), true);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -174,7 +172,7 @@ test('retry returns to PENDING with backoff until the attempt budget runs out, t
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = writable(path);
+    const db = store.db;
     try {
       runCommandEnqueue(db, commandRecord('m-1'));
       const first = runCommandClaim(db, 'm-1', 'worker-1', '2026-01-01T00:01:00.000Z', 60000);
@@ -206,7 +204,7 @@ test('retry returns to PENDING with backoff until the attempt budget runs out, t
       assert.equal(dead.claimEpoch, 2);
       assert.equal(runCommandClaim(db, 'm-1', 'worker-3', '2026-01-01T00:09:00.000Z', 60000), undefined);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {

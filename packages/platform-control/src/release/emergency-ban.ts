@@ -6,6 +6,8 @@
 import {
   decideRequest,
   releaseActionEffect,
+  type BannedStepEvidence,
+  type BannedStepVerdict,
   type BanLevel,
   type RequestKind,
   type RequestVerdict,
@@ -62,4 +64,16 @@ export class EmergencyBanRegistry {
   blocked(appId: string, appVersion: string, kind: RequestKind): boolean {
     return this.verdict(appId, appVersion, kind) === 'BLOCKED_FROZEN_FOR_AUDIT';
   }
+}
+
+/** REL-05：在途封禁步骤的收口记录（封存于控制面：证据 + 结论 + 谁在何时收口）。
+ *  verdict 为 UNKNOWN 即证据不足、禁止重派——封禁仍在，派发入口继续阻断。 */
+export interface BannedStepSettle {
+  runId: string;
+  appId: string;
+  appVersion: string;
+  verdict: BannedStepVerdict;
+  evidence: BannedStepEvidence;
+  settledBy: string;
+  settledAt: string;
 }

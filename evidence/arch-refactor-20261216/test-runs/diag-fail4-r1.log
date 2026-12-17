@@ -1,0 +1,668 @@
+[isolated-pg] run=7c46476f410e datadir=D:\ec-isolated-pg\run-7c46476f410e\data port=31044
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+TAP version 13
+# {"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:53:27.118Z","engine":"postgresql","enabled":false}
+# Subtest: 决定包：insert 后 get 能取回
+not ok 1 - 决定包：insert 后 get 能取回
+  ---
+  duration_ms: 4.3876
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:47:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:48:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.start (node:internal/test_runner/test:1292:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+  ...
+# Subtest: 决定包：save 返回值与 store 一致
+not ok 2 - 决定包：save 返回值与 store 一致
+  ---
+  duration_ms: 5.9993
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:60:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:61:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 决定包：due 取得到期的包
+not ok 3 - 决定包：due 取得到期的包
+  ---
+  duration_ms: 0.9531
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:74:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:75:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 决定包：routing 调的是注入的 routingOf
+not ok 4 - 决定包：routing 调的是注入的 routingOf
+  ---
+  duration_ms: 0.8079
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:87:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:88:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 全局停止：set 后 get 一致
+not ok 5 - 全局停止：set 后 get 一致
+  ---
+  duration_ms: 0.781
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:107:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:108:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 审计：append 返回递增序号
+ok 6 - 审计：append 返回递增序号
+  ---
+  duration_ms: 2648.0657
+  type: 'test'
+  ...
+# Subtest: 审计：自主审计端口的 append 路径拒绝对账事件
+not ok 7 - 审计：自主审计端口的 append 路径拒绝对账事件
+  ---
+  duration_ms: 1.0459
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:129:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:130:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 对账审计：结清与转未知事件写到操作员对账同一落点
+not ok 8 - 对账审计：结清与转未知事件写到操作员对账同一落点
+  ---
+  duration_ms: 0.7633
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-control-ports.test.ts:143:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-control-ports.test.ts:144:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: exitEvidence：有记录映射成内核形状，无记录为 null
+not ok 9 - exitEvidence：有记录映射成内核形状，无记录为 null
+  ---
+  duration_ms: 3.4519
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:57:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:58:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.start (node:internal/test_runner/test:1292:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+  ...
+# Subtest: processTreeExited：exit_proven 的 1 / 0 / 空 三态
+not ok 10 - processTreeExited：exit_proven 的 1 / 0 / 空 三态
+  ---
+  duration_ms: 1.1291
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:74:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:75:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: eventsPersisted：摘要计数与 run_events 行数相等为 true，不等为 false，缺摘要为 null
+not ok 11 - eventsPersisted：摘要计数与 run_events 行数相等为 true，不等为 false，缺摘要为 null
+  ---
+  duration_ms: 0.8815
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:89:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:90:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: eventsPersisted：摘要缺 activitiesCount 为 null
+not ok 12 - eventsPersisted：摘要缺 activitiesCount 为 null
+  ---
+  duration_ms: 0.7428
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:116:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:117:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: eventsPersisted：activitiesCount 不是非负整数为 null
+not ok 13 - eventsPersisted：activitiesCount 不是非负整数为 null
+  ---
+  duration_ms: 0.6993
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:128:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:129:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: eventsPersisted：摘要齐全时与事件总数比对，零事件相等为 true、不等为 false
+not ok 14 - eventsPersisted：摘要齐全时与事件总数比对，零事件相等为 true、不等为 false
+  ---
+  duration_ms: 0.7035
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:142:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:143:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: artifactManifest：无工件为 null，有工件给出排序后 sha256 摘要
+not ok 15 - artifactManifest：无工件为 null，有工件给出排序后 sha256 摘要
+  ---
+  duration_ms: 0.7058
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:160:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:161:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: inputsConsumed：无输入为 null，全消费为 true，未消费为 false，UNKNOWN 为 null
+not ok 16 - inputsConsumed：无输入为 null，全消费为 true，未消费为 false，UNKNOWN 为 null
+  ---
+  duration_ms: 0.7273
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:177:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:178:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: subtasksSettled：缺摘要为 null，descendantsDone 为 false 是 false，有他人未结许可为 null
+not ok 17 - subtasksSettled：缺摘要为 null，descendantsDone 为 false 是 false，有他人未结许可为 null
+  ---
+  duration_ms: 0.751
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:199:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:200:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: readAllInputs：按页循环读回全量输入（120 条）
+not ok 18 - readAllInputs：按页循环读回全量输入（120 条）
+  ---
+  duration_ms: 0.8067
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:222:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:223:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: exitEvidenceSummaryOf：只认带 schema 标记的对象
+ok 19 - exitEvidenceSummaryOf：只认带 schema 标记的对象
+  ---
+  duration_ms: 0.5129
+  type: 'test'
+  ...
+# Subtest: 动作端口：settle 经合法出口记已对账并写结清审计
+not ok 20 - 动作端口：settle 经合法出口记已对账并写结清审计
+  ---
+  duration_ms: 0.6329
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:246:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:247:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 动作端口：settle 用注入的时间记已对账，currentRevision 读当前快照修订号
+not ok 21 - 动作端口：settle 用注入的时间记已对账，currentRevision 读当前快照修订号
+  ---
+  duration_ms: 0.5722
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:288:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:289:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 动作端口：迁移被拒时 settle 返回 REFUSED 且不写已结清审计
+not ok 22 - 动作端口：迁移被拒时 settle 返回 REFUSED 且不写已结清审计
+  ---
+  duration_ms: 0.6023
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:317:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:318:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: 动作端口：非 UNKNOWN 拒绝 settle；noteGaps 与 audit 原样转发
+not ok 23 - 动作端口：非 UNKNOWN 拒绝 settle；noteGaps 与 audit 原样转发
+  ---
+  duration_ms: 0.6166
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\autonomy-evidence-ports.test.ts:340:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\autonomy-evidence-ports.test.ts:341:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: a decision package round-trips with null work and null validity kept null
+not ok 24 - a decision package round-trips with null work and null validity kept null
+  ---
+  duration_ms: 3.2167
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:35:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:36:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.start (node:internal/test_runner/test:1292:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)
+  ...
+# Subtest: saving a decision package updates the mutable columns and reports a missing row as false
+not ok 25 - saving a decision package updates the mutable columns and reports a missing row as false
+  ---
+  duration_ms: 1.0726
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:45:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:46:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: the due query returns only expired open packages in valid_until order and honours limit
+not ok 26 - the due query returns only expired open packages in valid_until order and honours limit
+  ---
+  duration_ms: 0.8599
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:69:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:70:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: run listing filters by run while open listing returns only pending and escalated packages
+not ok 27 - run listing filters by run while open listing returns only pending and escalated packages
+  ---
+  duration_ms: 0.7119
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:97:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:98:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: the query filters by run, work, status and assignee with AND stacking and created_at DESC paging
+not ok 28 - the query filters by run, work, status and assignee with AND stacking and created_at DESC paging
+  ---
+  duration_ms: 0.8374
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:153:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:154:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: the query rejects windows outside limit 1..200 and offset >= 0 with the offending field
+not ok 29 - the query rejects windows outside limit 1..200 and offset >= 0 with the offending field
+  ---
+  duration_ms: 0.8019
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:196:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:197:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: the assignee queue keeps only open packages for that person in earliest-validity order
+not ok 30 - the assignee queue keeps only open packages for that person in earliest-validity order
+  ---
+  duration_ms: 1.4527
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\decision-package-store.test.ts:227:1'
+  failureType: 'testCodeFailure'
+  error: '连接串查询参数超出允许范围（只允许单个 options=-c search_path=<合法标识符>）。请在隔离运行器内跑测试：node scripts/lib/isolated-pg.cjs <command> [args...]'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    assertUrlTargetsRound (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:155:11)
+    assertIsolatedTestTarget (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\isolated-test-target.ts:175:3)
+    new PgConnection (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:115:32)
+    withRollbackPlatformStore (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\rollback-platform-store.ts:93:16)
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\decision-package-store.test.ts:228:3)
+    Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+    Test.run (node:internal/test_runner/test:1432:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+    Test.postRun (node:internal/test_runner/test:1572:19)
+    Test.run (node:internal/test_runner/test:1497:12)
+  ...
+# Subtest: a first-run doctor reports warnings but no failure
+not ok 31 - a first-run doctor reports warnings but no failure
+  ---
+  duration_ms: 872.219
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\doctor.test.ts:16:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    false !== true
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\doctor.test.ts:20:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1439:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+  ...
+# {"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:53:28.526Z","engine":"postgresql","enabled":false}
+# {"level":"info","event":"writer_lease_startup","at":"2026-12-16T12:53:28.803Z","engine":"postgresql","enabled":false}
+# Subtest: an existing store is checked for identity, integrity and facts
+not ok 32 - an existing store is checked for identity, integrity and facts
+  ---
+  duration_ms: 2405.8988
+  type: 'test'
+  location: 'D:\\project\\company\\ec-clinical-dsh\\packages\\platform-control\\tests\\doctor.test.ts:29:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    false !== true
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\doctor.test.ts:45:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1439:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+  ...
+# Subtest: worker configuration problems are reported as failures, not hidden
+ok 33 - worker configuration problems are reported as failures, not hidden
+  ---
+  duration_ms: 500.7368
+  type: 'test'
+  ...
+1..33
+# tests 33
+# suites 0
+# pass 3
+# fail 30
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 6774.729
+[pg-budget] databases=1 growthBytes=29741056 reclaimed=0 failed=0
+[isolated-pg] host lease released run=7c46476f410e
+[isolated-pg] cleanup outcome=removed run=7c46476f410e

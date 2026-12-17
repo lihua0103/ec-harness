@@ -1,0 +1,116 @@
+START=2026-12-16T17:04:00Z
+[isolated-pg] run=9a489fb2d3ce datadir=D:\ec-isolated-pg\run-9a489fb2d3ce\data port=24978
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+== START DVP 独立评分协议自测（评分端根 verify 门） ==
+== ONLY DVP ==
+== START DVP 轮末清理与归档序列自测（缺陷 a：先归档后清理） ==
+== START DVP 轮末三口径比对器自测（缺陷 e/g：差异集合同） ==
+== DONE DVP 独立评分协议自测（评分端根 verify 门） (exit 0, 0m00s) ==
+PASS 1) EC tp=3
+PASS 2) EC fp=1 (SYN-EC-004 错值)
+PASS 3) EC fn=2 (004 错值 + 005 漏行)
+PASS 4) EC precision 精确分数 3/4
+PASS 5) EC precision 数值 0.75
+PASS 6) EC recall 精确分数 3/5
+PASS 7) EC recall 数值 3/5
+PASS 8) MR tp=2
+PASS 9) MR fp=1 (SYN-MR-002 欠证)
+PASS 10) MR fn=1
+PASS 11) MR precision 精确分数 2/3（欠证不计正确）
+PASS 12) MR precision 数值 2/3
+PASS 13) MR recall 精确分数 2/3
+PASS 14) Dynamic tp=2
+PASS 15) Dynamic fp=3 (错值2 + 虚构1)
+PASS 16) Dynamic fn=3 (漏行1 + 错值2)
+PASS 17) Dynamic precision 精确分数 2/5
+PASS 18) Dynamic recall 精确分数 2/5
+PASS 19) FEC tp=1
+PASS 20) FEC fp=0
+PASS 21) FEC fn=1
+PASS 22) FEC precision 精确分数 1/1（另计层照常出数）
+PASS 23) FEC recall 精确分数 1/2
+PASS 24) FORMAT tp=1
+PASS 25) FORMAT fp=1
+PASS 26) FORMAT fn=1
+PASS 27) FORMAT precision 精确分数 1/2
+PASS 28) FORMAT recall 精确分数 1/2
+PASS 29) 关键遗漏恰好 1 条
+PASS 30) 关键遗漏 = SYN-DY-001
+PASS 31) 虚构恰好 1 条
+PASS 32) 虚构 = SYN-DY-FAB-01
+PASS 33) 欠证行恰好 1 条
+PASS 34) 欠证行 = SYN-MR-002
+PASS 35) 重复误报模式恰好 1 组
+PASS 36) 归并 pattern = DY-WIN-OFFSET
+PASS 37) occurrences = 2（归并计数）
+PASS 38) unique = 1
+PASS 39) 盲测合格分支 eligible=true
+PASS 40) 盲测合格分支 reasons 为空
+PASS 41) appliesTo 命中 => 不合格
+PASS 42) appliesTo 命中 reason 指到卡
+PASS 43) scenarioFamily 命中 => 不合格
+PASS 44) 训练记录命中 => 不合格
+PASS 45) 空层 tp=0
+PASS 46) 空层 fp=0
+PASS 47) 空层 fn=0
+PASS 48) 空层 precision=null
+PASS 49) 空层 recall=null
+PASS 50) 仅生成行 precision=0/1
+PASS 51) 仅生成行 recall=null
+PASS 52) 同键重复生成：tp=1
+PASS 53) 同键重复生成：fp=1（多行）
+PASS 54) 同键重复生成：fn=0
+PASS 55) 报告末行含 TH_PLACEHOLDER(DEV-D07)
+PASS 56) 报告不出现"达标"自动判定
+PASS 57) 报告不出现 90% 阈值自动判定
+PASS 58) 报告含三层与另计层行
+PASS 59) 报告含关键遗漏/虚构/重复误报/盲测各节
+PASS 60) 判定 target=0.90
+PASS 61) 默认夹具三层均未达 0.90 => overall=0
+PASS 62) 默认夹具总判定 pass=false
+PASS 63) 判定 EC precisionPass=false
+PASS 64) 判定含 KT-0e 宿主段 NOT_RUN
+PASS 65) 满分夹具 overall=1
+PASS 66) 满分夹具总判定 pass=true
+PASS 67) SHC 缺必填列 => 校验拒绝
+PASS 68) SHC 必填列齐全 => 校验通过
+PASS 69) 报告含 90% 判定与 KT-0e 宿主段
+PASS 70) 无合成标记 => 校验拒绝
+PASS 71) 对照臂夹具（三臂）校验通过
+PASS 72) 对照臂缺 synthetic:true => 校验拒绝
+PASS 73) 对照臂行集缺 generated => 校验拒绝
+PASS 74) current EC precision 1/2（口径不变）
+PASS 75) candidate EC tp=2
+PASS 76) candidate EC fp=0
+PASS 77) candidate EC precision 1/1（与 current 同一 scoreLayer 口径）
+PASS 78) candidate EC recall 1/1
+PASS 79) candidate 虚构行照旧计 FP（多行/虚构口径不变）
+PASS 80) 对照臂报表含 current/candidate 列
+PASS 81) 对照臂报表含臂注（同母本同口径同预算）
+PASS 82) 对照臂报表沿用基线列样式
+PASS 83) 默认报表无对照臂注
+PASS 84) 正例：correct=true + 带摘要证据 => tp=1
+PASS 85) 正例：correct=true + 带摘要证据 => fp=0
+PASS 86) 负例1：correct 缺省 => tp=0
+PASS 87) 负例1：correct 缺省 => fp=1
+PASS 88) 负例2：correct=false => tp=0
+PASS 89) 负例2：correct=false => fp=1
+PASS 90) 负例3：证据无 contentDigest => tp=0（欠证）
+PASS 91) 负例3：证据无 contentDigest => fp=1
+PASS 92) 负例4：证据空数组 => tp=0（欠证）
+PASS 93) 负例4：证据空数组 => fp=1
+PASS 94) 负例5：跨臂复用(ruleId不在母本) => tp=0
+PASS 95) 负例5：跨臂复用(ruleId不在母本) => fp=1
+PASS 96) 根 verify 门：selftest 全过才退出 0
+PASS dvp-eval-90 selftest — 96/96 checks passed
+== DONE DVP 轮末三口径比对器自测（缺陷 e/g：差异集合同） (exit 0, 0m00s) ==
+round-comparison selftest passed (differingTotal=3)
+== DONE DVP 轮末清理与归档序列自测（缺陷 a：先归档后清理） (exit 0, 0m00s) ==
+cleanup selftest 8/8 passed
+close-round selftest passed
+
+3/3 verification commands passed (packages, tooling and prototypes are distinct checks).
+[pg-budget] databases=1 growthBytes=12288 reclaimed=0 failed=0
+[isolated-pg] host lease released run=9a489fb2d3ce
+[isolated-pg] cleanup outcome=removed run=9a489fb2d3ce
+EXIT=0

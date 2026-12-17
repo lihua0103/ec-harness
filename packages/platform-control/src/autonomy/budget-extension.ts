@@ -4,7 +4,7 @@
  *  审计；②扩限只允许上调（next > previous），从不允许借扩限名义下调预算。判定端（队形泵）
  *  只读这张表并与计划声明预算取较大值，不会因为缺行就放宽。
  *  一张表 CREATE TABLE IF NOT EXISTS，重复执行无副作用。 */
-import type { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import type { PlanBudget } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 
@@ -29,7 +29,7 @@ export interface WorkBudgetExtensionRecord {
 }
 
 /** 建表：一条扩限一行；同一 Work 同一维度的多条登记按时间先后取最后一行的 next。 */
-export function applyWorkBudgetExtensionSchema(db: DatabaseSync): void {
+export function applyWorkBudgetExtensionSchema(db: PgConnection): void {
   db.exec(`CREATE TABLE IF NOT EXISTS work_budget_extensions(
     extension_id TEXT PRIMARY KEY,
     work_id TEXT NOT NULL,
@@ -44,7 +44,7 @@ export function applyWorkBudgetExtensionSchema(db: DatabaseSync): void {
 }
 
 /** 插入一条扩限登记；形状非法抛 BUDGET_EXTENSION_INVALID（零写入）。不自带事务。 */
-export function workBudgetExtensionInsert(db: DatabaseSync, record: WorkBudgetExtensionRecord): void {
+export function workBudgetExtensionInsert(db: PgConnection, record: WorkBudgetExtensionRecord): void {
   if (typeof record.workId !== 'string' || !record.workId.trim()) {
     throw new PlatformError('BUDGET_EXTENSION_INVALID', 'workId');
   }
@@ -71,11 +71,12 @@ export function workBudgetExtensionInsert(db: DatabaseSync, record: WorkBudgetEx
 
 /** 该 Work 的扩限结果：每个维度取最后一条登记的 next；没有登记的维度不写键。只读。 */
 export function workBudgetExtensionOf(
-  db: DatabaseSync,
+  db: PgConnection,
   workId: string,
 ): Partial<Record<BudgetExtensionField, number>> {
+  // rowid 在 PG 无对应物：改用 extension_id 列定序（主键，与插入序等价的确定序列）。
   const rows = db.prepare(
-    'SELECT field, next FROM work_budget_extensions WHERE work_id=? ORDER BY granted_at ASC, rowid ASC',
+    'SELECT field, next FROM work_budget_extensions WHERE work_id=? ORDER BY granted_at ASC, extension_id ASC',
   ).all(workId);
   const extension: Partial<Record<BudgetExtensionField, number>> = {};
   for (const row of rows) {

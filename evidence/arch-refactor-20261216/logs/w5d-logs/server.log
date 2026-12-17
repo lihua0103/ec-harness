@@ -1,0 +1,23 @@
+2026-12-16 05:02:37.334 CST [14880] LOG:  starting PostgreSQL 18.3 on x86_64-windows, compiled by msvc-19.44.35225, 64-bit
+2026-12-16 05:02:37.337 CST [14880] LOG:  listening on IPv4 address "127.0.0.1", port 23120
+2026-12-16 05:02:37.354 CST [14880] LOG:  listening on Unix socket "D:/ec-isolated-pg/run-27f7e46f7f7e/tmp/.s.PGSQL.23120"
+2026-12-16 05:02:37.507 CST [24868] LOG:  database system was shut down at 2026-12-16 05:02:33 CST
+2026-12-16 05:02:37.529 CST [14880] LOG:  database system is ready to accept connections
+2026-12-16 05:07:37.492 CST [24456] LOG:  checkpoint starting: time
+2026-12-16 05:12:17.323 CST [24456] LOG:  checkpoint complete: wrote 6250 buffers (38.1%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 2 recycled; write=269.531 s, sync=10.254 s, total=279.831 s; sync files=3179, longest=0.008 s, average=0.004 s; distance=31571 kB, estimate=31571 kB; lsn=0/3707430, redo lsn=0/36C61C8
+2026-12-16 05:12:37.381 CST [24456] LOG:  checkpoint starting: time
+2026-12-16 05:12:39.531 CST [24456] LOG:  checkpoint complete: wrote 19 buffers (0.1%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=2.064 s, sync=0.054 s, total=2.151 s; sync files=8, longest=0.026 s, average=0.007 s; distance=261 kB, estimate=28440 kB; lsn=0/3707638, redo lsn=0/37075E0
+2026-12-16 05:17:37.538 CST [24456] LOG:  checkpoint starting: time
+2026-12-16 05:17:37.684 CST [24456] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.104 s, sync=0.010 s, total=0.147 s; sync files=2, longest=0.006 s, average=0.005 s; distance=8 kB, estimate=25597 kB; lsn=0/3709720, redo lsn=0/37096C8
+2026-12-16 05:22:37.694 CST [24456] LOG:  checkpoint starting: time
+2026-12-16 05:22:40.526 CST [24456] LOG:  checkpoint complete: wrote 25 buffers (0.2%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=2.738 s, sync=0.060 s, total=2.832 s; sync files=20, longest=0.005 s, average=0.003 s; distance=107 kB, estimate=23048 kB; lsn=0/3724690, redo lsn=0/3724638
+2026-12-16 05:27:37.541 CST [24456] LOG:  checkpoint starting: time
+2026-12-16 05:27:37.691 CST [24456] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.108 s, sync=0.010 s, total=0.151 s; sync files=2, longest=0.006 s, average=0.005 s; distance=11 kB, estimate=20744 kB; lsn=0/3727298, redo lsn=0/3727240
+2026-12-16 05:32:37.704 CST [24456] LOG:  checkpoint starting: time
+2026-12-16 05:32:37.958 CST [24456] LOG:  checkpoint complete: wrote 2 buffers (0.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.209 s, sync=0.015 s, total=0.255 s; sync files=3, longest=0.009 s, average=0.005 s; distance=14 kB, estimate=18671 kB; lsn=0/372AB88, redo lsn=0/372AB30
+2026-12-16 05:32:39.945 CST [5112] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 05:32:39.946 CST [1476] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	
+2026-12-16 05:32:39.946 CST [21944] LOG:  could not receive data from client: An existing connection was forcibly closed by the remote host.
+	

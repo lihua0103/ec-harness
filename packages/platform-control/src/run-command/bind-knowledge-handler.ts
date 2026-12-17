@@ -24,13 +24,18 @@ const PAYLOAD_VERSION = 1;
 const FORMAT_INVALID = 'RUN_COMMAND_FORMAT_INVALID';
 const BINDING_UNAVAILABLE = 'RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE';
 const BINDING_INVALID = 'RUN_KNOWLEDGE_BINDING_INVALID';
+/** 归属核对失败：绑定自带 orgId 与命令租户不符时的失败关闭码。 */
+const BINDING_SCOPE_MISMATCH = 'RUN_KNOWLEDGE_BINDING_SCOPE_MISMATCH';
 
-/** 命令正文的封闭形状：schema 与 kind 固定，写回 Run 时按 expectedRevision 做 CAS。 */
+/** 命令正文的封闭形状：schema 与 kind 固定，写回 Run 时按 expectedRevision 做 CAS。
+ *  tenantId 由入队侧从可信 principal.orgId 按本地租户规则带入并持久化在正文里；写回时租户
+ *  只取这里（持久 message），不取认领 worker 的身份，旧无租户正文缺省按失败关闭处理。 */
 export interface BindKnowledgePayload {
   schema: 'dsh.run-command/1';
   kind: 'run.bind-knowledge';
   runId: string;
   expectedRevision: number;
+  tenantId?: string;
   request: RunKnowledgeBindingRequest;
 }
 
@@ -147,6 +152,15 @@ function parseBindPayload(value: unknown): BindKnowledgePayload {
   ) {
     throw new PlatformError(FORMAT_INVALID, `${FORMAT_INVALID}: payload fields missing`);
   }
+  // 租户是可选列（旧无租户正文按失败关闭处理），但出现就必须是非空且无前后空白的文本。
+  if (
+    candidate.tenantId !== undefined &&
+    (typeof candidate.tenantId !== 'string' ||
+      candidate.tenantId.length === 0 ||
+      candidate.tenantId.trim() !== candidate.tenantId)
+  ) {
+    throw new PlatformError(FORMAT_INVALID, `${FORMAT_INVALID}: payload tenantId invalid`);
+  }
   return candidate as BindKnowledgePayload;
 }
 
@@ -188,6 +202,20 @@ function settleBinding(
   payload: BindKnowledgePayload,
   authorizationDecisionId: string,
 ): RunCommandOutcome {
+  // 远端调用前的归属校验：请求声明了企业 org 时必须与命令租户一致，不符失败关闭且不发起
+  // 远端绑定（以免错误范围产生跨租户绑定）。
+  const scopeOrgId = payload.request.scope.orgId;
+  if (scopeOrgId !== undefined && payload.tenantId !== undefined && scopeOrgId !== payload.tenantId) {
+    ports.failRun(payload.runId, BINDING_SCOPE_MISMATCH, payload.expectedRevision);
+    ports.audit({
+      event: 'RUN_KNOWLEDGE_BINDING_FAILED_CLOSED',
+      messageId: message.messageId,
+      runId: message.runId,
+      code: BINDING_SCOPE_MISMATCH,
+      authorizationDecisionId,
+    });
+    return 'DONE';
+  }
   const attempt = ports.bind(payload.request);
   if (attempt.kind === 'unavailable') return retryOutcome(ports, message, attempt.detail);
   if (attempt.kind === 'invalid') {
@@ -199,6 +227,19 @@ function settleBinding(
       messageId: message.messageId,
       runId: message.runId,
       code: attempt.code,
+      authorizationDecisionId,
+    });
+    return 'DONE';
+  }
+  // 归属核对：绑定自带 orgId 时必须与命令租户一致（跨租户绑定失败关闭），不写回、不误报 APPLIED。
+  const boundOrgId = attempt.binding.scope?.orgId;
+  if (boundOrgId !== undefined && payload.tenantId !== undefined && boundOrgId !== payload.tenantId) {
+    ports.failRun(payload.runId, BINDING_SCOPE_MISMATCH, payload.expectedRevision);
+    ports.audit({
+      event: 'RUN_KNOWLEDGE_BINDING_FAILED_CLOSED',
+      messageId: message.messageId,
+      runId: message.runId,
+      code: BINDING_SCOPE_MISMATCH,
       authorizationDecisionId,
     });
     return 'DONE';

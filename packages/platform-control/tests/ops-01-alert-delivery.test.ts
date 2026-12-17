@@ -11,6 +11,7 @@ import type { Principal } from '../src/policy.js';
 import { PlatformError } from '../src/registry.js';
 import { metrics } from '../src/observability.js';
 import { assertWebhookUrl, deliverAlerts } from '../src/ops/alert-delivery.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const operator: Principal = { actorId: 'session:ops01', kind: 'operator' };
 
@@ -66,7 +67,7 @@ test('OPS-01：真实触发一条告警——投递记录、审计与指标一�
     assert.ok(report.deliveries.every((delivery) => delivery.status === 'DELIVERED'));
     const lines = (await readFile(logPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
     assert.equal(lines.length, report.deliveries.length, '每条告警都落一条通道记录');
-    const audits = (service as unknown as { store: { db: import('node:sqlite').DatabaseSync } }).store.db
+    const audits = (service as unknown as { store: { db: PgConnection } }).store.db
       .prepare("SELECT target FROM audit_events WHERE action='ALERT_NOTIFIED'").all();
     assert.equal(audits.length, report.deliveries.length, '每条投递都留审计');
   } finally {

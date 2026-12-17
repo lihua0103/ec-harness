@@ -6,8 +6,8 @@
  *  - 登记过外部水位但缺失/低于台账最大修订 → 无法证明撤回已传播，关闭有关读取（fail-closed）；
  *  - 水位不低于台账最大修订 → 放行，后续按绑定/消费许可逐条失效。
  *  缓存与副本（内嵌快照）命中不豁免：读取入口同一判定，关闭时给出稳定码而不是继续返回旧正文。
+ *  STRICT 已去掉（SQLite 专有，PG 不支持）。
  */
-import type { DatabaseSync } from 'node:sqlite';
 
 /** 关闭读取的稳定码（HTTP 409；调用方必须按失败处理，不得回落本地副本）。 */
 export const REGION_WATERMARK_UNTRUSTED = 'KNOWLEDGE_REGION_WATERMARK_UNTRUSTED';
@@ -40,54 +40,3 @@ export function regionWatermarkVerdict(state: RegionWatermarkState): RegionWater
 }
 
 /** FAL-10 表：区域可信撤回水位（只新增表；按 org+region 唯一，水位只升不降）。 */
-export function applyRegionWatermarkSchema(db: DatabaseSync): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_region_watermarks(
-    org_id TEXT NOT NULL,
-    region TEXT NOT NULL,
-    watermark INTEGER NOT NULL,
-    recorded_at TEXT NOT NULL,
-    PRIMARY KEY(org_id, region)
-  ) STRICT;`);
-}
-
-/** 读区域现状：撤回台账行数、台账最大水位、已登记的可信水位。只读。 */
-export function regionWatermarkState(db: DatabaseSync, orgId: string, region: string): RegionWatermarkState {
-  applyRegionWatermarkSchema(db);
-  const row = db
-    .prepare(
-      'SELECT COUNT(*) AS revocations, COALESCE(MAX(watermark),0) AS floor FROM knowledge_release_tombstones WHERE org_id=? AND region=?',
-    )
-    .get(orgId, region) as { revocations: number; floor: number } | undefined;
-  const recorded = db
-    .prepare('SELECT watermark FROM knowledge_region_watermarks WHERE org_id=? AND region=?')
-    .get(orgId, region) as { watermark: number } | undefined;
-  return {
-    revocations: Number(row?.revocations ?? 0),
-    floor: Number(row?.floor ?? 0),
-    ...(recorded !== undefined ? { watermark: Number(recorded.watermark) } : {}),
-    enrolled: recorded !== undefined,
-  };
-}
-
-/** 登记区域可信水位：只升不降（回退水位会被拒绝，避免悄悄放宽已关闭的读取）。 */
-export function regionWatermarkRecord(
-  db: DatabaseSync,
-  orgId: string,
-  region: string,
-  watermark: number,
-  recordedAt: string,
-): { watermark: number; raised: boolean } {
-  if (!Number.isSafeInteger(watermark) || watermark < 0) throw new Error('KNOWLEDGE_WATERMARK_INVALID');
-  applyRegionWatermarkSchema(db);
-  const result = db
-    .prepare(
-      'INSERT INTO knowledge_region_watermarks(org_id,region,watermark,recorded_at) VALUES(?,?,?,?)' +
-        ' ON CONFLICT(org_id,region) DO UPDATE SET watermark=excluded.watermark, recorded_at=excluded.recorded_at' +
-        ' WHERE excluded.watermark > knowledge_region_watermarks.watermark',
-    )
-    .run(orgId, region, watermark, recordedAt);
-  const current = db
-    .prepare('SELECT watermark FROM knowledge_region_watermarks WHERE org_id=? AND region=?')
-    .get(orgId, region) as { watermark: number } | undefined;
-  return { watermark: Number(current?.watermark ?? watermark), raised: Number(result.changes) === 1 };
-}

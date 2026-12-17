@@ -1,0 +1,38 @@
+[isolated-pg] run=5e16b8f4abdf datadir=D:\ec-isolated-pg\run-5e16b8f4abdf\data port=28239
+[isolated-pg] command timeout 1800000
+✔ admit 判定成功后才落回执，回执可按 id 取回且字段与判定一致 (828.5224ms)
+✔ 回执主键重复由存储当场拒绝，判定结论本身不受影响 (479.3719ms)
+✔ 空库上 basisState 返回 NONE，未落回执的 id 返回 undefined，不编造数据 (418.8947ms)
+✔ invalidate 转调既有写口，空入参与未知 run 抛既有错误码 (442.0682ms)
+(node:17884) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 19 unpipe listeners added to [Socket]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 新建评测集为 DRAFT 修订 1，条目与阈值原样存下 (765.3002ms)
+✔ 同一角色 + 场景重复新建被拒，非法条目按内核失败码拒绝且不落库 (309.9747ms)
+✔ 留出集命中训练/开发看过的用例时拒绝冻结 (361.1127ms)
+✔ 修改条目抬升修订号，冻结后再改是开新修订而非拒绝 (275.197ms)
+✔ 冻结后开新修订：升档门回到不放行，旧修订的评测记录仍可按集合列出 (394.8856ms)
+✔ 未冻结的评测集不能评测，抛内核码 EVALUATION_SET_NOT_LOCKED 且不落运行记录 (252.5403ms)
+✔ 每次评测无论通过与否都落一条运行记录，verdict 原样保存 (260.2389ms)
+✔ 通过后升档门放行，未评测或未通过都不放行 (259.2659ms)
+✔ 对外视图不返回评分母本明文，只给摘要与是否存在 (353.7467ms)
+✔ 三个写方法都返回公开视图：JSON 里不含评分母本引用 (246.5394ms)
+✔ 母本摘要取创建方声明值：引用相同、声明摘要不同的两套集合摘要不同；缺或形状不对抛 ROLE_EVALUATION_INPUT_INVALID (255.7973ms)
+✔ 同一毫秒内连续评测两次：最近一次结论取第二次 (262.0336ms)
+✔ 绕过存在性预检查时撞唯一约束：转抛 ROLE_EVALUATION_SET_EXISTS (248.5892ms)
+✔ 用例缺 scoringKeyRef 字段时抛 EVALUATION_SET_KEY_MISSING，不是 TypeError (262.2525ms)
+✔ evaluate 先校验 runs 是数组：传 null 抛 ROLE_EVALUATION_INPUT_INVALID，空数组照常判样本不足 (250.8756ms)
+✔ 旧单列主键表被重建为复合主键，三行逐字段保留 (672.0843ms)
+✔ apply 在旧形状库上完成重建，再跑一次不重建 (366.5829ms)
+✔ 全新内存库跑两次 apply：表存在且两次都不触发迁移 (407.86ms)
+✔ 复合主键拒绝重复键，不同 Work 下同一 report_id 各自入库 (293.7018ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10386.4354
+[isolated-pg] host lease released run=5e16b8f4abdf
+[isolated-pg] cleanup outcome=removed run=5e16b8f4abdf
+EXIT=0

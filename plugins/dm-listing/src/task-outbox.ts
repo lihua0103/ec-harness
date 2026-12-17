@@ -1,13 +1,19 @@
 /** Outbox-shaped artifact journal for synthetic task state (ADR-0007 D2 / STG-09).
- *  The journal is the authority; `tasks.sqlite` is a disposable process cache that is rebuilt from it.
+ *  The journal is the authority; the PG namespace store is a disposable cache that is rebuilt from it.
  *  Events follow the control-plane outbox message shape so they can be ingested later. */
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import { ListingError } from './workbook.js';
 
 export const TASK_STATE_KIND = 'task.state';
 const JOURNAL = 'task-outbox.jsonl';
+/** 缓存写入的最小连接契约（PG 命名空间）：由 storage.ts 用其同步连接适配，本文件不引用跨包/驱动类型。 */
+export interface TaskStateCacheConnection {
+  /** 执行一条带 $n 占位符的写语句（INSERT/UPSERT）。 */
+  run(sql: string, params?: unknown[]): unknown;
+  /** 执行无参数的简单查询（事务控制 BEGIN/COMMIT/ROLLBACK）。 */
+  exec(sql: string): unknown;
+}
 export interface TaskStateEvent {
   messageId: string; kind: typeof TASK_STATE_KIND; taskId: string; owner: string;
   revision: number; operation: string; payload: string; createdAt: string;
@@ -45,17 +51,17 @@ export class TaskStateOutbox {
     return [...this.latest.values()].filter((event) => event.owner === owner).sort((a, b) => (a.taskId < b.taskId ? -1 : 1));
   }
   /** Rebuild the cache from the journal without ever moving a cached row backwards. */
-  hydrate(db: DatabaseSync): void {
-    const upsert = db.prepare('INSERT INTO tasks(id,owner,revision,payload) VALUES(?,?,?,?) ' +
+  hydrate(db: TaskStateCacheConnection): void {
+    const upsert = 'INSERT INTO tasks(id,owner,revision,payload) VALUES($1,$2,$3,$4) ' +
       'ON CONFLICT(id) DO UPDATE SET owner=excluded.owner, revision=excluded.revision, payload=excluded.payload ' +
-      'WHERE excluded.revision > tasks.revision');
-    const record = db.prepare('INSERT INTO task_events(task_id,owner,revision,operation,created_at) ' +
-      'SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM task_events WHERE task_id=? AND revision=?)');
-    db.exec('BEGIN IMMEDIATE');
+      'WHERE excluded.revision > tasks.revision';
+    const record = 'INSERT INTO task_events(task_id,owner,revision,operation,created_at) ' +
+      'SELECT $1,$2,$3,$4,$5 WHERE NOT EXISTS (SELECT 1 FROM task_events WHERE task_id=$6 AND revision=$7)';
+    db.exec('BEGIN');
     try {
       for (const event of this.latest.values()) {
-        upsert.run(event.taskId, event.owner, event.revision, event.payload);
-        record.run(event.taskId, event.owner, event.revision, event.operation, event.createdAt, event.taskId, event.revision);
+        db.run(upsert, [event.taskId, event.owner, event.revision, event.payload]);
+        db.run(record, [event.taskId, event.owner, event.revision, event.operation, event.createdAt, event.taskId, event.revision]);
       }
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }

@@ -2,8 +2,8 @@
 // 通过；任一探针缺失或判否即 fail；取证结果按 evidence_name 落库并可重复覆盖写。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   applyIsolationSchema,
   ISOLATION_SCHEMA_ID,
@@ -57,7 +57,7 @@ const allOkProbes = (): IsolationProbes => ({
   jobObject: () => judgeJobObject({ jobAssigned: true, activeProcessLimit: 4, killOnJobClose: true }),
 });
 
-test('三项隔离证据全 ok 才整体通过，逐项留下判据原文', () => {
+test('三项隔离证据全 ok 才整体通过，逐项留下判据原文', (t) => {
   const report = collectIsolationEvidence(allOkProbes(), '2026-12-11T00:00:00.000Z');
   assert.equal(report.ok, true);
   assert.deepEqual(report.items.map((item) => item.name), [...ISOLATION_EVIDENCE_NAMES]);
@@ -67,7 +67,7 @@ test('三项隔离证据全 ok 才整体通过，逐项留下判据原文', () =
   assert.match(report.items[2].evidence, /jobAssigned=true/);
 });
 
-test('低权账户判定：管理员令牌被拒，deny-only 视为低权', () => {
+test('低权账户判定：管理员令牌被拒，deny-only 视为低权', (t) => {
   assert.equal(judgeLowPrivilegeAccount(ADMIN_GROUPS).ok, false);
   assert.match(judgeLowPrivilegeAccount(ADMIN_GROUPS).evidence, /令牌含 Administrators/);
   const denyOnly = 'BUILTIN\\Administrators        Alias           S-1-5-32-544                                  Group used for deny only';
@@ -75,7 +75,7 @@ test('低权账户判定：管理员令牌被拒，deny-only 视为低权', () =
   assert.equal(judgeLowPrivilegeAccount('').ok, false, '无可解析组行按无证据判否');
 });
 
-test('NTFS ACL 判定：Everyone 完全控制被拒，有限权限放行', () => {
+test('NTFS ACL 判定：Everyone 完全控制被拒，有限权限放行', (t) => {
   assert.equal(judgeNtfsAcl(LOOSE_ACL).ok, false);
   assert.match(judgeNtfsAcl(LOOSE_ACL).evidence, /Everyone 拥有完全控制/);
   const readOnly = 'C:\\data Everyone:(OI)(CI)(RX)';
@@ -83,7 +83,7 @@ test('NTFS ACL 判定：Everyone 完全控制被拒，有限权限放行', () =>
   assert.equal(judgeNtfsAcl('').ok, false);
 });
 
-test('任一探针缺失或判否则整体 fail，错误码列出未通过项', () => {
+test('任一探针缺失或判否则整体 fail，错误码列出未通过项', (t) => {
   const probes = allOkProbes();
   const missing: IsolationProbes = { lowPrivilegeAccount: probes.lowPrivilegeAccount, ntfsAcl: probes.ntfsAcl };
   const report = collectIsolationEvidence(missing, '2026-12-11T00:00:00.000Z');
@@ -99,8 +99,8 @@ test('任一探针缺失或判否则整体 fail，错误码列出未通过项', 
   assert.equal(badJob.ok, false, '独立进程不算沙箱');
 });
 
-test('取证结果落库：建表可重复执行，按 evidence_name 覆盖写', () => {
-  const db = new DatabaseSync(':memory:');
+test('取证结果落库：建表可重复执行，按 evidence_name 覆盖写', (t) => {
+  const db = openFixtureDb(t);
   applyIsolationSchema(db);
   applyIsolationSchema(db);
   assert.equal(ISOLATION_SCHEMA_ID, 'dsh.isolation-evidence/1');
@@ -115,7 +115,7 @@ test('取证结果落库：建表可重复执行，按 evidence_name 覆盖写',
   assert.ok(second.every((item) => !item.ok && item.measuredAt === '2026-12-12T00:00:00.000Z'));
 });
 
-test('shellProbes 用真实命令输出构造两项探针，Job 探针留待注入', () => {
+test('shellProbes 用真实命令输出构造两项探针，Job 探针留待注入', (t) => {
   const probes = shellProbes({ whoamiGroups: NON_ADMIN_GROUPS, icacls: TIGHT_ACL });
   assert.equal(probes.lowPrivilegeAccount?.().ok, true);
   assert.equal(probes.ntfsAcl?.().ok, true);

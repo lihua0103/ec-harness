@@ -1,7 +1,7 @@
 /** Control-plane schema ladder engine (architecture §6.1): replaying per-version steps from an
  *  empty store to the current version, one transaction per step with rollback on failure.
  *  No DDL lives here; steps come from src/schema-tables.ts and src/writer-lease-schema.ts. */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from './pg/pg-connection.js';
 import { createHash } from 'node:crypto';
 
 /** 阶梯的一级：version 是该步执行完之后的 user_version，apply 在该级事务内执行。 */
@@ -9,7 +9,7 @@ export interface SchemaStep {
   version: number;            // 该步执行完之后的 user_version
   name: string;
   convergent: boolean;        // true：只要当前版本小于 version+1 就执行（用于收敛旧库）；false：只在当前版本小于 version 时执行
-  apply: (db: DatabaseSync) => void;
+  apply: (db: PgConnection) => void;
 }
 /** applySchemaLadder 的返回：applied 是实际执行的级别，version 是最终 user_version。 */
 export interface SchemaLadderResult { applied: number[]; version: number }
@@ -35,7 +35,7 @@ class SchemaLadderRowError extends Error {
   }
 }
 
-/** 运行时形状校验：row 是带 key 列的对象（node:sqlite 的行结果）时为真。 */
+/** 运行时形状校验：row 是带 key 列的对象（同步查询的行结果）时为真。 */
 function isRowWith(row: unknown, key: string): row is Record<string, unknown> {
   return typeof row === 'object' && row !== null && key in row;
 }
@@ -72,7 +72,7 @@ function readRowTextOrNull(rows: readonly unknown[], key: string): Array<string 
 }
 
 /** 读 user_version。空库返回 0；不做任何写入。 */
-export function readSchemaVersion(db: DatabaseSync): number {
+export function readSchemaVersion(db: PgConnection): number {
   return readRowNumber(db.prepare('PRAGMA user_version').get(), 'user_version');
 }
 
@@ -84,7 +84,7 @@ export function stepApplies(step: SchemaStep, currentVersion: number, targetVers
 }
 
 /** 按名排序的持久表名列表；sqlite_ 系统表除外。只读。 */
-function listSchemaTables(db: DatabaseSync): string[] {
+function listSchemaTables(db: PgConnection): string[] {
   return readRowText(
     db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all(),
     'name',
@@ -92,7 +92,7 @@ function listSchemaTables(db: DatabaseSync): string[] {
 }
 
 /** 一张表按列名排序的列声明（name/type/notnull/dflt_value/pk）；与列的物理顺序无关。只读。 */
-function readTableColumns(db: DatabaseSync, table: string): Array<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }> {
+function readTableColumns(db: PgConnection, table: string): Array<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }> {
   const rows: readonly unknown[] = db.prepare(`PRAGMA table_info(${JSON.stringify(table)})`).all();
   const names = readRowText(rows, 'name');
   const types = readRowText(rows, 'type');
@@ -109,7 +109,7 @@ function readTableColumns(db: DatabaseSync, table: string): Array<{ name: string
 }
 
 /** 显式创建（origin='c'）的索引定义，按名排序，sql 压成单空白。只读。 */
-function readIndexDefinitions(db: DatabaseSync): Array<{ name: string; tbl_name: string; sql: string | null }> {
+function readIndexDefinitions(db: PgConnection): Array<{ name: string; tbl_name: string; sql: string | null }> {
   const rows: readonly unknown[] = db
     .prepare("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL")
     .all();
@@ -123,7 +123,7 @@ function readIndexDefinitions(db: DatabaseSync): Array<{ name: string; tbl_name:
 
 /** 逻辑 schema 的 sha256 指纹：表/列/索引的名字与声明，与列序和空白无关，
  *  所以「空库一次建到最新」与「旧库升级到最新」同指纹。只读。 */
-export function computeSchemaFingerprint(db: DatabaseSync): string {
+export function computeSchemaFingerprint(db: PgConnection): string {
   const shape = {
     tables: listSchemaTables(db).map((table) => ({ name: table, columns: readTableColumns(db, table) })),
     indexes: readIndexDefinitions(db),
@@ -135,7 +135,7 @@ export function computeSchemaFingerprint(db: DatabaseSync): string {
  *  任一失败回滚该级并抛 SchemaStepFailure。当前版本大于最新版本时抛 PLATFORM_STORE_IDENTITY_MISMATCH，
  *  target 超过最新时抛 SCHEMA_TARGET_UNKNOWN。副作用：按级提交的 schema 变更与版本号。 */
 export function applySchemaLadder(
-  db: DatabaseSync,
+  db: PgConnection,
   steps: SchemaStep[],
   options: { applicationId: number; targetVersion?: number },
 ): SchemaLadderResult {

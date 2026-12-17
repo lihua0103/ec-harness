@@ -1,7 +1,9 @@
-// PgKnowledgeStore.backup 合同测试：连真实 PostgreSQL（临时库 knwbk_<随机>，测完删除）。
+// PgKnowledgeStore.backup 合同测试：连真实 PostgreSQL（统一建库入口 createFixtureDatabase 建 ecpknw_ 族临时库）。
 // 覆盖：文件目标 → custom 归档、目录目标 → directory 归档；两者都用 pg_restore --list 校验含 TABLE DATA。
 // 夹具为合成数据。运行：node scripts/run-tests.mjs tests/pg-knowledge-backup.test.ts
 import test from 'node:test';
+import { isolatedPgTarget } from './deferred-drop.mjs';
+import { createFixtureDatabase } from '../../platform-control/tests/pg-fixture.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -11,29 +13,21 @@ import { fileURLToPath } from 'node:url';
 import { PgKnowledgeStore } from '../src/pg/index.ts';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PSQL = 'C:/Program Files/PostgreSQL/18/bin/psql.exe';
-const PG_RESTORE = 'C:/Program Files/PostgreSQL/18/bin/pg_restore.exe';
+// 隔离实例标记：集中校验包装器注入的真实 PG 配置（绝不回落硬编码 PSQL 路径/缺省口令）。
+const PG = isolatedPgTarget();
+const PG_READY = PG !== null;
+const SKIP_REASON = '只在隔离自建实例运行（EC_TEST_PG_RUN 未设置）';
+// pg_restore 与包装器定位的 psql 同目录（不探测 PATH/默认安装路径），Windows 下带 .exe 后缀。
+const PG_RESTORE = PG ? join(dirname(PG.psqlBin), process.platform === 'win32' ? 'pg_restore.exe' : 'pg_restore') : '';
 const SCHEMA = join(PACKAGE_ROOT, 'pg', 'knowledge-schema.sql');
 const PG_MODULE = join(PACKAGE_ROOT, '..', 'platform-control', 'node_modules', 'pg');
-const DATABASE = `knwbk_${process.pid}_${Date.now().toString(36)}`;
-const CONNECTION = `postgresql://postgres:123456@127.0.0.1:5432/${DATABASE}`;
-const env = { ...process.env, PGPASSWORD: '123456' };
-
-function psql(args: string[]): string {
-  const result = spawnSync(PSQL, ['-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', ...args], { env, encoding: 'utf8' });
-  assert.equal(result.status, 0, `psql ${args.join(' ')} failed: ${result.stderr}`);
-  return result.stdout;
-}
-
-function dropDatabase(): void {
-  psql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`]);
-}
+const env = { ...process.env };
 
 function draft(knowledgeId: string) {
   return {
     knowledgeId,
-    scope: 'shared',
-    kind: 'technical_method',
+    scope: 'shared' as const,
+    kind: 'technical_method' as const,
     title: `${knowledgeId} 标题`,
     problemSignal: '问题信号',
     cause: '原因',
@@ -48,13 +42,14 @@ function draft(knowledgeId: string) {
   };
 }
 
-test('KA16: backup 生成可读的 pg_dump 归档（文件 custom / 目录 directory）', () => {
+test('KA16: backup 生成可读的 pg_dump 归档（文件 custom / 目录 directory）', (t) => {
+  if (!PG_READY) return t.skip(SKIP_REASON);
   const root = mkdtempSync(join(tmpdir(), 'knwbk-'));
   let store: PgKnowledgeStore | undefined;
   try {
-    psql(['-d', 'postgres', '-c', `CREATE DATABASE ${DATABASE}`]);
-    psql(['-d', DATABASE, '-f', SCHEMA]);
-    store = new PgKnowledgeStore({ connectionString: CONNECTION, pgModulePath: PG_MODULE, auditRetryLimit: 10 });
+    // 统一建库入口：建库 + 灌 schema + 记账延迟删库一次完成（运行期零 DROP）。
+    const { url: DATABASE_URL } = createFixtureDatabase({ prefix: 'ecpknw_', schemaFiles: [SCHEMA] });
+    store = new PgKnowledgeStore({ connectionString: DATABASE_URL, pgModulePath: PG_MODULE, auditRetryLimit: 10 });
     store.insert(draft('knwbk-basic'), 0);
 
     const archive = join(root, 'knowledge.pgdump');
@@ -73,7 +68,7 @@ test('KA16: backup 生成可读的 pg_dump 归档（文件 custom / 目录 direc
     assert.match(directoryList.stdout, /TABLE DATA/);
   } finally {
     store?.close();
-    dropDatabase();
+    // 运行期零 DROP：库名已由统一建库入口记账进延迟删库清单。
     rmSync(root, { recursive: true, force: true });
   }
 });

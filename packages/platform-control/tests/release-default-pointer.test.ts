@@ -2,8 +2,8 @@
 // 指针按 scope_id 覆盖写，门禁摘要随行落库。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
   applyDefaultPointerSchema,
   DEFAULT_POINTER_SCHEMA_ID,
@@ -22,7 +22,7 @@ const passing: GateResult[] = [
   { gateId: 'qc-signoff', ok: true },
 ];
 
-test('门禁全过时自动置指针（A2），摘要稳定', () => {
+test('门禁全过时自动置指针（A2），摘要稳定', (t) => {
   const outcome = promoteDefaultPointer({ gateResults: passing, releaseId: 'release-2', currentPointer: 'release-1', promotedAt: '2026-12-11T00:00:00.000Z' });
   assert.equal(outcome.promoted, true);
   assert.equal(outcome.mode, 'A2');
@@ -33,7 +33,7 @@ test('门禁全过时自动置指针（A2），摘要稳定', () => {
   assert.equal(gateDigestOf(passing), gateDigestOf([...passing].reverse()), '摘要与门禁顺序无关');
 });
 
-test('有未过门禁则拒绝并给出未过清单', () => {
+test('有未过门禁则拒绝并给出未过清单', (t) => {
   const outcome = promoteDefaultPointer({
     gateResults: [{ gateId: 'artifact-verify', ok: true }, { gateId: 'qc-signoff', ok: false, detail: '缺签字' }],
     releaseId: 'release-2',
@@ -45,7 +45,7 @@ test('有未过门禁则拒绝并给出未过清单', () => {
   assert.equal(outcome.pointer, undefined);
 });
 
-test('范围外保持人工（A1），空门禁按无证据拒绝，已是指针不重复写', () => {
+test('范围外保持人工（A1），空门禁按无证据拒绝，已是指针不重复写', (t) => {
   const outOfScope = promoteDefaultPointer({ gateResults: passing, releaseId: 'release-2', currentPointer: null, scopeApproved: false });
   assert.equal(outOfScope.promoted, false);
   assert.equal(outOfScope.mode, 'A1');
@@ -58,8 +58,8 @@ test('范围外保持人工（A1），空门禁按无证据拒绝，已是指针
   assert.equal(already.refusal, 'RELEASE_POINTER_ALREADY_CURRENT');
 });
 
-test('指针落库：建表可重复执行，按 scope 覆盖写；未置指针拒绝写入', () => {
-  const db = new DatabaseSync(':memory:');
+test('指针落库：建表可重复执行，按 scope 覆盖写；未置指针拒绝写入', (t) => {
+  const db = openFixtureDb(t);
   applyDefaultPointerSchema(db);
   applyDefaultPointerSchema(db);
   assert.equal(DEFAULT_POINTER_SCHEMA_ID, 'dsh.release-default-pointer/1');

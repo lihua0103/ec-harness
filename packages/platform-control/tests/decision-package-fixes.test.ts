@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
 import {
   decisionPackageCompareAndSave,
@@ -27,6 +26,8 @@ import {
 } from '../src/autonomy/decision-package-flow.js';
 import type { BuildDecisionPackageInput, PostHolderDirectory } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../src/registry.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const at = (seconds: number): string => new Date(Date.parse(T0) + seconds * 1000).toISOString();
@@ -52,17 +53,17 @@ const recordOf = (packageId: string, patch: Partial<DecisionPackageRecord> = {})
 });
 
 /** 在临时库上建真实存储表并跑一个用例；退出时关库、删目录。 */
-const withStoreDb = (body: (db: DatabaseSync) => void): void => {
+const withStoreDb = (body: (db: PgConnection) => void): void => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-decision-package-fixes-'));
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         body(db);
       } finally {
-        db.close();
+        closeFixtureDb(db);
       }
     } finally {
       store.close();
@@ -72,7 +73,7 @@ const withStoreDb = (body: (db: DatabaseSync) => void): void => {
   }
 };
 
-test('compare-and-save lets only the first of two decisions win and reports the loser as CLOSED', () => {
+test('compare-and-save lets only the first of two decisions win and reports the loser as CLOSED', (t) => {
   withStoreDb((db) => {
     decisionPackageInsert(db, recordOf('pkg-1'));
     const decided = recordOf('pkg-1', { status: 'DECIDED', document: '{"decided":true}', updatedAt: at(30) });
@@ -91,7 +92,7 @@ test('compare-and-save lets only the first of two decisions win and reports the 
   });
 });
 
-test('compare-and-save reports a non-terminal concurrent level change as CHANGED without writing', () => {
+test('compare-and-save reports a non-terminal concurrent level change as CHANGED without writing', (t) => {
   withStoreDb((db) => {
     decisionPackageInsert(db, recordOf('pkg-1'));
     assert.equal(decisionPackageSave(db, recordOf('pkg-1', { status: 'ESCALATED', level: 1, updatedAt: at(60) })), true);
@@ -110,7 +111,7 @@ test('compare-and-save reports a non-terminal concurrent level change as CHANGED
   });
 });
 
-test('the due-open page picks up an old open package without a validity and pages by key set', () => {
+test('the due-open page picks up an old open package without a validity and pages by key set', (t) => {
   withStoreDb((db) => {
     const old = '2025-12-31T00:00:00.000Z';
     decisionPackageInsert(db, recordOf('pkg-a', { validUntil: null, updatedAt: old }));
@@ -127,9 +128,9 @@ test('the due-open page picks up an old open package without a validity and page
   });
 });
 
-test('a corrupt status column is reported as DECISION_PACKAGE_DOCUMENT_INVALID', () => {
+test('a corrupt status column is reported as DECISION_PACKAGE_DOCUMENT_INVALID', (t) => {
   // 真表上有 CHECK 约束，坏行只可能来自库外写入或旧 schema；这里用同列形状的无约束表复现解码路径。
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   try {
     db.exec(`CREATE TABLE decision_packages(package_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, work_id TEXT,
       scenario_id TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL, level INTEGER NOT NULL,
@@ -138,7 +139,7 @@ test('a corrupt status column is reported as DECISION_PACKAGE_DOCUMENT_INVALID',
       .run(T0, T0);
     assert.throws(() => decisionPackageGet(db, 'pkg-bad'), platformCode('DECISION_PACKAGE_DOCUMENT_INVALID'));
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
@@ -271,7 +272,7 @@ const baseInput = (
   ...overrides,
 });
 
-test('opening takes the qualified holders of the post instead of the caller assignees', () => {
+test('opening takes the qualified holders of the post instead of the caller assignees', (t) => {
   const flow = fakeFlow();
   const pkg = openDecisionPackage(flow.ports, { ...baseInput(), runId: 'run-1', workId: null });
   assert.equal(pkg.status, 'PENDING');
@@ -279,7 +280,7 @@ test('opening takes the qualified holders of the post instead of the caller assi
   assert.deepEqual(pkg.routing.assignees, ['u1']);
 });
 
-test('opening escalates to the first level with a qualified holder and records earlier levels', () => {
+test('opening escalates to the first level with a qualified holder and records earlier levels', (t) => {
   const flow = fakeFlow();
   flow.setDirectory(directoryWith([], ['po1'], ['plat1']));
   const pkg = openDecisionPackage(flow.ports, { ...baseInput(), runId: 'run-1', workId: null });
@@ -290,7 +291,7 @@ test('opening escalates to the first level with a qualified holder and records e
   assert.equal(flow.rows.get('pkg-1')?.level, 1);
 });
 
-test('opening with no qualified holder at any level throws NO_QUALIFIED_ROUTE and writes nothing', () => {
+test('opening with no qualified holder at any level throws NO_QUALIFIED_ROUTE and writes nothing', (t) => {
   const flow = fakeFlow();
   flow.setDirectory(directoryWith([], [], []));
   assert.throws(
@@ -301,7 +302,7 @@ test('opening with no qualified holder at any level throws NO_QUALIFIED_ROUTE an
   assert.deepEqual(flow.audits, []);
 });
 
-test('an explicit manual dispatch keeps the caller assignee', () => {
+test('an explicit manual dispatch keeps the caller assignee', (t) => {
   const flow = fakeFlow();
   const input = baseInput('pkg-manual', {
     routing: {
@@ -314,7 +315,7 @@ test('an explicit manual dispatch keeps the caller assignee', () => {
   assert.deepEqual(pkg.routing.assignees, ['manual-1']);
 });
 
-test('decide, withdraw and reassign refuse an overdue package before the kernel and write nothing', () => {
+test('decide, withdraw and reassign refuse an overdue package before the kernel and write nothing', (t) => {
   const flow = fakeFlow();
   openDecisionPackage(flow.ports, { ...baseInput('pkg-exp', { validUntil: at(120) }), runId: 'run-1', workId: null });
   const before = { ...flow.rows.get('pkg-exp')! };
@@ -334,7 +335,7 @@ test('decide, withdraw and reassign refuse an overdue package before the kernel 
   assert.deepEqual(flow.audits.map((event) => event.type), ['DECISION_PACKAGE_OPENED']);
 });
 
-test('open and decide write the row and the audit inside one transaction', () => {
+test('open and decide write the row and the audit inside one transaction', (t) => {
   const flow = fakeFlow({ transaction: true, compareAndSave: true });
   openDecisionPackage(flow.ports, { ...baseInput(), runId: 'run-1', workId: null });
   assert.deepEqual(flow.events, ['begin', 'insert', 'audit', 'commit']);
@@ -343,7 +344,7 @@ test('open and decide write the row and the audit inside one transaction', () =>
   assert.equal(flow.events.includes('save'), false);
 });
 
-test('a failing audit rolls the whole transaction back', () => {
+test('a failing audit rolls the whole transaction back', (t) => {
   const flow = fakeFlow({ transaction: true, auditThrows: true });
   assert.throws(
     () => openDecisionPackage(flow.ports, { ...baseInput(), runId: 'run-1', workId: null }),
@@ -353,7 +354,7 @@ test('a failing audit rolls the whole transaction back', () => {
   assert.equal(flow.events.at(-1), 'rollback');
 });
 
-test('without compareAndSave the write is re-read and a concurrent change reports CHANGED', () => {
+test('without compareAndSave the write is re-read and a concurrent change reports CHANGED', (t) => {
   const flow = fakeFlow({ saveMutates: true });
   openDecisionPackage(flow.ports, { ...baseInput(), runId: 'run-1', workId: null });
   assert.throws(
@@ -363,7 +364,7 @@ test('without compareAndSave the write is re-read and a concurrent change report
   assert.deepEqual(flow.audits.map((event) => event.type), ['DECISION_PACKAGE_OPENED']);
 });
 
-test('audit events carry the package object, evidence, basis, outcome, action, level and actor', () => {
+test('audit events carry the package object, evidence, basis, outcome, action, level and actor', (t) => {
   const flow = fakeFlow();
   openDecisionPackage(flow.ports, { ...baseInput(), runId: 'run-1', workId: null });
   const opened = flow.audits[0]!;
@@ -380,7 +381,7 @@ test('audit events carry the package object, evidence, basis, outcome, action, l
   assert.equal(decided.actor, 'u1');
 });
 
-test('advance pages the due candidates by key set when the port offers duePage', () => {
+test('advance pages the due candidates by key set when the port offers duePage', (t) => {
   const flow = fakeFlow({ duePage: true });
   openDecisionPackage(flow.ports, { ...baseInput('pkg-a', { validUntil: at(120) }), runId: 'run-1', workId: null });
   openDecisionPackage(flow.ports, { ...baseInput('pkg-b', { validUntil: at(120) }), runId: 'run-1', workId: null });

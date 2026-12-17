@@ -1,11 +1,10 @@
-/** PostgreSQL 版 misc-crud 移植函数的合同测试：连真实 PostgreSQL（测试库 ecpgmisc_test），
- *  每个用例前重建库并应用 pg/control-schema.sql，覆盖 28 个函数的正常路径与三条关键断言
- *  （approvalPut 的修订号 CAS、interactionResolve 的单次 CAS、defaultReleaseSet 的期望修订号）。 */
+/** PostgreSQL 版 misc-crud 移植函数的合同测试：连隔离器本轮应用库的本例专属 schema，
+ *  覆盖 28 个函数的正常路径与三条关键断言（approvalPut 的修订号 CAS、interactionResolve 的
+ *  单次 CAS、defaultReleaseSet 的期望修订号）。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PlatformError } from '../src/registry.js';
 import {
   approvalGet, approvalList, approvalPut, auditRowsForTarget,
@@ -23,33 +22,9 @@ import {
   type ProjectRecord, type ReleaseApprovalRecord, type WorkspaceRecord,
 } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgmisc_test';
 const NOW = '2026-01-01T00:00:00.000Z';
 
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
-
 let conn: PgConnection;
-
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const fresh = new PgConnection(DB_URL);
-  try {
-    fresh.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    fresh.close();
-  }
-};
 
 const projectRecord = (projectId: string, createdAt: string): ProjectRecord => ({
   projectId,
@@ -122,8 +97,7 @@ const approvalRecord = (appId: string, appVersion: string, approvedAt: string): 
 });
 
 before(() => {
-  resetDatabase();
-  conn = new PgConnection(DB_URL);
+  conn = new PgConnection(openFixtureSchemaUrl(undefined, 'misc'));
 });
 
 after(() => {

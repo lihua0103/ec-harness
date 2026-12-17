@@ -2,11 +2,11 @@
  *  与无 evaluation.read 时的授权错误。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from '../src/policy.js';
 import { applyRoleEvaluationSchema } from '../src/training/role-evaluation-schema.js';
 import type { EvaluationCase } from '../src/training/evaluation-set.js';
 import { createRoleEvaluationWiring } from '../src/wiring/role-evaluation-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const operator: Principal = { actorId: 'qc-lead', kind: 'operator' };
 /** 服务主体没有 evaluation.read / evaluation.manage，用来验证鉴权拦截。 */
@@ -34,7 +34,7 @@ const createBody = () => ({
 
 /** 内存库 + 接线；时钟固定，鉴权用真实策略。 */
 const fixture = (t: import('node:test').TestContext) => {
-  const db = new DatabaseSync(':memory:');
+  const db = openFixtureDb(t);
   applyRoleEvaluationSchema(db);
   let clock = 0;
   const policy = new LocalOperatorPolicy();
@@ -43,7 +43,7 @@ const fixture = (t: import('node:test').TestContext) => {
     authorize: (principal, action) => policy.authorize(principal, action),
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString(),
   });
-  t.after(() => db.close());
+  t.after(() => closeFixtureDb(db));
   return { wiring };
 };
 

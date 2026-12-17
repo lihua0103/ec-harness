@@ -1,14 +1,14 @@
 import test from 'node:test';
+import { PgConnection } from '../src/pg/pg-connection.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { PlatformStore } from '../src/store.js';
+import { facadePgUrlForStore, PlatformStore } from '../src/store.js';
 import { PlatformError } from '../src/registry.js';
 import type { FormationRecord, FormationStepRecord } from '../src/formation-store.js';
 
-const readonly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true, allowExtension: false });
+const readonly = (path: string): PgConnection => new PgConnection(facadePgUrlForStore(path));
 
 const formationRecord = (
   formationId: string, workId = 'work-1', createdAt = '2026-01-01T00:00:00.000Z',

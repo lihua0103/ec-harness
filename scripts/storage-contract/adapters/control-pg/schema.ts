@@ -7,13 +7,14 @@
  *  - 高版本拒开由 schema-ladder.sql 的 assert_schema_version(supported) 在库侧抛
  *    PLATFORM_STORE_IDENTITY_MISMATCH，与 SQLite assertStoreIdentity 同语义。 */
 import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { createFixtureDatabase } from '../../../../packages/platform-control/tests/pg-fixture.ts';
 import { join } from 'node:path';
 import {
   PACKAGE_ROOT,
   captureError,
   countOf,
   createTestDb,
-  openAdmin,
   openDb,
   queryAll,
   runProbe,
@@ -49,26 +50,12 @@ const applyLadder = (conn: ReturnType<typeof openDb>): void => {
   conn.exec(readSql(LADDER_SQL));
 };
 
-/** 真正空库（不克隆模板）：建库后由调用方 finally 删除。 */
+/** 真正空库（不克隆模板）：库名带随机段（同名碰撞概率可忽略，建库前不做任何防御性删库语句），
+ *  万一撞名 CREATE 失败由 runProbe 原样报 ERROR；建库与延迟删库记账走统一入口 createFixtureDatabase。 */
 const createEmptyDb = (label: string): string => {
-  const name = `ecctltest_${label}_${process.pid}_empty`.toLowerCase();
-  const admin = openAdmin();
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${name}`);
-  } finally {
-    admin.close();
-  }
+  const name = `ecctlx_${label}_${process.pid}_${randomBytes(4).toString('hex')}_empty`.toLowerCase();
+  createFixtureDatabase({ prefix: 'stgempty', name });
   return name;
-};
-
-const dropDb = (name: string): void => {
-  const admin = openAdmin();
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
 };
 
 /** CTL-SCH-01：空库一次建到最新，store_identity.schema_version 等于 CONTROL_SCHEMA_VERSION。 */
@@ -96,7 +83,6 @@ const probeFreshBuild = (): ContractResult => {
     };
   } finally {
     conn.close();
-    dropDb(db);
   }
 };
 
@@ -114,8 +100,11 @@ const probeUpgradeKeepsRows = (): ContractResult => {
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run('run-keep', null, null, null, null, 'syn-app', '1.0.0', sha, sha, 'QUEUED', 1, sha, '{}', '{}', at, at);
-    // 造「旧版库」：删掉 v8 新增的 role_model_routing 表，并把阶梯账本退回 v7。
-    conn.exec('DROP TABLE IF EXISTS role_model_routing');
+    // 造「旧版库」：把 v8 新增的 role_model_routing 改名挪走（测试库反正是用完即弃的一次性库，
+    // 改名不删表，残余表随延迟删库一并消失），再把阶梯账本退回 v7（先计数确认恰 1 行，带明确 WHERE，≤100 行）。
+    conn.exec('ALTER TABLE role_model_routing RENAME TO role_model_routing_retired_sch02');
+    const ledgerRowsAtV8 = countOf(conn, 'SELECT COUNT(*) AS n FROM schema_migrations WHERE version=8');
+    if (ledgerRowsAtV8 !== 1) throw new Error(`schema_migrations v8 应恰 1 行，实测 ${ledgerRowsAtV8}，拒绝删除`);
     conn.exec('DELETE FROM schema_migrations WHERE version=8');
     const missingBefore = countOf(
       conn,
@@ -133,8 +122,8 @@ const probeUpgradeKeepsRows = (): ContractResult => {
     return {
       id: 'CTL-SCH-02',
       status: pass ? 'PASS' : 'GAP',
-      observed: `删 v8 表并回退账本后重放阶梯：错误=${replayError === null ? '无' : replayError.slice(0, 80)}，缺表 ${missingBefore}→${missingAfter}，已有 runs 行保留 ${rowsKept} 条，schema_migrations ${ladderRows} 级。`,
-      evidence: '测试库应用阶梯后写一行 runs，DROP role_model_routing 并 DELETE schema_migrations(8)，整段重放 pg/schema-ladder.sql，查表存在性、runs 行数与账本级数。',
+      observed: `挪走 v8 表并回退账本后重放阶梯：错误=${replayError === null ? '无' : replayError.slice(0, 80)}，缺表 ${missingBefore}→${missingAfter}，已有 runs 行保留 ${rowsKept} 条，schema_migrations ${ladderRows} 级。`,
+      evidence: '测试库应用阶梯后写一行 runs，ALTER TABLE 把 role_model_routing 改名挪走并按计数守卫 DELETE schema_migrations(8)，整段重放 pg/schema-ladder.sql，查表存在性、runs 行数与账本级数。',
     };
   } finally {
     conn.close();

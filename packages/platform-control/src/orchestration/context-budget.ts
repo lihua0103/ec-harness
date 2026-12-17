@@ -2,7 +2,7 @@
  *  平台不把全文装入一个上下文。预算按角色从 context_budgets 读取，未配置时回落到文档化
  *  默认值并显式标注来源（角色卡 v2 目前没有上下文预算字段，默认值待角色卡补充）。
  *  分段是纯函数：给定输入 token 数与预算，产出连续、不重叠、覆盖完整区间的段表。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import type { ContextBudgetRecord, SegmentPolicy } from './context-budget-schema.js';
 
@@ -89,7 +89,7 @@ export function segment(inputTokens: number, budget: ContextBudgetConfig): Segme
 }
 
 /** 读一个角色的预算行；不存在返回 undefined。只读。 */
-export function contextBudgetGet(db: DatabaseSync, roleId: string): ContextBudgetRecord | undefined {
+export function contextBudgetGet(db: PgConnection, roleId: string): ContextBudgetRecord | undefined {
   const row = db.prepare('SELECT * FROM context_budgets WHERE role_id=?').get(roleId);
   if (row === undefined) return undefined;
   return {
@@ -101,7 +101,7 @@ export function contextBudgetGet(db: DatabaseSync, roleId: string): ContextBudge
 }
 
 /** 写一个角色的预算行（存在即覆盖）；不自带事务。副作用：插一行或改一行。 */
-export function contextBudgetUpsert(db: DatabaseSync, record: ContextBudgetRecord): void {
+export function contextBudgetUpsert(db: PgConnection, record: ContextBudgetRecord): void {
   db.prepare(
     `INSERT INTO context_budgets(role_id,max_tokens,segment_policy,updated_at) VALUES(?,?,?,?)
      ON CONFLICT(role_id) DO UPDATE SET max_tokens=excluded.max_tokens,

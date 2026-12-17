@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   autonomyAuditAppend,
   autonomyAuditGet,
@@ -39,16 +39,16 @@ const auditRecord = (
 };
 
 /** 在临时库上跑一个用例；退出时关库删目录。 */
-const withStore = (body: (db: DatabaseSync) => void): void => {
+const withStore = (body: (db: PgConnection) => void): void => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-autonomy-audit-basis-'));
   const path = join(dir, 'control.sqlite');
   try {
     const store = new PlatformStore(path);
-    const db = new DatabaseSync(path, { allowExtension: false });
+    const db = store.db;
     try {
       body(db);
     } finally {
-      db.close();
+      
       store.close();
     }
   } finally {
@@ -102,8 +102,9 @@ test('存量库缺 basis 列时首次写入按需补列并落值', () => {
   withStore((db) => {
     db.exec('ALTER TABLE autonomy_audit_events DROP COLUMN basis');
     const hasBasis = (): boolean =>
-      (db.prepare('PRAGMA table_info(autonomy_audit_events)').all() as Array<{ name: string }>)
-        .some((column) => column.name === 'basis');
+      (db.prepare(
+        "SELECT 1 AS hit FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='autonomy_audit_events' AND column_name='basis'",
+      ).all() as unknown[]).length > 0;
     assert.equal(hasBasis(), false);
 
     autonomyAuditAppend(db, auditRecord('evt-lazy', { basis: ['EVIDENCE:E-1'] }));

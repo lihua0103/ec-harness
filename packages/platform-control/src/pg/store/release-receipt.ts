@@ -7,7 +7,8 @@
  *  全部函数收 conn 参数，供 PgPlatformStore 一行委托；多语句方法不自带事务——绑定写回与
  *  派发消息必须由调用方包在同一事务里。 */
 import type { PgConnection, PgRow } from '../pg-connection.js';
-import { canonical, type RunRecord } from '../../store.js';
+import { canonical } from '../../canonical.js';
+import type { RunRecord } from '../../store.js';
 import { knowledgeOfBinding, type RunKnowledgeApplyResult } from '../../run-knowledge-apply-store.js';
 import type { RunKnowledgeBindingResult, RunKnowledgeRecord } from '../../service.js';
 import type { ReleaseTier, ReleaseTierReceiptRecord } from '../../release-receipt-store.js';

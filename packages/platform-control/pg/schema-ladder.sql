@@ -5,6 +5,8 @@
 -- 版本号与 packages/platform-control/src/store.ts 的 CONTROL_SCHEMA_VERSION=11、
 --   CONTROL_SCHEMA_STEPS 的 v1..v11 对齐。版本标记写在 schema_migrations 与
 --   store_identity.schema_version（见 identity.sql），不再使用 user_version。
+-- 2026-12-13 对齐：追加 src 差额 12 表（SQLite 阶梯第 8 级，见文件末尾「第 8 级差额 12 表」分节）
+--   与 project_profile.applicability 列（src/project/profile-schema.ts 的旧库补列）。
 begin;
 
 -- 版本阶梯账本：每级一行；重放只补缺行，不改已应用级别。
@@ -317,6 +319,7 @@ CREATE TABLE IF NOT EXISTS release_approvals(
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      revision BIGINT NOT NULL DEFAULT 1,
       PRIMARY KEY(app_id, app_version),
       CHECK(state IN ('ACTIVE','REVOKED'))
     );
@@ -1124,6 +1127,7 @@ CREATE TABLE IF NOT EXISTS project_profile(
       confidence TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('draft','confirmed')),
       created_at TEXT NOT NULL,
+      applicability TEXT,
       PRIMARY KEY(project_id, version)
     );
 
@@ -1359,6 +1363,29 @@ CREATE TABLE IF NOT EXISTS release_withdrawals(
   reason TEXT
 );
 
+-- R2 发布撤回水位并入租户范围：存量行补 org_id/region 两列（默认 legacy/''，旧行视为
+-- 无租户遗留口径），主键从 release_id 换成 (org_id, region, release_id)，跨 org 同
+-- releaseId 各占一行不再互串（幂等：补列跳过已有列；只在现主键不含 org_id 时重建）。
+ALTER TABLE release_withdrawals ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE release_withdrawals ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
+
+do $$
+declare pk_name text;
+begin
+  select c.conname into pk_name from pg_constraint c
+    where c.conrelid = 'public.release_withdrawals'::regclass and c.contype = 'p';
+  if pk_name is not null and not exists (
+    select 1 from pg_constraint c
+      where c.conrelid = 'public.release_withdrawals'::regclass and c.contype = 'p' and pg_get_constraintdef(c.oid) like '%org_id%'
+  ) then
+    execute format('alter table public.release_withdrawals drop constraint %I', pk_name);
+    pk_name := null;
+  end if;
+  if pk_name is null then
+    alter table public.release_withdrawals add primary key(org_id, region, release_id);
+  end if;
+end $$;
+
 -- SCN-07：formation_steps 补 credential_ref / budget_json 两列（阶梯重放幂等补列，新库与存量库都经此带出）。
 ALTER TABLE formation_steps ADD COLUMN IF NOT EXISTS credential_ref TEXT;
 ALTER TABLE formation_steps ADD COLUMN IF NOT EXISTS budget_json TEXT;
@@ -1388,6 +1415,8 @@ CREATE TABLE IF NOT EXISTS integration_connectors(
   idempotency_key TEXT NOT NULL,
   external_confirmation TEXT NOT NULL,
   compensation TEXT,
+  kind TEXT,
+  approved_targets TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL,
   registered_at TEXT NOT NULL
 );
@@ -1427,6 +1456,17 @@ CREATE TABLE IF NOT EXISTS governed_session_subjects(
     CHECK(state IN ('ACTIVE','REVOKED'))
   );
 
+-- OPS-04 / REG-08 缺陷台账（src/ops/defect-ledger.ts）：一行一个已定位根因的缺陷；
+-- 登记幂等（同编号只写一次），复现用例引用整组存 JSON 文本。可重放。
+CREATE TABLE IF NOT EXISTS defect_ledger(
+  defect_id TEXT PRIMARY KEY,
+  root_cause TEXT NOT NULL,
+  repro_refs TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('OPEN','FIXED','VERIFIED','CLOSED')),
+  recorded_by TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
+);
+
 insert into schema_migrations(version, name, applied_at) values
   (1, 'base', now()::text),
   (2, 'writer-lease', now()::text),
@@ -1453,6 +1493,19 @@ begin
   end if;
   if current_version > supported then
     raise exception 'PLATFORM_STORE_IDENTITY_MISMATCH version=% supported=%', current_version, supported;
+  end if;
+end $$;
+
+-- Idempotent cluster-level role creation (same as rls-policies.sql); must precede any grant to ec_app.
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'ec_app') then
+    create role ec_app nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_control_writer') then
+    create role ec_control_writer nologin nosuperuser nobypassrls;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'ec_ops') then
+    create role ec_ops nologin nosuperuser bypassrls;
   end if;
 end $$;
 
@@ -1484,3 +1537,234 @@ CREATE TABLE IF NOT EXISTS run_corrections(
   actor TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- 第 8 级差额 12 表（2026-12-13 对齐）：src 各 ensure 模块后加、CONTROL_SCHEMA_VERSION=11 未覆盖的
+-- 领域表；PG 方言 DDL 逐字取自 src 各表的 CREATE TABLE IF NOT EXISTS（同
+-- scripts/lib/trn-05-real/pg-scratch.mjs 的核对口径，TRN-05 演练真跑验证过）。全部可重放。
+
+-- 企业资产处置动作：一行一个 (asset_id, impact_ref) 处置（src/enterprise/asset-impact.ts）。
+CREATE TABLE IF NOT EXISTS asset_impact_actions(
+  asset_id TEXT NOT NULL,
+  impact_ref TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  disposition TEXT NOT NULL,
+  status TEXT NOT NULL,
+  detail TEXT,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(asset_id, impact_ref)
+);
+
+-- 自主包放宽确认（src/autonomy/relax-confirmation.ts）。
+CREATE TABLE IF NOT EXISTS autonomy_relaxations(
+  package_id TEXT PRIMARY KEY,
+  role_id TEXT NOT NULL,
+  scenario_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  state TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  decided_by TEXT,
+  CHECK(state IN ('PENDING','CONFIRMED','REJECTED'))
+);
+
+-- 会诊结论（src/scenarios/consult-conclusion.ts）。
+CREATE TABLE IF NOT EXISTS consult_conclusions(
+  run_id TEXT PRIMARY KEY,
+  formation_id TEXT,
+  step_id TEXT,
+  body TEXT NOT NULL,
+  recorded_by TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
+);
+
+-- 死锁仲裁（src/review/review-records.ts）。
+CREATE TABLE IF NOT EXISTS deadlock_arbitrations(
+  arbitration_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  ruled_key TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  evidence_refs TEXT NOT NULL,
+  remaining TEXT NOT NULL,
+  ruled_by TEXT NOT NULL,
+  ruled_at TEXT NOT NULL,
+  CHECK(verdict IN ('producer','reviewer'))
+);
+
+-- 缺陷模式（src/review/defect-pattern-store.ts）。
+CREATE TABLE IF NOT EXISTS defect_patterns(
+  pattern_id TEXT PRIMARY KEY,
+  finding_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  owner_role_id TEXT NOT NULL,
+  source_run_id TEXT NOT NULL,
+  occurrences INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  proposed_by TEXT NOT NULL,
+  proposed_at TEXT NOT NULL,
+  verified_by TEXT,
+  verified_at TEXT,
+  note TEXT,
+  CHECK(state IN ('CANDIDATE','VERIFIED','REJECTED'))
+);
+
+-- 项目画像中心绑定（src/project/profile-schema.ts）。
+CREATE TABLE IF NOT EXISTS project_profile_center_bindings(
+  project_id TEXT NOT NULL,
+  center_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK (version >= 1),
+  bound_by TEXT NOT NULL,
+  bound_at TEXT NOT NULL,
+  PRIMARY KEY(project_id, center_id)
+);
+
+-- 接力交接（src/scenarios/relay-wiring.ts）。
+CREATE TABLE IF NOT EXISTS relay_handoffs(
+  handoff_id TEXT PRIMARY KEY,
+  formation_id TEXT NOT NULL,
+  scenario_id TEXT NOT NULL,
+  from_app_id TEXT NOT NULL,
+  to_app_id TEXT NOT NULL,
+  step_id TEXT NOT NULL,
+  registration_key TEXT NOT NULL,
+  accepted INTEGER NOT NULL,
+  note TEXT,
+  at TEXT NOT NULL,
+  CHECK(accepted IN (0,1))
+);
+
+-- 恢复演练（src/cutover/restore-drill.ts）。
+CREATE TABLE IF NOT EXISTS restore_drills(
+  drill_id TEXT PRIMARY KEY,
+  environment TEXT NOT NULL,
+  executed_at TEXT NOT NULL,
+  steps INTEGER NOT NULL,
+  passed INTEGER NOT NULL,
+  evidence_ref TEXT NOT NULL
+);
+
+-- 修订核验（src/review/review-records.ts）。
+CREATE TABLE IF NOT EXISTS revision_verifications(
+  verification_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  finding_keys TEXT NOT NULL,
+  original_ref TEXT NOT NULL,
+  original_digest TEXT NOT NULL,
+  revised_ref TEXT NOT NULL,
+  revised_digest TEXT NOT NULL,
+  change_note TEXT NOT NULL,
+  changed_lines INTEGER NOT NULL,
+  verified_by TEXT NOT NULL,
+  verified_at TEXT NOT NULL
+);
+
+-- Run 上下文摘要（src/store.ts）。
+CREATE TABLE IF NOT EXISTS run_context_summaries(
+  run_id TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  recorded_by TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
+);
+
+-- 工作预算放宽（src/autonomy/budget-extension.ts）。
+CREATE TABLE IF NOT EXISTS work_budget_extensions(
+  extension_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL,
+  field TEXT NOT NULL,
+  previous INTEGER NOT NULL,
+  next INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  granted_by TEXT NOT NULL,
+  granted_at TEXT NOT NULL,
+  CHECK(field IN ('maxSteps','maxTokens','maxDurationMs'))
+);
+
+-- 工作取消（src/autonomy/work-cancel.ts）。
+CREATE TABLE IF NOT EXISTS work_cancellations(
+  work_id TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  cancelled_by TEXT NOT NULL,
+  cancelled_at TEXT NOT NULL,
+  run_ids TEXT NOT NULL,
+  unsettled TEXT NOT NULL
+);
+
+-- Knowledge authoritative bindings (src/pg/store/knowledge-authoritative-binding.ts).
+CREATE TABLE IF NOT EXISTS knowledge_bindings(
+  bind_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  plugin_id TEXT NOT NULL,
+  org_id TEXT NOT NULL,
+  region TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  registered_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active', 'superseded', 'revoked'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_bindings_active_run
+  ON knowledge_bindings (run_id) WHERE status = 'active';
+
+-- Work baselines and their role bindings (src/pg/store/knowledge-work-baseline.ts).
+CREATE TABLE IF NOT EXISTS work_baselines(
+  work_id TEXT NOT NULL,
+  baseline_version BIGINT NOT NULL,
+  source_run_id TEXT NOT NULL,
+  edc_declaration TEXT,
+  projection_digest TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  baseline_extra TEXT,
+  PRIMARY KEY(work_id, baseline_version)
+);
+CREATE TABLE IF NOT EXISTS work_baseline_bindings(
+  work_id TEXT NOT NULL,
+  baseline_version BIGINT NOT NULL,
+  role_id TEXT NOT NULL,
+  binding_ref TEXT NOT NULL,
+  context_digest TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(work_id, baseline_version, role_id)
+);
+CREATE INDEX IF NOT EXISTS work_baselines_lookup
+  ON work_baselines(work_id, baseline_version);
+
+-- W3 既有库补列（2026-12-15）：run_command_outbox 从无租户协调队列迁到租户意图行，只补列不改行：
+-- 旧无租户 bind 行保留原样（不推断租户、不重放、不删除），新列均可空，存量行按 NULL 视为未拆意图。
+-- 幂等：重复执行只补缺失列/索引。intent_key 用普通唯一索引（PG 唯一索引允许多个 NULL，
+-- 兼容 ON CONFLICT(intent_key)）；(org_id, entity_type, entity_id) 非空且 state='CLAIMED' 部分
+-- 唯一保证同租户同实体至多一条在途领取；排序索引供按实体到期顺序领取。
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS org_id TEXT;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS entity_type TEXT;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS entity_id TEXT;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS action TEXT;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS action_version INTEGER;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS intent_key TEXT;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS intent_hash TEXT;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS effect_epoch INTEGER;
+ALTER TABLE run_command_outbox ADD COLUMN IF NOT EXISTS effect_result TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS run_command_outbox_intent_key ON run_command_outbox(intent_key);
+CREATE UNIQUE INDEX IF NOT EXISTS run_command_outbox_entity_claimed ON run_command_outbox(org_id, entity_type, entity_id)
+  WHERE org_id IS NOT NULL AND entity_type IS NOT NULL AND entity_id IS NOT NULL AND state = 'CLAIMED';
+CREATE INDEX IF NOT EXISTS run_command_outbox_entity_due ON run_command_outbox(org_id, entity_type, entity_id, state, next_attempt_at);
+
+-- W4 召回请求持久化（2026-12-16，src/pg/store/recall-requests.ts）：召回派发请求按
+-- (org_id, region, defect_digest) 幂等落库，PENDING → CLAIMED → DONE/DEAD 推进；claim_epoch
+-- 做领取围栏。impact_json 存登记时冻结的影响结论规范 JSON，同键幂等按整串比对，异结论拒绝；
+-- excluded_count 记影响面遍历时按 principal 逐包过滤跳过的包数（不暴露包 id）。与 W3 同口径：
+-- 追加表不改已应用级别，CREATE IF NOT EXISTS 可重放，存量库补建即可。
+CREATE TABLE IF NOT EXISTS recall_requests(
+      org_id TEXT NOT NULL,
+      region TEXT NOT NULL,
+      defect_digest TEXT NOT NULL,
+      impact_json TEXT NOT NULL,
+      excluded_count BIGINT NOT NULL,
+      state TEXT NOT NULL,
+      attempts BIGINT NOT NULL,
+      claim_epoch BIGINT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(org_id, region, defect_digest),
+      CHECK(state IN ('PENDING','CLAIMED','DONE','DEAD'))
+    );
+CREATE INDEX IF NOT EXISTS recall_requests_due ON recall_requests(state, created_at);

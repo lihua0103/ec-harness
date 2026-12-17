@@ -1,12 +1,12 @@
 /** CTL-OOO-03：甲租约过期、乙重新认领后，甲晚到的 outboxComplete 必须无副作用。
- *  SQLite 用临时库，PG 用临时库（用例前建库并应用 pg/control-schema.sql，结束后删库）。 */
+ *  SQLite 用临时目录，PG 用隔离实例应用库的本例专属 schema（统一夹具入口创建，
+ *  默认灌 pg/control-schema.sql，运行期零 DROP）。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import { PlatformStore } from '../src/store.js';
 
@@ -57,27 +57,9 @@ test('① SQLite：甲晚到完成被拒，消息仍归乙；② 乙完成成功
   }
 });
 
-test('③ PG 临时库：甲晚到完成被拒、乙完成成功', () => {
-  const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-  const PORT = process.env.PG_TEST_PORT ?? '5432';
-  const USER = process.env.PG_TEST_USER ?? 'postgres';
-  const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-  const connectionString = (database: string): string =>
-    `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-  const testDb = `ooo03_${randomBytes(4).toString('hex')}`;
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`CREATE DATABASE ${testDb}`);
-  } finally {
-    admin.close();
-  }
-  const schema = new PgConnection(connectionString(testDb));
-  try {
-    schema.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    schema.close();
-  }
-  const store = new PgPlatformStore(connectionString(testDb));
+test('③ PG：甲晚到完成被拒、乙完成成功', (t) => {
+  // 统一夹具入口建本例专属 schema 并灌 pg/control-schema.sql：连接串带 options，运行期零 DROP。
+  const store = new PgPlatformStore(openFixtureSchemaUrl(t, 'ooo03'));
   try {
     store.outboxEnqueue('run-ooo03', T0);
     seedLateReceipt((owner, at, ttl) => store.outboxClaim(owner, at, 1, ttl));
@@ -97,11 +79,5 @@ test('③ PG 临时库：甲晚到完成被拒、乙完成成功', () => {
     assert.equal(done.claimedBy, undefined);
   } finally {
     store.close();
-    const drop = new PgConnection(connectionString('postgres'));
-    try {
-      drop.exec(`DROP DATABASE IF EXISTS ${testDb} WITH (FORCE)`);
-    } finally {
-      drop.close();
-    }
   }
 });

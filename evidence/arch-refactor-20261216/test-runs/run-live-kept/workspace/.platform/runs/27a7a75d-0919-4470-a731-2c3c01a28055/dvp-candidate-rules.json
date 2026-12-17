@@ -1,0 +1,277 @@
+{
+  "docType": "DVP-CANDIDATE-RULES",
+  "synthetic": true,
+  "syntheticNotice": "本文件全部内容为合成验证数据（RUN-LIVE），不包含任何真实业务数据、真实受试者或真实研究方案。所有规则为候选（candidate），需业务复核；不代表已在 EDC 实施或通过 UAT。",
+  "run": {
+    "runId": "27a7a75d-0919-4470-a731-2c3c01a28055",
+    "plan": "3972c2b0ec81872ec4536e726a55996b62f5bee366317ca34a3881c44584c42c",
+    "registeredApp": "ec.build@0.1.0",
+    "runInputGoal": "合成验证目标：按方案与模板生成 DVP 候选规则清单，全部为合成数据。",
+    "generatedAt": "2026-12-16T11:42:51+08:00",
+    "workspaceMaterialsFound": [],
+    "workspaceMaterialsNote": "项目工作空间（RUN-LIVE 合成工作目录）为空，未发现研究方案、DVP 模板、数据库结构或已有规则文件；本清单依据应用目录描述符中 DVP 应用的模板结构（dvp_check_sheet / check_rule_sheet / summary_report）与显式声明的合成方案基线生成。"
+  },
+  "roleDiagnosis": {
+    "source": "控制面对本 run 的临床角色诊断",
+    "codes": ["ROLE_VERSION_NOT_FOUND", "ROLE_REQUIREMENT_UNMET"],
+    "detail": {
+      "registeredApp": "ec.build@0.1.0 (release-edc-build.json)",
+      "requiredRole": {
+        "pluginId": "edc-build",
+        "id": "clinical.edc-builder",
+        "version": "2.0.0"
+      },
+      "provisionedRoles": [
+        "clinical.dbd@1.0.0",
+        "clinical.dm@1.0.0",
+        "clinical.medical@1.0.0",
+        "clinical.pm@1.0.0",
+        "clinical.stats@1.0.0"
+      ],
+      "finding": "要求角色 clinical.edc-builder@2.0.0 未出现在已发布临床角色清单（ROLE_VERSION_NOT_FOUND），因此 ec.build 的角色要求未满足（ROLE_REQUIREMENT_UNMET）。本 run 的产出仅为合成候选内容，与该未满足的角色要求无关，不构成 ec.build 的构建交付。"
+    }
+  },
+  "syntheticBasis": {
+    "protocol": {
+      "id": "SYN-PROT-001",
+      "title": "合成验证研究（虚拟，仅用于控制面运行验证）",
+      "note": "以下方案要素均为合成假设，用于驱动候选规则生成，不代表任何真实研究。",
+      "assumptions": [
+        "A1 访视集合（合成）：SCR(筛选)、V1(周期1)、V2(周期2)、EOT(治疗结束)、FU(安全性随访)",
+        "A2 合成入排界值：年龄 18–75 岁；知情同意先于任何研究操作",
+        "A3 合成访视窗口：V1 相对首次给药日期 -3~+7 天；V2 相对首次给药日期 +24~+38 天",
+        "A4 合成生命体征界值：收缩压 60–260 mmHg，舒张压 40–150 mmHg",
+        "A5 合成限定术语：性别 codelist = {M, F, U}；AE 持续标记 = {Y, N}"
+      ],
+      "forms": [
+        {"code": "DEM", "name": "人口学（合成）"},
+        {"code": "IE", "name": "入排标准（合成）"},
+        {"code": "CM", "name": "合并用药（合成）"},
+        {"code": "VS", "name": "生命体征（合成）"},
+        {"code": "AE", "name": "不良事件（合成）"},
+        {"code": "LB", "name": "实验室检查（合成）"},
+        {"code": "EX", "name": "暴露/给药（合成）"},
+        {"code": "DS", "name": "研究结束（合成）"}
+      ]
+    },
+    "template": {
+      "id": "SYN-DVP-TPL-1",
+      "name": "合成 DVP 模板（三表结构，对齐 ec.dvp 描述符 resultTypes 与 clinicalRoleTopicHints）",
+      "sheets": ["dvp_check_sheet", "check_rule_sheet", "summary_report"]
+    }
+  },
+  "sheets": {
+    "dvp_check_sheet": [
+      {
+        "checkId": "DVP-CR-001",
+        "domain": "DEM",
+        "form": "人口学（合成）",
+        "visitScope": ["SCR"],
+        "category": "missing",
+        "severity": "Error",
+        "checkDescription": "筛选访视必填字段（年龄、性别）缺失",
+        "population": "全部合成受试者的 SCR 记录",
+        "logicSummary": "DEM.AGE 为空 或 DEM.SEX 为空，且访视 = SCR",
+        "missingValueHandling": "缺失即触发核查；不插补",
+        "queryText": "（候选问题，合成）请补充筛选期人口学必填字段。",
+        "sourceRef": "SYN-PROT-001 A1/A5（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-002",
+        "domain": "VS",
+        "form": "生命体征（合成）",
+        "visitScope": ["SCR", "V1", "V2", "EOT", "FU"],
+        "category": "range",
+        "severity": "Warning",
+        "checkDescription": "生命体征超出合成合理范围",
+        "population": "全部合成受试者的全部访视 VS 记录",
+        "logicSummary": "VS.SBP 不在 [60,260] mmHg 或 VS.DBP 不在 [40,150] mmHg",
+        "missingValueHandling": "缺失不触发本核查（缺失另由 DVP-CR-001 类规则覆盖）",
+        "queryText": "（候选问题，合成）生命体征数值超出预设范围，请核对原始记录或确认异常。",
+        "sourceRef": "SYN-PROT-001 A4（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-003",
+        "domain": "IE/EX",
+        "form": "入排标准（合成）/ 暴露给药（合成）",
+        "visitScope": ["SCR", "V1"],
+        "category": "logic-date",
+        "severity": "Error",
+        "checkDescription": "知情同意日期晚于首次给药日期",
+        "population": "有首次给药记录的合成受试者",
+        "logicSummary": "IE.ICF_DATE > EX.FIRST_DOSE_DATE（两记录均非缺失时）",
+        "missingValueHandling": "任一日期缺失时标记为待澄清，不判错误",
+        "queryText": "（候选问题，合成）首次给药日期早于知情同意日期，请核对日期录入。",
+        "sourceRef": "SYN-PROT-001 A2（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-004",
+        "domain": "AE/IE",
+        "form": "不良事件（合成）/ 入排标准（合成）",
+        "visitScope": ["ALL"],
+        "category": "cross-form",
+        "severity": "Error",
+        "checkDescription": "不良事件起始日期早于知情同意日期",
+        "population": "全部合成受试者的 AE 记录",
+        "logicSummary": "AE.START_DATE < IE.ICF_DATE（两记录均非缺失时）",
+        "missingValueHandling": "任一日期缺失标记为待澄清",
+        "queryText": "（候选问题，合成）不良事件起始日期早于知情同意日期，请核实时间线。",
+        "sourceRef": "SYN-PROT-001 A2（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-005",
+        "domain": "VISIT",
+        "form": "访视日期（合成）",
+        "visitScope": ["V1", "V2"],
+        "category": "visit-window",
+        "severity": "Warning",
+        "checkDescription": "访视日期超出合成访视窗口",
+        "population": "有首次给药日期的合成受试者",
+        "logicSummary": "V1 访视日期不在 FIRST_DOSE_DATE-3 ~ FIRST_DOSE_DATE+7；V2 不在 +24 ~ +38",
+        "missingValueHandling": "首给药日期缺失时跳过并记入待澄清清单",
+        "queryText": "（候选问题，合成）访视日期超出方案窗口（合成窗口），请说明偏离原因。",
+        "sourceRef": "SYN-PROT-001 A3（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-006",
+        "domain": "LB",
+        "form": "实验室检查（合成）",
+        "visitScope": ["ALL"],
+        "category": "duplicate",
+        "severity": "Warning",
+        "checkDescription": "同一访视同参数重复记录",
+        "population": "全部合成受试者的 LB 记录",
+        "logicSummary": "按（受试者, 访视, LB.PARAM, 采样日期）分组计数 > 1",
+        "missingValueHandling": "采样日期缺失的记录单列为待澄清",
+        "queryText": "（候选问题，合成）同一访视同一检测参数存在多条记录，请确认是否重复录入。",
+        "sourceRef": "SYN-DVP-TPL-1 通用核查项（合成模板）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-007",
+        "domain": "DEM",
+        "form": "人口学（合成）",
+        "visitScope": ["SCR"],
+        "category": "codelist",
+        "severity": "Error",
+        "checkDescription": "性别字段超出合成限定术语",
+        "population": "全部合成受试者的 SCR 记录",
+        "logicSummary": "DEM.SEX 不属于 {M, F, U}",
+        "missingValueHandling": "缺失由 DVP-CR-001 覆盖，本核查不重复触发",
+        "queryText": "（候选问题，合成）性别取值不在限定术语范围内，请按 codelist 修正。",
+        "sourceRef": "SYN-PROT-001 A5（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-008",
+        "domain": "AE",
+        "form": "不良事件（合成）",
+        "visitScope": ["ALL"],
+        "category": "logic-missing",
+        "severity": "Warning",
+        "checkDescription": "未结束事件缺少持续标记",
+        "population": "AE.END_DATE 缺失的合成记录",
+        "logicSummary": "AE.END_DATE 为空 且 AE.ONGOING 不属于 {Y, N}",
+        "missingValueHandling": "本核查即缺失处理规则：以 ONGOING 标记替代缺失结束日期",
+        "queryText": "（候选问题，合成）事件未填写结束日期，请确认是否持续中并补充标记。",
+        "sourceRef": "SYN-PROT-001 A5（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-009",
+        "domain": "EX",
+        "form": "暴露/给药（合成）",
+        "visitScope": ["ALL"],
+        "category": "logic-date",
+        "severity": "Error",
+        "checkDescription": "停药日期早于给药日期",
+        "population": "全部合成受试者的 EX 记录",
+        "logicSummary": "EX.STOP_DATE < EX.START_DATE（两记录均非缺失时）",
+        "missingValueHandling": "任一日期缺失标记为待澄清",
+        "queryText": "（候选问题，合成）用药结束日期早于开始日期，请核对。",
+        "sourceRef": "SYN-DVP-TPL-1 通用核查项（合成模板）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-010",
+        "domain": "DS/EX",
+        "form": "研究结束（合成）/ 暴露给药（合成）",
+        "visitScope": ["EOT", "FU"],
+        "category": "cross-form",
+        "severity": "Error",
+        "checkDescription": "研究完成日期早于末次给药日期",
+        "population": "有末次给药记录的合成受试者",
+        "logicSummary": "DS.COMPLETION_DATE < EX.LAST_DOSE_DATE（两记录均非缺失时）",
+        "missingValueHandling": "任一日期缺失标记为待澄清",
+        "queryText": "（候选问题，合成）研究结束日期早于末次给药日期，请核对时间线。",
+        "sourceRef": "SYN-PROT-001 A1（合成假设）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-011",
+        "domain": "CM",
+        "form": "合并用药（合成）",
+        "visitScope": ["V1", "V2", "EOT"],
+        "category": "coverage",
+        "severity": "Info",
+        "checkDescription": "治疗期合并用药记录覆盖提示",
+        "population": "处于治疗期的合成受试者",
+        "logicSummary": "治疗期内无任何 CM 记录时输出提示性核查（非错误）",
+        "missingValueHandling": "不适用（本核查即覆盖性提示）",
+        "queryText": "（候选问题，合成）治疗期内未记录合并用药，请确认无合并用药或补充记录。",
+        "sourceRef": "SYN-DVP-TPL-1 通用核查项（合成模板）",
+        "status": "candidate"
+      },
+      {
+        "checkId": "DVP-CR-012",
+        "domain": "DEM",
+        "form": "人口学（合成）",
+        "visitScope": ["SCR"],
+        "category": "range",
+        "severity": "Error",
+        "checkDescription": "年龄超出合成入排界值",
+        "population": "全部合成受试者的 SCR 记录",
+        "logicSummary": "DEM.AGE 不在 [18,75]（非缺失时）",
+        "missingValueHandling": "缺失由 DVP-CR-001 覆盖",
+        "queryText": "（候选问题，合成）年龄超出入选标准范围（合成界值 18-75），请核对或记录方案偏离。",
+        "sourceRef": "SYN-PROT-001 A2（合成假设）",
+        "status": "candidate"
+      }
+    ],
+    "check_rule_sheet": [
+      {"ruleId": "SYN-R-001", "checkId": "DVP-CR-001", "ruleType": "missing-mandatory", "condition": "isBlank(AGE) OR isBlank(SEX)", "involvedFields": ["DEM.AGE", "DEM.SEX"], "crossFormRefs": [], "exceptionHandling": "无", "reviewFlag": true},
+      {"ruleId": "SYN-R-002", "checkId": "DVP-CR-002", "ruleType": "range", "condition": "NOT (60 <= SBP <= 260) OR NOT (40 <= DBP <= 150)", "involvedFields": ["VS.SBP", "VS.DBP"], "crossFormRefs": [], "exceptionHandling": "复核原始记录后可标记已确认异常", "reviewFlag": true},
+      {"ruleId": "SYN-R-003", "checkId": "DVP-CR-003", "ruleType": "date-order", "condition": "ICF_DATE > FIRST_DOSE_DATE", "involvedFields": ["IE.ICF_DATE"], "crossFormRefs": ["EX.FIRST_DOSE_DATE"], "exceptionHandling": "任一日期缺失 → 待澄清", "reviewFlag": true},
+      {"ruleId": "SYN-R-004", "checkId": "DVP-CR-004", "ruleType": "cross-form-date", "condition": "AE.START_DATE < ICF_DATE", "involvedFields": ["AE.START_DATE"], "crossFormRefs": ["IE.ICF_DATE"], "exceptionHandling": "任一日期缺失 → 待澄清", "reviewFlag": true},
+      {"ruleId": "SYN-R-005", "checkId": "DVP-CR-005", "ruleType": "visit-window", "condition": "VISIT_DATE NOT IN [FIRST_DOSE_DATE + offset_low, FIRST_DOSE_DATE + offset_high]", "involvedFields": ["VISIT.VISIT_DATE"], "crossFormRefs": ["EX.FIRST_DOSE_DATE"], "exceptionHandling": "首给药缺失 → 跳过并登记", "reviewFlag": true},
+      {"ruleId": "SYN-R-006", "checkId": "DVP-CR-006", "ruleType": "duplicate", "condition": "COUNT(subject, visit, PARAM, sample_date) > 1", "involvedFields": ["LB.PARAM", "LB.SAMPLE_DATE"], "crossFormRefs": [], "exceptionHandling": "复采记录需以备注区分", "reviewFlag": true},
+      {"ruleId": "SYN-R-007", "checkId": "DVP-CR-007", "ruleType": "codelist", "condition": "SEX NOT IN {M, F, U}", "involvedFields": ["DEM.SEX"], "crossFormRefs": [], "exceptionHandling": "无", "reviewFlag": true},
+      {"ruleId": "SYN-R-008", "checkId": "DVP-CR-008", "ruleType": "conditional-missing", "condition": "isBlank(END_DATE) AND ONGOING NOT IN {Y, N}", "involvedFields": ["AE.END_DATE", "AE.ONGOING"], "crossFormRefs": [], "exceptionHandling": "ONGOING=Y 时结束日期缺失不升级", "reviewFlag": true},
+      {"ruleId": "SYN-R-009", "checkId": "DVP-CR-009", "ruleType": "date-order", "condition": "STOP_DATE < START_DATE", "involvedFields": ["EX.START_DATE", "EX.STOP_DATE"], "crossFormRefs": [], "exceptionHandling": "任一日期缺失 → 待澄清", "reviewFlag": true},
+      {"ruleId": "SYN-R-010", "checkId": "DVP-CR-010", "ruleType": "cross-form-date", "condition": "COMPLETION_DATE < LAST_DOSE_DATE", "involvedFields": ["DS.COMPLETION_DATE"], "crossFormRefs": ["EX.LAST_DOSE_DATE"], "exceptionHandling": "任一日期缺失 → 待澄清", "reviewFlag": true},
+      {"ruleId": "SYN-R-011", "checkId": "DVP-CR-011", "ruleType": "coverage", "condition": "treatment_period_record_count(CM) = 0", "involvedFields": ["CM.*"], "crossFormRefs": ["EX.FIRST_DOSE_DATE", "EX.LAST_DOSE_DATE"], "exceptionHandling": "Info 级，仅提示", "reviewFlag": true},
+      {"ruleId": "SYN-R-012", "checkId": "DVP-CR-012", "ruleType": "range", "condition": "NOT (18 <= AGE <= 75)", "involvedFields": ["DEM.AGE"], "crossFormRefs": [], "exceptionHandling": "超界需关联方案偏离记录", "reviewFlag": true}
+    ],
+    "summary_report": {
+      "ruleCounts": {
+        "total": 12,
+        "bySeverity": {"Error": 7, "Warning": 4, "Info": 1},
+        "byCategory": {"missing": 1, "range": 2, "logic-date": 2, "cross-form": 2, "visit-window": 1, "duplicate": 1, "codelist": 1, "logic-missing": 1, "coverage": 1}
+      },
+      "formCoverage": ["DEM", "IE", "CM", "VS", "AE", "LB", "EX", "DS", "VISIT"],
+      "caseCandidates": "测试用例候选按规则一比一挂接（每条规则至少一个正例触发条件与一个反例通过条件，均为合成定义，未执行数据级验证）。",
+      "diagnostics": [
+        {"code": "P2-待澄清", "note": "合成 codelist（性别 M/F/U、AE 持续标记 Y/N）与真实 EDC/字典的映射未经核对，需业务复核确认。"},
+        {"code": "P2-待澄清", "note": "合成访视窗口（A3）与生命体征界值（A4）为占位假设，落地前须以真实方案与数据库结构替换。"},
+        {"code": "P3-观察项", "note": "项目工作空间未提供已有规则，无法做规则去重与冲突对账；后续补充材料后需重新对账。"},
+        {"code": "P3-观察项", "note": "本 run 注册应用为 ec.build@0.1.0，其临床角色要求未满足（见 roleDiagnosis）；本清单为运行输入指定的合成验证产出，不构成 ec.build 的构建交付。"}
+      ],
+      "limits": "输出为候选（candidate），需业务复核；不代表已在 EDC 实施或通过 UAT。全部内容为合成数据，不含真实业务数据。"
+    }
+  }
+}

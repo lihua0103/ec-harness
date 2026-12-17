@@ -2,6 +2,8 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+// Pin TMP/TEMP/TMPDIR to the D-drive test temp root for the spawned steps (bare-run helper).
+import { pinTestTmpEnv } from '../../../scripts/lib/test-temp-dir.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const [major, minor] = process.versions.node.split('.').map(Number);
@@ -18,7 +20,7 @@ for (const [label, args] of [
   ['Host/client bundle', ['build.mjs']],
 ]) {
   console.log(`\n== ${label} (${process.version}) ==`);
-  const result = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit', shell: false });
+  const result = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit', shell: false, env: pinTestTmpEnv(process.env) });
   if (result.error) console.error(result.error.message);
   if (result.error || result.status !== 0) process.exit(result.status ?? 1);
 }

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformStore } from '../src/store.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   launchExitEvidenceGet,
   launchExitEvidenceListByRun,
@@ -28,7 +28,7 @@ test('exit evidence round-trips with the three-state process tree column', () =>
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         launchExitEvidencePut(db, evidenceRecord('launch-exited', { processTreeExited: true }));
         launchExitEvidencePut(db, evidenceRecord('launch-running', {
@@ -47,7 +47,7 @@ test('exit evidence round-trips with the three-state process tree column', () =>
         }));
         assert.equal(launchExitEvidenceGet(db, 'launch-missing'), undefined);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -63,7 +63,7 @@ test('putting the same launch id overwrites the row instead of adding a second o
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         launchExitEvidencePut(db, evidenceRecord('launch-1', { processTreeExited: null, evidenceRef: null }));
         launchExitEvidencePut(db, evidenceRecord('launch-1', {
@@ -75,7 +75,7 @@ test('putting the same launch id overwrites the row instead of adding a second o
         }));
         assert.equal(db.prepare('SELECT COUNT(*) AS count FROM launch_exit_evidence').get()?.count, 1);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();
@@ -91,7 +91,7 @@ test('run listing returns only that run in observed_at order', () => {
   try {
     const store = new PlatformStore(path);
     try {
-      const db = new DatabaseSync(path, { allowExtension: false });
+      const db = store.db;
       try {
         launchExitEvidencePut(db, evidenceRecord('launch-b', {
           runId: 'run-2', observedAt: '2026-01-03T00:00:00.000Z',
@@ -107,7 +107,7 @@ test('run listing returns only that run in observed_at order', () => {
         );
         assert.deepEqual(launchExitEvidenceListByRun(db, 'run-missing'), []);
       } finally {
-        db.close();
+        
       }
     } finally {
       store.close();

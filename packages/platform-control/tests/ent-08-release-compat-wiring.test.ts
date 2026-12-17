@@ -2,9 +2,8 @@
  *  覆盖：窗内放行路径与既有行为一致（判定成功且落回执）；窗已过/已撤销被拒且原因可读、
  *  一行不写；查无登记窗同样被拒；不传 compatWindow 时保持既有逻辑不变。
  *  拒绝复用发布门禁既有码 RELEASE_POINTER_GATES_MISSING / RELEASE_POINTER_GATES_FAILED，不新造码。 */
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { PlatformError } from '../src/registry.js';
 import type { ReleaseTierConfig } from '../src/config-autonomy.js';
 import type { Scenario } from '../src/scenarios/scenario-schema.js';
@@ -12,6 +11,8 @@ import type { CompatWindowRecord, CompatWindowStatus } from '../src/enterprise/r
 import { applyAutonomySchema } from '../src/autonomy-schema.js';
 import { applyDecisionSchema } from '../src/decision-schema.js';
 import { createReleaseWiring, type ReleaseWiring } from '../src/wiring/release-wiring.js';
+import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
+import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
@@ -64,15 +65,15 @@ const windowOf = (
 const openWindow = windowOf('OPEN', '2026-12-09T00:00:00.000Z', '2026-12-12T00:00:00.000Z');
 
 /** 内存库 + 回执表与决策审计表；调用方负责 close。 */
-function fixture(): { db: DatabaseSync; wiring: ReleaseWiring } {
-  const db = new DatabaseSync(':memory:');
+function fixture(t: TestContext): { db: PgConnection; wiring: ReleaseWiring } {
+  const db = openFixtureDb(t);
   applyAutonomySchema(db);
   applyDecisionSchema(db);
   return { db, wiring: createReleaseWiring({ db }) };
 }
 
-test('兼容窗内放行路径不变：判定成功、回执照常落库', () => {
-  const { db, wiring } = fixture();
+test('兼容窗内放行路径不变：判定成功、回执照常落库', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const admitted = wiring.admit({
       config: developmentSynthetic, scenario: reviewedScenario, meta, target, compatWindow: openWindow,
@@ -82,12 +83,12 @@ test('兼容窗内放行路径不变：判定成功、回执照常落库', () =>
     assert.equal(admitted.receiptId, 'receipt-1');
     assert.equal(wiring.receipt('receipt-1')?.tier, 'A2');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('窗已过被拒：复用 GATES_FAILED 码，原因可读且不落回执', () => {
-  const { db, wiring } = fixture();
+test('窗已过被拒：复用 GATES_FAILED 码，原因可读且不落回执', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const expired = windowOf('OPEN', '2026-12-01T00:00:00.000Z', meta.decidedAt);
     assert.throws(
@@ -104,12 +105,12 @@ test('窗已过被拒：复用 GATES_FAILED 码，原因可读且不落回执', 
     );
     assert.equal(wiring.receipt('receipt-1'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('已撤销窗被拒：同样复用 GATES_FAILED 码', () => {
-  const { db, wiring } = fixture();
+test('已撤销窗被拒：同样复用 GATES_FAILED 码', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     const revoked = windowOf('REVOKED', '2026-12-09T00:00:00.000Z', '2026-12-12T00:00:00.000Z');
     assert.throws(
@@ -124,12 +125,12 @@ test('已撤销窗被拒：同样复用 GATES_FAILED 码', () => {
     );
     assert.equal(wiring.receipt('receipt-1'), undefined);
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });
 
-test('查无登记窗被拒：复用 GATES_MISSING 码；不传 compatWindow 时保持既有逻辑', () => {
-  const { db, wiring } = fixture();
+test('查无登记窗被拒：复用 GATES_MISSING 码；不传 compatWindow 时保持既有逻辑', (t) => {
+  const { db, wiring } = fixture(t);
   try {
     assert.throws(
       () => wiring.admit({
@@ -147,6 +148,6 @@ test('查无登记窗被拒：复用 GATES_MISSING 码；不传 compatWindow 时
     assert.equal(admitted.verdict.autoReleasable, true);
     assert.equal(wiring.receipt('receipt-1')?.receiptId, 'receipt-1');
   } finally {
-    db.close();
+    closeFixtureDb(db);
   }
 });

@@ -1,7 +1,7 @@
 /** 决策策略表（AUT-01）：场景 × 角色 × 动作 → 档位 A0–A3，按版本并存。
  *  与第 3 级的 decision_policies（作用域文档）不是同一张表：本表是逐条规则的行式存储，
  *  查询按 specificity（场景/角色精确优先）与版本取现役。DDL 风格与其它 schema 文件一致。 */
-import { DatabaseSync } from 'node:sqlite';
+import type { PgConnection } from '../pg/pg-connection.js';
 
 /** decision_policy 表的 DDL 原文（含一条查询索引），由 applyDecisionPolicySchema 执行。 */
 export const DECISION_POLICY_SCHEMA_DDL = `
@@ -22,6 +22,6 @@ export const DECISION_POLICY_SCHEMA_DDL = `
 `;
 
 /** 在事务内执行决策策略表的 CREATE TABLE IF NOT EXISTS 与查询索引。副作用：可能建表建索引。 */
-export function applyDecisionPolicySchema(db: DatabaseSync): void {
+export function applyDecisionPolicySchema(db: PgConnection): void {
   db.exec(DECISION_POLICY_SCHEMA_DDL);
 }

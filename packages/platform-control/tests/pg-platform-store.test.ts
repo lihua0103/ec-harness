@@ -1,25 +1,21 @@
-/** PgPlatformStore 合同测试：连真实 PostgreSQL（测试库 ecpgstore_test），覆盖 16 个方法里的核心用例。
- *  每个用例前重建库并应用 control-schema.sql；并发 claim / audit 用子进程制造真并发。 */
+/** PgPlatformStore 合同测试：连隔离实例的应用库（本例专属 schema，before 经统一夹具入口创建），
+ *  覆盖 16 个方法里的核心用例；并发 claim / audit 用子进程制造真并发（同一连接串带 options 落同例 schema）。 */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { openFixtureSchemaUrl } from './pg-fixture.js';
 import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import { PlatformError } from '../src/registry.js';
 import type { RunRecord } from '../src/store.js';
 
-const HOST = process.env.PG_TEST_HOST ?? 'localhost';
-const PORT = process.env.PG_TEST_PORT ?? '5432';
-const USER = process.env.PG_TEST_USER ?? 'postgres';
-const PASSWORD = process.env.PG_TEST_PASSWORD ?? '123456';
-const TEST_DB = 'ecpgstore_test';
-
-const connectionString = (database: string): string => `postgresql://${USER}:${PASSWORD}@${HOST}:${PORT}/${database}`;
-const DB_URL = connectionString(TEST_DB);
+/** 本例专属 schema 的连接串：文件级 before 经统一夹具入口创建（默认灌 control-schema.sql），
+ *  运行期不 DROP（隔离实例停止时统一回收）；主连接、第二连接与子进程用同一串（带 options 落同例 schema）。 */
+let DB_URL = '';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const BARRIER = { inputsSettled: false, descendantsDone: false, artifactsRegistered: false, cleanedUp: false };
@@ -48,22 +44,6 @@ const runRecord = (runId: string, appId: string, idempotencyKey?: string): RunRe
   updatedAt: NOW,
 });
 
-const resetDatabase = (): void => {
-  const admin = new PgConnection(connectionString('postgres'));
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
-    admin.exec(`CREATE DATABASE ${TEST_DB}`);
-  } finally {
-    admin.close();
-  }
-  const conn = new PgConnection(DB_URL);
-  try {
-    conn.exec(readFileSync(join(process.cwd(), 'pg/control-schema.sql'), 'utf8'));
-  } finally {
-    conn.close();
-  }
-};
-
 /** 同步小睡：测试主线程用（子进程真并发，主线程只需轮询）。 */
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms: number): void => { Atomics.wait(sleepBuffer, 0, 0, ms); };
@@ -76,14 +56,14 @@ const runChild = (scriptPath: string, args: string[]): Promise<{ stdout: string;
   });
 
 before(() => {
-  resetDatabase();
+  DB_URL = openFixtureSchemaUrl(undefined, 'platform-store');
   store = new PgPlatformStore(DB_URL);
   tmp = mkdtempSync(join(tmpdir(), 'pg-store-'));
 });
 
 after(() => {
   store?.close();
-  rmSync(tmp, { recursive: true, force: true });
+  if (tmp) rmSync(tmp, { recursive: true, force: true });
 });
 
 test('① 实例化成功：构造函数连库并可用', () => {
@@ -169,6 +149,7 @@ conn.close();
   const go = join(tmp, 'go');
   writeFileSync(claimer, `
 import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { PgPlatformStore } from ${JSON.stringify(SRC('pg-platform-store.js'))};
 const store = new PgPlatformStore(${JSON.stringify(DB_URL)});
 while (!existsSync(${JSON.stringify(go)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);

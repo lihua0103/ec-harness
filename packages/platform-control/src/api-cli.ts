@@ -11,14 +11,19 @@ import { LocalOperatorPolicy, type Principal } from './policy.js';
 import { devPrincipal } from './dev-accounts.js';
 import { startWorkbenchServer, type Authenticator } from './http.js';
 import { resolveIdentityAuthenticator } from '@ec-clinical/platform-identity';
+import { resolveEnterpriseIdentityConfig } from './identity/enterprise-identity-config.js';
 import { runDoctor } from './doctor.js';
-import type { AppReleaseDraft } from './store.js';
+import { facadePgUrlForStore, type AppReleaseDraft } from './store.js';
 import { readDeployment } from './deployment.js';
-import { defaultControlStorePath, resolveControlHome, resolveStorePath, type Config } from './config.js';
+import { defaultControlStorePath, resolveControlHome, resolveControlPgUrl, resolveStorePath, type Config } from './config.js';
 import { configureControlService, openControlStore, startControlRuntime, type ControlStoreWiring } from './bootstrap.js';
 import { TrainingLedger } from './training.js';
 import { createTrainingWiring } from './wiring/training-wiring.js';
+import { createIsolationEvidenceWiring } from './isolation/isolation-evidence-wiring.js';
+import { createPgConnectorStore } from './integration/connector-store.js';
 import { openCandidateProvenanceStore } from './delivery/candidate-provenance-store.js';
+import { PersistentMembershipChannel, TenantChannelStore } from './identity/tenant-channel.js';
+import { fetchDirectorySnapshot, readDirectorySnapshotFile, syncDirectoryMembership, type DirectorySnapshot } from './identity/directory-membership.js';
 
 const args = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
@@ -26,6 +31,40 @@ const arg = (name: string): string | undefined => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const flag = (name: string): boolean => args.includes(`--${name}`);
+
+/** IDN-03：企业项目目录成员/撤权通道装配。设置 EC_CLINICAL_MEMBERSHIP_DIRECTORY（文件路径或
+ *  http/https 地址）才装配：成员事件经 TenantChannelStore 落库并挂为控制面撤权通道；启动时
+ *  同步一次，之后按 EC_CLINICAL_MEMBERSHIP_SYNC_MS（缺省 5000，允许 1000–600000，越界用
+ *  缺省）定时重读并同步，定时器 unref() 不阻止进程退出。同步失败只向 log 写一行
+ *  membership-directory-sync-failed，不阻止启动。 */
+const attachMembershipDirectory = async (
+  service: PlatformControlService,
+  env: Record<string, string | undefined>,
+  log: (line: string) => void,
+): Promise<void> => {
+  const directory = env.EC_CLINICAL_MEMBERSHIP_DIRECTORY;
+  if (!directory) return;
+  const store = new TenantChannelStore(service.database);
+  const channel = new PersistentMembershipChannel(store);
+  service.setMembershipChannel(channel);
+  const syncOnce = async (): Promise<void> => {
+    const snapshot: DirectorySnapshot = /^https?:\/\//i.test(directory)
+      ? await fetchDirectorySnapshot(directory)
+      : readDirectorySnapshotFile(resolve(directory));
+    syncDirectoryMembership({ channel, snapshot, historyOf: (projectId, subjectId) => store.historyOf(projectId, subjectId) });
+  };
+  try {
+    await syncOnce();
+  } catch {
+    log('membership-directory-sync-failed');
+  }
+  const requested = Number(env.EC_CLINICAL_MEMBERSHIP_SYNC_MS);
+  const intervalMs = Number.isSafeInteger(requested) && requested >= 1000 && requested <= 600000 ? requested : 5000;
+  const timer = setInterval(() => {
+    void syncOnce().catch(() => log('membership-directory-sync-failed'));
+  }, intervalMs);
+  timer.unref();
+};
 
 const port = Number(arg('port') ?? process.env.PORT ?? 3083);
 if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
@@ -142,17 +181,38 @@ if (deploymentConfig.trainingLedgerPath) {
 // leave business side effects (reconciliation/dispatch) behind just because HTTP later refuses.
 // Enterprise verification requires a deployment-supplied verifier (trusted keys / replay /
 // revocation source) and a real directory (D03 §4.1, BLOCKED) — the JSON CLI path cannot
-// fabricate those, so enterprise refuses to start here rather than downgrade. Local review keeps
+// fabricate those, so enterprise refuses to start here rather than downgrade. IDN-02: the
+// deployment supplies audience / IdP base URL / revocation endpoint in `identity`; key discovery
+// runs at assembly, so an unreachable issuer or a missing endpoint refuses the start.
+// Local review keeps
 // the fixed principal as an explicit development double; enterprise mode has no implicit
 // fixed-principal fallback (D03 F11). Hosted entries that lack the identity dependency therefore
 // fail before any business initialization.
-type IdentityConfigInput = { mode?: 'local-operator' | 'enterprise'; developmentDouble?: boolean; testAdapter?: boolean };
+type IdentityConfigInput = {
+  mode?: 'local-operator' | 'enterprise';
+  developmentDouble?: boolean;
+  testAdapter?: boolean;
+  audience?: string;
+  idpUrl?: string;
+  issuerAllowlist?: readonly string[];
+  revocationUrl?: string;
+};
 const identityInput = (deploymentConfig as Record<string, unknown>).identity as IdentityConfigInput | undefined;
 let authenticate: Authenticator;
 let identityMode: 'local-operator' | 'enterprise';
 try {
   if (identityInput?.mode === 'enterprise') {
-    const resolved = resolveIdentityAuthenticator({ mode: 'enterprise' });
+    // Missing endpoints surface as '' and are rejected by the resolver (fail-closed config check).
+    // The module already runs top-level-await startup steps (workbench server, deployment read).
+    const enterprise = await resolveEnterpriseIdentityConfig({
+      audience: identityInput.audience ?? '',
+      idpUrl: identityInput.idpUrl ?? '',
+      revocationUrl: identityInput.revocationUrl ?? '',
+      ...(identityInput.issuerAllowlist !== undefined
+        ? { issuerAllowlist: identityInput.issuerAllowlist }
+        : {}),
+    });
+    const resolved = resolveIdentityAuthenticator(enterprise.runtime);
     authenticate = resolved.authenticate;
     identityMode = resolved.mode;
   } else {
@@ -226,9 +286,20 @@ service.setCandidateProvenanceStore(openCandidateProvenanceStore(service.databas
 configureControlService(service, deploymentConfig);
 // KT-0h：部署声明的受控文件清单接入；未声明时保持 null，每个 Run 如实记录 BOUNDARY_NOT_ENFORCED。
 service.setReadBoundary(deployment?.readBoundary ?? null);
+// IDN-03：企业项目目录成员/撤权通道。设置 EC_CLINICAL_MEMBERSHIP_DIRECTORY 才装配；目录不可达
+// 或快照不合法只记一行 stderr，启动继续（已落库事件保持可判定，下一轮同步补齐）。
+await attachMembershipDirectory(service, process.env, console.error);
 if (deployment) {
   for (const application of deployment.applications) service.registerApp(application, principal);
   service.seedModelCatalogFromDeployment(deployment.catalog, principal);
+}
+// 启动硬诊断：只读直查控制库两张核心表的行数——连错库 / 空库在启动行即可见，不靠事后排查。
+try {
+  const works = service.database.prepare('SELECT count(*)::int AS n FROM works').get()?.n;
+  const projects = service.database.prepare('SELECT count(*)::int AS n FROM projects').get()?.n;
+  console.log(`Control store rows: works=${works}, projects=${projects}`);
+} catch (error) {
+  console.error(`Control store row count failed: ${error instanceof Error ? error.message : 'UNKNOWN'}`);
 }
 // WP4: reconcile-before-schedule, identical to the bundle entry; scheduler-disabled or
 // worker-less configurations start zero dispatch loops.
@@ -261,6 +332,12 @@ const running = await startWorkbenchServer({
         authorize: (principal, action, resource) => policy.authorize(principal, action, resource),
       }),
     }),
+  // ISO-01/ISO-02：隔离取证接入。service.database（= store.db）在 SQLite 回落与 PG 注入两种
+  // 装配下都恒有值，与上方候选修订来源（openCandidateProvenanceStore(service.database)）同一
+  // 句柄；容器试点经它落库，拿不到 db 时装配函数返回 undefined，http 层如实拒绝。
+  isolationEvidence: createIsolationEvidenceWiring({ db: service.database }),
+  // ENT-07：集成连接器台账；SIEM 出口按台账裁决 kind 与获准目标；PG/SQLite 共用同一实现。
+  connectors: createPgConnectorStore(service.database),
   workspace: {
     name: process.env.PLATFORM_WORKSPACE_NAME ?? '本地工作区',
     note: identityMode === 'enterprise'
@@ -285,7 +362,17 @@ const running = await startWorkbenchServer({
   port,
 });
 
-console.log(`Workbench ready: ${running.url} (store: ${storePath}, app: ${appDir ?? 'api-only'})`);
+// 诊断：storePath 只是门面坐标，实际落库是派生 PG 库——启动行直接打印 host:port/database
+//（不含口令），连错库一眼可见；基址解析失败只如实标注，不阻止启动。
+const controlPgTarget = (() => {
+  try {
+    const url = new URL(facadePgUrlForStore(storePath, resolveControlPgUrl(deploymentConfig, process.env) ?? undefined));
+    return `${url.host}${url.pathname}`;
+  } catch {
+    return '(pg-target-unresolved)';
+  }
+})();
+console.log(`Workbench ready: ${running.url} (store: ${controlPgTarget}, app: ${appDir ?? 'api-only'})`);
 
 const shutdown = async () => {
   runtime.stop();

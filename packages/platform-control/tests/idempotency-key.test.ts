@@ -3,7 +3,7 @@
  *  用 store.db 断言幂等记录行数。全部合成数据/临时目录。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -220,5 +220,36 @@ test('HTTP POST /api/works：同键同体返原引用、同键异体 409', async
     await ctx.api.close();
     ctx.service.close();
     await rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test('HTTP POST workspaces：executionDirectory 落库，复开服务后读回一致', async () => {
+  const ctx = await httpSetup();
+  let reopened: PlatformControlService | undefined;
+  let closed = false;
+  const executionRoot = await mkdtemp(join(tmpdir(), 'platform-exec-dir-'));
+  try {
+    const project = ctx.service.createProject({ name: 'HTTP 执行目录项目' }, operator);
+    const executionDirectory = join(executionRoot, 'exec-host');
+    await mkdir(executionDirectory, { recursive: true });
+    const create = await post(ctx.api, `/api/projects/${project.projectId}/workspaces`, {
+      name: 'HTTP 工作空间', directory: executionRoot, executionDirectory,
+    });
+    assert.equal(create.status, 201);
+    assert.equal(create.body.executionDirectory, await realpath(executionDirectory), '响应应返回规范化的执行主机路径');
+    await ctx.api.close();
+    ctx.service.close();
+    closed = true;
+    reopened = new PlatformControlService(join(ctx.root, 'control.sqlite'));
+    const record = reopened.projectWorkspaces(project.projectId, operator)[0];
+    assert.equal(record.executionDirectory, create.body.executionDirectory, '复开后读回的 executionDirectory 应一致');
+  } finally {
+    if (!closed) {
+      await ctx.api.close();
+      ctx.service.close();
+    }
+    reopened?.close();
+    await rm(ctx.root, { recursive: true, force: true });
+    await rm(executionRoot, { recursive: true, force: true });
   }
 });

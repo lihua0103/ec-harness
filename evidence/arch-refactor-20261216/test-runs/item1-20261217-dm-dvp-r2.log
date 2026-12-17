@@ -1,0 +1,59 @@
+[isolated-pg] run=cf120703e2b4 datadir=D:\ec-isolated-pg\run-cf120703e2b4\data port=32350
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+[pg-schema-reap] db=ec_clinical_test owners=0 dead=0 dropped=0 failed=0 skipped=0
+✔ dm-dvp mounts with the platform knowledge bundle and no dm-listing package (32363.4534ms)
+✔ dm-dvp source and package metadata contain no dm-listing dependency (94.8491ms)
+✔ F1 学习全链（PG）：semantics 开案→提案（含反例）→独立验证→激活→采用门→绑定→检索采用→使用账→撤回 (21075.0234ms)
+✖ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (3896.9986ms)
+✖ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (4346.111ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 3
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34245.254
+
+✖ failing tests:
+
+test at tests\template-registry-migration.test.ts:58:1
+✖ H02-02：模板字节经通用资产引用逐字读回，坏摘要注册拒绝不入库，公共 schema 无模板 BLOB 表 (3896.9986ms)
+  Error: syntax error at or near "\"
+      at toBridgeError (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-sync-bridge.ts:40:17)
+      at SyncBridge.call (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-sync-bridge.ts:109:23)
+      at PgConnection.callBridge (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:162:34)
+      at PgConnection.exec (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:338:10)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:314:49)
+      at openScratchService (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:41:29)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:61:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.start (node:internal/test_runner/test:1292:17) {
+    code: '42601',
+    constraint: undefined,
+    detail: undefined
+  }
+
+test at tests\template-registry-migration.test.ts:98:1
+✖ H02-02：新库不创建 dvp_templates（公共 schema 无模板 BLOB 表，只建通用 knowledge_assets） (4346.111ms)
+  Error: syntax error at or near "\"
+      at toBridgeError (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-sync-bridge.ts:40:17)
+      at SyncBridge.call (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-sync-bridge.ts:109:23)
+      at PgConnection.callBridge (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:162:34)
+      at PgConnection.exec (D:\project\company\ec-clinical-dsh\packages\platform-control\src\pg\pg-connection.ts:338:10)
+      at createFixtureDatabase (D:\project\company\ec-clinical-dsh\packages\platform-control\tests\pg-fixture.ts:314:49)
+      at openScratchService (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:41:29)
+      at TestContext.<anonymous> (D:\project\company\ec-clinical-dsh\plugins\dm-dvp\tests\template-registry-migration.test.ts:99:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18) {
+    code: '42601',
+    constraint: undefined,
+    detail: undefined
+  }
+[pg-budget] databases=5 growthBytes=77799424 reclaimed=0 failed=0
+[isolated-pg] host lease released run=cf120703e2b4
+[isolated-pg] cleanup outcome=removed run=cf120703e2b4

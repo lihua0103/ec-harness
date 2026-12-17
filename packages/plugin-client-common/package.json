@@ -1,0 +1,31 @@
+{
+  "name": "@ec-clinical/plugin-client-common",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "types": "./lib/entry-visibility.d.ts",
+      "import": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib"
+  ],
+  "description": "Shared pure client-side rules for business plugins; no plugin, platform or model-provider dependency.",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm run build && node ../../scripts/lib/run-tests-with-d-tmp.mjs tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.13",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "storePath": "D:\\ec-isolated-pg\\run-538363d589f9\\tmp\\dsh-run-live-LnVt88\\deployment\\knowledge\\knowledge.sqlite",
+  "port": 4310,
+  "host": "127.0.0.1",
+  "token": "env:DSH_KNOWLEDGE_HTTP_TOKEN",
+  "enforceReleasePolicy": true,
+  "releasePolicyFile": "D:\\ec-isolated-pg\\run-538363d589f9\\tmp\\dsh-run-live-LnVt88\\deployment\\release-policy.json",
+  "releasePolicyDigest": "b33ed976800d4ed4dbfe9b40827d1492a23f5025dafa9ecf23d8d5dd901ed0b5"
+}

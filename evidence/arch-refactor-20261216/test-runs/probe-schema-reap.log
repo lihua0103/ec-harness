@@ -1,0 +1,8 @@
+[isolated-pg] run=55bd03b1d88b datadir=D:\ec-isolated-pg\run-55bd03b1d88b\data port=40363
+[isolated-pg] command timeout 1800000
+[pg-budget] databases=1 growthBytes=0 reclaimed=0 failed=0
+[pg-schema-reap] owners=0 dead=0 dropped=0 failed=0
+[pg-schema-reap] owners=0 dead=0 dropped=0 failed=0
+[pg-budget] databases=1 growthBytes=8192 reclaimed=0 failed=0
+[isolated-pg] host lease released run=55bd03b1d88b
+[isolated-pg] cleanup outcome=removed run=55bd03b1d88b
