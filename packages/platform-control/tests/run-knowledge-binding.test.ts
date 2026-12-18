@@ -77,7 +77,7 @@ interface Ctx {
 
 const setup = async (
   policy: 'service' | 'development-double' | 'unconfigured',
-  options: { binder?: RunKnowledgeBinder } = {},
+  options: { binder?: RunKnowledgeBinder; appId?: string } = {},
 ): Promise<Ctx> => {
   const root = await mkdtemp(join(tmpdir(), 'platform-d14-knowledge-'));
   const knowledge = new KnowledgeService(join(root, 'knowledge.sqlite'));
@@ -92,9 +92,10 @@ const setup = async (
     delegation: { subject: 'operator-1', kind: 'operator' },
   });
   if (options.binder) service.setKnowledgeBinder(options.binder);
-  service.registerApp(knowledgeDraft(), operator);
-  service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
-  const work = service.createWork({ projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 'D14' }, operator);
+  const appId = options.appId ?? 'kn-app';
+  service.registerApp(knowledgeDraft(appId), operator);
+  service.setDefaultRelease(appId, '1.0.0', { expectedRevision: null }, operator);
+  const work = service.createWork({ projectId: 'SYN-001', appId, appVersion: '1.0.0', title: 'D14' }, operator);
   return { root, service, knowledge, workId: work.workId };
 };
 
@@ -347,7 +348,7 @@ test('KT-0e: an explicit development-double choice is not overridden by the in-p
 /** service 策略 + 生产绑定器（bootstrap 的 knowledgeServiceBinder）+ 企业范围：场景断言经
  *  权威侧 getBinding 读真实绑定 scope（Run 记录体的知识投影不含 scope，权威态才是绑定范围）。 */
 const scenarioCtx = async (): Promise<Ctx> => {
-  const ctx = await setup('service');
+  const ctx = await setup('service', { appId: 'ec.dvp' });
   ctx.service.setKnowledgeScope({ mode: 'enterprise', orgId: 'acme', region: 'eu' });
   ctx.service.setKnowledgeBinder(knowledgeServiceBinder(ctx.knowledge));
   return ctx;
@@ -363,6 +364,18 @@ const authorityScopeOf = (
   principal: KnowledgePrincipal,
   bindId: string,
 ): { scenario?: string } => knowledge.getBinding(principal, { bindId }).scope;
+
+test('D14/D20: a cross-app declaration cannot enqueue a knowledge command', async () => {
+  const ctx = await setup('service');
+  try {
+    assert.throws(() => ctx.service.createWorkRun(ctx.workId, {}, operator, { scenario: 'dvp.produce' }),
+      isPlatformError('SCENARIO_INVALID'));
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).done, 0);
+    assert.equal(ctx.service.runsForWork(ctx.workId, 0, 10, operator).total, 0);
+  } finally {
+    await teardown(ctx);
+  }
+});
 
 test('D14/D20: a declared scenario scopes the authoritative binding like the frozen Run fact', async () => {
   const ctx = await scenarioCtx();

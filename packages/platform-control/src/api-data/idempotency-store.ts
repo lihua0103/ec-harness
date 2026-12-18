@@ -48,7 +48,7 @@ const ensured = new WeakSet<PgConnection>();
 /** 存量库补表：已宣称第 7 级的库不再重跑 base 步，首次用到本表时补一次（CREATE TABLE IF NOT EXISTS
  *  幂等，进程内每连接只尝试一次）。副作用：可能建表。 */
 function ensureSchema(db: PgConnection): void {
-  if (ensured.has(db)) return;
+  if (db.migratedControlSchema || ensured.has(db)) return;
   db.exec(IDEMPOTENCY_SCHEMA_DDL);
   ensured.add(db);
 }

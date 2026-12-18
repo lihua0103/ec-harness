@@ -5,7 +5,7 @@
  *  source_event/proposal 列保持 TEXT 原字节，读时 JSON.parse（ADR-0007 D7）。
  */
 import type { LearningCaseProposal, LearningCaseRecord, LearningCaseStatus } from '../../learning.js';
-import { canonical } from '../../schema.js';
+import { canonical, digest } from '../../schema.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
 
 function decodeCase(row: PgRow): LearningCaseRecord {
@@ -58,14 +58,17 @@ export function learningCaseByEventKey(
   return row ? decodeCase(row) : undefined;
 }
 
-/** 按知识条目反查个案（store.ts learningCaseByKnowledgeId 同契约）：SQLite 口用 json_extract，
- *  PG 侧 proposal 保持 TEXT 原字节（ADR-0007 D7），用 canonical JSON 的键值子串先收窄再精确比对。 */
-export function learningCaseByKnowledgeId(conn: PgKnowledgeConn, knowledgeId: string): LearningCaseRecord | undefined {
-  for (const row of conn.query('SELECT * FROM learning_cases WHERE proposal LIKE ?', [`%"knowledgeId":"${knowledgeId}"%`])) {
-    const record = decodeCase(row);
-    if (record.proposal?.knowledgeId === knowledgeId) return record;
-  }
-  return undefined;
+/** 审核按租户和完整 JSON 字段反查，避免同名知识串案。重复来源不能任选一条作裁决。 */
+export function learningCaseByKnowledgeId(
+  conn: PgKnowledgeConn, knowledgeId: string, tenant?: { orgId: string; region: string },
+): LearningCaseRecord | undefined {
+  const rows = conn.query(
+    "SELECT * FROM learning_cases WHERE proposal IS NOT NULL AND (proposal::jsonb ->> 'knowledgeId')=?" +
+      (tenant ? ' AND org_id=? AND region=?' : '') + ' LIMIT 2',
+    tenant ? [knowledgeId, tenant.orgId, tenant.region] : [knowledgeId],
+  );
+  if (rows.length > 1) throw new Error('KNOWLEDGE_REVIEW_NOT_ALLOWED');
+  return rows[0] ? decodeCase(rows[0]) : undefined;
 }
 
 /** 推进个案状态（自带事务，可被外层事务嵌套为 SAVEPOINT）；未给 proposal 时保留原提案。 */
@@ -74,16 +77,43 @@ export function learningCaseUpdateStatus(
   caseId: string,
   status: LearningCaseStatus,
   proposal?: LearningCaseProposal,
+  decision?: import('../../learning.js').LearningDisposition,
 ): LearningCaseRecord {
   return conn.transaction(() => {
     const existing = learningCaseGet(conn, caseId);
     if (!existing) throw new Error('LEARNING_CASE_NOT_FOUND');
-    conn.execute('UPDATE learning_cases SET status=?, proposal=?, updated_at=? WHERE case_id=?', [
+    // 防止处置操作回写已经提案的个案，或两条提案同时覆盖同一个案。
+    if (existing.status === 'PROPOSED') throw new Error('LEARNING_CASE_ALREADY_PROPOSED');
+    if (status === 'PROPOSED' && (existing.status !== 'PENDING' || !proposal))
+      throw new Error('LEARNING_CASE_NOT_OPEN');
+    if (decision && decision.expectedUpdatedAt !== existing.updatedAt) throw new Error('LEARNING_CASE_STALE');
+    // 同一毫秒的先后处置也必须有不同的版本，避免状态往返后旧请求再次满足 CAS。
+    const previous = Date.parse(existing.updatedAt);
+    const now = new Date(Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0)).toISOString();
+    const affected = conn.execute('UPDATE learning_cases SET status=?, proposal=?, updated_at=? WHERE case_id=? AND status=? AND updated_at=?', [
       status,
       proposal ? canonical(proposal) : existing.proposal ? canonical(existing.proposal) : null,
-      new Date().toISOString(),
+      now,
       caseId,
+      existing.status,
+      existing.updatedAt,
     ]);
+    if (affected !== 1) throw new Error('LEARNING_CASE_STALE');
+    if (status !== 'PROPOSED') {
+      if (!decision || !decision.actorId.trim() ||
+          ((status === 'CONFLICT' || existing.status === 'CONFLICT' || status === 'PENDING') && !decision.reason?.trim()))
+        throw new Error('LEARNING_DISPOSITION_INVALID');
+      const code = status === 'CONFLICT' ? 'CONFLICT_REPORTED' :
+        existing.status === 'CONFLICT' ? 'CONFLICT_RESOLVED' : status === 'PENDING' ? 'REOPENED' : 'NOT_REUSABLE';
+      const count = conn.execute(
+        'INSERT INTO learning_case_decisions(decision_id,org_id,region,plugin_id,project_id,case_id,previous_status,next_status,' +
+        'expected_updated_at,decided_at,actor_id,actor_kind,source_digest,reason_code,decision_reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [digest([caseId, existing.updatedAt]), existing.orgId, existing.region, existing.pluginId, existing.projectId ?? null,
+         caseId, existing.status, status, existing.updatedAt, now, decision.actorId, decision.actorKind,
+         digest(existing.sourceEvent), code, decision.reason ?? null],
+      );
+      if (count !== 1) throw new Error('LEARNING_DECISION_NOT_RECORDED');
+    }
     return learningCaseGet(conn, caseId)!;
   });
 }

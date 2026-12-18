@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-skill';
 import type {} from '@deepseek-ai/dsh-user-questions';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import type {} from '@ec-clinical/platform-knowledge/cordis';
+import { isClinicalConsumer } from '@ec-clinical/platform-knowledge/cordis';
 import { EdcBuildError, errorCodeOf } from './errors.js';
 import { decodeInput } from './input.js';
 import { parseMatrix } from './model/matrix.js';
@@ -17,6 +17,7 @@ import { benchmark } from './kernel/benchmark.js';
 import { droppedRows } from './kernel/ops.js';
 import { edcBuildAdapterFor } from './edc/registry.js';
 import { edcBuildSeeds, EDC_BUILD_PLUGIN_ID, EDC_BUILD_SEED_VERSION } from './knowledge-seeds.js';
+import { reviewMethods, reviewConsumerMethods } from './review-methods.js';
 import { edcBuildValidatorSuites } from './knowledge-validators.js';
 
 export const name = 'ec-clinical-edc-build';
@@ -65,30 +66,40 @@ function parseJsonObjectParam(value: string | undefined, invalidCode: string): R
 /** Platform knowledge is installed independently; EDC Build does not own/close its service. */
 export function apply(ctx: Context): void {
   const knowledge = ctx.clinicalKnowledge;
-  // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
-  ctx.effect(() =>
-    knowledge.registerAgentManifest(
-      JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
-    ),
-  );
-  // Activation requires an installed suite; model JSON cannot register or replace validators.
-  for (const suite of edcBuildValidatorSuites) ctx.effect(() => knowledge.registerValidator(EDC_BUILD_PLUGIN_ID, suite));
-  // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
-  // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
-  // builds its own checker. Without an installed checker importSeeds fails closed
-  // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
-  // plus ordinary tools keep working.
-  let seedState: { version: string; result: unknown } | { version: string; error: string };
-  try {
-    seedState = {
-      version: EDC_BUILD_SEED_VERSION,
-      result: knowledge.importSeeds(EDC_BUILD_PLUGIN_ID, EDC_BUILD_SEED_VERSION, edcBuildSeeds),
-    };
-  } catch (error) {
-    seedState = { version: EDC_BUILD_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+  const consumer = isClinicalConsumer(knowledge, EDC_BUILD_PLUGIN_ID);
+  let seedState: { version: string; result: unknown } | { version: string; error: string } | { version: string; status: 'NOT_APPLICABLE' };
+  if (consumer) {
+    seedState = { version: EDC_BUILD_SEED_VERSION, status: 'NOT_APPLICABLE' };
+  } else {
+    // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
+    ctx.effect(() =>
+      knowledge.registerAgentManifest(
+        JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
+      ),
+    );
+    // Activation requires an installed suite; model JSON cannot register or replace validators.
+    for (const suite of edcBuildValidatorSuites) ctx.effect(() => knowledge.registerValidator(EDC_BUILD_PLUGIN_ID, suite));
+    // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
+    // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
+    // builds its own checker. Without an installed checker importSeeds fails closed
+    // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
+    // plus ordinary tools keep working.
+    try {
+      seedState = {
+        version: EDC_BUILD_SEED_VERSION,
+        result: knowledge.importSeeds(EDC_BUILD_PLUGIN_ID, EDC_BUILD_SEED_VERSION, edcBuildSeeds),
+      };
+    } catch (error) {
+      seedState = { version: EDC_BUILD_SEED_VERSION, error: error instanceof Error && /^KNOWLEDGE_[A-Z_]+$/.test(error.message)
+        ? error.message : 'KNOWLEDGE_IMPORT_UNAVAILABLE' };
+    }
   }
   // 种子导入状态随每个工具结果回传（含失败原因），不再静默丢弃。
-  const knowledgeState = () => ({ seeds: seedState });
+  const knowledgeState = async (task: 'compile' | 'reconcile' | 'benchmark', family: string) => ({
+    seeds: seedState,
+    review: consumer ? await reviewConsumerMethods(knowledge.review, task, family)
+      : reviewMethods(() => ctx.get?.('clinicalWorkerKnowledge'), task, family),
+  });
   const output = {
     schema: {
       type: 'object' as const,
@@ -192,7 +203,7 @@ export function apply(ctx: Context): void {
             counts: { matrixRows: matrix.rows.length, rulings: rulingsValue === undefined ? 0 : (rulingsValue as unknown[]).length },
             notes: spec.notes ?? [],
             parseNotes: reference.parseNotes ?? [],
-            knowledge: knowledgeState(),
+            knowledge: await knowledgeState('compile', adapter.familyId),
           };
           // 产物超阈值不内联：返回摘要与定位码，不撑爆上下文。
           if (alsBase64.length > MAX_OUTPUT_BASE64) {
@@ -287,7 +298,7 @@ export function apply(ctx: Context): void {
             notCompared: result.notCompared,
             rowsDetail,
             parseNotes: { actual: actual.parseNotes ?? [], reference: reference?.parseNotes ?? [] },
-            knowledge: knowledgeState(),
+            knowledge: await knowledgeState('reconcile', adapter.familyId),
             ...(!referenceProvided ? { notice: '未提供参考库：整表迁移行按产物自比，无法发现属性漂移。' } : {}),
             ...(result.rowsDetail.length > rowsDetail.length ? { notice2: `差异明细超 1000 行，仅返回前 1000 行（共 ${result.rowsDetail.length} 行）。` } : {}),
           };
@@ -323,7 +334,7 @@ export function apply(ctx: Context): void {
             dimensions: result.dimensions,
             residuals: result.residuals,
             parseNotes: { current: current.parseNotes ?? [], baseline: baseline.parseNotes ?? [] },
-            knowledge: knowledgeState(),
+            knowledge: await knowledgeState('benchmark', adapter.familyId),
           };
         });
       },

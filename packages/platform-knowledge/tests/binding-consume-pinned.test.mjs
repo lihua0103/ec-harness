@@ -333,3 +333,56 @@ test('同一 profile 已有本地活库服务时，固定消费显式冲突失�
     /KNOWLEDGE_CONSUME_CONFLICT_LOCAL_SERVICE/,
   );
 });
+test('G03 中心检索和受信岗位引用，未命中、错岗位和过时版本不得写账', async () => {
+  const { createPinnedCitationAuthority } = await import('../src/cordis.ts');
+  const { writeFileSync } = await import('node:fs');
+  const center = await setupCenter();
+  try {
+    const response = await center.call('/binding/bind', center.bindBody());
+    assert.equal(response.status, 200);
+    const bind = response.payload.result;
+    const { bindId, bindDigest, bindingEpoch, snapshot } = bind;
+    const { snapshotDigest, records } = snapshot;
+    const runId = 'run-fixed';
+    const actorId = 'worker:reviewer';
+    const roleId = 'clinical.qc';
+    const grant = { ...context, runId, actorId, roleId, bindId, bindDigest, bindingEpoch };
+    let approved = grant;
+    const authorize = createPinnedCitationAuthority(center.service, id => id === runId ? approved : undefined);
+    const input = { runId, bindId, bindDigest, bindingEpoch, snapshotDigest, pluginId: context.pluginId, refs: records };
+    await assert.rejects(authorize(input), /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
+    center.service.setRunBindingResolver(id => id === runId ? { bindId, bindDigest, bindingEpoch, snapshotDigest, context } : undefined);
+    const path = join(center.root, 'job.json');
+    writeFileSync(path, JSON.stringify({ runId, context, bindId, bindDigest, bindingEpoch, snapshotDigest, records,
+      expiresAt: new Date(Date.now()+60000).toISOString() }));
+    const tools = new Map();
+    const ports = new Map([['clinicalPinnedCitationAuthority', authorize]]);
+    apply({ get: k => ports.get(k), provide: (k,v) => ports.set(k,v), tools: { register: tool => tools.set(tool.name, tool) } },
+      { runBindingFile:path, consume: { baseUrl:'http://127.0.0.1:' + center.port, token:'svc-token',
+        knowledgePluginId:context.pluginId, principal:{actorId,orgId:context.orgId,region:context.region} } });
+    const cite = async extra => JSON.parse(await tools.get('platform_knowledge_cite').execute({
+      runId, refsJson: JSON.stringify(records), ...extra,
+    }, {}));
+    assert.equal((await cite()).ok, false);
+    const result = await ports.get('clinicalKnowledge').searchPinnedForRun(context,runId,{states:['ACTIVE']});
+    assert.equal(result.items[0].knowledgeId, records[0].knowledgeId);
+    for (const patch of [{ roleId:'demo' }, { bindingEpoch:bindingEpoch+1 }, { projectId:'foreign' }]) {
+      approved = { ...grant, ...patch };
+      assert.equal((await cite()).ok, false);
+    }
+    approved = grant;
+    assert.equal((await cite({roleId:'clinical.qc'})).ok, false);
+    assert.equal((await cite({refsJson:JSON.stringify([{...records[0],revision:999}])})).ok, false);
+    assert.equal(center.service.citations(context,runId).length,0);
+    for (let attempt=0; attempt<2; attempt++) assert.deepEqual(await cite(), {ok:true,recorded:records});
+    for (const patch of [{ actorId:'other-reviewer' }, { roleId:'clinical.dm' }]) {
+      approved = { ...grant, ...patch };
+      assert.equal((await cite()).ok, false);
+    }
+    const citations = center.service.citations(context,runId);
+    assert.equal(citations.length,1);
+    assert.equal(citations[0].citedBy,actorId);
+    const facts = center.service.store.usageFactsFor(runId).filter(row => row.kind==='CITED');
+    assert.deepEqual(facts.map(row => row.roleId),[roleId]);
+  } finally { center.teardown(); }
+});

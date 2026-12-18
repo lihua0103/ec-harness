@@ -12,8 +12,12 @@ export function recentEvents(
   id: string,
   offset: number,
   limit: number,
+  namespace?: { orgId: string; region: string },
 ): Array<{ sequence: number; id: string; revision: number; operation: string; details: unknown; createdAt: string }> {
-  return conn.query('SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?', [id, limit, offset]).map((row) => ({
+  const rows = namespace
+    ? conn.query('SELECT * FROM knowledge_events WHERE id=? AND org_id=? AND region=? ORDER BY sequence DESC LIMIT ? OFFSET ?', [id, namespace.orgId, namespace.region, limit, offset])
+    : conn.query('SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?', [id, limit, offset]);
+  return rows.map((row) => ({
     sequence: Number(row.sequence),
     id: String(row.id),
     revision: Number(row.revision),

@@ -16,6 +16,7 @@ import type {
   RoleEvaluationSetRecord,
 } from './role-evaluation-store.js';
 import { PlatformError } from '../registry.js';
+import { promotionEvidence, publicVerdict, recheckPromotion, type ScoreWitnessSource } from './promotion-evidence.js';
 
 /** 服务依赖：集合与运行记录的读写端口、训练/开发看过的用例清单、时钟。 */
 export interface RoleEvaluationServiceDeps {
@@ -29,7 +30,8 @@ export interface RoleEvaluationServiceDeps {
   markLocked(record: RoleEvaluationSetRecord, expectedRevision: number): void;
   runInsert(record: RoleEvaluationRunRecord): void;
   runListFor(setId: string): RoleEvaluationRunRecord[];
-  /** 训练/开发看过的用例 ID 清单，用于拦截留出集泄漏；未提供视为没看过任何用例。 */
+  /** 训练/开发看过的用例 ID 清单，用于拦截留出集泄漏；生产缺失即拒绝，非生产沿用空清单。 */
+  scoreWitness?: ScoreWitnessSource;
   seenCaseIds?(roleId: string, scenarioId: string): readonly string[];
   now(): string;
 }
@@ -125,7 +127,7 @@ function requireRate(value: unknown, field: string): number {
 
 /** 取一个正整数入参；越界抛 ROLE_EVALUATION_INPUT_INVALID。 */
 function requireCount(value: unknown, field: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
     throw invalid(`${field} 必须是正整数`);
   }
   return value;
@@ -175,9 +177,27 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
     return record;
   };
 
-  /** 冻结/更新时统一的条目校验口径。 */
-  const seenOf = (record: RoleEvaluationSetRecord): readonly string[] =>
-    deps.seenCaseIds?.(record.roleId, record.scenarioId) ?? [];
+  /** 清单来自可信宿主，每次重新读取。只有未接入才沿用旧逻辑；查询失败不得当作零暴露。 */
+  const seenOf = (record: RoleEvaluationSetRecord): readonly string[] => {
+    if (deps.seenCaseIds === undefined) {
+      if (process.env.NODE_ENV === 'production') throw new PlatformError('ROLE_EVALUATION_SEEN_CASES_UNAVAILABLE');
+      return [];
+    }
+    try {
+      const source: unknown = deps.seenCaseIds(record.roleId, record.scenarioId);
+      // JS 宿主误接异步源时，拒绝本次判定，并消费可能的异步拒绝以免进程退出。
+      if (source instanceof Promise) void source.catch(() => undefined);
+      if (Array.isArray(source)) {
+        const ids = Array.from(source);
+        if (ids.every(id => typeof id === 'string' && id.length > 0 && id.trim() === id && !id.includes('\0'))) {
+          return ids;
+        }
+      }
+    } catch {
+      // 外部来源的错误细节不写入评测记录或 HTTP 响应。
+    }
+    throw new PlatformError('ROLE_EVALUATION_SEEN_CASES_UNAVAILABLE');
+  };
 
   /** 最近一次评测结论：只认当前修订且当前 state 为 LOCKED；当前修订是 DRAFT、无集合或无记录
    *  时返回 undefined。旧修订的运行记录靠 set_revision 留在库里，不参与当前判定。 */
@@ -187,30 +207,43 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
       requireText(scenarioId, 'scenarioId'),
     );
     if (record === undefined || record.state !== 'LOCKED') return undefined;
+    // 冻结后发现留出污染或旧集合结构无效，历史通过记录不得继续放行。
+    const current = toEvaluationSet(record, record.entries);
+    const seenCaseIds = seenOf(record);
+    const validation = validateEvaluationSet(current, { seenCaseIds });
+    if (!validation.ok) return validation;
     const runs = deps.runListFor(record.setId).filter((run) => run.setRevision === record.revision);
     const latest = runs[runs.length - 1];
-    return latest === undefined ? undefined : (JSON.parse(latest.verdict) as PromotionVerdict);
+    if (!latest) return undefined;
+    return process.env.NODE_ENV === 'production'
+      ? recheckPromotion(record, current, latest, seenCaseIds, deps.scoreWitness)
+      : publicVerdict(latest.verdict);
   };
 
-  /** 写一条运行记录；verdict 原样存，失败结论不带通过率/样本数时两列留 null。 */
+  /** 写一条运行记录。生产通过记录带逐臂复算证据，失败结论的通过率和样本数留空。 */
   const recordRun = (
     record: RoleEvaluationSetRecord,
     verdict: PromotionVerdict,
+    runs: readonly EvaluationRun[],
     actor: string,
     now: string,
-  ): void => {
+  ): PromotionVerdict => {
+    const identity = { runId: randomUUID(), actor, createdAt: now };
+    const requireProof = process.env.NODE_ENV === 'production' && verdict.ok;
+    const evidence = requireProof ? promotionEvidence(record, identity, runs, deps.scoreWitness) : undefined;
+    const checked: PromotionVerdict = requireProof && !evidence
+      ? { ok: false, code: 'EVALUATION_EVIDENCE_REQUIRED' } : verdict;
     deps.runInsert({
-      runId: randomUUID(),
+      ...identity,
       setId: record.setId,
       setRevision: record.revision,
       roleId: record.roleId,
       scenarioId: record.scenarioId,
-      samples: verdict.ok ? verdict.samples : null,
-      passRate: verdict.ok ? verdict.passRate : null,
-      verdict: JSON.stringify(verdict),
-      actor,
-      createdAt: now,
+      samples: checked.ok ? checked.samples : null,
+      passRate: checked.ok ? checked.passRate : null,
+      verdict: JSON.stringify(evidence ? { ...checked, evidence } : checked),
     });
+    return checked;
   };
 
   /** 对外视图的唯一产出点：剥掉 scoringKeyRef，只留摘要与存在性。写方法也走这里。 */
@@ -337,7 +370,12 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
       requireText(actor, 'actor');
       const record = mustGet(setId);
       // 已冻结的集合再冻结是幂等的：原样返回，不抬修订号、不改时间戳，也不校验 expectedRevision。
-      if (record.state === 'LOCKED') return publicOf(record);
+      if (record.state === 'LOCKED') {
+        if (process.env.NODE_ENV === 'production' || deps.seenCaseIds !== undefined) {
+          assertEntriesValid(toEvaluationSet(record, record.entries), seenOf(record));
+        }
+        return publicOf(record);
+      }
       const expected = requireCount(expectedRevision, 'expectedRevision');
       if (record.revision !== expected) {
         throw new PlatformError(
@@ -370,11 +408,11 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
       const verdict = evaluatePromotion({
         set: toEvaluationSet(record, record.entries),
         runs,
+        seenCaseIds: seenOf(record),
         minPassRate: record.minPassRate,
         minSamples: record.minSamples,
       });
-      recordRun(record, verdict, by, deps.now());
-      return verdict;
+      return recordRun(record, verdict, runs, by, deps.now());
     },
 
     latestVerdict(roleId, scenarioId) {

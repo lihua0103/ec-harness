@@ -201,6 +201,10 @@ export class RunScheduler {
       // R2 撤回水位对账拍：补写权威已撤回但本地缺水位的发布撤回水位（幂等）；单拍失败不阻断后面的拍。
       try {
         const reconciled = await this.service.reconcileReleaseWithdrawals(this.principal);
+        if (reconciled.pending > 0) {
+          metrics.counter('platform_release_withdrawal_pending_tick');
+          logger.warn('scheduler.release_withdrawal_pending', { pending: reconciled.pending });
+        }
         if (reconciled.reconciled > 0 || reconciled.backfilled > 0) {
           metrics.counter(
             'platform_scheduler_tick_release_withdrawal_reconcile',

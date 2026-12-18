@@ -8,14 +8,13 @@ import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rebuildSteps } from './lib/rebuild/steps.mjs';
-import { runStep, directoryDigest } from './lib/rebuild/run.mjs';
-import { buildRecord, writeRecord, readUpstreamPorcelain } from './lib/rebuild/record.mjs';
+import { executeSteps, isUpstreamStep } from './lib/rebuild/run.mjs';
+import { buildRecord, writeRecord } from './lib/rebuild/record.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const recordFile = join(repoRoot, 'evidence', 'wp-01', 'rebuild-record.json');
 const toPosix = (value) => value.split(/[\\/]/).join('/');
 const displayCwd = (step) => toPosix(relative(repoRoot, step.cwd)) || '.';
-const isUpstreamStep = (step) => step.id.startsWith('upstream:');
 
 // 打印步骤表：每行一条步骤（序号、id、cwd、命令或跳过原因、超时、产物目录），末尾给汇总行。
 function printPlan(steps) {
@@ -28,63 +27,7 @@ function printPlan(steps) {
   console.log(`共 ${steps.length} 条步骤：执行 ${executable}，跳过 ${steps.length - executable}。`);
 }
 
-// 执行一条已声明步骤并装配记录条目：产物摘要只对本仓库单元计算（上游目录运行期只允许
-// git 观测与两条构建命令，其 outputs 按 meta.upstreamOutputsDigestPolicy 记为 declared-only）。
-function runRecordedStep(step, upstreamRoot) {
-  const outcome = runStep(step);
-  const entry = {
-    id: step.id,
-    command: step.command.join(' '),
-    cwd: displayCwd(step),
-    status: outcome.exitCode === 0 ? 'ok' : 'failed',
-    exitCode: outcome.exitCode,
-    durationMs: outcome.durationMs,
-    outputTail: outcome.outputTail,
-    outputs: [],
-  };
-  for (const dir of step.outputs) {
-    if (isUpstreamStep(step)) {
-      entry.outputs.push({ dir, digest: null });
-      continue;
-    }
-    try {
-      entry.outputs.push({ dir, digest: directoryDigest(join(step.cwd, dir)) });
-    } catch (error) {
-      entry.status = 'failed';
-      entry.outputs.push({ dir, digest: null, digestError: error.message });
-    }
-  }
-  if (upstreamRoot) {
-    const observed = readUpstreamPorcelain(upstreamRoot);
-    entry.upstreamPorcelainLines = observed.lines.length;
-    if (!observed.ok) {
-      entry.status = 'failed';
-      entry.upstreamProblem = '上游 git status --porcelain 观测失败';
-    } else if (observed.lines.length > 0) {
-      entry.status = 'failed';
-      entry.upstreamProblem = `上游出现被跟踪改动 ${observed.lines.length} 行：\n${observed.lines.join('\n')}`;
-    }
-  }
-  return entry;
-}
-
-// 逐步执行步骤表：跳过步只记录；每条执行步之后做上游 porcelain 观测；失败即停。返回 { results, failed }。
-function executeSteps(steps, { skipUpstream }) {
-  const upstreamRoot = skipUpstream ? null : steps.find(isUpstreamStep)?.cwd ?? null;
-  const results = [];
-  for (const step of steps) {
-    if (step.skipReason) {
-      results.push({ id: step.id, status: 'skipped', skipReason: step.skipReason });
-      continue;
-    }
-    console.log(`== ${step.id} ==`);
-    const entry = runRecordedStep(step, upstreamRoot);
-    results.push(entry);
-    if (entry.status !== 'ok') return { results, failed: entry };
-  }
-  return { results, failed: null };
-}
-
+// 执行与记录装配在 ./lib/rebuild/run.mjs（executeSteps）。
 function main() {
   const args = process.argv.slice(2);
   const unknown = args.filter((value) => value !== '--plan' && value !== '--skip-upstream');
@@ -104,7 +47,7 @@ function main() {
     return 1;
   }
   const startedAt = new Date().toISOString();
-  const { results } = executeSteps(steps, { skipUpstream });
+  const { results } = executeSteps(steps, { repoRoot, skipUpstream });
   const record = buildRecord(results, {
     repoRoot: toPosix(repoRoot),
     upstream: skipUpstream ? 'skipped' : toPosix(relative(repoRoot, upstreamStep.cwd)),

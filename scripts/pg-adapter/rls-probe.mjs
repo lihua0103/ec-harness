@@ -58,7 +58,7 @@ const KNOWLEDGE_TABLES = [
   'knowledge_seed_states', 'knowledge_snapshots', 'knowledge_source_links',
   'knowledge_sources', 'knowledge_tags', 'knowledge_validation_outcomes',
   'knowledge_validation_requests', 'knowledge_validation_task_requests',
-  'knowledge_validation_tasks', 'knowledge_validations', 'learning_cases',
+  'knowledge_validation_tasks', 'knowledge_validations', 'learning_cases', 'learning_case_decisions',
   'learning_proposals', 'personal_drafts', 'personal_settings', 'profile_audit',
   'project_profiles', 'revision_lifecycles', 'taxonomy_bindings', 'taxonomy_terms',
 ];

@@ -11,15 +11,16 @@
 //   5) 全部工程断言通过退出 0，任一失败退出 1。
 //
 // 数据边界（计划 §12）：
-//   - 只读仓库源码/脚本/合成夹具；不读真实临床正文、.runtime 项目内容、生产知识 SQLite、凭据；
+//   - 只读仓库源码/脚本/合成夹具；不读真实临床正文、.runtime 项目内容、生产知识库、凭据；
 //   - 不启动真实宿主、不改生产 profile、不提交/推送 git；
 //   - 合成数据只存在于 mkdtemp 临时目录并在结束时删除。
 //
 // 用法：
-//   node scripts/clinical-qc-readiness.mjs                # 实跑全部工具 + 生成证据（退出码即结论）
-//   node scripts/clinical-qc-readiness.mjs --skip-tools   # 跳过外部工具实跑（只做隔离断言与证据骨架）
+//   PG_BIN=... node scripts/linux-pg-drill.mjs qc  # Linux 工程演练专用，单独证据，不签署
+//   node scripts/lib/isolated-pg.cjs node scripts/clinical-qc-readiness.mjs                # 实跑全部工具 + 生成证据（退出码即结论）
+//   node scripts/lib/isolated-pg.cjs node scripts/clinical-qc-readiness.mjs --skip-tools   # 跳过外部工具实跑（只做隔离断言与证据骨架）
 //   node scripts/clinical-qc-readiness.mjs --list-tools   # 只列出可复用工具清单（不运行）
-//   node scripts/clinical-qc-readiness.mjs --evidence <dir>  # 指定证据目录（默认 evidence/h07-01）
+//   node scripts/lib/isolated-pg.cjs node scripts/clinical-qc-readiness.mjs --evidence <dir>  # 指定证据目录（默认 evidence/h07-01）
 // ============================================================================
 
 import { spawnSync } from 'node:child_process';
@@ -28,6 +29,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { requireDrillPg } from './lib/clinical-drill-pg.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
@@ -40,6 +42,7 @@ const argValue = (name) => {
 const EVIDENCE_DIR = resolve(argValue('evidence') ?? join(ROOT, 'evidence', 'h07-01'));
 const SKIP_TOOLS = flag('skip-tools');
 const LIST_ONLY = flag('list-tools');
+const LINUX_DRILL = flag('linux-drill');
 
 // ── 0. 可复用 QC 工具清单（逐项实跑，记录退出码与关键行） ───────────────────
 // selftest/只读优先：不使用会产生业务副作用或读取真实证据的入口。
@@ -56,7 +59,7 @@ const TOOLS = [
   {
     id: 'verify-knowledge-golden',
     role: '知识金标召回（KA15 golden：种子导入后按 query/facet 召回、no-hit 诚实、跨插件隔离）',
-    command: ['node', ['scripts/verify-knowledge-golden.mjs']],
+    command: ['node', ['scripts/verify-knowledge-golden.mjs', ...(LINUX_DRILL ? ['--linux-drill'] : [])]],
     mode: 'readonly',
     keyLine: /tests (\d+)/,
   },
@@ -154,12 +157,9 @@ const TOOLS = [
   {
     id: 'fixtures-s1-listing-rerun-verify',
     role: 'Listing 换批复跑夹具（候选摘要与实装套件的绑定校验）',
-    command: ['node', ['fixtures/s1-listing-rerun/verify.mjs']],
+    command: ['node', [LINUX_DRILL ? 'scripts/verify-listing-linux.mjs' : 'fixtures/s1-listing-rerun/verify.mjs']],
     mode: 'readonly',
     keyLine: /RESULT: (PASS|FAIL)/,
-    // 该夹具绑定 plugins/dm-listing/src 的引擎模块摘要；模块已变更但夹具未受控再冻结，
-    // 校验会如实报 FAIL。这里记录为 FINDING（受控再冻结欠账），不计入本包工程退出码。
-    expectedStale: true,
   },
   // drill-backup-restore 备份恢复演练已随 SQLite 退役批删除（2026-12-13）；
   // H07-02 复用同一演练，恢复验证由 PG 备份演练承担：scripts/pg-dump-backup.mjs
@@ -222,11 +222,37 @@ if (LIST_ONLY) {
 }
 
 // ── 1. 结果收集与输出辅助 ──────────────────────────────────────────────────
+let databaseMode;
+let linux;
+function checkDatabase() {
+  if (LINUX_DRILL) {
+    const identity = linux.requireLinuxDrillPg();
+    if (identity.operation !== (SKIP_TOOLS ? 'qc-isolation' : 'qc')) throw new Error('Wrong engineering task');
+    return identity.mode;
+  }
+  if (process.env.CLINICAL_DRILL_OUT !== undefined || process.env.CLINICAL_DRILL_LEASE_ID !== undefined)
+    throw new Error('Missing explicit engineering mode');
+  return requireDrillPg();
+}
+try {
+  if (LINUX_DRILL) {
+    linux = {
+      ...await import('./lib/linux-drill-pg.mjs'),
+      ...await import('./lib/clinical-qc-linux.mjs'),
+    };
+  }
+  databaseMode = checkDatabase();
+  if (LINUX_DRILL) linux.createLinuxQcDirectory(ROOT, process.env.CLINICAL_DRILL_OUT, EVIDENCE_DIR);
+}
+catch {
+  console.error('CLINICAL_DRILL_ISOLATED_PG_REQUIRED');
+  process.exit(2);
+}
 const startedAt = new Date().toISOString();
 const checks = [];      // 断言级结果（隔离能力）
 const toolRuns = [];    // 外部工具实跑结果
 const engineeringEvidence = [];
-const findings = [];    // 已知欠账 / 环境性失败（不冒充通过，也不计入本包退出码）
+const findings = [];    // 工具级核查发现，失败仍阻断退出
 const blockers = [];
 const failures = [];
 
@@ -264,6 +290,10 @@ function runTool(tool) {
   }
   const [executable, toolArgs] = tool.command;
   const started = Date.now();
+  if (LINUX_DRILL) {
+    try { checkDatabase(); }
+    catch { return { exitCode: 2, durationMs: 0, keyOutputLines: [], tailLines: ['Linux drill identity expired.'] }; }
+  }
   const result = spawnSync(executable === 'node' ? process.execPath : executable, toolArgs, {
     cwd: ROOT,
     encoding: 'utf8',
@@ -274,8 +304,16 @@ function runTool(tool) {
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   const lines = output.split(/\r?\n/).filter(Boolean);
   const keyLines = lines.filter((line) => tool.keyLine?.test(line)).slice(0, 3);
+  const complete = !LINUX_DRILL ||
+    ((tool.id !== 'fixtures-s1-listing-rerun-verify' || linux.validD31Output(lines)) &&
+     (tool.id !== 'verify-knowledge-golden' || linux.validGoldenOutput(lines)));
   return {
-    exitCode: result.status ?? (result.error ? 1 : 0),
+    // 信号退出时 status 为空。不可将中断作通过，也不能把所有夹具异常都归为摘要漂移。
+    exitCode: (result.status === 0 && (!complete || result.error)) ? 1 : result.status ?? 1,
+    ...(LINUX_DRILL ? { processExit: result.status, outputComplete: complete } : {}),
+    ...(result.signal ? { signal: result.signal } : {}),
+    ...(tool.id === 'fixtures-s1-listing-rerun-verify' &&
+      lines.some(line => line.includes('[FAIL] 引擎模块摘要不符')) ? { moduleDigestMismatch: true } : {}),
     durationMs: Date.now() - started,
     keyOutputLines: keyLines,
     tailLines: lines.slice(-3),
@@ -320,7 +358,7 @@ const SAFE_ABSTRACTIONS = Object.freeze({
 function syntheticHarness() {
   if (!knowledge) return undefined;
   const {
-    KnowledgeService,
+    KnowledgeService, KnowledgeStore,
     createApprovedAbstractionChecker,
     readSnapshot,
     verifySnapshotDigest,
@@ -336,7 +374,7 @@ function syntheticHarness() {
     cardMeta: null,
     abstraction: structuredClone(SAFE_ABSTRACTIONS[name]),
   });
-  return { KnowledgeService, createApprovedAbstractionChecker, readSnapshot, verifySnapshotDigest, reconcileCitations, digest, checker, safeSeed };
+  return { KnowledgeService, KnowledgeStore, createApprovedAbstractionChecker, readSnapshot, verifySnapshotDigest, reconcileCitations, digest, checker, safeSeed };
 }
 
 const tmpRoots = [];
@@ -385,7 +423,7 @@ async function isolationAssertions() {
 
   // ── A. 跨租户 / 跨项目检索返回空 ─────────────────────────────────────────
   {
-    const path = join(tempRoot('h0701-iso-'), 'knowledge.sqlite');
+    const path = join(tempRoot('h0701-iso-'), 'knowledge');
     const service = new KnowledgeService(path, { safetyChecker: checker });
     try {
       const orgA = { pluginId: 'h0701-plugin', orgId: 'org-a', region: 'cn' };
@@ -414,7 +452,7 @@ async function isolationAssertions() {
       }
       recordCheck('ISO-02', '跨租户直接 ID 读取失败关闭（返回 KNOWLEDGE_NOT_FOUND，不掩蔽为成功）', directBlocked && directCode === 'KNOWLEDGE_NOT_FOUND', `code=${directCode}`);
 
-      // 跨租户快照：org-a 快照只含自己的条目；对 path 直接 readSnapshot 也是租户过滤后的集合
+      // 跨租户快照：org-a 快照只含自己的条目；独立 PG 连接 readSnapshot 也是租户过滤后的集合
       const snapA = service.snapshot(orgA, 'run-iso-a');
       const snapB = service.snapshot(orgB, 'run-iso-b');
       const snapStore = new KnowledgeStore(path);
@@ -440,7 +478,7 @@ async function isolationAssertions() {
 
       // ── B. 跨项目：plugin 域知识对任意项目可见是设计语义，项目域知识按 projectId 隔离。
       // 用 KnowledgeStore 直接写入“边界前存量”项目行（与包内隔离测试同一手法），验证读侧隔离。
-      const storePath = join(tempRoot('h0701-proj-'), 'knowledge.sqlite');
+      const storePath = join(tempRoot('h0701-proj-'), 'knowledge');
       const service2 = new KnowledgeService(storePath, { safetyChecker: checker });
       try {
         const store = new knowledge.KnowledgeStore(storePath);
@@ -494,7 +532,7 @@ async function isolationAssertions() {
 
   // ── C. evidence 模块：未授权引用返回结构化拒绝，而不是记成「采纳」 ─────────
   {
-    const path = join(tempRoot('h0701-evidence-'), 'knowledge.sqlite');
+    const path = join(tempRoot('h0701-evidence-'), 'knowledge');
     const service = new KnowledgeService(path, { safetyChecker: checker });
     try {
       const ctx = { pluginId: 'h0701-plugin', projectId: 'P-E', orgId: 'org-a', region: 'cn' };
@@ -510,12 +548,23 @@ async function isolationAssertions() {
       ]);
       const recorded = citeResult.recorded.map((ref) => ref.knowledgeId);
       const rejected = citeResult.rejected;
+      const persisted = () => service.citations(ctx, 'run-evidence');
+      const beforeRetry = persisted().length;
+      const { knowledgeId, revision, contentDigest } = refs['h0701.cited'];
+      const retry = () => service.cite(ctx, 'run-evidence', snapshot, [{ knowledgeId, revision, contentDigest }]);
+      const valid = retry();
+      const duplicate = retry();
+      const ledger = persisted();
       recordCheck(
         'EV-01',
-        'cite 对未授权引用结构化拒绝（NOT_IN_SNAPSHOT），只记录快照内引用',
-        recorded.length === 1 && recorded[0] === 'h0701.cited' &&
-          rejected.length === 1 && rejected[0].knowledgeId === 'h0701.not-in-snapshot' && rejected[0].reason === 'NOT_IN_SNAPSHOT',
-        `recorded=${JSON.stringify(recorded)} rejected=${JSON.stringify(rejected)}`,
+        '混合批次整批拒绝，重提合法引用只记一次，重复提交可核对',
+        recorded.length === 0 && beforeRetry === 0 && rejected.length === 2 &&
+          rejected.some(ref => ref.knowledgeId === 'h0701.not-in-snapshot' && ref.reason === 'NOT_IN_SNAPSHOT') &&
+          rejected.some(ref => ref.knowledgeId === knowledgeId && ref.reason === 'BATCH_REJECTED') &&
+          valid.recorded.length === 1 && valid.recorded[0].knowledgeId === knowledgeId && !valid.rejected.length &&
+          !duplicate.recorded.length && !duplicate.rejected.length && duplicate.existing.length === 1 &&
+          duplicate.existing[0].knowledgeId === knowledgeId && ledger.length === 1 && ledger[0].knowledgeId === knowledgeId,
+        `recorded=${JSON.stringify(recorded)} rejected=${JSON.stringify(rejected)} beforeRetry=${beforeRetry} retry=${valid.recorded.length} existing=${duplicate.existing.length} persisted=${ledger.length}`,
       );
 
       // 摘要不匹配 → DIGEST_MISMATCH（同一条知识也不能用错误摘要冒充）
@@ -678,7 +727,7 @@ ${assertionRows}
 
 ${findings.length
     ? findings.map((entry) => `- **${entry.id}** [${entry.severity}]：${entry.detail}`).join('\n')
-    : '- 本次实跑未发现工具级欠账。'}
+    : '- 未检测到引擎摘要漂移。工具执行情况以实跑记录为准。'}
 
 ## 6. 仍缺项（必须由真实环境 / 真实项目 / 独立人员提供，工程侧无法代替）
 
@@ -712,18 +761,11 @@ if (!SKIP_TOOLS) {
       continue;
     }
     const ok = entry.exitCode === 0;
-    if (!ok && tool.expectedStale) {
+    if (!ok && entry.moduleDigestMismatch) {
       // 冻结夹具与引擎模块摘要不一致：这是「受控再冻结欠账」，如实记为 FINDING，不冒充 PASS。
       entry.registryStatus = 'STALE_FIXTURE_FINDING';
-      process.stdout.write(`FINDING TOOL ${tool.id} exit=${entry.exitCode} ${entry.durationMs}ms — ${entry.keyOutputLines[0]?.trim() ?? entry.tailLines[0]?.trim() ?? ''}\n`);
-      finding(
-        `F-${tool.id.toUpperCase()}`,
-        'FIXTURE_RECONTROL_DEBT',
-        `${tool.id} 以非零退出（exit=${entry.exitCode}）：冻结夹具记录的引擎模块摘要与当前 plugins/ 源码不符，按夹具自身规则须「受控再冻结」。` +
-        '该项属 QC 资产变更控制欠账，不计入本包工程退出码；在受控再冻结并复核前，该夹具不能用于任何真实 QC 签署。',
-      );
-      toolRuns[toolRuns.length - 1] = entry;
-      continue;
+      finding('F-LISTING-DIGEST', 'FIXTURE_RECONTROL_DEBT',
+        '已检测到引擎摘要不一致，须按变更流程复核。其余错误独立核查。');
     }
     process.stdout.write(`${ok ? 'PASS' : 'FAIL'} TOOL ${tool.id} exit=${entry.exitCode} ${entry.durationMs}ms — ${entry.keyOutputLines[0]?.trim() ?? entry.tailLines[0]?.trim() ?? ''}\n`);
     if (!ok) failures.push(`tool ${tool.id} exit=${entry.exitCode}`);
@@ -732,16 +774,23 @@ if (!SKIP_TOOLS) {
   process.stdout.write('SKIP all external tools (--skip-tools)\n');
 }
 
-await isolationAssertions();
+try {
+  if (LINUX_DRILL) checkDatabase();
+  await isolationAssertions();
+  if (LINUX_DRILL) checkDatabase();
+} catch {
+  recordCheck('ISO-RUNTIME', '隔离断言执行异常，未完成的检查不得视为通过', false, 'ISOLATION_EXECUTION_FAILED');
+  block('隔离验证未完整执行', '检查临时数据库、知识库构建和隔离断言的运行环境', '工程');
+}
 
 // 工程侧工具失败 → 阻塞项（不冒充通过）
-if (toolRuns.some((run) => !run.skipped && run.exitCode !== 0 && run.registryStatus !== 'STALE_FIXTURE_FINDING')) {
+if (toolRuns.some((run) => !run.skipped && run.exitCode !== 0)) {
   block('可复用 QC 工具实跑失败', '至少一个仓库内验证/评分工具非零退出；需工程修复后重跑本包', '工程');
 }
 if (findings.length) {
   block(
     '冻结夹具受控再冻结欠账',
-    'fixtures/s1-listing-rerun 的引擎模块摘要与当前 plugins/dm-listing/src 不一致（3 项失败）；须按夹具变更控制流程重算摘要、更新 MANIFEST 并复核，之后才能作为 QC 证据。',
+    'fixtures/s1-listing-rerun 的引擎模块摘要与当前 plugins/dm-listing/src 不一致；须按夹具变更控制流程重算摘要、更新 MANIFEST 并复核，之后才能作为 QC 证据。',
     '工程（夹具维护者）+ business_qc（复核）',
   );
 }
@@ -754,16 +803,25 @@ block('真实制品 digest 与不可变工件', 'BUSINESS_QC_VERIFIED 须按固�
 block('受控验证许可与签署记录', '§10 要求 QC 使用不可变工件、独立人员、合成/真实两套证据与 QA 认可的签署记录；签署主体与受控文件编号未登记', 'qa_authority');
 
 const isolationChecks = checks;
-const engineeringAllPass = failures.length === 0;
+const isolationPassed = checks.length === 9 && checks.every(check => check.status === 'PASS');
+const toolsPassed = !SKIP_TOOLS && toolRuns.some(run => !run.skipped)
+  && (!LINUX_DRILL || new Set(toolRuns.filter(run => !run.skipped).map(run => run.id)).size === 15)
+  && toolRuns.every(run => run.skipped || run.exitCode === 0);
+const engineeringAllPass = failures.length === 0 && isolationPassed && toolsPassed;
+// --skip-tools 只报告隔离检查，退出 0 不代表执行了全部工具。
+const exitCode = failures.length === 0 && isolationPassed && (toolsPassed || SKIP_TOOLS) ? 0 : 1;
 
 // ── 5. 写证据 ──────────────────────────────────────────────────────────────
-mkdirSync(EVIDENCE_DIR, { recursive: true });
+if (!LINUX_DRILL) mkdirSync(EVIDENCE_DIR, { recursive: true });
 const generatedAt = new Date().toISOString();
 const readiness = {
-  schema: 'dsh.h07-01-qc-readiness/1',
+  schema: LINUX_DRILL ? 'dsh.linux-engineering.qc-readiness/1' : 'dsh.h07-01-qc-readiness/1',
   ticket: 'H07-01',
   title: '项目资格与独立 QC（工程就绪包）',
-  evidenceLevel: 'ENGINEERING_VERIFIED (synthetic)',
+  evidenceLevel: engineeringAllPass ? 'ENGINEERING_VERIFIED (synthetic)'
+    : exitCode ? 'ENGINEERING_FAILED (synthetic)' : 'ISOLATION_ONLY (synthetic)',
+  databaseMode,
+  productionReady: false,
   generatedAt,
   baseline: { commit: headCommit, worktreeDirty: null, note: '证据基于当前工作树；受控冻结制品须以 digest 单独签署' },
   reusable_tools: TOOLS.map((tool) => ({
@@ -790,35 +848,43 @@ const readiness = {
           ...(run.registryStatus ? { registryStatus: run.registryStatus } : {}),
         })),
         skipped: toolRuns.filter((run) => run.skipped).map((run) => run.id),
-        allPassed: toolRuns.filter((run) => !run.skipped && run.registryStatus !== 'STALE_FIXTURE_FINDING').every((run) => run.exitCode === 0),
+        allPassed: toolsPassed,
       },
     },
     {
       id: 'ISOLATION',
       kind: 'assertions',
-      detail: { checks: isolationChecks, allPassed: isolationChecks.every((check) => check.status === 'PASS') },
+      detail: { checks: isolationChecks, allPassed: isolationPassed },
     },
   ],
   findings,
   signoffs: { business_qc: null, qa_authority: null },
   blockers,
   engineering_all_pass: engineeringAllPass,
-  exit_code: engineeringAllPass ? 0 : 1,
+  exit_code: exitCode,
 };
-writeFileSync(join(EVIDENCE_DIR, 'qc-readiness.json'), `${JSON.stringify(readiness, null, 2)}\n`, 'utf8');
-writeFileSync(join(EVIDENCE_DIR, 'qc-matrix.md'), buildQcMatrix({ toolResults: toolRuns, isolationResults: isolationChecks }), 'utf8');
+function saveEvidence(name, contents) {
+  if (!LINUX_DRILL) return writeFileSync(join(EVIDENCE_DIR, name), contents, 'utf8');
+  linux.writeLinuxEvidence(ROOT, process.env.CLINICAL_DRILL_OUT, EVIDENCE_DIR, name, contents);
+}
+saveEvidence('qc-readiness.json', JSON.stringify(readiness, null, 2) + '\n');
+const matrix = buildQcMatrix({ toolResults: toolRuns, isolationResults: isolationChecks });
+saveEvidence('qc-matrix.md', LINUX_DRILL
+  ? '# Linux 合成工程复验（不可用作正式验收或签署）\n\n' + matrix.split('## 7. 签署后处理')[0]
+  : matrix);
 
 // 工具原始输出样本（可追溯复算：保留每工具的关键行与尾部，不抄全文）
 const toolLog = {
-  schema: 'dsh.h07-01-tool-runs/1',
+  schema: LINUX_DRILL ? 'dsh.linux-engineering.tool-runs/1' : 'dsh.h07-01-tool-runs/1',
+  ...(LINUX_DRILL ? { databaseMode, productionReady: false } : {}),
   generatedAt,
   runs: toolRuns,
 };
-writeFileSync(join(EVIDENCE_DIR, 'tool-runs.json'), `${JSON.stringify(toolLog, null, 2)}\n`, 'utf8');
+saveEvidence('tool-runs.json', JSON.stringify(toolLog, null, 2) + '\n');
 
 cleanup();
 
-const exitCode = engineeringAllPass ? 0 : 1;
+
 process.stdout.write(`\n== H07-01 QC readiness: ${checks.filter((c) => c.status === 'PASS').length}/${checks.length} assertions PASS · tools ${toolRuns.filter((r) => !r.skipped && r.exitCode === 0).length}/${toolRuns.filter((r) => !r.skipped).length} exit=0 · blockers ${blockers.length} ==\n`);
 process.stdout.write(`证据：${relative(ROOT, join(EVIDENCE_DIR, 'qc-readiness.json'))} · ${relative(ROOT, join(EVIDENCE_DIR, 'qc-matrix.md'))} · ${relative(ROOT, join(EVIDENCE_DIR, 'tool-runs.json'))}\n`);
 process.stdout.write(`签署栏保持 null：business_qc / qa_authority（本脚本不生成任何通过签署）\n`);

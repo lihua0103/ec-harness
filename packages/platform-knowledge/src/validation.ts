@@ -7,6 +7,8 @@ import type { KnowledgeStore } from './store.js';
 import type { CaseGroup, KnowledgeContext, KnowledgeRecord, State, ValidationSuite } from './schema.js';
 import { canonical, digest, identifier, validateContext } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
+import { openRevalidation } from './review-evidence.js';
+import { CLINICAL_REVIEW_REQUIRED, deferClinicalActivation } from './learning/clinical-review.js';
 import { activationEvidence } from './claims/activation-evidence.js';
 import {
   bindRequestCandidate,
@@ -130,7 +132,10 @@ export async function validate(
     identifier(principal.actorId);
     if ((principal.kind ?? 'agent') !== 'validator') throw new Error('KNOWLEDGE_ACTIVATION_NOT_ALLOWED');
     const record = deps.get(context, id, revision);
-    if (record.state !== 'CANDIDATE' || record.kind === 'project_decision')
+    const revalidationRequestId = openRevalidation(store, record);
+    if (revalidationRequestId && (principal.orgId !== record.orgId || principal.region !== record.region))
+      throw new Error('KNOWLEDGE_ACTIVATION_NOT_ALLOWED');
+    if ((record.state !== 'CANDIDATE' && !(revalidationRequestId && record.state === 'ACTIVE')) || record.kind === 'project_decision')
       throw new Error('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE');
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length)
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
@@ -180,7 +185,9 @@ export async function validate(
     const validationScope = contentActivation ? ('CONTENT_CLAIMS' as const) : ('TOOL_REGRESSION_ONLY' as const);
     const receipt = {
       id: randomUUID(),
+      ...(revalidationRequestId ? { revalidationRequestId } : {}),
       candidateId: id,
+      executorId: principal.actorId,
       revision,
       candidateDigest: record.contentDigest,
       validatorId: suite.id,
@@ -195,13 +202,13 @@ export async function validate(
       recordedAt: new Date().toISOString(),
     };
     store.transaction(() => {
-      store.validation(receipt.id, record, receipt);
       const latest = deps.get(context, id);
       if (
         latest.revision !== revision ||
         latest.contentDigest !== record.contentDigest ||
-        latest.state !== 'CANDIDATE'
+        latest.state !== record.state || openRevalidation(store, latest) !== revalidationRequestId
       ) {
+        store.validation(receipt.id, record, { ...receipt, passed: false });
         store.event(id, revision, 'VALIDATION_STALE_NOT_ACTIVATED', { receiptId: receipt.id });
         return;
       }
@@ -209,9 +216,11 @@ export async function validate(
       // 动态工厂每次解析都会返回新对象，因此按摘要比对而不是对象同一性。
       const installed = suiteFor(deps, context.pluginId, validatorId, latest);
       if (!installed || validatorDigest(installed) !== validatorDigest(suite)) {
+        store.validation(receipt.id, record, { ...receipt, passed: false });
         store.event(id, revision, 'VALIDATOR_CHANGED_NOT_ACTIVATED', { receiptId: receipt.id });
         return;
       }
+      store.validation(receipt.id, record, receipt);
       if (!testsPassed) {
         store.event(id, revision, 'VALIDATION_FAILED', { receiptId: receipt.id });
         return;
@@ -227,7 +236,13 @@ export async function validate(
         });
         return;
       }
-      store.supersedeActive(id, revision);
+      const namespace = { orgId: record.orgId ?? '', region: record.region ?? '' };
+      if (revalidationRequestId) {
+        store.event(id, revision, 'REVALIDATION_VERIFIED', { revalidationRequestId, receiptId: receipt.id }, namespace);
+        return;
+      }
+      if (deferClinicalActivation(store, latest, receipt.id)) return;
+      store.supersedeActive(id, revision, namespace);
       const evidence = activationEvidence({
         knowledgeId: id,
         candidateRevision: revision,
@@ -245,7 +260,7 @@ export async function validate(
         validationScope,
         validatedClaims: declaredClaims,
         activationEvidence: evidence,
-      });
+      }, namespace);
     });
     return { ...receipt, state: deps.get(context, id, revision).state };
   }
@@ -372,6 +387,7 @@ export function validateWithReceipt(
     store.transaction(() => {
       store.validation(receiptId, record, {
         source: 'cross-process',
+        requestId: request.requestId,
         requestDigest: receipt.requestDigest,
         executorId: receipt.executorId,
         results,
@@ -380,7 +396,7 @@ export function validateWithReceipt(
         ...(receipt.exit !== undefined ? { exit: receipt.exit } : {}),
       });
       const latest = deps.get(context, id);
-      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== 'CANDIDATE') {
+      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== 'CANDIDATE' || openRevalidation(store, latest)) {
         store.event(id, revision, 'VALIDATION_RECEIPT_STALE', { receiptId });
         state = latest.state;
         reason = 'VALIDATION_STALE_NOT_ACTIVATED';
@@ -416,7 +432,13 @@ export function validateWithReceipt(
         outcome = reason;
         return;
       }
-      store.supersedeActive(id, revision);
+      const namespace = { orgId: record.orgId ?? '', region: record.region ?? '' };
+      if (deferClinicalActivation(store, latest, receiptId)) {
+        state = latest.state;
+        reason = outcome = CLINICAL_REVIEW_REQUIRED;
+        return;
+      }
+      store.supersedeActive(id, revision, namespace);
       const evidence = activationEvidence({
         knowledgeId: id,
         candidateRevision: revision,
@@ -436,7 +458,7 @@ export function validateWithReceipt(
         validationScope,
         validatedClaims: declaredClaims,
         activationEvidence: evidence,
-      });
+      }, namespace);
       state = 'ACTIVE';
       outcome = 'ACTIVATED';
     });
@@ -717,8 +739,9 @@ export function applyValidationReceipt(
     store.transaction(() => {
       // CAS：事务内重读候选当前修订/摘要/状态；判断与写状态在同一事务内完成（D05 §3.2 #7）。
       // validated = 回执实际核验的那一版（证据落点）；current = 该知识当前最新修订（激活基准）。
-      const validated = store.get(stored.knowledgeId, stored.revision);
-      const current = store.get(stored.knowledgeId);
+      const namespace = { orgId: stored.orgId, region: stored.region };
+      const validated = store.get(stored.knowledgeId, stored.revision, namespace);
+      const current = store.get(stored.knowledgeId, undefined, namespace);
       if (!validated || !current) throw new Error('KNOWLEDGE_NOT_FOUND');
       // 一次性权限：同一权限只能被一份回执消费（并发重复提交在此失败关闭）。
       if (!store.consumeReceiptPermission(permission.permissionId, receiptId, appliedAt)) {
@@ -728,7 +751,7 @@ export function applyValidationReceipt(
       const drift =
         current.revision !== stored.revision ||
         validated.contentDigest !== request.candidateDigest ||
-        validated.state !== 'CANDIDATE' ||
+        validated.state !== 'CANDIDATE' || openRevalidation(store, validated) !== undefined ||
         current.kind === 'project_decision' ||
         validated.kind === 'project_decision' ||
         withdrawal !== undefined;
@@ -749,7 +772,7 @@ export function applyValidationReceipt(
           ...(receipt.finishedAt !== undefined ? { finishedAt: receipt.finishedAt } : {}),
           ...(receipt.exit !== undefined ? { exit: receipt.exit } : {}),
         });
-      const finish = (outcome: string, scope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY', projection: 'ANALYSED' | 'NO_OUTPUT' | 'RETRY', why?: string) => {
+      const finish = (outcome: string, scope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY', projection: 'ANALYSED' | 'NO_OUTPUT' | 'RETRY' | 'CANDIDATE', why?: string) => {
         store.recordReceipt({
           receiptDigest: receiptId,
           requestId: request.requestId,
@@ -868,7 +891,11 @@ export function applyValidationReceipt(
         },
       });
       writeEvidence('CONTENT_CLAIMS', true);
-      store.supersedeActive(stored.knowledgeId, stored.revision);
+      if (deferClinicalActivation(store, validated, receiptId)) {
+        finish(CLINICAL_REVIEW_REQUIRED, 'CONTENT_CLAIMS', 'CANDIDATE', CLINICAL_REVIEW_REQUIRED);
+        return;
+      }
+      store.supersedeActive(stored.knowledgeId, stored.revision, namespace);
       store.setState(stored.knowledgeId, stored.revision, 'ACTIVE', {
         receiptId,
         source: 'cross-process',
@@ -877,7 +904,7 @@ export function applyValidationReceipt(
         validationScope: 'CONTENT_CLAIMS',
         validatedClaims: declaredClaims,
         activationEvidence: evidence,
-      });
+      }, namespace);
       state = 'ACTIVE';
       finish('ACTIVATED', 'CONTENT_CLAIMS', 'ANALYSED');
     });

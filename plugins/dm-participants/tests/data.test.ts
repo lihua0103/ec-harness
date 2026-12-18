@@ -191,3 +191,23 @@ test('导入：文本中心/队列保留，筛选与中心排序支持混合标�
     assert.equal(filterParticipants(list, { ...DEFAULT_SCOPE, sort: 'site' }).length, 2);
   });
 });
+
+test('Table1 仅有登记字段时拒绝，已有部分域也不得用演示值补齐', async () => {
+  const registration = { name: 'Table1', rows: [
+    head('PATIENT', 'SITE', 'CURRENT_VISIT', 'STATUS'),
+    row('P-101', 101, 'W4', 'active'),
+  ] };
+  for (const optional of [[], [happySheets()[1]!]]) {
+    await withWorkbook([...optional, registration], async (path) => {
+      await assert.rejects(importParticipantsWorkbook(path), (e: unknown) =>
+        e instanceof VizError && e.code === 'PARTICIPANTS_SHEET_REQUIRED');
+    });
+  }
+  await withWorkbook([registration, happySheets()[1]!, happySheets()[0]!], async (path) => {
+    const data = await importParticipantsWorkbook(path);
+    assert.equal(data.sourceRows.labs!.length, 4);
+    assert.equal(data.sourceRows.aes, undefined);
+    assert.ok(data.participants.every(p => !p.aes.length && p.unknownDomains.includes('safety')));
+    assert.deepEqual(data.provenance.map(s => s.name), ['participants', 'labs']);
+  });
+});

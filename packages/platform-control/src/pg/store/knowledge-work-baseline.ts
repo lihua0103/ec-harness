@@ -99,8 +99,7 @@ export class WorkBaselineError extends Error {
   }
 }
 
-/** 两张基线表的 PG DDL（与 knowledge pg/knowledge-schema.sql 同构，幂等可重放）。控制面 PG 库
- *  的权威 schema（pg/control-schema.sql）不含这两张知识域表，首次读写在此按需建，旧库自补。 */
+/** 独立夹具使用的基线表 DDL。正式控制库由 pg/schema-ladder.sql 提供。 */
 const WORK_BASELINE_PG_DDL = `
     CREATE TABLE IF NOT EXISTS work_baselines(
       work_id TEXT NOT NULL,
@@ -127,7 +126,7 @@ const WORK_BASELINE_PG_DDL = `
 
 /** 按需建表（幂等，重复执行无副作用）：与 SQLite 口「首次写入补结构」的行为一致。 */
 function applyWorkBaselineSchema(conn: PgConnection): void {
-  conn.exec(WORK_BASELINE_PG_DDL);
+  if (!conn.migratedControlSchema) conn.exec(WORK_BASELINE_PG_DDL);
 }
 
 /** 投影的摘要原文：字段固定、bindings 按 roleId 排序，保证同一投影同一摘要。 */

@@ -1056,6 +1056,26 @@ CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
 
 CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);
 
+-- 处置正文仅留在项目内受限账，普通个案清单和候选提案均不返回。另有 RLS 和只追加授权。
+CREATE TABLE IF NOT EXISTS learning_case_decisions(
+  decision_id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  region TEXT NOT NULL,
+  plugin_id TEXT NOT NULL,
+  project_id TEXT,
+  case_id TEXT NOT NULL REFERENCES learning_cases(case_id),
+  previous_status TEXT NOT NULL,
+  next_status TEXT NOT NULL,
+  expected_updated_at TEXT NOT NULL,
+  decided_at TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  actor_kind TEXT NOT NULL,
+  source_digest TEXT NOT NULL,
+  reason_code TEXT NOT NULL,
+  decision_reason TEXT,
+  UNIQUE(case_id,expected_updated_at)
+);
+
 -- 版本断言：期望知识库 schema_version = 21；应用层也可在连接后调用 assert_schema_version(21)。
 create or replace function assert_schema_version(supported integer) returns void
   language plpgsql as $$

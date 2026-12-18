@@ -405,6 +405,12 @@ const BASE_CSS = `
 }
 .ec-wb .ec-wb-rows .ec-wb-row-button:first-of-type { border-top: 0; }
 .ec-wb .ec-wb-row-button:hover { background: var(--ec-soft); }
+.ec-wb .ec-wb-review-row { flex-wrap: wrap; overflow-wrap: anywhere; }
+.ec-wb .ec-wb-review-row .ec-wb-row-main { flex: 1 1 260px; }
+.ec-wb .ec-wb-review-facts, .ec-wb .ec-wb-lens-result { display: grid; gap: 4px; min-width: 0; margin-top: 6px; }
+.ec-wb .ec-wb-lens { flex: 1 0 100%; min-width: 0; display: grid; justify-items: start; gap: 6px; }
+.ec-wb .ec-wb-review-detail { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--ec-line-soft); padding: 12px; border-radius: 8px; }
+.ec-wb .ec-wb-review-detail p { white-space: pre-wrap; line-height: 1.6; margin: 6px 0 10px; }
 .ec-wb .ec-wb-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ec-wb .ec-wb-row-main strong { font-size: 12px; font-weight: 620; color: var(--ec-ink); overflow-wrap: anywhere; }
 /* The rail's run rows carry the primary label the employee reads; the generic row-main size

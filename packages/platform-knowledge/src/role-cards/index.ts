@@ -25,6 +25,7 @@ export {
 export {
   knowledgeLensForFamily,
   roleLensRunBindingOf,
+  verifyRoleLensRunBinding,
   type RoleCard,
   type RoleLensRunBinding,
 } from './knowledge-lens.js';

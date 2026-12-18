@@ -1,0 +1,108 @@
+{
+  "scope": "Targeted synthetic tests, not official full release verification",
+  "groups": [
+    {
+      "group": "noPG",
+      "title": "控制面、知识服务、插件定点",
+      "tests": 355,
+      "pass": 355,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "group": "knowledge-current",
+      "title": "临床回放及知识核心",
+      "tests": 38,
+      "pass": 38,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "group": "more-smoke",
+      "title": "激活、协议与范围",
+      "tests": 69,
+      "pass": 69,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "group": "related-smoke",
+      "title": "投影、许可与隔离",
+      "tests": 81,
+      "pass": 81,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "group": "http-smoke",
+      "title": "知识服务 HTTP",
+      "tests": 28,
+      "pass": 28,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "group": "pinned-smoke",
+      "title": "固定快照及发布",
+      "tests": 44,
+      "pass": 44,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "group": "plugin-smoke",
+      "title": "插件与数据库",
+      "tests": 69,
+      "pass": 69,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    }
+  ],
+  "build": [
+    "packages/platform-runtime build OK",
+    "packages/platform-identity build OK",
+    "packages/platform-workbook build OK",
+    "packages/platform-viz build OK",
+    "packages/plugin-client-common build OK",
+    "packages/platform-knowledge build OK",
+    "packages/platform-control build OK",
+    "packages/platform-workbench build OK",
+    "plugins/dm-dvp build OK",
+    "plugins/dm-listing build OK",
+    "plugins/dm-participants build OK",
+    "plugins/dm-viz build OK",
+    "plugins/edc-build build OK",
+    "packages/platform-runtime types OK",
+    "packages/platform-identity types OK",
+    "packages/platform-workbook types OK",
+    "packages/platform-viz types OK",
+    "packages/plugin-client-common types OK",
+    "packages/platform-knowledge types OK",
+    "packages/platform-control types OK",
+    "packages/platform-workbench types OK",
+    "plugins/dm-dvp types OK",
+    "plugins/dm-listing types OK",
+    "plugins/dm-participants types OK",
+    "plugins/dm-viz types OK",
+    "plugins/edc-build types OK"
+  ],
+  "previews": {
+    "REVIEW": 5,
+    "HOLD": 1
+  },
+  "totalPass": 684
+}

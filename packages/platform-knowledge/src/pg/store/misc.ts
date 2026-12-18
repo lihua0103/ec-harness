@@ -48,9 +48,11 @@ export function revalidationInsert(
   conn: PgKnowledgeConn,
   value: RevalidationRequestRow,
 ): { record: RevalidationRequestRow; duplicate: boolean } {
+  const keys = [value.knowledgeId, value.revision, value.orgId, value.region];
+  conn.query("SELECT id FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? FOR UPDATE", keys);
   const existing = conn.query(
-    "SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-    [value.knowledgeId, value.revision],
+    "SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+    keys,
   )[0];
   if (existing) return { record: decodeRevalidation(existing), duplicate: true };
   conn.execute(

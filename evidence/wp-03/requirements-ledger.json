@@ -3,11 +3,11 @@
   "plan": {
     "devPlan": {
       "path": "docs/clinical-doc/03-详细开发计划.md",
-      "sha256": "f56fae2e3ed64948217d5b76d10a64f62118d32c569bf9c6b9c0cf4f4654409d"
+      "sha256": "91ad51256ecdd2b39197c4f038ca964a8a836c92ad41deff4230a17abb352c85"
     },
     "requirements": {
       "path": "docs/clinical-doc/02-详细需求说明书.md",
-      "sha256": "971936cfac1882e8b107fa7cd782d9d43e70cf3e58cedc050f0c08cc0115c792"
+      "sha256": "0a33aee9c823be3f62bd65df4b775d160fac6238f436dae069ffc1a3e70663e4"
     }
   },
   "workPackages": [
@@ -6597,6 +6597,6 @@
       "WP-21": "NOT_RUN"
     }
   },
-  "generatedAt": "2026-12-13T02:34:33.714Z",
-  "gitHead": "fabb29274e5265d72b5441b2dd0401c19bd2874d"
+  "generatedAt": "2026-12-17T09:24:05.776Z",
+  "gitHead": "unknown"
 }

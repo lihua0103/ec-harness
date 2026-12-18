@@ -137,6 +137,11 @@ test('T06：撤回后新旧 Run 都不能重取失效正文；新快照排除撤
     const withdrawn = service.withdrawRelease(manager(), second.release.releaseId, '关键退化：误报上升');
     assert.equal(withdrawn.entries.length, 2);
     assert.equal(service.getRelease(manager(), second.release.releaseId).state, 'WITHDRAWN');
+    const sibling = service.getRelease(manager(), first.release.releaseId);
+    assert.equal(sibling.state, 'CURRENT');
+    assert.equal(sibling.manifestDigest, first.release.manifestDigest);
+    assert.deepEqual(sibling.withdrawnEntries, [{ knowledgeId: 'demo.k1', revision: r1.revision }]);
+    assert.equal(service.getRelease(manager({ orgId: 'other' }), first.release.releaseId), undefined);
     // 旧 Run（v1 快照，含 k1@1）与撤回清单共享 (k1, rev1) → 固定集合检索也排除（不能重取失效正文）
     const pinnedA = service.searchPinned(context(), runA, {});
     assert.deepEqual(pinnedA.evidence.excluded.map((ref) => ref.reason), ['WITHDRAWN']);

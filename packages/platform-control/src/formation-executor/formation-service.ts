@@ -302,6 +302,11 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     if (scenarioId === undefined) throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', workId);
     const scenario = deps.scenarioById(scenarioId);
     if (scenario === undefined) throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', scenarioId);
+    const workAppId = deps.workAppOf?.(workId);
+    if ((deps.workAppOf && (!workAppId || !scenario.apps.includes(workAppId))) ||
+        (input.scenarioId !== undefined && input.scenarioId !== scenarioId)) {
+      throw new PlatformError('SCENARIO_INVALID', '队形场景与工作应用或计划声明不一致');
+    }
     // AUT-03：场景未声明的可选信息不阻断草拟——按标注继续（不转等待、也不据此拒绝），
     // 标注随队形审计留存；缺可选信息与「会改变放行结论的缺口」分属不同处置，后者仍由决策门拒绝。
     const optionalGaps = optionalGapContinuation(optionalScenarioGaps(scenario));
@@ -372,7 +377,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     const relayPairs: Array<{ fromAppId: string; toAppId: string; registrationKey: string }> = [];
     const relayStepId = plan.steps[0]?.stepId ?? 'relay-1';
     if (formationKind === 'relay') {
-      const fromAppId = deps.workAppOf?.(workId);
+      const fromAppId = workAppId;
       const targets = fromAppId === undefined ? [] : scenario.apps.filter((appId) => appId !== fromAppId);
       if (fromAppId === undefined && scenario.apps.length > 0) {
         deps.audit(principal.actorId, 'FORMATION_RELAY_DENIED', formationId, {

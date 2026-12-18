@@ -19,6 +19,8 @@ import {
 import { ApplicationRegistry, PlatformError, identifier, isWorkerNotStarted } from './registry.js';
 import type { ScenarioAwareDescriptor } from './registry.js';
 import { PgConnection } from './pg/pg-connection.js';
+import type { AuditListQuery } from './autonomy/audit-routes.js';
+import { lockWithdrawal, pendingWithdrawalRows, projectAuditRows, uncertainWithdrawalCount } from './pg/store/misc-crud.js';
 import type { RunCommandMessage } from './command-outbox-store.js';
 import { RUN_COMMAND_DUE_FILTER_SQL, ensureRunCommandIntentColumns } from './command-outbox-store.js';
 import { assetCatalogAdmit } from './enterprise/asset-catalog.js';
@@ -41,6 +43,7 @@ import {
   type AssetImpactStatus,
 } from './enterprise/asset-impact.js';
 import { clearProcessCaches } from './cache-registry.js';
+import { ClinicalReviewGate, lockReviewRun } from './review/clinical-review.js';
 import { EmergencyBanRegistry, type BannedStepSettle, type EmergencyBanRecord } from './release/emergency-ban.js';
 import { applyDefaultPointer, promoteDefaultPointer, readDefaultPointer } from './release/default-pointer.js';
 import { admitRelease, releaseTierInputOf } from './delivery/release-admission.js';
@@ -55,7 +58,7 @@ import { ProjectProfileStore } from './project/profile.js';
 import { executionEnvironmentFacts, runEnvironmentFactsOf, type ExecutionEnvironmentFacts, type RunEnvironmentFacts } from './project/execution-environment.js';
 import { resumableRuns, type ExecutionPosition } from './recovery/run-resume.js';
 import { isolationEvidenceList } from './isolation/isolation-evidence.js';
-import { matchScenario, runScenarioOf, toRunScenarioFact, type RunScenarioFact } from './scenarios/scenario-match.js';
+import { inspectRunScenario, matchScenario, runScenarioOf, toRunScenarioFact, type RunScenarioFact } from './scenarios/scenario-match.js';
 import { auditBasisCodes, runDecisionGate } from './decision-gate.js';
 import { DEFAULT_DECISION_SWITCHES, type DecisionSwitches } from './config.js';
 import type { DecisionAuditRecord, DecisionPolicyRecord, DecisionPolicyScope } from './decision-store.js';
@@ -92,7 +95,7 @@ import {
   type AutoDispositionCode,
   type AutoDispositionOutcome,
 } from './autonomy/auto-disposition-recorder.js';
-import { TrackRecordLedger, type RoleScenarioTrackView } from './autonomy/track-record-ledger.js';
+import { TrackRecordLedger, trackScopeOf, sameTrackScope, type TrackScope, type TrackQuality, type RoleScenarioTrackView } from './autonomy/track-record-ledger.js';
 import { terminalClosurePlanOf, type TerminalRunState } from './autonomy/terminal-closure.js';
 import {
   BUDGET_EXTENSION_FIELDS,
@@ -127,7 +130,8 @@ import type {
   ScenarioInterventionQuality,
   TrackAction,
 } from '@ec-clinical/platform-runtime';
-import { EXPERIENCE_THRESHOLDS, experienceLevelOf } from '@ec-clinical/platform-runtime';
+import { loadStorageSnapshot, unknownStorage, type StorageSnapshot } from './backup-coverage.js';
+import { ACTION_RANGES, EXPERIENCE_THRESHOLDS, experienceLevelOf } from '@ec-clinical/platform-runtime';
 import {
   settleBannedStep,
   buildReviewerView,
@@ -224,6 +228,7 @@ import {
   type RunReadScope,
 } from './controlled-files.js';
 import type { KnowledgeCaseEventSemantics } from './knowledge-case-payload.js';
+import { knowledgeOfBinding } from './run-knowledge-apply-store.js';
 import { createKnowledgeCapture, type KnowledgeCapture } from './learning/knowledge-capture.js';
 import {
   assertDomainDispatch,
@@ -310,6 +315,7 @@ import { checkCandidateRevisions, type KnownCandidateRevisions } from './deliver
 import { checkReferences } from './delivery/reference-existence-check.js';
 import { recallFactsFromPackages, type RecallDispatchContext, type RecallServiceResult } from './delivery/recall-service.js';
 import { createRecallWiring, type RecallScope, type RecallWiring } from './wiring/recall-wiring.js';
+import { approvalForUse, healthyForUse, productionHealthWindow, workerModelSnapshot } from './model-use-policy.js';
 import { runInTenantTransaction } from './tenant-transaction.js';
 import { canonical } from './canonical.js';
 import type { DeliveryPackageRecord, DeterministicCheck, EvaluationCheckResult, EvaluationRunRecord, EvaluationSetRecord } from './store.js';
@@ -317,9 +323,13 @@ import type { ExecutionDomainRecord, ExecutionDomainState, InputBaselineRecord, 
 // 学习平台 L1/L2/L3：知识权威服务访问面（进程内或 HTTP 实现共用同一合同）与数据合同类型。
 import type { KnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import { parseSafeCapture, type SafeCaptureInput, type SafeCaptureResult } from '@ec-clinical/platform-knowledge/safety';
-import { buildRunInputManifest } from '@ec-clinical/platform-knowledge/retrieval';
+import { buildRunInputManifest, parseRunInputManifest } from '@ec-clinical/platform-knowledge/retrieval';
 import { decideModelRouteResidency, regionResidencyEvidence, type RegionResidencyEvidenceItem, type RegionResidencyPlan } from '@ec-clinical/platform-knowledge/residency';
-import { roleLensRunBindingOf, type RoleLensRunBinding } from '@ec-clinical/platform-knowledge/role-cards';
+import { proposalObservations } from './orchestration-observations.js';
+import { ClinicalReviewBridge, reviewerGrant } from './learning/clinical-review-authority.js';
+import { executionRoleOf } from './execution-role.js';
+import { digest as knowledgeDigest } from '@ec-clinical/platform-knowledge/schema';
+import { roleLensRunBindingOf, verifyRoleLensRunBinding, type RoleLensRunBinding } from '@ec-clinical/platform-knowledge/role-cards';
 import { parseClinicalRoleJudgments } from '@ec-clinical/platform-knowledge/clinical-role-judgment';
 import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
 import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/schema';
@@ -926,6 +936,8 @@ export interface RunLaunch {
 }
 export interface RunExecutor {
   readonly kind: string;
+  /** 调用模型的受管执行器必须显式声明。纯计算任务保持无模型路径。 */
+  readonly requiresModelSnapshot?: boolean;
   dispatch(input: {
     run: RunRecord;
     plan: ExecutionPlan;
@@ -1138,7 +1150,7 @@ export interface RunKnowledgeBindingResult {
   appVersion?: string;
   releaseDigest?: string;
   /** The binding's own declared scope (D05: missing org/region means not bound). */
-  scope?: { orgId?: string; region?: string; projectId?: string; pluginId?: string; scenario?: string };
+  scope?: { orgId?: string; region?: string; projectId?: string; pluginId?: string; scenario?: string; edc?: string; locale?: string };
   records?: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
   release?: { releaseId: string; version: number; manifestDigest: string };
   excluded?: Array<{ knowledgeId: string; revision: number; reason: string }>;
@@ -1185,6 +1197,18 @@ export const runKnowledgeOf = (run: RunRecord): RunKnowledgeRecord | undefined =
 const BIND_DIGEST = /^[a-f0-9]{64}$/;
 const BIND_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
 /** D20：场景/风险等级是部署元数据里的短标签，不是自由文本。 */
+// 保持知识层清单校验单源，同时让 HTTP 与 Cordis 返回同一封闭错误码。
+function checkedInputManifest(value: unknown) {
+  try {
+    return buildRunInputManifest(value);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'RUN_INPUT_MANIFEST_INVALID') {
+      throw new PlatformError('RUN_INPUT_MANIFEST_INVALID');
+    }
+    throw error;
+  }
+}
+
 const ADMISSION_LABEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 /** D20/D26: the documented default semantics of an admission declaration. Exported so entry
  *  points can project the *effective* labels they asked for in their response without inventing
@@ -1410,19 +1434,6 @@ export function runWorkBaselineRefOf(run: RunRecord): RunWorkBaselineRef | undef
   };
 }
 
-/** PLT-11：Run 冻结的岗位（镜头绑定 / 队形步骤 / 临床选角三者取其一）；普通 Run 无岗位。 */
-function roleIdOfRun(run: RunRecord): string | undefined {
-  const lens = (run as unknown as { roleLensBinding?: { roleId?: unknown } }).roleLensBinding;
-  if (typeof lens?.roleId === 'string' && lens.roleId !== '') return lens.roleId;
-  const formation = (run.context as Record<string, unknown> | undefined)?.formation as { roleId?: unknown } | undefined;
-  if (typeof formation?.roleId === 'string' && formation.roleId !== '') return formation.roleId;
-  const selection = (run.context as Record<string, unknown> | undefined)?.clinicalRoleSelection as
-    | { roles?: Array<{ id?: unknown }> }
-    | undefined;
-  const first = selection?.roles?.[0]?.id;
-  return typeof first === 'string' && first !== '' ? first : undefined;
-}
-
 /** W3 围栏结果收窄（纯函数）：withCommandEffect 返回字符串，只有原写回联合的取值原样放行；
  *  'FENCED'（围栏不符、效果不明）与任何未知串都折算 CONFLICT（接线层折算 STALE 留审计），
  *  绝不误报 APPLIED。 */
@@ -1458,6 +1469,7 @@ export class PlatformControlService {
   private policy: PlatformPolicy;
   private readonly requireArtifacts: boolean;
   private readonly requireReleaseApproval: boolean;
+  private readonly productionHealthMaxAgeMs = productionHealthWindow(process.env);
   private readonly requireModelHealth: boolean;
   private readonly requireModelApproval: boolean;
   /** ENT-04：资产准入配置；undefined 表示未启用（默认放行，既有部署行为不变）。 */
@@ -1502,8 +1514,9 @@ export class PlatformControlService {
   ) => RunRecord['knowledge'] | undefined;
   private knowledgeScope?: KnowledgeDeploymentScope;
   /** D14: fixed-binding acquisition policy and the synchronous D11 binder (or a test double). */
-  private knowledgeBindingPolicy: KnowledgeBindingPolicy = 'development-double';
+  private knowledgeBindingPolicy: KnowledgeBindingPolicy = process.env.NODE_ENV === 'production' ? 'unconfigured' : 'development-double';
   private knowledgeBinder?: RunKnowledgeBinder;
+  private knowledgeCommandBinder?: (request: RunKnowledgeBindingRequest) => Promise<RunKnowledgeBindingResult>;
   /** 绑定命令的本方服务身份（部署经 config.serviceIdentity 注入）；未配置时命令按服务不可用
    *  重试，不触碰绑定服务。 */
   private serviceIdentity?: ServiceIdentityConfig;
@@ -1575,7 +1588,14 @@ export class PlatformControlService {
     }
     this.store = options.store ?? new PlatformStore(path);
     this.sealRoot = options.artifactRoot ?? join(dirname(path), 'artifacts');
-    this.trackRecords = new TrackRecordLedger(options.trackRecordLedgerPath ?? join(dirname(path), 'track-records.json'));
+    this.trackRecords = new TrackRecordLedger(
+      options.trackRecordLedgerPath ?? join(dirname(path), 'track-records.json'), undefined,
+      commit => this.store.transaction(() => {
+        // 多个控制进程对同一台账串行执行读、判重和原子替换，进程退出自动释放事务锁。
+        this.store.db.prepare("SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':track-record-ledger', 0)) AS locked").get();
+        return commit();
+      }),
+    );
     this.releaseTier = options.releaseTier;
     this.releaseTrackRecordMet = options.releaseTrackRecordMet;
     this.releasePointerPolicy = options.releasePointerPolicy;
@@ -1687,16 +1707,19 @@ export class PlatformControlService {
       isClosed: () => this.closed,
       knowledgeAccess: () => this.knowledgeAccess,
       knowledgeCaptureSink: () => this.knowledgeCaptureSink,
+      knowledgeScope: () => this.knowledgeScope,
+      membershipChannel: () => this.membershipChannel,
       toKnowledgePrincipal: (principal) => this.toKnowledgePrincipal(principal),
       auditWithRedaction: (actor, action, target, details) => this.auditWithRedaction(actor, action, target, details),
       runProjectId: (run) => this.runProjectId(run),
+      authorizeCorrection: (principal, run) => this.authorizeRunScope(principal, 'work.edit', run),
     });
     this.executor = executor;
     this.defaultExecutorInstanceId = randomUUID();
     this.requireArtifacts = options.requireArtifacts ?? true;
     this.requireReleaseApproval = options.requireReleaseApproval ?? false;
     this.requireModelHealth = options.requireModelHealth ?? false;
-    this.requireModelApproval = options.requireModelApproval ?? false;
+    this.requireModelApproval = this.productionHealthMaxAgeMs !== undefined || options.requireModelApproval === true;
     this.assetAdmission = options.assetAdmission?.region
       ? {
           region: options.assetAdmission.region,
@@ -1997,6 +2020,9 @@ export class PlatformControlService {
     if (policy !== 'service' && policy !== 'development-double' && policy !== 'unconfigured') {
       throw new PlatformError('KNOWLEDGE_BINDING_POLICY_INVALID', String(policy));
     }
+    if (policy === 'development-double' && process.env.NODE_ENV === 'production') {
+      throw new PlatformError('KNOWLEDGE_BINDING_POLICY_INVALID', policy);
+    }
     this.knowledgeBindingPolicy = policy;
   }
   /** KT-0e：当前绑定策略的只读投影，供部署装配判断是否已被显式选择（装配器不覆盖显式选择）。 */
@@ -2089,14 +2115,30 @@ export class PlatformControlService {
    *  生产者因此读不到 QC 基准件或同事绑定。绑定缺失返回 undefined（不伪造）。 */
   runBaselineBinding(runId: string, roleId: string): WorkBaselineBinding | undefined {
     const run = this.runs.get(runId);
-    const boundRoleId = roleIdOfRun(run);
-    if (boundRoleId === undefined || boundRoleId !== roleId) {
+    const bound = executionRoleOf(run);
+    if (bound.kind !== 'bound' || bound.roleId !== roleId) {
       throw new PlatformError('ROLE_BINDING_CROSS_ROLE_DENIED', `${runId}:${roleId}`);
     }
     const ref = runWorkBaselineRefOf(run);
-    if (ref === undefined) return undefined;
-    return listWorkBaselineBindings(this.knowledgeConn(), ref.workId, ref.baselineVersion)
+    if (ref === undefined || ref.workId !== run.workId) return undefined;
+    const conn = this.knowledgeConn();
+    const baseline = readWorkBaseline(conn, ref.workId, ref.baselineVersion);
+    if (!baseline || baseline.projectionDigest !== ref.projectionDigest) return undefined;
+    // 预先登记的基准件仍属于公共投影。自动选角则使用每个 Run 入库时独立冻结的岗位镜头。
+    const explicit = listWorkBaselineBindings(conn, ref.workId, ref.baselineVersion)
       .find((item) => item.roleId === roleId);
+    if (explicit !== undefined) return explicit;
+    const binding = (run as RunRecord & { roleLensBinding?: RoleLensRunBinding }).roleLensBinding;
+    if (!binding || binding.workId !== ref.workId || binding.roleId !== roleId
+        || binding.scenarioId !== (runScenarioOf(run)?.id ?? 'default') || !verifyRoleLensRunBinding(binding)) {
+      return undefined;
+    }
+    return {
+      workId: ref.workId, baselineVersion: ref.baselineVersion, roleId,
+      bindingRef: binding.bindingDigest,
+      contextDigest: knowledgeDigest({ lens: binding.lens, scenarioId: binding.scenarioId }),
+      createdAt: run.createdAt,
+    };
   }
   /** PLT-01：为一个新 Run 封存 Work 基线；同一 Work 已有基线时直接沿用（不重复封存、不改旧版本）。
    *  只登记调用方已解析出的事实——应用发布、运行包摘要、知识快照摘要、档案版本、模型路由；
@@ -2108,7 +2150,6 @@ export class PlatformControlService {
     model: ModelConfigSnapshot | null;
     knowledgeSnapshotDigest?: string;
     profileRevision?: number;
-    roleBinding?: { roleId: string; bindingRef: string; context: Record<string, unknown> };
   }): WorkBaseline {
     const existing = readWorkBaseline(this.knowledgeConn(), input.workId);
     if (existing !== undefined) return existing;
@@ -2116,7 +2157,7 @@ export class PlatformControlService {
     return recordWorkBaseline(this.knowledgeConn(), {
       workId: input.workId,
       sourceRunId: input.runId,
-      bindings: input.roleBinding === undefined ? [] : [input.roleBinding],
+      bindings: [], // 每个 Run 的岗位镜头随该 Run 追加，公共投影不依赖最先完成创建的岗位。
       createdAt: new Date().toISOString(),
       ...(HEX64.test(input.app.releaseDigest)
         ? {
@@ -2214,6 +2255,10 @@ export class PlatformControlService {
   /** D14: the synchronous D11 binder (service-backed or explicit development double). */
   setKnowledgeBinder(binder: RunKnowledgeBinder | null): void {
     this.knowledgeBinder = binder ?? undefined;
+  }
+  /** 只在命令处理器通过服务身份校验之后调用。与仅用作个案投递的访问面隔离。 */
+  setKnowledgeCommandBinder(binder: ((request: RunKnowledgeBindingRequest) => Promise<RunKnowledgeBindingResult>) | null): void {
+    this.knowledgeCommandBinder = binder ?? undefined;
   }
   /** 绑定命令的本方服务身份：部署配置 serviceIdentity 时注入；传 undefined 即撤下。 */
   setServiceIdentity(identity: ServiceIdentityConfig | undefined): void {
@@ -2376,7 +2421,7 @@ export class PlatformControlService {
     const binding = this.knowledgeBinder.bind(request);
     return {
       binding,
-      knowledge: this.validateRunKnowledgeBinding(binding, app, request.pluginId, projectId, scope),
+      knowledge: this.validateRunKnowledgeBinding(binding, app, request.pluginId, projectId, scope, request.scenario),
     };
   }
   /** D14: a returned binding must describe THIS app/scope, still be valid, and carry a
@@ -2387,6 +2432,7 @@ export class PlatformControlService {
     pluginId: string,
     projectId: string,
     scope: KnowledgeTenantScope,
+    scenario?: string,
   ): RunKnowledgeRecord {
     if (!binding || typeof binding !== 'object') {
       throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${app.appId}@${app.appVersion}: 绑定器未返回绑定`);
@@ -2418,6 +2464,11 @@ export class PlatformControlService {
     ) {
       throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: 租户作用域不一致`);
     }
+    // 只认绑定服务为本次请求冻结的场景；不从 Run 的推断场景或输入正文补值。
+    const frozen = binding.scope?.scenario;
+    if (frozen !== scenario || (frozen !== undefined && (typeof frozen !== 'string' || !ADMISSION_LABEL.test(frozen)))) {
+      throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: 场景作用域不一致`);
+    }
     const until = Date.parse(binding.validUntil);
     if (!Number.isFinite(until) || until <= Date.now()) {
       throw new PlatformError('RUN_KNOWLEDGE_BINDING_EXPIRED', `${binding.bindId}: validUntil=${String(binding.validUntil)}`);
@@ -2428,25 +2479,7 @@ export class PlatformControlService {
     if (!Number.isSafeInteger(binding.total) || binding.total < 0) {
       throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', `${binding.bindId}: total`);
     }
-    return {
-      snapshotDigest: binding.snapshotDigest,
-      total: binding.total,
-      pluginId,
-      projectId,
-      ...(binding.scope?.orgId !== undefined ? { orgId: binding.scope.orgId } : {}),
-      ...(binding.scope?.region !== undefined ? { region: binding.scope.region } : {}),
-      boundAt: binding.issuedAt,
-      ...(binding.records !== undefined ? { records: binding.records } : {}),
-      ...(binding.release !== undefined ? { release: binding.release } : {}),
-      bindId: binding.bindId,
-      bindDigest: binding.bindDigest,
-      bindingEpoch: binding.bindingEpoch,
-      declaration: binding.declaration ?? 'consumes',
-      bindingMode: 'service',
-      validUntil: binding.validUntil,
-      ...(binding.excluded !== undefined ? { excluded: binding.excluded } : {}),
-      ...(binding.audience !== undefined ? { audience: binding.audience } : {}),
-    };
+    return knowledgeOfBinding(binding);
   }
   /** WP2: derive the trusted tenant scope for a run creator. Enterprise deployments may only
    *  narrow the configured ceiling — a principal claiming a different org/region is refused as
@@ -2487,7 +2520,12 @@ export class PlatformControlService {
   }
   /** L1/L2/L3：装配知识权威服务访问面（InProcessKnowledgeAccess 或 HttpKnowledgeAccess）。
    *  未装配时偏好/学习/发布交互端点 503 降级——工作台可按标准呈现继续工作（§5）。 */
+  private readonly clinicalReviews = new ClinicalReviewBridge();
+  private managedReview(): boolean {
+    return !!this.policy.clinicalGrant || process.env.NODE_ENV === 'production' || this.knowledgeScope?.mode === 'enterprise';
+  }
   setKnowledgeAccess(access: KnowledgeAccess | null): void {
+    if (access) this.clinicalReviews.attach(access, this.store, this.policy, this.sealRoot);
     this.knowledgeAccess = access ?? undefined;
   }
   /** 学习个案投递面（ADR-0005 D2/T04）：capture sink 在无进程内 knowledge bundle 的部署
@@ -2622,6 +2660,7 @@ export class PlatformControlService {
    *  （run.context.formation.roleId），没有再取 Run 冻结的临床角色选角里最具体的一项。 */
   runDiagnosis(principal: Principal): RunDiagnosis {
     this.policy.authorize(principal, 'metrics.read');
+    const permitted = this.visibleProjectIds(principal);
     const runs: DiagnosisRun[] = [];
     const roleByRunId = new Map<string, string>();
     const projectByWork = new Map<string, string | undefined>();
@@ -2632,10 +2671,10 @@ export class PlatformControlService {
         if (run.workId === null) continue;
         // The same Work may own many Runs; resolve its project once.
         if (!projectByWork.has(run.workId)) projectByWork.set(run.workId, this.store.workGet(run.workId)?.projectId);
-        const formation = (run.context as { formation?: { roleId?: unknown } } | undefined)?.formation;
-        const formationRole = typeof formation?.roleId === 'string' ? formation.roleId : undefined;
-        const selectedRole = run.clinicalRoleSelection?.roles?.[0]?.id;
-        const roleId = formationRole ?? selectedRole;
+        const project = projectByWork.get(run.workId);
+        if (permitted !== null && (!project || !permitted.includes(project))) continue;
+        const binding = executionRoleOf(run);
+        const roleId = binding.kind === 'bound' ? binding.roleId : undefined;
         if (roleId !== undefined) roleByRunId.set(run.runId, roleId);
         runs.push({
           runId: run.runId,
@@ -2839,7 +2878,7 @@ export class PlatformControlService {
   }
   learningCaseDispose(
     principal: Principal,
-    input: { pluginId: string; projectId?: string; caseId: string; disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT'; reason?: string },
+    input: { pluginId: string; projectId?: string; caseId: string; disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT'; reason?: string; expectedUpdatedAt?: string },
   ) {
     this.policy.authorize(principal, 'learning.case.propose');
     return this.requireKnowledgeAccess().learningCaseDispose(
@@ -2848,6 +2887,7 @@ export class PlatformControlService {
       input.caseId,
       input.disposition,
       input.reason,
+      input.expectedUpdatedAt,
     );
   }
   learningProposeFromCase(
@@ -2893,15 +2933,33 @@ export class PlatformControlService {
    *  事实优先，记审计（含 org/region）入持久待对账队列，由 reconcileReleaseWithdrawals 兜底补记。 */
   async knowledgeReleaseWithdraw(principal: Principal, releaseId: string, reason: string) {
     this.policy.authorize(principal, 'knowledge.release.withdraw');
+    this.effectiveKnowledgeScope(principal, false);
+    const access = this.requireKnowledgeAccess();
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000 || /\d{12,}/.test(reason)) {
+      throw new PlatformError('RELEASE_REASON_INVALID');
+    }
+    const intentId = randomUUID();
+    // 先持久阻断，再跨库撤回。结果未知（含断连、进程重启）只能补齐事实或重试，超时不得自动解锁。
+    this.store.transaction(() => {
+      lockWithdrawal(this.knowledgeConn(), principal.orgId, principal.region, releaseId);
+      this.store.audit(principal.actorId, 'RELEASE_WITHDRAWAL_INTENT', releaseId, {
+        intentId, orgId: principal.orgId ?? null, region: principal.region ?? null,
+      });
+    });
     let result: Awaited<ReturnType<KnowledgeAccess['withdrawRelease']>>;
     try {
-      result = await this.requireKnowledgeAccess().withdrawRelease(
+      result = await access.withdrawRelease(
         this.toKnowledgePrincipal(principal), releaseId, reason,
       );
     } catch (error) {
       // 权威幂等：in-process 与 HTTP access 都把该拒绝码原样带出（Error.message）。
       // 已是撤回态时对调用方与交付出口的事实与成功撤回相同，按「已撤回」继续补本地水位。
-      if (!(error instanceof Error) || error.message !== 'RELEASE_ALREADY_WITHDRAWN') throw error;
+      if (!(error instanceof Error) || error.message !== 'RELEASE_ALREADY_WITHDRAWN') {
+        if (error instanceof Error && ['RELEASE_NOT_FOUND', 'RELEASE_REASON_INVALID', 'RELEASE_AUTHORITY_REQUIRED:withdraw'].includes(error.message)) {
+          this.store.audit(principal.actorId, 'RELEASE_WITHDRAWAL_REJECTED', releaseId, { intentId, code: error.message });
+        }
+        throw error;
+      }
       result = { releaseId, entries: [], affectedReleases: [] };
     }
     // 权威按撤回主体的租户范围出事实（成功即证明该发布属此租户）：水位与审计 payload 都按
@@ -2948,8 +3006,8 @@ export class PlatformControlService {
    *  待对账队列，按 payload 的 orgId/region 精确取候选，用撤回当时留痕的 withdrawnAt（精确）
    *  补记，缺行才 upsert，跨 org 同 releaseId 不串；补记成功追写
    *  RELEASE_WITHDRAWAL_WATERMARK_BACKFILLED（pendingSequence 关联到具体待对账行），重放
-   *  按标记跳过；② 调用方点名 plugins 时经 access 只读拉权威 WITHDRAWN 清单——access 没有
-   *  releaseGet，releasesList 按 pluginId+state 是最小查询面——按发布自身租户范围对照本地
+   *  按标记跳过；② 调用方点名插件或调度器枚举已登记插件时，按稳定游标拉权威 WITHDRAWN
+   *  清单，逐条核实插件、状态和可信租户范围后对照本地
    *  水位逐条补记（只读清单不带撤回时刻：以对账时刻落水位，原因留空不编造）。
    *  维护面不 authorize：调度拍与运维兜底用服务主体（serviceActions 不含撤回权限），
    *  写范围仅限撤回水位这一张表与对应审计。 */
@@ -2969,13 +3027,8 @@ export class PlatformControlService {
     };
     let reconciled = 0;
     const marked = new Set<number>();
-    const pendingRows = this.store.auditRowsByAction('RELEASE_WITHDRAWAL_WATERMARK_PENDING');
-    for (const row of this.store.auditRowsByAction('RELEASE_WITHDRAWAL_WATERMARK_BACKFILLED')) {
-      const sequence = (row.details as { pendingSequence?: unknown } | null)?.pendingSequence;
-      if (typeof sequence === 'number') marked.add(sequence);
-    }
+    const pendingRows = pendingWithdrawalRows(this.knowledgeConn());
     for (const row of pendingRows) {
-      if (marked.has(row.sequence)) continue; // 该待对账行已补记：重放幂等跳过。
       const payload = (row.details ?? {}) as Record<string, unknown>;
       const orgId = typeof payload.orgId === 'string' ? payload.orgId : undefined;
       const region = typeof payload.region === 'string' ? payload.region : undefined;
@@ -3003,33 +3056,56 @@ export class PlatformControlService {
       }
     }
     let backfilled = 0;
-    const knowledgePrincipal = this.toKnowledgePrincipal(principal);
-    for (const pluginId of options.plugins ?? []) {
-      const withdrawn = await this.requireKnowledgeAccess().releasesList(knowledgePrincipal, {
-        pluginId,
-        state: 'WITHDRAWN',
-        limit: 100,
-      });
-      for (const release of withdrawn) {
-        if (this.store.releaseWithdrawalGet(release.orgId, release.region, release.releaseId) !== undefined) continue;
-        try {
-          this.store.transaction(() =>
-            this.store.releaseWithdrawalUpsert(release.orgId, release.region, release.releaseId, new Date().toISOString()),
-          );
-          backfilled += 1;
-        } catch (error) {
-          metrics.counter('platform_release_withdrawal_reconcile_failed');
-          this.log.warn('release_withdrawal_backfill_failed', {
-            releaseId: release.releaseId,
-            error: error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN',
-          });
+    let incomplete = 0;
+    const plugins = options.plugins ?? (principal.kind === 'service' && this.knowledgeAccess
+      ? this.registry.list().map(app => app.draft.descriptor.knowledgePluginId).filter((id): id is string => !!id)
+      : []);
+    const scope = this.effectiveKnowledgeScope(principal, false);
+    const authority = { ...this.toKnowledgePrincipal(principal), ...scope };
+    const tenants = plugins.length && principal.kind === 'service' && this.knowledgeScope?.mode === 'enterprise' && !authority.orgId
+      ? this.store.db.prepare("SELECT tenant_id,region FROM tenant_directory WHERE status='ACTIVE' AND (?::text IS NULL OR region=?)")
+        .all(authority.region ?? null, authority.region ?? null)
+        .map(row => ({ ...authority, orgId: String(row.tenant_id), region: String(row.region) }))
+      : [authority];
+    for (const tenant of tenants) for (const pluginId of new Set(plugins)) {
+      const limit = 100;
+      let after: { createdAt: string; releaseId: string } | undefined;
+      const cursors = new Set<string>();
+      for (;;) {
+        const withdrawn: KnowledgeReleaseRecord[] = await this.requireKnowledgeAccess().releasesList(tenant, {
+          pluginId, state: 'WITHDRAWN', limit, ...(after ? { after } : {}),
+        });
+        for (const release of withdrawn) {
+          if (release.pluginId !== pluginId || release.state !== 'WITHDRAWN'
+            || release.orgId !== (tenant.orgId ?? '') || release.region !== (tenant.region ?? '')) {
+            throw new PlatformError('RELEASE_RECONCILIATION_SCOPE_INVALID');
+          }
+          if (this.store.releaseWithdrawalGet(tenant.orgId, tenant.region, release.releaseId) !== undefined) continue;
+          try {
+            this.store.transaction(() => {
+              const at = new Date().toISOString();
+              this.store.releaseWithdrawalUpsert(tenant.orgId, tenant.region, release.releaseId, at);
+              backfillAudit(release.releaseId, tenant.orgId, tenant.region, at, undefined, null);
+            });
+            backfilled += 1;
+          } catch (error) {
+            incomplete += 1;
+            metrics.counter('platform_release_withdrawal_reconcile_failed');
+            this.log.warn('release_withdrawal_backfill_failed', {
+              releaseId: release.releaseId, error: error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN',
+            });
+          }
         }
+        if (withdrawn.length < limit) break;
+        const last = withdrawn[withdrawn.length - 1]!;
+        if (!last.releaseId || !last.createdAt || cursors.has(last.releaseId)) throw new PlatformError('RELEASE_CURSOR_STALLED');
+        cursors.add(last.releaseId);
+        after = { createdAt: last.createdAt, releaseId: last.releaseId };
       }
     }
     return {
-      reconciled,
-      backfilled,
-      pending: pendingRows.filter((row) => !marked.has(row.sequence)).length,
+      reconciled, backfilled,
+      pending: incomplete + uncertainWithdrawalCount(this.knowledgeConn()) + pendingRows.filter((row) => !marked.has(row.sequence)).length,
     };
   }
   knowledgeReleaseRollback(
@@ -3050,10 +3126,22 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'knowledge.review.read');
     const scope = this.effectiveKnowledgeScope(principal);
     const access = this.requireKnowledgeAccess();
-    return access.reviewCandidates(this.toKnowledgePrincipal(principal), {
-      pluginId: 'review',
-      ...scope,
-    });
+    if (this.managedReview()) return this.clinicalReviews.candidates(this.policy, principal, access);
+    return access.reviewCandidates(this.toKnowledgePrincipal(principal), this.reviewContext(principal, scope));
+  }
+  /** H03-04 审核面 context 的租户口径：企业范围按 effectiveKnowledgeScope 收窄；local 部署
+   *  scope 为空时回退主体自身 org/region（与 effectiveKnowledgeScope 企业分支的
+   *  `scope.orgId ?? principal.orgId` 同一口径）——权威服务要求主体 org/region 与 context
+   *  逐字一致，缺回退则 local 审核面恒 KNOWLEDGE_REVIEW_NOT_ALLOWED。 */
+  private reviewContext(principal: Principal, scope: KnowledgeTenantScope, projectId?: string) {
+    const orgId = scope.orgId ?? principal.orgId;
+    const region = scope.region ?? principal.region;
+    return {
+      pluginId: 'review' as const,
+      ...(projectId !== undefined ? { projectId } : {}),
+      ...(orgId !== undefined ? { orgId } : {}),
+      ...(region !== undefined ? { region } : {}),
+    };
   }
   /** 验证镜头读取：控制面代理工作台的具名证据验收入口（knowledge.review.read；仅 operator 可达）。
    *  权威服务给出的拒绝码原样抛出，不包装——越权/不存在/非候选等语义必须对工作台如实可见。 */
@@ -3062,6 +3150,17 @@ export class PlatformControlService {
     if (!knowledgeId) throw new PlatformError('KNOWLEDGE_LENS_REQUEST_INVALID', 'knowledgeId');
     const access = this.requireKnowledgeAccess();
     if (!access.readCandidate) throw new PlatformError('KNOWLEDGE_SERVICE_UNAVAILABLE', '验证镜头读取未装配');
+    if (this.managedReview()) {
+      this.effectiveKnowledgeScope(principal);
+      return this.clinicalReviews.selected(this.policy, principal, access, knowledgeId, revision)
+        .then(async selected => {
+          reviewerGrant(this.policy, principal, selected.projectId);
+          const result = await this.clinicalReviews.withReviewer(principal, () => access.readCandidate!(
+            this.toKnowledgePrincipal(principal), { knowledgeId, revision: selected.revision, projectId: selected.projectId }));
+          reviewerGrant(this.policy, principal, selected.projectId);
+          return result;
+        });
+    }
     return access.readCandidate(this.toKnowledgePrincipal(principal), {
       knowledgeId,
       ...(revision !== undefined ? { revision } : {}),
@@ -3072,10 +3171,17 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'knowledge.review.accept');
     const scope = this.effectiveKnowledgeScope(principal);
     const access = this.requireKnowledgeAccess();
-    return access.acceptReviewCandidate(this.toKnowledgePrincipal(principal), {
-      pluginId: 'review',
-      ...scope,
-    }, { candidateId, expectedRevision });
+    if (this.managedReview()) {
+      return this.clinicalReviews.selected(this.policy, principal, access, candidateId, expectedRevision)
+        .then(({ projectId }) => {
+          reviewerGrant(this.policy, principal, projectId);
+          return this.clinicalReviews.withReviewer(principal, () => access.acceptReviewCandidate(
+            this.toKnowledgePrincipal(principal), this.reviewContext(principal, scope, projectId),
+            { candidateId, expectedRevision }));
+        });
+    }
+    return access.acceptReviewCandidate(this.toKnowledgePrincipal(principal),
+      this.reviewContext(principal, scope), { candidateId, expectedRevision });
   }
   /** H01-02/REG-03①：模板注册表代理（控制面是唯一写入入口；租户只来自可信主体）。
    *  读、写使用同一租户键（effectiveKnowledgeScope），避免「写 acme/eu、读 ''/''」必然 EMPTY。 */
@@ -3293,6 +3399,9 @@ export class PlatformControlService {
     const scenario = scenarioId !== undefined && this.scenarioRegistry.has(scenarioId)
       ? this.scenarioRegistry.get(scenarioId)
       : undefined;
+    if (scenarioId !== undefined && !scenario?.apps.includes(app.appId)) {
+      throw new PlatformError('APP_SCENARIO_UNKNOWN', scenarioId);
+    }
     const input = releaseTierInputOf({
       config: this.releaseTier,
       scenario: scenario ?? {},
@@ -3982,6 +4091,7 @@ export class PlatformControlService {
     const existing = this.store.modelApprovalGet(selectionId);
     const now = new Date().toISOString();
     const record: ModelApprovalRecord = {
+      ...(this.productionHealthMaxAgeMs === undefined ? {} : { catalogDigest: catalog.catalogDigest }),
       approvalId: existing?.approvalId ?? `model-approval-${randomUUID()}`,
       selectionId,
       state: 'ACTIVE',
@@ -4033,18 +4143,13 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'model.read');
     return this.store.modelApprovalList();
   }
-  /** A run may only start on a model selection with an ACTIVE, unexpired approval — and only
-   *  when this deployment turned the flag on. The check fires at resolve time, so an explicit
-   *  choice, a saved preference and the catalog default pass through the same gate. */
-  private requireModelApprovalFor(selectionId: string): void {
+  /** 模型使用时核对现行审批。生产强制绑定当前目录，兼容模式由部署选用。 */
+  private requireModelApprovalFor(selectionId: string, catalog: ModelCatalogRecord): void {
     if (!this.requireModelApproval) return;
-    const approval = this.store.modelApprovalGet(selectionId);
-    if (!approval || approval.state !== 'ACTIVE') {
-      throw new PlatformError('MODEL_APPROVAL_REQUIRED', selectionId);
-    }
-    if (approval.expiresAt && Date.parse(approval.expiresAt) <= Date.now()) {
-      throw new PlatformError('MODEL_APPROVAL_EXPIRED', selectionId);
-    }
+    const state = approvalForUse(this.store.modelApprovalGet(selectionId), selectionId, catalog.catalogDigest,
+      this.productionHealthMaxAgeMs !== undefined, Date.now());
+    if (state === 'required') throw new PlatformError('MODEL_APPROVAL_REQUIRED', selectionId);
+    if (state === 'expired') throw new PlatformError('MODEL_APPROVAL_EXPIRED', selectionId);
   }
 
   // ── Per-project run quotas (E2-3) ──────────────────────────────────────────
@@ -4137,50 +4242,75 @@ export class PlatformControlService {
   }
 
   // ── Delivery reviews ───────────────────────────────────────────────────────
-  /** Request a business review of one SUCCEEDED execution's sealed deliverables (R5). The server
-   *  builds the immutable deliverable manifest from the run's own sealed artifacts at request
-   *  time — without verifiable sealed facts no deliverable review may be initiated. Technical
-   *  success alone never means approval; one open request per run is allowed. */
+  private get clinicalReview(): ClinicalReviewGate {
+    return new ClinicalReviewGate(this.store, this.policy, this.knowledgeScope, this.sealRoot);
+  }
+  /** 在查询第一条业务记录之前绑定认证机构。远程查询前后各用一段短事务。 */
+  private inReviewScope<T>(principal: Principal, action: () => T): T {
+    if (!this.clinicalReview.managed) return action();
+    if (principal.kind !== 'operator' || !principal.orgId?.trim() || !principal.region?.trim()) {
+      throw new AuthorizationError('RUN_REVIEW_ACCESS_DENIED');
+    }
+    return runInTenantTransaction(this.store, principal.orgId, action);
+  }
+  /** 只记录从库里解析出的目标和错误码。拒绝审计在失败事务退出后写入，避免随业务变更回滚。 */
+  private reviewOperation<T>(
+    principal: Principal,
+    operation: 'RUN_REVIEW_REQUEST' | 'RUN_REVIEW_DECISION' | 'DELIVERY_PACKAGE_SEAL' | 'DELIVERY_PACKAGE_SEND' | 'DELIVERY_PACKAGE_DOWNLOAD',
+    command: (bind: (row: { runId: string }) => void) => T,
+  ): T {
+    let runId: string | undefined;
+    try {
+      return this.inReviewScope(principal, () => command(row => { runId = row.runId; }));
+    } catch (error) {
+      if (runId && (error instanceof AuthorizationError || error instanceof PlatformError)) {
+        if (error.code === 'APP_RELEASE_BANNED') {
+          this.store.audit(principal.actorId, 'RELEASE_EMERGENCY_BAN_BLOCKED', runId, {
+            requestKind: operation === 'DELIVERY_PACKAGE_DOWNLOAD' ? 'download' : 'release',
+          });
+        } else if (this.clinicalReview.managed) {
+          this.store.audit(principal.actorId, operation + '_DENIED', runId, { code: error.code });
+        }
+      }
+      throw error;
+    }
+  }
+  /** 只复核已成功且封存的产物。后续纠正改变了受管请求的依据时，保留旧记录并明确替代。 */
   requestReview(runId: string, principal: Principal, note?: string): ReviewRecord {
-    const run = this.runs.get(runId);
-    this.authorizeRunScope(principal, 'run.review', run);
-    if (run.snapshot.state !== 'SUCCEEDED') throw new PlatformError('RUN_REVIEW_NOT_SUCCEEDED', run.snapshot.state);
     if (note !== undefined && (typeof note !== 'string' || note.length > 4000)) {
       throw new PlatformError('RUN_REVIEW_INVALID', 'note');
     }
-    // R5: run_artifacts rows exist only after the control plane sealed a digest-verified copy —
-    // artifacts.length > 0 is the verifiable sealed fact a review must stand on.
-    const artifacts = this.store.artifacts(runId);
-    if (artifacts.length === 0) throw new PlatformError('RUN_REVIEW_NOT_SEALED', runId);
-    const manifest = {
-      runId,
-      artifacts: artifacts.map(({ name, digest, bytes }) => ({ name, digest, bytes })),
-    };
-    const trimmed = note?.trim() || undefined;
-    const manifestDigest = reviewDeliverableDigest(manifest);
-    const now = new Date().toISOString();
-    return this.store.transaction(() => {
-      if (this.store.openReviewForRun(runId)) throw new PlatformError('RUN_REVIEW_EXISTS', runId);
+    return this.reviewOperation(principal, 'RUN_REVIEW_REQUEST', bind => this.store.transaction(() => {
+      lockReviewRun(this.store, runId);
+      const run = this.runs.get(runId);
+      bind(run);
+      this.authorizeRunScope(principal, 'run.review.request', run);
+      const gate = this.clinicalReview;
+      const now = new Date().toISOString();
+      const target = gate.target(run, principal, now);
+      const pending = this.store.openReviewForRun(runId);
+      if (pending) {
+        if (gate.blocksReplacement(pending, target)) throw new PlatformError('RUN_REVIEW_EXISTS', runId);
+        if (!this.store.reviewUpdate({
+          ...pending, state: 'SUPERSEDED', updatedAt: now, revision: pending.revision + 1,
+        }, pending.revision)) throw new PlatformError('RUN_REVIEW_REVISION_STALE');
+        this.store.audit(principal.actorId, 'RUN_REVIEW_SUPERSEDED', runId, { reviewId: pending.reviewId });
+      }
+      const trimmed = note?.trim() || undefined;
       const record: ReviewRecord = {
-        reviewId: randomUUID(),
-        runId,
-        state: 'REQUESTED',
-        requestedBy: principal.actorId,
+        reviewId: randomUUID(), runId, state: 'REQUESTED', requestedBy: principal.actorId, ...target,
         ...(trimmed ? { note: trimmed } : {}),
-        deliverable: { manifestDigest, manifest },
-        revision: 1,
-        createdAt: now,
-        updatedAt: now,
+        revision: 1, createdAt: now, updatedAt: now,
       };
       this.store.reviewInsert(record);
       this.store.audit(principal.actorId, 'RUN_REVIEW_REQUESTED', runId, {
-        reviewId: record.reviewId,
-        manifestDigest,
-        artifacts: manifest.artifacts.map((artifact) => ({ name: artifact.name, digest: artifact.digest })),
-        note: trimmed ?? null,
+        reviewId: record.reviewId, manifestDigest: target.deliverable.manifestDigest,
+        ...(target.clinical ? { clinical: target.clinical } : {}),
+        artifacts: target.deliverable.manifest.artifacts.map(({ name, digest }) => ({ name, digest })),
+        note: process.env.NODE_ENV === 'production' || gate.managed ? null : trimmed ?? null,
       });
       return record;
-    });
+    }));
   }
   /** Approve or reject an open review. The decision binds the request's target manifest digest
    *  and the review revision (R5): the server re-checks current authorization, the exact target
@@ -4202,52 +4332,54 @@ export class PlatformControlService {
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
       throw new PlatformError('RUN_REVIEW_INVALID', 'expectedRevision');
     }
-    const record = this.store.reviewGet(reviewId);
-    if (!record) throw new PlatformError('RUN_REVIEW_NOT_FOUND', reviewId);
-    const run = this.runs.get(record.runId);
-    this.authorizeRunScope(principal, 'run.review', run);
-    if (record.deliverable) {
-      // R5: the decision must confirm the exact manifest the request froze — same target or no effect.
-      if (typeof expectedManifestDigest !== 'string' || !expectedManifestDigest) {
-        throw new PlatformError('RUN_REVIEW_TARGET_REQUIRED');
+    return this.reviewOperation(principal, 'RUN_REVIEW_DECISION', bind => this.store.transaction(() => {
+      const original = this.store.reviewGet(reviewId);
+      if (!original) throw new PlatformError('RUN_REVIEW_NOT_FOUND', reviewId);
+      lockReviewRun(this.store, original.runId);
+      const record = this.store.reviewGet(reviewId);
+      if (!record || record.runId !== original.runId || record.reviewId !== reviewId) {
+        throw new PlatformError('RUN_REVIEW_NOT_FOUND');
       }
-      if (expectedManifestDigest !== record.deliverable.manifestDigest) {
-        throw new PlatformError('RUN_REVIEW_TARGET_MISMATCH', expectedManifestDigest);
+      const run = this.runs.get(record.runId);
+      bind(run);
+      this.authorizeRunScope(principal, 'run.review', run);
+      if (record.deliverable) {
+        if (typeof expectedManifestDigest !== 'string' || !expectedManifestDigest) {
+          throw new PlatformError('RUN_REVIEW_TARGET_REQUIRED');
+        }
+        if (expectedManifestDigest !== record.deliverable.manifestDigest) throw new PlatformError('RUN_REVIEW_TARGET_MISMATCH');
+      } else if (expectedManifestDigest !== undefined) {
+        throw new PlatformError('RUN_REVIEW_TARGET_INVALID', 'run-only review');
       }
-    } else if (expectedManifestDigest !== undefined) {
-      // Old records only show existing facts: they bind no manifest, so a claimed target is refused.
-      throw new PlatformError('RUN_REVIEW_TARGET_INVALID', 'run-only review');
-    }
-    if (record.state !== 'REQUESTED') throw new PlatformError('RUN_REVIEW_NOT_OPEN', record.state);
-    const trimmed = typeof note === 'string' ? note.trim() : '';
-    if (trimmed.length > 4000) throw new PlatformError('RUN_REVIEW_INVALID', 'note');
-    if (decision === 'REJECTED' && !trimmed) throw new PlatformError('RUN_REVIEW_INVALID', 'rejection reason required');
-    const now = new Date().toISOString();
-    const next: ReviewRecord = {
-      ...record,
-      state: decision,
-      reviewer: principal.actorId,
-      ...(trimmed ? { note: trimmed } : {}),
-      revision: record.revision + 1,
-      updatedAt: now,
-    };
-    const saved = this.store.transaction(() => {
-      if (!this.store.reviewUpdate(next, expectedRevision)) {
-        throw new PlatformError('RUN_REVIEW_REVISION_STALE');
+      if (record.state !== 'REQUESTED') throw new PlatformError('RUN_REVIEW_NOT_OPEN', record.state);
+      if (record.revision !== expectedRevision) throw new PlatformError('RUN_REVIEW_REVISION_STALE');
+      const trimmed = typeof note === 'string' ? note.trim() : '';
+      if (trimmed.length > 4000 || (note !== undefined && typeof note !== 'string')) {
+        throw new PlatformError('RUN_REVIEW_INVALID', 'note');
       }
+      if (decision === 'REJECTED' && !trimmed) throw new PlatformError('RUN_REVIEW_INVALID', 'rejection reason required');
+      const gate = this.clinicalReview;
+      const next: ReviewRecord = {
+        ...record, ...gate.decide(run, record, principal),
+        state: decision, reviewer: principal.actorId,
+        ...(trimmed ? { note: trimmed } : {}),
+        revision: record.revision + 1, updatedAt: new Date().toISOString(),
+      };
+      if (!this.store.reviewUpdate(next, expectedRevision)) throw new PlatformError('RUN_REVIEW_REVISION_STALE');
       this.store.audit(principal.actorId, `RUN_REVIEW_${decision}`, record.runId, {
-        reviewId,
-        manifestDigest: record.deliverable?.manifestDigest ?? null,
-        note: trimmed || null,
+        reviewId, manifestDigest: record.deliverable?.manifestDigest ?? null,
+        ...(next.clinical ? { clinical: next.clinical } : {}),
+        note: process.env.NODE_ENV === 'production' || gate.managed ? null : trimmed || null,
       });
+      this.captureReviewDecision(run, next);
       return next;
-    });
-    this.captureReviewDecision(run, saved);
-    return saved;
+    }));
   }
   reviewsForRun(runId: string, principal: Principal): ReviewRecord[] {
-    this.getRun(runId, principal);
-    return this.store.reviewsForRun(runId);
+    return this.inReviewScope(principal, () => {
+      this.getRun(runId, principal);
+      return this.store.reviewsForRun(runId);
+    });
   }
 
   // ── Delivery packages (E1-3) ───────────────────────────────────────────────
@@ -4259,10 +4391,10 @@ export class PlatformControlService {
     draft: { runId: string; note?: string },
     principal: Principal,
   ): DeliveryPackageRecord {
-    const work = this.works.get(workId);
-    this.policy.authorize(principal, 'work.delivery', {
-      appId: work.appId, projectId: work.projectId, workId: work.workId,
-    });
+    return this.reviewOperation(principal, 'DELIVERY_PACKAGE_SEAL', bind => this.store.transaction(() =>
+      this.sealReviewedPackage(workId, draft, principal, bind)));
+  }
+  private assertDeliveryMembership(work: WorkRecord): void {
     // IDN-03：交付封包按企业成员状态拦截——最新队形因发起人撤权被封存（STOPPED）且该发起人
     // 仍未重新授权、或 Work 创建人当前已撤权，都拒绝。重新授权后本方法放行，队形保持 STOPPED
     // 不自动恢复（恢复需显式重建队形）。
@@ -4271,28 +4403,40 @@ export class PlatformControlService {
       && !isMembershipActive(this.membershipChannel, {
         projectId: work.projectId, subjectId, now: Date.now(),
       });
-    const latestFormation = this.store.formationLatestByWork(workId);
+    const latestFormation = this.store.formationLatestByWork(work.workId);
     if (latestFormation !== undefined && latestFormation.formation.state === 'STOPPED'
       && revokedNow(latestFormation.formation.initiatedBy)) {
-      throw new PlatformError('ACCESS_REVOKED', workId);
+      throw new PlatformError('ACCESS_REVOKED', work.workId);
     }
     if (revokedNow(work.createdBy)) {
-      throw new PlatformError('ACCESS_REVOKED', workId);
+      throw new PlatformError('ACCESS_REVOKED', work.workId);
     }
+  }
+  private verifyPackageReview(pkg: DeliveryPackageRecord, run: RunRecord): void {
+    this.assertDeliveryMembership(this.works.get(pkg.workId));
+    this.clinicalReview.assertPackage(pkg, run);
+  }
+  private sealReviewedPackage(
+    workId: string, draft: { runId: string; note?: string }, principal: Principal, bind: (run: RunRecord) => void,
+  ): DeliveryPackageRecord {
+    const work = this.works.get(workId);
+    this.policy.authorize(principal, 'work.delivery', {
+      appId: work.appId, projectId: work.projectId, workId: work.workId,
+    });
+    this.assertDeliveryMembership(work);
     if (work.state !== 'ACTIVE') throw new PlatformError('WORK_ARCHIVED', workId);
     if (!draft || typeof draft.runId !== 'string' || !draft.runId) {
       throw new PlatformError('DELIVERY_PACKAGE_INVALID', 'runId');
     }
     const note = typeof draft.note === 'string' ? draft.note.trim() : '';
     if (note.length > 4000) throw new PlatformError('DELIVERY_PACKAGE_INVALID', 'note');
+    lockReviewRun(this.store, draft.runId);
     const run = this.runs.get(draft.runId);
     if ((run.workId ?? undefined) !== workId) throw new PlatformError('DELIVERY_PACKAGE_INVALID', 'run is not on this Work');
+    bind(run);
     if (run.snapshot.state !== 'SUCCEEDED') throw new PlatformError('DELIVERY_PACKAGE_NOT_SUCCEEDED', run.snapshot.state);
     // REL-05：紧急封禁阻断放行（release）——命中即拒绝封存新交付包，冻结引用写审计。
     if (this.emergencyBans.blocked(run.appId, run.appVersion, 'release')) {
-      this.store.audit(principal.actorId, 'RELEASE_EMERGENCY_BAN_BLOCKED', run.runId, {
-        appId: run.appId, appVersion: run.appVersion, requestKind: 'release', workId,
-      });
       throw new PlatformError('APP_RELEASE_BANNED', `${run.appId}@${run.appVersion}`);
     }
     const artifacts = this.store.artifacts(run.runId).map((artifact) => ({
@@ -4303,10 +4447,11 @@ export class PlatformControlService {
     // different manifest (another run, another batch) or a legacy run-only review never becomes
     // this package's fact. The digest excludes review state, so snapshot and decision cannot cycle.
     const deliverableDigest = reviewDeliverableDigest({ runId: run.runId, artifacts });
-    const reviews = this.store.reviewsForRun(run.runId);
-    const newest = reviews.filter((review) => review.deliverable?.manifestDigest === deliverableDigest).at(-1);
-    if (run.appId === 'ec.dvp' && newest?.state !== 'APPROVED') {
-      throw new PlatformError('DELIVERY_PACKAGE_APPROVAL_REQUIRED', 'DVP 成果须由授权审核者批准当前产物版本');
+    const gate = this.clinicalReview;
+    const newest = gate.required(run) ? gate.approval(run).review : this.store.reviewsForRun(run.runId)
+      .filter(review => review.deliverable?.manifestDigest === deliverableDigest).at(-1);
+    if (gate.required(run) && (!newest || newest.deliverable?.manifestDigest !== deliverableDigest)) {
+      throw new PlatformError('DELIVERY_PACKAGE_APPROVAL_REQUIRED', '须由独立审核人批准当前版本');
     }
     const now = new Date().toISOString();
     const packageId = randomUUID();
@@ -4347,16 +4492,19 @@ export class PlatformControlService {
    *  REL-05：紧急封禁先于下载判定——命中封禁（read/dispatch/release/download 同一阻断面）即拒绝
    *  下载，版本取封存清单的 appVersion，冻结引用写 RELEASE_EMERGENCY_BAN_BLOCKED 审计。 */
   deliveryPackageDownloadVerdict(packageId: string, principal: Principal): { packageId: string; historical: boolean } {
-    this.policy.authorize(principal, 'delivery.read');
-    const record = this.deliveryPackages.get(packageId);
-    if (!record) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND', packageId);
-    if (this.emergencyBans.blocked(record.appId, record.manifest.appVersion, 'download')) {
-      this.store.audit(principal.actorId, 'RELEASE_EMERGENCY_BAN_BLOCKED', record.runId, {
-        appId: record.appId, appVersion: record.manifest.appVersion, requestKind: 'download', packageId,
-      });
-      throw new PlatformError('APP_RELEASE_BANNED', `${record.appId}@${record.manifest.appVersion}`);
-    }
-    return { packageId, ...downloadVerdict(record, true) };
+    return this.reviewOperation(principal, 'DELIVERY_PACKAGE_DOWNLOAD', bind => {
+      const record = this.deliveryPackages.get(packageId);
+      if (!record) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND', packageId);
+      bind(record);
+      const work = this.works.get(record.workId);
+      this.policy.authorize(principal, 'delivery.read', { appId: work.appId, projectId: work.projectId, workId: record.workId });
+      if (this.emergencyBans.blocked(record.appId, record.manifest.appVersion, 'download')) {
+        throw new PlatformError('APP_RELEASE_BANNED', `${record.appId}@${record.manifest.appVersion}`);
+      }
+      const verdict = downloadVerdict(record, true);
+      this.verifyPackageReview(record, this.runs.get(record.runId));
+      return { packageId, ...verdict };
+    });
   }
 
   private deliveryPackageScope(packageId: string, principal: Principal): DeliveryPackageRecord {
@@ -4368,19 +4516,79 @@ export class PlatformControlService {
     });
     return record;
   }
-  /** Record the act of handing the package over. Downloading an artifact is not delivering. */
+  private deliveryAuthorityScope(principal: Principal, binding: NonNullable<RunRecord['knowledge']>): KnowledgePrincipal {
+    const { orgId, region } = binding;
+    const deployment = this.effectiveKnowledgeScope(principal, false);
+    if ((orgId ?? '') !== (deployment.orgId ?? principal.orgId ?? '')
+      || (region ?? '') !== (deployment.region ?? principal.region ?? '')) {
+      throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+    }
+    return { ...this.toKnowledgePrincipal(principal), orgId, region };
+  }
+  private verifyDeliveryAuthority(binding: NonNullable<RunRecord['knowledge']>, authority: KnowledgeReleaseRecord | undefined): void {
+    const { orgId, region, release, pluginId } = binding;
+    if (!release || !authority || authority.releaseId !== release.releaseId || authority.pluginId !== pluginId
+      || authority.orgId !== (orgId ?? '') || authority.region !== (region ?? '')
+      || !release.manifestDigest || authority.manifestDigest !== release.manifestDigest) {
+      throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+    }
+    if (authority.state !== 'CURRENT') throw new PlatformError('DELIVERY_RELEASE_WITHDRAWN');
+    // 清单未撤回也可能与另一份已撤回清单共用修订。只按本 Run 的冻结集合判定，
+    // 不把同一清单的其余修订、同知识的新版本或其他包误判为撤回。
+    const withdrawn = authority.withdrawnEntries;
+    if (!Array.isArray(withdrawn)) throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+    if (!withdrawn.length) return;
+    const valid = (item: { knowledgeId: string; revision: number }) =>
+      item && typeof item.knowledgeId === 'string' && !!item.knowledgeId.trim() && Number.isSafeInteger(item.revision) && item.revision > 0;
+    const refs = binding.records;
+    if (!withdrawn.every(valid) || !Array.isArray(refs) || !refs.every(valid)
+      || (binding.total !== undefined && binding.total !== refs.length)) throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+    const invalid = new Set(withdrawn.map(ref => JSON.stringify([ref.knowledgeId, ref.revision])));
+    if (refs.some(ref => invalid.has(JSON.stringify([ref.knowledgeId, ref.revision]))))
+      throw new PlatformError('DELIVERY_RELEASE_WITHDRAWN');
+  }
+  /** 远程出口先向权威查询，再在交付事务里核对绑定、撤回意图及包修订。连接错误不能降级放行。 */
+  async deliverVerifiedPackage(packageId: string, note: unknown, expectedRevision: number, principal: Principal): Promise<DeliveryPackageRecord> {
+    const { record, binding } = this.inReviewScope(principal, () => {
+      const record = this.deliveryPackageScope(packageId, principal);
+      return { record, binding: this.store.runGet(record.runId)?.knowledge };
+    });
+    const authority = binding?.release ? await this.requireKnowledgeAccess().getRelease(
+      this.deliveryAuthorityScope(principal, binding), binding.release.releaseId,
+    ) : undefined;
+    return this.reviewOperation(principal, 'DELIVERY_PACKAGE_SEND', bind => {
+      bind(record);
+      const current = this.deliveryPackageScope(packageId, principal);
+      if (current.runId !== record.runId || (binding?.release && !this.store.runGet(current.runId)?.knowledge?.release)) {
+        throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+      }
+      return this.deliveryPackages.deliver(packageId, note, expectedRevision, principal.actorId,
+        frozen => this.verifyDeliveryAuthority(frozen, authority),
+        (pkg, run) => this.verifyPackageReview(pkg, run));
+    });
+  }
+  /** 同步接口只能依赖进程内权威。远程权威一律经异步复核，不能只凭本地缺水位登记交付。 */
   deliverDeliveryPackage(packageId: string, note: unknown, expectedRevision: number, principal: Principal): DeliveryPackageRecord {
-    this.deliveryPackageScope(packageId, principal);
-    return this.deliveryPackages.deliver(packageId, note, expectedRevision, principal.actorId);
+    return this.reviewOperation(principal, 'DELIVERY_PACKAGE_SEND', bind => {
+      bind(this.deliveryPackageScope(packageId, principal));
+      return this.deliveryPackages.deliver(packageId, note, expectedRevision, principal.actorId, frozen => {
+        const scope = this.deliveryAuthorityScope(principal, frozen);
+        this.verifyDeliveryAuthority(frozen, this.knowledgeAccess?.getReleaseSync?.(scope, frozen.release!.releaseId));
+      }, (pkg, run) => this.verifyPackageReview(pkg, run));
+    });
   }
   /** Record a declared counterpart receipt; the platform cannot verify the counterpart received it. */
   acknowledgeDeliveryPackage(packageId: string, note: unknown, expectedRevision: number, principal: Principal): DeliveryPackageRecord {
-    this.deliveryPackageScope(packageId, principal);
-    return this.deliveryPackages.acknowledge(packageId, note, expectedRevision, principal.actorId);
+    return this.inReviewScope(principal, () => {
+      this.deliveryPackageScope(packageId, principal);
+      return this.deliveryPackages.acknowledge(packageId, note, expectedRevision, principal.actorId);
+    });
   }
   withdrawDeliveryPackage(packageId: string, reason: unknown, expectedRevision: number, principal: Principal): DeliveryPackageRecord {
-    this.deliveryPackageScope(packageId, principal);
-    return this.deliveryPackages.withdraw(packageId, reason, expectedRevision, principal.actorId);
+    return this.inReviewScope(principal, () => {
+      this.deliveryPackageScope(packageId, principal);
+      return this.deliveryPackages.withdraw(packageId, reason, expectedRevision, principal.actorId);
+    });
   }
   /** DLV-05：缺陷召回接线（懒装配）——按状态分页取全存活交付包，影响判定在
    *  recall-wiring / recall-service / 召回内核里，本层只装配、鉴权与审计。 */
@@ -4430,10 +4638,15 @@ export class PlatformControlService {
     if (typeof dispatch.tenantId !== 'string' || dispatch.tenantId.trim() === '') {
       throw new PlatformError('RECALL_TENANT_REQUIRED', '撤回派发必须给出发起租户');
     }
+    const scope = this.effectiveKnowledgeScope(principal, false);
+    if ((scope.orgId ?? principal.orgId ?? dispatch.tenantId) !== dispatch.tenantId
+      || (dispatch.region && (scope.region ?? principal.region ?? dispatch.region) !== dispatch.region)) {
+      throw new PlatformError('RECALL_TENANT_MISMATCH');
+    }
     const result = this.recallWiring.recallImpact(defect, {
       authorizePackage: (record) => this.packageVisibleTo(record, principal),
     });
-    const region = dispatch.region ?? principal.region ?? '';
+    const region = dispatch.region ?? scope.region ?? principal.region ?? '';
     const createdAt = new Date().toISOString();
     const impactJson = canonical({
       defectKey: result.defectKey,
@@ -4444,7 +4657,7 @@ export class PlatformControlService {
       unaddressed: result.unaddressed,
     });
     const defectDigest = createHash('sha256').update(canonical(defect)).digest('hex');
-    this.store.transaction(() => {
+    runInTenantTransaction(this.store, dispatch.tenantId, () => {
       const verdict = this.store.recallRequestInsert({
         orgId: dispatch.tenantId,
         region,
@@ -4466,6 +4679,28 @@ export class PlatformControlService {
     });
     return result;
   }
+  /** 仅记录同一部署区域内最近获得处理机会的租户。下一拍重新取授权清单，游标不赋予任何权限。 */
+  private recallCursors?: Map<string, string>;
+  /** 调度身份只能在部署范围内轮询。未绑定时读全局机构目录和已授权入队的机构键，
+   *  兼容尚未登记企业目录的存量部署。查询业务行之前必须再进入租户事务。 */
+  private recallTenantIds(principal: Principal): string[] {
+    const bound = this.store.db.prepare("SELECT NULLIF(current_setting('app.org_id', true),'') AS org").get()?.org;
+    const scope = this.effectiveKnowledgeScope(principal, false);
+    const org = scope.orgId ?? principal.orgId;
+    if (bound && org && bound !== org) return [];
+    if (bound || org) return [String(bound || org)];
+    if (principal.kind !== 'service') return [];
+    const region = scope.region ?? principal.region;
+    return this.store.db.prepare(`WITH registered AS (
+         SELECT tenant_id FROM tenant_directory
+         UNION SELECT target FROM audit_events WHERE action='RECALL_TENANT_ENQUEUED' AND actor='service:platform-control'
+         UNION SELECT details::jsonb->>'tenantId' FROM audit_events WHERE action='RECALL_REQUESTED'
+       )
+       SELECT r.tenant_id FROM registered r LEFT JOIN tenant_directory d ON d.tenant_id=r.tenant_id
+       WHERE r.tenant_id<>'' AND (d.status='ACTIVE' OR d.tenant_id IS NULL)
+       AND (?::text IS NULL OR d.tenant_id IS NULL OR d.region=?) ORDER BY r.tenant_id`)
+      .all(region ?? null, region ?? null).map(row => String(row.tenant_id));
+  }
   /** W4：召回请求消费拍（调度器调用）——领取 PENDING 的召回请求（attempts+1、claim_epoch+1，
    *  照 run_command_outbox 先例），把登记时冻结的影响结论发布出去：受影响 Run 上补
    *  business-review/A1 发现（经既有 run_findings → issuesOfRun 路径进人的待办，不新增端点
@@ -4474,7 +4709,7 @@ export class PlatformControlService {
    *  消费拍是系统内部重放：召回请求在 recallRequest 入队时已按用户 principal 完成
    *  work.delivery 授权并落 RECALL_REQUESTED 审计，这里不再做用户级授权（调度器 service 主体
    *  没有 work.delivery，逐秒重放会整拍拒绝）；principal 只用作审计 actor。
-   *  STG-08 行级安全：recall_requests 已纳入租户 RLS，消费拍先取有到期请求的租户清单，再逐
+   *  STG-08 行级安全：recall_requests 已纳入租户 RLS，消费拍先取受信调度机构键，再逐
    *  租户进租户事务（runInTenantTransaction，见 W3 run-command 端口同款包装）执行原有步骤
    *  （认领 → 发布 → 审计 → ACK；失败走原有 retry/DEAD 路径且同在事务内）——受限角色
    *  （不绕 RLS）下事务内 recallRequestDue 只见本租户的行；租户清单再按 org_id 复核一次，
@@ -4486,52 +4721,69 @@ export class PlatformControlService {
   } {
     const limit = Math.min(Math.max(options.limit ?? 1, 1), 100);
     const result = { claimed: 0, published: 0, dead: 0 };
-    for (const tenantId of this.store.recallRequestDueTenants(limit)) {
+    const region = this.effectiveKnowledgeScope(principal, false).region ?? principal.region;
+    let activeTenants = 0;
+    const tenants = this.recallTenantIds(principal);
+    const cursorKey = region ?? '';
+    const cursors = this.recallCursors ??= new Map<string, string>();
+    const start = tenants.indexOf(cursors.get(cursorKey) ?? '') + 1;
+    for (let offset = 0; offset < tenants.length; offset++) {
+      if (activeTenants >= limit) break;
+      const tenantId = tenants[(start + offset) % tenants.length]!;
       try {
+        const counts = { claimed: 0, published: 0, dead: 0 };
         runInTenantTransaction(this.store, tenantId, () => {
-          for (const request of this.store.recallRequestDue(limit)) {
+          const due = this.store.recallRequestDue(limit, tenantId, region);
+          if (due.length > 0) {
+            activeTenants++;
+            // 失败也要轮转，防止持续重试挤占整拍。单租户受限请求不影响全局调度顺序。
+            if (tenants.length > 1) cursors.set(cursorKey, tenantId);
+          }
+          for (const request of due) {
             // 租户复核：BYPASSRLS 连接下 RLS 过滤失效，这里按行归属再拦一次（零写入跳过）。
-            if (request.orgId !== tenantId) continue;
+            if (request.orgId !== tenantId || (region !== undefined && request.region !== region)) continue;
             const claimed = this.store.recallRequestClaim(request, new Date().toISOString());
             if (claimed === undefined) continue;
-            result.claimed += 1;
+            counts.claimed += 1;
             try {
-              const impact = JSON.parse(claimed.impactJson) as RecallServiceResult;
-              const findingKey = `recall.${claimed.defectDigest}`;
-              for (const runId of impact.impactedRuns) {
-                const existing = this.store.findings(runId);
-                if (existing.some((item) => item.key === findingKey)) continue;
-                this.store.findingsReplace(runId, [
-                  ...existing,
-                  {
-                    key: findingKey,
-                    kind: 'business-review',
-                    severity: 'error',
-                    summary: `缺陷召回影响待复核（impacted ${impact.impacted.length} / unknown ${impact.unknown.length} / unaddressed ${impact.unaddressed.length}）`,
-                    fields: {
-                      impactedCount: impact.impacted.length,
-                      unknownCount: impact.unknown.length,
-                      unaddressedCount: impact.unaddressed.length,
+              this.store.transaction(() => {
+                const impact = JSON.parse(claimed.impactJson) as RecallServiceResult;
+                const findingKey = `recall.${claimed.defectDigest}`;
+                for (const runId of impact.impactedRuns) {
+                  const existing = this.store.findings(runId);
+                  if (existing.some((item) => item.key === findingKey)) continue;
+                  this.store.findingsReplace(runId, [
+                    ...existing,
+                    {
+                      key: findingKey,
+                      kind: 'business-review',
+                      severity: 'error',
+                      summary: `缺陷召回影响待复核（impacted ${impact.impacted.length} / unknown ${impact.unknown.length} / unaddressed ${impact.unaddressed.length}）`,
+                      fields: {
+                        impactedCount: impact.impacted.length,
+                        unknownCount: impact.unknown.length,
+                        unaddressedCount: impact.unaddressed.length,
+                      },
                     },
-                  },
-                ]);
-              }
-              this.store.audit(principal.actorId, 'RECALL_IMPACT_PUBLISHED', impact.defectKey, {
-                orgId: claimed.orgId,
-                region: claimed.region,
-                defectDigest: claimed.defectDigest,
-                impactedCount: impact.impacted.length,
-                unknownCount: impact.unknown.length,
-                unaddressedCount: impact.unaddressed.length,
-                excludedCount: claimed.excludedCount,
+                  ]);
+                }
+                this.store.audit(principal.actorId, 'RECALL_IMPACT_PUBLISHED', impact.defectKey, {
+                  orgId: claimed.orgId,
+                  region: claimed.region,
+                  defectDigest: claimed.defectDigest,
+                  impactedCount: impact.impacted.length,
+                  unknownCount: impact.unknown.length,
+                  unaddressedCount: impact.unaddressed.length,
+                  excludedCount: claimed.excludedCount,
+                });
+                if (!this.store.recallRequestAck(claimed, claimed.claimEpoch, new Date().toISOString())) {
+                  throw new Error('RECALL_REQUEST_ACK_FENCED');
+                }
               });
-              if (!this.store.recallRequestAck(claimed, claimed.claimEpoch, new Date().toISOString())) {
-                throw new Error('RECALL_REQUEST_ACK_FENCED');
-              }
-              result.published += 1;
+              counts.published += 1;
             } catch (error) {
               const state = this.store.recallRequestRetry(claimed, claimed.claimEpoch, new Date().toISOString());
-              if (state === 'DEAD') result.dead += 1;
+              if (state === 'DEAD') counts.dead += 1;
               metrics.counter('platform_recall_request_publish_failed', undefined, 1);
               logger.warn('service.recall_request_publish_failed', {
                 defectDigest: claimed.defectDigest,
@@ -4541,6 +4793,9 @@ export class PlatformControlService {
             }
           }
         });
+        result.claimed += counts.claimed;
+        result.published += counts.published;
+        result.dead += counts.dead;
       } catch (error) {
         // 单租户事务级失败不阻断其他租户：下一拍该租户仍在清单里。
         metrics.counter('platform_recall_request_publish_failed', undefined, 1);
@@ -4930,27 +5185,33 @@ export class PlatformControlService {
   }
   /** Explicitly replace a package with a live newer package of the same Work; history is kept. */
   supersedeDeliveryPackage(packageId: string, supersededBy: unknown, expectedRevision: number, principal: Principal): DeliveryPackageRecord {
-    const record = this.deliveryPackageScope(packageId, principal);
-    const replacementScope = typeof supersededBy === 'string' ? this.deliveryPackages.get(supersededBy) : undefined;
-    if (!replacementScope) throw new PlatformError('DELIVERY_PACKAGE_SUPERSEDE_INVALID', String(supersededBy ?? ''));
-    const work = this.works.get(replacementScope.workId);
-    this.policy.authorize(principal, 'work.delivery', {
-      appId: work.appId, projectId: work.projectId, workId: work.workId,
+    return this.inReviewScope(principal, () => {
+      const record = this.deliveryPackageScope(packageId, principal);
+      const replacementScope = typeof supersededBy === 'string' ? this.deliveryPackages.get(supersededBy) : undefined;
+      if (!replacementScope) throw new PlatformError('DELIVERY_PACKAGE_SUPERSEDE_INVALID', String(supersededBy ?? ''));
+      const work = this.works.get(replacementScope.workId);
+      this.policy.authorize(principal, 'work.delivery', {
+        appId: work.appId, projectId: work.projectId, workId: work.workId,
+      });
+      return this.deliveryPackages.supersede(packageId, supersededBy, expectedRevision, principal.actorId);
     });
-    return this.deliveryPackages.supersede(packageId, supersededBy, expectedRevision, principal.actorId);
   }
   deliveryPackagesForWork(workId: string, offset: number, limit: number, principal: Principal): { total: number; items: DeliveryPackageRecord[] } {
-    const work = this.works.get(workId);
-    this.policy.authorize(principal, 'work.read', {
-      appId: work.appId, projectId: work.projectId, workId: work.workId,
+    return this.inReviewScope(principal, () => {
+      const work = this.works.get(workId);
+      this.policy.authorize(principal, 'work.read', {
+        appId: work.appId, projectId: work.projectId, workId: work.workId,
+      });
+      const history = this.deliveryPackages.history(workId);
+      return { total: history.length, items: history.slice(offset, offset + limit) };
     });
-    const history = this.deliveryPackages.history(workId);
-    return { total: history.length, items: history.slice(offset, offset + limit) };
   }
   getDeliveryPackage(packageId: string, principal: Principal): DeliveryPackageRecord {
-    const record = this.deliveryPackageScope(packageId, principal);
-    this.policy.authorize(principal, 'delivery.read', { appId: record.appId, workId: record.workId });
-    return record;
+    return this.inReviewScope(principal, () => {
+      const record = this.deliveryPackageScope(packageId, principal);
+      this.policy.authorize(principal, 'delivery.read', { appId: record.appId, workId: record.workId });
+      return record;
+    });
   }
 
   // ── Deterministic evaluation harness (E2-1 fallback) ──────────────────────
@@ -5189,7 +5450,8 @@ export class PlatformControlService {
       runId,
       expectedRevision,
       tenantId,
-      request,
+      // 同 Work 同场景的不同岗位不得重用同一 bindId。重放读取同一条持久化请求，不重算键。
+      request: { ...request, idempotencyKey: 'bind:run:' + knowledgeDigest({ runId, key: request.idempotencyKey }) },
     });
     const messageId = `bind-${runId}`;
     // W3：租户随 record 交给 runCommandEnqueue，意图七列由队列层按同一 buildCommandIntent 落齐。
@@ -5208,7 +5470,7 @@ export class PlatformControlService {
   }
   /** 命令端口的绑定尝试：复用同步绑定核心，策略与项目作用域先短路，抛错按三值 BindAttempt
    *  落定（unavailable 重试、invalid 失败关闭）。 */
-  private bindKnowledgeAttempt(request: RunKnowledgeBindingRequest): BindAttempt {
+  private bindKnowledgeAttempt(request: RunKnowledgeBindingRequest): BindAttempt | Promise<BindAttempt> {
     if (this.knowledgeBindingPolicy === 'unconfigured') {
       return { kind: 'invalid', code: 'RUN_KNOWLEDGE_BINDING_MISSING' };
     }
@@ -5217,6 +5479,12 @@ export class PlatformControlService {
     }
     try {
       const app = this.registry.get(request.appId, request.appVersion);
+      if (this.knowledgeCommandBinder) {
+        return this.knowledgeCommandBinder(request).then((binding): BindAttempt => {
+          this.validateRunKnowledgeBinding(binding, app, request.pluginId, request.projectId, request.scope, request.scenario);
+          return { kind: 'bound', binding };
+        }).catch(bindAttemptOf);
+      }
       const { binding } = this.acquireKnowledgeBinding(request, app, request.projectId, request.scope);
       return { kind: 'bound', binding };
     } catch (error) {
@@ -5252,7 +5520,7 @@ export class PlatformControlService {
       return withCommandEffect(this.knowledgeConn(), message, tenantId, () => {
         const applied = this.runs.applyKnowledgeBinding(runId, binding, now);
         // KNW-12：绑定写回与 bindId→runId 登记同事务完成，派发前据此取绑定。
-        this.registerBindingForRun(runId, binding);
+        if (applied === 'APPLIED' || applied === 'SAME') this.registerBindingForRun(runId, binding);
         return applied;
       });
     });
@@ -5626,7 +5894,7 @@ export class PlatformControlService {
         at: entry.createdAt,
         kind: String((entry.details as { kind?: unknown } | null)?.kind ?? 'unknown'),
       }));
-    const knowledgeCounts = scope === null ? this.store.knowledgeOutboxCounts() : null;
+    const knowledgeCounts = scope === null ? this.knowledgeCaptureOutboxStatus() : null;
     const dispatchCounts = scope === null ? this.store.outboxCounts() : null;
     const findings: string[] = [];
     if (deadLetters.length) findings.push(`派发死信 ${deadLetters.length} 条待人工重放`);
@@ -6272,6 +6540,13 @@ export class PlatformControlService {
    *  project, then the project-scope gate. Denial carries no metadata beyond the denial. */
   private authorizeRunScope(principal: Principal, action: PlatformAction, run: RunRecord): void {
     const projectId = this.runProjectId(run);
+    if (principal.kind === 'operator' && (this.policy.clinicalGrant || process.env.NODE_ENV === 'production')
+        && ((run.knowledge?.orgId && principal.orgId !== run.knowledge.orgId)
+          || (run.knowledge?.region && principal.region !== run.knowledge.region)
+          || (run.knowledge?.projectId && projectId !== run.knowledge.projectId)
+          || (run.workspace?.projectId && projectId !== run.workspace.projectId))) {
+      throw new AuthorizationError('PLATFORM_ORG_ACCESS_DENIED');
+    }
     this.policy.authorize(principal, action, {
       appId: run.appId,
       projectId,
@@ -7055,16 +7330,33 @@ export class PlatformControlService {
    *  注册表缺省为内置五场景，故每次都解析并如实记录场景 ID、队形、匹配方式与降级标注。 */
   private scenarioFactFor(
     app: AppRecord,
-    options: { scenario?: string; inputArtifacts?: string[] },
+    declared: string | undefined,
+    artifacts: readonly string[] | undefined,
+    principal: Principal,
+    target: string,
+    inherited = false,
   ): RunScenarioFact {
     const descriptor: ScenarioAwareDescriptor = app.draft.descriptor;
-    const resolution = matchScenario(this.scenarioRegistry, {
-      appId: app.appId,
-      inputArtifactTypes: options.inputArtifacts ?? [],
-      declaredScenarioId: options.scenario,
-      ...(descriptor.defaultScenario !== undefined ? { appDefaultScenarioId: descriptor.defaultScenario } : {}),
-    });
-    return toRunScenarioFact(resolution);
+    // D20 的独立策略标签只送准入策略，绝不当作场景或知识绑定依据。已登记名称不可复用，
+    // 临床应用、已声明知识或场景的应用及历史声明一律按当前应用的真实注册场景校验。
+    const policyLabel = !inherited && declared !== undefined && this.scenarioAdmission !== undefined &&
+      !app.appId.startsWith('ec.') && !app.draft.descriptor.knowledgePluginId && descriptor.defaultScenario === undefined &&
+      !this.scenarioRegistry.has(declared) && !this.scenarioRegistry.list().some(item => item.apps.includes(app.appId));
+    try {
+      return toRunScenarioFact(matchScenario(this.scenarioRegistry, {
+        appId: app.appId,
+        inputArtifactTypes: artifacts ?? [],
+        ...(!policyLabel && declared !== undefined ? { declaredScenarioId: declared } : {}),
+        ...(descriptor.defaultScenario !== undefined ? { appDefaultScenarioId: descriptor.defaultScenario } : {}),
+      }));
+    } catch (error) {
+      if (error instanceof PlatformError) {
+        this.store.audit(principal.actorId, 'RUN_SCENARIO_ADMISSION_INVALID', target, {
+          appId: app.appId, appVersion: app.appVersion, field: 'scenario', reason: error.code,
+        });
+      }
+      throw error;
+    }
   }
 
   /** Work 级 Run 创建的普通入口：全部准备与冻结流程见 createWorkRunShared。 */
@@ -7122,7 +7414,12 @@ export class PlatformControlService {
     // D20/D14：绑定与 Run 冻结共用同一权威场景事实（一次解析，事务内复用同一结论）。只有
     // 显式声明且登记在册（match='declared'）才随绑定请求下发并进幂等键；推断命中/内部缺省
     // 一律省略，不让绑定面拿到猜测的场景，也避免跨场景重用同一绑定幂等键造成错绑。
-    const scenarioFact = this.scenarioFactFor(creationApp, options);
+    // KT-2：输入工件清单在写事务之前封闭校验（形状非法零写入）；它只描述"输入里有哪些工件类型"，
+    // 不含文件名/路径/正文，也不改变读取语义。
+    const inputManifest = options.inputArtifacts === undefined
+      ? undefined
+      : checkedInputManifest(options.inputArtifacts);
+    const scenarioFact = this.scenarioFactFor(creationApp, options.scenario, inputManifest?.artifacts, principal, workId);
     const bindScenario =
       scenarioFact.match === 'declared' && scenarioFact.id !== null ? scenarioFact.id : undefined;
     const bindKey = bindScenario !== undefined ? `bind:work:${workId}:${bindScenario}` : `bind:work:${workId}`;
@@ -7146,11 +7443,6 @@ export class PlatformControlService {
         : options.knowledgeMode === 'OFF'
           ? this.authorizeOffArm(options.trainingArmId)
           : this.planRunKnowledge(creationApp, work.projectId, principal, bindKey, bindScenario);
-    // KT-2：输入工件清单在写事务之前封闭校验（形状非法零写入）；它只描述"输入里有哪些工件类型"，
-    // 不含文件名/路径/正文，也不改变读取语义。
-    const inputManifest = options.inputArtifacts === undefined
-      ? undefined
-      : buildRunInputManifest(options.inputArtifacts);
     // 目标 §1/§3：Harness 选角条件生产者。声明来源只有两个，绝不从输入正文推断（D20）：
     // a) 创建方声明的任务主题；b) 应用声明的 clinicalRoleTopicHints × inputArtifacts。
     // 无任何声明则如实缺省（workerPrompt 回落到声明的角色需求，不产生伪诊断）。
@@ -7201,7 +7493,7 @@ export class PlatformControlService {
         this.requireProjectQuota(work.projectId);
         // Runs stay persistent when no executor is configured; the workbench must show that truth
         // and offer configuration, never imply execution has started.
-        const model = this.resolveRunModel(this.modelRuntimeDigest(app), principal, options);
+        const model = this.resolveRunModel(this.modelRuntimeDigest(app), principal, options, app);
         const available = this.availableForApp(app, principal);
         if (available.entries.some((entry) => entry.enabled) && !model) {
           throw new PlatformError('MODEL_SELECTION_REQUIRED', '请选择一个可用模型后再开始运行。');
@@ -7245,15 +7537,6 @@ export class PlatformControlService {
             ? {}
             : { profileRevision: new ProjectProfileStore(this.store.db).latest(work.projectId)?.version }),
           model,
-          ...(selectedRoleId !== undefined && roleLensBinding !== undefined
-            ? {
-                roleBinding: {
-                  roleId: selectedRoleId,
-                  bindingRef: roleLensBinding.bindingDigest,
-                  context: { lens: roleLensBinding.lens, scenarioId: roleLensBinding.scenarioId },
-                },
-              }
-            : {}),
         });
         // PLT-11：基线引用随 Run 上下文一起冻结（封存失败即整个创建事务回滚，不留半个基线）。
         const workBaselineContext: { workBaselineRef: RunWorkBaselineRef } = {
@@ -7452,6 +7735,13 @@ export class PlatformControlService {
         error instanceof Error ? error.message.slice(0, 300) : 'plan document',
       );
     }
+    if (snapshot.formation.workId !== request.workId || snapshot.formation.planId !== request.planId ||
+        plan.workId !== request.workId || plan.scenarioId !== snapshot.formation.scenarioId ||
+        plan.planId !== request.planId || plan.version !== snapshot.formation.planRevision ||
+        parsedPlan.planId !== request.planId || parsedPlan.version !== snapshot.formation.planRevision ||
+        parsedPlan.scenarioId !== snapshot.formation.scenarioId) {
+      throw new PlatformError('FORMATION_STEP_RUN_REQUEST_INVALID', '步骤与冻结的工作、计划或场景不一致');
+    }
     const step = parsedPlan.steps.find((item) => item.stepId === request.stepId);
     if (!step || step.roleId !== request.roleId) {
       throw new PlatformError('FORMATION_STEP_RUN_REQUEST_INVALID', `step:${request.stepId}`);
@@ -7470,7 +7760,7 @@ export class PlatformControlService {
         ...(request.contextSegments === undefined ? {} : { contextSegments: request.contextSegments }),
       },
       options.initiator,
-      {},
+      { scenario: snapshot.formation.scenarioId },
       {
         goal,
         idempotencyKey: `formation:${request.formationId}:${request.stepId}:${request.attempt}`,
@@ -7801,7 +8091,16 @@ export class PlatformControlService {
         throw new PlatformError('AUTONOMY_RELAX_INVALID', `thresholds.${key}`);
       }
     }
-    const view = this.trackRecords.viewOf(roleId, scenarioId);
+    if (!Number.isSafeInteger(input.thresholds.relaxCompleted) || input.thresholds.relaxCompleted < 1
+        || input.thresholds.relaxCorrectedRate > input.thresholds.tightenCorrectedRate
+        || input.thresholds.tightenCorrectedRate > 1) throw new PlatformError('AUTONOMY_RELAX_INVALID', 'thresholds');
+    // 调整阈值只能由租户具名管理员给出，外部请求不能提高部署上限，也不能自报更高经验档。
+    assertAutonomyPolicyAdmin(principal, this.autonomyAdminActors);
+    const scope = trackScopeOf(principal, this.knowledgeScope);
+    const managed = this.knowledgeScope?.mode === 'enterprise' || scope.orgId !== undefined;
+    const regulatedCap = input.action === 'release' && this.releaseTier?.regulated ? 'A1' : 'A3';
+    const tenantCap = [input.tenantCap, this.releaseTier?.tenantCap ?? 'A3', regulatedCap].sort()[0] as AutonomyLevel;
+    const view = this.trustedTrackView(roleId, scenarioId, scope, this.visibleProjectIds(principal), true);
     const adjustmentOf = (record: NonNullable<typeof view>['record']) => resolvePolicyAdjustment(
       this.store.db,
       scenarioId,
@@ -7809,26 +8108,40 @@ export class PlatformControlService {
       input.action,
       undefined,
       {
-        record,
-        action: input.action,
-        tenantCap: input.tenantCap,
+        record, verifiedCompletions: view?.verifiedCompletions,
+        action: input.action, tenantCap,
         thresholds: input.thresholds,
         environmentChanged: input.environmentChanged ?? false,
-        tier: input.tier ?? experienceLevelOf(record, EXPERIENCE_THRESHOLDS),
+        tier: input.tier === 'junior' ? 'junior' : experienceLevelOf(record, EXPERIENCE_THRESHOLDS),
       },
     );
     if (view === null) {
       // 没有战绩就无从放宽：如实返回无数据，不开包也不补零；档位仍按策略命中值给出。
       const base = resolvePolicyRule(this.store.db, { scenarioId, roleId, action: input.action });
       if (base === undefined) return { state: 'NO_POLICY', basis: [] };
-      return { state: 'NO_TRACK_RECORD', level: base.level, direction: 'UNCHANGED', basis: [] };
+      const level = [base.level, tenantCap, ACTION_RANGES[input.action].max].sort()[0];
+      return level === base.level
+        ? { state: 'NO_TRACK_RECORD', level, direction: 'UNCHANGED', basis: [] }
+        : { state: 'NO_TRACK_RECORD', level, direction: 'TIGHTENED', basis: ['POLICY_LIMIT'] };
     }
     const decision = adjustmentOf(view.record);
     if (decision === undefined) return { state: 'NO_POLICY', basis: [] };
     if (decision.direction !== 'RELAXED') {
       return { state: 'NOT_RELAXABLE', level: decision.level, direction: decision.direction, basis: decision.basis };
     }
-    const existing = relaxationOf(this.store.db, { roleId, scenarioId, action: input.action });
+    const policy = resolvePolicyRule(this.store.db, { scenarioId, roleId, action: input.action });
+    if (!policy) return { state: 'NO_POLICY', basis: [] };
+    if (!view.qualityDigest || (managed && (!this.autonomyAdminActors?.length || !this.releaseTier?.tenantCap))) {
+      return { state: 'NOT_RELAXABLE', level: [policy.level, tenantCap].sort()[0], direction: 'UNCHANGED',
+        basis: ['TRUSTED_AUTONOMY_POLICY_REQUIRED'] };
+    }
+    // 旧的无范围确认和不同版本策略、不同批回执的确认均不能复用。原审批记录保留不改。
+    const keyDigest = createHash('sha256').update(canonical({
+      scope, roleId, scenarioId, action: input.action, policy, tenantCap, thresholds: input.thresholds,
+      level: decision.level, qualityDigest: view.qualityDigest,
+    })).digest('hex');
+    const approvalKey = input.action + '@' + keyDigest;
+    const existing = relaxationOf(this.store.db, { roleId, scenarioId, action: approvalKey });
     if (existing?.state === 'CONFIRMED') {
       return { state: 'CONFIRMED', level: decision.level, direction: decision.direction, basis: decision.basis, packageId: existing.packageId };
     }
@@ -7839,27 +8152,24 @@ export class PlatformControlService {
       // 人已拒绝过放宽：不自动重开，如实返回已驳回。
       return { state: 'REJECTED', level: decision.level, direction: decision.direction, basis: decision.basis, packageId: existing.packageId };
     }
-    const subjectId = `autonomy-relax-${createHash('sha256')
-      .update(`${roleId}\n${scenarioId}\n${input.action}`)
-      .digest('hex')
-      .slice(0, 24)}`;
+    const subjectId = `autonomy-relax-${keyDigest.slice(0, 24)}`;
     const opened = this.decisionPackages.openForDecision({
       runId: subjectId,
       scenarioId,
       subject: `自治档位首次放宽待确认：${roleId} × ${scenarioId}（${input.action}）`,
       action: 'autonomy.relax',
       reason: `战绩达到放宽阈值，档位将由策略档位放宽一档至 ${decision.level}`,
-      basis: `${decision.basis.join(',')};tenantCap=${input.tenantCap};action=${input.action}`,
+      basis: `${decision.basis.join(',')};tenantCap=${tenantCap};action=${input.action};proof=${keyDigest}`,
     }, principal);
     this.store.transaction(() => relaxationOpen(this.store.db, {
       packageId: opened.package.packageId,
       roleId,
       scenarioId,
-      action: input.action,
+      action: approvalKey,
       createdAt: new Date().toISOString(),
     }));
     this.auditWithRedaction(principal.actorId, 'AUTONOMY_RELAX_PACKAGE_OPENED', roleId, {
-      packageId: opened.package.packageId,
+      packageId: opened.package.packageId, ...scope, keyDigest, verifiedCompletions: view.verifiedCompletions,
       scenarioId,
       action: input.action,
       level: decision.level,
@@ -7990,6 +8300,7 @@ export class PlatformControlService {
   /** 派发一次队形步骤 Run：取 Run 当前修订号后走统一派发面。 */
   async dispatchFormationStepRun(runId: string, principal: Principal): Promise<RunRecord> {
     const run = this.runs.get(runId);
+    if (this.runBindingPending(runId)) return run;
     return this.dispatchRun(runId, run.snapshot.revision, principal);
   }
   /** 编排者建议入口（ORC-03）：解析 → 控制面裁决（修订/证据/授权/次数/token）→ 审计。
@@ -8012,14 +8323,12 @@ export class PlatformControlService {
     if (planRecord === undefined) throw new PlatformError('ORCHESTRATION_PLAN_NOT_FOUND', workId);
     const plan = parseOrchestrationPlan(JSON.parse(planRecord.document));
     const scenario = this.registeredScenario(plan.scenarioId);
-    const allowedTools = [...new Set(plan.steps.flatMap((step) => step.alternativeTools))];
+    const allowedTools = [...(plan.steps.find(step => step.stepId === proposal.stepRef)?.alternativeTools ?? [])];
     const consultableRoles = scenario === undefined
       ? []
       : [...new Set([...(scenario.allowedRoles ?? []), ...scenario.requiredRoles])];
-    // 证据引用命中计划里声明的步骤号/输出/证据引用；控制面尚无独立观察账本，不臆造更多来源。
-    const evidenceRefs = new Set(
-      plan.steps.flatMap((step) => [step.stepId, ...step.outputs, ...step.evidenceRefs]),
-    );
+    const observations = proposalObservations(workId, plan, snapshot, proposal.stepRef, this.store);
+    const cited = [...new Set([proposal.triggerObservationRef, ...proposal.evidenceRefs])];
     const totals = this.usageReports().workUsage(workId).totals;
     const usage: ProposalUsage = {
       toolCalls: 0,
@@ -8029,7 +8338,7 @@ export class PlatformControlService {
     const verdict = validateProposal(proposal, {
       allowedTools,
       consultableRoles,
-      evidenceExists: (ref) => evidenceRefs.has(ref),
+      evidenceExists: (ref) => observations.has(proposal.triggerObservationRef) && observations.has(ref),
       currentPlanRevision: plan.version,
       usage,
       caps: { maxToolCalls: 8, maxConsults: 2, maxTokens: plan.budget.maxTokens },
@@ -8040,7 +8349,9 @@ export class PlatformControlService {
       planVersion: plan.version,
       kind: proposal.kind,
       stepRef: proposal.stepRef,
-      ...(verdict.accepted ? {} : { code: verdict.code, detail: verdict.detail }),
+      ...(verdict.accepted
+        ? { observations: cited.map(ref => ({ ref, ...observations.get(ref) })) }
+        : { code: verdict.code, detail: verdict.detail }),
     });
     if (!verdict.accepted) throw new PlatformError(verdict.code, verdict.detail);
     return { accepted: true, proposal };
@@ -8082,13 +8393,16 @@ export class PlatformControlService {
    *  （显式异族即断言，未配复核模型则退回写作族并标 sameFamilyReview=true）。写作角色未配模型时
    *  返回 routed=false，由调用方如实记「未路由」，不中断复核（异族是口径约束，不伪造证据）。 */
   private reviewModelRoutingOf(writerRoleIds: readonly string[], reviewerRoleId: string): ReviewModelRouting {
-    const byRole: RoleModelCatalogue['byRole'] = {};
+    const byRole: RoleModelCatalogue['byRole'] = Object.create(null);
     for (const row of roleModelRoutingList(this.store.db)) {
       (byRole[row.roleId] ??= []).push({ modelId: row.modelId, family: row.family });
     }
     const writerRoleId = writerRoleIds.at(0) ?? '';
     const writerEntry = byRole[writerRoleId]?.[0];
     if (writerEntry === undefined) {
+      if (byRole[reviewerRoleId]?.length || this.productionHealthMaxAgeMs !== undefined) {
+        throw new PlatformError('MODEL_ROUTE_UNCONFIGURED', writerRoleId);
+      }
       return { routed: false, writerRoleId, reason: 'WRITER_MODEL_UNCONFIGURED' };
     }
     const route = routeForReviewer(
@@ -8124,9 +8438,15 @@ export class PlatformControlService {
       throw new PlatformError('PEER_REVIEW_INPUT_INVALID', input.sourceRunId);
     }
     const snapshot = this.store.formationLatestByWork(workId);
-    const writingRoleIds = input.writingRoleIds ?? [...new Set([
-      ...(snapshot?.steps.map((step) => step.roleId) ?? []),
-      ...(source.clinicalRoleSelection?.roles?.map((role) => role.id) ?? []),
+    const sourceScenario = runScenarioOf(source)?.id;
+    const writer = executionRoleOf(source);
+    if (writer.kind === 'conflict') throw new PlatformError('PEER_REVIEW_INPUT_INVALID', input.sourceRunId);
+    // 调用方只可补充作者，不能通过删减名单消除自审约束。待执行复核岗不承担写作责任。
+    const writingRoleIds = [...new Set([
+      ...(writer.kind === 'bound' ? [writer.roleId] : source.clinicalRoleSelection?.roles?.map(role => role.id) ?? []),
+      ...(snapshot?.steps.filter(step => step.kind !== 'review'
+        && (step.state === 'DONE' || step.state === 'RUNNING')).map(step => step.roleId) ?? []),
+      ...(input.writingRoleIds ?? []),
     ])];
     const visibleInputs = input.visibleInputs ?? this.store.artifacts(input.sourceRunId).map((artifact) => artifact.name);
     const spec = createPeerReviewRunSpec({
@@ -8163,14 +8483,16 @@ export class PlatformControlService {
     // MDL-02：复核模型按「角色 → 模型」路由取，异族断言在屏障之前执行（同族即 MODEL_REVIEW_SAME_FAMILY，
     // 一条复核 Run 都不建）；写作角色未配模型时如实记未路由，不猜族、也不静默当异族。
     const reviewRouting = this.reviewModelRoutingOf(writingRoleIds, spec.roleBinding.roleId);
-    // QCP-01：台账、Run 行与创建审计同一事务；任一步失败整体回滚，不留下只有台账没有 Run 的复核。
+    if (reviewRouting.routed) {
+      if (!source.model || source.model.selectionId !== reviewRouting.writerModelId) {
+        throw new PlatformError('MODEL_WRITER_ROUTE_MISMATCH', input.sourceRunId);
+      }
+      if (reviewRouting.sameFamilyReview && this.productionHealthMaxAgeMs !== undefined) {
+        throw new PlatformError('MODEL_REVIEW_SAME_FAMILY', spec.roleBinding.roleId);
+      }
+    }
+    // QCP-01：台账、Run 行与创建审计同一事务；解析路由和执行快照一致才登记路由成功。
     const created = this.store.transaction(() => {
-      this.store.audit(principal.actorId, 'PEER_REVIEW_ROUTED', spec.runId, {
-        workId,
-        sourceRunId: input.sourceRunId,
-        reviewerRoleId: spec.roleBinding.roleId,
-        ...reviewRouting,
-      });
       this.store.db.prepare(
         `INSERT INTO peer_review_runs(
           run_id, work_id, source_run_id, reviewer_role_id, principal_id, session_id,
@@ -8198,7 +8520,10 @@ export class PlatformControlService {
           goal: `独立复核源 Run ${input.sourceRunId}`,
         },
         principal,
-        {},
+        {
+          ...(reviewRouting.routed ? { modelSelectionId: reviewRouting.reviewerModelId } : {}),
+          ...(sourceScenario ? { scenario: sourceScenario } : {}),
+        },
         {
           goal: `独立复核源 Run ${input.sourceRunId}`,
           idempotencyKey: `peer-review:${input.sourceRunId}:${spec.roleBinding.roleId}`,
@@ -8219,6 +8544,24 @@ export class PlatformControlService {
           },
         },
       );
+      if (reviewRouting.routed) {
+        if (run.model?.selectionId !== reviewRouting.reviewerModelId || run.model.selectionSource !== 'explicit') {
+          throw new PlatformError('WORKER_MODEL_ROUTE_MISMATCH', run.runId);
+        }
+        if (!reviewRouting.sameFamilyReview && source.model && (
+          run.model.selectionId === source.model.selectionId
+          || (run.model.model === source.model.model && run.model.provider === source.model.provider))) {
+          throw new PlatformError('MODEL_REVIEW_SAME_FAMILY', spec.roleBinding.roleId);
+        }
+        workerModelSnapshot(run.model, run.model, true);
+      }
+      this.store.audit(principal.actorId, 'PEER_REVIEW_ROUTED', spec.runId, {
+        workId,
+        sourceRunId: input.sourceRunId,
+        reviewerRoleId: spec.roleBinding.roleId,
+        ...reviewRouting,
+        ...(run.model ? { selectionId: run.model.selectionId, catalogDigest: run.model.catalogDigest } : {}),
+      });
       this.store.audit(principal.actorId, 'PEER_REVIEW_RUN_CREATED', spec.runId, {
         workId,
         sourceRunId: input.sourceRunId,
@@ -8490,7 +8833,13 @@ export class PlatformControlService {
     this.policy.authorize(principal, 'model.read');
     return this.store.modelHealthList().filter((record) => this.modelVisible(principal, record.selectionId));
   }
-  private requireHealthy(entry: ModelCatalogEntry): void {
+  private requireHealthy(entry: ModelCatalogEntry, catalog?: ModelCatalogRecord): void {
+    // 配置偏好或默认值时不强制先有探测；实际解析、重试与派发必须有对应目录的新鲜健康记录。
+    if (catalog && this.productionHealthMaxAgeMs !== undefined) {
+      if (!healthyForUse(this.store.modelHealthGet(entry.selectionId), entry.selectionId, catalog.catalogDigest,
+        this.productionHealthMaxAgeMs, Date.now())) throw new PlatformError('MODEL_HEALTH_UNAVAILABLE', entry.selectionId);
+      return;
+    }
     if (!this.requireModelHealth) return;
     const health = this.store.modelHealthGet(entry.selectionId);
     if (health?.state === 'unavailable') {
@@ -8549,6 +8898,11 @@ export class PlatformControlService {
         );
       }
     }
+    const inputManifest = options.inputArtifacts === undefined
+      ? undefined
+      : checkedInputManifest(options.inputArtifacts);
+    const scenario = this.scenarioFactFor(app, options.scenario, inputManifest?.artifacts, principal, target);
+    const runContext = { scenario, ...(inputManifest ? { inputManifest } : {}) };
     // D14：直接创建没有项目工作作用域，无法取得 D11 固定绑定。严格策略下拒绝而不是静默无绑定；
     // development-double 保留既有本地语义并如实记录缺省。
     const knowledgePluginId = app.draft.descriptor.knowledgePluginId;
@@ -8558,15 +8912,12 @@ export class PlatformControlService {
         `${appId}@${appVersion}: 直接创建无项目作用域，无法取得固定知识绑定`,
       );
     }
-    const model = this.resolveRunModel(this.modelRuntimeDigest(app), principal, options);
-    const inputManifest = options.inputArtifacts === undefined
-      ? undefined
-      : buildRunInputManifest(options.inputArtifacts);
+    const model = this.resolveRunModel(this.modelRuntimeDigest(app), principal, options, app);
     const deferredRejected: DecisionAuditRecord[] = [];
     let run: RunRecord;
     try {
       run = this.store.transaction(() => {
-        let created = this.runs.create(app, input, principal.actorId, model, null, inputManifest ? { inputManifest } : {});
+        let created = this.runs.create(app, input, principal.actorId, model, null, runContext);
         if (idempotencyKey) {
           this.store.runAttachIdempotencyKey(created.runId, idempotencyKey);
           created = this.runs.get(created.runId);
@@ -8655,11 +9006,23 @@ export class PlatformControlService {
       projectId = work.projectId;
     }
     // D20/D26：重试是新 Run 的创建，场景准入与幂等键按与首次创建相同的语义判定并留审计。
-    const labels = this.admissionLabels(options, principal, {
+    // KT-2：重试冻结的是与上次同一份输入（`previous.input`），故工件清单缺省继承原 Run；
+    // 显式给出新声明时以新声明为准（覆盖写成事实，不猜）。
+    const inputManifest = options.inputArtifacts !== undefined
+      ? checkedInputManifest(options.inputArtifacts)
+      : previous.inputManifest === undefined ? undefined : parseRunInputManifest(previous.inputManifest);
+    // 只有历史显式声明才可继承，并按当前登记与准入策略重验。历史推断、缺省和缺失事实
+    // 以本次实际冻结的清单重新解析，旧版本按顺序误选的共享工件不得直接进入新 Run。
+    const previousFact = runScenarioOf(previous);
+    const inherited = options.scenario === undefined && previousFact?.match === 'declared';
+    if (inherited && !previousFact.id) throw new PlatformError('SCENARIO_INVALID', '历史声明场景缺失');
+    const declared = inherited ? previousFact.id ?? undefined : options.scenario;
+    const labels = this.admissionLabels({ ...options, scenario: declared }, principal, {
       target: previous.runId, appId: app.appId, appVersion: app.appVersion,
       ...(projectId !== undefined ? { projectId } : {}),
       ...(typeof workId === 'string' ? { workId } : {}),
     });
+    const retryScenarioFact = this.scenarioFactFor(app, declared, inputManifest?.artifacts, principal, previous.runId, inherited);
     const idempotencyKey = this.admissionIdempotencyKey(options, principal, {
       target: previous.runId, appId: app.appId, appVersion: app.appVersion,
       ...(typeof workId === 'string' ? { workId } : {}),
@@ -8703,14 +9066,6 @@ export class PlatformControlService {
     // D14：重试同样是新 Run 的创建，固定绑定必须重新取得（可命中同一幂等键）。
     // FR-004：重试继承原 Run 的 knowledgeMode——OFF 臂重试仍为 OFF，不静默绑定知识。
     // service / unconfigured 策略按 COMMAND 意图只入队绑定命令，绑定写回后由调度拍补派发。
-    // D26/D14：重试的权威场景与冻结体同一事实——调用方显式声明优先（与 D20 准入同一入参），
-    // 否则原样继承原 Run 冻结的场景（保留原场景）；原 Run 没有冻结事实时按创建同口径解析。
-    // 绑定只取 match='declared' 的登记场景并按它区分幂等键，推断/内部缺省一律省略，不同场景
-    // 的重试不会重用同一绑定键而拿到旧绑定；冻结体与绑定取值同源，记录与实际知识不脱节。
-    const previousScenarioFact = runScenarioOf(previous);
-    const retryScenarioFact = options.scenario !== undefined || previousScenarioFact === undefined
-      ? this.scenarioFactFor(app, options)
-      : previousScenarioFact;
     const bindScenario =
       retryScenarioFact.match === 'declared' && retryScenarioFact.id !== null ? retryScenarioFact.id : undefined;
     const bindKey = bindScenario !== undefined
@@ -8746,14 +9101,9 @@ export class PlatformControlService {
               },
             }
           : this.planRunKnowledge(app, projectId, principal, bindKey, bindScenario);
-    // KT-2：重试冻结的是与上次同一份输入（`previous.input`），故工件清单缺省继承原 Run；
-    // 显式给出新声明时以新声明为准（覆盖写成事实，不猜）。
-    const inputManifest = options.inputArtifacts !== undefined
-      ? buildRunInputManifest(options.inputArtifacts)
-      : previous.inputManifest;
     let model: ModelConfigSnapshot | null;
     if (options.modelSelectionId !== undefined || !previous.model) {
-      model = this.resolveRunModel(this.modelRuntimeDigest(app), principal, options);
+      model = this.resolveRunModel(this.modelRuntimeDigest(app), principal, options, app);
     } else {
       const catalog = this.store.modelCatalogGet();
       if (!catalog) throw new PlatformError('MODEL_CATALOG_UNAVAILABLE');
@@ -8761,7 +9111,10 @@ export class PlatformControlService {
         throw new PlatformError('MODEL_CATALOG_RUNTIME_MISMATCH');
       }
       this.requireModelVisible(principal, previous.model.selectionId);
-      this.requireModelApprovalFor(previous.model.selectionId);
+      this.requireModelApprovalFor(previous.model.selectionId, catalog);
+      if (this.productionHealthMaxAgeMs !== undefined) {
+        this.requireHealthy(requireAvailableEntry(catalog, previous.model.selectionId), catalog);
+      }
       model = retrySnapshot(catalog, previous.model);
     }
     // D26/D14：冻结与绑定请求同一场景事实（run.scenario 与绑定取值同源，不脱节）；上下文先
@@ -9000,139 +9353,143 @@ export class PlatformControlService {
     /** The concrete act that resolves this item, named after its own API — never a generic "handle". */
     resolveHint: string;
   }> {
-    const items: Array<{
-      kind: 'question' | 'review' | 'delivery-receipt' | 'model-approval' | 'issue';
-      id: string;
-      runId: string | null;
-      workId: string | null;
-      createdAt: string;
-      summary: string;
-      resolveHint: string;
-    }> = [];
-    // Questions: same records pendingInteractions returns, re-typed with the answer verb.
-    for (const question of this.pendingInteractions(principal)) {
-      items.push({
-        kind: 'question',
-        id: question.interactionId,
-        runId: question.runId,
-        workId: question.workId,
-        createdAt: question.createdAt,
-        summary: `运行中有 ${question.questions} 个问题等待回答（运行状态 ${question.runState}）`,
-        resolveHint: 'POST /api/interactions/:interactionId/answer',
-      });
-    }
-    // Open delivery reviews: authorized exactly as recordReviewDecision authorizes.
-    for (const review of this.store.openReviews(200)) {
-      let run: RunRecord;
-      try {
-        run = this.runs.get(review.runId);
-        this.authorizeRunScope(principal, 'run.review', run);
-      } catch (error) {
-        if (error instanceof AuthorizationError) continue;
-        throw error;
-      }
-      items.push({
-        kind: 'review',
-        id: review.reviewId,
-        runId: review.runId,
-        workId: run.workId ?? null,
-        createdAt: review.createdAt,
-        // R5 display facts: a bound review names its frozen target manifest; a legacy run-only
-        // record is marked for what it is — never given an invented manifest.
-        summary: review.deliverable
-          ? `交付复核待决定（由 ${review.requestedBy} 发起，目标清单 ${review.deliverable.manifestDigest.slice(0, 12)}，当前 revision ${review.revision}）`
-          : `交付复核待决定（由 ${review.requestedBy} 发起，未绑定具体成果版本，当前 revision ${review.revision}）`,
-        resolveHint: 'POST /api/reviews/:reviewId/decision（需 expectedRevision 与 expectedManifestDigest）',
-      });
-    }
-    // Delivered-but-unreceived packages: authorized exactly as acknowledgeDeliveryPackage authorizes,
-    // so the todo only ever lists items the principal can actually resolve.
-    for (const pkg of this.store.packagesByState('DELIVERED', 200)) {
-      let work: WorkRecord;
-      try {
-        work = this.works.get(pkg.workId);
-        this.policy.authorize(principal, 'work.delivery', {
-          appId: work.appId, projectId: work.projectId, workId: work.workId,
+    return this.inReviewScope(principal, () => {
+      const items: Array<{
+        kind: 'question' | 'review' | 'delivery-receipt' | 'model-approval' | 'issue';
+        id: string;
+        runId: string | null;
+        workId: string | null;
+        createdAt: string;
+        summary: string;
+        resolveHint: string;
+      }> = [];
+      // Questions: same records pendingInteractions returns, re-typed with the answer verb.
+      for (const question of this.pendingInteractions(principal)) {
+        items.push({
+          kind: 'question',
+          id: question.interactionId,
+          runId: question.runId,
+          workId: question.workId,
+          createdAt: question.createdAt,
+          summary: `运行中有 ${question.questions} 个问题等待回答（运行状态 ${question.runState}）`,
+          resolveHint: 'POST /api/interactions/:interactionId/answer',
         });
-      } catch (error) {
-        if (error instanceof AuthorizationError) continue;
-        throw error;
       }
-      items.push({
-        kind: 'delivery-receipt',
-        id: pkg.packageId,
-        runId: pkg.runId,
-        workId: pkg.workId,
-        createdAt: pkg.createdAt,
-        summary: `交付包已送达等待接收确认（封存人 ${pkg.sealedBy}，当前 revision ${pkg.revision}）`,
-        resolveHint: 'POST /api/delivery-packages/:packageId/acknowledge（需 expectedRevision）',
-      });
-    }
-    // Model approvals (E2-4/E3-4): only when this deployment gates runs on approvals, and only
-    // for principals the policy lets approve — a todo nobody can act on is not listed.
-    if (this.requireModelApproval) {
-      const catalog = this.store.modelCatalogGet();
-      if (catalog) {
-        for (const entry of catalog.entries) {
-          if (!entry.enabled) continue;
-          try {
-            this.policy.authorize(principal, 'model.approve', { modelSelectionId: entry.selectionId });
-          } catch (error) {
-            if (error instanceof AuthorizationError) continue; // 该 selection 不在此主体可批准范围内
-            throw error;
-          }
-          const approval = this.store.modelApprovalGet(entry.selectionId);
-          const expired = approval?.expiresAt !== undefined && Date.parse(approval.expiresAt) <= Date.now();
-          if (approval?.state === 'ACTIVE' && !expired) continue;
-          items.push({
-            kind: 'model-approval',
-            id: entry.selectionId,
-            runId: null,
-            workId: null,
-            createdAt: catalog.updatedAt,
-            summary: approval
-              ? `模型 ${entry.displayName} 的审批已过期，运行会被 MODEL_APPROVAL_EXPIRED 拒绝`
-              : `模型 ${entry.displayName} 已登记但无生效审批，运行会被 MODEL_APPROVAL_REQUIRED 拒绝`,
-            resolveHint: 'POST /api/models/:selectionId/approval（绑定具体 selection）',
+      // Open delivery reviews: authorized exactly as recordReviewDecision authorizes.
+      for (const review of this.store.openReviews(200)) {
+        let run: RunRecord;
+        try {
+          run = this.runs.get(review.runId);
+          this.authorizeRunScope(principal, 'run.review', run);
+          this.clinicalReview.assertReviewer(run, review, principal);
+        } catch (error) {
+          if (error instanceof AuthorizationError) continue;
+          throw error;
+        }
+        items.push({
+          kind: 'review',
+          id: review.reviewId,
+          runId: review.runId,
+          workId: run.workId ?? null,
+          createdAt: review.createdAt,
+          // R5 display facts: a bound review names its frozen target manifest; a legacy run-only
+          // record is marked for what it is — never given an invented manifest.
+          summary: review.deliverable
+            ? `交付复核待决定（由 ${review.requestedBy} 发起，目标清单 ${review.deliverable.manifestDigest.slice(0, 12)}，当前 revision ${review.revision}）`
+            : `交付复核待决定（由 ${review.requestedBy} 发起，未绑定具体成果版本，当前 revision ${review.revision}）`,
+          resolveHint: 'POST /api/reviews/:reviewId/decision（需 expectedRevision 与 expectedManifestDigest）',
+        });
+      }
+      // Delivered-but-unreceived packages: authorized exactly as acknowledgeDeliveryPackage authorizes,
+      // so the todo only ever lists items the principal can actually resolve.
+      for (const pkg of this.store.packagesByState('DELIVERED', 200)) {
+        let work: WorkRecord;
+        try {
+          work = this.works.get(pkg.workId);
+          this.policy.authorize(principal, 'work.delivery', {
+            appId: work.appId, projectId: work.projectId, workId: work.workId,
           });
+        } catch (error) {
+          if (error instanceof AuthorizationError) continue;
+          throw error;
+        }
+        items.push({
+          kind: 'delivery-receipt',
+          id: pkg.packageId,
+          runId: pkg.runId,
+          workId: pkg.workId,
+          createdAt: pkg.createdAt,
+          summary: `交付包已送达等待接收确认（封存人 ${pkg.sealedBy}，当前 revision ${pkg.revision}）`,
+          resolveHint: 'POST /api/delivery-packages/:packageId/acknowledge（需 expectedRevision）',
+        });
+      }
+      // Model approvals (E2-4/E3-4): only when this deployment gates runs on approvals, and only
+      // for principals the policy lets approve — a todo nobody can act on is not listed.
+      if (this.requireModelApproval) {
+        const catalog = this.store.modelCatalogGet();
+        if (catalog) {
+          for (const entry of catalog.entries) {
+            if (!entry.enabled) continue;
+            try {
+              this.policy.authorize(principal, 'model.approve', { modelSelectionId: entry.selectionId });
+            } catch (error) {
+              if (error instanceof AuthorizationError) continue; // 该 selection 不在此主体可批准范围内
+              throw error;
+            }
+            const approval = this.store.modelApprovalGet(entry.selectionId);
+            const state = approvalForUse(approval, entry.selectionId, catalog.catalogDigest,
+              this.productionHealthMaxAgeMs !== undefined, Date.now());
+            if (state === 'active') continue;
+            items.push({
+              kind: 'model-approval',
+              id: entry.selectionId,
+              runId: null,
+              workId: null,
+              createdAt: catalog.updatedAt,
+              summary: state === 'expired'
+                ? `模型 ${entry.displayName} 的审批已过期，运行会被 MODEL_APPROVAL_EXPIRED 拒绝`
+                : `模型 ${entry.displayName} 已登记但无生效审批，运行会被 MODEL_APPROVAL_REQUIRED 拒绝`,
+              resolveHint: 'POST /api/models/:selectionId/approval（绑定具体 selection）',
+            });
+          }
         }
       }
-    }
-    // 业务复核类 A1 发现项：只有 isTodoEligible 为真的条目进入待办（A2/A3 与其他三类一律显式跳过，
-    // 不靠「没有条目」的巧合）；能回答（run.review 或 run.answer）的主体才列，与回答入口同口径。
-    // 扫描上限与其它来源的 200 条同量级，翻页取到没有下一页即停。
-    const visibleProjectIds = this.visibleProjectIds(principal) ?? undefined;
-    for (let offset = 0; offset < 200; offset += 100) {
-      const page = this.runs.list(undefined, offset, 100, visibleProjectIds);
-      for (const run of page.items) {
-        const findings = this.store.findings(run.runId);
-        if (findings.length === 0) continue;
-        const declaredCategories = this.store.appGet(run.appId)?.draft.descriptor.issueCategories ?? {};
-        for (const finding of findings) {
-          const { category } = classifyFindingKind(finding.kind, declaredCategories);
-          const tier = issueTierOf(finding.severity);
-          if (!isTodoEligible(category, tier)) continue;
-          try {
-            this.runForAnswer(run.runId, principal);
-          } catch (error) {
-            if (error instanceof AuthorizationError) continue;
-            throw error;
+      // 业务复核类 A1 发现项：只有 isTodoEligible 为真的条目进入待办（A2/A3 与其他三类一律显式跳过，
+      // 不靠「没有条目」的巧合）；能回答（run.review 或 run.answer）的主体才列，与回答入口同口径。
+      // 扫描上限与其它来源的 200 条同量级，翻页取到没有下一页即停。
+      const visibleProjectIds = this.visibleProjectIds(principal) ?? undefined;
+      for (let offset = 0; offset < 200; offset += 100) {
+        const page = this.runs.list(undefined, offset, 100, visibleProjectIds);
+        for (const run of page.items) {
+          const findings = this.store.findings(run.runId);
+          if (findings.length === 0) continue;
+          const declaredCategories = this.store.appGet(run.appId)?.draft.descriptor.issueCategories ?? {};
+          for (const finding of findings) {
+            const { category } = classifyFindingKind(finding.kind, declaredCategories);
+            const tier = issueTierOf(finding.severity);
+            if (!isTodoEligible(category, tier)) continue;
+            try {
+              this.runForAnswer(run.runId, principal);
+            } catch (error) {
+              if (error instanceof AuthorizationError) continue;
+              throw error;
+            }
+            items.push({
+              kind: 'issue',
+              id: `${run.runId}:${finding.key}`,
+              runId: run.runId,
+              workId: run.workId,
+              createdAt: run.createdAt,
+              summary: `业务复核待回答（${finding.kind}，A1${finding.summary !== undefined ? `：${finding.summary}` : ''}）`,
+              resolveHint: 'POST /api/runs/:runId/findings/:key/answer（需 expectedRevision）',
+            });
           }
-          items.push({
-            kind: 'issue',
-            id: `${run.runId}:${finding.key}`,
-            runId: run.runId,
-            workId: run.workId,
-            createdAt: run.createdAt,
-            summary: `业务复核待回答（${finding.kind}，A1${finding.summary !== undefined ? `：${finding.summary}` : ''}）`,
-            resolveHint: 'POST /api/runs/:runId/findings/:key/answer（需 expectedRevision）',
-          });
         }
+        if (page.items.length < 100 || offset + 100 >= page.total) break;
       }
-      if (page.items.length < 100 || offset + 100 >= page.total) break;
-    }
-    items.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
-    return items;
+      items.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+      return items;
+    });
   }
   /** CAS answer from the bound operator; late, duplicate or post-terminal answers are rejected. */
   answerInteraction(interactionId: string, answer: unknown, principal: Principal): InteractionRecord {
@@ -9283,7 +9640,18 @@ export class PlatformControlService {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new PlatformError('AUDIT_PAGE_INVALID');
     }
-    return this.store.auditList(offset, limit);
+    const scoped = this.projectAuditReader(principal);
+    return scoped ? scoped({ offset, limit }) : this.store.auditList(offset, limit);
+  }
+  /** 每个请求重新求项目集合。返回 null 只表示部署策略明确允许全域读取。 */
+  projectAuditReader(principal: Principal) {
+    this.policy.authorize(principal, 'audit.read');
+    const projects = this.visibleProjectIds(principal);
+    if (projects === null) return null;
+    return (query: AuditListQuery) => {
+      const read = () => projectAuditRows(this.store.db, projects, query);
+      return principal.orgId ? runInTenantTransaction(this.store, principal.orgId, read) : read();
+    };
   }
 
   /**
@@ -9297,9 +9665,15 @@ export class PlatformControlService {
   ): { lines: string[]; count: number; headDigest: string; lastSequence: number } {
     this.policy.authorize(principal, 'audit.read');
     const limit = Math.min(Math.max(options.limit ?? 1000, 1), 5000);
-    const rows = options.target !== undefined
-      ? this.store.auditRowsForTarget(options.target, limit)
-      : this.store.auditRowsAfter(Math.max(options.after ?? 0, 0), limit);
+    const projects = this.visibleProjectIds(principal);
+    const after = Math.max(options.after ?? 0, 0);
+    const read = () => projects !== null
+      ? projectAuditRows(this.store.db, projects, { target: options.target, after, limit }).items
+      : options.target !== undefined
+        ? this.store.auditRowsForTarget(options.target, limit)
+        : this.store.auditRowsAfter(after, limit);
+    const rows = projects !== null && principal.orgId
+      ? runInTenantTransaction(this.store, principal.orgId, read) : read();
     let previous = '0'.repeat(64);
     const lines: string[] = [];
     let lastSequence = options.after ?? 0;
@@ -9612,7 +9986,8 @@ export class PlatformControlService {
    *  double. It never replaces policy.authorize — both must pass. IDN-03: when a membership
    *  channel is injected, a revoked project membership also refuses the launch. */
   private recheckDispatchAuthorization(record: RunRecord, principal: Principal): void {
-    if (!this.dispatchRecheck && !this.membershipChannel) return;
+    const enforceOwner = process.env.NODE_ENV === 'production' && record.workId !== undefined;
+    if (!enforceOwner && !this.dispatchRecheck && !this.membershipChannel) return;
     const work = record.workId ? this.works.get(record.workId) : undefined;
     try {
       if (this.dispatchRecheck) {
@@ -9623,6 +9998,23 @@ export class PlatformControlService {
           workId: record.workId,
           ...(work?.projectId !== undefined ? { projectId: work.projectId } : {}),
         });
+      }
+      // IDN-03：定时派发主体是调度服务，不能用其成员状态替代 Work 创建者的有效授权。
+      if (enforceOwner) {
+        if (!this.membershipChannel || !work?.projectId?.trim() || !work.createdBy?.trim())
+          throw new PlatformError('ACCESS_REVOKED');
+        const now = Date.now();
+        let granted = -Infinity;
+        let revoked = -Infinity;
+        for (const event of this.membershipChannel.events()) {
+          if (event.projectId !== work.projectId || event.subjectId !== work.createdBy) continue;
+          if (!Number.isFinite(event.effectiveAt)) throw new PlatformError('ACCESS_REVOKED');
+          if (event.effectiveAt > now) continue;
+          if (event.kind === 'granted') granted = Math.max(granted, event.effectiveAt);
+          else if (event.kind === 'revoked') revoked = Math.max(revoked, event.effectiveAt);
+          else throw new PlatformError('ACCESS_REVOKED');
+        }
+        if (granted <= revoked) throw new PlatformError('ACCESS_REVOKED');
       }
       if (this.membershipChannel && work?.projectId !== undefined) {
         assertMembershipActive(this.membershipChannel, {
@@ -9820,6 +10212,11 @@ export class PlatformControlService {
     }
     // D14：固定知识绑定必须在派发前复核；缺失/过期/漂移一律不派发。
     await this.assertDispatchKnowledge(record, app, principal);
+    if (this.productionHealthMaxAgeMs !== undefined) {
+      this.requireApproval(app);
+      // 旧队列中的空快照同样不得进入真实模型执行器或签发启动凭据。
+      if (executor.requiresModelSnapshot) workerModelSnapshot(record.model, record.model, true);
+    }
     if (record.model) {
       const catalog = this.store.modelCatalogGet();
       if (!catalog) throw new PlatformError('MODEL_CATALOG_UNAVAILABLE');
@@ -9828,9 +10225,11 @@ export class PlatformControlService {
       }
       // Revalidate availability, never silently refresh the frozen route/options.
       retrySnapshot(catalog, record.model);
-      this.requireModelApprovalFor(record.model.selectionId);
-      const entry = findCatalogEntry(catalog, record.model.selectionId);
-      if (entry) this.requireHealthy(entry);
+      if (this.productionHealthMaxAgeMs !== undefined && catalog.catalogDigest !== record.model.catalogDigest) {
+        throw new PlatformError('MODEL_ROUTE_CHANGED', record.model.selectionId);
+      }
+      this.requireModelApprovalFor(record.model.selectionId, catalog);
+      this.requireHealthy(requireAvailableEntry(catalog, record.model.selectionId), catalog);
     }
     const inputs = this.runs.allInputs(runId);
     // Persist the launch intent BEFORE spawning so a crash between spawn and binding is reconcilable.
@@ -10414,22 +10813,22 @@ export class PlatformControlService {
       },
     };
   }
-  /** Honest storage/recovery topology (E0d): where the control plane persists, what the backup
-   *  tooling covers — and, just as important, what it does not. The knowledge store is covered by
-   *  the backup tooling (backupControlStore takes knowledgeStorePath; verifyBackup checks both
-   *  assets' application_id and bytes). The native DSH session homes still live outside this
-   *  control plane's backup scope, and recovery restrictions are not persisted as markers today;
-   *  both facts are stated, never implied. */
+  private backupSnapshot?: Promise<StorageSnapshot>;
+  private verifiedStorage?: StorageSnapshot;
+
+  /** 每个服务实例至多核验一次运维固定的备份，展示核验时点，轮换后需重载。 */
+  async verifiedStorageFacts(principal: Principal) {
+    this.policy.authorize(principal, 'metrics.read');
+    this.backupSnapshot ??= loadStorageSnapshot(this.store.location);
+    this.verifiedStorage = await this.backupSnapshot;
+    return this.storageFacts(principal);
+  }
+
   storageFacts(principal: Principal) {
     this.policy.authorize(principal, 'metrics.read');
     return {
       controlStorePath: this.store.location,
-      backupCoverage: {
-        controlStore: true as const,
-        sealedArtifacts: true as const,
-        knowledgeStore: true as const,
-        nativeSessionHomes: false as const,
-      },
+      ...structuredClone(this.verifiedStorage ?? unknownStorage()),
       recoveryRestrictionMarkers: false as const,
     };
   }
@@ -10439,6 +10838,7 @@ export class PlatformControlService {
     runtimeBundleDigest: string,
     principal: Principal,
     options: { modelSelectionId?: string; modelOptions?: unknown },
+    app?: AppRecord,
   ): ModelConfigSnapshot | null {
     const catalog = this.store.modelCatalogGet();
     let selectionId: string | undefined;
@@ -10462,6 +10862,10 @@ export class PlatformControlService {
     if (selectionId === undefined) {
       // A deployment with a catalog must not start a run on an unrecorded route.
       if (catalog) throw new PlatformError('MODEL_SELECTION_REQUIRED');
+      if (this.productionHealthMaxAgeMs !== undefined &&
+          (app ? this.resolveExecutor(app).executor : this.executor)?.requiresModelSnapshot) {
+        throw new PlatformError('MODEL_CATALOG_UNAVAILABLE');
+      }
       return null;
     }
     if (!catalog) throw new PlatformError('MODEL_CATALOG_UNAVAILABLE');
@@ -10478,10 +10882,10 @@ export class PlatformControlService {
       }
       throw error;
     }
-    this.requireHealthy(entry);
+    this.requireHealthy(entry, catalog);
     // E2-4: when the deployment requires it, the resolved route must carry an ACTIVE approval —
     // whichever way the route was picked. Nothing is silently swapped to an approved model.
-    this.requireModelApprovalFor(selectionId);
+    this.requireModelApprovalFor(selectionId, catalog);
     // ENT-04：冻结路由出口前做资产准入。部署声明了区域/允许供应方时，未批准、区域不符、
     // 供应方未获批准或未登记的资产一律拒绝派发；未声明则保持既有行为（默认放行）。
     if (this.assetAdmission) {
@@ -10694,8 +11098,14 @@ export class PlatformControlService {
   private captureTerminalLearning(run: RunRecord): void {
     const state = run.snapshot.state;
     if (state !== 'SUCCEEDED' && state !== 'FAILED' && state !== 'CANCELLED' && state !== 'UNKNOWN') return;
-    const scenarioId = runScenarioOf(run)?.id ?? 'default';
-    const roleId = run.clinicalRoleSelection?.roles?.[0]?.id;
+    const inspected = inspectRunScenario(run);
+    if (inspected.state === 'INVALID' || (run.knowledge?.scenario && run.knowledge.scenario !== inspected.fact?.id)) {
+      this.store.audit('platform-control', 'RUN_ROLE_ATTRIBUTION_PENDING', run.runId, { reason: 'scenario' });
+      return;
+    }
+    const scenarioId = inspected.fact?.id ?? 'default';
+    const role = executionRoleOf(run);
+    const roleId = role.kind === 'bound' ? role.roleId : undefined;
     const pluginId = run.knowledge?.pluginId;
     const projectId = run.knowledge?.projectId ?? this.runProjectId(run);
     const knowledge = pluginId !== undefined && projectId !== undefined
@@ -10713,7 +11123,7 @@ export class PlatformControlService {
       ...(knowledge !== undefined ? { knowledge } : {}),
       artifacts: this.store.artifacts(run.runId).map((artifact) => ({ digest: artifact.digest })),
       // 独立验证回执只认已落库的复核决定，不把模型自述当回执。
-      verificationReceipt: this.store.reviewsForRun(run.runId).some((review) => review.state === 'APPROVED'),
+      verificationReceipt: state === 'SUCCEEDED' && !!this.clinicalReview.approval(run).receipt,
       ...(state === 'UNKNOWN'
         ? {
             unknownRun: {
@@ -10730,6 +11140,8 @@ export class PlatformControlService {
     // 实际入队由 captureKnowledge 按终态与知识绑定判定（FAILED/UNKNOWN/SUCCEEDED 非复盘自身）。
     this.store.audit('platform-control', 'RUN_TERMINAL_LEARNING_CLOSURE', run.runId, {
       state,
+      roleAttribution: role.kind === 'bound' ? role.roleId : role.kind,
+      scenarioId,
       openCase: plan.openCase?.kind ?? null,
       suiteMode: plan.suiteActivation.mode,
       verificationReceipt: plan.verificationReceipt.present,
@@ -10741,7 +11153,10 @@ export class PlatformControlService {
     // 全局停止把未派发的 QUEUED 行政性收口为 UNKNOWN：从未启动、无退出证据可查，不对账也不报缺口。
     if (plan.reconcile.required && run.snapshot.reason !== GLOBAL_STOP_SETTLE_REASON) this.autoReconcileUnknown(run);
     if (state === 'SUCCEEDED' && roleId !== undefined) {
-      this.trackRecords.record({ roleId, scenarioId, kind: 'COMPLETED', source: 'CONTROL_PLANE' });
+      const scope = trackScopeOf(run.knowledge ?? {}, this.knowledgeScope);
+      this.trackRecords.record({ roleId, scenarioId, kind: 'COMPLETED', source: 'CONTROL_PLANE' }, 'completed:' + run.runId, scope);
+    } else if (state === 'SUCCEEDED' && (role.kind === 'conflict' || (run.clinicalRoleSelection?.roles?.length ?? 0) > 1)) {
+      this.store.audit('platform-control', 'RUN_ROLE_ATTRIBUTION_PENDING', run.runId, { scenarioId, reason: role.kind });
     }
   }
   /** RUN-03：把 UNKNOWN Run 接到对账内核的真实端口上。证据端口读控制面存储（退出证据、进程树、
@@ -10796,10 +11211,51 @@ export class PlatformControlService {
     if (!roleId.trim() || !scenarioId.trim()) {
       throw new PlatformError('TRACK_RECORD_QUERY_INVALID', 'roleId / scenarioId');
     }
-    return this.trackRecords.viewOf(roleId, scenarioId);
+    return this.trustedTrackView(roleId, scenarioId, trackScopeOf(principal, this.knowledgeScope), this.visibleProjectIds(principal));
+  }
+  private trustedTrackView(
+    roleId: string, scenarioId: string, scope: TrackScope, projects: string[] | null, requireFullScope = false,
+  ): RoleScenarioTrackView | null {
+    const visible = projects === null ? undefined : new Set(projects);
+    const read = () => {
+      // 租户级策略不能据局部项目的样本提出放宽建议。
+      if (requireFullScope && visible && this.projects.list().some(p => !visible.has(p.projectId))) {
+        throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED');
+      }
+      return this.trackRecords.viewOf(roleId, scenarioId, scope,
+        runId => this.trackQuality(runId, roleId, scenarioId, scope),
+        visible && (runId => {
+          const run = this.store.runGet(runId);
+          const project = run?.workId ? this.store.workGet(run.workId)?.projectId : undefined;
+          if (run && project && visible.has(project) && (run.workspace?.projectId ?? project) === project
+              && (run.knowledge?.projectId ?? project) === project && sameTrackScope(trackScopeOf(run.knowledge ?? {}, this.knowledgeScope), scope)) {
+            return true;
+          }
+          if (requireFullScope) throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED');
+          return false;
+        }));
+    };
+    return scope.orgId ? runInTenantTransaction(this.store, scope.orgId, read) : read();
+  }
+  /** 复核结论只作控制面的质量凭证，无权代替验证器签发的知识验收。
+   *  同一 Run 的重复纠正按一个被纠正样本计，晚于批准的纠正要求重新独立复核。 */
+  private trackQuality(runId: string, roleId: string, scenarioId: string, scope: TrackScope): TrackQuality {
+    const run = this.store.runGet(runId);
+    if (!run || run.snapshot.state !== 'SUCCEEDED' || !sameTrackScope(trackScopeOf(run.knowledge ?? {}, this.knowledgeScope), scope)) {
+      return { corrected: false };
+    }
+    const role = executionRoleOf(run);
+    const scenario = inspectRunScenario(run);
+    if (role.kind !== 'bound' || role.roleId !== roleId || scenario.state === 'INVALID'
+      || (scenario.fact?.id ?? 'default') !== scenarioId
+      || (run.knowledge?.scenario && run.knowledge.scenario !== scenario.fact?.id)) return { corrected: false };
+    const { corrected, receipt } = this.clinicalReview.approval(run);
+    return receipt ? { corrected, receipt } : { corrected };
   }
   /** ROL-06 写入面：可信结局回填（控制面结局 / 验证域回执 / 人的纠正）由内部事件调用。 */
   recordTrackOutcome(fact: OutcomeFact): void {
+    // 无 Run 的旧式本机回填不具备受管租户来源，保留可读但不构成放宽依据。
+    if (this.knowledgeScope?.mode === 'enterprise') throw new PlatformError('TRACK_RECORD_SCOPE_REQUIRED');
     this.trackRecords.record(fact);
   }
   /** ROL-05：按岗位镜头生成独立 Run 绑定并写入 Run 记录 body（不改表）。
@@ -10815,6 +11271,13 @@ export class PlatformControlService {
     const scenarioId = runScenarioOf(run)?.id ?? 'default';
     const binding = roleLensRunBindingOf(roleId, run.workId ?? runId, scenarioId);
     if (binding === undefined) throw new PlatformError('ROLE_LENS_ROLE_UNKNOWN', roleId);
+    const role = executionRoleOf(run);
+    const existing = (run as RunRecord & { roleLensBinding?: RoleLensRunBinding }).roleLensBinding;
+    if (role.kind === 'conflict' || (role.kind === 'bound' && role.roleId !== roleId)
+        || (existing && existing.bindingDigest !== binding.bindingDigest)) {
+      throw new PlatformError('ROLE_BINDING_CROSS_ROLE_DENIED', runId);
+    }
+    if (existing) return { binding: existing, run };
     const merged = { ...run, roleLensBinding: binding } as RunRecord;
     this.store.db
       .prepare('UPDATE runs SET body=?, updated_at=? WHERE run_id=?')
@@ -10851,14 +11314,21 @@ export class PlatformControlService {
   recordCandidateProvenanceRegistered(input: { runId: string; artifactName: string }): void {
     this.knowledgeCapture.recordCandidateProvenanceRegistered(input);
   }
+  /** 对比两版规则投影，不写纠正、不入队。正式提交仍须逐条重新鉴权及校验。 */
+  previewHumanCorrections(
+    runId: string, principal: Principal, input: unknown,
+  ): ReturnType<KnowledgeCapture['previewHumanCorrections']> {
+    return this.knowledgeCapture.previewHumanCorrections(runId, principal, input);
+  }
   /** ORC-08：人工纠正写入口——纠正事实先落库并留审计，再发 revision.manual_edited 学习信号
    *  （实现见 learning/knowledge-capture.ts）。 */
   recordHumanCorrection(
     runId: string,
     note: string,
-    actor: string,
+    actor: string | Principal,
+    clinical?: unknown,
   ): { correctionId: string; runId: string; note: string; actor: string; createdAt: string } {
-    return this.knowledgeCapture.recordHumanCorrection(runId, note, actor);
+    return this.knowledgeCapture.recordHumanCorrection(runId, note, actor, clinical);
   }
   /** 候选自动验证泵：知识侧 V-01 签发 → 已安装套件 → V-02 回执 → 条件激活。
    *  激活不等于发布（发布仍走 releases/publish 授权流程）；未装配知识访问时如实返回全零。 */

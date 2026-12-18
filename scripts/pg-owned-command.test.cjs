@@ -119,11 +119,15 @@ test('retainLease 优先：预算中止与失联同时发生，retainLease 错�
   const env = fixture(t);
   const vanished = new Error('target process vanished (interrupted/crashed) without close event');
   const execute = async (executable, args, options) => {
-    await waitUntilAborted(options.signal); // 失联发生在预算中止之后：PgRunBudgetError 不得吞掉它
+    assert.equal(await waitUntilAborted(options.signal), true, '必须先收到预算中止信号，再模拟进程失联');
     return { pid: 4242, status: null, signal: null, error: vanished };
   };
   await assert.rejects(
-    runOwnedCommand(['node', 'hang.js'], env, { execute, budgetOptions: { sampleMs: 10, statfs: scriptedStatfs([100, 100, 90]), countDatabases: () => 1 } }),
+    runOwnedCommand(['node', 'hang.js'], env, {
+      execute,
+      // 下降 10 GiB，严格超过本例设置的 9 GiB，避免依赖默认预算。
+      budgetOptions: { sampleMs: 10, maxGrowthBytes: 9 * GIB, statfs: scriptedStatfs([100, 100, 90]), countDatabases: () => 1 },
+    }),
     (error) => {
       assert.equal(error, vanished);
       assert.equal(error.retainLease, true);

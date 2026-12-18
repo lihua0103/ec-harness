@@ -5,13 +5,25 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { KnowledgeService } from './service.js';
+import { CARD_SCENARIO_FAMILIES, type CardScenarioFamily } from './safety.js';
 import { TEMPLATE_MAX_BASE64_CHARS } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
-import type { LearningCaseSourceEvent, LearningCaseStatus, KnowledgeReleaseRecord } from './learning.js';
+import type { LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus, KnowledgeReleaseRecord } from './learning.js';
 import type { SourceRegistration } from './sources/registry.js';
 import type { ValidationReceiptV2 } from './validation-protocol.js';
-import type { KnowledgeContext } from './schema.js';
+import { identifier, type KnowledgeContext } from './schema.js';
+import type { ClinicalReviewAuthority } from './learning/clinical-review.js';
+import type { ReviewProjectScope } from './lens/review-detail.js';
+import { isReviewPath, REVIEW_PURPOSES, type ReviewPath } from './review-delegation.js';
+import type { ResolveClinicalGrant } from './learning/clinical-patterns.js';
 import { operatorAcceptance } from './operator-acceptance.js';
+
+// Independent bundles may each compile this module. Tag development-only authenticators
+// across entry points without exposing a credential or relying on a module-local WeakSet.
+const HEADER_ONLY = Symbol.for('ec.knowledge.headerOnly');
+const TOKEN_FINGERPRINTS = Symbol.for('ec.knowledge.credentialFingerprints');
+type AuthMetadata = { [HEADER_ONLY]?: true; [TOKEN_FINGERPRINTS]?: readonly string[] };
+const tokenFingerprint = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export type KnowledgeAuthenticator = (request: IncomingMessage) => KnowledgePrincipal | Promise<KnowledgePrincipal>;
 
@@ -23,7 +35,8 @@ export function headerIdentityAuthenticator(options: { token?: string } = {}): K
     const value = request.headers[name];
     return typeof value === 'string' && value ? value : undefined;
   };
-  return (request) => {
+  const authenticate: KnowledgeAuthenticator = (request) => {
+    if (process.env.NODE_ENV === 'production') throw new Error('KNOWLEDGE_AUTH_REQUIRED');
     if (expected !== undefined && request.headers.authorization !== expected) {
       throw new Error('KNOWLEDGE_AUTH_REQUIRED');
     }
@@ -44,6 +57,7 @@ export function headerIdentityAuthenticator(options: { token?: string } = {}): K
       ...(region !== undefined ? { region } : {}),
     };
   };
+  return Object.defineProperty(authenticate, HEADER_ONLY, { value: true });
 }
 
 /** header 通道可声明的主体种类（封闭词汇表；与主体 kind 的合法集合一致）。 */
@@ -67,15 +81,22 @@ export function credentialAuthenticator(credentials: readonly KnowledgeServiceCr
       throw new Error('KNOWLEDGE_CONFIG_INVALID:credential');
     }
     if (byToken.has(credential.token)) throw new Error('KNOWLEDGE_CONFIG_INVALID:credential-duplicate');
-    byToken.set(credential.token, credential.principal);
+    const { principal } = credential;
+    byToken.set(credential.token, Object.freeze({
+      ...principal,
+      ...(principal.pluginIds !== undefined ? { pluginIds: Object.freeze([...principal.pluginIds]) } : {}),
+    }));
   }
-  return (request) => {
+  const authenticate: KnowledgeAuthenticator = (request) => {
     const header = request.headers.authorization;
     const token = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
     const principal = token !== undefined ? byToken.get(token) : undefined;
     if (!principal) throw new Error('KNOWLEDGE_AUTH_REQUIRED');
     return principal;
   };
+  return Object.defineProperty(authenticate, TOKEN_FINGERPRINTS, {
+    value: Object.freeze([...byToken.keys()].map(tokenFingerprint)),
+  });
 }
 
 const NOT_FOUND_CODES = new Set([
@@ -98,6 +119,8 @@ const CONFLICT_CODES = new Set([
   'PREFERENCE_REVISION_STALE',
   'PERSONAL_DRAFT_REVISION_STALE',
   'LEARNING_PROPOSAL_CONFLICT',
+  'LEARNING_CASE_EVENT_CONFLICT',
+  'LEARNING_CASE_STALE',
   'LEARNING_CASE_ALREADY_PROPOSED',
   'RELEASE_ALREADY_WITHDRAWN',
   'RELEASE_WITHDRAW_CONFLICT',
@@ -119,6 +142,11 @@ const CONFLICT_CODES = new Set([
 ]);
 /** 403：跨 scope / 回执权限主体不符（D05：KNOWLEDGE_BIND_SCOPE_MISMATCH 等）。 */
 const FORBIDDEN_CODES = new Set([
+  'KNOWLEDGE_REVIEW_NOT_ALLOWED',
+  'CLINICAL_DELIVERY_FORBIDDEN',
+  'CLINICAL_PATTERN_FORBIDDEN',
+  'CLINICAL_PATTERN_SCOPE_MISMATCH',
+  'LEARNING_PROJECT_FORBIDDEN',
   // H04-01：发布/撤回/回滚/阶段推进是 operator 治理动作（无权限 = 403）。
   'RELEASE_AUTHORITY_REQUIRED',
   'RELEASE_POLICY_DENIED',
@@ -134,6 +162,7 @@ const FORBIDDEN_CODES = new Set([
   'TEMPLATE_FORBIDDEN',
   // REG-07：审计链治理面——主体种类不足以校验/落锚点/重设基线。
   'KNOWLEDGE_AUDIT_FORBIDDEN',
+  'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
   // KNW-10：验证镜头——名册未登记/租户不符/角色不符/未获本案授权/非候选修订，一律 403。
   'KNOWLEDGE_LENS_VIEWER_UNRESOLVED',
   'KNOWLEDGE_LENS_TENANT_MISMATCH',
@@ -150,6 +179,7 @@ const GONE_CODES = new Set(['KNOWLEDGE_BIND_EXPIRED', 'KNOWLEDGE_RECEIPT_PERMISS
  *  不得当成成功）。 */
 const UNAVAILABLE_CODES = new Set([
   'KNOWLEDGE_BIND_SERVICE_UNAVAILABLE',
+  'KNOWLEDGE_AUDIT_META_INVALID',
   'KNOWLEDGE_AUDIT_ANCHOR_UNWRITABLE',
   'KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE',
   'KNOWLEDGE_AUDIT_ANCHOR_FILE_BROKEN',
@@ -193,7 +223,8 @@ const ROUTE_FORBIDDEN_CODES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
 const ROUTE_CREATED_CODES: ReadonlySet<string> = new Set(['/scope/promote']);
 
 interface RouteCall {
-  (service: KnowledgeService, principal: KnowledgePrincipal, body: Record<string, unknown>): unknown | Promise<unknown>;
+  (service: KnowledgeService, principal: KnowledgePrincipal, body: Record<string, unknown>,
+    options: KnowledgeServiceServerOptions, reviewScope?: ReviewProjectScope): unknown | Promise<unknown>;
 }
 
 /** 服务端从连接身份派生学习上下文的租户（orgId/region），拒绝请求体越权携带。 */
@@ -211,6 +242,98 @@ function contextFrom(principal: KnowledgePrincipal, body: Record<string, unknown
   if (raw.orgId !== undefined && raw.orgId !== principal.orgId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
   if (raw.region !== undefined && raw.region !== principal.region) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
   return context;
+}
+
+export const CLINICAL_OPEN_ROUTE = '/learning/cases/open-clinical';
+export const CLINICAL_PATTERNS_ROUTE = '/learning/clinical-patterns';
+
+/** 普通个案兼容既有认证。显式插件范围是硬上限。装配项目授权后，缺少指定项目时
+ * 不允许查全租户汇总。授权回调只接收认证主体和请求目标，不接收 body 权限字段。 */
+function requireLearningProject(
+  options: KnowledgeServiceServerOptions, principal: KnowledgePrincipal,
+  path: string, pluginId: unknown, projectId: unknown,
+): void {
+  if (principal.pluginIds !== undefined && (!Array.isArray(principal.pluginIds) ||
+      typeof pluginId !== 'string' || !principal.pluginIds.includes(pluginId)))
+    throw new Error('LEARNING_PROJECT_FORBIDDEN');
+  if (options.authorizeLearningProject === undefined) return;
+  try {
+    const { actorId, orgId, region, kind } = principal;
+    for (const id of [actorId, orgId, region, pluginId, projectId]) identifier(id);
+    const accepted: unknown = options.authorizeLearningProject(Object.freeze({
+      actorId, kind: kind ?? 'agent', orgId: orgId!, region: region!,
+      pluginId: pluginId as string, projectId: projectId as string, path,
+    }));
+    if (accepted === true) return;
+    if (accepted instanceof Promise) void accepted.catch(() => undefined);
+  } catch { /* 不回显授权服务异常 */ }
+  throw new Error('LEARNING_PROJECT_FORBIDDEN');
+}
+
+// DVP 差异证明由受信宿主独立核验。模型可写的清单、摘要和 runId 均不能充当批准。
+function requireDvpEvidence(
+  options: KnowledgeServiceServerOptions, principal: KnowledgePrincipal,
+  body: Record<string, unknown>, bytes: Buffer,
+): void {
+  try {
+    const { actorId, kind, orgId, region } = principal;
+    const { projectId } = body.context as KnowledgeContext;
+    const { sourceCaseId, title, topics } = body.input as Record<string, unknown>;
+    if (typeof title !== 'string' || !title.trim() || title.length > 200 || !Array.isArray(topics) ||
+        !topics.length || topics.some(item => typeof item !== 'string' || !item.trim())) throw new Error();
+    const sourceRunId = body.sourceRunId;
+    if (kind !== 'operator' && kind !== 'service') throw new Error();
+    identifier(sourceCaseId);
+    identifier(sourceRunId);
+    const accepted: unknown = options.verifyDvpCaptureEvidence?.(Object.freeze({
+      actorId, kind, orgId: orgId!, region: region!, projectId: projectId!, pluginId: 'dm-dvp',
+      sourceCaseId, sourceRunId, bodySha256: createHash('sha256').update(bytes).digest('hex'),
+    }));
+    if (accepted === true) return;
+    if (accepted instanceof Promise) void accepted.catch(() => undefined);
+  } catch { /* 统一拒绝，不返回见证目录内容或异常。 */ }
+  throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
+}
+
+function patternRequest(body: Record<string, unknown>): Parameters<KnowledgeService['clinicalPatterns']>[1] {
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(k => k !== 'pluginId' && k !== 'cases') ||
+      !Array.isArray(body.cases) || !body.cases.length || body.cases.length > 200)
+    throw new Error('CLINICAL_PATTERN_INPUT_INVALID');
+  identifier(body.pluginId);
+  const cases = body.cases.map(ref => {
+    if (!ref || typeof ref !== 'object' || Array.isArray(ref) ||
+        Object.keys(ref).some(k => k !== 'projectId' && k !== 'caseId'))
+      throw new Error('CLINICAL_PATTERN_INPUT_INVALID');
+    identifier(ref.projectId);
+    identifier(ref.caseId);
+    return { projectId: ref.projectId as string, caseId: ref.caseId as string };
+  });
+  return { pluginId: body.pluginId, cases };
+}
+
+/** 临床线索投递只接受受管服务通道，不能从请求转发头或原始事件声明权限。
+ *  两端都检查，以免控制面通用个案代理代普通用户套用服务凭据。 */
+export function requireClinicalDelivery(
+  principal: KnowledgePrincipal,
+  context: KnowledgeContext,
+  input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
+): void {
+  if (principal.kind !== 'service' || !principal.actorId?.trim() ||
+      !principal.orgId?.trim() || !principal.region?.trim() ||
+      context?.orgId !== principal.orgId || context.region !== principal.region ||
+      typeof context.projectId !== 'string' || !context.projectId.trim() ||
+      typeof context.pluginId !== 'string' || !Array.isArray(principal.pluginIds) ||
+      !principal.pluginIds.includes(context.pluginId) ||
+      !input.sourceEvent?.semantics?.clinical || input.hypothesisKey !== 'PENDING_ANALYSIS' ||
+      input.category !== undefined) throw new Error('CLINICAL_DELIVERY_FORBIDDEN');
+}
+
+/** 普通个案列表和处置接口只需提供状态及来源标识。原始定位仅留在授权知识服务内。 */
+export function projectLearningCase(record: LearningCaseRecord): LearningCaseRecord {
+  if (!record.sourceEvent?.semantics?.clinical) return record;
+  const { semantics, payloadVersion, ...sourceEvent } = record.sourceEvent;
+  return { ...record, sourceEvent };
 }
 
 /** 全部路由：1:1 对应 KnowledgeAccess 合同（access.ts）。 */
@@ -246,14 +369,29 @@ function usageScopeFrom(value: unknown): { scenarioId?: string; edcFamily?: stri
 }
 
 const ROUTES: Record<string, RouteCall> = {
+  [CLINICAL_PATTERNS_ROUTE]: (service, principal, body, options) => {
+    const input = patternRequest(body);
+
+    return service.clinicalPatterns(principal, input, request => {
+      try {
+        const grant = options.resolveClinicalGrant?.(request);
+        if (grant instanceof Promise) void grant.catch(() => undefined);
+        else if (grant?.authorized === true) return grant;
+      } catch { /* 授权查询异常与拒绝同形，不暴露身份、血缘或内部错误。 */ }
+      throw new Error('CLINICAL_PATTERN_FORBIDDEN');
+    });
+  },
   '/learning/capture-safe': (service, principal, body) => {
     if (!['operator', 'service'].includes(principal.kind ?? '')) throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
     const raw = body.context;
-    if (Object.keys(body).some(key => !['context', 'input'].includes(key)) ||
+    if (Object.keys(body).some(key => !['context', 'input', 'sourceRunId'].includes(key)) ||
+        ('sourceRunId' in body && (typeof body.sourceRunId !== 'string' || !body.sourceRunId.trim() ||
+          (raw as KnowledgeContext | undefined)?.pluginId !== 'dm-dvp')) ||
         !raw || typeof raw !== 'object' || Array.isArray(raw) ||
         Object.keys(raw).some(key => !['pluginId', 'orgId', 'region', 'projectId'].includes(key)))
       return { status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' };
-    return service.captureSafeAbstract(contextFrom(principal, body), body.input as Parameters<KnowledgeService['captureSafeAbstract']>[1], principal.actorId);
+    return service.captureSafeAbstract(contextFrom(principal, body), body.input as Parameters<KnowledgeService['captureSafeAbstract']>[1],
+      principal.actorId, body.sourceRunId as string | undefined);
   },
   '/preferences/get': (service, principal, body) =>
     service.preferencesGetMine(principal, typeof body.pluginId === 'string' ? { pluginId: body.pluginId } : {}),
@@ -282,26 +420,37 @@ const ROUTES: Record<string, RouteCall> = {
       ...(typeof body.body === 'string' ? { body: body.body } : {}),
     }),
   '/drafts/delete': (service, principal, body) => service.personalDraftDeleteMine(principal, String(body.draftId ?? '')),
-  '/learning/cases/open': (service, principal, body) =>
-    service.learningCaseOpen(contextFrom(principal, body), {
-      sourceEvent: body.sourceEvent as LearningCaseSourceEvent,
+  '/learning/cases/open': (service, principal, body) => {
+    const sourceEvent = body.sourceEvent as LearningCaseSourceEvent;
+    if (sourceEvent?.semantics?.clinical !== undefined) throw new Error('CLINICAL_DELIVERY_FORBIDDEN');
+    return service.learningCaseOpen(contextFrom(principal, body), {
+      sourceEvent,
       hypothesisKey: String(body.hypothesisKey ?? ''),
       ...(typeof body.category === 'string' ? { category: body.category } : {}),
-    }),
+    });
+  },
+  [CLINICAL_OPEN_ROUTE]: (service, principal, body) => {
+    const input = { sourceEvent: body.sourceEvent as LearningCaseSourceEvent, hypothesisKey: body.hypothesisKey as string };
+    if (Object.keys(body).some(k => !['context', 'sourceEvent', 'hypothesisKey'].includes(k)))
+      throw new Error('CLINICAL_DELIVERY_FORBIDDEN');
+    requireClinicalDelivery(principal, body.context as KnowledgeContext, input);
+    return service.learningCaseOpen(contextFrom(principal, body), input);
+  },
   '/learning/cases/list': (service, principal, body) =>
     service.learningCases(contextFrom(principal, body), {
       ...(typeof body.status === 'string' ? { status: body.status as LearningCaseStatus } : {}),
       ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
       // caseId 透传单条核验；非字符串（含 null）由 learningCases 按既有 KNOWLEDGE_ID_INVALID 拒绝。
       ...(body.caseId !== undefined ? { caseId: body.caseId as string } : {}),
-    }),
+    }).map(projectLearningCase),
   '/learning/cases/dispose': (service, principal, body) =>
-    service.learningCaseDispose(
+    projectLearningCase(service.learningCaseDispose(
       contextFrom(principal, body),
       String(body.caseId ?? ''),
       body.disposition as 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
       typeof body.reason === 'string' ? body.reason : undefined,
-    ),
+      principal, body.expectedUpdatedAt as string | undefined,
+    )),
   '/learning/cases/propose': (service, principal, body) =>
     service.proposeFromCase(contextFrom(principal, body), principal, {
       caseId: String(body.caseId ?? ''),
@@ -371,11 +520,17 @@ const ROUTES: Record<string, RouteCall> = {
     // 单读与列表复用同一内部 RPC：releaseId 与列表参数互斥，混合即拒（不猜意图）；
     // 空结果以 null 传输（JSON 不保留 undefined 键），客户端把 null 归还为 undefined。
     if (body.releaseId !== undefined) {
-      if (typeof body.releaseId !== 'string' || body.pluginId !== undefined || body.state !== undefined || body.limit !== undefined)
+      if (typeof body.releaseId !== 'string' || body.pluginId !== undefined || body.state !== undefined || body.limit !== undefined || body.after !== undefined)
         throw new Error('RELEASE_LOOKUP_INPUT_MIXED');
       return service.getRelease(principal, body.releaseId) ?? null;
     }
+    if (body.after !== undefined && (typeof body.after !== 'object' || body.after === null
+      || !('createdAt' in body.after) || typeof body.after.createdAt !== 'string'
+      || !('releaseId' in body.after) || typeof body.after.releaseId !== 'string')) {
+      throw new Error('RELEASE_CURSOR_INVALID');
+    }
     return service.releasesList(principal, {
+      ...(body.after ? { after: { createdAt: body.after.createdAt, releaseId: body.after.releaseId } } : {}),
       pluginId: String(body.pluginId ?? ''),
       ...(typeof body.state === 'string' ? { state: body.state as KnowledgeReleaseRecord['state'] } : {}),
       ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
@@ -408,18 +563,25 @@ const ROUTES: Record<string, RouteCall> = {
     }),
   '/releases/pointer': (service, principal, body) => service.releasePointerInfo(principal, String(body.pluginId ?? '')),
   // H03-04 审核面：候选清单与操作者验收（服务凭据通道；员工 token 不可达）。
-  '/review/candidates': (service, principal, body) =>
+  '/review/candidates': (service, principal, body, _options, scope) =>
     service.reviewCandidates(principal, contextFrom(principal, body), {
       ...(typeof body.pluginId === 'string' ? { pluginId: body.pluginId } : {}),
       ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
+      ...(typeof body.candidateId === 'string' ? { candidateId: body.candidateId } : {}),
       ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
-    }),
-  '/review/candidates/accept': (service, principal, body) =>
+    }, scope),
+  '/review/candidates/detail': (service, principal, body, _options, scope) =>
+    service.readReviewCandidate(principal, {
+      knowledgeId: body.candidateId as string, revision: body.expectedRevision as number,
+      projectId: contextFrom(principal, body).projectId!,
+    }, scope),
+  '/review/candidates/accept': (service, principal, body, _options, scope) =>
     service.acceptReviewCandidate(
       principal,
       contextFrom(principal, body),
       String(body.candidateId ?? ''),
       Number(body.expectedRevision ?? 0),
+      scope,
     ),
   // 操作者证据验收：按调用方提交的规格与证据临时构建验证套件、执行、落回执；仅 operator 主体，
   // 请求体不得自报身份字段；套件随请求注册、验收后即注销，不绕过 requireApprovedValidators。
@@ -480,6 +642,10 @@ const ROUTES: Record<string, RouteCall> = {
       ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
       ...(principal.region !== undefined ? { region: principal.region } : {}),
     };
+    if (principal.pluginIds && !principal.pluginIds.includes(context.pluginId)) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+    const families = raw.scenarioFamilies;
+    if (families !== undefined && (!Array.isArray(families) || !families.length ||
+        !families.every(value => CARD_SCENARIO_FAMILIES.includes(value)))) throw new Error('KNOWLEDGE_REQUEST_INVALID');
     return service.readPinned(context, {
       runId: String(raw.runId ?? ''),
       pluginId: String(raw.pluginId ?? ''),
@@ -491,6 +657,7 @@ const ROUTES: Record<string, RouteCall> = {
       ...(typeof raw.offset === 'number' ? { offset: raw.offset } : {}),
       ...(typeof raw.limit === 'number' ? { limit: raw.limit } : {}),
     }, {
+      ...(families !== undefined ? { scenarioFamilies: families as CardScenarioFamily[] } : {}),
       ...(typeof raw.query === 'string' ? { query: raw.query } : {}),
       ...(Array.isArray(raw.topics) ? { topics: raw.topics as string[] } : {}),
       ...(typeof raw.offset === 'number' ? { offset: raw.offset } : {}),
@@ -652,10 +819,9 @@ const ROUTES: Record<string, RouteCall> = {
   // 控制面只读供数：运行知识引用 / 覆盖矩阵 / 项目档案。只读路由，不挂服务间凭据——
   // 覆盖矩阵按转发头主体做租户收窄；体不合法一律 400，档案缺失按不存在掩蔽（404）。
   '/citations': (service, principal, body) => {
-    void principal;
     if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.runId !== 'string' || !body.runId.trim())
       throw new Error('KNOWLEDGE_CITATIONS_REQUEST_INVALID');
-    return { items: service.runCitationFacts(body.runId) };
+    return { items: service.runCitationFacts(body.runId, principal) };
   },
   '/coverage-facts': (service, principal, body) => {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID');
@@ -742,6 +908,22 @@ export interface KnowledgeServiceServerOptions {
    *  配置后这些路由只接受服务身份，员工/模型入口的 token 不再可用（D05 §2.3 分权）。
    *  未配置 = 本地开发模式：服务路由回落到同一 authenticator（D05 §4 的显式开发态）。 */
   serviceAuthenticator?: KnowledgeAuthenticator;
+  /** 只由可信宿主配置。临床归纳缺省关闭，服务通道的 operator 还须逐项取得证据。 */
+  resolveClinicalGrant?: ResolveClinicalGrant;
+  /** 仅安装端可提供的在岗核对，不能用签名服务令牌或项目成员资格替代。 */
+  clinicalReviewAuthority?: ClinicalReviewAuthority;
+  /** 可选二次授权，适用于个案、受控捕获与临床归纳。同步，显式 true 才准入。
+   * 宿主必须先验证连接身份，转发头必须由受信上游覆写。 */
+  authorizeLearningProject?: (request: Readonly<{
+    actorId: string; kind: NonNullable<KnowledgePrincipal['kind']>; orgId: string; region: string;
+    pluginId: string; projectId: string; path: string;
+  }>) => boolean;
+  /** DVP 专用，生产缺省关闭。仅受信宿主可对独立差异登记进行核对，必须核验已交付母本、
+   * 本次输出、非空差异和分类归因，并将授权绑定以下全部字段及已签名请求原文摘要。 */
+  verifyDvpCaptureEvidence?: (request: Readonly<{
+    actorId: string; kind: 'operator' | 'service'; orgId: string; region: string; pluginId: 'dm-dvp';
+    projectId: string; sourceCaseId: string; sourceRunId: string; bodySha256: string;
+  }>) => boolean;
   /** /snapshot/resolve 的只读文件口是否可用。缺省：仅在未配置 serviceAuthenticator（开发态）时开启；
    *  企业态默认关闭——鉴权或绑定失败绝不回落到本地文件快照。 */
   allowLocalSnapshot?: boolean;
@@ -754,6 +936,12 @@ export interface KnowledgeServiceServerOptions {
    *  （`x-dsh-service-presentation` JSON + `x-dsh-purpose`），按受众/用途/有效期/委托逐个核对；
    *  未配置 = 开发态，仍只靠 serviceAuthenticator（与既有行为一致）。 */
   serviceTrust?: KnowledgeServiceTrust;
+  /** 生产服务通道必须由安装代码验证签名，覆盖原始表现、用途、HTTP 方法、路径、请求体摘要和认证主体。
+   * 不接受仅凭签名头存在的断言。验签失败、异常、异步结果均拒绝。 */
+  verifyServiceSignature?: (input: Readonly<{
+    presentation: string; signature: string; purpose: string; path: string; method: 'POST';
+    bodySha256: string; actorId: string; kind: NonNullable<KnowledgePrincipal['kind']>;
+  }>) => boolean;
   /** 可选验签器：生产接线可注入 identity 包的 verifyServicePresentation；缺省用本文件内
    *  shape 相同的同语义内核（知识包不依赖 identity 包）。 */
   servicePresentationVerifier?: KnowledgeServicePresentationVerifier;
@@ -912,6 +1100,8 @@ export function verifyKnowledgeServicePresentation(input: {
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
  *  导出给 HTTP 客户端（HttpKnowledgeAccess）做凭据路由：这些路径使用服务凭据而非员工 token。 */
 export const SERVICE_ROUTES: ReadonlySet<string> = new Set([
+  CLINICAL_OPEN_ROUTE,
+  CLINICAL_PATTERNS_ROUTE,
   '/learning/capture-safe',
   '/usage/run',
   '/usage/rules',
@@ -924,8 +1114,7 @@ export const SERVICE_ROUTES: ReadonlySet<string> = new Set([
   '/releases/withdraw',
   '/releases/rollback',
   // H03-04 审核面：验收是操作者命令，走服务凭据（控制面代操作者调用）。
-  '/review/candidates',
-  '/review/candidates/accept',
+  ...Object.keys(REVIEW_PURPOSES),
   '/receipt/issue',
   '/receipt/apply',
   '/receipt/outcome',
@@ -939,10 +1128,134 @@ export const SERVICE_ROUTES: ReadonlySet<string> = new Set([
   '/templates/pin',
 ]);
 
+
+/** 仅由安装代码提供，不从 Cordis JSON、模型或调用方声明中还原。 */
+export type KnowledgeHttpSecurity = Pick<KnowledgeServiceServerOptions,
+  'authenticator' | 'serviceAuthenticator' | 'authorizeLearningProject' | 'resolveClinicalGrant' | 'clinicalReviewAuthority' |
+  'verifyDvpCaptureEvidence' | 'serviceTrust' | 'verifyServiceSignature' | 'servicePresentationVerifier' | 'serviceDecisionSink'>;
+
+function assertProductionSecurity(security: KnowledgeHttpSecurity): void {
+  const { authenticator: ordinary, serviceAuthenticator: service, serviceTrust: trust } = security;
+  const fail = () => { throw new Error('KNOWLEDGE_CONFIG_INVALID:productionHttpSecurity'); };
+  if (typeof ordinary !== 'function' || typeof service !== 'function' || ordinary === service ||
+      (ordinary as AuthMetadata)[HEADER_ONLY] || (service as AuthMetadata)[HEADER_ONLY] ||
+      typeof security.authorizeLearningProject !== 'function' || typeof security.verifyServiceSignature !== 'function' ||
+      typeof trust?.audience !== 'string' || !trust.audience.trim() ||
+      ![trust.trustedUpstreams, trust.acceptedPurposes].every(list =>
+        Array.isArray(list) && list.length && list.every(item => typeof item === 'string' && item.trim()))) fail();
+  const userTokens = (ordinary as AuthMetadata)[TOKEN_FINGERPRINTS];
+  if (userTokens && (service as AuthMetadata)[TOKEN_FINGERPRINTS]?.some(t => userTokens.includes(t))) fail();
+}
+
+/** 生产启动在打开数据库之前执行。既有通道令牌仍然是前置条件，不能替代身份验证。 */
+export function installedHttpSecurity(
+  config: { token?: string; enforceReleasePolicy?: boolean; releasePolicy?: unknown },
+  installed?: KnowledgeHttpSecurity,
+  credentialChannel?: KnowledgeAuthenticator,
+): KnowledgeHttpSecurity {
+  const { token } = config;
+  if (installed?.serviceAuthenticator && credentialChannel)
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:duplicateServiceAuthenticator');
+  const security: KnowledgeHttpSecurity = {
+    authenticator: installed?.authenticator ?? headerIdentityAuthenticator({ token }),
+    serviceAuthenticator: installed?.serviceAuthenticator ?? credentialChannel,
+    authorizeLearningProject: installed?.authorizeLearningProject,
+    verifyDvpCaptureEvidence: installed?.verifyDvpCaptureEvidence,
+    resolveClinicalGrant: installed?.resolveClinicalGrant,
+    clinicalReviewAuthority: installed?.clinicalReviewAuthority,
+    serviceTrust: installed?.serviceTrust,
+    verifyServiceSignature: installed?.verifyServiceSignature,
+    servicePresentationVerifier: installed?.servicePresentationVerifier,
+    serviceDecisionSink: installed?.serviceDecisionSink,
+  };
+  if (process.env.NODE_ENV === 'production') {
+    assertProductionSecurity(security);
+    if (config.enforceReleasePolicy !== true || !config.releasePolicy)
+      throw new Error('KNOWLEDGE_CONFIG_INVALID:productionReleasePolicy');
+  }
+  if (token !== undefined && installed?.authenticator) {
+    const ordinary = security.authenticator;
+    if ((security.serviceAuthenticator as AuthMetadata | undefined)?.[TOKEN_FINGERPRINTS]?.includes(tokenFingerprint(token)))
+      throw new Error('KNOWLEDGE_CONFIG_INVALID:sharedChannelCredential');
+    security.authenticator = request => {
+      if (request.headers.authorization !== 'Bearer ' + token) throw new Error('KNOWLEDGE_AUTH_REQUIRED');
+      return ordinary(request);
+    };
+  }
+  return security;
+}
+
+function signedServiceRequest(
+  options: KnowledgeServiceServerOptions, request: IncomingMessage, path: string, bytes: Buffer,
+  principal: KnowledgePrincipal, at: string,
+): boolean {
+  const parsed = parseServicePresentation(request);
+  if (!parsed || !principal.kind || !principal.actorId?.trim() || !options.serviceTrust ||
+      !parsed.presentation.keyId.trim() || !verifyKnowledgeServicePresentation({
+        presentation: parsed.presentation, trust: options.serviceTrust, request: { purpose: parsed.purpose, at },
+      }).accepted) return false;
+  if (path.startsWith('/learning/')) {
+    const delegate = parsed.presentation.delegation;
+    if (delegate?.kind !== principal.kind || delegate.subject !== principal.actorId) return false;
+  }
+  const accepted: unknown = options.verifyServiceSignature?.(Object.freeze({
+    presentation: request.headers['x-dsh-service-presentation'] as string,
+    signature: request.headers['x-dsh-service-signature'] as string,
+    purpose: parsed.purpose, method: 'POST', path,
+    bodySha256: createHash('sha256').update(bytes).digest('hex'),
+    actorId: principal.actorId, kind: principal.kind,
+  }));
+  if (accepted instanceof Promise) void accepted.catch(() => undefined);
+  return accepted === true;
+}
+
+// 审核服务令牌不能代行人签。验签后再按路径、当前操作人、委托项目及来源个案二次收窄。
+function requestReviewScope(
+  options: KnowledgeServiceServerOptions, principal: KnowledgePrincipal,
+  request: IncomingMessage, path: ReviewPath, body: Record<string, unknown>,
+): ReviewProjectScope {
+  const single = path !== '/review/candidates';
+  const permitted = single ? ['context', 'candidateId', 'expectedRevision'] :
+    ['context', 'candidateId', 'limit', 'pluginId', 'projectId'];
+  const context = body?.context as Record<string, unknown> | undefined;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !permitted.includes(key)) ||
+      (context !== undefined && (!context || typeof context !== 'object' || Array.isArray(context) ||
+        Object.keys(context).some(key => !['orgId', 'region', 'pluginId', 'projectId'].includes(key)))) ||
+      ((single || body.candidateId !== undefined) && (typeof body.candidateId !== 'string' || !body.candidateId)) ||
+      (single && !Number.isSafeInteger(body.expectedRevision))) throw new Error('KNOWLEDGE_REVIEW_NOT_ALLOWED');
+  if (path === '/review/candidates/detail' && (!options.serviceTrust || context?.pluginId !== 'review' ||
+      typeof context.projectId !== 'string' || !context.projectId || context.orgId !== principal.orgId ||
+      context.region !== principal.region || (body.expectedRevision as number) < 1))
+    throw new Error('KNOWLEDGE_REVIEW_NOT_ALLOWED');
+  // 旧本地无服务信任的通道仅保留对非临床候选的既有能力。
+  if (!options.serviceTrust) return () => false;
+  const parsed = parseServicePresentation(request);
+  const delegate = parsed?.presentation.delegation;
+  if (!options.serviceAuthenticator || options.serviceAuthenticator === options.authenticator ||
+      (options.serviceAuthenticator as AuthMetadata)[HEADER_ONLY] || principal.kind !== 'operator' ||
+      parsed?.purpose !== REVIEW_PURPOSES[path] ||
+      delegate?.kind !== 'operator' || delegate.subject !== principal.actorId ||
+      (body.projectId !== undefined && body.projectId !== delegate.projectId) ||
+      (context?.projectId !== undefined && context.projectId !== delegate.projectId))
+    throw new Error('KNOWLEDGE_REVIEW_NOT_ALLOWED');
+  return ({ pluginId, projectId }) => {
+    if (delegate.projectId !== projectId || !Array.isArray(principal.pluginIds) ||
+        typeof options.authorizeLearningProject !== 'function') return false;
+    requireLearningProject(options, principal, path, pluginId, projectId);
+    return true;
+  };
+}
+
 export function createKnowledgeServiceServer(options: KnowledgeServiceServerOptions): Server {
-  const maxBodyBytes = options.maxBodyBytes ?? 1_000_000;
+  const production = process.env.NODE_ENV === 'production';
+  if (production) {
+    assertProductionSecurity(options);
+    options = Object.freeze({ ...options, allowLocalSnapshot: false });
+  }
+  if (options.clinicalReviewAuthority !== undefined)
+    options.service.setClinicalReviewAuthority(options.clinicalReviewAuthority);
   const server = createServer((request, response) => {
-    void handleRequest(options, request, response);
+    void handleRequest(options, request, response, production);
   });
   return server;
 }
@@ -951,6 +1264,7 @@ async function handleRequest(
   options: KnowledgeServiceServerOptions,
   request: IncomingMessage,
   response: ServerResponse,
+  production: boolean,
 ): Promise<void> {
   const maxBodyBytes = options.maxBodyBytes ?? 1_000_000;
   // SM-05 / OPS-01：入站追踪 ID 只接受安全 token；合法就在响应头原样回带，便于跨服务串联。
@@ -961,6 +1275,7 @@ async function handleRequest(
   const respond = (status: number, payload: unknown): void => {
     response.statusCode = status;
     response.setHeader('content-type', 'application/json');
+    if (routePath === '/review/candidates/detail') response.setHeader('cache-control', 'no-store');
     if (inboundCorrelation !== undefined) response.setHeader('x-correlation-id', inboundCorrelation);
     response.end(JSON.stringify(payload));
   };
@@ -1004,19 +1319,44 @@ async function handleRequest(
     // 只读文件快照口仅作为显式开发态；企业态（配置了 serviceAuthenticator）默认关闭。
     const allowLocalSnapshot = options.allowLocalSnapshot ?? options.serviceAuthenticator === undefined;
     // 服务间路由走独立服务凭据；员工入口的 token 不能访问（分权）。
+    if (path === CLINICAL_OPEN_ROUTE &&
+        (!options.serviceAuthenticator || options.serviceAuthenticator === options.authenticator)) {
+      respond(403, { ok: false, error: 'CLINICAL_DELIVERY_FORBIDDEN' });
+      return;
+    }
+    if (path === CLINICAL_PATTERNS_ROUTE && (typeof options.resolveClinicalGrant !== 'function' ||
+        !options.serviceAuthenticator || options.serviceAuthenticator === options.authenticator))
+      throw new Error('CLINICAL_PATTERN_FORBIDDEN');
     const authenticator = SERVICE_ROUTES.has(path) ? options.serviceAuthenticator ?? options.authenticator : options.authenticator;
     let principal: KnowledgePrincipal;
     try {
       principal = await authenticator(request);
     } catch {
+      if (path === CLINICAL_PATTERNS_ROUTE) throw new Error('CLINICAL_PATTERN_FORBIDDEN');
       respond(401, { ok: false, error: 'KNOWLEDGE_AUTH_REQUIRED' });
       return;
     }
+    if (production && path.startsWith('/learning/') && (!principal?.kind ||
+        !KNOWLEDGE_PRINCIPAL_KINDS.has(principal.kind) || !Array.isArray(principal.pluginIds) ||
+        !principal.pluginIds.length || typeof options.authorizeLearningProject !== 'function'))
+      throw new Error('LEARNING_PROJECT_FORBIDDEN');
+    if (path === CLINICAL_PATTERNS_ROUTE && (principal?.kind !== 'operator' ||
+        !principal.actorId?.trim() || !principal.orgId?.trim() || !principal.region?.trim() ||
+        !Array.isArray(principal.pluginIds) || !principal.pluginIds.length))
+      throw new Error('CLINICAL_PATTERN_FORBIDDEN');
     // IDN-06：配置服务信任后，服务间路由还要核对凭据表现（受众/用途/有效期/委托），
     // 失败一律 403，不进入业务处理。
-    if (SERVICE_ROUTES.has(path) && options.serviceTrust !== undefined) {
-      const decision = servicePresentationDenial(options, request, new Date().toISOString());
+    const review = isReviewPath(path);
+    if (!production && !review && SERVICE_ROUTES.has(path) && options.serviceTrust !== undefined) {
+      let decision: ReturnType<typeof servicePresentationDenial>;
+      try {
+        decision = servicePresentationDenial(options, request, new Date().toISOString());
+      } catch (error) {
+        if (path === CLINICAL_PATTERNS_ROUTE) throw new Error('CLINICAL_PATTERN_FORBIDDEN');
+        throw error;
+      }
       if (decision.denial !== undefined) {
+        if (path === CLINICAL_PATTERNS_ROUTE) throw new Error('CLINICAL_PATTERN_FORBIDDEN');
         respond(403, {
           ok: false,
           error: 'KNOWLEDGE_SERVICE_PRESENTATION_DENIED',
@@ -1051,9 +1391,75 @@ async function handleRequest(
       respond(413, { ok: false, error: 'KNOWLEDGE_HTTP_BODY_TOO_LARGE' });
       return;
     }
-    const bodyText = Buffer.concat(chunks).toString('utf8');
-    const body = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
-    const result = await route(options.service, principal, body);
+    const bodyBytes = Buffer.concat(chunks);
+    // 签名绑定到实际接收的消息字节；对慢请求在收完后重验有效期。旧声明校验无法替代生产验签。
+    if ((production || (review && options.serviceTrust !== undefined)) && SERVICE_ROUTES.has(path)) {
+      const at = new Date().toISOString();
+      try {
+        if (!signedServiceRequest(options, request, path, bodyBytes, principal, at) ||
+            servicePresentationDenial(options, request, at).denial !== undefined) {
+          throw new Error('KNOWLEDGE_SERVICE_PRESENTATION_DENIED');
+        }
+      } catch {
+        respond(403, { ok: false, error: 'KNOWLEDGE_SERVICE_PRESENTATION_DENIED' });
+        return;
+      }
+    }
+    const bodyText = bodyBytes.toString('utf8');
+    let body: Record<string, unknown>;
+    try {
+      body = bodyText ? JSON.parse(bodyText) as Record<string, unknown> : {};
+    } catch (error) {
+      if (path === CLINICAL_PATTERNS_ROUTE) throw new Error('CLINICAL_PATTERN_INPUT_INVALID');
+      if (production) throw new Error('KNOWLEDGE_REQUEST_INVALID');
+      throw error;
+    }
+    const reviewScope = review ? requestReviewScope(options, principal, request, path, body) : undefined;
+    if (production && path === '/learning/capture-safe') {
+      const parsed = parseServicePresentation(request);
+      if (parsed?.purpose !== 'knowledge.learning.capture' ||
+          parsed.presentation.delegation?.projectId !== (body?.context as KnowledgeContext)?.projectId)
+        throw new Error('LEARNING_PROJECT_FORBIDDEN');
+    }
+    if (path === CLINICAL_OPEN_ROUTE && options.serviceTrust !== undefined) {
+      // 网关验签后的用途、委托项目还必须与本操作及请求范围精确相符。
+      const parsed = parseServicePresentation(request);
+      if (parsed?.purpose !== 'knowledge.learning.correction' ||
+          parsed.presentation.delegation?.projectId !== (body?.context as KnowledgeContext)?.projectId)
+        throw new Error('CLINICAL_DELIVERY_FORBIDDEN');
+    }
+    if (path === CLINICAL_PATTERNS_ROUTE && options.serviceTrust !== undefined) {
+      const parsed = parseServicePresentation(request);
+      const delegate = parsed?.presentation.delegation;
+      if (parsed?.purpose !== 'knowledge.learning.patterns' || delegate?.kind !== 'operator' ||
+          delegate.subject !== principal.actorId || (delegate.projectId !== undefined &&
+          patternRequest(body).cases.some(ref => ref.projectId !== delegate.projectId)))
+        throw new Error('CLINICAL_PATTERN_FORBIDDEN');
+    }
+    if (path === CLINICAL_PATTERNS_ROUTE) {
+      const input = patternRequest(body);
+      for (const ref of input.cases)
+        requireLearningProject(options, principal, path, input.pluginId, ref.projectId);
+    } else if (path.startsWith('/learning/cases/') || path === '/learning/capture-safe') {
+      const raw = body?.context as KnowledgeContext | undefined;
+      requireLearningProject(options, principal, path, raw?.pluginId, raw?.projectId);
+      if (production) {
+        const context = contextFrom(principal, body);
+        if (path === '/learning/capture-safe' && context.pluginId === 'dm-dvp')
+          requireDvpEvidence(options, principal, body, bodyBytes);
+      }
+    } else if (production && path.startsWith('/learning/')) {
+      throw new Error('LEARNING_PROJECT_FORBIDDEN');
+    }
+    // PostgreSQL tenant settings are transaction-local. Never let an await outlive that transaction.
+    let result: unknown;
+    if (production && (review || path === '/lens/read' || path.startsWith('/learning/') || path.startsWith('/receipt/'))) {
+      identifier(principal.orgId);
+      result = options.service.runInLearningTenant(principal.orgId, () =>
+        route(options.service, principal, body, options, reviewScope));
+    } else {
+      result = await route(options.service, principal, body, options, reviewScope);
+    }
     respond(ROUTE_CREATED_CODES.has(routePath) ? 201 : 200, { ok: true, result });
   } catch (error) {
     const code = error instanceof Error ? error.message : 'KNOWLEDGE_HTTP_INTERNAL';

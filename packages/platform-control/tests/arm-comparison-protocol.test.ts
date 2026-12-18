@@ -40,7 +40,10 @@ const code = (expected: string) => (error: unknown): boolean =>
 
 /** 造 n 轮记录（全部成功、无纠正）。 */
 const rounds = (armId: string, count: number, overrides: Partial<ArmRoundRecord> = {}): ArmRoundRecord[] =>
-  Array.from({ length: count }, () => ({
+  Array.from({ length: count }, (_, index) => ({
+    runId: armId + '-' + index,
+    caseId: 'sample-' + index,
+    receiptId: 'score-' + armId + '-' + index,
     armId,
     qcDefects: 1,
     humanCorrected: false,
@@ -49,6 +52,19 @@ const rounds = (armId: string, count: number, overrides: Partial<ArmRoundRecord>
     failed: false,
     ...overrides,
   }));
+
+function independentEvidence() {
+  const evaluationSetId = 'locked-set';
+  const groups = withReference.flatMap(({ armId }) => rounds(armId, 20, armId === 'arm-fixed' ? { qcDefects: 0 } : {}));
+  return {
+    evaluationSetId, locks,
+    caseIds: Array.from({ length: 20 }, (_, i) => 'sample-' + i),
+    receipts: groups.map((row) => ({
+      ...row, runId: row.runId!, caseId: row.caseId!, receiptId: row.receiptId!,
+      evaluationSetId, blind: true, heldOut: true, locks,
+    })),
+  };
+}
 
 test('两臂各 20 轮通过协议校验，门槛常量与需求一致', () => {
   assert.equal(MIN_ROUNDS_PER_ARM, 20);
@@ -147,6 +163,7 @@ test('样本不足不得宣称改善：返回原因清单', () => {
 
 test('参照臂样本不进 AI 臂分母：三臂各 20 轮时 AI 臂样本仍为 20，参照臂单独报告', () => {
   const report = buildArmComparisonReport({
+    evidence: independentEvidence(),
     arms: withReference,
     records: [...rounds('arm-coauthor', 20), ...rounds('arm-single', 20), ...rounds('arm-fixed', 20, { qcDefects: 0 })],
     roundsPerArm: 20,
@@ -164,8 +181,9 @@ test('参照臂样本不进 AI 臂分母：三臂各 20 轮时 AI 臂样本仍�
 
 test('不足 20 轮或缺参照臂时结论只能是不得宣称改善', () => {
   const short = buildArmComparisonReport({
+    evidence: independentEvidence(),
     arms: withReference,
-    records: [...rounds('arm-coauthor', 20), ...rounds('arm-single', 19), ...rounds('arm-fixed', 20)],
+    records: [...rounds('arm-coauthor', 20), ...rounds('arm-single', 19), ...rounds('arm-fixed', 20, { qcDefects: 0 })],
     roundsPerArm: 20,
   });
   assert.equal(short.conclusion, 'NO_IMPROVEMENT_CLAIM');
@@ -173,6 +191,7 @@ test('不足 20 轮或缺参照臂时结论只能是不得宣称改善', () => {
   assert.match(short.improvementBlockers[0], /arm-single 样本 19 低于 20/);
 
   const noReference = buildArmComparisonReport({
+    evidence: independentEvidence(),
     arms,
     records: [...rounds('arm-coauthor', 20), ...rounds('arm-single', 20)],
     roundsPerArm: 20,
@@ -183,10 +202,11 @@ test('不足 20 轮或缺参照臂时结论只能是不得宣称改善', () => {
 
 test('证据缺失（某臂无记录）时不得宣称改善，未声明臂的记录不并入任何分母', () => {
   const report = buildArmComparisonReport({
+    evidence: independentEvidence(),
     arms: withReference,
     records: [
       ...rounds('arm-coauthor', 20),
-      ...rounds('arm-fixed', 20),
+      ...rounds('arm-fixed', 20, { qcDefects: 0 }),
       ...rounds('arm-undeclared', 30),
     ],
     roundsPerArm: 20,
@@ -196,4 +216,25 @@ test('证据缺失（某臂无记录）时不得宣称改善，未声明臂的�
   assert.equal(report.aiArms.length, 1, '未声明的臂既不进 AI 臂也不进参照臂');
   assert.equal(report.aiArms[0].samples, 20);
   assert.equal(report.referenceArms[0].samples, 20);
+});
+
+test('独立运行、独立回执、预登记样本与盲评条件任一不符均不得进入联验', () => {
+  const evidence = independentEvidence();
+  const records = evidence.receipts;
+  const valid = { arms: withReference, roundsPerArm: 20, evidence, records };
+  assert.equal(buildArmComparisonReport(valid).conclusion, 'ELIGIBLE');
+  const bad = [
+    { ...valid, records: [...records, records[0]] },
+    { ...valid, records: records.map((row) => ({ ...row, runId: 'reused' })) },
+    { ...valid, records: records.slice(1) },
+    { ...valid, records: records.map((row) => ({ ...row, qcDefects: -1 })) },
+    { ...valid, evidence: { ...evidence, receipts: records.map((row) => ({ ...row, blind: false })) } },
+    { ...valid, evidence: { ...evidence, receipts: records.map((row) => ({ ...row, heldOut: false })) } },
+    { ...valid, evidence: { ...evidence, evaluationSetId: 'wrong' } },
+    { ...valid, evidence: { ...evidence, locks: { ...locks, modelPolicy: 'changed' } } },
+    { ...valid, arms: withReference.slice(2) },
+  ];
+  for (const item of bad) assert.equal(buildArmComparisonReport(item).conclusion, 'NO_IMPROVEMENT_CLAIM');
+  const legacy = withReference.flatMap(({ armId }) => Array(20).fill(rounds(armId, 1)[0]));
+  assert.equal(buildArmComparisonReport({ arms: withReference, roundsPerArm: 20, records: legacy }).conclusion, 'NO_IMPROVEMENT_CLAIM');
 });

@@ -15,6 +15,8 @@ import type { ModelRouteFacts } from './view-models/model-route.js';
 
 /** KNW-17 知识引用展示项：四要素字段恒在，缺失为 null，unknown 标记是否有要素缺失。 */
 export interface KnowledgeCitationDisplayItem {
+  readonly validationReceiptId?: string;
+  readonly lastValidationAttempt?: { id: string; scope: string; passed: boolean; at?: string };
   readonly source: string | null;
   readonly applicability: string | null;
   readonly counterExamples: readonly string[] | null;
@@ -622,11 +624,15 @@ export interface KnowledgeReviewCandidate {
   /** 来源插件 / 项目；历史记录可能未携带。 */
   pluginId?: string;
   projectId?: string;
+  clinicalRoleId?: string;
+  contentDigest?: string;
   runId?: string;
   validation?: {
     outcome: 'PASSED' | 'FAILED' | 'UNKNOWN' | 'STALE';
     requestId?: string;
     receiptDigest?: string;
+    candidateDigest?: string;
+    expiresAt?: string;
   };
   /** U-05：来源学习个案（候选经 captureSafeAbstract 落库时携带）。 */
   sourceCaseId?: string;
@@ -688,8 +694,9 @@ export interface KnowledgeLensEvidence {
 
 /** KNW-10 具名证据验收的一次读取结果（控制面合同 `POST /api/knowledge/lens/read`）：
  *  成功 200 时总是带 evidence；allowed=false 时镜头拒绝码记在 evidence.code，界面只按
- *  evidence 渲染，不展示候选正文。 */
+ *  evidence 渲染。临床方法仅在具名复核获准后返回。 */
 export interface KnowledgeLensReadResult {
+  reviewDetail?: { method: string; contentDigest: string };
   finding: KnowledgeLensFinding;
   evidence: KnowledgeLensEvidence;
 }
@@ -740,10 +747,15 @@ export interface ModelHealthItem {
  *  covers — explicitly including what it does NOT cover. `false` never means "unknown". */
 export interface StorageFacts {
   controlStorePath: string;
+  backupStatus?: 'UNKNOWN' | 'INVALID' | 'VERIFIED';
+  backupVerifiedAt?: string;
+  backupCreatedAt?: string;
+  backupManifestDigest?: string;
+  restoreStatus?: 'UNKNOWN' | 'VERIFIED' | 'FAILED';
   backupCoverage: {
-    controlStore: boolean;
-    sealedArtifacts: boolean;
-    knowledgeStore: boolean;
+    controlStore: boolean | null;
+    sealedArtifacts: boolean | null;
+    knowledgeStore: boolean | null;
     nativeSessionHomes: boolean;
   };
   /** Whether recovery restrictions persist as machine-readable markers. False today. */

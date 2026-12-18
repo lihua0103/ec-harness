@@ -241,3 +241,20 @@ test('P07 host: legitimate pending acceptance is business output, not isError', 
     assert.deepEqual(persisted.pairs, pairs);
   });
 });
+
+test('failed import invalidates the preceding cohort and build on the same host session', async () => {
+  const { buildWorkbookXlsx } = await import('./xlsx-fixture.js');
+  await withHost(unusedSearch, async (invoke, home) => {
+    const path = join(home, 'synthetic.xlsx');
+    await writeFile(path, buildWorkbookXlsx([{ name: 'participants', rows: [
+      ['participantId', 'site', 'cohort', 'arm', 'weeks', 'status', 'consentGapDays', 'adherencePct'],
+      ['SYN-1', 'A', 1, 'Active', 4, 'active', 1, 100],
+    ] }]));
+    assert.equal(business(await invoke('pt_viz_import_xlsx', { path })).ok, true);
+    assert.equal(business(await invoke('pt_viz_describe_dataset', {})).rowCount, 1);
+    await writeFile(path, buildWorkbookXlsx([{ name: 'Table1', rows: [['PATIENT'], ['SYN-2']] }]));
+    assert.equal(business(await invoke('pt_viz_import_xlsx', { path })).code, 'PARTICIPANTS_SHEET_REQUIRED');
+    assert.equal(business(await invoke('pt_viz_describe_dataset', {})).code, 'IMPORT_REQUIRED');
+    assert.equal(business(await invoke('pt_viz_build', { mode: 'imported' })).code, 'IMPORT_REQUIRED');
+  });
+});

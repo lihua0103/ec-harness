@@ -85,26 +85,59 @@ export function get(
   return row ? decode(row) : undefined;
 }
 
-/** 按状态清单（store.ts listByStates 同契约）：去重状态全集，按 id、revision 倒序，上限 500。
- *  租户口径与 listStatesLean 相同：带归属的行必须一致，NULL 旧行在未提供对应过滤值时可见。 */
+export interface ReviewPage {
+  pluginId?: string;
+  projectId?: string;
+  after?: Pick<KnowledgeRecord, 'knowledgeId' | 'revision'>;
+}
+
+/** 审核分页使用严格租户、ID 升序和修订降序。无分页参数时保留旧清单的租户口径。 */
 export function listByStates(
   conn: PgKnowledgeConn,
   states: readonly State[],
   tenant?: { orgId?: string; region?: string },
   limit = 500,
+  page?: ReviewPage,
 ): KnowledgeRecord[] {
   const stateList = [...new Set(states)];
   if (stateList.length === 0) return [];
-  const orgClause = tenant?.orgId !== undefined ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : '';
-  const regionClause = tenant?.region !== undefined ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : '';
+  const clauses: string[] = [];
   const args: unknown[] = [...stateList];
-  if (tenant?.orgId !== undefined) args.push(tenant.orgId);
-  if (tenant?.region !== undefined) args.push(tenant.region);
+  if (page) {
+    const orgId = tenant?.orgId ?? '';
+    const region = tenant?.region ?? '';
+    clauses.push("AND COALESCE(r.org_id,'')=? AND COALESCE(r.region,'')=?");
+    args.push(orgId, region);
+    if (page.pluginId !== undefined) {
+      clauses.push('AND r.plugin_id=?');
+      args.push(page.pluginId);
+    }
+    if (page.projectId !== undefined) {
+      // 去项目化的临床正文按来源个案入选。业务层仍须核对来源绑定和独立复核权。
+      clauses.push(`AND (r.project_id=? OR r.id IN (
+        SELECT c.proposal::jsonb ->> 'knowledgeId' FROM learning_cases c
+        WHERE c.org_id=? AND c.region=? AND c.project_id=? AND c.proposal IS NOT NULL))`);
+      args.push(page.projectId, orgId, region, page.projectId);
+    }
+    if (page.after) {
+      clauses.push('AND (r.id COLLATE "C" > ? OR (r.id=? AND r.revision<?))');
+      args.push(page.after.knowledgeId, page.after.knowledgeId, page.after.revision);
+    }
+  } else {
+    if (tenant?.orgId !== undefined) {
+      clauses.push("AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
+      args.push(tenant.orgId);
+    }
+    if (tenant?.region !== undefined) {
+      clauses.push("AND (r.region=? OR r.region IS NULL OR r.region='')");
+      args.push(tenant.region);
+    }
+  }
   args.push(limit);
   return conn
     .query(
       `SELECT r.* FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => '?').join(',')})
-      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC LIMIT ?`,
+      ${clauses.join(' ')} ORDER BY r.id${page ? ' COLLATE "C"' : ''},r.revision DESC LIMIT ?`,
       args,
     )
     .map(decode);
@@ -166,34 +199,45 @@ export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRev
       conn.execute('INSERT INTO knowledge_tags(org_id,region,id,revision,facet,value) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING', [
         body.orgId ?? 'default', body.region ?? 'default', body.knowledgeId, revision, facet, value,
       ]);
-  event(conn, conn.anchorState, body.knowledgeId, revision, 'CANDIDATE_CAPTURED', { contentDigest: hash });
+  event(conn, conn.anchorState, body.knowledgeId, revision, 'CANDIDATE_CAPTURED', { contentDigest: hash }, namespace);
   return { ...body, revision, contentDigest: hash, state: 'CANDIDATE', createdAt };
 }
 
-export function setState(conn: PgKnowledgeConn, id: string, revision: number, state: State, details: unknown): void {
-  const record = get(conn, id, revision);
-  if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
-  conn.execute('UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=?', [state, id, revision]);
-  event(conn, conn.anchorState, id, revision, state, details);
+type Namespace = { orgId: string; region: string };
+
+/** Legacy unscoped writers must never choose an arbitrary tenant for a shared id. */
+function writeNamespace(conn: PgKnowledgeConn, id: string, revision: number, namespace?: Namespace): Namespace {
+  if (namespace) return namespace;
+  const rows = conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2', [id, revision]);
+  if (rows.length !== 1) throw new Error('KNOWLEDGE_NOT_FOUND');
+  return { orgId: String(rows[0].org_id ?? ''), region: String(rows[0].region ?? '') };
 }
 
-/** 修订替代（store.ts supersedeActive 同契约）：新修订激活后，同一租户命名空间内的其余 ACTIVE
- *  修订逐条 SUPERSEDED（事件带各自修订的租户键），并关闭针对旧修订的 OPEN 再验证请求。
- *  PG 侧命名空间取自 (id, exceptRevision) 行（主键恰一行）；NULL 租户按 '' 口径比较。 */
-export function supersedeActive(conn: PgKnowledgeConn, id: string, exceptRevision: number): void {
-  const namespaceRow = conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?', [id, exceptRevision])[0];
-  const orgId = namespaceRow && namespaceRow.org_id !== null && namespaceRow.org_id !== undefined ? String(namespaceRow.org_id) : '';
-  const region = namespaceRow && namespaceRow.region !== null && namespaceRow.region !== undefined ? String(namespaceRow.region) : '';
+export function setState(conn: PgKnowledgeConn, id: string, revision: number, state: State, details: unknown, namespace?: Namespace): void {
+  const tenant = writeNamespace(conn, id, revision, namespace);
+  const record = get(conn, id, revision, tenant);
+  if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
+  const updated = conn.execute(
+    "UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? AND state=?",
+    [state, id, revision, tenant.orgId, tenant.region, record.state],
+  );
+  if (updated !== 1) throw new Error('KNOWLEDGE_REVISION_STALE');
+  event(conn, conn.anchorState, id, revision, state, details, tenant);
+}
+
+/** 只替代同一租户的旧 ACTIVE，且仅关闭同一租户的旧修订再验证。 */
+export function supersedeActive(conn: PgKnowledgeConn, id: string, exceptRevision: number, namespace?: Namespace): void {
+  const { orgId, region } = writeNamespace(conn, id, exceptRevision, namespace);
   const activeRevisions = conn
     .query(
       "SELECT revision FROM knowledge_revisions WHERE id=? AND state='ACTIVE' AND revision<>? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? ORDER BY revision",
       [id, exceptRevision, orgId, region],
     )
     .map((row) => Number(row.revision));
-  for (const revision of activeRevisions) setState(conn, id, revision, 'SUPERSEDED', { replacement: exceptRevision });
+  for (const revision of activeRevisions) setState(conn, id, revision, 'SUPERSEDED', { replacement: exceptRevision }, { orgId, region });
   conn.execute(
-    "UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?",
-    [new Date().toISOString(), id, exceptRevision],
+    "UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<? AND org_id=? AND region=?",
+    [new Date().toISOString(), id, exceptRevision, orgId, region],
   );
 }
 

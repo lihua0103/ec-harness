@@ -1,10 +1,8 @@
 /** 审计锚点：setExternalAuditAnchorSink / auditWitnessState / auditChainHead / recordAuditAnchor /
  *  auditAnchorRebaseline。
  *
- *  从 store.ts 的同名方法与 REG-07 库外锚点面逐字搬移（store.ts:1093-1260、1331-1440），SQL 按 PG 改写：
- *  锚点 id 由 IDENTITY 生成（`INSERT ... RETURNING anchor_id`）；重设基线用 `setval` 把序列抬到
- *  锚点文件里已有最大 id 之上（PG 无 sqlite_sequence）；链头读取与 audit-chain.ts 同口径
- *  （末条事件 + 计算 hash，空表 null）。锚点表与 meta 保持 TEXT 原字节（ADR-0007 D7）。
+ *  事件和锚点使用显式分配的序号，恢复时通过只追加水位越过已有最大 id。
+ *  锚点表与 meta 保持 TEXT 原字节（ADR-0007 D7）。
  *
  *  **实例状态无法放在分批函数里**：sink 引用、装配期问题码、库标识缓存、排队中的库外锚点由主类持有的
  *  可变 AnchorState 承载，挂载时传入——setExternalAuditAnchorSink 写入 sink 并固化装配期结论，
@@ -12,6 +10,7 @@
  *  flushExternalAnchors）：事务回滚时排队项一并作废；锚点写不出则本事务整体回滚，最坏只留下
  *  「库外有、库内无」的可检测不一致（EXTERNAL_ANCHOR_MISSING_IN_DB，须经批准重设基线）。
  */
+import { appendExternalTail, appendHighWater, auditHighWater, externalTailValue, lockAuditChain } from './audit-meta.js';
 import { randomUUID } from 'node:crypto';
 import { AUDIT_GENESIS, auditEventHash } from '../audit-hash.js';
 import type { AuditAnchorRecord, AuditAnchorSink, ExternalAuditAnchorEntry } from '../../store.js';
@@ -26,8 +25,6 @@ export interface AnchorState {
   storeId?: string;
   /** REG-07：事务内排队、提交前统一落盘的库外锚点（回滚即作废，保证「回滚的事务在库外不留记录」）。 */
   pending?: ExternalAuditAnchorEntry[];
-  /** 重设基线自身的追加不受「截短/改写」守卫拦截；flush 时消费一次。 */
-  rebaselining?: boolean;
 }
 
 const ANCHOR_FAULT_CODES = new Set([
@@ -54,10 +51,10 @@ function entryFingerprint(entry: ExternalAuditAnchorEntry): string {
 }
 
 function readExternalTail(conn: PgKnowledgeConn): { n: number; last: string | null } {
-  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_external_tail'")[0];
-  if (!row) return { n: 0, last: null };
+  const value = externalTailValue(conn);
+  if (value === undefined) return { n: 0, last: null };
   try {
-    const parsed = JSON.parse(String(row.value)) as { n?: unknown; last?: unknown };
+    const parsed = JSON.parse(String(value)) as { n?: unknown; last?: unknown };
     if (parsed && Number.isSafeInteger(parsed.n) && (parsed.n as number) >= 0) {
       return { n: parsed.n as number, last: typeof parsed.last === 'string' ? parsed.last : null };
     }
@@ -65,13 +62,6 @@ function readExternalTail(conn: PgKnowledgeConn): { n: number; last: string | nu
     // 元数据损坏：按不可信处理
   }
   return { n: Number.NaN, last: null };
-}
-
-function writeExternalTail(conn: PgKnowledgeConn, n: number, last: string): void {
-  conn.execute(
-    "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_external_tail',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    [JSON.stringify({ n, last })],
-  );
 }
 
 /** 库标识的只读窥视（校验路径不借机创建标识）。 */
@@ -83,14 +73,12 @@ function peekAuditStoreId(conn: PgKnowledgeConn, state: AnchorState): string | n
 
 /** 每个库一个不可变标识（首开时生成并固化）。 */
 export function auditStoreId(conn: PgKnowledgeConn, state: AnchorState): string {
-  if (state.storeId) return state.storeId;
-  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'")[0];
-  if (row) {
-    state.storeId = String(row.value);
-    return state.storeId;
+  let id = peekAuditStoreId(conn, state);
+  if (id === null) {
+    conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?) ON CONFLICT(key) DO NOTHING", [randomUUID()]);
+    id = peekAuditStoreId(conn, state);
   }
-  const id = randomUUID();
-  conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?)", [id]);
+  if (!id) throw new Error('KNOWLEDGE_AUDIT_META_INVALID');
   state.storeId = id;
   return id;
 }
@@ -142,8 +130,7 @@ export function flushExternalAnchors(conn: PgKnowledgeConn, state: AnchorState):
     state.pending = undefined;
     return;
   }
-  const rebaselining = state.rebaselining === true;
-  state.rebaselining = false;
+  const rebaselining = pending.some(entry => entry.kind === 'rebaseline');
   state.pending = undefined;
   try {
     const entries = sink.list();
@@ -163,7 +150,7 @@ export function flushExternalAnchors(conn: PgKnowledgeConn, state: AnchorState):
       if (entry.kind === 'anchor' && entry.anchor) maxAnchorId = Math.max(maxAnchorId, entry.anchor.anchorId);
     }
     // 库内记忆与锚点行同一事务提交：记住写到了第几条、最后一条是什么。
-    writeExternalTail(conn, entries.length + pending.length, entryFingerprint(pending[pending.length - 1]));
+    appendExternalTail(conn, JSON.stringify({ n: entries.length + pending.length, last: entryFingerprint(pending[pending.length - 1]) }));
   } catch (error) {
     // 锚点写不出去 = 审计链失去独立见证：本事务失败关闭，绝不静默降级为「只写库内」。
     // 已写出的前几条留在锚点文件里成为「库外有、库内无」的可检测记录（须经批准重设基线）。
@@ -183,22 +170,20 @@ export function insertAuditAnchor(
   reason: string,
 ): { anchorId: number; headSequence: number; headHash: string | null; total: number; recordedAt: string; reason: string } {
   assertAuditWritable(state);
+  lockAuditChain(conn);
   const head = readAuditChainHead(conn);
   const recordedAt = new Date().toISOString();
   // 锚点 id 显式分配（库内最大 id 与只增高水位的较大者 + 1），与事件 sequence 的 v19 口径一致：
   // PG IDENTITY 序列不随事务回滚（SQLite AUTOINCREMENT 参与），回滚后复用同一 id 是 REG-07
   // 回放守卫（REPLAY）的前提；重设基线越过锚点文件已有最大 id 也靠这一水位。
-  const highWater = Number(conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_anchor_max_id'")[0]?.value ?? 0);
+  const highWater = auditHighWater(conn, 'audit_anchor_max_id');
   const dbMax = Number(conn.query('SELECT COALESCE(MAX(anchor_id),0) AS n FROM knowledge_audit_anchors')[0]?.n ?? 0);
   const anchorId = Math.max(highWater, dbMax) + 1;
   conn.query(
     'INSERT INTO knowledge_audit_anchors(anchor_id,head_sequence,head_hash,total,recorded_at,reason) VALUES(?,?,?,?,?,?) RETURNING anchor_id',
     [anchorId, head.headSequence, head.headHash, head.total, recordedAt, reason],
   );
-  conn.execute(
-    "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_anchor_max_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value\n           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(? AS BIGINT)",
-    [String(anchorId), String(anchorId)],
-  );
+  appendHighWater(conn, 'audit_anchor_max_id', anchorId);
   const record: AuditAnchorRecord = {
     storeId: auditStoreId(conn, state),
     anchorId,
@@ -334,6 +319,7 @@ export function auditAnchorRebaseline(
   if (typeof reason !== 'string' || !reason.trim() || reason.length > 500) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID');
   if (typeof ticket !== 'string' || !ticket.trim() || ticket.length > 160) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_TICKET_REQUIRED');
   return conn.transaction(() => {
+    lockAuditChain(conn);
     const diff = externalAnchorDiff(conn, state);
     // 锚点文件不属于本库：不能借重设基线把「别的库的见证」追认掉。
     if (diff.foreignStore) throw new Error('KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH');
@@ -341,7 +327,6 @@ export function auditAnchorRebaseline(
     const superseded = [...new Set([...diff.missing, ...diff.mismatched])];
     const at = new Date().toISOString();
     // 重设基线自身的追加不受「截短/改写」守卫拦截（它正是对这两种状态的经批准处置）。
-    state.rebaselining = true;
     emitExternalAnchor(conn, state, {
       kind: 'rebaseline',
       storeId: auditStoreId(conn, state),
@@ -355,12 +340,8 @@ export function auditAnchorRebaseline(
     // 重设基线后库内锚点 id 必须越过锚点文件里已有的最大 id，否则下一个锚点会触发回放守卫。
     const dbMax = Number(conn.query('SELECT COALESCE(MAX(anchor_id),0) AS n FROM knowledge_audit_anchors')[0]?.n ?? 0);
     const target = Math.max(dbMax, diff.maxAnchorIdInFile);
-    if (target >= 1) {
-      conn.query("SELECT setval(pg_get_serial_sequence('knowledge_audit_anchors','anchor_id'), ?, true) AS value", [target]);
-      conn.execute(
-        "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_anchor_max_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value\n           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(? AS BIGINT)",
-        [String(target), String(target)],
-      );
+    if (target > auditHighWater(conn, 'audit_anchor_max_id')) {
+      appendHighWater(conn, 'audit_anchor_max_id', target);
     }
     // 装配期记下的「截短/改写」问题至此解除；其它写入失败关闭的原因不受影响。
     if (state.startProblem === 'KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED' || state.startProblem === 'KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN') {

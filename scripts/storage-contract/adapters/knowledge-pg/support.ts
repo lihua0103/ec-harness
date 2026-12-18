@@ -6,10 +6,12 @@
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { requireDrillPg } from '../../../lib/clinical-drill-pg.mjs';
 import { deferDrop } from '../../../../packages/platform-knowledge/tests/deferred-drop.mjs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { engineeringScope, ENGINEERING_FLAG } from '../../lib/engineering.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PgKnowledgeStore } from '../../../../packages/platform-knowledge/src/pg/pg-knowledge-store.ts';
 import type { KnowledgeDraft } from '../../../../packages/platform-knowledge/src/schema.ts';
@@ -19,15 +21,29 @@ export const REPO_ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 export const SCHEMA_SQL = join(REPO_ROOT, 'packages/platform-knowledge/pg/knowledge-schema.sql');
 export const IDENTITY_SQL = join(REPO_ROOT, 'packages/platform-knowledge/pg/identity.sql');
 export const RLS_SQL = join(REPO_ROOT, 'packages/platform-knowledge/pg/rls-policies.sql');
+export const BIND_ORG_SQL = join(REPO_ROOT, 'packages/platform-knowledge/pg/bind-instance-org.sql');
 export const LADDER_SQL = join(REPO_ROOT, 'packages/platform-knowledge/pg/schema-ladder.sql');
 const KNOWLEDGE_PKG_ROOT = join(REPO_ROOT, 'packages/platform-knowledge');
-const TSX_CLI = join(KNOWLEDGE_PKG_ROOT, 'node_modules/tsx/dist/cli.mjs');
 const STORE_SOURCE = join(KNOWLEDGE_PKG_ROOT, 'src/pg/pg-knowledge-store.ts');
 
-const PSQL = process.env.PSQL_BIN ?? 'C:\\Program Files\\PostgreSQL\\18\\bin\\psql.exe';
-const HOST = process.env.PGHOST ?? 'localhost';
-const PORT = process.env.PGPORT ?? '5432';
-const USER = process.env.PGUSER ?? 'postgres';
+// 所有连接参数仅来自已核对的隔离实例。正式运行器注入的 psql 优先。
+const drill = process.argv.at(-1) === ENGINEERING_FLAG ? engineeringScope('knowledge-pg') : undefined;
+if (!drill && (Object.keys(process.env).some(key => key.startsWith('CLINICAL_DRILL_')) || requireDrillPg() !== 'ISOLATED_RUNNER'))
+  throw new Error('知识库合同只能使用正式隔离运行器或显式工程租约');
+if (drill && (process.argv.length !== 4 || dirname(process.argv[2]) !== drill.dir ||
+    !/^storage-contract-knowledge-pg-[0-9]+-[0-9]+\.json$/.test(basename(process.argv[2])))) {
+  throw new Error('工程知识库结果只能写入本次独立目录');
+}
+export const engineeringOnly = !!drill;
+export function checkLease(): void {
+  if (drill && engineeringScope('knowledge-pg').runId !== drill.runId) throw new Error('知识库工程租约已变更');
+}
+const PSQL = drill ? join(process.env.PG_BIN!, 'psql')
+  : process.env.PG_PSQL_BIN || process.env.PSQL_BIN || 'C:\\Program Files\\PostgreSQL\\18\\bin\\psql.exe';
+const HOST = process.env.PGHOST!;
+const PORT = process.env.PGPORT!;
+const USER = process.env.PGUSER!;
+const PASSWORD = process.env.PGPASSWORD!;
 const ADMIN_DB = 'postgres';
 
 export interface ProbeResult {
@@ -53,14 +69,8 @@ export function firstError(outcome: PsqlOutcome): string {
   return line ?? `退出码 ${outcome.status}`;
 }
 
-function password(): string {
-  // 与 control-pg 适配器同口径：环境未给 PGPASSWORD 时落开发默认口令，保证本套件
-  // 在同一台开发机上无需额外环境变量即可运行；真实部署口令只经环境注入，不进源码。
-  return process.env.PGPASSWORD || '123456';
-}
-
 function env(): NodeJS.ProcessEnv {
-  return { ...process.env, PGPASSWORD: password(), PGOPTIONS: '-c lc_messages=C' };
+  return { ...process.env, PGPASSWORD: PASSWORD, PGOPTIONS: '-c lc_messages=C' };
 }
 
 function baseArgs(db: string, extra: string[]): string[] {
@@ -80,7 +90,8 @@ export function exec(db: string, sql: string, timeoutMs = 120000): PsqlOutcome {
 
 /** 执行一个仓库自带的 SQL 脚本文件（psql -f）。 */
 export function execFile(db: string, file: string, timeoutMs = 180000): PsqlOutcome {
-  const result = spawnSync(PSQL, baseArgs(db, ['-f', file]), {
+  const binding = file === BIND_ORG_SQL ? ['-v', 'instance_org=default'] : [];
+  const result = spawnSync(PSQL, baseArgs(db, [...binding, '-f', file]), {
     env: env(),
     encoding: 'utf8',
     timeout: timeoutMs,
@@ -124,6 +135,7 @@ export function dbName(id: string): string {
 /** 建独立测试库并应用知识库建表脚本；返回 { name, error }（error 为空表示就绪）。
  *  不做防御 DROP：万一撞名 CREATE 失败原样报错，残留库交由延迟清理清单统一回收。 */
 export function createDb(id: string): { name: string; error: string } {
+  checkLease();
   const name = dbName(id);
   const created = exec(ADMIN_DB, `CREATE DATABASE ${name}`);
   if (created.status !== 0) return { name, error: `建库失败：${firstError(created)}` };
@@ -135,12 +147,13 @@ export function createDb(id: string): { name: string; error: string } {
 /** 记账延迟删库：库名追加进延迟删库清单（运行期零 DROP，套件结束后由批量脚本统一 DROP，
  *  残留连接由批量脚本的 WITH (FORCE) 踢掉；失败只影响延迟清理，不影响合同结论）。 */
 export function dropDb(name: string): void {
-  deferDrop(name);
+  // 工程演练随专属实例整体回收，禁止把临时库名写入正式清理清单。
+  if (!drill) deferDrop(name);
 }
 
 /** 真实 store 的连接串：账号口令只从环境变量取。 */
 export function connectionString(db: string): string {
-  return `postgres://${encodeURIComponent(USER)}:${encodeURIComponent(password())}@${HOST}:${PORT}/${db}`;
+  return `postgres://${encodeURIComponent(USER)}:${encodeURIComponent(PASSWORD)}@${HOST}:${PORT}/${db}`;
 }
 
 /** 实例化真实 PgKnowledgeStore（一条连接一个 worker），调用方负责 close。 */
@@ -242,11 +255,13 @@ export interface WorkerHandle {
 }
 
 /** 把 worker 源码写到临时目录并以 tsx 启动（.mts：临时目录无 package.json，按 ESM 解析才能 import store）。 */
-export function spawnStoreWorker(name: string, source: string, args: string[]): WorkerHandle {
+export function spawnStoreWorker(name: string, source: string, connection: string, args: string[] = []): WorkerHandle {
   const script = join(workerDirectory(), `${name}.mts`);
   writeFileSync(script, source);
-  const child = spawn(process.execPath, [TSX_CLI, script, ...args], {
+  const child = spawn(process.execPath, ['--import', 'tsx', script, ...args], {
     cwd: KNOWLEDGE_PKG_ROOT,
+    // 临时连接串仅传给本子进程，禁止出现在命令行及进程列表中。
+    env: { ...process.env, EC_STORAGE_WORKER_URL: connection },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });

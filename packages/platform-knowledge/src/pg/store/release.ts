@@ -39,9 +39,24 @@ export function releaseInsert(conn: PgKnowledgeConn, record: KnowledgeReleaseRec
   );
 }
 
-export function releaseGet(conn: PgKnowledgeConn, releaseId: string): KnowledgeReleaseRecord | undefined {
-  const row = conn.query('SELECT * FROM knowledge_releases WHERE release_id=?', [releaseId])[0];
-  return row ? decodeRelease(row) : undefined;
+export function releaseGet(conn: PgKnowledgeConn, releaseId: string, includeWithdrawals = false): KnowledgeReleaseRecord | undefined {
+  // 单条 SQL 同时读取发布状态和逐条撤回事实，避免清单逐项往返或跨快照拼接。
+  const sql = includeWithdrawals ? `
+    SELECT r.*, COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('knowledgeId', e.item->>'knowledgeId', 'revision', e.item->'revision') ORDER BY e.pos)
+        FROM jsonb_array_elements(r.entries::jsonb) WITH ORDINALITY AS e(item, pos)
+       WHERE EXISTS (
+         SELECT 1 FROM knowledge_release_withdrawals w
+          WHERE w.knowledge_id = e.item->>'knowledgeId' AND w.revision = (e.item->>'revision')::bigint
+       )
+    ), '[]'::jsonb)::text AS withdrawn_entries
+    FROM knowledge_releases r WHERE r.release_id=?`
+    : 'SELECT * FROM knowledge_releases WHERE release_id=?';
+  const row = conn.query(sql, [releaseId])[0];
+  if (!row) return undefined;
+  const release = decodeRelease(row);
+  if (includeWithdrawals) release.withdrawnEntries = JSON.parse(String(row.withdrawn_entries));
+  return release;
 }
 
 /** 清单面列表（store.ts releasesList 同契约）：撤回影响面按「仍 CURRENT 且引用同一 knowledge@revision」计算。 */
@@ -49,18 +64,24 @@ export function releasesList(
   conn: PgKnowledgeConn,
   tenant: { orgId?: string; region?: string },
   pluginId: string,
-  options: { state?: KnowledgeReleaseRecord['state']; limit?: number } = {},
+  options: { state?: KnowledgeReleaseRecord['state']; limit?: number; after?: { createdAt: string; releaseId: string } } = {},
 ): KnowledgeReleaseRecord[] {
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
-  const rows = options.state
-    ? conn.query(
-        'SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? AND state=? ORDER BY created_at DESC,release_id LIMIT ?',
-        [tenant.orgId ?? '', tenant.region ?? '', pluginId, options.state, limit],
-      )
-    : conn.query(
-        'SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? ORDER BY created_at DESC,release_id LIMIT ?',
-        [tenant.orgId ?? '', tenant.region ?? '', pluginId, limit],
-      );
+  const args: Array<string | number> = [tenant.orgId ?? '', tenant.region ?? '', pluginId];
+  let where = 'org_id=? AND region=? AND plugin_id=?';
+  if (options.state) {
+    where += ' AND state=?';
+    args.push(options.state);
+  }
+  // 与 ORDER BY 完全同序。不能用 OFFSET，翻页期间状态变化会移动下一页的边界。
+  if (options.after) {
+    where += ' AND (created_at < ? OR (created_at = ? AND release_id > ?))';
+    args.push(options.after.createdAt, options.after.createdAt, options.after.releaseId);
+  }
+  const rows = conn.query(
+    `SELECT * FROM knowledge_releases WHERE ${where} ORDER BY created_at DESC,release_id ASC LIMIT ?`,
+    [...args, limit],
+  );
   return rows.map((row) => decodeRelease(row));
 }
 

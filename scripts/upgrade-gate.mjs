@@ -9,6 +9,9 @@
 // 有回归通过记录且 30 天内有可回退演练才 exit 0，否则 exit 2（判定本身失败仍 exit 1）。
 // 参数：--receipt <文件>、--deployment <部署 JSON>、--only <步骤 id>、--rollback-contract、
 //       --app-upgrade <记录 JSON>。
+import {
+  allControlContractsPassed, checkDrillArgs, CONTRACT_SCHEMA, ENGINEERING_FLAG, engineeringScope,
+} from './storage-contract/lib/engineering.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const CONTROL_DIR = join(ROOT, 'packages', 'platform-control');
-const TSX_CLI = join(CONTROL_DIR, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+// 与包内测试同一 tsx 模块加载器，避免 CLI 额外创建 IPC 监听端口。
 const UPSTREAM_PIN = join(ROOT, 'evidence', 'wp-01', 'upstream-pin.json');
 const UPSTREAM_PACKAGE = join(ROOT, 'upstream', 'deepseek-harness-git', 'package.json');
 const DEFAULT_RECEIPT = join(ROOT, 'evidence', 'wp-01', 'receipts', 'eng-08-upgrade-gate.json');
@@ -123,7 +126,7 @@ function contractSummary(text) {
 
 /** 装配锁定：单元测试必跑；提供 --deployment 时再用 readDeployment 校验部署 JSON。 */
 function checkAssemblyLock(deployment) {
-  const test = runStep('node', [TSX_CLI, '--test', 'tests/assembly.test.ts'], {
+  const test = runStep(process.execPath, ['--import', 'tsx', '--test', 'tests/assembly.test.ts'], {
     cwd: CONTROL_DIR,
     timeout: TEST_TIMEOUT_MS,
   });
@@ -144,7 +147,7 @@ function checkAssemblyLock(deployment) {
 
 /** 评测集回归：跑升档判定内核的既有测试集。 */
 function checkEvaluationSet() {
-  const result = runStep('node', [TSX_CLI, '--test', 'tests/evaluation-set.test.ts'], {
+  const result = runStep(process.execPath, ['--import', 'tsx', '--test', 'tests/evaluation-set.test.ts'], {
     cwd: CONTROL_DIR,
     timeout: TEST_TIMEOUT_MS,
   });
@@ -153,14 +156,24 @@ function checkEvaluationSet() {
 }
 
 /** 存储合同测试：control-pg 适配器，结果写到临时文件后由适配器退出码判定。 */
-function checkStorageContract() {
-  const outFile = join(ROOT, 'node_modules', '.cache', `eng08-storage-contract-${process.pid}.json`);
+function checkStorageContract(options, restored = false) {
+  const { drill } = options;
+  const outFile = drill
+    ? join(drill.dir, restored ? 'contract-restored.json' : 'contract-before.json')
+    : join(ROOT, 'node_modules', '.cache', `eng08-storage-contract-${process.pid}.json`);
   mkdirSync(dirname(outFile), { recursive: true });
-  const result = runStep('node', ['scripts/storage-contract/run.mjs', '--adapter', 'control-pg', '--out', outFile], {
+  const result = runStep(process.execPath, ['scripts/storage-contract/run.mjs', '--adapter', 'control-pg', '--out', outFile, ...(drill ? [ENGINEERING_FLAG] : [])], {
     cwd: ROOT,
     timeout: CONTRACT_TIMEOUT_MS,
   });
   if (result.status !== 0) return { ok: false, detail: `存储合同测试失败：exit=${result.status}；${contractSummary(result.output)}` };
+  if (drill) {
+    const report = JSON.parse(readFileSync(outFile, 'utf8'));
+    if (report.schema !== CONTRACT_SCHEMA || report.runId !== drill.runId || !report.engineeringOnly ||
+        report.productionReady !== false || !allControlContractsPassed(report.adapters?.['control-pg'])) {
+      return { ok: false, detail: '工程合同输出与租约、范围或逐条结果不符' };
+    }
+  }
   return { ok: true, detail: `存储合同测试通过（exit=0，${result.elapsedMs}ms）；${contractSummary(result.output)}` };
 }
 
@@ -183,29 +196,32 @@ function firstDiff(left, right) {
 function checkRollback(options) {
   if (!existsSync(UPSTREAM_PIN)) return { ok: false, detail: `回退路径失败：锁定文件不存在（${UPSTREAM_PIN}）` };
   const original = readFileSync(UPSTREAM_PIN);
-  const backupFile = join(ROOT, 'node_modules', '.cache', `eng08-rollback-${process.pid}.json`);
+  // 工程演练仅在新建的独立目录中操作锁文件副本，不改正式输入及回执。
+  const workPin = options.drill ? join(options.drill.dir, 'pin-copy.json') : UPSTREAM_PIN;
+  if (options.drill) writeFileSync(workPin, original, { flag: 'wx', mode: 0o600 });
+  const backupFile = options.drill ? join(options.drill.dir, 'pin-backup.json') : join(ROOT, 'node_modules', '.cache', `eng08-rollback-${process.pid}.json`);
   mkdirSync(dirname(backupFile), { recursive: true });
-  writeFileSync(backupFile, original);
+  writeFileSync(backupFile, original, { flag: options.drill ? 'wx' : 'w' });
   try {
     const lock = JSON.parse(original.toString('utf8'));
     const simulated = Buffer.from(`${JSON.stringify({ ...lock, version: `${lock.version ?? '0.0.0'}+rollback-drill` }, null, 2)}\n`, 'utf8');
-    writeFileSync(UPSTREAM_PIN, simulated);
-    const applied = readFileSync(UPSTREAM_PIN);
+    writeFileSync(workPin, simulated);
+    const applied = readFileSync(workPin);
     if (applied.equals(original)) return { ok: false, detail: '回退路径失败：模拟新锁定版本未改变文件内容' };
-    writeFileSync(UPSTREAM_PIN, original);
-    const restored = readFileSync(UPSTREAM_PIN);
+    writeFileSync(workPin, readFileSync(backupFile));
+    const restored = readFileSync(workPin);
     if (!restored.equals(original)) {
       return { ok: false, detail: `回退路径失败：还原内容与备份不一致（${firstDiff(restored, original)}；长度 ${restored.length}/${original.length}）` };
     }
   } finally {
-    writeFileSync(UPSTREAM_PIN, original);
+    writeFileSync(workPin, original);
     rmSync(backupFile, { force: true });
   }
   const lockDigest = digestOf(original.toString('utf8')).slice(0, 12);
   if (!options.rollbackContract) {
     return { ok: true, detail: `锁定文件已还原且与备份逐字节一致（sha256 ${lockDigest}）；未给 --rollback-contract，跳过回退后合同复跑` };
   }
-  const contract = checkStorageContract();
+  const contract = checkStorageContract(options, true);
   if (!contract.ok) return { ok: false, detail: `回退后合同测试失败：${contract.detail}` };
   return { ok: true, detail: `锁定文件已还原且与备份逐字节一致（sha256 ${lockDigest}）；回退后合同复跑通过：${contract.detail}` };
 }
@@ -250,13 +266,14 @@ function runAppUpgrade(file) {
 
 /** 主流程：跑四步、汇总、写回执，返回进程退出码。 */
 function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const { args, drill } = checkDrillArgs(process.argv.slice(2), 'upgrade');
+  const options = { ...parseArgs(args), drill };
   if (options.appUpgrade !== undefined) return runAppUpgrade(options.appUpgrade);
   const startedAt = new Date().toISOString();
   const steps = [
     { id: 'eng-08-assembly-lock', name: '装配锁定', run: () => checkAssemblyLock(options.deployment) },
     { id: 'eng-08-evaluation-set', name: '评测集回归', run: checkEvaluationSet },
-    { id: 'eng-08-storage-contract', name: '存储合同测试', run: checkStorageContract },
+    { id: 'eng-08-storage-contract', name: '存储合同测试', run: () => checkStorageContract(options) },
     { id: 'eng-08-rollback', name: '回退路径', run: () => checkRollback(options) },
   ];
   const selected = options.only === undefined ? steps : steps.filter((step) => step.id === options.only);
@@ -275,6 +292,18 @@ function main() {
       detail: outcome.detail,
       evidence: resolve(options.receipt),
     });
+  }
+  if (drill) {
+    if (engineeringScope().runId !== drill.runId) throw new Error('工程租约已变更');
+    const report = {
+      schema: 'dsh.engineering-upgrade/1', engineeringOnly: true, productionReady: false, runId: drill.runId,
+      startedAt, finishedAt: new Date().toISOString(), rollbackContract: options.rollbackContract,
+      sourcePinSha256: digestOf(readFileSync(UPSTREAM_PIN)), exitCode: failed ? 1 : 0,
+      steps: cases.map(({ id, name, status, detail }) => ({ id, name, status, detail })),
+    };
+    writeFileSync(resolve(options.receipt), JSON.stringify(report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    console.log(`LINUX_ENGINEERING_ONLY: 工程复验 ${failed ? 'FAIL' : 'PASS'}，不产生正式验收回执`);
+    return failed ? 1 : 0;
   }
   const receipt = {
     schema: 'dsh.plan-receipt/1',

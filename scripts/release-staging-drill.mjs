@@ -23,8 +23,8 @@
  *     证据顶层 signoffs 全部为 null，脚本不生成任何"组织已批准/已签署"记录。
  *
  * 用法：
- *   node scripts/release-staging-drill.mjs            # 退出码即结论
- *   node scripts/release-staging-drill.mjs --keep     # 保留临时目录便于排查
+ *   node scripts/lib/isolated-pg.cjs node scripts/release-staging-drill.mjs            # 退出码即结论
+ *   node scripts/lib/isolated-pg.cjs node scripts/release-staging-drill.mjs --keep     # 保留临时目录便于排查
  *
  * 退出码：
  *   0 = 全部子项 PASS
@@ -41,7 +41,14 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, platform as osPlatform, release as osRelease } from 'node:os';
 import { join, dirname, resolve, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { requireDrillPg } from './lib/clinical-drill-pg.mjs';
+
+let databaseMode;
+try { databaseMode = requireDrillPg(); }
+catch {
+  console.error('CLINICAL_DRILL_ISOLATED_PG_REQUIRED');
+  process.exit(2);
+}
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const KEEP = process.argv.includes('--keep');
@@ -50,13 +57,11 @@ const EVIDENCE_PATH = join(REPO, 'evidence', 'h05-02', 'staging-drill.json');
 
 let knowledgeMod;
 let releaseMod;
-let snapshotMod;
 let safetyMod;
 try {
   createRequire(join(REPO, 'packages', 'platform-knowledge', 'package.json'))('tsx/esm/api').register();
   knowledgeMod = await import(pathToFileURL(join(REPO, 'packages', 'platform-knowledge', 'src', 'index.ts')).href);
   releaseMod = await import(pathToFileURL(join(REPO, 'packages', 'platform-knowledge', 'src', 'release.ts')).href);
-  snapshotMod = await import(pathToFileURL(join(REPO, 'packages', 'platform-knowledge', 'src', 'snapshot-readonly.ts')).href);
   safetyMod = await import(pathToFileURL(join(REPO, 'packages', 'platform-knowledge', 'src', 'safety.ts')).href);
 } catch (error) {
   console.error('[H05-02] 无法加载平台源码（需要 packages/platform-knowledge 下的 tsx）:', error);
@@ -64,7 +69,6 @@ try {
 }
 const { KnowledgeService, digest } = knowledgeMod;
 const { advanceReleaseStage, releasePolicyUsable, releaseShrinkAllowed } = releaseMod;
-const { readSnapshot } = snapshotMod;
 const { createApprovedAbstractionChecker } = safetyMod;
 
 // ── 合成夹具 ────────────────────────────────────────────────────────────────
@@ -130,13 +134,12 @@ function catchErr(fn) {
     return error;
   }
 }
-function readDbAt(path, fn) {
-  const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
-  try {
-    return fn(db);
-  } finally {
-    db.close();
-  }
+// PG 入口缺表、坏指针或读取失败时可能返回 undefined。禁止把缺证报告为空集合。
+function checkedSnapshot(context) {
+  const snapshot = service.readOnlySnapshot(context);
+  if (!snapshot || !Array.isArray(snapshot.records) || snapshot.total !== snapshot.records.length)
+    throw new Error('STAGING_SNAPSHOT_UNAVAILABLE');
+  return snapshot;
 }
 const idsOf = (snapshot) => (snapshot?.records ?? []).map((record) => `${record.knowledgeId}@${record.revision}`);
 
@@ -172,7 +175,7 @@ async function runSection(id, title, fn, options = {}) {
 
 // ── 合成知识库 + 已激活条目工厂 ──────────────────────────────────────────────
 const root = mkdtempSync(join(tmpdir(), 'h05-02-staging-'));
-const knowledgePath = join(root, 'knowledge.sqlite');
+const knowledgePath = join(root, 'knowledge');
 const fixtureRoot = basename(root);
 let service = null;
 
@@ -237,12 +240,12 @@ const evidence = {
   environment: {
     node: process.version,
     platform: `${osPlatform()} ${osRelease()}`,
-    sqlite: 'node:sqlite (DatabaseSync)',
+    storage: 'PostgreSQL', databaseMode,
     fixtureRoot,
     serviceSources: [
       'packages/platform-knowledge/src/release.ts',
       'packages/platform-knowledge/src/service.ts',
-      'packages/platform-knowledge/src/snapshot-readonly.ts',
+      'packages/platform-knowledge/src/pg/snapshot-readonly.ts',
     ],
   },
   implementationFacts: {
@@ -286,13 +289,13 @@ try {
       // 基线发布：清单只含 A，业务快照 = A。
       const a = await activate('h05.staging.base');
       const first = publish([a], 0, 'pilot-h05');
-      const before = readSnapshot(knowledgePath, READ_CTX);
+      const before = checkedSnapshot(READ_CTX);
       eqAdd('基线快照条目', [`${a.knowledgeId}@${a.revision}`], idsOf(before));
 
       // 新条目 B 已技术激活（ACTIVE），但还没进入任何发布清单。
       const b = await activate('h05.staging.shadow-new');
       shadowEntry = b;
-      const liveAfterActivate = readSnapshot(knowledgePath, READ_CTX);
+      const liveAfterActivate = checkedSnapshot(READ_CTX);
       add(
         '指针存在时活库新条目不被快照自动纳入',
         `不包含 ${b.knowledgeId}`,
@@ -313,7 +316,7 @@ try {
       eqAdd('阶段推进不改指针', stable(pointerBefore), stable(pointerAfter));
       const releaseAfter = service.getRelease(manager, first.release.releaseId);
       eqAdd('阶段推进不改清单', first.release.entries.length, releaseAfter.entries.length);
-      const duringShadow = readSnapshot(knowledgePath, READ_CTX);
+      const duringShadow = checkedSnapshot(READ_CTX);
       eqAdd('SHADOW 阶段快照与基线一致', idsOf(before), idsOf(duringShadow));
       add(
         'SHADOW 阶段快照不含新条目',
@@ -324,7 +327,7 @@ try {
 
       // 业务读写边界：另建一个无指针的插件上下文，证明"新条目仅技术 ACTIVE 时业务不可见"。
       const isolatedCtx = { pluginId: 'h05.staging-isolated-plugin', orgId: SYNTH.orgId, region: SYNTH.region };
-      const isolated = readSnapshot(knowledgePath, isolatedCtx);
+      const isolated = checkedSnapshot(isolatedCtx);
       eqAdd('无发布指针的插件上下文无条目', [], idsOf(isolated));
 
       // ── 已知实现对账（不粉饰）─────────────────────────────────────────────
@@ -334,7 +337,7 @@ try {
       // 而不是把它伪装成 PASS。
       const probePointerVersion = service.releasePointerInfo(manager, SYNTH.pluginId)?.version ?? 0;
       const probe = publish([a, b], probePointerVersion, 'pilot-h05');
-      const afterProbe = readSnapshot(knowledgePath, READ_CTX);
+      const afterProbe = checkedSnapshot(READ_CTX);
       const probeExposesNewEntry = idsOf(afterProbe).includes(`${b.knowledgeId}@${b.revision}`);
       add(
         '探针：发布含新条目的清单后新条目立即对快照可见（记录实现事实，非验收门）',
@@ -504,7 +507,7 @@ try {
       const current = service.releasePointerInfo(manager, SYNTH.pluginId);
       const full = publish([f, g, h], current?.version ?? 0, 'pilot-h05', policy({ maxShrinkEntries: 5, maxShrinkRatio: 1 }));
       eqAdd('三条清单发布成功', 3, full.release.entries.length);
-      eqAdd('快照包含三条', 3, idsOf(readSnapshot(knowledgePath, READ_CTX)).length);
+      eqAdd('快照包含三条', 3, idsOf(checkedSnapshot(READ_CTX)).length);
 
       // 缩减到 1 条 = 移除 2 条，超过 maxShrinkEntries=1 → 拒绝，指针不变。
       const tight = policy({ maxShrinkEntries: 1, maxShrinkRatio: 1 });
@@ -525,7 +528,7 @@ try {
       // 撤回当前清单：条目逐条入台账，readSnapshot 不再返回被撤回条目。
       const withdrawn = service.withdrawRelease(manager, trimmed.release.releaseId, 'h05-02 synthetic withdraw drill', 'OTHER');
       eqAdd('撤回条目数', 2, withdrawn.entries.length);
-      const afterWithdraw = readSnapshot(knowledgePath, READ_CTX);
+      const afterWithdraw = checkedSnapshot(READ_CTX);
       const identifiers = idsOf(afterWithdraw);
       add(
         '撤回后快照不再返回 f',
@@ -609,6 +612,7 @@ try {
   const fail = results.filter((section) => section.status !== 'PASS').length;
   evidence.summary = {
     total: results.length,
+    productionReady: false,
     pass,
     fail,
     status: fail === 0 && failures.length === 0 && results.length === 6 ? 'PASS' : 'FAIL',
@@ -619,7 +623,7 @@ try {
       gapItems: results
         .filter((section) => section.conformance !== 'AS_STATED')
         .map((section) => ({ id: section.id, conformance: section.conformance, note: section.conformanceNote })),
-      verdict:
+      verdict: fail || failures.length || results.length !== 6 ? '工程演练未全部通过，不可据此放行。' :
         '断言全绿，但 SHADOW_NO_BUSINESS_SIDE_EFFECT 只达到等价保证（见 conformanceGaps）；' +
         '不得据此宣称“shadow 阶段业务不可见”已按原文实现。',
     },

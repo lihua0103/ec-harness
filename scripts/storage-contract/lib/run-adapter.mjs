@@ -5,6 +5,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ENGINEERING_FLAG } from './engineering.mjs';
 import { ADAPTER_NAMES } from './parse-args.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -85,14 +86,14 @@ export function loadRegisteredGaps(domain) {
  * 合成的 NOT_RUN 行在无参考结果时不会判 FAIL，若不额外标记，未接线/崩溃会被静默当成通过；
  * 调用方据此置红（见 run.mjs 的 NOT_COVERED 判定）。不在白名单的占位名保持 executed=false 原样。
  */
-export async function runAdapter(name) {
-  const outcome = await dispatchAdapter(name);
+export async function runAdapter(name, drill) {
+  const outcome = await dispatchAdapter(name, drill);
   return !outcome.executed && ADAPTER_NAMES.includes(name) ? { ...outcome, uncovered: true } : outcome;
 }
 
 /** 按适配器表分派：PG 表 / 未接入的占位名。 */
-async function dispatchAdapter(name) {
-  if (name in PG_ADAPTERS) return runSpawnedAdapter(name, PG_ADAPTERS[name]);
+async function dispatchAdapter(name, drill) {
+  if (name in PG_ADAPTERS) return runSpawnedAdapter(name, PG_ADAPTERS[name], drill);
   return runPgAdapter(name);
 }
 
@@ -130,14 +131,14 @@ export function readAdapterResult({
 }
 
 /** spawn 启动适配器：合同/适配器文件任一缺失 → NOT_RUN；否则 spawn 启动适配器。 */
-async function runSpawnedAdapter(name, spec) {
+async function runSpawnedAdapter(name, spec, drill) {
   const contractList = await loadContractList(spec.domain);
-  const tsxCli = join(spec.packageRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
-  if (!existsSync(spec.script) || !existsSync(tsxCli)) {
+  const tsxPackage = join(spec.packageRoot, 'node_modules', 'tsx', 'package.json');
+  if (!existsSync(spec.script) || !existsSync(tsxPackage)) {
     return uncoveredAdapter(name, spec.domain, contractList, NOT_WIRED_REASON);
   }
-  const outputFile = join(tmpdir(), `storage-contract-${name}-${process.pid}-${Date.now()}.json`);
-  const outcome = readAdapterResult({ name, args: [tsxCli, spec.script, outputFile], cwd: spec.packageRoot, outputFile });
+  const outputFile = join(drill?.dir ?? tmpdir(), `storage-contract-${name}-${process.pid}-${Date.now()}.json`);
+  const outcome = readAdapterResult({ name, args: ['--import', 'tsx', spec.script, outputFile, ...(drill ? [ENGINEERING_FLAG] : [])], cwd: spec.packageRoot, outputFile });
   if (outcome.kind === 'crash') {
     console.error(`storage-contract: 适配器 ${name} 崩溃（${outcome.detail}）`);
     return { name, domain: spec.domain, rows: [], executed: false, crashNote: outcome.detail };

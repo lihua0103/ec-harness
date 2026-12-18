@@ -162,7 +162,7 @@ test('按锁定的底座版本与知识版本只读复算：按版本筛、同�
   const experiment = experimentOf();
   const results: ExperimentResultRecord[] = [
     { experimentId: 'exp-knowledge-1', caseId: 'case-h1', arm: 'treatment', baseVersion: 'model-base-a', knowledgeVersion: 'kn-2026-12-01', passed: true },
-    { experimentId: 'exp-knowledge-1', caseId: 'case-h1', arm: 'treatment', baseVersion: 'model-base-a', knowledgeVersion: 'kn-2026-12-01', passed: false },
+    { experimentId: 'exp-knowledge-1', caseId: 'case-h1', arm: 'treatment', baseVersion: 'model-base-a', knowledgeVersion: 'kn-2026-12-01', passed: true },
     { experimentId: 'exp-knowledge-1', caseId: 'case-h1', arm: 'control', baseVersion: 'model-base-a', knowledgeVersion: 'kn-2026-12-01', passed: false },
     { experimentId: 'exp-knowledge-1', caseId: 'case-h1', arm: 'treatment', baseVersion: 'model-base-a', knowledgeVersion: 'kn-2026-12-02', passed: false },
     { experimentId: 'exp-knowledge-1', caseId: 'case-h1', arm: 'treatment', baseVersion: 'model-base-b', knowledgeVersion: 'kn-2026-12-01', passed: false },
@@ -206,4 +206,29 @@ test('复算入口只对 KNOWLEDGE 锁生效：版本不符与非 KNOWLEDGE 实�
   assert.equal(empty.ok, true);
   assert.equal(empty.ok && empty.recompute.samples, 0);
   assert.equal(empty.ok && empty.recompute.passRate, null, '无样本给 null，不伪装 0');
+});
+
+test('自配、同编号重复登记、单向环配均不能用作独立留出证据',()=>{
+  const item=(caseId:string,pairWith:string)=>({caseId,pairWith,visibility:'HELDOUT' as const});
+  for (const samples of [
+    [item('a','a')], [item('a','b'),item('a','b'),item('b','a')], [item('a','b'),item('b','c'),item('c','a')],
+  ]) {
+    const exp=experimentOf({holdout:{holdoutId:'h',samples}});
+    const rejected={ok:false,code:'EXPERIMENT_HOLDOUT_UNPAIRED'};
+    assert.deepEqual(validateExperiment(exp,noTraining),rejected);
+    assert.deepEqual(recomputeWithLockedVersions(exp,[],exp.knowledgeLock!),rejected);
+  }
+});
+
+test('锁版本复算拒绝同臂矛盾、非留出记录与类型不合法的判定',()=>{
+  const exp=experimentOf();
+  const result:ExperimentResultRecord={experimentId:exp.experimentId,caseId:'case-h1',
+    arm:'treatment',...exp.knowledgeLock!,passed:true};
+  const negative={...result,passed:false};
+  for(const rows of [[result,negative],[negative,result]]) {
+    assert.deepEqual(recomputeWithLockedVersions(exp,rows,exp.knowledgeLock!),{ok:false,code:'EXPERIMENT_RESULT_CONFLICT'});
+  }
+  for(const row of [{...result,caseId:'other'},{...result,arm:'unexpected' as never},{...result,passed:'true' as never}]) {
+    assert.deepEqual(recomputeWithLockedVersions(exp,[row],exp.knowledgeLock!),{ok:false,code:'EXPERIMENT_RESULT_INVALID'});
+  }
 });

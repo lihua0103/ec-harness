@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { PlatformError } from './registry.js';
-import { canonical, PlatformStorePort, type DeliveryPackageRecord, type DeliveryPackageState } from './store.js';
+import { canonical, PlatformStorePort, type DeliveryPackageRecord, type DeliveryPackageState, type RunRecord } from './store.js';
 import type { SealPlan } from './delivery/versioned-delivery-adapter.js';
 
 const MAX_NOTE = 4000;
@@ -89,27 +89,40 @@ export class DeliveryPackageRepository {
 
   /** 包绑定的 Run 若登记了发布清单，且该发布已撤回（撤回水位存在），交付出口拒绝送出；
    *  Run 未绑定发布（本地模式/历史数据）时不阻断。 */
-  private assertReleaseNotWithdrawn(packageId: string): void {
+  private assertReleaseNotWithdrawn(packageId: string, verify?: (binding: NonNullable<RunRecord['knowledge']>) => void): void {
     const record = this.store.packageGet(packageId);
     if (!record) return; // 包不存在交给 transition 报 DELIVERY_PACKAGE_NOT_FOUND
-    const knowledge = this.store.runGet(record.runId)?.knowledge;
+    const run = this.store.runGet(record.runId);
+    if (!run) throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+    const knowledge = run.knowledge;
     const releaseId = knowledge?.release?.releaseId;
-    if (releaseId === undefined) return;
+    if (!knowledge?.release) return;
+    if (!releaseId) throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
     // org/region 取 Run 绑定时冻结的可信租户范围（WP2），缺省按 legacy 口径在 store 内归一；
-    // FOR UPDATE 锁水位行与撤回写入互斥（无行则不阻断），只许在 deliver 的事务内调用。
+    // 有无水位均锁住发布键，未决意图与待补记也阻断。只许在 deliver 的事务内调用。
     if (this.store.releaseWithdrawalGetForUpdate(knowledge?.orgId, knowledge?.region, releaseId) !== undefined) {
       throw new PlatformError('DELIVERY_RELEASE_WITHDRAWN', `${packageId}:${releaseId}`);
     }
+    verify?.(knowledge);
   }
 
   /** SEALED → DELIVERED. Recording the act of handing the package over; never reception. */
-  deliver(packageId: string, note: unknown, expectedRevision: number, actor: string): DeliveryPackageRecord {
+  deliver(packageId: string, note: unknown, expectedRevision: number, actor: string,
+    verify?: (binding: NonNullable<RunRecord['knowledge']>) => void,
+    verifyReview?: (record: DeliveryPackageRecord, run: RunRecord) => void): DeliveryPackageRecord {
     const noteValue = optionalNote(note, 'note');
     // FAL-10/R2 交付出口：包绑定的 Run 属于已撤回发布时拒绝送出。撤回检查移入交付同一事务，
     // 水位行 SELECT...FOR UPDATE 与撤回水位写入互斥，消除「检查通过后撤回并发提交、交付仍
     // 送出」的竞态；撤回晚于交付只挡后续送出，不回滚已交付的历史。
     return this.store.transaction(() => {
-      this.assertReleaseNotWithdrawn(packageId);
+      this.assertReleaseNotWithdrawn(packageId, verify);
+      if (verifyReview) {
+        const record = this.store.packageGet(packageId);
+        if (!record) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND');
+        const run = this.store.runGet(record.runId);
+        if (!run) throw new PlatformError('DELIVERY_RELEASE_UNVERIFIED');
+        verifyReview(record, run);
+      }
       return this.transition(packageId, expectedRevision, ['SEALED'], 'DELIVERED', actor, 'DELIVERY_PACKAGE_DELIVERED', (record) => ({
         ...record,
         state: 'DELIVERED',

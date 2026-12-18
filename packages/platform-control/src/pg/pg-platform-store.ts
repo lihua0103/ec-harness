@@ -3,10 +3,12 @@
  *  只实现合同用例覆盖的方法；SQL 文本尽量与 SQLite 版同口径，差异集中在：
  *  - `INSERT OR IGNORE` → `INSERT ... ON CONFLICT DO NOTHING`；
  *  - BIGINT 列经 pg 驱动回读为字符串，解码处统一 Number()；
- *  - 审计链追加用「咨询锁 + 链头行 FOR UPDATE」串行化，并在独立事务里做冲突重试（架构 §6 :657/:783）。 */
+ *  - 审计链追加用事务级排他咨询锁串行化，并在独立事务里做冲突重试（架构 §6 :657/:783）。 */
 import { hostname } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { PgConnection, type PgStatement } from './pg-connection.js';
+import { requireDeploymentOrgId } from './control-session.js';
+import { appendControlAuditInTransaction } from './control-audit.js';
 import { logger } from '../observability.js';
 import { resolvePgConnectionString, type PgStoreOptions, type PgWriterLeaseOptions } from './pg-store-options.js';
 import * as workCrud from './store/work-crud.js';
@@ -97,6 +99,7 @@ const WRITE_STATEMENT = /^\s*(?:insert|update|delete|merge|truncate)\b/i;
  *  SQLite 版在引擎层用 TEMP 触发器拦全部写入；PG 无会话身份可比对，改在连接收口处做同样的拦截，
  *  使 modelCatalogPut 等不经 transaction() 的直写方法也受租约约束。 */
 class FencedPgConnection extends PgConnection {
+  override get migratedControlSchema(): boolean { return true; }
   fence?: () => void;
   private fenceDepth = 0;
 
@@ -167,8 +170,10 @@ export class PgPlatformStore {
     const options: PgStoreOptions = typeof connectionStringOrOptions === 'string'
       ? { connectionString: connectionStringOrOptions }
       : connectionStringOrOptions;
+    const deploymentOrgId = process.env.NODE_ENV === 'production' || options.deploymentOrgId !== undefined
+      ? requireDeploymentOrgId(options.deploymentOrgId) : undefined;
     const connectionString = resolvePgConnectionString(options);
-    this.connection = new FencedPgConnection(connectionString);
+    this.connection = new FencedPgConnection(connectionString, { deploymentOrgId });
     this.locationLabel = pgLocationLabel(connectionString);
     this.leaseEnabled = Boolean(options.writerLease);
     this.leaseOptions = typeof options.writerLease === 'object' ? options.writerLease : {};
@@ -343,21 +348,15 @@ export class PgPlatformStore {
     });
   }
 
-  /** 审计追加：咨询锁 + 链头行 FOR UPDATE 串行化；独立事务里遇唯一/序列化冲突按递增间隔重试。
+  /** 审计追加：同一事务中的排他咨询锁串行化；独立事务里遇唯一/序列化冲突按递增间隔重试。
    *  已在事务内时直接追加（锁由外层事务持有），错误交给外层回滚。 */
   audit(actor: string, action: string, target: string, details: unknown): void {
     const correlation = currentCorrelation();
     const append = (): void => {
-      // 咨询锁键混入连接当前 schema：同 schema 内互斥语义不变；schema 策略下不同 store 的
-      // 并发测试进程同库不同 schema，不再互撞同一把全库锁。
-      this.connection
-        .prepare("SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':control-audit-chain', 0)) AS locked")
-        .get();
-      // 链头行锁：后写者阻塞到前一条提交，避免同读链头后各写各的（空表时由上面的咨询锁兜底）。
-      this.connection.prepare('SELECT sequence FROM audit_events ORDER BY sequence DESC LIMIT 1 FOR UPDATE').get();
-      this.connection
-        .prepare('INSERT INTO audit_events(actor,action,target,details,created_at,correlation_id) VALUES(?,?,?,?,?,?)')
-        .run(actor, action, target, canonical(details), new Date().toISOString(), correlation?.correlationId ?? null);
+      appendControlAuditInTransaction(this.connection, () => ({
+        actor, action, target, details: canonical(details), createdAt: new Date().toISOString(),
+        correlationId: correlation?.correlationId ?? null,
+      }));
     };
     if (this.transactionDepth > 0) { append(); return; }
     for (let attempt = 1; ; attempt++) {
@@ -587,11 +586,12 @@ export class PgPlatformStore {
     return row && row.state === 'DONE' ? 'done' : 'existing';
   }
 
-  knowledgeOutboxCounts(): Record<string, number> {
+  knowledgeOutboxCounts(scope?: knowledgeTraining.CaptureScope): Record<string, number> {
+    const { condition, args } = knowledgeTraining.captureFilter(scope);
     try {
       const rows = this.connection
-        .prepare('SELECT state, COUNT(*) AS count FROM knowledge_capture_outbox GROUP BY state')
-        .all() as Array<{ state: string; count: string | number }>;
+        .prepare('SELECT state, COUNT(*) AS count FROM knowledge_capture_outbox WHERE TRUE' + condition + ' GROUP BY state')
+        .all(...args) as Array<{ state: string; count: string | number }>;
       return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.count)]));
     } catch {
       return {};
@@ -1260,8 +1260,8 @@ export class PgPlatformStore {
   }
 
   /** 转发到 knowledgeTraining.knowledgeOutboxClaim；合同说明见该文件同名函数。 */
-  knowledgeOutboxClaim(nowIso: string, limit: number, claimTtlMs: number): KnowledgeOutboxMessage[] {
-    return knowledgeTraining.knowledgeOutboxClaim(this.connection, nowIso, limit, claimTtlMs);
+  knowledgeOutboxClaim(nowIso: string, limit: number, claimTtlMs: number, scope?: knowledgeTraining.CaptureScope): KnowledgeOutboxMessage[] {
+    return knowledgeTraining.knowledgeOutboxClaim(this.connection, nowIso, limit, claimTtlMs, scope);
   }
 
   /** 转发到 knowledgeTraining.knowledgeOutboxComplete；合同说明见该文件同名函数。 */
@@ -1280,8 +1280,8 @@ export class PgPlatformStore {
   }
 
   /** 转发到 knowledgeTraining.knowledgeOutboxReplayDead；合同说明见该文件同名函数。 */
-  knowledgeOutboxReplayDead(nowIso: string): number {
-    return knowledgeTraining.knowledgeOutboxReplayDead(this.connection, nowIso);
+  knowledgeOutboxReplayDead(nowIso: string, scope?: knowledgeTraining.CaptureScope): number {
+    return knowledgeTraining.knowledgeOutboxReplayDead(this.connection, nowIso, scope);
   }
 
   /** 转发到 knowledgeTraining.knowledgeUsageEnqueue；合同说明见该文件同名函数。 */
@@ -1446,7 +1446,7 @@ export class PgPlatformStore {
 
   /** 转发到 miscCrud.releaseWithdrawalUpsert；合同说明见该文件同名函数。 */
   releaseWithdrawalUpsert(orgId: string | undefined, region: string | undefined, releaseId: string, withdrawnAt: string, reason?: string): void {
-    return miscCrud.releaseWithdrawalUpsert(this.connection, orgId, region, releaseId, withdrawnAt, reason);
+    this.transaction(() => miscCrud.releaseWithdrawalUpsert(this.connection, orgId, region, releaseId, withdrawnAt, reason));
   }
 
   /** 转发到 miscCrud.releaseWithdrawalGet；合同说明见该文件同名函数。 */
@@ -1856,15 +1856,18 @@ export class PgPlatformStore {
 
   // ── W4 召回请求（recall_requests）────────────────────────────────────────────
 
-  /** 转发到 recallRequests.recallRequestInsert；合同说明见该文件同名函数。调用方要把入队与
-   *  审计放同一事务时自行包 transaction（本方法不自带事务）。 */
+  /** 与实际入队同事务登记调度机构键，仅留机构标识，不向调度目录投影请求及影响数据。 */
   recallRequestInsert(record: RecallRequestRecord): 'ENQUEUED' | 'DUPLICATE' | 'CONFLICT' {
-    return recallRequests.recallRequestInsert(this.connection, record);
+    return this.transaction(() => {
+      const verdict = recallRequests.recallRequestInsert(this.connection, record);
+      if (verdict === 'ENQUEUED') this.audit('service:platform-control', 'RECALL_TENANT_ENQUEUED', record.orgId, {});
+      return verdict;
+    });
   }
 
   /** 转发到 recallRequests.recallRequestDue；合同说明见该文件同名函数。只读。 */
-  recallRequestDue(limit: number): RecallRequestRow[] {
-    return recallRequests.recallRequestDue(this.connection, limit);
+  recallRequestDue(limit: number, orgId?: string, region?: string): RecallRequestRow[] {
+    return recallRequests.recallRequestDue(this.connection, limit, orgId, region);
   }
 
   /** 转发到 recallRequests.recallRequestDueTenants；合同说明见该文件同名函数。只读。 */

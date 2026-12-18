@@ -17,6 +17,8 @@ export interface PgKnowledgeConn {
   transaction<T>(action: () => T): T;
   /** store 级配置：审计链 prev_hash 唯一冲突（并发分叉）的重试次数。 */
   readonly auditRetryLimit: number;
+  /** 物理库经 DBA 验证并与服务端固定配置核对后的唯一组织。 */
+  readonly instanceOrgId?: string;
   /** 锚点面实例状态（sink 引用/装配结论/库标识缓存）；周期锚点写前见证经它下发给分批函数。 */
   readonly anchorState: AnchorState;
 }

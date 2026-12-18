@@ -21,6 +21,7 @@ export * from './identity-scope.js';
 export * from './evidence.js';
 export * from './preferences.js';
 export * from './learning.js';
+export * from './learning/clinical-patterns.js';
 export * from './learning/learning-signal-dispatch.js';
 export * from './feedback.js';
 export { KnowledgeStore, searchText, AUDIT_GENESIS, auditEventHash, AUDIT_ANCHOR_INTERVAL } from './store.js';

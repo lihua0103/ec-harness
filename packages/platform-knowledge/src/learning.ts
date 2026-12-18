@@ -4,6 +4,8 @@
  *  发布清单不可变（manifest 内容寻址），当前指针按 (pluginId, org, region) 做 expectedVersion 原子切换；
  *  撤回走台账，撤回条目不得复活。 */
 import { identifier } from './schema.js';
+import { parseClinicalCorrection, type ClinicalCorrection } from './learning/clinical-correction.js';
+export * from './learning/clinical-correction.js';
 import type { HygieneHits } from './hygiene.js';
 import type { KnowledgeForm } from './consumption/form-promotion.js';
 
@@ -13,11 +15,14 @@ export type LearningCaseStatus = 'PENDING' | 'NO_REUSABLE' | 'PROPOSED' | 'CONFL
  *  note ≤2000 且 trim 非空；evidence.runId 必须与来源事件顶层 runId 一致）。 */
 export interface LearningCaseEventSemantics {
   note: string;
+  /** 结构化纠正只保留受控理由码与元数据。完整备注保留在控制面。 */
+  clinical?: ClinicalCorrection;
   evidence: {
     runId: string;
     correctionId?: string;
     reviewId?: string;
     artifactDigest?: string;
+    artifactRef?: string;
     inputDigest?: string;
   };
 }
@@ -52,6 +57,13 @@ export interface LearningCaseProposal {
   hygiene?: HygieneHits;
 }
 
+export interface LearningDisposition {
+  expectedUpdatedAt: string;
+  actorId: string;
+  actorKind: string;
+  reason?: string;
+}
+
 export interface LearningCaseRecord {
   caseId: string;
   /** '' = 未声明租户（本地部署）。 */
@@ -77,20 +89,22 @@ const boundedReference = (value: unknown): value is string =>
 function validSemantics(semantics: unknown, topRunId: string): semantics is LearningCaseEventSemantics {
   if (!semantics || typeof semantics !== 'object' || Array.isArray(semantics)) return false;
   const value = semantics as Record<string, unknown>;
-  if (Object.keys(value).some((key) => key !== 'note' && key !== 'evidence')) return false;
+  if (Object.keys(value).some((key) => key !== 'note' && key !== 'evidence' && key !== 'clinical')) return false;
   if (typeof value.note !== 'string' || value.note.length > 2000 || value.note.trim() === '') return false;
   const evidence = value.evidence;
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return false;
   const record = evidence as Record<string, unknown>;
+  if (record.artifactRef !== undefined && (value.clinical === undefined || !record.artifactDigest ||
+      typeof record.artifactRef !== 'string' || !/^[a-f0-9]{64}$/.test(record.artifactRef))) return false;
   if (
     Object.keys(record).some(
-      (key) => key !== 'runId' && !['correctionId', 'reviewId', 'artifactDigest', 'inputDigest'].includes(key),
+      (key) => key !== 'runId' && !['correctionId', 'reviewId', 'artifactDigest', 'artifactRef', 'inputDigest'].includes(key),
     )
   )
     return false;
   if (!boundedReference(record.runId) || record.runId !== topRunId) return false;
   if (
-    ['correctionId', 'reviewId', 'artifactDigest', 'inputDigest'].some(
+    ['correctionId', 'reviewId', 'artifactDigest', 'artifactRef', 'inputDigest'].some(
       (key) => record[key] !== undefined && !boundedReference(record[key]),
     )
   )
@@ -98,7 +112,7 @@ function validSemantics(semantics: unknown, topRunId: string): semantics is Lear
   return true;
 }
 
-export function parseLearningCaseSourceEvent(value: unknown): LearningCaseSourceEvent {
+export function parseLearningCaseSourceEvent(value: unknown, pluginId?: string): LearningCaseSourceEvent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
   const event = value as Record<string, unknown>;
   if (
@@ -123,6 +137,24 @@ export function parseLearningCaseSourceEvent(value: unknown): LearningCaseSource
   if (event.payloadVersion !== undefined && event.payloadVersion !== 2) throw new Error('LEARNING_CASE_SOURCE_INVALID');
   if (event.semantics !== undefined && !validSemantics(event.semantics, event.runId))
     throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  let semantics = event.semantics;
+  if (semantics && 'clinical' in semantics) {
+    const evidence = semantics.evidence;
+    if (event.payloadVersion !== 2 || event.kind !== 'revision.manual_edited' ||
+      event.contributor !== 'platform-control' || event.projectionVersion !== 'l01-case/1' ||
+      !boundedReference(evidence.correctionId) || evidence.reviewId !== undefined ||
+      event.eventId !== `revision:${event.runId}:correction:${evidence.correctionId}` ||
+      evidence.inputDigest !== event.inputDigest || evidence.artifactDigest !== event.artifactDigest)
+      throw new Error('LEARNING_CASE_SOURCE_INVALID');
+    let clinical: ClinicalCorrection;
+    try {
+      clinical = parseClinicalCorrection(semantics.clinical, pluginId);
+    } catch {
+      throw new Error('LEARNING_CASE_SOURCE_INVALID');
+    }
+    if (semantics.note !== clinical.reasonCode) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+    semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
+  }
   return {
     eventId: event.eventId,
     contributor: event.contributor,
@@ -132,7 +164,7 @@ export function parseLearningCaseSourceEvent(value: unknown): LearningCaseSource
     ...(event.inputDigest !== undefined ? { inputDigest: String(event.inputDigest) } : {}),
     ...(event.artifactDigest !== undefined ? { artifactDigest: String(event.artifactDigest) } : {}),
     ...(event.payloadVersion !== undefined ? { payloadVersion: event.payloadVersion } : {}),
-    ...(event.semantics !== undefined ? { semantics: event.semantics } : {}),
+    ...(semantics !== undefined ? { semantics } : {}),
   };
 }
 
@@ -152,6 +184,8 @@ export interface KnowledgeReleaseRecord {
   /** 获授权受众标识（如 org:demo / region:cn-north / plugin-users:<id>）；不是“全公司可见”。 */
   audience: string;
   entries: KnowledgeReleaseEntry[];
+  /** 单读时从撤回台账投影。仅含本清单中的失效修订，不属于不可变清单或其摘要。 */
+  withdrawnEntries?: Array<Pick<KnowledgeReleaseEntry, 'knowledgeId' | 'revision'>>;
   manifestDigest: string;
   evalReportRef?: string;
   approver: string;

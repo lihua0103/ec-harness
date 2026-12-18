@@ -136,9 +136,12 @@ test('revalidation requests flag search results, gate on role, and auto-close wh
   assert.equal(cleared?.revalidationPending, undefined);
   assert.equal(service.revalidationRequests(context, { state: 'DONE' })[0]?.requestId, request.requestId);
 
-  // 人工关闭：operator 可把 OPEN 请求标记 DONE —— 前提是该修订已有合格验证证据（QA P0-7）。
-  // revised.revision 已经过 CONTENT_CLAIMS 验证 → 允许关闭；「无证据则拒绝」见下一个测试块。
+  // 历史验证不能关闭新请求。独立执行者重新核验后仍须由 operator 关闭。
   const manual = service.requestRevalidation(context, operator, { knowledgeId: record.knowledgeId, revision: revised.revision, reasonCode: 'OTHER' });
+  assert.throws(() => service.resolveRevalidation(context, manual.request.requestId, operator), /REVALIDATION_REQUIRED/);
+  const verified = await service.validate(context, record.knowledgeId, revised.revision, 'suite-rv2', validator);
+  assert.equal(verified.revalidationRequestId, manual.request.requestId);
+  assert.equal(service.revalidationRequests(context, { state: 'OPEN' }).length, 1);
   service.resolveRevalidation(context, manual.request.requestId, operator);
   assert.equal(service.revalidationRequests(context, { state: 'OPEN' }).length, 0);
   assert.equal(service.revalidationRequests(context, { state: 'OPEN' }).length, 0);

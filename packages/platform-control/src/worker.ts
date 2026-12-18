@@ -9,6 +9,7 @@ import type { RunRecord, InputCommit } from './store.js';
 import { PlatformError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
 import type { RunActivity, RunArtifact, RunExecutor, RunLaunch, RunOutcome, UserQuestionRequest, UserQuestionResult } from './service.js';
 import type { ModelConfigSnapshot } from './models.js';
+import { workerModelSnapshot } from './model-use-policy.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import { verifyInstalledArtifacts, verifyReleaseEnvelope, type ReleaseEnvelopeDeclarations } from './artifact-verify.js';
 import { knowledgeBindingArtifact } from './knowledge-binding.js';
@@ -447,6 +448,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number | undefined, onTi
 /** The default factory imports the SDK client when the deployment supplies it. */
 export const sdkHarnessFactory: WorkerHarnessFactory = {
   async create(config, runId, model, hooks) {
+    model = workerModelSnapshot(model, model);
     let sdk: {
       DeepSeekHarness: new (options: Record<string, unknown>) => {
         run: (
@@ -470,8 +472,8 @@ export const sdkHarnessFactory: WorkerHarnessFactory = {
     } catch {
       throw new PlatformError('WORKER_SDK_UNAVAILABLE');
     }
-    const provider = model?.provider ?? config.provider;
-    const modelId = model?.model ?? config.model;
+    const provider = model ? model.provider : config.provider;
+    const modelId = model ? model.model : config.model;
     // A catalog-backed run must never inherit mutable worker defaults.
     const maxTokens = model ? model.options.maxTokens : config.maxTokens;
     const harness = new sdk.DeepSeekHarness({
@@ -623,6 +625,8 @@ export function sessionActivities(
 
 export class DshProfileExecutor implements RunExecutor {
   readonly kind = 'dsh-profile';
+  readonly requiresModelSnapshot = true;
+  private readonly production = process.env.NODE_ENV === 'production';
   private readonly active = new Map<string, ActiveWorker>();
   private readonly launches = new WorkerLaunchGuard();
   private readonly exitEvidence = new Map<string, boolean>();
@@ -691,6 +695,7 @@ export class DshProfileExecutor implements RunExecutor {
     onStarted?: () => void;
     onActivity?: (activity: RunActivity) => void;
   }, controller: AbortController, preparation: { started: boolean }): Promise<RunLaunch> {
+    model = workerModelSnapshot(run.model, model, this.production || process.env.NODE_ENV === 'production');
     // Runtime binding: v1/v2 plans pin the exact approved bundle. v3 plans carry the bundle
     // digest as environment metadata only — the byte gate for them is the per-plugin
     // installed-artifact verification immediately below (each provider's approved artifactDigest

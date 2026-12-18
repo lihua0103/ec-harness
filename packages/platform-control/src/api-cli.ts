@@ -1,17 +1,13 @@
-/** Local workbench server: platform-control API + static workbench assets.
- *
- *  Intended for local development and review only. It binds to loopback and installs a fixed
- *  local operator principal; production deployments must terminate identity and authorization
- *  before this server. `--seed` registers a clearly synthetic application and model catalog so
- *  the UI can be exercised without claiming a real business release or model call.
- */
+/** 本地工作台允许开发替身与合成演示。正式入口要求企业身份、发布审批，禁止演示数据。 */
 import { resolve } from 'node:path';
 import { PlatformControlService } from './service.js';
-import { LocalOperatorPolicy, type Principal } from './policy.js';
+import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
 import { devPrincipal } from './dev-accounts.js';
 import { startWorkbenchServer, type Authenticator } from './http.js';
 import { resolveIdentityAuthenticator } from '@ec-clinical/platform-identity';
-import { resolveEnterpriseIdentityConfig } from './identity/enterprise-identity-config.js';
+import { takeKnowledgeReviewDelegation } from '@ec-clinical/platform-knowledge/access';
+import { enterpriseHttpPrincipal } from './identity/enterprise-http-principal.js';
+import { resolveEnterpriseIdentityConfig, type ResolvedEnterpriseIdentity } from './identity/enterprise-identity-config.js';
 import { runDoctor } from './doctor.js';
 import { facadePgUrlForStore, type AppReleaseDraft } from './store.js';
 import { readDeployment } from './deployment.js';
@@ -22,7 +18,9 @@ import { createTrainingWiring } from './wiring/training-wiring.js';
 import { createIsolationEvidenceWiring } from './isolation/isolation-evidence-wiring.js';
 import { createPgConnectorStore } from './integration/connector-store.js';
 import { openCandidateProvenanceStore } from './delivery/candidate-provenance-store.js';
+import { runInTenantTransaction } from './tenant-transaction.js';
 import { PersistentMembershipChannel, TenantChannelStore } from './identity/tenant-channel.js';
+import { EnterpriseClinicalPolicy } from './identity/enterprise-clinical-policy.js';
 import { fetchDirectorySnapshot, readDirectorySnapshotFile, syncDirectoryMembership, type DirectorySnapshot } from './identity/directory-membership.js';
 
 const args = process.argv.slice(2);
@@ -35,33 +33,63 @@ const flag = (name: string): boolean => args.includes(`--${name}`);
 /** IDN-03：企业项目目录成员/撤权通道装配。设置 EC_CLINICAL_MEMBERSHIP_DIRECTORY（文件路径或
  *  http/https 地址）才装配：成员事件经 TenantChannelStore 落库并挂为控制面撤权通道；启动时
  *  同步一次，之后按 EC_CLINICAL_MEMBERSHIP_SYNC_MS（缺省 5000，允许 1000–600000，越界用
- *  缺省）定时重读并同步，定时器 unref() 不阻止进程退出。同步失败只向 log 写一行
- *  membership-directory-sync-failed，不阻止启动。 */
+ *  缺省）定时重读并同步，定时器 unref() 不阻止进程退出。正式环境首次失败拒绝启动，
+ *  后续同步失败则在成功恢复前拒绝使用过期的成员授权。 */
 const attachMembershipDirectory = async (
   service: PlatformControlService,
   env: Record<string, string | undefined>,
   log: (line: string) => void,
+  control: ControlStoreWiring,
+  scope: Config['knowledgeScope'],
+  authority?: EnterpriseClinicalPolicy,
 ): Promise<void> => {
   const directory = env.EC_CLINICAL_MEMBERSHIP_DIRECTORY;
-  if (!directory) return;
-  const store = new TenantChannelStore(service.database);
+  if (!directory) {
+    if (authority || production) throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED');
+    return;
+  }
+  const tenant = scope?.mode === 'enterprise' ? scope.orgId : undefined;
+  const { store: platform } = control;
+  if ((production && (!authority || !tenant || !platform || platform.db !== service.database))
+    || (authority && /^http:/i.test(directory))) {
+    throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED');
+  }
+  const store = new TenantChannelStore(service.database, { migrated: production });
   const channel = new PersistentMembershipChannel(store);
-  service.setMembershipChannel(channel);
+  const requested = Number(env.EC_CLINICAL_MEMBERSHIP_SYNC_MS);
+  const intervalMs = Number.isSafeInteger(requested) && requested >= 1000 && requested <= 600000 ? requested : 5000;
+  service.setMembershipChannel(authority ? {
+    subscribe: handler => channel.subscribe(handler),
+    events() {
+      return authority.membershipView(channel.events());
+    },
+  } : channel);
   const syncOnce = async (): Promise<void> => {
     const snapshot: DirectorySnapshot = /^https?:\/\//i.test(directory)
       ? await fetchDirectorySnapshot(directory)
       : readDirectorySnapshotFile(resolve(directory));
-    syncDirectoryMembership({ channel, snapshot, historyOf: (projectId, subjectId) => store.historyOf(projectId, subjectId) });
+    const apply = () => syncDirectoryMembership({
+      channel, snapshot, historyOf: (projectId, subjectId) => store.historyOf(projectId, subjectId),
+    });
+    // 目录读取先完成，历史查询和整批成员事件写入再共用一笔短事务。
+    if (authority) {
+      authority.sync(snapshot, () => platform && tenant ? runInTenantTransaction(platform, tenant, apply) : apply());
+    } else apply();
   };
   try {
     await syncOnce();
   } catch {
+    if (production || authority) throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED', 'membership-directory-sync-failed');
     log('membership-directory-sync-failed');
   }
-  const requested = Number(env.EC_CLINICAL_MEMBERSHIP_SYNC_MS);
-  const intervalMs = Number.isSafeInteger(requested) && requested >= 1000 && requested <= 600000 ? requested : 5000;
+  let syncing = false;
   const timer = setInterval(() => {
-    void syncOnce().catch(() => log('membership-directory-sync-failed'));
+    if (syncing) return;
+    syncing = true;
+    void syncOnce().catch(() => {
+      authority?.invalidate();
+      log('membership-directory-sync-failed');
+    }).finally(() => { syncing = false; });
   }, intervalMs);
   timer.unref();
 };
@@ -76,6 +104,16 @@ if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
 const appArg = arg('app');
 const appDir = appArg ? resolve(appArg) : undefined;
 const home = resolveControlHome();
+const production = process.env.NODE_ENV === 'production';
+const entry = arg('entry') ?? (production ? 'hosted' : 'local');
+if (entry !== 'local' && entry !== 'hosted') {
+  console.error(`未知入口类型：${entry}（只接受 local 或 hosted）。`);
+  process.exit(1);
+}
+if (production && flag('seed')) {
+  console.error('生产入口禁止 --seed 合成演示数据。');
+  process.exit(1);
+}
 const deploymentPath = arg('deployment') ?? process.env.PLATFORM_WORKBENCH_DEPLOYMENT;
 const deployment = deploymentPath ? await readDeployment(resolve(deploymentPath)) : null;
 if (deployment && flag('seed')) throw new Error('真实执行配置不能与合成演示目录同时启用。');
@@ -98,15 +136,20 @@ if (workspaceArg) {
 // E0d: one canonical fallback store name. An old `workbench.sqlite` from before the unification
 // stays on disk untouched (no data migration) — it is simply no longer the default entry point.
 const storePath = resolve(arg('store') ?? (deployment ? resolveStorePath(deployment.config) : defaultControlStorePath(home)));
-const principal: Principal = devPrincipal(process.env.PLATFORM_DEV_ACCOUNT ?? process.env.PLATFORM_DEV_PRINCIPAL);
 
 const RUNTIME_DIGEST = 'd'.repeat(64);
-const syntheticRelease: AppReleaseDraft = {
+const syntheticRelease: AppReleaseDraft & { descriptor: import('./registry.js').ScenarioAwareDescriptor } = {
   descriptor: {
     appId: 'ec.synthetic.probe',
     version: '1.0.0',
     displayName: '合成探针应用',
     description: '本地工作台演示用合成应用；不执行任何业务代码，不代表真实发布。',
+    requiredRoles: ['clinical.dm'],
+    accountability: {
+      businessOwner: '本地合成探针维护人员',
+      capabilityLimits: ['仅供本地界面联调，禁止生产数据与临床交付'],
+      acceptanceSamples: ['scripts/ui-live-verify.mjs --stage synthetic'],
+    },
     materialRoles: ['合成资料'],
     resultTypes: ['合成结果'],
   },
@@ -161,6 +204,39 @@ const syntheticCatalog = {
 };
 
 const deploymentConfig: Config = deployment?.config ?? {};
+// 在开任何存储、启动调度或登记应用前拒绝不完整配置。生产缺省入口按 hosted 校验。
+const identityInput = deploymentConfig.identity;
+if ((production || entry === 'hosted') && (entry !== 'hosted' || identityInput?.mode !== 'enterprise')) {
+  console.error('hosted 入口被拒绝（拒绝启动）：必须使用 enterprise 验证器，不能使用本地开发替身 Principal。');
+  process.exit(1);
+}
+if (production && deploymentConfig.requireReleaseApproval !== true) {
+  console.error('生产入口必须显式启用 requireReleaseApproval 发布审批。');
+  process.exit(1);
+}
+let authenticate: Authenticator;
+let identityMode: 'local-operator' | 'enterprise';
+let enterprise: ResolvedEnterpriseIdentity | undefined;
+let registration: Principal;
+try {
+  if (identityInput?.mode === 'enterprise') {
+    enterprise = await resolveEnterpriseIdentityConfig(identityInput);
+    authenticate = enterpriseHttpPrincipal(enterprise, deploymentConfig.knowledgeScope);
+    identityMode = 'enterprise';
+    // 仅用于启动时登记受部署配置控制的应用和目录，绝不返回给请求或用于审批。
+    registration = { actorId: 'deployment:registration', kind: 'operator', role: 'admin' };
+    enterprise.start();
+  } else {
+    registration = devPrincipal(process.env.PLATFORM_DEV_ACCOUNT ?? process.env.PLATFORM_DEV_PRINCIPAL);
+    const resolved = resolveIdentityAuthenticator({ mode: 'local-operator', developmentDouble: registration });
+    authenticate = resolved.authenticate;
+    identityMode = resolved.mode;
+  }
+} catch (error) {
+  console.error(`身份配置被拒绝（拒绝启动）：${error instanceof Error ? error.message : 'UNKNOWN'}`);
+  process.exit(1);
+}
+
 // H01-04：训练 OFF 臂先验授权装配。trainingLedgerPath 配置时装配 arm 只读查询；
 // 缺省不装配查询，服务层仅按 experimentPolicy 允许清单校验（未配置则 required 语义拒绝任何 OFF）。
 // 台账实例只建一次：既供 arm 只读查询，也交给训练接线（同一实例，不另建第二个）。
@@ -176,72 +252,6 @@ if (deploymentConfig.trainingLedgerPath) {
   };
 }
 
-// D09/F04: identity is resolved and validated BEFORE the store opens, applications register,
-// startup reconciliation runs or the scheduler starts. A rejected identity configuration must not
-// leave business side effects (reconciliation/dispatch) behind just because HTTP later refuses.
-// Enterprise verification requires a deployment-supplied verifier (trusted keys / replay /
-// revocation source) and a real directory (D03 §4.1, BLOCKED) — the JSON CLI path cannot
-// fabricate those, so enterprise refuses to start here rather than downgrade. IDN-02: the
-// deployment supplies audience / IdP base URL / revocation endpoint in `identity`; key discovery
-// runs at assembly, so an unreachable issuer or a missing endpoint refuses the start.
-// Local review keeps
-// the fixed principal as an explicit development double; enterprise mode has no implicit
-// fixed-principal fallback (D03 F11). Hosted entries that lack the identity dependency therefore
-// fail before any business initialization.
-type IdentityConfigInput = {
-  mode?: 'local-operator' | 'enterprise';
-  developmentDouble?: boolean;
-  testAdapter?: boolean;
-  audience?: string;
-  idpUrl?: string;
-  issuerAllowlist?: readonly string[];
-  revocationUrl?: string;
-};
-const identityInput = (deploymentConfig as Record<string, unknown>).identity as IdentityConfigInput | undefined;
-let authenticate: Authenticator;
-let identityMode: 'local-operator' | 'enterprise';
-try {
-  if (identityInput?.mode === 'enterprise') {
-    // Missing endpoints surface as '' and are rejected by the resolver (fail-closed config check).
-    // The module already runs top-level-await startup steps (workbench server, deployment read).
-    const enterprise = await resolveEnterpriseIdentityConfig({
-      audience: identityInput.audience ?? '',
-      idpUrl: identityInput.idpUrl ?? '',
-      revocationUrl: identityInput.revocationUrl ?? '',
-      ...(identityInput.issuerAllowlist !== undefined
-        ? { issuerAllowlist: identityInput.issuerAllowlist }
-        : {}),
-    });
-    const resolved = resolveIdentityAuthenticator(enterprise.runtime);
-    authenticate = resolved.authenticate;
-    identityMode = resolved.mode;
-  } else {
-    const resolved = resolveIdentityAuthenticator({ mode: 'local-operator', developmentDouble: principal });
-    authenticate = resolved.authenticate;
-    identityMode = resolved.mode;
-  }
-} catch (error) {
-  console.error(`身份配置被拒绝（拒绝启动）：${error instanceof Error ? error.message : 'UNKNOWN'}`);
-  process.exit(1);
-}
-// F09: the hosted entry has no local trust boundary. A fixed local principal behind a hosted
-// descriptor is not enterprise authentication, so the control process refuses before the store is
-// opened, runs reconciled or the scheduler starts. A deployment supplies the verifier through its
-// own authenticated entry; this JSON CLI cannot fabricate trusted keys/replay/revocation.
-const entry = arg('entry') ?? 'local';
-if (entry !== 'local' && entry !== 'hosted') {
-  console.error(`未知入口类型：${entry}（只接受 local 或 hosted）。`);
-  process.exit(1);
-}
-if (entry === 'hosted' && identityMode !== 'enterprise') {
-  console.error(
-    'hosted 入口被拒绝（拒绝启动）：缺少可验证的企业身份依赖。' +
-    'hosted 必须由部署的认证入口提供 enterprise 验证器（受信密钥 / replay / 撤销源），' +
-    '不能使用本地开发替身 Principal。',
-  );
-  process.exit(1);
-}
-
 // M5：控制存储装配。控制 PG URL 存在时用 PgPlatformStore；生产/部署装配缺 URL 拒绝启动，
 // 只有 dev/test 允许回落 SQLite（storePath）。
 let controlStore: ControlStoreWiring;
@@ -252,7 +262,15 @@ try {
   process.exit(1);
 }
 
-const policy = new LocalOperatorPolicy();
+const grantScope = deploymentConfig.knowledgeScope;
+const requestedSync = Number(process.env.EC_CLINICAL_MEMBERSHIP_SYNC_MS);
+const directoryPolicy = identityMode === 'enterprise' ? new EnterpriseClinicalPolicy({
+  orgId: grantScope?.mode === 'enterprise' ? grantScope.orgId ?? '' : '',
+  region: grantScope?.mode === 'enterprise' ? grantScope.region ?? '' : '',
+  allowedApps: deploymentConfig.allowedApps, registration,
+  intervalMs: Number.isSafeInteger(requestedSync) && requestedSync >= 1000 && requestedSync <= 600000 ? requestedSync : 5000,
+}) : undefined;
+const policy = directoryPolicy ?? new LocalOperatorPolicy({ allowedApps: deploymentConfig.allowedApps });
 const service = new PlatformControlService(storePath, null, policy, {
   requireArtifacts: deploymentConfig.requireArtifacts ?? true,
   requireReleaseApproval: deploymentConfig.requireReleaseApproval ?? false,
@@ -283,15 +301,16 @@ const service = new PlatformControlService(storePath, null, policy, {
 // and the read-only Run knowledge snapshot source are wired identically for both entries.
 // QCP-03：候选修订来源在同一连接上挂接，Run 收口时按 runId 取已登记修订做绑定校验。
 service.setCandidateProvenanceStore(openCandidateProvenanceStore(service.database));
-configureControlService(service, deploymentConfig);
+configureControlService(service, deploymentConfig, {
+  reviewDelegation: entry === 'hosted' && identityMode === 'enterprise' ? takeKnowledgeReviewDelegation() : undefined,
+});
 // KT-0h：部署声明的受控文件清单接入；未声明时保持 null，每个 Run 如实记录 BOUNDARY_NOT_ENFORCED。
 service.setReadBoundary(deployment?.readBoundary ?? null);
-// IDN-03：企业项目目录成员/撤权通道。设置 EC_CLINICAL_MEMBERSHIP_DIRECTORY 才装配；目录不可达
-// 或快照不合法只记一行 stderr，启动继续（已落库事件保持可判定，下一轮同步补齐）。
-await attachMembershipDirectory(service, process.env, console.error);
+// 受信机构来自部署配置，目录内容不能切换租户。
+await attachMembershipDirectory(service, process.env, console.error, controlStore, deploymentConfig.knowledgeScope, directoryPolicy);
 if (deployment) {
-  for (const application of deployment.applications) service.registerApp(application, principal);
-  service.seedModelCatalogFromDeployment(deployment.catalog, principal);
+  for (const application of deployment.applications) service.registerApp(application, registration);
+  service.seedModelCatalogFromDeployment(deployment.catalog, registration);
 }
 // 启动硬诊断：只读直查控制库两张核心表的行数——连错库 / 空库在启动行即可见，不靠事后排查。
 try {
@@ -306,8 +325,8 @@ try {
 const runtime = startControlRuntime(service, deploymentConfig);
 if (flag('seed')) {
   try {
-    service.registerApp(syntheticRelease, principal);
-    service.registerModelCatalog(syntheticCatalog, principal);
+    service.registerApp(syntheticRelease, registration);
+    service.registerModelCatalog(syntheticCatalog, registration);
   } catch (error) {
     console.error(`Seed failed: ${error instanceof Error ? error.message : 'unknown'}`);
     service.close();
@@ -375,6 +394,7 @@ const controlPgTarget = (() => {
 console.log(`Workbench ready: ${running.url} (store: ${controlPgTarget}, app: ${appDir ?? 'api-only'})`);
 
 const shutdown = async () => {
+  enterprise?.stop();
   runtime.stop();
   try {
     await running.close();

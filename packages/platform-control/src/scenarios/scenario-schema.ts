@@ -8,7 +8,7 @@ import { isFormationId, type FormationId } from './formations.js';
 export const SCENARIO_AUTONOMY_LEVELS: readonly AutonomyLevel[] = ['A0', 'A1', 'A2', 'A3'];
 
 /** 场景 ID 与应用/工件/岗位标识共用平台标识形状。 */
-const SCENARIO_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+export const SCENARIO_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 /** 场景、风险等级都是部署元数据里的短标签，不是自由文本。 */
 const SCENARIO_LABEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 

@@ -1,13 +1,14 @@
 /** STG-02 B2 控制面 PostgreSQL 存储合同适配器（入口只做接线）。
  *
  *  运行方式：在 packages/platform-control 包根执行
- *    node node_modules/tsx/dist/cli.mjs <本文件绝对路径> <输出文件绝对路径>
+ *    node --import tsx <本文件绝对路径> <输出文件绝对路径>
  *  结果 JSON 写到 argv[2]，日志只走 stderr；每条合同一个独立测试库 ecctlx_*，跑完统一 DROP。
  *  另支持子进程模式：`<本文件> --pg-worker <kind> <库名> [args...]`，结果打一行 JSON 到 stdout
  *  （并发类合同的子进程复用本入口，见 control-pg/support.ts 的 runWorkerMode）。
- *  PG 连接参数取 PGHOST/PGPORT/PGUSER/PGPASSWORD，缺省 localhost:5432/postgres/123456。
+ *  正式入口只接受隔离运行器。Linux 工程入口另验专有临时进程与租约，绝不输出正式回执。
  */
 import { writeFileSync } from 'node:fs';
+import { engineeringOnly } from './control-pg/pg-fixture.ts';
 import { runBaseline } from './control-pg/baseline.ts';
 import { runConcurrency } from './control-pg/concurrency.ts';
 import { runConstraints } from './control-pg/constraints.ts';
@@ -22,7 +23,7 @@ import { runWriters } from './control-pg/writers.ts';
 /** 子进程模式：只跑一个 kind 的探针动作，打完一行 JSON 即退出。 */
 if (process.argv[2] === '--pg-worker') {
   try {
-    runWorkerMode(String(process.argv[3] ?? ''), process.argv.slice(4));
+    runWorkerMode(String(process.argv[3] ?? ''), process.argv.slice(4, engineeringOnly ? -1 : undefined));
     process.exit(0);
   } catch (error) {
     console.error(`storage-contract control-pg worker 失败: ${error instanceof Error ? error.message : String(error)}`);
@@ -52,7 +53,7 @@ const runAllCategories = async (): Promise<ContractResult[]> => [
 runAllCategories()
   .then((results) => {
     const tally = (status: string): number => results.filter((result) => result.status === status).length;
-    writeFileSync(outPath, `${JSON.stringify({ adapter: 'control-pg', engine: 'pg', results }, null, 2)}\n`);
+    writeFileSync(outPath, `${JSON.stringify({ adapter: 'control-pg', engine: 'pg', results, ...(engineeringOnly ? { engineeringOnly } : {}) }, null, 2)}\n`, { flag: engineeringOnly ? 'wx' : 'w' });
     console.error(
       `storage-contract control-pg: ${results.length} contracts, PASS=${tally('PASS')} GAP=${tally('GAP')} ERROR=${tally('ERROR')}`,
     );

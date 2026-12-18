@@ -182,10 +182,11 @@ export class RunRepository {
     actor: string,
     model: ModelConfigSnapshot | null = null,
     workId: string | null = null,
-    context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'> = {},
+    context: CreateRunOptions = {},
     runId?: string,
   ): RunRecord {
-    const record = this.recordOf(app, input, model, workId, context, runId);
+    const { deferDispatch = false, ...recordContext } = context;
+    const record = this.recordOf(app, input, model, workId, recordContext, runId);
     const step = formationStepOf(record);
     const details: Record<string, unknown> = {
       ...this.createdAuditDetails(app, model, record, workId),
@@ -194,7 +195,7 @@ export class RunRepository {
       roleId: step?.roleId ?? null,
       attempt: step?.attempt ?? null,
     };
-    return this.store.transaction(() => this.writeRun(record, app, actor, 'FORMATION_STEP_RUN_CREATED', details));
+    return this.store.transaction(() => this.writeRun(record, app, actor, 'FORMATION_STEP_RUN_CREATED', details, deferDispatch));
   }
 
   get(runId: string): RunRecord {

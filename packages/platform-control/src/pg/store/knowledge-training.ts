@@ -47,21 +47,44 @@ const decodeLearningEpisodeRow = (row: Record<string, unknown>): LearningEpisode
 
 // ── 知识捕获 outbox（H02-03 泵）────────────────────────────────────────────
 
+/** 共享协调表自身无租户列。只用 payload.runId 作定位键，归属由受 RLS 保护的 Run 和部署配置共同确定。
+ *  Run 的租户取其创建时冻结的知识绑定（body.knowledge.orgId/region）——runs 建表无独立 org_id 列
+ *  （生产侧由 rls-policies.sql 统一补租户键，与绑定口径一致）。缺来源、非法 JSON、空租户和其他
+ *  机构的消息不认领、不回收、不重放。 */
+export interface CaptureScope { orgId: string; region: string }
+
+export function captureFilter(scope?: CaptureScope): { condition: string; args: string[] } {
+  if (!scope) return { condition: '', args: [] };
+  return {
+    condition: ` AND EXISTS (
+      SELECT 1 FROM runs AS origin
+      WHERE origin.body::jsonb#>>'{knowledge,orgId}' = current_setting('app.org_id', true)
+        AND origin.body::jsonb#>>'{knowledge,orgId}' = ?
+        AND origin.run_id = CASE WHEN pg_input_is_valid(knowledge_capture_outbox.payload, 'jsonb')
+          THEN knowledge_capture_outbox.payload::jsonb->>'runId' END
+        AND origin.body::jsonb#>>'{knowledge,region}' = ?
+    )`,
+    args: [scope.orgId, scope.region],
+  };
+}
+
 /** 原子认领：先回收过期租约，再用 `FOR UPDATE SKIP LOCKED` 锁定到期 PENDING 行，
  *  逐行分配新 claim_token 并递增 claim_epoch（fencing）；并发认领者跳过已锁行。 */
-export function knowledgeOutboxClaim(conn: PgConnection, nowIso: string, limit: number, claimTtlMs: number): KnowledgeOutboxMessage[] {
+export function knowledgeOutboxClaim(conn: PgConnection, nowIso: string, limit: number, claimTtlMs: number, scope?: CaptureScope): KnowledgeOutboxMessage[] {
+  const { condition, args } = captureFilter(scope);
   return conn.transaction(() => {
     conn
       .prepare(
-        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, claim_token=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?",
+        "UPDATE knowledge_capture_outbox SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, claim_token=NULL, updated_at=? WHERE state='CLAIMED' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?" + condition,
       )
-      .run(nowIso, nowIso);
+      .run(nowIso, nowIso, ...args);
     const expires = new Date(Date.parse(nowIso) + claimTtlMs).toISOString();
     const due = conn
       .prepare(
-        "SELECT message_id FROM knowledge_capture_outbox WHERE state='PENDING' AND next_attempt_at<=? ORDER BY next_attempt_at, created_at LIMIT ? FOR UPDATE SKIP LOCKED",
+        "SELECT message_id FROM knowledge_capture_outbox WHERE state='PENDING' AND next_attempt_at<=?" + condition +
+          " ORDER BY next_attempt_at, created_at LIMIT ? FOR UPDATE SKIP LOCKED",
       )
-      .all(nowIso, limit) as Array<{ message_id: string }>;
+      .all(nowIso, ...args, limit) as Array<{ message_id: string }>;
     const claim = conn.prepare(
       "UPDATE knowledge_capture_outbox SET state='CLAIMED', claimed_by='knowledge-pump', claim_expires_at=?, claim_token=?, claim_epoch=claim_epoch+1, attempts=attempts+1, updated_at=? WHERE message_id=? AND state='PENDING' RETURNING *",
     );
@@ -109,12 +132,13 @@ export function knowledgeOutboxDeadLetter(conn: PgConnection, messageId: string,
 }
 
 /** 人工重放：DEAD 回到 PENDING 并重置预算；证据不删（last_error 保留）。 */
-export function knowledgeOutboxReplayDead(conn: PgConnection, nowIso: string): number {
+export function knowledgeOutboxReplayDead(conn: PgConnection, nowIso: string, scope?: CaptureScope): number {
+  const { condition, args } = captureFilter(scope);
   const result = conn
     .prepare(
-      "UPDATE knowledge_capture_outbox SET state='PENDING', attempts=0, next_attempt_at=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='DEAD'",
+      "UPDATE knowledge_capture_outbox SET state='PENDING', attempts=0, next_attempt_at=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE state='DEAD'" + condition,
     )
-    .run(nowIso, nowIso);
+    .run(nowIso, nowIso, ...args);
   return Number(result.changes);
 }
 

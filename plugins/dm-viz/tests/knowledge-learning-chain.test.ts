@@ -154,7 +154,11 @@ test('F4 学习全链（PG 权威库）：个案→提案（含反例）→drain
     });
     assert.equal(opened.duplicate, false, '首次开案非重复');
     assert.equal(opened.case.status, 'PENDING', '个案以 PENDING 打开');
-    const reopened = service.learningCaseOpen(ctx, { sourceEvent, hypothesisKey: 'viz-chain-synthetic-hypothesis' });
+    const reopened = service.learningCaseOpen(ctx, {
+      sourceEvent,
+      hypothesisKey: 'viz-chain-synthetic-hypothesis',
+      category: '合成链路夹具',
+    });
     assert.equal(reopened.duplicate, true, '同键重开返回 duplicate');
     assert.equal(reopened.case.caseId, opened.case.caseId, '同键重开返回原个案');
     assert.equal(service.learningCases(ctx, { caseId: opened.case.caseId }).length, 1, '重复投递不产生第二个个案');

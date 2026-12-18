@@ -79,3 +79,12 @@ export function roleLensRunBindingOf(
     basis: Object.freeze(['ROLE_CARD_LENS']),
   });
 }
+
+/** 从冻结内容复核摘要，不按今天的角色卡重新生成旧 Run 的镜头。 */
+export function verifyRoleLensRunBinding(binding: RoleLensRunBinding): boolean {
+  try {
+    return createHash('sha256').update(bindingContent(binding), 'utf8').digest('hex') === binding.bindingDigest;
+  } catch {
+    return false;
+  }
+}

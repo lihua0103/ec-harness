@@ -122,6 +122,7 @@ const setup = async (outcome: RunOutcome, options: { sink?: boolean } = {}) => {
     knowledgeStorePath: knowledgePath,
     knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' },
   });
+  service.setKnowledgeBindingPolicy('development-double');
   service.registerApp(knowledgeDraft(), operator);
   service.registerApp(draft('plain-app'), operator);
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
@@ -264,6 +265,7 @@ test('CANCELLED 终态不入队（学习个案只来自 FAILED/UNKNOWN）', asyn
         knowledgeStorePath: knowledgePath,
         knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' },
       });
+      service.setKnowledgeBindingPolicy('development-double');
       service.registerApp(knowledgeDraft(), operator);
       service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
       const work = service.createWork({ projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: '取消' }, operator);
@@ -487,6 +489,7 @@ test('服务重启后 DONE 事件不复活、队列无重复行', async () => {
         knowledgeStorePath: knowledgePath,
         knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' },
       });
+      reopened.setKnowledgeBindingPolicy('development-double');
       const counts = reopened.knowledgeCaptureOutboxStatus();
       assert.equal(counts.DONE, 1, 'DONE 不复活');
       assert.equal(Object.values(counts).reduce((total, count) => total + count, 0), 1, '无重复行');

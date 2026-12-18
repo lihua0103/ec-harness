@@ -76,6 +76,7 @@ const setup = async (config: Config = {}): Promise<Ctx> => {
   await activate(knowledge, 'acme.method');
   const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
   configureControlService(service, { ...config, knowledgeStorePath: knowledgePath });
+  service.setKnowledgeBindingPolicy('development-double');
   service.registerApp(knowledgeDraft(), operator);
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
   return { root, knowledgePath, service, knowledge };

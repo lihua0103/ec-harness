@@ -137,3 +137,45 @@ test('benchmark passes both sides\u2019 parseNotes through (P0)', async () => {
   assert.deepEqual(response.parseNotes, { current: [], baseline: [] });
   assert.ok((response.dimensions as unknown[]).length > 0);
 });
+
+test('managed method review is advisory on all three tools and the model cannot select another run', async () => {
+  const tools: typeof registered = [];
+  const calls: string[][] = [];
+  const item = {
+    knowledgeId: 'edc-build.rave.pretext-only', revision: 1, contentDigest: 'c'.repeat(64),
+    method: 'Check the draft', preconditions: ['draft'], notApplicable: ['final'],
+  };
+  apply({
+    tools: { register: (tool: { name: string; execute: unknown }) => tools.push(tool as never) },
+    effect: () => {},
+    clinicalKnowledge: knowledge,
+    get: (key: string) => key === 'clinicalWorkerKnowledge' ? {
+      read: (plugin: string, topics: string[]) => {
+        calls.push([plugin, ...topics]);
+        return [{ ...item, edcFamilies: ['rave'], debug: 'hidden' }];
+      },
+    } : undefined,
+  } as unknown as Parameters<typeof apply>[0]);
+  const als = b64(makeReferenceAls(false));
+  const matrix = b64(makeMatrixXlsx());
+  const inputs = [
+    { matrixBase64: matrix, referenceAlsBase64: als, edcFamily: 'rave', project: 'UNTRUSTED' },
+    { matrixBase64: matrix, alsBase64: als, edcFamily: 'rave' },
+    { alsBase64: als, baselineBase64: als, edcFamily: 'rave' },
+  ];
+  for (const [i, tool] of tools.entries()) {
+    const original = await call(tool.name, inputs[i]!);
+    const managed = await tool.execute(inputs[i] as never, { signal: new AbortController().signal } as never) as Record<string, unknown>;
+    const { knowledge: source, ...a } = original;
+    const { knowledge: review, ...b } = managed;
+    assert.equal(a.ok, true);
+    assert.deepEqual(a, b, 'knowledge lookup cannot change compiled bytes, reconciliation or benchmark');
+    assert.equal((source as { review: { status: string } }).review.status, 'UNAVAILABLE');
+    assert.deepEqual((review as { review: { items: unknown[] } }).review.items, [item]);
+  }
+  assert.deepEqual(calls, [
+    ['edc-build', 'edc-build', 'database-design', 'als'],
+    ['edc-build', 'edc-build', 'database-design', 'convention'],
+    ['edc-build', 'edc-build', 'convention'],
+  ]);
+});

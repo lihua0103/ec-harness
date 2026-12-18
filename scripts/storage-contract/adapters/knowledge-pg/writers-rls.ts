@@ -7,7 +7,9 @@
  *    writer_lease / writer_handoffs 留下交接记录；表由 schema-ladder.sql 建出，探针按部署顺序补应用。
  *  KNW-RLS-01 在 PG 上执行真实对账：rls-policies.sql 建出的 app.rls_ledger × 实际表清单。 */
 
+import assert from 'node:assert/strict';
 import {
+  BIND_ORG_SQL,
   connectionString,
   execFile,
   firstError,
@@ -29,7 +31,8 @@ const HOLD_MS = 2500;
 /** 竞争写子进程：开 store → READY → 等父进程 stdin 发一行 GO（= 甲已持锁）→ 计时写一条 event → stdout JSON。 */
 const WRITER_WORKER = `import { PgKnowledgeStore } from '${storeModuleUrl()}';
 
-const [connectionString] = process.argv.slice(2);
+const connectionString = process.env.EC_STORAGE_WORKER_URL;
+if (!connectionString) throw new Error('STORAGE_WORKER_CONNECTION_REQUIRED');
 
 function waitLine(): Promise<void> {
   return new Promise((resolve) => {
@@ -62,7 +65,7 @@ void main();
 /** KNW-WR-01：甲持链头行锁期间乙 store.event 被阻塞；甲提交后乙成功，链长 3 且校验通过。 */
 async function probeSingleWriter(db: string): Promise<Omit<ProbeResult, 'id'>> {
   const connection = connectionString(db);
-  const contender = spawnStoreWorker('wr-contender', WRITER_WORKER, [connection]);
+  const contender = spawnStoreWorker('wr-contender', WRITER_WORKER, connection);
   try {
     await contender.ready;
     const store = openStore(db);
@@ -100,21 +103,37 @@ async function probeSingleWriter(db: string): Promise<Omit<ProbeResult, 'id'>> {
 async function probeWriterHandover(db: string): Promise<Omit<ProbeResult, 'id'>> {
   // writer_lease / writer_handoffs 由 schema-ladder.sql 建出（knowledge-schema.sql 不含）；
   // 按部署顺序补应用，否则台账表不存在会把「无交接」误判成表缺失。
-  for (const file of [RLS_SQL, IDENTITY_SQL, LADDER_SQL]) {
+  for (const file of [RLS_SQL, IDENTITY_SQL, LADDER_SQL, RLS_SQL]) {
     const applied = execFile(db, file);
     if (applied.status !== 0) throw new Error(`应用 ${file} 失败：${firstError(applied)}`);
   }
-  const first = openStore(db);
+  // 对该隔离库执行与正式部署相同的单组织登记。旧的无修订事件按 default 归属。
+  const previous = process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID;
   try {
-    first.event('wr.handover.a', 1, 'WRITE_BEFORE_HANDOVER', { step: 'a' });
+    process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID = 'default';
+    assert.throws(() => openStore(db), /KNOWLEDGE_CONFIG_INVALID:instanceOrg/);
+    const bound = execFile(db, BIND_ORG_SQL);
+    if (bound.status !== 0) throw new Error(`绑定失败：${firstError(bound)}`);
+    process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID = 'other';
+    assert.throws(() => openStore(db), /KNOWLEDGE_CONFIG_INVALID:instanceOrg/);
+    process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID = 'default';
+    for (const [step, operation] of [['a', 'WRITE_BEFORE_HANDOVER'], ['b', 'WRITE_AFTER_HANDOVER']]) {
+      const store = openStore(db);
+      try {
+        const connection = store.getConnection();
+        connection.transaction(() => {
+          connection.query("SELECT set_config('app.org_id','other',true)");
+          assert.throws(() => store.event('wr.forbidden', 1, operation, { step }), /KNOWLEDGE_SCOPE_ESCALATION/);
+          connection.query("SELECT set_config('app.org_id','default',true)");
+          store.event('wr.handover.' + step, 1, operation, { step });
+        });
+      } finally {
+        store.close();
+      }
+    }
   } finally {
-    first.close();
-  }
-  const second = openStore(db);
-  try {
-    second.event('wr.handover.b', 1, 'WRITE_AFTER_HANDOVER', { step: 'b' });
-  } finally {
-    second.close();
+    if (previous === undefined) delete process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID;
+    else process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID = previous;
   }
   const leaseRows = rows(db, 'SELECT owner,epoch FROM writer_lease ORDER BY lease_id');
   const handoffs = rows(db, 'SELECT from_owner,to_owner,epoch,reason FROM writer_handoffs ORDER BY sequence');
@@ -125,7 +144,7 @@ async function probeWriterHandover(db: string): Promise<Omit<ProbeResult, 'id'>>
     observed: recorded
       ? `甲关闭后乙接管：writer_lease epoch=${leaseRows[0]?.[1] ?? '?'}，writer_handoffs ${handoffs.length} 条，末条 ${last?.[0] || 'NULL'}→${last?.[1] ?? '?'} reason=${last?.[3] ?? '?'}。`
       : `两个真实 store 实例先后写同一库（甲关闭后乙接管）：乙写入成功，但 writer_lease ${leaseRows.length} 行、writer_handoffs ${handoffs.length} 行——写权更替没有留下交接记录（PgKnowledgeStore 无租约/交接 API，两份表只由 schema-ladder.sql 建出、无产品写入路径）。`,
-    evidence: '测试库按部署顺序应用 knowledge-schema.sql + rls-policies.sql + identity.sql + schema-ladder.sql（后者建 writer_lease/writer_handoffs）；甲、乙各开一个真实 PgKnowledgeStore 先后 event()，只读连接查 writer_lease 与 writer_handoffs 全行。',
+    evidence: '测试库按部署顺序应用 knowledge-schema.sql + rls-policies.sql + identity.sql + schema-ladder.sql，再应用 rls-policies.sql 和 bind-instance-org.sql 校验固定组织；甲、乙各开一个真实 PgKnowledgeStore 先后 event()，只读连接查 writer_lease 与 writer_handoffs 全行。',
   };
 }
 

@@ -29,71 +29,26 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, 'evidence', 'h04-03');
 const OUT_FILE = path.join(OUT_DIR, 'rc-reverify.json');
 
-const PACKAGES = [
-  'packages/platform-control',
-  'packages/platform-identity',
-  'packages/platform-knowledge',
-  'packages/platform-workbench',
-  'packages/platform-runtime',
-  'packages/platform-viz',
-  'packages/platform-workbook',
-  'plugins/dm-dvp',
-  'plugins/dm-listing',
-  'plugins/dm-participants',
-  'plugins/dm-viz',
-].filter((dir) => existsSync(path.join(ROOT, dir, 'package.json')));
+import inputs from './lib/rc-inputs.cjs';
+import isolatedPg from './lib/isolated-pg.cjs';
+const { SCHEMA, REVERIFY_SCHEMA, DIGEST_PACKAGES: PACKAGES, lockFacts } = inputs;
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const posix = (value) => value.split(path.sep).join('/');
-const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function dependencyClosure(pkgDir) {
   const manifestPath = path.join(ROOT, pkgDir, 'package.json');
-  if (!existsSync(manifestPath)) return { package: pkgDir, missing: true };
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  const deps = { ...(manifest.dependencies ?? {}), ...(manifest.devDependencies ?? {}), ...(manifest.peerDependencies ?? {}) };
-  const entries = Object.entries(deps).map(([name, version]) => `${name}@${version}`).sort();
+  // 同名 dev link 与 peer 契约不能相互覆盖。
+  const entries = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+    .flatMap((kind) => Object.entries(manifest[kind] ?? {}).map(([name, spec]) => [kind, name, spec].join(':')))
+    .sort();
   return {
     package: pkgDir,
     version: manifest.version ?? null,
     dependencyCount: entries.length,
     closureDigest: sha256(entries.join('\n')),
     entries,
-  };
-}
-
-/** 每个包/插件自己的锁文件事实；缺锁文件或锁与 package.json 依赖名对不上都是事实，不粉饰。 */
-function lockFacts() {
-  const locks = PACKAGES.map((pkgDir) => {
-    const manifest = JSON.parse(readFileSync(path.join(ROOT, pkgDir, 'package.json'), 'utf8'));
-    const declared = Object.keys({ ...(manifest.dependencies ?? {}), ...(manifest.devDependencies ?? {}), ...(manifest.peerDependencies ?? {}) });
-    const lockPath = path.join(ROOT, pkgDir, 'pnpm-lock.yaml');
-    if (!existsSync(lockPath)) {
-      return { package: pkgDir, present: false, declaredDependencies: declared.length, missingFromLock: [], matchesPackageJson: null, bytes: 0, sha256: null };
-    }
-    const text = readFileSync(lockPath, 'utf8');
-    // importers 段落：从 `importers:` 到下一个顶层键（`packages:`）。
-    const importers = /(?:^|\n)importers:\n([\s\S]*?)(?:\n[a-zA-Z][^\n]*:\n|$)/.exec(text)?.[1] ?? '';
-    const missingFromLock = declared.filter((name) => !new RegExp(`^[ \\t]+'?${escapeRe(name)}'?:[ \\t]*$`, 'm').test(importers));
-    return {
-      package: pkgDir,
-      present: true,
-      lockfileVersion: /lockfileVersion:\s*['"]?([\d.]+)/.exec(text)?.[1] ?? null,
-      declaredDependencies: declared.length,
-      missingFromLock,
-      matchesPackageJson: missingFromLock.length === 0,
-      bytes: Buffer.byteLength(text),
-      sha256: sha256(text),
-    };
-  });
-  return {
-    // 仓库没有根 lockfile：如实记录，不把它当成缺陷；锁的权威位置是各包目录。
-    rootLock: existsSync(path.join(ROOT, 'pnpm-lock.yaml'))
-      ? { present: true, sha256: sha256(readFileSync(path.join(ROOT, 'pnpm-lock.yaml'), 'utf8')) }
-      : { present: false },
-    locks,
-    allPresent: locks.every((lock) => lock.present),
-    allMatch: locks.every((lock) => lock.present && lock.matchesPackageJson),
   };
 }
 
@@ -109,18 +64,6 @@ function environmentFacts() {
 }
 
 const MANIFEST_PATH = path.join(ROOT, 'evidence', 's6', 'rc-freeze-manifest.json');
-const COUNT_PACKAGES = ['platform-control', 'platform-identity', 'platform-knowledge', 'platform-workbench'];
-const FIXTURES = ['s1-pilot', 's1-qc', 's1-rehearsal', 's1-listing-rerun'];
-
-/** 冻结清单生成时的计数是否全绿（与 freeze-rc-manifest.cjs 的 freezeCountsGreen 同口径）。 */
-function freezeCountsGreen(manifest) {
-  const ok = [];
-  ok.push(manifest.verifyAll?.exit === 0 && manifest.verifyAll?.passed === manifest.verifyAll?.total && manifest.verifyAll?.total > 0);
-  for (const fixture of FIXTURES) ok.push(manifest.fixtures?.[fixture]?.exit === 0 && manifest.fixtures[fixture]?.result === 'PASS');
-  for (const pkg of COUNT_PACKAGES) ok.push(manifest.packages?.[pkg]?.counts?.exit === 0 && manifest.packages[pkg]?.counts?.fail === 0);
-  ok.push(manifest.rollback?.exit === 0 && manifest.rollback?.fail === 0);
-  return ok.every(Boolean);
-}
 
 /** R0：冻结制品摘要复算——只比源码字节，不重跑测试（完整复跑由 freeze-rc-manifest --verify 单独做）。 */
 function freezeDigests() {
@@ -133,7 +76,8 @@ function freezeDigests() {
   if (start >= 0) {
     try { parsed = JSON.parse(out.slice(start, out.lastIndexOf('}') + 1)); } catch { parsed = null; }
   }
-  const ok = result.status === 0 && parsed !== null && parsed.mismatches === 0;
+  const ok = result.status === 0 && parsed !== null && parsed.mismatches === 0
+    && parsed.schema === SCHEMA && parsed.digestPackages === PACKAGES.length && parsed.recorded?.freezeCountsGreen === true;
   return {
     status: ok ? 'ENGINEERING_PASS' : 'ENGINEERING_FAIL',
     command: 'node scripts/freeze-rc-manifest.cjs --verify-digests',
@@ -201,11 +145,11 @@ function probeVerdict(r, out, { fileExists = true, scriptExists = true, marker, 
   return { status: problems.length === 0 ? 'ENGINEERING_PASS' : 'ENGINEERING_FAIL', pass, fail, exitCode: r.status, problems };
 }
 
-function classifyEngineering() {
+function classifyEngineering(pgEnv) {
   // 用可复算的方式判定工程项：跑对应测试文件/脚本，读退出码与计数。不做主观判断。
   const results = {};
   const nodeDir = path.dirname(process.execPath);
-  const env = { ...process.env, PATH: `${nodeDir}${path.delimiter}${process.env.PATH ?? ''}` };
+  const env = { ...pgEnv, EC_TEST_CONCURRENCY: '1', PATH: `${nodeDir}${path.delimiter}${pgEnv.PATH ?? ''}` };
   for (const [id, probe] of Object.entries(PROBES)) {
     if (probe.script) {
       const script = path.join(ROOT, probe.script);
@@ -230,10 +174,10 @@ function classifyEngineering() {
   return results;
 }
 
-function build() {
-  const closures = PACKAGES.map(dependencyClosure).filter((item) => !item.missing);
-  const locks = lockFacts();
-  const engineering = classifyEngineering();
+async function build() {
+  const closures = PACKAGES.map(dependencyClosure);
+  const locks = lockFacts(ROOT);
+  const engineering = await isolatedPg.withIsolatedPg(ROOT, classifyEngineering);
   const digests = freezeDigests();
   const manifest = existsSync(MANIFEST_PATH) ? JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) : null;
   const items = ITEMS.map((item) => {
@@ -259,7 +203,7 @@ function build() {
     }
     if (item.id === 'A15') {
       // 由冻结清单绑定：摘要一致（digests OK）且清单内记录的计数全绿，才算当前源码的全仓门禁通过。
-      const green = manifest !== null && freezeCountsGreen(manifest);
+      const green = manifest?.schema === SCHEMA && digests.recorded?.freezeCountsGreen === true;
       const ok = digests.status === 'ENGINEERING_PASS' && green;
       return {
         ...item,
@@ -285,7 +229,7 @@ function build() {
   });
   const engineeringAllPass = items.filter((i) => i.kind === 'engineering').every((i) => i.status === 'ENGINEERING_PASS');
   return {
-    schema: 'dsh.h04-03.rc-reverify/2',
+    schema: REVERIFY_SCHEMA,
     generatedAt: new Date().toISOString(),
     environment: environmentFacts(),
     lock: locks,
@@ -301,17 +245,22 @@ function build() {
   };
 }
 
-function main() {
+async function main() {
+  if (process.argv.slice(2).some((arg) => arg !== '--verify')) throw new Error('RC_REVERIFY_BAD_ARGUMENT');
   const verify = process.argv.includes('--verify');
   mkdirSync(OUT_DIR, { recursive: true });
   if (verify) {
     if (!existsSync(OUT_FILE)) { console.error('RC_REVERIFY_NO_BASELINE'); process.exit(2); }
     const previous = JSON.parse(readFileSync(OUT_FILE, 'utf8'));
-    const current = build();
+    if (previous.schema !== REVERIFY_SCHEMA) throw new Error('RC_REVERIFY_SCHEMA_MISMATCH: expected ' + REVERIFY_SCHEMA);
+    const current = await build();
     const mismatches = [];
+    if (previous.engineeringAllPass !== true || previous.closures?.length !== PACKAGES.length
+      || previous.lock?.locks?.length !== PACKAGES.length || !previous.lock.allPresent || !previous.lock.allMatch) mismatches.push('baseline');
+    if (JSON.stringify(previous.lock?.rootLock) !== JSON.stringify(current.lock.rootLock)) mismatches.push('rootLock');
     for (const closure of current.closures) {
       const before = previous.closures?.find((c) => c.package === closure.package);
-      if (!before || before.closureDigest !== closure.closureDigest) mismatches.push(`dependency:${closure.package}`);
+      if (!before || before.version !== closure.version || before.closureDigest !== closure.closureDigest) mismatches.push(`dependency:${closure.package}`);
     }
     for (const lock of current.lock.locks) {
       const before = previous.lock?.locks?.find((c) => c.package === lock.package);
@@ -333,7 +282,7 @@ function main() {
     console.log('RC_REVERIFY_VERIFIED');
     return;
   }
-  const report = build();
+  const report = await build();
   writeFileSync(OUT_FILE, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   const counts = report.items.reduce((acc, i) => { acc[i.status] = (acc[i.status] ?? 0) + 1; return acc; }, {});
   const engineeringItems = report.items.filter((i) => i.kind === 'engineering');
@@ -350,4 +299,7 @@ function main() {
   process.exitCode = report.engineeringAllPass ? 0 : 1;
 }
 
-main();
+main().catch((error) => {
+  console.error('RC_REVERIFY_FAILED: ' + error.message);
+  process.exitCode = 1;
+});

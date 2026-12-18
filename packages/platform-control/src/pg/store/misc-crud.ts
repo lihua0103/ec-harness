@@ -9,6 +9,7 @@
  *  - 审批表的 revision 列在 PG 建表 DDL 里没有，首次写入前按需补列（information_schema 探测）；
  *  - BIGINT 列（sequence/revision/count）经驱动回读为字符串，解码处统一 Number()；
  *  - `result.changes` 由 PgConnection.run 换算行数（rowCount）。 */
+import { appendApproval, currentApproval, currentApprovals, historyEnabled } from './approval-history.js';
 import type { PgConnection } from '../pg-connection.js';
 import { approvalRevisionOf, canonical } from '../../canonical.js';
 import type {
@@ -134,6 +135,61 @@ export function workspaceInsert(conn: PgConnection, workspace: WorkspaceRecord):
 
 // ── 审计 ────────────────────────────────────────────────────────────────────
 
+/** 服务级审计 action：目标是发布/应用级主键（如 releaseId），不在 owners 资源集里，
+ *  按 details 里的 orgId 划租户（缺省 legacy 口径，与 release_withdrawals 同一归一）；
+ *  未设租户上下文（单机构部署）时只放行无租户行。 */
+const SERVICE_LEVEL_AUDIT_ACTIONS = [
+  'RELEASE_WITHDRAWAL_INTENT',
+  'RELEASE_WITHDRAWAL_REJECTED',
+  'RELEASE_WITHDRAWAL_WATERMARK_PENDING',
+  'RELEASE_WITHDRAWAL_WATERMARK_BACKFILLED',
+] as const;
+
+/** 先由资源主键还原项目，再排序、计数或分页。没有项目或目标有歧义的事件只供全域审计。
+ *  不使用可由调用方填写的审计详情推断归属。导出与列表共用同一组可见行。 */
+export function projectAuditRows(
+  conn: PgConnection, projectIds: readonly string[],
+  query: { offset: number; limit: number; target?: string; action?: string } | { target?: string; after: number; limit: number },
+): { items: AuditEntry[]; total: number } {
+  if (!projectIds.length) return { items: [], total: 0 };
+  const projects = JSON.stringify(projectIds);
+  const scope = `WITH run_projects AS (
+      SELECT r.run_id, r.work_id, w.project_id FROM runs r JOIN works w ON r.work_id=w.work_id
+      WHERE COALESCE(r.body::jsonb #>> '{workspace,projectId}',w.project_id)=w.project_id
+        AND COALESCE(r.body::jsonb #>> '{knowledge,projectId}',w.project_id)=w.project_id
+    ), owners(target,project_id) AS (
+      SELECT project_id,project_id FROM projects
+      UNION ALL SELECT workspace_id,project_id FROM project_workspaces
+      UNION ALL SELECT work_id,project_id FROM works
+      UNION ALL SELECT run_id,project_id FROM run_projects
+      UNION ALL SELECT review_id,r.project_id FROM delivery_reviews JOIN run_projects r USING(run_id)
+      UNION ALL SELECT correction_id,r.project_id FROM run_corrections JOIN run_projects r USING(run_id)
+      UNION ALL SELECT package_id,r.project_id FROM delivery_packages JOIN run_projects r USING(run_id,work_id)
+    ), visible AS (
+      SELECT target FROM owners GROUP BY target
+      HAVING count(*)=1 AND min(project_id) IN (SELECT jsonb_array_elements_text(?::jsonb))
+      UNION
+      SELECT target FROM audit_events
+      WHERE action IN ('${SERVICE_LEVEL_AUDIT_ACTIONS.join("','")}')
+        AND COALESCE(details::jsonb->>'orgId','legacy')
+          = COALESCE(current_setting('app.org_id', true), 'legacy')
+    )`;
+  const source = ' FROM audit_events a JOIN visible USING(target)';
+  if ('offset' in query) {
+    const where = source + ' WHERE TRUE' + (query.target ? ' AND a.target=?' : '') + (query.action ? ' AND a.action=?' : '');
+    const args = [projects, ...(query.target ? [query.target] : []), ...(query.action ? [query.action] : [])];
+    const rows = conn.prepare(scope + ' SELECT a.*' + where + ' ORDER BY a.sequence DESC LIMIT ? OFFSET ?')
+      .all(...args, query.limit, query.offset);
+    const count = conn.prepare(scope + ' SELECT COUNT(*) AS n' + where).get(...args);
+    return { items: rows.map(decodeAuditRow), total: Number(count?.n ?? 0) };
+  }
+  const clause = query.target === undefined ? '' : ' AND a.target=?';
+  const rows = conn.prepare(scope + ' SELECT a.*' + source + ' WHERE a.sequence>?' + clause +
+    ' ORDER BY a.sequence ASC LIMIT ?')
+    .all(projects, query.after, ...(query.target === undefined ? [] : [query.target]), query.limit);
+  return { items: rows.map(decodeAuditRow), total: rows.length };
+}
+
 export function auditRowsForTarget(conn: PgConnection, target: string, limit = 1000): AuditEntry[] {
   const rows = conn
     .prepare('SELECT * FROM audit_events WHERE target=? ORDER BY sequence ASC LIMIT ?')
@@ -148,6 +204,28 @@ export function auditRowsByAction(conn: PgConnection, action: string, limit = 10
     .prepare('SELECT * FROM audit_events WHERE action=? ORDER BY sequence ASC LIMIT ?')
     .all(action, limit) as Array<Record<string, unknown>>;
   return rows.map(decodeAuditRow);
+}
+
+/** 从全量审计中仅加载未补记的撤回，不受首屏条数或已完成记录数影响。 */
+export function pendingWithdrawalRows(conn: PgConnection): AuditEntry[] {
+  return conn.prepare(`SELECT p.* FROM audit_events p
+    WHERE p.action='RELEASE_WITHDRAWAL_WATERMARK_PENDING'
+    AND NOT EXISTS (SELECT 1 FROM audit_events b WHERE b.action='RELEASE_WITHDRAWAL_WATERMARK_BACKFILLED'
+      AND b.details::jsonb->>'pendingSequence'=p.sequence::text)
+    ORDER BY p.sequence`).all().map(decodeAuditRow);
+}
+
+/** 仅统计尚未落水位、尚未明确拒绝、且不在旧补记队列中的未决意图。 */
+export function uncertainWithdrawalCount(conn: PgConnection): number {
+  const row = conn.prepare(`SELECT count(DISTINCT (e.target,e.details::jsonb->>'orgId',e.details::jsonb->>'region')) AS n
+    FROM audit_events e WHERE e.action='RELEASE_WITHDRAWAL_INTENT'
+    AND NOT EXISTS (SELECT 1 FROM release_withdrawals w WHERE w.release_id=e.target
+      AND w.org_id=COALESCE(e.details::jsonb->>'orgId','legacy') AND w.region=COALESCE(e.details::jsonb->>'region',''))
+    AND NOT EXISTS (SELECT 1 FROM audit_events r WHERE r.target=e.target AND (
+      (r.action='RELEASE_WITHDRAWAL_REJECTED' AND r.details::jsonb->>'intentId'=e.details::jsonb->>'intentId')
+      OR (r.action='RELEASE_WITHDRAWAL_WATERMARK_PENDING' AND r.details::jsonb->>'orgId' IS NOT DISTINCT FROM e.details::jsonb->>'orgId'
+      AND r.details::jsonb->>'region' IS NOT DISTINCT FROM e.details::jsonb->>'region')))`).get();
+  return Number(row?.n ?? 0);
 }
 
 // ── 默认发布指针 ────────────────────────────────────────────────────────────
@@ -286,6 +364,14 @@ const withdrawalScope = (orgId: string | undefined, region: string | undefined):
   region ?? '',
 ];
 
+/** 尚无水位行时也锁定同一租户发布键，避免先查无行、撤回提交、再登记送出的空隙。
+ *  只在短事务内获取，不跨知识服务网络请求持锁。 */
+export function lockWithdrawal(conn: PgConnection, orgId: string | undefined, region: string | undefined, releaseId: string): void {
+  const key = JSON.stringify(['withdrawal', ...withdrawalScope(orgId, region), releaseId]);
+  const lock = conn.prepare('SELECT pg_try_advisory_xact_lock(hashtextextended(?,0)) AS held').get(key);
+  if (lock?.held !== true) throw new PlatformError('DELIVERY_RELEASE_BUSY');
+}
+
 /** 发布撤回水位（FAL-10）：撤回时按 (org,region,release) 落一行；重复撤回覆盖时刻与原因，
  *  不产生第二行。跨 org 同 releaseId 各占一行，互不串扰。 */
 export function releaseWithdrawalUpsert(
@@ -297,6 +383,7 @@ export function releaseWithdrawalUpsert(
   reason?: string,
 ): void {
   const [org, reg] = withdrawalScope(orgId, region);
+  lockWithdrawal(conn, orgId, region, releaseId);
   conn
     .prepare(
       'INSERT INTO release_withdrawals(org_id,region,release_id,withdrawn_at,reason) VALUES(?,?,?,?,?) ON CONFLICT (org_id,region,release_id) DO UPDATE SET withdrawn_at=excluded.withdrawn_at, reason=excluded.reason',
@@ -323,8 +410,7 @@ export function releaseWithdrawalGet(
   };
 }
 
-/** 读一条发布撤回水位并锁行（SELECT ... FOR UPDATE）：仅供交付事务内调用，与撤回水位写入
- *  互斥，消除「撤回检查通过后撤回并发提交、交付仍送出」的竞态；无行返回 undefined 不阻断。 */
+/** 仅供交付事务使用。兼容升级前未补记的旧审计，权威响应未明的撤回意图也必须保持阻断。 */
 export function releaseWithdrawalGetForUpdate(
   conn: PgConnection,
   orgId: string | undefined,
@@ -332,10 +418,20 @@ export function releaseWithdrawalGetForUpdate(
   releaseId: string,
 ): ReleaseWithdrawalRecord | undefined {
   const [org, reg] = withdrawalScope(orgId, region);
+  lockWithdrawal(conn, orgId, region, releaseId);
   const row = conn
     .prepare('SELECT release_id, withdrawn_at, reason FROM release_withdrawals WHERE org_id=? AND region=? AND release_id=? FOR UPDATE')
     .get(org, reg, releaseId) as { release_id: string; withdrawn_at: string; reason: string | null } | undefined;
-  if (row === undefined) return undefined;
+  if (row === undefined) {
+    const unresolved = conn.prepare(`SELECT 1 FROM audit_events e
+      WHERE e.target=? AND e.action IN ('RELEASE_WITHDRAWAL_WATERMARK_PENDING','RELEASE_WITHDRAWAL_INTENT')
+      AND COALESCE(e.details::jsonb->>'orgId','legacy')=? AND COALESCE(e.details::jsonb->>'region','')=?
+      AND NOT EXISTS (SELECT 1 FROM audit_events r WHERE r.action='RELEASE_WITHDRAWAL_REJECTED'
+        AND r.target=e.target AND r.details::jsonb->>'intentId'=e.details::jsonb->>'intentId')
+      LIMIT 1`).get(releaseId, org, reg);
+    if (unresolved) throw new PlatformError('DELIVERY_RELEASE_WITHDRAWN', releaseId);
+    return undefined;
+  }
   return {
     releaseId: String(row.release_id),
     withdrawnAt: String(row.withdrawn_at),
@@ -417,6 +513,10 @@ export function approvalGet(
   appId: string,
   appVersion: string,
 ): ReleaseApprovalRecord | undefined {
+  if (historyEnabled(conn)) {
+    const body = currentApproval(conn, 'release', appId, appVersion);
+    return body === undefined ? undefined : decodeApprovalBody(body);
+  }
   const row = conn
     .prepare('SELECT body FROM release_approvals WHERE app_id=? AND app_version=?')
     .get(appId, appVersion) as { body: string } | undefined;
@@ -424,6 +524,7 @@ export function approvalGet(
 }
 
 export function approvalList(conn: PgConnection): ReleaseApprovalRecord[] {
+  if (historyEnabled(conn)) return currentApprovals(conn, 'release').map(decodeApprovalBody);
   return conn
     .prepare('SELECT body FROM release_approvals ORDER BY created_at DESC')
     .all()
@@ -437,6 +538,7 @@ export function approvalPut(
   record: ReleaseApprovalRecord,
   expectedRevision?: number | null,
 ): void {
+  if (historyEnabled(conn)) return appendApproval(conn, record, expectedRevision);
   ensureApprovalRevisionColumn(conn);
   const current = approvalGet(conn, record.appId, record.appVersion);
   if (expectedRevision === undefined) {
@@ -534,6 +636,10 @@ export function approvalPut(
 // ── 模型审批 ────────────────────────────────────────────────────────────────
 
 export function modelApprovalGet(conn: PgConnection, selectionId: string): ModelApprovalRecord | undefined {
+  if (historyEnabled(conn)) {
+    const body = currentApproval(conn, 'model', selectionId);
+    return body === undefined ? undefined : JSON.parse(body) as ModelApprovalRecord;
+  }
   const row = conn.prepare('SELECT body FROM model_approvals WHERE selection_id=?').get(selectionId) as
     | { body: string }
     | undefined;
@@ -541,6 +647,7 @@ export function modelApprovalGet(conn: PgConnection, selectionId: string): Model
 }
 
 export function modelApprovalList(conn: PgConnection): ModelApprovalRecord[] {
+  if (historyEnabled(conn)) return currentApprovals(conn, 'model').map(body => JSON.parse(body) as ModelApprovalRecord);
   return conn
     .prepare('SELECT body FROM model_approvals ORDER BY created_at DESC')
     .all()
@@ -548,6 +655,7 @@ export function modelApprovalList(conn: PgConnection): ModelApprovalRecord[] {
 }
 
 export function modelApprovalPut(conn: PgConnection, record: ModelApprovalRecord): void {
+  if (historyEnabled(conn)) return appendApproval(conn, record);
   conn
     .prepare(
       `INSERT INTO model_approvals(selection_id,approval_id,state,body,created_at,updated_at)
@@ -677,6 +785,8 @@ export function baselineGet(conn: PgConnection, baselineId: string): InputBaseli
 
 /** 某个 Work 的最新基线修订号；没有基线时返回 0（MAX 的 NULL 与 BIGINT 字符串都归一为数字）。 */
 export function baselineLatestRevision(conn: PgConnection, workId: string): number {
+  // append 在建 Run 的事务内分配修订。先锁住同一 Work，使并行岗位看到已提交的公共基线。
+  conn.prepare('SELECT work_id FROM works WHERE work_id=? FOR UPDATE').get(workId);
   const row = conn.prepare('SELECT MAX(revision) AS value FROM input_baselines WHERE work_id=?').get(workId) as
     | { value: unknown }
     | undefined;

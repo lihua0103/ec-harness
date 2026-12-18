@@ -1,0 +1,89 @@
+{
+  "mode": "feature",
+  "areas": [
+    "agent",
+    "knowledge",
+    "plugin",
+    "training",
+    "security",
+    "api",
+    "data"
+  ],
+  "events": [
+    {
+      "id": "inspect",
+      "status": "PASS",
+      "evidence": "E01"
+    },
+    {
+      "id": "scope",
+      "status": "PASS",
+      "evidence": "E02"
+    },
+    {
+      "id": "design",
+      "status": "PASS",
+      "evidence": "E03"
+    },
+    {
+      "id": "cases",
+      "status": "PASS",
+      "evidence": "E04"
+    },
+    {
+      "id": "build:agent",
+      "status": "PASS",
+      "evidence": "E05"
+    },
+    {
+      "id": "build:knowledge",
+      "status": "PASS",
+      "evidence": "E06"
+    },
+    {
+      "id": "build:plugin",
+      "status": "PASS",
+      "evidence": "E07"
+    },
+    {
+      "id": "build:training",
+      "status": "PASS",
+      "evidence": "E08"
+    },
+    {
+      "id": "build:security",
+      "status": "PASS",
+      "evidence": "E09"
+    },
+    {
+      "id": "build:api",
+      "status": "PASS",
+      "evidence": "E10"
+    },
+    {
+      "id": "build:data",
+      "status": "PASS",
+      "evidence": "E11"
+    },
+    {
+      "id": "review",
+      "status": "PASS",
+      "evidence": "E12"
+    },
+    {
+      "id": "standard",
+      "status": "PASS",
+      "evidence": "E13"
+    },
+    {
+      "id": "test",
+      "status": "PASS",
+      "evidence": "E14"
+    },
+    {
+      "id": "ai-eval",
+      "status": "BLOCKED",
+      "evidence": "E15"
+    }
+  ]
+}

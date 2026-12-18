@@ -114,7 +114,7 @@ test('recall_requests RLS：受限角色跨租户不可见，租户事务内可�
     });
     assert.equal(claimed.attempts, 1);
 
-    // ④ 消费拍（回属主连接绕过 RLS，只验证按租户事务推进的编排）：加 org-b 一条，limit=1
+    // ④ 准备两机构记录后重新切换到受限角色，未预设租户也能按授权目录调度。
     // 单拍只消费 org_id 最小的 org-a，org-b 留待下一拍（返回形状不变）。
     store.db.exec('RESET ROLE');
     assert.equal(
@@ -125,17 +125,26 @@ test('recall_requests RLS：受限角色跨租户不可见，租户事务内可�
       store.recallRequestInsert({ orgId: 'org-b', region: 'cn-east', defectDigest: DIGEST_A, impactJson: IMPACT_JSON, excludedCount: 0, createdAt: AT }),
       'ENQUEUED',
     );
+    store.db.exec('SET ROLE ec_control_writer');
+    assert.deepEqual(store.recallRequestDueTenants(10), []);
     const service = new PlatformControlService(join(root, 'service'), null, undefined, { store });
     try {
       assert.deepEqual(service.publishRecallRequests({ actorId: 'service:scheduler', kind: 'service' }, { limit: 1 }), {
         claimed: 1, published: 1, dead: 0,
       });
       // org-a 的第二条已 DONE，org-b 整租户未被本拍触碰。
-      assert.deepEqual(store.recallRequestDueTenants(10), ['org-b']);
+      assert.deepEqual(store.recallRequestDueTenants(10), []);
+      assert.deepEqual(runInTenantTransaction(store, 'org-a', () => store.recallRequestDueTenants(10)), []);
+      assert.deepEqual(runInTenantTransaction(store, 'org-b', () => store.recallRequestDueTenants(10)), ['org-b']);
       // 发布审计保留：RECALL_IMPACT_PUBLISHED 落在本租户消费下。
       const audit = store.auditList(0, 50).items.find((entry) => entry.action === 'RECALL_IMPACT_PUBLISHED');
       assert.ok(audit !== undefined);
       assert.equal((audit?.details as { orgId?: string } | undefined)?.orgId, 'org-a');
+      assert.deepEqual(service.publishRecallRequests({ actorId: 'service:scheduler', kind: 'service' }, { limit: 1 }),
+        { claimed: 1, published: 1, dead: 0 });
+      assert.deepEqual(service.publishRecallRequests({ actorId: 'service:scheduler', kind: 'service' }, { limit: 1 }),
+        { claimed: 0, published: 0, dead: 0 });
+      assert.deepEqual(runInTenantTransaction(store, 'org-b', () => store.recallRequestDueTenants(10)), []);
     } finally {
       // service.close() 会一并关闭注入的 store：此后不再复用存储连接。
       service.close();

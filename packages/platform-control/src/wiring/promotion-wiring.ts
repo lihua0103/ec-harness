@@ -6,6 +6,7 @@ import {
   createRoleEvaluationService,
   type PromotionGate,
   type RoleEvaluationService,
+  type RoleEvaluationServiceDeps,
 } from '../training/role-evaluation-service.js';
 import {
   roleEvaluationRunInsert,
@@ -18,10 +19,11 @@ import {
   roleEvaluationSetUpdate,
 } from '../training/role-evaluation-store.js';
 
-/** 工厂依赖：库连接与时钟；seenCaseIds 与服务的依赖同口径，缺省视为没看过任何用例。 */
+/** 工厂依赖：库连接与时钟；seenCaseIds 与服务的依赖同口径，生产模式缺失时拒绝升档。 */
 export interface PromotionWiringDeps {
   db: PgConnection;
   now(): string;
+  scoreWitness?: RoleEvaluationServiceDeps['scoreWitness'];
   seenCaseIds?(roleId: string, scenarioId: string): readonly string[];
 }
 
@@ -30,10 +32,10 @@ export interface PromotionWiring {
   gate(roleId: string, scenarioId: string): PromotionGate;
 }
 
-/** 创建接线：端口全部落在传入的库连接上，服务只构造一次。 */
-export function createPromotionWiring(deps: PromotionWiringDeps): PromotionWiring {
+// HTTP 评测与宿主直接查晋级门共用同一套读写端口，避免遗漏训练/开发暴露清单。
+export function wireRoleEvaluationService(deps: PromotionWiringDeps): RoleEvaluationService {
   const db = deps.db;
-  const service: RoleEvaluationService = createRoleEvaluationService({
+  return createRoleEvaluationService({
     get: (setId) => roleEvaluationSetGetById(db, setId),
     getByRoleScenario: (roleId, scenarioId) => roleEvaluationSetGetByRoleScenario(db, roleId, scenarioId),
     list: (filter) => roleEvaluationSetList(db, filter),
@@ -42,9 +44,15 @@ export function createPromotionWiring(deps: PromotionWiringDeps): PromotionWirin
     markLocked: (record, expectedRevision) => roleEvaluationSetMarkLocked(db, record, expectedRevision),
     runInsert: (record) => roleEvaluationRunInsert(db, record),
     runListFor: (setId) => roleEvaluationRunListFor(db, setId),
+    ...(deps.scoreWitness !== undefined ? { scoreWitness: deps.scoreWitness } : {}),
     ...(deps.seenCaseIds !== undefined ? { seenCaseIds: deps.seenCaseIds } : {}),
     now: deps.now,
   });
+}
+
+/** 创建接线：端口全部落在传入的库连接上，服务只构造一次。 */
+export function createPromotionWiring(deps: PromotionWiringDeps): PromotionWiring {
+  const service = wireRoleEvaluationService(deps);
   return {
     gate: (roleId, scenarioId) => service.promotionGate(roleId, scenarioId),
   };

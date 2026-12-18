@@ -76,6 +76,10 @@ export function validateArmLocks(locks: ArmProtocolLocks | undefined): ArmProtoc
  *  固定脚本参照臂可选，但一旦声明就与其他臂同样受 ≥20 轮门槛约束。 */
 export function validateArmProtocol(input: ArmProtocolInput): ArmDeclaration[] {
   validateArmLocks(input.locks);
+  if (!Number.isSafeInteger(input.roundsPerArm) || input.roundsPerArm < 1 ||
+      input.arms.some((arm) => !ARM_KINDS.includes(arm.kind) || !arm.armId?.trim() || arm.armId !== arm.armId.trim())) {
+    throw new PlatformError('ARM_COMPARISON_INVALID_PROTOCOL', '联验轮次或臂声明无效');
+  }
   const minimum = Math.max(input.roundsPerArm, MIN_ROUNDS_PER_ARM);
   if (input.arms.length < 2) {
     throw new PlatformError('ARM_COMPARISON_TOO_FEW_ARMS', `至少需要 2 臂，实际 ${String(input.arms.length)} 臂`);
@@ -103,6 +107,10 @@ export function validateArmProtocol(input: ArmProtocolInput): ArmDeclaration[] {
 /** 一轮 Run 的记录：臂标识、QC 缺陷数、人工纠正、token、耗时与是否失败。评分端不把臂标识
  *  带进评分输入，这里只用于事后按臂汇总。 */
 export interface ArmRoundRecord {
+  /** 旧记录仍能作描述统计，但没有独立执行和盲评证据时不能进入对照。 */
+  runId?: string;
+  caseId?: string;
+  receiptId?: string;
   armId: string;
   /** 该轮发现的 QC 缺陷数。 */
   qcDefects: number;
@@ -181,6 +189,75 @@ export interface ArmComparisonReport {
   referenceInAiDenominator: false;
 }
 
+/* 由评分端提供的独立回执。调用方负责从受控评测集和盲评账中读取，禁止用待评输出自证。 */
+export interface ArmEvidence {
+  evaluationSetId: string;
+  locks: ArmProtocolLocks;
+  caseIds: readonly string[];
+  receipts: readonly (Required<ArmRoundRecord> & {
+    evaluationSetId: string;
+    blind: boolean;
+    heldOut: boolean;
+    locks: ArmProtocolLocks;
+  })[];
+}
+
+function validKey(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.trim() === value;
+}
+
+function evaluateRounds(records: readonly ArmRoundRecord[], arms: readonly ArmDeclaration[], evidence: ArmEvidence | undefined) {
+  const blockers = new Set<string>();
+  const accepted: ArmRoundRecord[] = [];
+  if (!evidence || !validKey(evidence.evaluationSetId) || !Array.isArray(evidence.caseIds) || !Array.isArray(evidence.receipts)) {
+    return { accepted, blockers: ['缺少独立评测集或盲评回执'] };
+  }
+  const samples = new Set(evidence.caseIds);
+  if (samples.size !== evidence.caseIds.length || !evidence.caseIds.every(validKey)) {
+    return { accepted, blockers: ['评测集样本标识重复或无效'] };
+  }
+  const receipts = new Map(evidence.receipts.map((row) => [row.receiptId, row]));
+  if (receipts.size !== evidence.receipts.length) {
+    return { accepted, blockers: ['盲评回执重复'] };
+  }
+  const runs = new Set<string>();
+  const used = new Set<string>();
+  const cases = new Map(arms.map((arm) => [arm.armId, new Set<string>()]));
+  for (const row of records) {
+    const arm = cases.get(row.armId);
+    if (!arm) {
+      blockers.add('存在未声明臂');
+      continue;
+    }
+    const { runId, caseId, receiptId } = row;
+    const receipt = receiptId ? receipts.get(receiptId) : undefined;
+    if (!validKey(runId) || !validKey(caseId) || !validKey(receiptId) || !samples.has(caseId) ||
+        !receipt || receipt.blind !== true || receipt.heldOut !== true || receipt.evaluationSetId !== evidence.evaluationSetId ||
+        !ARM_PROTOCOL_LOCK_FIELDS.every((key) => validKey(evidence.locks?.[key]) && receipt.locks?.[key] === evidence.locks[key]) ||
+        receipt.armId !== row.armId || receipt.caseId !== caseId || receipt.runId !== runId ||
+        typeof row.humanCorrected !== 'boolean' || typeof row.failed !== 'boolean' ||
+        receipt.humanCorrected !== row.humanCorrected || receipt.failed !== row.failed ||
+        !(['tokens', 'elapsedMs', 'qcDefects'] as const).every((key) =>
+          Number.isSafeInteger(row[key]) && row[key] >= 0 && receipt[key] === row[key])) {
+      blockers.add('运行、样本、锁定条件或盲评回执不匹配');
+      continue;
+    }
+    if (runs.has(runId) || used.has(receiptId) || arm.has(caseId)) {
+      blockers.add('运行、回执或臂内样本被重复使用');
+      continue;
+    }
+    runs.add(runId);
+    used.add(receiptId);
+    arm.add(caseId);
+    accepted.push(row);
+  }
+  for (const arm of arms) {
+    const actual = cases.get(arm.armId)?.size;
+    if ((actual ?? 0) >= MIN_ROUNDS_PER_ARM && (actual !== samples.size || actual !== arm.rounds)) blockers.add(arm.armId + ' 未按预登记集完整配对');
+  }
+  return { accepted, blockers: [...blockers] };
+}
+
 /** 按臂分组汇总并给出结论：AI 臂与参照臂分开算，参照臂样本绝不并进 AI 臂分母。
  *
  *  @param input arms：协议声明的臂（决定某条记录属于 AI 臂还是参照臂）；
@@ -189,13 +266,15 @@ export interface ArmComparisonReport {
 export function buildArmComparisonReport(input: {
   arms: readonly ArmDeclaration[];
   records: readonly ArmRoundRecord[];
+  evidence?: ArmEvidence;
   roundsPerArm: number;
 }): ArmComparisonReport {
   const minimum = Math.max(input.roundsPerArm, MIN_ROUNDS_PER_ARM);
   const aiIds = input.arms.filter((arm) => (AI_ARM_KINDS as readonly string[]).includes(arm.kind)).map((arm) => arm.armId);
   const referenceIds = input.arms.filter((arm) => arm.kind === FIXED_SCRIPT_ARM_KIND).map((arm) => arm.armId);
-  const aiArms = summarizeArms(input.records.filter((record) => aiIds.includes(record.armId)));
-  const referenceArms = summarizeArms(input.records.filter((record) => referenceIds.includes(record.armId)));
+  const result = evaluateRounds(input.records, input.arms, input.evidence);
+  const aiArms = summarizeArms(result.accepted.filter((record) => aiIds.includes(record.armId)));
+  const referenceArms = summarizeArms(result.accepted.filter((record) => referenceIds.includes(record.armId)));
 
   const blockers: string[] = [];
   for (const armId of aiIds) {
@@ -215,6 +294,12 @@ export function buildArmComparisonReport(input: {
       blockers.push(`${armId} 参照臂样本 ${String(summary.samples)} 低于 ${String(minimum)}，不得宣称改善`);
     }
   }
+  try {
+    validateArmProtocol({ ...input, arms: [...input.arms], locks: validateArmLocks(input.evidence?.locks) });
+  } catch {
+    blockers.push('协议、锁定条件或 AI 臂声明不完整');
+  }
+  blockers.push(...result.blockers);
   return {
     aiArms,
     referenceArms,

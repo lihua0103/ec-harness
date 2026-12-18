@@ -4,6 +4,7 @@ import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import {
   acceptPage,
@@ -42,7 +43,7 @@ import {
 } from './knowledge-seeds.js';
 import { canonical } from '@ec-clinical/platform-knowledge/schema';
 import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
-import type {} from '@ec-clinical/platform-knowledge/cordis';
+import { isClinicalConsumer, searchPluginPinned } from '@ec-clinical/platform-knowledge/cordis';
 import { participantsAcceptanceSuite } from './knowledge-validators.js';
 
 export const name = 'ec-clinical-dm-participants';
@@ -75,8 +76,13 @@ const SKILL = `# dm-participants 参与者档案图表
 
 interface PtStore {
   imported: ImportedParticipants | null;
+  importing?: object;
   bundle: Bundle | null;
   live: RenderModel | null;
+  paired?: PairResult[];
+  verifying?: object;
+  verified?: { bundle: Bundle; pairs: PairResult[]; path: string; content: string };
+
   builtMode: 'fixture' | 'imported' | null;
   /** 渲染进页面的数据通道产出（participants + 策展 + 来源）；pt_viz_build 时生成。 */
   page: PtPageData | null;
@@ -91,6 +97,16 @@ function parseJson<T>(text: string, code: string): T {
     // D2: never echo raw input — detail carries only a deterministic length, matching VizError's no-raw-values contract.
     throw new VizError(code, `invalid JSON (length=${text.length})`);
   }
+}
+
+// 仅接受同一会话、本次构建、由配对工具逐图算出的完整结论。外部自报的 match 不构成验收。
+function matchedPairs(store: PtStore, pairs: PairResult[]): boolean {
+  return Boolean(store.paired && Array.isArray(pairs) && pairs.length === PT_CHART_IDS.length &&
+    new Set(pairs.map(pair => pair?.designRef)).size === PT_CHART_IDS.length &&
+    pairs.every((pair, i) => pair?.specId === PT_CHART_IDS[i] && pair.renderRef === PT_CHART_IDS[i] &&
+      typeof pair.designRef === 'string' && pair.designRef.trim() !== '' && pair.verdict === 'match' &&
+      Array.isArray(pair.knownDiffs) && pair.knownDiffs.length === 0) &&
+    canonical(pairs) === canonical(store.paired));
 }
 
 /** Interactive capture accepts the six safe abstraction fields, the idempotency key and the source case/project scope. */
@@ -230,30 +246,36 @@ export function apply(ctx: Context): void {
 
   // 平台知识沉淀接线：贡献分类、幂等导入种子；种子问题只降级知识检索，不阻断插件装配。
   const knowledge = ctx.clinicalKnowledge;
-  const unregisterContribution = knowledge.registerContribution(ptKnowledgeContribution);
-  ctx.effect(() => unregisterContribution);
-  // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
-  ctx.effect(() =>
-    knowledge.registerAgentManifest(
-      JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
-    ),
-  );
-  // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
-  // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
-  // builds its own checker. Without an installed checker importSeeds fails closed
-  // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
-  // plus ordinary tools keep working.
-  let ptSeedState: { version: string; result: unknown } | { version: string; error: string };
-  try {
-    ptSeedState = { version: PT_SEED_VERSION, result: knowledge.importSeeds(PT_PLUGIN_ID, PT_SEED_VERSION, ptSeeds) };
-  } catch (error) {
-    ptSeedState = { version: PT_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+  const consumer = isClinicalConsumer(knowledge, PT_PLUGIN_ID);
+  const productionCapture = process.env.NODE_ENV === 'production';
+  let ptSeedState: { version: string; result: unknown } | { version: string; error: string } | { version: string; status: 'NOT_APPLICABLE' };
+  if (consumer) {
+    ptSeedState = { version: PT_SEED_VERSION, status: 'NOT_APPLICABLE' };
+  } else {
+    const unregisterContribution = knowledge.registerContribution(ptKnowledgeContribution);
+    ctx.effect(() => unregisterContribution);
+    // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
+    ctx.effect(() =>
+      knowledge.registerAgentManifest(
+        JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
+      ),
+    );
+    // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
+    // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
+    // builds its own checker. Without an installed checker importSeeds fails closed
+    // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
+    // plus ordinary tools keep working.
+    try {
+      ptSeedState = { version: PT_SEED_VERSION, result: knowledge.importSeeds(PT_PLUGIN_ID, PT_SEED_VERSION, ptSeeds) };
+    } catch (error) {
+      ptSeedState = { version: PT_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+    }
+    // Activation requires an installed suite; model JSON cannot register or replace validators.
+    // Degraded knowledge surfaces without a validator registry keep the plugin mounted; the
+    // validate tool then fails closed (KNOWLEDGE_VALIDATOR_NOT_REGISTERED) instead of running.
+    if (typeof knowledge.registerValidator === 'function')
+      ctx.effect(() => knowledge.registerValidator(PT_PLUGIN_ID, participantsAcceptanceSuite));
   }
-  // Activation requires an installed suite; model JSON cannot register or replace validators.
-  // Degraded knowledge surfaces without a validator registry keep the plugin mounted; the
-  // validate tool then fails closed (KNOWLEDGE_VALIDATOR_NOT_REGISTERED) instead of running.
-  if (typeof knowledge.registerValidator === 'function')
-    ctx.effect(() => knowledge.registerValidator(PT_PLUGIN_ID, participantsAcceptanceSuite));
   ctx.tools.register(
     defineTool({
       name: 'pt_viz_methods',
@@ -265,7 +287,7 @@ export function apply(ctx: Context): void {
       },
       output,
       async execute(args) {
-        return run(() => {
+        return run(async () => {
           const context = { pluginId: PT_PLUGIN_ID };
           const topics = PT_TOPIC_MAP[args.topic as keyof typeof PT_TOPIC_MAP];
           // H02-05/REG-06：受管消费必须 runId。省略/空白一律结构化拒绝（retrieval=NONE），不回落活库——
@@ -288,7 +310,7 @@ export function apply(ctx: Context): void {
               retrieval: 'PINNED_SNAPSHOT',
               seedVersion: PT_SEED_VERSION,
               seedImport: ptSeedState,
-              ...knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
+              ...await searchPluginPinned(ctx, context, runId, { states: ['ACTIVE'], topics, limit: 100 }),
               notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
             };
           } catch (error) {
@@ -309,125 +331,130 @@ export function apply(ctx: Context): void {
       },
     }),
   );
-  ctx.tools.register(
-    defineTool({
-      name: 'pt_viz_knowledge_capture',
-      description:
-        '把学习个案（PENDING）提炼的参与者档案方法沉淀为 CANDIDATE（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
-        + '只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），正文去项目化，不接受项目代号/来源/原文/运行标识。'
-        + '无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
-      parameters: {
-        sourceCaseId: { ...required, description: '来源学习个案 ID（必须处于 PENDING）。' },
-        projectId: { ...required, description: '当前项目 ID（须与运行绑定一致）。' },
-        schemaVersion: { type: 'number', required: true, description: '固定 1。' },
-        idempotencyKey: { ...required, description: 'UUIDv4 幂等键。' },
-        applicability: { type: 'array', items: { type: 'string' }, required: true, description: '适用条件 1–16 条。' },
-        method: { ...required, description: '去项目化的通用方法，≤4096 字符。' },
-        validationStrategy: { ...required, description: '可复现的窄验证声明，≤512 字符。' },
-        limitations: { type: 'array', items: { type: 'string' }, required: true, description: '不适用边界 1–16 条。' },
-        syntheticCases: {
-          type: 'array',
-          required: true,
-          description: '至少一个合成案例 {input,expected}。',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+  if (!consumer) {
+    ctx.tools.register(
+      defineTool({
+        name: 'pt_viz_knowledge_capture',
+        description:
+          '把学习个案（PENDING）提炼的参与者档案方法沉淀为 CANDIDATE（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
+          + '只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），正文去项目化，不接受项目代号/来源/原文/运行标识。'
+          + '无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
+        parameters: {
+          sourceCaseId: { ...required, description: '来源学习个案 ID（必须处于 PENDING）。' },
+          projectId: { ...required, description: '当前项目 ID（须与运行绑定一致）。' },
+          schemaVersion: { type: 'number', required: true, description: '固定 1。' },
+          idempotencyKey: { ...required, description: 'UUIDv4 幂等键。' },
+          applicability: { type: 'array', items: { type: 'string' }, required: true, description: '适用条件 1–16 条。' },
+          method: { ...required, description: '去项目化的通用方法，≤4096 字符。' },
+          validationStrategy: { ...required, description: '可复现的窄验证声明，≤512 字符。' },
+          limitations: { type: 'array', items: { type: 'string' }, required: true, description: '不适用边界 1–16 条。' },
+          syntheticCases: {
+            type: 'array',
+            required: true,
+            description: '至少一个合成案例 {input,expected}。',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { input: { type: 'string' }, expected: { type: 'string' } },
+            },
+          },
+          version: { ...required, description: '语义化版本 x.y.z。' },
+        },
+        output,
+        async execute(args) {
+          // 原生 ToolExecution 没有企业主体与项目委托，拒绝从模型参数拼接租户。
+          if (productionCapture) return { ok: false, code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
+            detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。' };
+          return run(() => knowledge.captureSafeAbstract(
+            { pluginId: PT_PLUGIN_ID, projectId: (args as SafeCaptureArgs).projectId },
+            safeCaptureInput(args as SafeCaptureArgs),
+          ));
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'pt_viz_knowledge_events',
+        description: '读取某条知识的捕获/验证/激活学习事件。',
+        parameters: { knowledgeId: { ...required }, limit: { type: 'number' } },
+        output,
+        async execute(args) {
+          return run(() =>
+            knowledge.events({ pluginId: PT_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
+          );
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'pt_viz_knowledge_validate',
+        description:
+          '对 CANDIDATE 方法知识做技术自检：逐例运行本插件已注册验收套件（dm-participants.acceptance-suite 的固定正/反/边界用例），'
+          + '只回报逐例结果、套件覆盖绑定状态与测试是否全过。本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
+          + '不接受模型自带用例——validatorId 只能选已注册套件，caseIds 只能选该套件内的用例 ID，套件外用例一律拒绝。',
+        parameters: {
+          knowledgeId: { ...required, description: '知识 ID（须为本插件可见的 CANDIDATE）。' },
+          revision: { type: 'number', required: true, description: '知识修订号。' },
+          validatorId: { ...required, description: '已注册验证器 ID；只接受本插件已安装套件，未注册目标拒绝。' },
+          caseIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选：只跑该套件内的这些用例 ID；出现套件外用例一律拒绝，不运行任何用例。',
           },
         },
-        version: { ...required, description: '语义化版本 x.y.z。' },
-      },
-      output,
-      async execute(args) {
-        return run(() => knowledge.captureSafeAbstract(
-          { pluginId: PT_PLUGIN_ID, projectId: (args as SafeCaptureArgs).projectId },
-          safeCaptureInput(args as SafeCaptureArgs),
-        ));
-      },
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'pt_viz_knowledge_events',
-      description: '读取某条知识的捕获/验证/激活学习事件。',
-      parameters: { knowledgeId: { ...required }, limit: { type: 'number' } },
-      output,
-      async execute(args) {
-        return run(() =>
-          knowledge.events({ pluginId: PT_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
-        );
-      },
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'pt_viz_knowledge_validate',
-      description:
-        '对 CANDIDATE 方法知识做技术自检：逐例运行本插件已注册验收套件（dm-participants.acceptance-suite 的固定正/反/边界用例），'
-        + '只回报逐例结果、套件覆盖绑定状态与测试是否全过。本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
-        + '不接受模型自带用例——validatorId 只能选已注册套件，caseIds 只能选该套件内的用例 ID，套件外用例一律拒绝。',
-      parameters: {
-        knowledgeId: { ...required, description: '知识 ID（须为本插件可见的 CANDIDATE）。' },
-        revision: { type: 'number', required: true, description: '知识修订号。' },
-        validatorId: { ...required, description: '已注册验证器 ID；只接受本插件已安装套件，未注册目标拒绝。' },
-        caseIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: '可选：只跑该套件内的这些用例 ID；出现套件外用例一律拒绝，不运行任何用例。',
-        },
-      },
-      output,
-      async execute(args) {
-        return run(async () => {
-          // 服务端只认已注册套件：目标声明必须命中安装面，用例只能来自套件固定代码。
-          if (args.validatorId !== participantsAcceptanceSuite.id || !knowledge.validatorIds(PT_PLUGIN_ID).includes(participantsAcceptanceSuite.id))
-            throw new VizError('KNOWLEDGE_VALIDATOR_NOT_REGISTERED', `本插件只安装了 ${participantsAcceptanceSuite.id}`);
-          const suiteCaseIds = participantsAcceptanceSuite.cases.map((testCase) => testCase.id);
-          const selected = args.caseIds ?? suiteCaseIds;
-          if (!selected.length || selected.some((caseId) => !suiteCaseIds.includes(caseId)))
-            throw new VizError('KNOWLEDGE_CASES_FOREIGN', '用例必须来自已注册套件；不接受模型自带用例。');
-          let record;
-          try {
-            record = knowledge.get({ pluginId: PT_PLUGIN_ID }, args.knowledgeId, args.revision);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : '';
-            if (message.startsWith('KNOWLEDGE_'))
-              throw new VizError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
-            throw error;
-          }
-          // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
-          if (record.state !== 'CANDIDATE')
-            throw new VizError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
-          const cases = participantsAcceptanceSuite.cases.filter((testCase) => selected.includes(testCase.id));
-          const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
-          for (const testCase of cases) {
+        output,
+        async execute(args) {
+          return run(async () => {
+            // 服务端只认已注册套件：目标声明必须命中安装面，用例只能来自套件固定代码。
+            if (args.validatorId !== participantsAcceptanceSuite.id || !knowledge.validatorIds(PT_PLUGIN_ID).includes(participantsAcceptanceSuite.id))
+              throw new VizError('KNOWLEDGE_VALIDATOR_NOT_REGISTERED', `本插件只安装了 ${participantsAcceptanceSuite.id}`);
+            const suiteCaseIds = participantsAcceptanceSuite.cases.map((testCase) => testCase.id);
+            const selected = args.caseIds ?? suiteCaseIds;
+            if (!selected.length || selected.some((caseId) => !suiteCaseIds.includes(caseId)))
+              throw new VizError('KNOWLEDGE_CASES_FOREIGN', '用例必须来自已注册套件；不接受模型自带用例。');
+            let record;
             try {
-              // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
-              const actual = await participantsAcceptanceSuite.execute(structuredClone(record), structuredClone(testCase));
-              results.push({ id: testCase.id, group: testCase.group, passed: canonical(actual) === canonical(testCase.expected) });
-            } catch {
-              results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
+              record = knowledge.get({ pluginId: PT_PLUGIN_ID }, args.knowledgeId, args.revision);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : '';
+              if (message.startsWith('KNOWLEDGE_'))
+                throw new VizError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
+              throw error;
             }
-          }
-          const testsPassed = results.every((result) => result.passed);
-          const coverageBound =
-            participantsAcceptanceSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
-          return {
-            ok: true,
-            knowledgeId: args.knowledgeId,
-            revision: args.revision,
-            validatorId: participantsAcceptanceSuite.id,
-            validatorVersion: participantsAcceptanceSuite.version,
-            results,
-            testsPassed,
-            coverageBound,
-            activation: 'NOT_ATTEMPTED',
-            note: '技术自检：只运行已注册套件用例，不激活、不写回执。激活走操作者侧证据验收或验证者通道。',
-          };
-        });
-      },
-    }),
-  );
+            // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
+            if (record.state !== 'CANDIDATE')
+              throw new VizError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
+            const cases = participantsAcceptanceSuite.cases.filter((testCase) => selected.includes(testCase.id));
+            const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
+            for (const testCase of cases) {
+              try {
+                // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
+                const actual = await participantsAcceptanceSuite.execute(structuredClone(record), structuredClone(testCase));
+                results.push({ id: testCase.id, group: testCase.group, passed: canonical(actual) === canonical(testCase.expected) });
+              } catch {
+                results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
+              }
+            }
+            const testsPassed = results.every((result) => result.passed);
+            const coverageBound =
+              participantsAcceptanceSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
+            return {
+              ok: true,
+              knowledgeId: args.knowledgeId,
+              revision: args.revision,
+              validatorId: participantsAcceptanceSuite.id,
+              validatorVersion: participantsAcceptanceSuite.version,
+              results,
+              testsPassed,
+              coverageBound,
+              activation: 'NOT_ATTEMPTED',
+              note: '技术自检：只运行已注册套件用例，不激活、不写回执。激活走操作者侧证据验收或验证者通道。',
+            };
+          });
+        },
+      }),
+    );
+  }
 
   ctx.tools.register(
     defineTool({
@@ -467,9 +494,13 @@ export function apply(ctx: Context): void {
       output: ptImportOutput,
       async execute(args, exec) {
         return run<PtDatasetResult>(async () => {
-          const imported = await importParticipantsWorkbook(args.path);
           const store = storeOf(exec);
-          store.imported = imported;
+          // 先清空，拒绝新文件时旧批次不得继续作为本轮输入。后一次导入优先。
+          const importing = {};
+          Object.assign(store, newStore(), { importing, paired: undefined, verified: undefined, verifying: undefined });
+          const imported = await importParticipantsWorkbook(args.path);
+          if (store.importing !== importing) throw new VizError('IMPORT_SUPERSEDED');
+          Object.assign(store, newStore(), { imported, importing: undefined, paired: undefined, verified: undefined, verifying: undefined });
           return {
             ok: true,
             participants: imported.participants.length,
@@ -563,6 +594,8 @@ export function apply(ctx: Context): void {
           const participants: Participant[] = pageData.participants;
           const bundle = buildPtBundle({ M: models, P: participants });
           const live = buildPtLiveModel({ M: models, P: participants });
+          store.paired = undefined;
+          store.verified = undefined;
           store.bundle = bundle;
           store.live = live;
           store.builtMode = mode;
@@ -661,8 +694,12 @@ export function apply(ctx: Context): void {
         return run(() => {
           const store = storeOf(exec);
           if (!store.live) throw new VizError('BUILD_REQUIRED', 'run pt_viz_build first');
+          store.paired = undefined;
+          store.verified = undefined;
           const design = parseJson<DesignChart[]>(args.designJson, 'DESIGN_JSON_INVALID');
+          if (!Array.isArray(design)) throw new VizError('DESIGN_JSON_INVALID');
           const result = pairDesignCharts(design, store.live);
+          store.paired = structuredClone(result.pairs);
           return {
             ok: true,
             pageId: PAGE_ID,
@@ -694,9 +731,22 @@ export function apply(ctx: Context): void {
         return run(async () => {
           const store = storeOf(exec);
           if (!store.bundle) throw new VizError('BUILD_REQUIRED', 'run pt_viz_build first');
+          store.verified = undefined;
+          const verifying = store.verifying = {};
+          const bundle = store.bundle;
+          const paired = store.paired;
           const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : [];
-          const record = acceptPage(store.bundle, pairs);
-          const path = await writeArtifact(artifactExecutionOf(exec), 'acceptance.json', JSON.stringify(record, null, 2), { signal: exec?.signal });
+          if (!Array.isArray(pairs) || pairs.some(pair => !pair || typeof pair !== 'object')) throw new VizError('PAIRS_JSON_INVALID');
+          const record = acceptPage(bundle, pairs);
+          if (!matchedPairs(store, pairs)) {
+            record.structure.errors.push('DELIVERY_ACCEPTANCE_REQUIRED');
+            record.result = 'fail';
+          }
+          const content = JSON.stringify(record, null, 2);
+          const path = await writeArtifact(artifactExecutionOf(exec), 'acceptance.json', content, { signal: exec?.signal });
+          if (record.result === 'pass' && paired && store.bundle === bundle && store.paired === paired && store.verifying === verifying) {
+            store.verified = { bundle, pairs: paired, path, content };
+          }
           return { ok: true, path, ...record };
         });
       },
@@ -715,12 +765,18 @@ export function apply(ctx: Context): void {
         return run(async () => {
           const store = storeOf(exec);
           if (!store.bundle || !store.page) throw new VizError('BUILD_REQUIRED', 'run pt_viz_build first');
-          const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : [];
+          const report = store.verified;
           const bundle = store.bundle;
           const page = store.page;
+          if (!report || report.bundle !== bundle || report.pairs !== store.paired) throw new VizError('DELIVERY_ACCEPTANCE_REQUIRED');
+          const pairs = args.pairsJson ? parseJson<PairResult[]>(args.pairsJson, 'PAIRS_JSON_INVALID') : report.pairs;
+          if (!matchedPairs(store, pairs)) throw new VizError('DELIVERY_ACCEPTANCE_REQUIRED');
+          const persisted = await readFile(report.path, 'utf8').catch(() => undefined);
+          if (persisted !== report.content || store.verified !== report) throw new VizError('DELIVERY_ACCEPTANCE_REQUIRED');
           const execution = artifactExecutionOf(exec);
           exec?.signal.throwIfAborted();
           const html = await renderParticipantsPage({ data: page });
+          if (store.verified !== report) throw new VizError('DELIVERY_ACCEPTANCE_REQUIRED');
           const result = await sealDelivery(root, bundle, pairs, undefined, {
             primaryPage: { name: 'participants.html', content: html },
             execution, signal: exec?.signal,

@@ -1,8 +1,9 @@
 /** 场景匹配（架构 §4.6）：声明优先，其次按应用×输入工件类型，最后落应用默认场景；
  *  每一步降级都带标注，不伪装成精确匹配。 */
+import { PlatformError } from '../registry.js';
 import { formationForScenario, isFormationId, type FormationId } from './formations.js';
 import type { ScenarioRegistry } from './scenario-registry.js';
-import type { Scenario } from './scenario-schema.js';
+import { SCENARIO_ID, type Scenario } from './scenario-schema.js';
 
 export type ScenarioMatchKind = 'declared' | 'matched' | 'default';
 
@@ -34,37 +35,44 @@ export interface RunScenarioFact {
 
 export type ScenarioRegistryView = Pick<ScenarioRegistry, 'has' | 'get' | 'list'>;
 
-/** 场景匹配：声明的场景优先；其次按应用与输入工件类型命中（工件类型有交集即命中，
- *  多个命中取登记序第一个，声明 ID 才能精确区分）；都没有时用应用默认场景（match='default'
- *  并标注 SCENARIO_FALLBACK_DEFAULT）；连默认也没有 → scenario=null、formation='single-direct'
- *  并标注 SCENARIO_FALLBACK_APP_DEFAULT。 */
+/** 两个目录共用的 SCN-04 判定。输入为各自有效版本的投影，不读取提示词、正文或用户岗位。
+ * 同一工件可以是制作结果也可以是复跑输入。多个候选不得按登记顺序、默认场景或分值猜测。 */
+export function selectScenario<T>(
+  entries: readonly { id: string; apps: readonly string[]; artifacts: readonly string[]; value: T }[],
+  criteria: ScenarioMatchCriteria,
+  formationOf: (scenario: T) => FormationId,
+): { scenario: T | null; match: ScenarioMatchKind; formation: FormationId; annotation?: string } {
+  const applicable = entries.filter(entry => entry.apps.includes(criteria.appId));
+  const declared = criteria.declaredScenarioId;
+  if (declared !== undefined) {
+    const row = applicable.find(entry => entry.id === declared);
+    if (!row) throw new PlatformError('SCENARIO_INVALID', '声明场景不存在、已退役或不适用于当前应用');
+    return { scenario: row.value, match: 'declared', formation: formationOf(row.value) };
+  }
+  const fallback = applicable.find(entry => entry.id === criteria.appDefaultScenarioId);
+  if (criteria.appDefaultScenarioId !== undefined && !fallback) {
+    throw new PlatformError('APP_SCENARIO_UNKNOWN', '默认场景不存在、已退役或不适用于当前应用');
+  }
+  const artifacts = new Set(criteria.inputArtifactTypes);
+  const hits = applicable.filter(entry => entry.artifacts.some(artifact => artifacts.has(artifact)));
+  if (hits.length > 1) {
+    throw new PlatformError('SCENARIO_CLARIFICATION_REQUIRED', '输入工件匹配多个场景，请明确指定当前应用的场景');
+  }
+  if (hits.length === 1) {
+    const scenario = hits[0]!.value;
+    return { scenario, match: 'matched', formation: formationOf(scenario) };
+  }
+  if (fallback) {
+    return { scenario: fallback.value, match: 'default', formation: formationOf(fallback.value),
+      annotation: 'SCENARIO_FALLBACK_DEFAULT' };
+  }
+  return { scenario: null, match: 'default', formation: 'single-direct', annotation: 'SCENARIO_FALLBACK_APP_DEFAULT' };
+}
+
 export function matchScenario(registry: ScenarioRegistryView, criteria: ScenarioMatchCriteria): ScenarioMatchResult {
-  if (criteria.declaredScenarioId !== undefined && registry.has(criteria.declaredScenarioId)) {
-    const scenario = registry.get(criteria.declaredScenarioId);
-    return { scenario, match: 'declared', formation: formationForScenario(scenario) };
-  }
-  const matched = registry
-    .list()
-    .find((scenario) => scenario.apps.includes(criteria.appId)
-      && scenario.inputArtifacts.some((artifact) => criteria.inputArtifactTypes.includes(artifact)));
-  if (matched) {
-    return { scenario: matched, match: 'matched', formation: formationForScenario(matched) };
-  }
-  if (criteria.appDefaultScenarioId !== undefined && registry.has(criteria.appDefaultScenarioId)) {
-    const scenario = registry.get(criteria.appDefaultScenarioId);
-    return {
-      scenario,
-      match: 'default',
-      formation: formationForScenario(scenario),
-      annotation: 'SCENARIO_FALLBACK_DEFAULT',
-    };
-  }
-  return {
-    scenario: null,
-    match: 'default',
-    formation: 'single-direct',
-    annotation: 'SCENARIO_FALLBACK_APP_DEFAULT',
-  };
+  return selectScenario(registry.list().map(value => ({
+    id: value.id, apps: value.apps, artifacts: value.inputArtifacts, value,
+  })), criteria, formationForScenario);
 }
 
 /** 匹配结论 → Run 记录上的封闭事实；没有场景时 id 如实记 null，不虚构。 */
@@ -75,27 +83,34 @@ export const toRunScenarioFact = (resolution: ScenarioMatchResult): RunScenarioF
   ...(resolution.annotation !== undefined ? { annotation: resolution.annotation } : {}),
 });
 
-/** 读 Run 记录体上的场景事实（RunRecord 类型未声明该扩展键；记录体携带，未注入场景注册表的
- *  Run 如实返回 undefined）。形状不符一律 undefined，不猜测。 */
-export const runScenarioOf = (run: unknown): RunScenarioFact | undefined => {
-  if (run === null || typeof run !== 'object') return undefined;
-  if (!('scenario' in run)) return undefined;
-  const fact: unknown = run.scenario;
-  if (fact === null || typeof fact !== 'object') return undefined;
-  if (!('id' in fact) || !('formation' in fact) || !('match' in fact)) return undefined;
+/** 缺省仅用于历史 Run。已落库的无场景必须符合 selectScenario 的回退形状。 */
+export type ScenarioRead =
+  | { state: 'ABSENT' | 'INVALID'; fact?: undefined }
+  | { state: 'NONE' | 'BOUND'; fact: RunScenarioFact };
+
+export function inspectRunScenario(run: unknown): ScenarioRead {
+  const invalid = { state: 'INVALID' } as const;
+  if (!run || typeof run !== 'object') return invalid;
+  const binding = 'knowledge' in run ? run.knowledge : undefined;
+  const frozen = binding && typeof binding === 'object' && 'scenario' in binding ? binding.scenario : undefined;
+  if (!('scenario' in run)) return frozen === undefined ? { state: 'ABSENT' } : invalid;
+  const fact = run.scenario;
+  if (!fact || typeof fact !== 'object' || Array.isArray(fact) ||
+      !('id' in fact) || !('formation' in fact) || !('match' in fact) ||
+      Object.keys(fact).some(key => !['id', 'formation', 'match', 'annotation'].includes(key))) return invalid;
   const { id, formation, match } = fact;
-  if (id !== null && typeof id !== 'string') return undefined;
-  if (!isFormationId(formation)) return undefined;
-  if (match !== 'declared' && match !== 'matched' && match !== 'default') return undefined;
-  let annotation: string | undefined;
-  if ('annotation' in fact) {
-    if (typeof fact.annotation !== 'string') return undefined;
-    annotation = fact.annotation;
-  }
+  if (frozen !== undefined && frozen !== id) return invalid;
+  if (!isFormationId(formation) || (match !== 'declared' && match !== 'matched' && match !== 'default')) return invalid;
+  if (id !== null && (typeof id !== 'string' || !SCENARIO_ID.test(id))) return invalid;
+  if (id === null && (match !== 'default' || formation !== 'single-direct')) return invalid;
+  const annotation = 'annotation' in fact ? fact.annotation : undefined;
+  const expected = id === null ? 'SCENARIO_FALLBACK_APP_DEFAULT' : 'SCENARIO_FALLBACK_DEFAULT';
+  if (annotation !== undefined && (match !== 'default' || annotation !== expected)) return invalid;
   return {
-    id,
-    formation,
-    match,
-    ...(annotation !== undefined ? { annotation } : {}),
+    state: id === null ? 'NONE' : 'BOUND',
+    fact: { id, formation, match, ...(annotation === undefined ? {} : { annotation: expected }) },
   };
-};
+}
+
+/** 兼容只读展示。授权、判定和学习入口使用 inspectRunScenario 区分损坏和缺省。 */
+export const runScenarioOf = (run: unknown): RunScenarioFact | undefined => inspectRunScenario(run).fact;

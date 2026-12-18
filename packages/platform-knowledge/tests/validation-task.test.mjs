@@ -80,6 +80,13 @@ test('capture enqueues exactly one task and drain activates the candidate', asyn
   const done = service.validationTasks(operator);
   assert.equal(done[0].state, 'COMPLETED');
   assert.equal(done[0].outcome, 'ACTIVATED');
+  const row = service.reviewCandidates({ ...context, ...operator }, context)[0];
+  assert.equal(row.validation.outcome, 'PASSED');
+  assert.equal(row.validation.source, 'cross-process');
+  assert.equal(row.validation.requestId, row.receipts[0].requestId);
+  assert.equal(row.validation.receiptDigest, row.receipts[0].receiptDigest);
+  assert.equal(row.validation.candidateDigest, row.contentDigest);
+  assert.equal(row.validation.scope, 'CONTENT_CLAIMS');
 });
 
 test('without an installed validator factory no task is enqueued and the candidate stays CANDIDATE', async (t) => {

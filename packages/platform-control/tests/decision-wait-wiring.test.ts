@@ -289,10 +289,10 @@ test('全局停止激活：pumpFormations 不派新步', async () => {
   loadBuiltinScenarios(registry);
   const ctx = await setup({ scenarios: registry });
   try {
-    ctx.service.registerApp(withDescriptor(draft('wait-formation'), { defaultScenario: 'dvp.produce' }), operator);
-    ctx.service.setDefaultRelease('wait-formation', '1.0.0', { expectedRevision: null }, operator);
+    ctx.service.registerApp(withDescriptor(draft('ec.dvp'), { defaultScenario: 'dvp.produce' }), operator);
+    ctx.service.setDefaultRelease('ec.dvp', '1.0.0', { expectedRevision: null }, operator);
     const work = ctx.service.createWork({
-      projectId: 'SYN-001', appId: 'wait-formation', appVersion: '1.0.0', title: '停止期间队形',
+      projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: '停止期间队形',
     }, operator);
     ctx.service.setFormationEnabled(true);
     ctx.service.startWorkFormation(work.workId, {}, operator);

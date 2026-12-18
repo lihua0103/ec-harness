@@ -132,10 +132,11 @@ test('快照与学习个案按租户隔离；投影投递幂等、开案按租�
     assert.equal(first.duplicate, false);
     const replay = service.captureFromProjection(context(), { event: projectionEvent, disposition: 'PENDING_ANALYSIS' });
     assert.equal(replay.duplicate, true);
-    // 另一组织投递同一事件：台账键在事件不在租户，重复投递返回原结局且不再开案
-    //（真实投递来自控制面，一个运行事件只归属一个租户）。
-    const crossTenant = service.captureFromProjection(context({ orgId: 'other' }), { event: projectionEvent, disposition: 'PENDING_ANALYSIS' });
-    assert.equal(crossTenant.duplicate, true);
+    // 旧事件仍用全局三元键，但跨机构重放不能读取其他机构的原回执或重复开案。
+    assert.throws(() => service.captureFromProjection(context({ orgId: 'other' }), {
+      event: projectionEvent, disposition: 'PENDING_ANALYSIS',
+    }), /LEARNING_CASE_EVENT_CONFLICT/);
+    assert.deepEqual(service.listProjections(context({ orgId: 'other' })), []);
     assert.equal(service.listProjections(context()).length, 1, '同一事件只有一条台账行');
     assert.equal(service.projectionMetrics(context()).delivered, 1);
     assert.equal(service.learningCases(context({ orgId: 'other' })).filter((c) => c.hypothesisKey === 'PENDING_ANALYSIS').length, 0,

@@ -2,6 +2,7 @@
  *  从 KnowledgeService 抽出的内聚簇：记录/列举反馈、提出/列举/关闭再验证请求。
  *  依赖 KnowledgeStore + 少量服务回调（get/visible/ensureLearningEnabled/autoRecallThreshold）以 deps 注入，
  *  避免回传 service 实例；类方法委托到此处，行为不变。 */
+import { reviewEvidence } from './review-evidence.js';
 import { randomUUID } from 'node:crypto';
 import type { KnowledgeStore, RevalidationRequestRow } from './store.js';
 import type { KnowledgeContext, KnowledgeRecord } from './schema.js';
@@ -128,7 +129,8 @@ export function requestRevalidation(
   if (input.note !== undefined && /\d{12,}/.test(input.note)) throw new Error('KNOWLEDGE_REVALIDATION_NOTE_INVALID');
   const target = deps.get(context, input.knowledgeId);
   const revision = input.revision ?? target.revision;
-  const stored = store.get(input.knowledgeId, revision);
+  const namespace = { orgId: context.orgId ?? '', region: context.region ?? '' };
+  const stored = store.get(input.knowledgeId, revision, namespace);
   if (!stored || !deps.visible(context, stored)) throw new Error('KNOWLEDGE_NOT_FOUND');
   const request: RevalidationRequestRow = {
     requestId: randomUUID(),
@@ -150,7 +152,7 @@ export function requestRevalidation(
         requestId: written.record.requestId,
         reasonCode: input.reasonCode,
         requestedBy: principal.actorId,
-      });
+      }, namespace);
     }
     return written;
   });
@@ -186,30 +188,21 @@ export function resolveRevalidation(
   validateContext(context);
   identifier(requestId);
   if (principal.kind !== 'operator') throw new Error('KNOWLEDGE_REVALIDATION_NOT_ALLOWED');
-  const rows = store.revalidationList(undefined, 'OPEN');
-  const row = rows.find((item) => item.requestId === requestId)
-    ?? store.revalidationList(undefined, 'DONE').find((item) => item.requestId === requestId);
-  if (!row) throw new Error('KNOWLEDGE_REVALIDATION_NOT_FOUND');
-  deps.get(context, row.knowledgeId);
-  // QA P0-7：重验清除必须凭「匹配修订 + 当前策略下的新合格回执」，不能只是 operator 点一下。
-  // 此前实现只做 UPDATE state='DONE'，会把旧策略下验证过的旧修订直接放回可消费集合。
-  // 要求：该修订存在一次「内容级合格验证证据」，不能只是 operator 点一下。
-  // 两条验证路径都要认：cross-process 回执（knowledge_receipts，outcome=ACTIVATED）
-  // 与 in-process 验证（knowledge_validations，passed=true 且 scope=CONTENT_CLAIMS）。
-  // 不强制时间序：重验请求可针对已激活修订提出（例如策略升级后复核）。
-  const receipts = store.receiptsFor(row.knowledgeId, row.revision);
-  const crossProcess = receipts.filter((receipt) =>
-    receipt.outcome === 'ACTIVATED' && receipt.pluginId === context.pluginId);
-  const inProcess = store.validationsFor(row.knowledgeId, row.revision)
-    .filter((record) => record.passed && record.scope === 'CONTENT_CLAIMS');
-  const qualifying = [...crossProcess.map((r) => r.receiptDigest), ...inProcess.map((r) => r.id)];
-  if (qualifying.length === 0) {
-    throw new Error('REVALIDATION_REQUIRED');
-  }
-  store.revalidationClose(requestId, new Date().toISOString());
-  store.event(row.knowledgeId, row.revision, 'REVALIDATION_RESOLVED', {
-    requestId,
-    resolvedBy: principal.actorId,
-    receiptDigest: qualifying[qualifying.length - 1],
+  if (principal.orgId !== context.orgId || principal.region !== context.region) throw new Error('KNOWLEDGE_REVALIDATION_NOT_ALLOWED');
+  const namespace = { orgId: context.orgId ?? '', region: context.region ?? '' };
+  store.transaction(() => {
+    const request = store.getConnection().query(
+      "SELECT knowledge_id,revision,created_at FROM knowledge_revalidation_requests WHERE request_id=? AND org_id=? AND region=? AND plugin_id=? AND state='OPEN' FOR UPDATE",
+      [requestId, namespace.orgId, namespace.region, context.pluginId],
+    )[0];
+    if (!request) throw new Error('KNOWLEDGE_REVALIDATION_NOT_FOUND');
+    const record = deps.get(context, String(request.knowledge_id), Number(request.revision));
+    const { validation } = reviewEvidence(store, record, requestId);
+    if (validation.outcome !== 'PASSED' || !validation.recordedAt ||
+        !(Date.parse(validation.recordedAt) >= Date.parse(String(request.created_at)))) throw new Error('REVALIDATION_REQUIRED');
+    store.revalidationClose(requestId, new Date().toISOString());
+    store.event(record.knowledgeId, record.revision, 'REVALIDATION_RESOLVED', {
+      requestId, resolvedBy: principal.actorId, receiptDigest: validation.receiptDigest,
+    }, namespace);
   });
 }

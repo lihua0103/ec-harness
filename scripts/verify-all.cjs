@@ -4,6 +4,7 @@ const { readdirSync, readFileSync, existsSync, statSync } = require('node:fs');
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { withIsolatedPg } = require('./lib/isolated-pg.cjs');
+const { trackOwnedGroup } = require('./lib/owned-linux-process-group.cjs');
 
 function supportedNode(version) {
   const [major, minor] = version.split('.').map(Number);
@@ -245,7 +246,7 @@ const PROBE_INTERVAL_MS = 30_000;
 const OUTPUT_TAIL_LINES = 200;
 
 /** 整树终止：Windows 用 taskkill /PID <pid> /T /F 按父子链收整棵树（npm→cmd→tsx→测试 runner
- *  一起走，不依赖子孙自行响应）；非 Windows 保留 POSIX 做法——先杀进程组（负 pid），再兜底单杀。
+ *  一起走，不依赖子孙自行响应）。Linux 只能由 executeTarget 持有的自有进程组句柄终止，不接受裸 PID。
  *  spawnImpl 可注入供回归测试；返回是否发出了终止指令。 */
 function killProcessTree(pid, platform = process.platform, spawnImpl = spawnSync) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -253,6 +254,7 @@ function killProcessTree(pid, platform = process.platform, spawnImpl = spawnSync
     const result = spawnImpl('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 30_000, windowsHide: true });
     return result.status === 0;
   }
+  if (process.platform === 'linux' || platform !== process.platform || pid <= 1) return false;
   try { process.kill(-pid, 'SIGKILL'); return true; } catch { /* 进程组不在了，退回单杀 */ }
   try { process.kill(pid, 'SIGKILL'); return true; } catch { return false; }
 }
@@ -271,19 +273,36 @@ function executeTarget(executable, args, options, onProbe = null) {
   const { cwd, stdio, env, shell, signal = null } = options;
   return new Promise((resolve) => {
     const startedAt = Date.now();
-    const child = spawn(executable, args, { cwd, stdio, env, ...(shell ? { shell: true } : {}) });
+    // Only cancellable Linux targets need a separate session. Keep child handles
+    // referenced and wait for close. A cancelled launch must not start any work.
+    const privateSession = process.platform === 'linux' && signal !== null;
+    if (privateSession && signal.aborted) {
+      resolve({ status: null, error: new Error('target cancelled before launch'), output: [] });
+      return;
+    }
+    const child = spawn(executable, args, {
+      cwd, stdio, env, ...(shell ? { shell: true } : {}), ...(privateSession ? { detached: true } : {}),
+    });
+    const group = privateSession ? trackOwnedGroup(child) : null;
+    // The isolation runner converts SIGINT/SIGTERM into a synchronous exit.
+    // Never leave a detached session behind on that exit path.
+    if (group) process.once('exit', group.terminate);
     // 预算取消 = 整树终止：taskkill /T /F 趁根还活着按父子链收满整棵树（先于直接单杀，防中
     // 间层死掉后父子链断裂收不到深处后代）。treeKilled 幂等：abort/error/探活失联共用一次。
     // 正常退出绝不补杀——进程号可能已被复用，补杀会误伤无关进程。
     let treeKilled = false;
     const killTreeOnce = () => {
       if (treeKilled || !child.pid) return;
+      if (group) {
+        treeKilled = group.terminate();
+        return;
+      }
       treeKilled = true;
       try { killProcessTree(child.pid); } catch { /* already gone */ }
     };
     const onAbort = () => {
       killTreeOnce();
-      if (child.pid && child.exitCode === null && !child.killed) {
+      if (!group && child.pid && child.exitCode === null && !child.killed) {
         try { child.kill(); } catch { /* already gone */ }
       }
     };
@@ -315,15 +334,28 @@ function executeTarget(executable, args, options, onProbe = null) {
     if (child.stdout) child.stdout.on('data', onChunk);
     if (child.stderr) child.stderr.on('data', onChunk);
     let settled = false;
+    let outputTimeout;
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearInterval(probeTimer);
+      clearTimeout(outputTimeout);
+      if (group) process.removeListener('exit', group.terminate);
       if (signal) signal.removeEventListener('abort', onAbort);
       if (pending) { countMarks(pending); tail.push(pending); }
       keepTail();
       resolve({ pid: child.pid, ...result, output: tail });
     };
+    if (group) child.once('exit', () => {
+      if (settled) return;
+      // The leader has already exited. A descendant still holding a pipe
+      // must neither keep the runner alive nor authorize a PID-based kill.
+      outputTimeout = setTimeout(() => {
+        finish({ status: null, error: new Error('target output did not close after exit') });
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 2000);
+    });
     const probeTimer = setInterval(() => {
       try {
         process.kill(child.pid, 0);

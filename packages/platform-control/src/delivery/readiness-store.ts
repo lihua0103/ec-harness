@@ -1,6 +1,6 @@
 /** 完整性分母与就绪条件的持久化（DLV-07）：ready_conditions 与 readiness_observations 两张表的读写。
  *  条件按 (app_id, version) 一行，登记即新版本，旧版本原样保留；观察按 (work_id, item, sequence) 只追加，
- *  sequence 在同一 Work 同一条目内从 1 递增。构造时建表，重复构造无副作用。
+ *  sequence 在同一 Work 同一条目内从 1 递增。已迁移连接不再建表。
  *  全部方法收本模块的 db，供服务层一行委托；写方法自带事务，其余只读。 */
 import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
@@ -58,7 +58,7 @@ export interface ReadinessObservationDraft {
   recordedAt: string;
 }
 
-/** 条件与观察的读写口：构造时建表。 */
+/** 条件与观察的读写口。 */
 export interface ReadinessStore {
   /** 登记新版本（当前最大版本加一，从 1 起）并返回写入的行。 */
   registerCondition(draft: ReadyConditionDraft): ReadyConditionRow;
@@ -222,9 +222,9 @@ function selectLatestObservations(db: PgConnection, workId: string): ReadinessOb
   return rows.map((row) => decodeObservationRow(row));
 }
 
-/** 打开读写口：先建表再返回方法集。副作用：可能建表、建索引；重复调用无副作用。 */
+/** 只有独立夹具需要建表，已迁移控制库直接读写。 */
 export function openReadinessStore(db: PgConnection): ReadinessStore {
-  applyReadinessSchema(db);
+  if (!db.migratedControlSchema) applyReadinessSchema(db);
 
   return {
     registerCondition: (draft) => insertCondition(db, draft),

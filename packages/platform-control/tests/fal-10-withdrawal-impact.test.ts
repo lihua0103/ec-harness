@@ -15,12 +15,13 @@ import type { Config } from '../src/config.js';
 import type { Principal } from '../src/policy.js';
 import type { DeliveryPackageRecord } from '../src/store.js';
 import { draft } from './helpers.js';
+import { reviewDirectory, reviewExecutor, reviewedManifest } from './clinical-review-fixture.js';
 
 const validatorPrincipal = { actorId: 'exec:fal-10', kind: 'validator' as const };
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
-const operator: Principal = { actorId: 'user:fal10', kind: 'operator', orgId: 'acme', region: 'eu' };
+const operator: Principal = { actorId: 'user:fal10', kind: 'operator', role: 'admin', orgId: 'acme', region: 'eu' };
 
 /** 知识库基础集群 URL：解析顺序镜像 platform-knowledge pg/bootstrap（KNOWLEDGE_PG_URL >
  *  DATABASE_URL > 包内测试缺省 localhost:5432/postgres/123456），保证下面的显式 knowledgePgUrl
@@ -75,12 +76,13 @@ interface Ctx {
   releaseId: string;
   workId: string;
   runId: string;
+  manifest: DeliveryPackageRecord['manifest'];
 }
 
 /** 一条 SEALED 交付包：直接落库（本用例只关心撤回后的影响面与出口判定，不重演封存流程）。 */
 const packageRecord = (
   packageId: string,
-  ctx: { workId: string; runId: string },
+  ctx: Pick<Ctx, 'workId' | 'runId' | 'manifest'>,
   recipients?: string[],
   manifestRecipient?: string,
 ): DeliveryPackageRecord => ({
@@ -90,11 +92,7 @@ const packageRecord = (
   appId: 'kn-app',
   state: 'SEALED',
   manifest: {
-    runId: ctx.runId,
-    appId: 'kn-app',
-    appVersion: '1.0.0',
-    artifacts: [],
-    review: null,
+    ...ctx.manifest,
     ...(manifestRecipient === undefined ? {} : { deliveredTo: manifestRecipient }),
   } as DeliveryPackageRecord['manifest'],
   packageDigest: 'd'.repeat(64),
@@ -115,15 +113,16 @@ const setup = async (config: Config = {}): Promise<Ctx> => {
     }]),
   });
   await activate(knowledge, 'acme.method');
-  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: false });
-  // KA11 PG-only：显式声明知识库 PG 连接 = 显式选择只读快照源（绑定策略 'development-double'，
-  // createWorkRun 走 LOCAL 同步绑定）；knowledgeStorePath 单独声明已不再触发文件口绑定，这里
-  // 保留它只作知识门面库的派生身份（与上面 KnowledgeService 同一路径命中同一 PG 库）。
+  const { policy, reviewer } = reviewDirectory(operator, 'SYN-001');
+  const service = new PlatformControlService(join(root, 'control.sqlite'), reviewExecutor(root), policy, { requireArtifacts: false });
+  // 仅此撤回索引夹具显式读取本地快照。正式装配一律通过权威绑定命令。
   configureControlService(service, {
     ...config,
     knowledgeStorePath: knowledgePath,
     knowledgePgUrl: KNOWLEDGE_PG_BASE_URL,
   });
+  service.setPolicy(policy);
+  service.setKnowledgeBindingPolicy('development-double');
   service.setKnowledgeAccess(new InProcessKnowledgeAccess(knowledge));
   service.registerApp(knowledgeDraft(), operator);
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
@@ -142,8 +141,10 @@ const setup = async (config: Config = {}): Promise<Ctx> => {
   );
   const run = service.createWorkRun(work.workId, { goal: '绑定撤回发布的 Run' }, operator);
   assert.equal(run.knowledge?.release?.releaseId, published.release.releaseId);
+  const manifest = await reviewedManifest(service, run, operator, reviewer);
   return {
     root,
+    manifest,
     service,
     knowledge,
     releaseId: published.release.releaseId,

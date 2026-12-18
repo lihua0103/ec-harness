@@ -3,7 +3,7 @@
 //
 // 生成模式（无参数）：
 //   - 实跑校验面（verify-all 聚合、四包测试套件、四套合成夹具 verify、发布指针回滚相关测试）；
-//   - 对四包 src/tests 逐文件记录 sha256 与字节数，并按其等价于 platform-control/src/release-manifest.ts
+//   - 对 13 包 src/tests 逐文件记录 sha256 与字节数，并按其等价于 platform-control/src/release-manifest.ts
 //     的 directoryDigest 公式（递归、排序、POSIX 相对路径、[[path, sha256]] 的 JSON 串）给出目录摘要；
 //   - 记录上游引擎 checkout/版本/清洁度、仓库 HEAD 与工作树状态、冻结时间戳；
 //   - 计算交付材料构成清单（每项文件摘要或目录摘要）；
@@ -15,36 +15,31 @@
 // 摘要复算模式（--verify-digests，REG-04）：只重算全部文件/目录摘要与上游事实并比对，**不重跑任何测试**
 // （完整 --verify 约 40 分钟，不适合被其它门禁脚本嵌套调用）。通过 = 当前源码与清单生成时逐字节一致，
 // 清单内记录的计数因此仍对应当前源码；输出显式标注 countsReexecuted=false，不冒充重新执行过。
-// 摘要覆盖面（v2）：全部 packages/* 与 plugins/*（含插件——此前只覆盖四个平台包，插件源码变化不触发失配）。
+// 摘要覆盖面（v3）：8 个平台包与 5 个插件、构建产物、锁、PG SQL、生产工具及上游 pin。
 //
 // 数据边界：本脚本只读仓库源码、脚本与合成夹具，不读任何真实临床正文、.runtime 真实项目目录
 // 或真实知识库；计数只来自本机合成环境实际执行的命令输出。
 const { createHash } = require('node:crypto');
-const { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } = require('node:fs');
+const { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.join(ROOT, 'evidence', 's6', 'rc-freeze-manifest.json');
-const SCHEMA = 'dsh.rc-freeze-manifest/2';
+const { SCHEMA, COUNT_PACKAGES: PACKAGES, DIGEST_PACKAGES, FIXTURES, UPSTREAM_ENGINE,
+  deliveryPaths, assertPinnedUpstream, freezeCountsGreen } = require('./lib/rc-inputs.cjs');
+const { withIsolatedPg } = require('./lib/isolated-pg.cjs');
+const { discover } = require('./verify-all.cjs');
 
-const PACKAGES = ['platform-control', 'platform-identity', 'platform-knowledge', 'platform-workbench'];
-// 摘要覆盖面：全部平台包 + 全部业务插件（测试计数仍由 verify-all 聚合承载，这里不单独重跑）。
-const DIGEST_PACKAGES = [
-  ...PACKAGES.map((name) => `packages/${name}`),
-  'packages/platform-runtime',
-  'packages/platform-viz',
-  'packages/platform-workbook',
-  'plugins/dm-dvp',
-  'plugins/dm-listing',
-  'plugins/dm-participants',
-  'plugins/dm-viz',
-].filter((relative) => existsSync(path.join(ROOT, relative, 'package.json')));
-const FIXTURES = ['s1-pilot', 's1-qc', 's1-rehearsal', 's1-listing-rerun'];
+function expectedTotal() {
+  const { failures, targets } = discover(ROOT);
+  if (failures.length) throw new Error('RC_GATE_DISCOVERY_FAILED: ' + failures.join(', '));
+  return targets.length;
+}
+
 // D26/R6 发布指针回滚与默认路由切换的测试文件（D30 §3 整改项 R-01 所在泳道的回滚证据）。
 const ROLLBACK_TESTS = ['d26-freeze-outbox.test.ts', 'default-release.test.ts', 'review-provenance.test.ts', 'w6-extension-drill.test.ts'];
-const UPSTREAM_ENGINE = path.join('upstream', 'deepseek-harness-git');
 const VERIFY_TIMEOUT_MS = 45 * 60 * 1000;
 
 const sha256Buffer = (data) => createHash('sha256').update(data).digest('hex');
@@ -57,21 +52,22 @@ function directoryDigest(dir) {
   const walk = (current) => {
     for (const name of readdirSync(current).sort()) {
       const full = path.join(current, name);
-      const info = statSync(full);
+      const info = lstatSync(full);
+      if (info.isSymbolicLink()) throw new Error('RC_SYMLINK: ' + full);
       if (info.isDirectory()) walk(full);
       else files.push([posix(path.relative(dir, full)), sha256Buffer(readFileSync(full))]);
     }
   };
-  if (existsSync(dir)) walk(dir);
+  walk(dir);
   return sha256Buffer(Buffer.from(JSON.stringify(files), 'utf8'));
 }
 
 function walkFiles(dir, base = dir) {
   const out = [];
-  if (!existsSync(dir)) return out;
   for (const name of readdirSync(dir).sort()) {
     const full = path.join(dir, name);
-    const info = statSync(full);
+    const info = lstatSync(full);
+    if (info.isSymbolicLink()) throw new Error('RC_SYMLINK: ' + full);
     if (info.isDirectory()) out.push(...walkFiles(full, base));
     else out.push(posix(path.relative(base, full)));
   }
@@ -84,14 +80,15 @@ function countFiles(dir) {
 
 const nodeDir = path.dirname(process.execPath);
 const npmCli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
-function commandEnv() {
-  const pathValue = `${nodeDir}${path.delimiter}${process.env.PATH ?? ''}`;
-  return { ...process.env, PATH: pathValue, Path: pathValue };
+function commandEnv(baseEnv) {
+  const pathValue = `${nodeDir}${path.delimiter}${baseEnv.PATH ?? ''}`;
+  // 继承子集筛选会把 --only 的局部通过误记为完整聚合。
+  return { ...baseEnv, PATH: pathValue, Path: pathValue, EC_VERIFY_ONLY: '' };
 }
 
 /** Run a command, capture stdout+stderr (counts come from actual output), never throw. */
-function capture(executable, args, cwd, timeout = VERIFY_TIMEOUT_MS) {
-  const result = spawnSync(executable, args, { cwd, env: commandEnv(), encoding: 'utf8', timeout, maxBuffer: 128 * 1024 * 1024 });
+function capture(executable, args, cwd, baseEnv, timeout = VERIFY_TIMEOUT_MS) {
+  const result = spawnSync(executable, args, { cwd, env: commandEnv(baseEnv), encoding: 'utf8', timeout, maxBuffer: 128 * 1024 * 1024 });
   return {
     status: result.status,
     signal: result.signal,
@@ -128,18 +125,20 @@ function packageSuiteCommand(pkg) {
       label: 'node --import tsx --loader tests/src-loader.mjs --test "tests/*.test.mjs"',
     };
   }
-  return { executable: process.execPath, args: [npmCli, 'run', 'test'], label: 'npm run test' };
+  return existsSync(npmCli)
+    ? { executable: process.execPath, args: [npmCli, 'run', 'test'], label: 'npm run test' }
+    : { executable: 'npm', args: ['run', 'test'], label: 'npm run test' };
 }
 
-function runPackageTests(pkg) {
+function runPackageTests(pkg, env) {
   const directory = path.join(ROOT, 'packages', pkg);
   const suite = packageSuiteCommand(pkg);
-  const run = capture(suite.executable, suite.args, directory);
+  const run = capture(suite.executable, suite.args, directory, env);
   return { command: suite.label, ...parseTestCounts(run.output), exit: run.status, error: run.error };
 }
 
 function runVerifyAll() {
-  const run = capture(process.execPath, [path.join(ROOT, 'scripts', 'verify-all.cjs')], ROOT);
+  const run = capture(process.execPath, [path.join(ROOT, 'scripts', 'verify-all.cjs')], ROOT, process.env);
   const matches = [...run.output.matchAll(/(\d+)\/(\d+) verification commands passed/g)];
   const last = matches.length ? matches[matches.length - 1] : null;
   const failed = [...run.output.matchAll(/^- (.+): check failed.*$/gm)].map((match) => match[1]);
@@ -153,9 +152,9 @@ function runVerifyAll() {
   };
 }
 
-function runFixture(name) {
+function runFixture(name, env) {
   const directory = path.join(ROOT, 'fixtures', name);
-  const run = capture(process.execPath, [path.join(directory, 'verify.mjs')], directory);
+  const run = capture(process.execPath, [path.join(directory, 'verify.mjs')], directory, env);
   // 全绿：`RESULT: PASS (N 项检查全绿)`；失败：`RESULT: FAIL (F 项失败 / P 项通过)`。
   const matches = [...run.output.matchAll(/RESULT: (PASS|FAIL) \((\d+) 项(检查全绿|失败)(?: \/ (\d+) 项(?:失败|通过))?\)/g)];
   const last = matches.length ? matches[matches.length - 1] : null;
@@ -169,11 +168,11 @@ function runFixture(name) {
   };
 }
 
-function runRollbackSuite() {
+function runRollbackSuite(env) {
   const directory = path.join(ROOT, 'packages', 'platform-control');
   const tsx = path.join(directory, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const args = [tsx, '--test', ...ROLLBACK_TESTS.map((file) => path.join('tests', file))];
-  const run = capture(process.execPath, args, directory);
+  const run = capture(process.execPath, args, directory, env);
   return {
     command: `node node_modules/tsx/dist/cli.mjs --test ${ROLLBACK_TESTS.map((file) => `tests/${file}`).join(' ')}`,
     files: ROLLBACK_TESTS,
@@ -197,17 +196,16 @@ function collectPackageDigests(relativeDir) {
       sha256: sha256File(path.join(directory, relative)),
     }));
   const digests = { src: directoryDigest(path.join(directory, 'src')), tests: directoryDigest(path.join(directory, 'tests')) };
-  // lib 是构建产物：存在才纳入（未构建的环境不应因缺 lib 而失配）。
-  if (existsSync(path.join(directory, 'lib'))) digests.lib = directoryDigest(path.join(directory, 'lib'));
+  digests.lib = directoryDigest(path.join(directory, 'lib'));
   return { version: manifest.version, files, directoryDigests: digests };
 }
 
-function collectPackage(pkg) {
-  return { ...collectPackageDigests(`packages/${pkg}`), counts: runPackageTests(pkg) };
+function collectPackage(pkg, env) {
+  return { ...collectPackageDigests(`packages/${pkg}`), counts: runPackageTests(pkg, env) };
 }
 
 function git(args, cwd = ROOT) {
-  const run = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  const run = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return run.status === 0 ? run.stdout.trim() : null;
 }
 
@@ -235,62 +233,41 @@ function deliveryEntry(id, relative, kind, digest, fileCount) {
 }
 
 function collectDeliveryMaterials() {
-  const entries = [];
-  for (const dir of DIGEST_PACKAGES) {
-    const full = path.join(ROOT, dir);
-    entries.push(deliveryEntry(`${dir}/package.json`, `${dir}/package.json`, 'file', sha256File(path.join(full, 'package.json')), 1));
-    entries.push(deliveryEntry(`${dir}/src`, `${dir}/src`, 'directory', directoryDigest(path.join(full, 'src')), countFiles(path.join(full, 'src'))));
-    entries.push(deliveryEntry(`${dir}/tests`, `${dir}/tests`, 'directory', directoryDigest(path.join(full, 'tests')), countFiles(path.join(full, 'tests'))));
-    for (const extra of ['build.mjs', 'README.md', 'pnpm-lock.yaml', 'cordis.patch.yml']) {
-      if (existsSync(path.join(full, extra))) {
-        entries.push(deliveryEntry(`${dir}/${extra}`, `${dir}/${extra}`, 'file', sha256File(path.join(full, extra)), 1));
-      }
-    }
-    if (existsSync(path.join(full, 'lib'))) {
-      entries.push(deliveryEntry(`${dir}/lib`, `${dir}/lib`, 'directory', directoryDigest(path.join(full, 'lib')), countFiles(path.join(full, 'lib'))));
-    }
-  }
-  for (const script of ['scripts/freeze-rc-manifest.cjs', 'scripts/verify-all.cjs', 'scripts/rc-reverify.mjs', 'scripts/accept-enterprise-harness.mjs', 'scripts/atomic-commit-groups.cjs', 'scripts/freeze-input-report.mjs', 'scripts/check-development-standard.mjs', 'scripts/verify-applications.mjs', 'scripts/boundary-baseline.json']) {
-    const full = path.join(ROOT, script);
-    if (existsSync(full)) entries.push(deliveryEntry(script, posix(script), 'file', sha256File(full), 1));
-  }
-  for (const fixture of FIXTURES) {
-    const relative = path.join('fixtures', fixture);
-    const full = path.join(ROOT, relative);
-    entries.push(deliveryEntry(posix(relative), posix(relative), 'directory', directoryDigest(full), countFiles(full)));
-  }
-  for (const doc of ['docs/DEV-D01-BASELINE-FREEZE.md', 'docs/DEV-D30-PRE-RC.md', 'docs/DEV-S1-DECISIONS.md', 'docs/DSH-CLINICAL-PLATFORM-DELIVERY-BACKLOG.md', 'evidence/s5']) {
-    const full = path.join(ROOT, doc);
-    if (!existsSync(full)) continue;
-    const info = statSync(full);
-    entries.push(info.isDirectory()
-      ? deliveryEntry(posix(doc), posix(doc), 'directory', directoryDigest(full), countFiles(full))
-      : deliveryEntry(posix(doc), posix(doc), 'file', sha256File(full), 1));
-  }
-  return entries;
+  const { files, directories } = deliveryPaths(ROOT);
+  return [
+    ...files.map((file) => deliveryEntry(file, file, 'file', sha256File(path.join(ROOT, file)), 1)),
+    ...directories.map((dir) => deliveryEntry(dir, dir, 'directory', directoryDigest(path.join(ROOT, dir)), countFiles(path.join(ROOT, dir)))),
+  ];
 }
 
 /** 只读摘要事实（不跑测试）：全部包/插件的文件摘要、交付材料摘要、上游 checkout 事实。 */
 function collectDigestFacts() {
+  const deliveryMaterials = collectDeliveryMaterials();
+  const upstream = collectUpstream();
+  assertPinnedUpstream(ROOT, upstream);
   const digestPackages = {};
   for (const dir of DIGEST_PACKAGES) digestPackages[dir] = collectPackageDigests(dir);
-  return { digestPackages, deliveryMaterials: collectDeliveryMaterials(), upstream: collectUpstream() };
+  return { digestPackages, deliveryMaterials, upstream };
 }
 
 /** All counts that the freeze binds. Digests are collected after the verification runs so that
  *  build outputs (lib/) reflect the same state the counts were produced against. */
-function collectFacts() {
-  const facts = {
-    verifyAll: runVerifyAll(),
-    packages: {},
-    fixtures: {},
-    rollback: runRollbackSuite(),
-    upstream: collectUpstream(),
-  };
-  for (const pkg of PACKAGES) facts.packages[pkg] = collectPackage(pkg);
-  for (const fixture of FIXTURES) facts.fixtures[fixture] = runFixture(fixture);
-  Object.assign(facts, collectDigestFacts());
-  return facts;
+async function collectFacts() {
+  deliveryPaths(ROOT, { built: false });
+  assertPinnedUpstream(ROOT, collectUpstream());
+  const total = expectedTotal();
+  const verifyAll = runVerifyAll();
+  if (verifyAll.exit !== 0 || verifyAll.passed !== total || verifyAll.total !== total) {
+    throw new Error('RC_GATE_FAILED: ' + JSON.stringify(verifyAll));
+  }
+  // 聚合门禁自行取得、释放独立 PG。四包、回滚与夹具在其结束后另取一轮，避免嵌套主机锁。
+  const suites = await withIsolatedPg(ROOT, (pgEnv) => {
+    const env = { ...pgEnv, EC_TEST_CONCURRENCY: '1' };
+    const packages = Object.fromEntries(PACKAGES.map((pkg) => [pkg, collectPackage(pkg, env)]));
+    const fixtures = Object.fromEntries(FIXTURES.map((name) => [name, runFixture(name, env)]));
+    return { packages, fixtures, rollback: runRollbackSuite(env) };
+  }, { maxGrowthBytes: 24 * 1024 ** 3 });
+  return { verifyAll, ...suites, ...collectDigestFacts() };
 }
 
 function summarize(facts) {
@@ -310,8 +287,8 @@ function summarize(facts) {
   return lines;
 }
 
-function generate() {
-  const facts = collectFacts();
+async function generate() {
+  const facts = await collectFacts();
   const manifest = {
     schema: SCHEMA,
     ticket: 'D32',
@@ -343,6 +320,7 @@ function generate() {
   console.log('counts:');
   for (const line of summarize(facts)) console.log(`  ${line}`);
   const errors = [];
+  if (!freezeCountsGreen(manifest, expectedTotal())) errors.push('missing, partial or failed test counts');
   if (manifest.verifyAll.exit !== 0 || (manifest.verifyAll.passed !== manifest.verifyAll.total)) errors.push('verify-all did not pass fully');
   for (const fixture of FIXTURES) {
     if (facts.fixtures[fixture].exit !== 0 || facts.fixtures[fixture].result !== 'PASS') errors.push(`fixture ${fixture} not PASS`);
@@ -381,14 +359,16 @@ function generate() {
   console.log('\nFREEZE OK');
 }
 
-function verify() {
+async function verify() {
   if (!existsSync(MANIFEST_PATH)) {
     console.error(`Manifest missing: ${posix(path.relative(ROOT, MANIFEST_PATH))} — run without --verify first.`);
     process.exitCode = 1;
     return;
   }
   const stored = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
-  const facts = collectFacts();
+  if (stored.schema !== SCHEMA) throw new Error('RC_SCHEMA_MISMATCH: expected ' + SCHEMA);
+  if (!freezeCountsGreen(stored, expectedTotal())) throw new Error('RC_COUNTS_INVALID');
+  const facts = await collectFacts();
   const mismatches = [];
   const same = (label, expected, actual) => {
     if (JSON.stringify(expected) !== JSON.stringify(actual)) mismatches.push(`${label}: manifest=${JSON.stringify(expected)} now=${JSON.stringify(actual)}`);
@@ -432,11 +412,14 @@ function verifyDigests() {
     return;
   }
   const stored = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+  if (stored.schema !== SCHEMA) throw new Error('RC_SCHEMA_MISMATCH: expected ' + SCHEMA);
+  if (!freezeCountsGreen(stored, expectedTotal())) throw new Error('RC_COUNTS_INVALID');
   const facts = collectDigestFacts();
   const mismatches = [];
   const same = (label, expected, actual) => {
     if (JSON.stringify(expected) !== JSON.stringify(actual)) mismatches.push(`${label}: manifest=${JSON.stringify(expected)?.slice(0, 200)} now=${JSON.stringify(actual)?.slice(0, 200)}`);
   };
+  same('digestPackages.keys', Object.keys(stored.digestPackages ?? {}).sort(), [...DIGEST_PACKAGES].sort());
   for (const dir of DIGEST_PACKAGES) same(`digestPackages.${dir}`, stored.digestPackages?.[dir], facts.digestPackages[dir]);
   same('deliveryMaterials', stored.deliveryMaterials, facts.deliveryMaterials);
   same('upstream', stored.upstream, facts.upstream);
@@ -451,7 +434,7 @@ function verifyDigests() {
     // 清单内记录的计数结论（未重新执行；只在摘要一致时对当前源码成立）
     recorded: {
       verifyAll: stored.verifyAll ? { passed: stored.verifyAll.passed, total: stored.verifyAll.total, exit: stored.verifyAll.exit } : null,
-      freezeCountsGreen: freezeCountsGreen(stored),
+      freezeCountsGreen: freezeCountsGreen(stored, expectedTotal()),
     },
     mismatches: mismatches.length,
     ...(mismatches.length ? { mismatchItems: mismatches.slice(0, 20) } : {}),
@@ -464,28 +447,25 @@ function verifyDigests() {
   console.log('VERIFY DIGESTS OK (source bytes identical to the freeze manifest; counts not re-executed)');
 }
 
-/** 清单生成时的计数是否全绿（verify-all 全过、夹具全 PASS、四包与回滚套件零失败）。 */
-function freezeCountsGreen(manifest) {
-  const ok = [];
-  ok.push(manifest.verifyAll?.exit === 0 && manifest.verifyAll?.passed === manifest.verifyAll?.total && manifest.verifyAll?.total > 0);
-  for (const fixture of FIXTURES) ok.push(manifest.fixtures?.[fixture]?.exit === 0 && manifest.fixtures[fixture]?.result === 'PASS');
-  for (const pkg of PACKAGES) ok.push(manifest.packages?.[pkg]?.counts?.exit === 0 && manifest.packages[pkg]?.counts?.fail === 0);
-  ok.push(manifest.rollback?.exit === 0 && manifest.rollback?.fail === 0);
-  return ok.every(Boolean);
-}
+async function main() {
+  const args = new Set(process.argv.slice(2));
+  const unknown = [...args].filter((arg) => arg !== '--verify' && arg !== '--verify-digests');
+  if (unknown.length) {
+    console.error(`Unknown argument(s): ${unknown.join(' ')} (supported: --verify, --verify-digests)`);
+    process.exitCode = 1;
+  } else if (args.has('--verify') && args.has('--verify-digests')) {
+    console.error('Pass either --verify or --verify-digests, not both.');
+    process.exitCode = 1;
+  } else if (args.has('--verify')) {
+    await verify();
+  } else if (args.has('--verify-digests')) {
+    verifyDigests();
+  } else {
+    await generate();
+  }}
 
-const args = new Set(process.argv.slice(2));
-const unknown = [...args].filter((arg) => arg !== '--verify' && arg !== '--verify-digests');
-if (unknown.length) {
-  console.error(`Unknown argument(s): ${unknown.join(' ')} (supported: --verify, --verify-digests)`);
+if (require.main === module) main().catch((error) => {
+  console.error('RC_FREEZE_FAILED: ' + error.message);
   process.exitCode = 1;
-} else if (args.has('--verify') && args.has('--verify-digests')) {
-  console.error('Pass either --verify or --verify-digests, not both.');
-  process.exitCode = 1;
-} else if (args.has('--verify')) {
-  verify();
-} else if (args.has('--verify-digests')) {
-  verifyDigests();
-} else {
-  generate();
-}
+});
+module.exports = { collectDeliveryMaterials, collectDigestFacts, commandEnv, parseTestCounts };

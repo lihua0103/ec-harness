@@ -8,14 +8,15 @@
  *  dispatch 时把本 Run 的知识绑定（只含标识与摘要，无知识正文）写进 job 目录的
  *  knowledge-binding.json，并生成 cordis patch（ec-platform-knowledge.runBindingFile=<路径>，
  *  即 worker profile 中真实存在、承载快照解析器的 bundle）交给 worker 宿主——快照解析器
- *  本地未命中时同步读该文件还原绑定（legacy 内嵌快照形态）。
+ *  本地未命中时同步读该文件还原绑定（中心引用优先，仅历史无身份文件使用内嵌快照）。
  *
  *  失败关闭：文件缺失/损坏/形状不符 → undefined → KNOWLEDGE_RUN_BINDING_UNAVAILABLE，
  *  绝不静默造快照。FR-004 OFF 臂的 run.knowledge.records 恒空——文件照写，快照如实为空。 */
 import { readFileSync } from 'node:fs';
 import { PlatformError } from './registry.js';
 import type { RunRecord } from './store.js';
-import type { RunBindingResolution } from '@ec-clinical/platform-knowledge/binding';
+import { runBindingIdentity, type RunBindingIdentity, type RunBindingResolution, type KnowledgeBindingRecord } from '@ec-clinical/platform-knowledge/binding';
+import { parseRunBindingFile, resolveRunBindingFile as resolveWorkerBinding } from '@ec-clinical/platform-knowledge/run-binding-file';
 
 /** worker profile 中实际存在、且承载 Run 快照解析器的知识 bundle id。
  *  per-run patch 必须指向真实存在的实体——历史上写死 `ec-platform-control`，但 worker profile
@@ -25,13 +26,54 @@ export const KNOWLEDGE_BUNDLE_ID = 'ec-platform-knowledge';
 
 /** 绑定文件封闭形状：只含标识与摘要（KA 纪律：不把知识正文/运行产物内容复制进投递通道）。
  *  `expiresAt` 为知识绑定的 `validUntil`（REG-05）：执行端解析器据此拒绝过期/撤回后的旧快照。 */
-export interface KnowledgeBindingFile {
+export interface KnowledgeBindingFile extends Partial<RunBindingIdentity> {
+  bindingMode?: 'service';
   runId: string;
-  context: { pluginId: string; projectId?: string; orgId?: string; region?: string };
+  context: { pluginId: string; projectId?: string; orgId?: string; region?: string; scenario?: string; edc?: string; locale?: string };
   snapshotDigest: string;
   records: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
   inputManifest?: RunRecord['inputManifest'];
   expiresAt?: string;
+}
+
+/** 本地对话与异地 Worker 逐键恢复同一份绑定；绝不混入另行推断的 Run 场景。 */
+export function frozenKnowledgeContext(knowledge: NonNullable<RunRecord['knowledge']>): KnowledgeBindingFile['context'] {
+  return {
+    pluginId: knowledge.pluginId,
+    ...(knowledge.projectId !== undefined ? { projectId: knowledge.projectId } : {}),
+    ...(knowledge.orgId !== undefined ? { orgId: knowledge.orgId } : {}),
+    ...(knowledge.region !== undefined ? { region: knowledge.region } : {}),
+    ...(knowledge.scenario !== undefined ? { scenario: knowledge.scenario } : {}),
+    ...(knowledge.edc !== undefined ? { edc: knowledge.edc } : {}),
+    ...(knowledge.locale !== undefined ? { locale: knowledge.locale } : {}),
+  };
+}
+
+function projectRunKnowledge(
+  run: Pick<RunRecord, 'runId' | 'knowledge' | 'inputManifest'>,
+): KnowledgeBindingFile | undefined {
+  const knowledge = run.knowledge as (NonNullable<RunRecord['knowledge']> & { validUntil?: unknown }) | undefined;
+  if (!knowledge || typeof knowledge.pluginId !== 'string' || !knowledge.pluginId) return undefined;
+  let identity;
+  try { identity = runBindingIdentity(knowledge); }
+  catch { throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', '中心绑定身份不完整'); }
+  const expiresAt = typeof knowledge.validUntil === 'string' && knowledge.validUntil ? knowledge.validUntil : undefined;
+  const file: KnowledgeBindingFile = {
+    runId: run.runId,
+    ...(identity ? { bindingMode: 'service', ...identity } : {}),
+    context: frozenKnowledgeContext(knowledge),
+    snapshotDigest: knowledge.snapshotDigest,
+    records: (knowledge.records ?? []).map((entry) => ({
+      knowledgeId: entry.knowledgeId,
+      revision: entry.revision,
+      contentDigest: entry.contentDigest,
+    })),
+    ...(run.inputManifest !== undefined ? { inputManifest: run.inputManifest } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
+  if (identity && !parseRunBindingFile(file, run.runId, true))
+    throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', '绑定已过期或缺少必要的投递字段');
+  return file;
 }
 
 /** dispatch 时生成绑定工件：run 未绑定知识（run.knowledge 缺席）返回 undefined（不写文件、
@@ -43,26 +85,8 @@ export function knowledgeBindingArtifact(
   bindingPath: string,
   bundleId: string = KNOWLEDGE_BUNDLE_ID,
 ): { file: KnowledgeBindingFile; patchYaml: string } | undefined {
-  const knowledge = run.knowledge as (NonNullable<RunRecord['knowledge']> & { validUntil?: unknown }) | undefined;
-  if (!knowledge || typeof knowledge.pluginId !== 'string' || !knowledge.pluginId) return undefined;
-  const expiresAt = typeof knowledge.validUntil === 'string' && knowledge.validUntil ? knowledge.validUntil : undefined;
-  const file: KnowledgeBindingFile = {
-    runId: run.runId,
-    context: {
-      pluginId: knowledge.pluginId,
-      ...(knowledge.projectId !== undefined ? { projectId: knowledge.projectId } : {}),
-      ...(knowledge.orgId !== undefined ? { orgId: knowledge.orgId } : {}),
-      ...(knowledge.region !== undefined ? { region: knowledge.region } : {}),
-    },
-    snapshotDigest: knowledge.snapshotDigest,
-    records: (knowledge.records ?? []).map((entry) => ({
-      knowledgeId: entry.knowledgeId,
-      revision: entry.revision,
-      contentDigest: entry.contentDigest,
-    })),
-    ...(run.inputManifest !== undefined ? { inputManifest: run.inputManifest } : {}),
-    ...(expiresAt !== undefined ? { expiresAt } : {}),
-  };
+  const file = projectRunKnowledge(run);
+  if (!file) return undefined;
   // 显式配置了 target 却与 profile 实际 bundle 不一致 → 可诊断错误（不静默产出空目标 patch）。
   if (bundleId !== KNOWLEDGE_BUNDLE_ID) {
     throw new PlatformError(
@@ -75,73 +99,60 @@ export function knowledgeBindingArtifact(
   return { file, patchYaml };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+/** 只读本地权威 Run，中心绑定须与同一 Run 当前有效的登记相符。
+ *  KNW-12 口径（service.assertDispatchKnowledge 同源）：登记表以 org/region 为必填列，只对
+ *  企业作用域绑定核对权威台账，无登记/不符/查询失败一律 undefined（失败关闭）。本地（无
+ *  企业范围）绑定不经要求 org/region 齐备的 worker 投递文件口——bind 时已按 D14 校验的
+ *  冻结记录即权威，按旧契约还原内嵌快照形状：EMPTY_PINNED 即 records 为空，不编造 records。 */
+export function resolveRunKnowledge(
+  run: Pick<RunRecord, 'runId' | 'knowledge' | 'inputManifest'>,
+  lookup: (runId: string) => KnowledgeBindingRecord | undefined,
+): RunBindingResolution | undefined {
+  const knowledge = run.knowledge as (NonNullable<RunRecord['knowledge']> & { validUntil?: unknown }) | undefined;
+  if (!knowledge || typeof knowledge.pluginId !== 'string' || !knowledge.pluginId) return undefined;
+  let identity;
+  try { identity = runBindingIdentity(knowledge); }
+  catch { throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', '中心绑定身份不完整'); }
+  if (identity && (knowledge as { bindingMode?: unknown }).bindingMode === 'service') {
+    if (knowledge.orgId === undefined || knowledge.region === undefined) {
+      if (typeof knowledge.snapshotDigest !== 'string' || !knowledge.snapshotDigest) return undefined;
+      const context = frozenKnowledgeContext(knowledge);
+      return {
+        snapshot: {
+          context,
+          records: (knowledge.records ?? []).map((entry) => ({
+            knowledgeId: entry.knowledgeId,
+            revision: entry.revision,
+            contentDigest: entry.contentDigest,
+          })),
+          snapshotDigest: knowledge.snapshotDigest,
+        },
+        context,
+        ...(run.inputManifest !== undefined ? { inputManifest: run.inputManifest } : {}),
+      };
+    }
+    let active;
+    try { active = lookup(run.runId); } catch { return undefined; }
+    if (!active || active.status !== 'active' || active.runId !== run.runId ||
+        active.bindId !== identity.bindId || active.digest !== identity.bindDigest ||
+        active.orgId !== knowledge.orgId || active.region !== knowledge.region ||
+        active.pluginId !== knowledge.pluginId) return undefined;
+  }
+  const file = projectRunKnowledge(run);
+  if (!file) return undefined;
+  return parseRunBindingFile(file, run.runId);
+}
 
-/** 快照解析器的同步文件回退：读绑定文件 → legacy 内嵌快照形态的 RunBindingResolution。
+/** 快照解析器的同步文件回退：读绑定文件 → RunBindingResolution。
  *  任何缺失/损坏/形状不符都返回 undefined（失败关闭），由服务层显式报绑定不可用。
  *  H01-01：expectedRunId 提供时逐字校验文件 runId——A 文件 + B 请求 → undefined，
  *  绝不跨 Run 串用；缓存不得绕过身份/scope/epoch/runId 校验。 */
 export function resolveRunBindingFile(
   path: string,
-  readFile: typeof readFileSync = readFileSync,
+  readFile: (path: string, encoding: 'utf8') => string = readFileSync,
   expectedRunId?: string,
+  requireService = false,
 ): RunBindingResolution | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFile(path, 'utf8'));
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
-  const runId = parsed.runId;
-  const rawContext = parsed.context;
-  const digest = parsed.snapshotDigest;
-  if (typeof runId !== 'string' || !runId || !isRecord(rawContext) || typeof digest !== 'string' || !digest) {
-    return undefined;
-  }
-  // H01-01/REG-05：请求 runId 与文件 runId 不一致 → 拒绝（同 scope 热缓存串用的根因）。
-  if (expectedRunId !== undefined && runId !== expectedRunId) return undefined;
-  // H01-01/REG-05：绑定有效期（dispatch 写入 Run 绑定的 validUntil）。过期即失败关闭——
-  // 授权到期/撤回后不得继续用旧快照；字段缺席按 legacy 兼容处理，形状错误则拒绝。
-  // 与 `@ec-clinical/platform-knowledge` 的读取器共享同一组向量（fixtures/run-binding-vectors.json）。
-  const expiresAt = parsed.expiresAt;
-  if (expiresAt !== undefined) {
-    if (typeof expiresAt !== 'string') return undefined;
-    const until = Date.parse(expiresAt);
-    if (!Number.isFinite(until) || until <= Date.now()) return undefined;
-  }
-  const pluginId = rawContext.pluginId;
-  if (typeof pluginId !== 'string' || !pluginId) return undefined;
-  const context = {
-    pluginId,
-    ...((rawContext as { projectId?: unknown }).projectId !== undefined
-      ? { projectId: String((rawContext as { projectId: unknown }).projectId) }
-      : {}),
-    ...((rawContext as { orgId?: unknown }).orgId !== undefined
-      ? { orgId: String((rawContext as { orgId: unknown }).orgId) }
-      : {}),
-    ...((rawContext as { region?: unknown }).region !== undefined
-      ? { region: String((rawContext as { region: unknown }).region) }
-      : {}),
-  };
-  const rawRecords = parsed.records;
-  if (!Array.isArray(rawRecords)) return undefined;
-  const records: Array<{ knowledgeId: string; revision: number; contentDigest: string }> = [];
-  for (const entry of rawRecords) {
-    if (!isRecord(entry)) return undefined;
-    const knowledgeId = entry.knowledgeId;
-    const revision = entry.revision;
-    const contentDigest = entry.contentDigest;
-    if (typeof knowledgeId !== 'string' || !knowledgeId) return undefined;
-    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return undefined;
-    if (typeof contentDigest !== 'string' || !contentDigest) return undefined;
-    records.push({ knowledgeId, revision, contentDigest });
-  }
-  const rawManifest = parsed.inputManifest;
-  return {
-    snapshot: { context, records, snapshotDigest: digest },
-    context,
-    ...(isRecord(rawManifest) ? { inputManifest: rawManifest as unknown as RunRecord['inputManifest'] } : {}),
-  };
+  // 保留控制侧参数顺序；两端共用 Worker 的解析与身份、有效期校验。
+  return resolveWorkerBinding(path, expectedRunId, readFile, requireService);
 }

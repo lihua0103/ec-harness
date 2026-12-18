@@ -14,6 +14,7 @@
  *  PlatformError 原样抛出，状态码由挂接方按 http-error-status.ts 的例外表映射。
  *  http.ts 的挂接由后续任务完成。 */
 import { PlatformError } from '../registry.js';
+import { publicVerdict } from './promotion-evidence.js';
 import type { PlatformAction, Principal } from '../policy.js';
 import type { EvaluationCase, EvaluationRun, PromotionVerdict } from './evaluation-set.js';
 import type {
@@ -115,6 +116,7 @@ export interface RoleEvaluationRouteDeps {
   get(setId: string): RoleEvaluationSetRecord | undefined;
   list(filter: { roleId?: string; scenarioId?: string }): RoleEvaluationSetRecord[];
   runListFor(setId: string): RoleEvaluationRunRecord[];
+  transaction?<T>(principal: Principal, action: () => T): T;
   authorize(principal: Principal, action: PlatformAction): void;
 }
 
@@ -165,7 +167,7 @@ const runViewOf = (record: RoleEvaluationRunRecord): RoleEvaluationRunView => ({
   scenarioId: record.scenarioId,
   samples: record.samples,
   passRate: record.passRate,
-  verdict: JSON.parse(record.verdict) as PromotionVerdict,
+  verdict: publicVerdict(record.verdict),
   actor: record.actor,
   createdAt: record.createdAt,
 });
@@ -177,14 +179,13 @@ type RouteHandler = (
   deps: RoleEvaluationRouteDeps,
   params: RoleEvaluationRouteParams,
   request: RoleEvaluationRouteRequest,
-) => Promise<RoleEvaluationRouteResult>;
+  body: Record<string, unknown>,
+) => RoleEvaluationRouteResult;
 
-/** 分发表：每个 op 一个短处理函数，只做「鉴权 → 取入参 → 调服务 → 定状态码」。
- *  读动作用 evaluation.read，写动作用 evaluation.manage。 */
+/** 已鉴权的同步分发表。所有数据库操作在同一个租户事务内完成。 */
 const ROUTE_HANDLERS: Readonly<Record<RoleEvaluationRouteOp, RouteHandler>> = {
   /** 入参：query roleId?/scenarioId?。返回：200 { items: PublicRoleEvaluationSet[] }。失败码：ROLE_EVALUATION_INPUT_INVALID。 */
-  'set.list': async (deps, _params, request) => {
-    deps.authorize(request.principal, 'evaluation.read');
+  'set.list': (deps, _params, request) => {
     const roleId = queryText(request.query, 'roleId');
     const scenarioId = queryText(request.query, 'scenarioId');
     return ok({
@@ -197,15 +198,13 @@ const ROUTE_HANDLERS: Readonly<Record<RoleEvaluationRouteOp, RouteHandler>> = {
 
   /** 入参：CreateRoleEvaluationSetInput。返回：201 PublicRoleEvaluationSet。失败码：ROLE_EVALUATION_INPUT_INVALID、
    *  ROLE_EVALUATION_SET_EXISTS、EVALUATION_SET_*。 */
-  'set.create': async (deps, _params, request) => {
-    deps.authorize(request.principal, 'evaluation.manage');
-    const input = createInputOf(await bodyOf(request));
+  'set.create': (deps, _params, request, body) => {
+    const input = createInputOf(body);
     return created(deps.service.createSet(input, request.principal.actorId));
   },
 
   /** 入参：路径 setId。返回：200 PublicRoleEvaluationSet。失败码：ROLE_EVALUATION_SET_NOT_FOUND。 */
-  'set.get': async (deps, params, request) => {
-    deps.authorize(request.principal, 'evaluation.read');
+  'set.get': (deps, params, request) => {
     const setId = pathId(params.setId);
     const record = deps.get(setId);
     if (record === undefined) {
@@ -216,17 +215,14 @@ const ROUTE_HANDLERS: Readonly<Record<RoleEvaluationRouteOp, RouteHandler>> = {
 
   /** 入参：EditRoleEvaluationSetInput（expectedRevision 必填）。返回：200 PublicRoleEvaluationSet。
    *  失败码：ROLE_EVALUATION_INPUT_INVALID、ROLE_EVALUATION_SET_NOT_FOUND、ROLE_EVALUATION_REVISION_STALE、EVALUATION_SET_*。 */
-  'set.edit': async (deps, params, request) => {
-    deps.authorize(request.principal, 'evaluation.manage');
-    const input = editInputOf(await bodyOf(request));
+  'set.edit': (deps, params, request, body) => {
+    const input = editInputOf(body);
     return ok(deps.service.editSet(pathId(params.setId), input, request.principal.actorId));
   },
 
   /** 入参：{ expectedRevision: number }。返回：200 PublicRoleEvaluationSet。失败码：
    *  ROLE_EVALUATION_INPUT_INVALID、ROLE_EVALUATION_SET_NOT_FOUND、ROLE_EVALUATION_REVISION_STALE、EVALUATION_SET_*。 */
-  'set.lock': async (deps, params, request) => {
-    deps.authorize(request.principal, 'evaluation.manage');
-    const body = await bodyOf(request);
+  'set.lock': (deps, params, request, body) => {
     return ok(
       deps.service.lockSet(pathId(params.setId), body.expectedRevision as number, request.principal.actorId),
     );
@@ -234,9 +230,7 @@ const ROUTE_HANDLERS: Readonly<Record<RoleEvaluationRouteOp, RouteHandler>> = {
 
   /** 入参：{ runs: EvaluationRun[] }。返回：200 PromotionVerdict。失败码：ROLE_EVALUATION_INPUT_INVALID、
    *  ROLE_EVALUATION_SET_NOT_FOUND、EVALUATION_SET_NOT_LOCKED。 */
-  'set.evaluate': async (deps, params, request) => {
-    deps.authorize(request.principal, 'evaluation.manage');
-    const body = await bodyOf(request);
+  'set.evaluate': (deps, params, request, body) => {
     return ok(
       deps.service.evaluate(
         pathId(params.setId),
@@ -247,8 +241,7 @@ const ROUTE_HANDLERS: Readonly<Record<RoleEvaluationRouteOp, RouteHandler>> = {
   },
 
   /** 入参：路径 setId。返回：200 { items: RoleEvaluationRunView[] }。失败码：ROLE_EVALUATION_SET_NOT_FOUND。 */
-  'set.runs': async (deps, params, request) => {
-    deps.authorize(request.principal, 'evaluation.read');
+  'set.runs': (deps, params, request) => {
     const setId = pathId(params.setId);
     if (deps.get(setId) === undefined) {
       throw new PlatformError('ROLE_EVALUATION_SET_NOT_FOUND', `评测集 ${setId} 不存在`);
@@ -258,16 +251,14 @@ const ROUTE_HANDLERS: Readonly<Record<RoleEvaluationRouteOp, RouteHandler>> = {
 
   /** 入参：query roleId/scenarioId 必填。返回：200 { verdict: PromotionVerdict | null }。
    *  失败码：ROLE_EVALUATION_INPUT_INVALID。 */
-  'verdict.latest': async (deps, _params, request) => {
-    deps.authorize(request.principal, 'evaluation.read');
+  'verdict.latest': (deps, _params, request) => {
     const roleId = queryText(request.query, 'roleId') ?? '';
     const scenarioId = queryText(request.query, 'scenarioId') ?? '';
     return ok({ verdict: deps.service.latestVerdict(roleId, scenarioId) ?? null });
   },
 
   /** 入参：query roleId/scenarioId 必填。返回：200 PromotionGate。失败码：ROLE_EVALUATION_INPUT_INVALID。 */
-  'gate.get': async (deps, _params, request) => {
-    deps.authorize(request.principal, 'evaluation.read');
+  'gate.get': (deps, _params, request) => {
     const roleId = queryText(request.query, 'roleId') ?? '';
     const scenarioId = queryText(request.query, 'scenarioId') ?? '';
     return ok(deps.service.promotionGate(roleId, scenarioId));
@@ -281,5 +272,10 @@ export const handleRoleEvaluationRequest = async (
 ): Promise<RoleEvaluationRouteResult | null> => {
   const match = matchRoleEvaluationRoute(request.method, request.segments);
   if (match === null) return null;
-  return ROUTE_HANDLERS[match.op](deps, match.params, request);
+  // 先鉴权、再读取请求体。事务仅包裹同步执行阶段，不能跨 await 占用连接。
+  const readOnly = request.method === 'GET';
+  deps.authorize(request.principal, readOnly ? 'evaluation.read' : 'evaluation.manage');
+  const body = readOnly ? {} : await bodyOf(request);
+  const execute = () => ROUTE_HANDLERS[match.op](deps, match.params, request, body);
+  return deps.transaction ? deps.transaction(request.principal, execute) : execute();
 };

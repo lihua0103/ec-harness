@@ -1,5 +1,6 @@
 /** 对齐 SQLite store 同步用法（exec/prepare/transaction/close）的 PostgreSQL 连接层。 */
 import { PlatformError } from '../registry.js';
+import { bindControlSession } from './control-session.js';
 import { assertIsolatedTestTarget } from './isolated-test-target.js';
 import { DEFAULT_CALL_TIMEOUT_MS, SyncBridge } from './pg-sync-bridge.js';
 
@@ -89,6 +90,9 @@ export class PgConnection {
   readonly dialect = 'pg' as const;
   private bridge: SyncBridge;
   private readonly connectionString: string;
+  private readonly deploymentOrgId?: string;
+  /** 已经由控制库迁移管理的表，运行期不做 DDL。裸连接仍可用于独立建表的夹具。 */
+  get migratedControlSchema(): boolean { return this.deploymentOrgId !== undefined; }
   private readonly callTimeoutMs: number;
   private readonly createBridge: () => SyncBridge;
   private transactionDepth = 0;
@@ -105,7 +109,7 @@ export class PgConnection {
 
   constructor(
     connectionString: string,
-    options: { callTimeoutMs?: number; createBridge?: () => SyncBridge } = {},
+    options: { callTimeoutMs?: number; createBridge?: () => SyncBridge; deploymentOrgId?: string } = {},
   ) {
     this.connectionString = connectionString;
     this.callTimeoutMs = options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
@@ -113,8 +117,24 @@ export class PgConnection {
     // W2 直跑围栏：构造即连库，测试进程用真实 bridge 时必须先校验连接目标确为本轮隔离实例；
     // 自定义 mock bridge（options.createBridge）与非测试进程（生产）行为不变。
     if (!options.createBridge) assertIsolatedTestTarget(connectionString);
-    this.bridge = this.createBridge();
-    this.bridge.call('connect', { connectionString }, this.callTimeoutMs);
+    this.deploymentOrgId = options.deploymentOrgId;
+    this.bridge = this.openBridge();
+  }
+
+  /** 完成会话核验才暴露新桥。失败即关闭，断连恢复不可能留下已连接但未绑定的 Client。 */
+  private openBridge(): SyncBridge {
+    const bridge = this.createBridge();
+    try {
+      bridge.call('connect', { connectionString: this.connectionString }, this.callTimeoutMs);
+      if (this.deploymentOrgId !== undefined) {
+        bindControlSession((sql, ...params) =>
+          (bridge.call('query', { sql, params }, this.callTimeoutMs) as QueryReply).rows[0], this.deploymentOrgId);
+      }
+      return bridge;
+    } catch (error) {
+      bridge.close();
+      throw error;
+    }
   }
 
   /**
@@ -134,8 +154,7 @@ export class PgConnection {
     this.bridge.close();
     this.transactionDepth = 0;
     this.resetTransactionFailure();
-    this.bridge = this.createBridge();
-    this.bridge.call('connect', { connectionString: this.connectionString }, this.callTimeoutMs);
+    this.bridge = this.openBridge();
   }
 
   /** 桥级断连：worker 已死（PG_BRIDGE_DEAD）或调用超时已终止 worker（PG_BRIDGE_TIMEOUT）。 */
@@ -146,8 +165,7 @@ export class PgConnection {
 
   /**
    * 统一的桥调用入口：把桥级断连（PG_BRIDGE_DEAD / PG_BRIDGE_TIMEOUT）从普通 SQL 错误里分出来分级。
-   * 取证结论：全仓不使用会话级状态（无 GUC / search_path 等会话设置），断连重建后无需重放会话级 SQL，
-   * 因此 transactionDepth=0 的断连允许单飞重建复活；事务中的断连则显式报事务丢失，禁止盲重放。
+   * 非事务断连可重建并重新核验部署会话。事务中的断连显式报事务丢失，禁止盲重放。
    */
   private callBridge(op: string, payload: unknown, timeoutMs: number): unknown {
     if (this.pendingRebuild && this.transactionDepth === 0) {
@@ -159,6 +177,13 @@ export class PgConnection {
       }
     }
     try {
+      // 业务读写前确认独占连接未漂移。发现冲突只拒绝，不用部署值覆盖异机构上下文。
+      if (op === 'query' && this.deploymentOrgId !== undefined) {
+        const state = this.bridge.call('query', {
+          sql: "SELECT pg_catalog.current_setting('app.org_id',true) AS org_id",
+        }, timeoutMs) as QueryReply;
+        if (state.rows[0]?.org_id !== this.deploymentOrgId) throw new PlatformError('CONTROL_STORE_ORG_MISMATCH');
+      }
       const result = this.bridge.call(op, payload, timeoutMs);
       // 新事务（begin）与保存点回滚成功后事务恢复健康：清空首错记账，避免残留到下一段事务。
       if (op === 'begin' || op === 'rollbackToSavepoint') this.resetTransactionFailure();

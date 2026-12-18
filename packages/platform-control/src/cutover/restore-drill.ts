@@ -56,7 +56,7 @@ export function recordRestoreDrill(db: PgConnection, input: RestoreDrillInput): 
   if (!Number.isSafeInteger(input.steps) || input.steps < 1) fail('steps');
   if (!Number.isSafeInteger(input.passed) || input.passed < 0 || input.passed > input.steps) fail('passed');
   if (typeof input.evidenceRef !== 'string' || input.evidenceRef.trim() === '') fail('evidenceRef');
-  applyRestoreDrillSchema(db);
+  if (!db.migratedControlSchema) applyRestoreDrillSchema(db);
   db.prepare(
     `INSERT INTO restore_drills(drill_id, environment, executed_at, steps, passed, evidence_ref)
      VALUES(?,?,?,?,?,?)
@@ -68,7 +68,7 @@ export function recordRestoreDrill(db: PgConnection, input: RestoreDrillInput): 
 
 /** 指定环境下最近一条演练记录（按执行时间倒序，同刻按 drillId 倒序）。 */
 export function latestRestoreDrill(db: PgConnection, environment?: string): RestoreDrillRecord | undefined {
-  applyRestoreDrillSchema(db);
+  if (!db.migratedControlSchema) applyRestoreDrillSchema(db);
   const row = (environment === undefined
     ? db.prepare('SELECT * FROM restore_drills ORDER BY executed_at DESC, drill_id DESC LIMIT 1').get()
     : db.prepare('SELECT * FROM restore_drills WHERE environment=? ORDER BY executed_at DESC, drill_id DESC LIMIT 1')

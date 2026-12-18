@@ -228,6 +228,8 @@ export function ensurePgKnowledgeDatabase(database: string): string {
       ensuredDatabases.add(cacheKey);
       return target;
     }
+    // 正式实例须先由 DBA 完成建库和单机构绑定，拒绝以缺库为由自动建空库。
+    if (process.env.NODE_ENV === 'production') throw new Error('KNOWLEDGE_CONFIG_INVALID:instanceOrg');
     if (mappedNames.has(database)) {
       // 显式映射指向的库不在场：按契约拒绝，绝不克隆空库顶替旧项目。
       throw new Error('KNOWLEDGE_PG_MAP_TARGET_MISSING');

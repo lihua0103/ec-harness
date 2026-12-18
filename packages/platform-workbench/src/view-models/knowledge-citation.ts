@@ -5,6 +5,8 @@
 
 /** 一条知识引用的原始要素；各字段都可能缺省。 */
 export interface KnowledgeCitationInput {
+  readonly validationReceiptId?: string;
+  readonly lastValidationAttempt?: { id: string; scope: string; passed: boolean; at?: string };
   /** 来源（方法出处）。 */
   source?: string;
   /** 适用性（适用范围）。 */

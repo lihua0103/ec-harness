@@ -64,8 +64,12 @@ test('defaultScenario must be registered before the application may be declared'
       () => service.registerApp(withDescriptor(draft('app-scenario-unknown'), { defaultScenario: 'dvp.missing' }), operator),
       errorCode('APP_SCENARIO_UNKNOWN'),
     );
+    assert.throws(
+      () => service.registerApp(withDescriptor(draft('app-scenario-known'), { defaultScenario: 'dvp.produce' }), operator),
+      errorCode('APP_SCENARIO_UNKNOWN'),
+    );
     const record = service.registerApp(
-      withDescriptor(draft('app-scenario-known'), { defaultScenario: 'dvp.produce' }),
+      withDescriptor(draft('ec.dvp'), { defaultScenario: 'dvp.produce' }),
       operator,
     );
     assert.equal(record.state, 'ACTIVE');

@@ -8,13 +8,19 @@
  *  knowledgeAccess / knowledgeCaptureSink）用访问器注入，与原 service 字段读取保持同一时点语义。
  *  service.ts 只保留同签名转发入口（外部调用点与测试探针不受迁移影响）。
  */
+import { executionRoleOf } from '../execution-role.js';
+import { lockReviewRun } from '../review/clinical-review.js';
+import { correctionEvidence, splitCorrection } from './correction-evidence.js';
 import { randomUUID } from 'node:crypto';
+import { bindClinicalCorrection, previewClinicalCorrections, type ClinicalCorrectionPreview } from './clinical-correction.js';
 import type { KnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
-import type { PlatformPolicy, Principal } from '../policy.js';
+import type { KnowledgeDeploymentScope, PlatformPolicy, Principal } from '../policy.js';
+import type { MembershipChannelPort } from '../identity/tenant-channel.js';
 import type { RunRepository } from '../runs.js';
 import type { PlatformStorePort, ReviewRecord, RunRecord } from '../store.js';
 import { PlatformError } from '../registry.js';
+import { runInAuthenticatedTenantTransaction, runInTenantTransaction } from '../tenant-transaction.js';
 import { assertKnowledgeCaseEvent, parseKnowledgeCaseEvent, type KnowledgeCaseEventSemantics } from '../knowledge-case-payload.js';
 import type { KnowledgeCaptureEvent } from '../service.js';
 
@@ -40,13 +46,21 @@ export interface KnowledgeCaptureDeps {
   readonly isClosed: () => boolean;
   readonly knowledgeAccess: () => KnowledgeAccess | undefined;
   readonly knowledgeCaptureSink: () => KnowledgeCaptureSink | undefined;
+  readonly knowledgeScope: () => KnowledgeDeploymentScope | undefined;
+  readonly membershipChannel: () => MembershipChannelPort | undefined;
   readonly toKnowledgePrincipal: (principal: Principal) => KnowledgePrincipal;
   readonly auditWithRedaction: (actor: string, action: string, target: string, details: unknown) => void;
+  readonly authorizeCorrection: (principal: Principal, run: RunRecord) => void;
   readonly runProjectId: (run: Pick<RunRecord, 'workId' | 'workspace'>) => string | undefined;
 }
 
 /** O1：装配知识捕获/学习域。方法体自 service.ts 原区段整体平移，语义零修改。 */
 export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
+  // 运行级信号没有工件选择依据，多文件不声称与其中任何一个有确定关联。
+  function soleDigest(runId: string): string | undefined {
+    const files = deps.store.artifacts(runId);
+    return files.length === 1 ? files[0]?.digest : undefined;
+  }
   /** ADR-0005 D2 / KNW-05：FAILED / UNKNOWN / SUCCEEDED(非复盘自身) 终态且绑定了知识插件与
    *  项目上下文的运行才打开学习个案；事件体只有标识与摘要（受限键集合），绝不放正文、路径、
    *  工具输出或错误消息。CANCELLED / 复盘自身（input.kind='knowledge-review'，防学习→复盘→学习
@@ -64,7 +78,7 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     if (projectId === undefined) return;
     const eventId = `${run.runId}:terminal`;
     const inputDigest = run.inputDigest;
-    const artifactDigest = deps.store.artifacts(run.runId)[0]?.digest;
+    const artifactDigest = soleDigest(run.runId);
     const event: KnowledgeCaptureEvent = {
       eventId,
       contributor: 'platform-control',
@@ -84,6 +98,7 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     if (!run.knowledge?.pluginId) return;
     const projectId = run.knowledge.projectId ?? deps.runProjectId(run);
     if (projectId === undefined) return;
+    const digest = soleDigest(run.runId);
     const event: KnowledgeCaptureEvent = {
       eventId: `review:${review.reviewId}`,
       contributor: 'platform-control',
@@ -93,15 +108,15 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
       pluginId: run.knowledge.pluginId,
       projectId,
       ...(run.inputDigest ? { inputDigest: run.inputDigest } : {}),
-      ...(deps.store.artifacts(run.runId)[0]?.digest ? { artifactDigest: deps.store.artifacts(run.runId)[0].digest } : {}),
+      ...(digest ? { artifactDigest: digest } : {}),
     };
     enqueueKnowledgeCapture(event);
-    // ORC-08：复核意见文本非空时另写一条 review.commented；意见正文绝不进入事件体。
+    // ORC-08：复核意见非空时另写一条 review.commented。生产端统一剥离自由文本段。
     // WP-B：commented 信号带受控 semantics（有界 note + 不可变证据引用）；备注超界（复核备注
     // 落库上限 4000 > semantics 界 2000）时不带 semantics 走旧形状投递，信号与决定都不受阻。
     const commentNote = review.note?.trim() ?? '';
     if (commentNote) {
-      const commentedDigest = deps.store.artifacts(run.runId)[0]?.digest;
+      const commentedDigest = digest;
       captureKnowledgeSignal(run, 'review.commented', `review:${review.reviewId}:commented`, commentNote.length <= 2000
         ? {
           note: commentNote,
@@ -127,7 +142,9 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     if (!run.knowledge?.pluginId) return;
     const projectId = run.knowledge.projectId ?? deps.runProjectId(run);
     if (projectId === undefined) return;
-    const artifactDigest = deps.store.artifacts(run.runId)[0]?.digest;
+    // 生产环境仅允许受控临床标注带 semantics。沿用不带正文的 v1 事件保留原信号和幂等键。
+    const artifactDigest = semantics ? semantics.evidence.artifactDigest : soleDigest(run.runId);
+    if (process.env.NODE_ENV === 'production' && semantics?.clinical === undefined) semantics = undefined;
     enqueueKnowledgeCapture({
       eventId,
       contributor: 'platform-control',
@@ -149,34 +166,130 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     if (run === undefined) return;
     captureKnowledgeSignal(run, 'revision.manual_edited', `revision:${input.runId}:${input.artifactName}`);
   }
-  /** ORC-08：人工纠正写入口。纠正事实先落库并留审计，再发 revision.manual_edited 学习信号
-   *  （幂等键带 correctionId）；Run 未绑定知识域时信号按 captureKnowledgeSignal 既有降级不发，
-   *  纠正记录仍然成功。note 为空或超界（>2000，WP-B semantics 同界）按请求体非法拒绝，
-   *  Run 不存在即 RUN_NOT_FOUND。 */
-  function recordHumanCorrection(runId: string, note: string, actor: string): {
+  // 部署范围来自服务装配。远程知识服务自行核对物理绑定，本机另有绑定时也不得冲突。
+  function captureScope() {
+    const scope = deps.knowledgeScope?.();
+    if (process.env.NODE_ENV !== 'production' && scope?.mode !== 'enterprise') return undefined;
+    const instanceOrgId = process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID;
+    const valid = (value: unknown): value is string =>
+      typeof value === 'string' && value.length > 0 && value.trim() === value && !value.includes('\0');
+    if (scope?.mode !== 'enterprise' || !valid(scope.orgId) || !valid(scope.region) ||
+        (instanceOrgId !== undefined && instanceOrgId !== scope.orgId)) {
+      throw new PlatformError('KNOWLEDGE_SCOPE_UNAVAILABLE');
+    }
+    return { orgId: scope.orgId, region: scope.region };
+  }
+
+  // 只认当前认证主体的完整标识和服务端项目。无成员事件不授权，同刻撤销优先。
+  function requireProjectMember(user: Principal, projectId: string | undefined): void {
+    const denied = () => new PlatformError('CORRECTION_SCOPE_ACCESS_DENIED');
+    const channel = deps.membershipChannel?.();
+    if (!channel || !projectId?.trim() || user.kind !== 'operator' || !user.actorId?.trim()) throw denied();
+    const now = Date.now();
+    let granted = -Infinity;
+    let revoked = -Infinity;
+    for (const event of channel.events()) {
+      if (event.subjectId !== user.actorId || event.projectId !== projectId) continue;
+      if (!Number.isFinite(event.effectiveAt)) throw denied();
+      if (event.effectiveAt > now) continue;
+      if (event.kind === 'granted') granted = Math.max(granted, event.effectiveAt);
+      else if (event.kind === 'revoked') revoked = Math.max(revoked, event.effectiveAt);
+      else throw denied();
+    }
+    if (granted <= revoked) throw denied();
+  }
+
+  // 生产端在首个 Run 查询前绑定已认证机构，读、写与审计共享同一事务。不得回退到默认租户。
+  function correctionTransaction<T>(user: string | Principal, action: () => T): T {
+    if (process.env.NODE_ENV !== 'production') return deps.store.transaction(action);
+    return runInAuthenticatedTenantTransaction(deps.store, user, 'CORRECTION_SCOPE_ACCESS_DENIED', action);
+  }
+
+  function correctionTarget(runId: string, user: string | Principal, structured: boolean) {
+    const run = deps.store.runGet(runId);
+    if (run === undefined) throw new PlatformError('RUN_NOT_FOUND', runId);
+    // 字符串 actor 只保留给内部纯备注调用，预览和写入均使用实际登录身份。
+    if (typeof user === 'string') {
+      if (structured) throw new PlatformError('CORRECTION_SCOPE_ACCESS_DENIED');
+      return { run, projectId: undefined };
+    }
+    deps.authorizeCorrection(user, run);
+    const bound = run.knowledge;
+    const projectId = deps.runProjectId(run);
+    if (process.env.NODE_ENV === 'production') {
+      const scope = captureScope();
+      if (!scope || scope.orgId !== user.orgId || scope.region !== user.region) {
+        throw new PlatformError('CORRECTION_SCOPE_ACCESS_DENIED');
+      }
+      requireProjectMember(user, projectId);
+    }
+    if (structured && (!bound?.orgId?.trim() || !bound.region?.trim())) {
+      throw new PlatformError('CORRECTION_BINDING_REQUIRED');
+    }
+    if ((bound?.orgId && user.orgId !== bound.orgId) ||
+        (bound?.region && user.region !== bound.region) ||
+        (bound?.projectId && projectId && bound.projectId !== projectId)) {
+      throw new PlatformError('CORRECTION_SCOPE_ACCESS_DENIED');
+    }
+    if (structured && deps.isClosed()) throw new PlatformError('CONTROL_RUNTIME_UNAVAILABLE');
+    const policy = deps.policy();
+    if (structured && (policy.clinicalGrant || process.env.NODE_ENV === 'production' || deps.knowledgeScope()?.mode === 'enterprise')) {
+      const grant = projectId && policy.clinicalGrant?.(user, projectId);
+      const role = executionRoleOf(run);
+      if (!grant || !bound || !bound.projectId || user.kind !== 'operator' || grant.subjectId !== user.actorId ||
+          grant.orgId !== bound.orgId || grant.region !== bound.region || grant.projectId !== projectId ||
+          role.kind !== 'bound' || !grant.clinicalRoles.includes(role.roleId)) {
+        throw new PlatformError('CORRECTION_SCOPE_ACCESS_DENIED');
+      }
+      const { source, capturedAt, expiresAt } = grant;
+      return { run, projectId, grantEvidence: { source, capturedAt, expiresAt } };
+    }
+    return { run, projectId };
+  }
+
+  function previewHumanCorrections(runId: string, principal: Principal, input: unknown): ClinicalCorrectionPreview {
+    return correctionTransaction(principal, () => {
+      const { run, projectId } = correctionTarget(runId, principal, true);
+      return previewClinicalCorrections(run, projectId, input);
+    });
+  }
+
+  /** 旧备注仍支持无知识域的 Run。结构化纠正须先有岗位和项目，备注只存业务表。
+   *  HTTP 传入可信 principal 以核对项目范围，原有内部调用可继续传服务端 actor。 */
+  function recordHumanCorrection(runId: string, note: string, actorOrPrincipal: string | Principal, raw?: unknown): {
     correctionId: string; runId: string; note: string; actor: string; createdAt: string;
   } {
     const trimmed = note.trim();
     if (trimmed === '' || trimmed.length > 2000) throw new PlatformError('REQUEST_JSON_INVALID', 'note');
-    const run = deps.store.runGet(runId);
-    if (run === undefined) throw new PlatformError('RUN_NOT_FOUND', runId);
-    const correctionId = `corr-${randomUUID()}`;
-    const createdAt = new Date().toISOString();
-    deps.store.db.prepare(
-      'INSERT INTO run_corrections(correction_id,run_id,note,actor,created_at) VALUES(?,?,?,?,?)',
-    ).run(correctionId, runId, trimmed, actor, createdAt);
-    deps.auditWithRedaction(actor, 'run.correction.recorded', runId, { correctionId, note: trimmed });
-    // WP-B：信号带受控 semantics——纠正文本 + 不可变证据引用（run/correction/输入与制品摘要）。
-    captureKnowledgeSignal(run, 'revision.manual_edited', `revision:${runId}:correction:${correctionId}`, {
-      note: trimmed,
-      evidence: {
-        runId,
-        correctionId,
-        ...(run.inputDigest ? { inputDigest: run.inputDigest } : {}),
-        ...(deps.store.artifacts(runId)[0]?.digest ? { artifactDigest: deps.store.artifacts(runId)[0].digest } : {}),
-      },
+    return correctionTransaction(actorOrPrincipal, () => {
+      lockReviewRun(deps.store, runId);
+      const { run, projectId, grantEvidence } = correctionTarget(runId, actorOrPrincipal, raw !== undefined);
+      const actor = typeof actorOrPrincipal === 'string' ? actorOrPrincipal : actorOrPrincipal.actorId;
+      const { annotation, target } = splitCorrection(raw);
+      const clinical = raw === undefined ? undefined : bindClinicalCorrection(run, projectId, annotation);
+      const selected = clinical ? correctionEvidence(run, deps.store.artifacts(runId), clinical, target) : undefined;
+      const correctionId = `corr-${randomUUID()}`;
+      const createdAt = new Date().toISOString();
+      deps.store.db.prepare(
+        'INSERT INTO run_corrections(correction_id,run_id,note,actor,created_at) VALUES(?,?,?,?,?)',
+      ).run(correctionId, runId, trimmed, actor, createdAt);
+      deps.auditWithRedaction(actor, 'run.correction.recorded', runId, clinical
+        ? { correctionId, roleId: clinical.roleId, reasonCode: clinical.reasonCode, ...selected, ...(grantEvidence ? { grantEvidence } : {}) }
+        : { correctionId, ...(process.env.NODE_ENV === 'production' ? {} : { note: trimmed }) });
+      const artifactDigest = selected?.artifactDigest ?? soleDigest(runId);
+      captureKnowledgeSignal(run, 'revision.manual_edited', `revision:${runId}:correction:${correctionId}`, {
+        note: clinical?.reasonCode ?? trimmed,
+        ...(clinical ? { clinical } : {}),
+        evidence: {
+          runId,
+          correctionId,
+          ...selected,
+          ...(run.inputDigest ? { inputDigest: run.inputDigest } : {}),
+          ...(artifactDigest ? { artifactDigest } : {}),
+        },
+      });
+      return { correctionId, runId, note: trimmed, actor, createdAt };
     });
-    return { correctionId, runId, note: trimmed, actor, createdAt };
   }
   /** T04 / ADR-0005 D2：先持久入队（消费崩溃不丢失）。幂等键 (kind,eventId)；重复终态返回 existing。 */
   function enqueueKnowledgeCapture(event: KnowledgeCaptureEvent): void {
@@ -199,6 +312,11 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     if (!access) return { claimed: 0, activated: 0, notActivated: 0, retried: 0, dead: 0 };
     return access.drainValidationTasks(deps.toKnowledgePrincipal(principal), options);
   }
+  // 仅供旧式本地无租户任务。受管投递不采用缺源回落。
+  function readLegacyRun(runId: string): RunRecord | undefined {
+    try { return deps.runs.get(runId); } catch { return undefined; }
+  }
+
   /** T04 泵（ADR-0005 D2）：把 outbox 中的学习个案事件投递给捕获 sink。
    *  payload 键集合不在允许集内 → 死信（PAYLOAD_SHAPE_INVALID）；sink 返回显式结局即交付完成；
    *  确切 reason=BUDGET_EXCEEDED（KNW-06 预算闸拒绝，个案未开立）→ 死信：不计 done、不自动重试、
@@ -212,32 +330,57 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     if (!sink) return { claimed: 0, done: 0, retried: 0, dead: 0 };
     const limit = Math.min(Math.max(options.limit ?? 10, 1), 100);
     const now = options.now ?? new Date();
-    const claimed = deps.store.knowledgeOutboxClaim(now.toISOString(), limit, KNOWLEDGE_CAPTURE_CLAIM_TTL_MS);
+    const scope = captureScope();
+    const inScope = <T>(fn: () => T): T => scope ? runInTenantTransaction(deps.store, scope.orgId, fn) : fn();
+    const claimed = inScope(() =>
+      deps.store.knowledgeOutboxClaim(now.toISOString(), limit, KNOWLEDGE_CAPTURE_CLAIM_TTL_MS, scope));
     const result = { claimed: claimed.length, done: 0, retried: 0, dead: 0 };
     for (const message of claimed) {
       const payload = parseKnowledgeCasePayload(message.payload);
-        if (!payload) {
-          deps.store.knowledgeOutboxDeadLetter(message.messageId, message.claimToken, 'PAYLOAD_SHAPE_INVALID');
-        deps.store.audit('service:platform-control', 'KNOWLEDGE_CAPTURE_DEAD_LETTERED', message.eventId, {
-          messageId: message.messageId,
-          kind: message.kind,
-          attempts: message.attempts,
-          reason: 'PAYLOAD_SHAPE_INVALID',
-        });
-        result.dead++;
+      // 新规则不自动改写历史数据。旧正文在投递前隔离，人工重放仍按同样的准入条件处理。
+      if (!payload || (process.env.NODE_ENV === 'production' && payload.semantics && !payload.semantics.clinical)) {
+        const reason = payload ? 'KNOWLEDGE_FREE_TEXT_BLOCKED' : 'PAYLOAD_SHAPE_INVALID';
+        const dead = deps.store.knowledgeOutboxDeadLetter(message.messageId, message.claimToken, reason);
+        deps.store.audit('service:platform-control',
+          dead ? 'KNOWLEDGE_CAPTURE_DEAD_LETTERED' : 'KNOWLEDGE_CAPTURE_STALE_CLAIM',
+          message.eventId, { messageId: message.messageId, kind: message.kind, attempts: message.attempts, reason });
+        if (dead) result.dead++;
         continue;
       }
-      // 租户范围取运行记录的 knowledge.orgId/region（payload 不携带租户，运行记录不可得时不猜）；
-      // runs.get 缺失的 run 不得打断整条泵：逐条 try 内收窄，缺失即空作用域。
-      let bound: { orgId?: string; region?: string } | undefined;
-      try { bound = deps.runs.get(payload.runId)?.knowledge; } catch { bound = undefined; }
-      const context = {
-        pluginId: payload.pluginId,
-        ...(payload.projectId !== undefined ? { projectId: payload.projectId } : {}),
-        ...(bound?.orgId !== undefined ? { orgId: bound.orgId } : {}),
-        ...(bound?.region !== undefined ? { region: bound.region } : {}),
-      };
       try {
+        // 事务内读取受 RLS 约束的权威 Run 和项目。远程投递在短事务完成后才发起。
+        const context = inScope(() => {
+          const origin = scope ? deps.store.runGet(payload.runId) : readLegacyRun(payload.runId);
+          const bound = origin?.knowledge;
+          if (scope || payload.semantics?.clinical) {
+            if (!origin || origin.runId !== payload.runId || !bound?.orgId?.trim() || !bound.region?.trim() ||
+                bound.pluginId !== payload.pluginId || origin.inputDigest !== payload.inputDigest) {
+              throw new PlatformError('CORRECTION_BINDING_MISMATCH');
+            }
+            const projectId = deps.runProjectId(origin);
+            if ((bound.projectId ?? projectId) !== payload.projectId ||
+                (scope && (scope.orgId !== bound.orgId || scope.region !== bound.region ||
+                  !payload.projectId?.trim() || (projectId !== undefined && projectId !== payload.projectId) ||
+                  message.eventId !== payload.eventId || message.kind !== payload.kind))) {
+              throw new PlatformError('CORRECTION_BINDING_MISMATCH');
+            }
+            if (payload.semantics?.clinical) {
+              const { artifactRef, artifactDigest } = payload.semantics.evidence;
+              if (!artifactRef || !artifactDigest) throw new PlatformError('CORRECTION_ARTIFACT_UNRESOLVED');
+              correctionEvidence(origin, deps.store.artifacts(origin.runId), payload.semantics.clinical, { artifactRef, artifactDigest });
+              const { roleId, ...annotation } = payload.semantics.clinical;
+              if (bindClinicalCorrection(origin, projectId, annotation).roleId !== roleId) {
+                throw new PlatformError('CORRECTION_ROLE_MISMATCH');
+              }
+            }
+          }
+          return {
+            pluginId: bound?.pluginId ?? payload.pluginId,
+            ...(payload.projectId !== undefined ? { projectId: payload.projectId } : {}),
+            ...(bound?.orgId !== undefined ? { orgId: bound.orgId } : {}),
+            ...(bound?.region !== undefined ? { region: bound.region } : {}),
+          };
+        });
         const outcome = await Promise.resolve(sink({ event: payload, context }));
         const code =
           outcome && typeof outcome === 'object' && 'outcome' in outcome ? String((outcome as { outcome?: unknown }).outcome) : 'DELIVERED';
@@ -262,7 +405,10 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
           result.dead++;
           continue;
         }
-        if (code === 'RETRY_REQUIRED') throw new PlatformError('KNOWLEDGE_PROJECTION_RETRY_REQUIRED');
+        if (code === 'RETRY_REQUIRED' || (process.env.NODE_ENV === 'production' &&
+            (!outcome || !['PENDING_ANALYSIS', 'CANDIDATE', 'NO_REUSABLE_CONCLUSION', 'CONFLICT'].includes(code)))) {
+          throw new PlatformError('KNOWLEDGE_PROJECTION_RETRY_REQUIRED');
+        }
         // H02-03：完结必须携带 claim_token（CAS）——租约过期后 B 已领取/完结时 A 晚到不覆盖。
         if (!deps.store.knowledgeOutboxComplete(message.messageId, message.claimToken)) {
           // A 的租约已被回收/被 B 接管：本条已被他人结算，A 的迟到结果不改写终态。
@@ -275,7 +421,9 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
         }
         result.done++;
       } catch (error) {
-        const reason = `${error instanceof PlatformError ? error.code : 'KNOWLEDGE_DELIVERY_FAILED'}: ${
+        // 下游异常可能包含自由文本，生产重试记录与死信仅保存固定故障码。
+        const reason = process.env.NODE_ENV === 'production' ? 'KNOWLEDGE_DELIVERY_FAILED'
+          : `${error instanceof PlatformError ? error.code : 'KNOWLEDGE_DELIVERY_FAILED'}: ${
           error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN'
         }`;
         if (message.attempts >= KNOWLEDGE_CAPTURE_MAX_ATTEMPTS) {
@@ -314,14 +462,21 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
   function replayKnowledgeCaptureDeadLetters(principal: Principal, options: { now?: Date } = {}): { replayed: number } {
     deps.policy().authorize(principal, 'run.reconcile');
     if (deps.isClosed()) return { replayed: 0 };
-    const replayed = deps.store.knowledgeOutboxReplayDead((options.now ?? new Date()).toISOString());
+    const scope = captureScope();
+    if (scope && (principal.orgId !== scope.orgId || principal.region !== scope.region)) {
+      throw new PlatformError('KNOWLEDGE_SCOPE_ESCALATION');
+    }
+    const replay = () => deps.store.knowledgeOutboxReplayDead((options.now ?? new Date()).toISOString(), scope);
+    const replayed = scope ? runInTenantTransaction(deps.store, scope.orgId, replay) : replay();
     if (replayed > 0) {
       deps.store.audit(principal.actorId, 'KNOWLEDGE_CAPTURE_DEAD_LETTER_REPLAYED', 'knowledge_capture_outbox', { replayed });
     }
     return { replayed };
   }
   function knowledgeCaptureOutboxStatus(): Record<string, number> {
-    return deps.store.knowledgeOutboxCounts();
+    const scope = captureScope();
+    const count = () => deps.store.knowledgeOutboxCounts(scope);
+    return scope ? runInTenantTransaction(deps.store, scope.orgId, count) : count();
   }
   return {
     captureKnowledge,
@@ -329,6 +484,7 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     captureKnowledgeSignal,
     recordCandidateProvenanceRegistered,
     recordHumanCorrection,
+    previewHumanCorrections,
     drainKnowledgeValidation,
     drainKnowledgeCaptureOutbox,
     replayKnowledgeCaptureDeadLetters,

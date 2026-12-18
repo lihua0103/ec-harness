@@ -157,7 +157,11 @@ test('F1 学习全链（PG）：semantics 开案→提案（含反例）→独�
     assert.equal(opened.duplicate, false, '首次开案非重复');
     assert.equal(opened.case.status, 'PENDING', '个案以 PENDING 打开');
     assert.equal(opened.case.sourceEvent.semantics?.note, '合成链路个案：一次纠正事件的标识与摘要，不含正文', 'semantics 段随个案留痕');
-    const reopened = service.learningCaseOpen(ctx, { sourceEvent, hypothesisKey: 'chain-synthetic-hypothesis' });
+    const reopened = service.learningCaseOpen(ctx, {
+      sourceEvent,
+      hypothesisKey: 'chain-synthetic-hypothesis',
+      category: '合成链路夹具',
+    });
     assert.equal(reopened.duplicate, true, '同键重开返回 duplicate');
     assert.equal(reopened.case.caseId, opened.case.caseId, '同键重开返回原个案');
     assert.equal(service.learningCases(ctx).length, 1, '重复投递不产生第二个个案');

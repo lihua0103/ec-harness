@@ -16,6 +16,12 @@ export interface FieldSpec {
   dictionary?: string;
   unit?: string;
   required?: boolean;
+  /** 参考库原值。空白与显式 FALSE 有别。新建字段未指定 active 时沿用适配器默认值。 */
+  requiredSource?: string;
+  fieldActive?: string;
+  isLog?: string;
+  viewRestrictions?: string;
+  entryRestrictions?: string;
   /** 审核备注（K3 待审标注等）；emit 时写入 HelpText 列（优先于 helpText），保证「NOTE: …
    *  (pending manual review)」随产物保存并在 parse→emit→parse 往返中不丢。 */
   helpNote?: string;
@@ -25,6 +31,8 @@ export interface FormSpec {
   oid: string;
   name: string;
   active: boolean;
+  viewRestrictions?: string;
+  entryRestrictions?: string;
   fields: FieldSpec[];
 }
 
@@ -42,9 +50,31 @@ export interface MatrixSpec {
   placement?: 'single-first-folder';
   /** 该矩阵只有 Matrices 声明而没有网格 sheet（解析宽容读入的标记；产出侧禁止，emit 抛 MATRIX_GRID_MISMATCH）。 */
   gridMissing?: boolean;
+  /** 无声明或声明重复时仍可供诊断，不得据此生成产物。 */
+  declarationConflict?: boolean;
   /** 网格原样表示（参考库权威，禁止只存计数）：header=首格（「Matrix: <名>」）＋各夹列标签；
    *  rows=数据行（首列 FormOID，其后各夹列 X/空）。parse→emit→parse 逐格恒等。 */
   grid?: { header: string[]; rows: string[][] };
+}
+
+/** 原生网格至少要能定位一个夹列和一个属于表单集合的行。
+ *  允许真实空白标记，不能仅凭工作表存在或标题格非空判定已提供网格。 */
+export function matrixGridPresent(matrix: MatrixSpec, forms: ReadonlySet<string>): boolean {
+  const grid = matrix.grid;
+  return !matrix.gridMissing && !!grid && grid.header.slice(1).some(cell => !!cell?.trim())
+    && grid.rows.some(row => forms.has(row[0]?.trim() ?? ''));
+}
+
+/** 参考库的矩阵按产出时的规范 OID 检查，防止大小写/下划线差异导致多对一。 */
+export function assertMatrixIdentity(matrices: readonly MatrixSpec[]): void {
+  const seen = new Set<string>();
+  for (const matrix of matrices) {
+    const key = matrix.oid.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!key || seen.has(key) || matrix.declarationConflict) {
+      throw new EdcBuildError('MATRIX_GRID_MISMATCH', `矩阵声明与网格无法唯一对应：${matrix.oid}`);
+    }
+    seen.add(key);
+  }
 }
 
 export interface DictionaryEntry {

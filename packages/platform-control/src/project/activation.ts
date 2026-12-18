@@ -24,7 +24,7 @@ export function activateProject(
 ): ProjectPreference {
   if (!input.actorId.trim() || !input.projectId.trim()) throw new Error('PROJECT_ACTIVATION_INPUT_INVALID');
   if (Number.isNaN(Date.parse(input.at))) throw new Error('PROJECT_ACTIVATION_INPUT_INVALID');
-  applyProjectActivationSchema(db);
+  if (!db.migratedControlSchema) applyProjectActivationSchema(db);
   db.prepare(
     `INSERT INTO user_project_preferences(actor_id, project_id, activated_at) VALUES(?,?,?)
      ON CONFLICT(actor_id) DO UPDATE SET project_id=excluded.project_id, activated_at=excluded.activated_at`,
@@ -34,7 +34,7 @@ export function activateProject(
 
 /** 读当前项目偏好；未设置返回 undefined。只读。 */
 export function currentProjectPreference(db: PgConnection, actorId: string): ProjectPreference | undefined {
-  applyProjectActivationSchema(db);
+  if (!db.migratedControlSchema) applyProjectActivationSchema(db);
   const row = db.prepare('SELECT actor_id, project_id, activated_at FROM user_project_preferences WHERE actor_id=?')
     .get(actorId) as { actor_id?: unknown; project_id?: unknown; activated_at?: unknown } | undefined;
   if (row === undefined) return undefined;

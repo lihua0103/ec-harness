@@ -5,6 +5,10 @@
 import { type IncomingMessage, type Server } from 'node:http';
 import type { KnowledgeService } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
+import type { LearningCaseRecord, LearningCaseSourceEvent } from './learning.js';
+import { type KnowledgeContext } from './schema.js';
+import type { ClinicalReviewAuthority } from './learning/clinical-review.js';
+import type { ResolveClinicalGrant } from './learning/clinical-patterns.js';
 export type KnowledgeAuthenticator = (request: IncomingMessage) => KnowledgePrincipal | Promise<KnowledgePrincipal>;
 /** 默认身份适配：部署通道验证连接后转发主体断言（x-dsh-subject/org/region）。
  *  token 校验通道本身；主体断言的强度由控制面（上游认证方）负责——合同见 ADR-0004。 */
@@ -23,6 +27,17 @@ export interface KnowledgeServiceCredential {
  *  （resolveHttpConfig 启动时强制），否则普通 token 会进入服务专属路由。 */
 export declare function credentialAuthenticator(credentials: readonly KnowledgeServiceCredential[]): KnowledgeAuthenticator;
 export declare function knowledgeErrorStatus(code: string): number;
+export declare const CLINICAL_OPEN_ROUTE = "/learning/cases/open-clinical";
+export declare const CLINICAL_PATTERNS_ROUTE = "/learning/clinical-patterns";
+/** 临床线索投递只接受受管服务通道，不能从请求转发头或原始事件声明权限。
+ *  两端都检查，以免控制面通用个案代理代普通用户套用服务凭据。 */
+export declare function requireClinicalDelivery(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
+    sourceEvent: LearningCaseSourceEvent;
+    hypothesisKey: string;
+    category?: string;
+}): void;
+/** 普通个案列表和处置接口只需提供状态及来源标识。原始定位仅留在授权知识服务内。 */
+export declare function projectLearningCase(record: LearningCaseRecord): LearningCaseRecord;
 export interface KnowledgeServiceServerOptions {
     service: KnowledgeService;
     authenticator: KnowledgeAuthenticator;
@@ -30,6 +45,34 @@ export interface KnowledgeServiceServerOptions {
      *  配置后这些路由只接受服务身份，员工/模型入口的 token 不再可用（D05 §2.3 分权）。
      *  未配置 = 本地开发模式：服务路由回落到同一 authenticator（D05 §4 的显式开发态）。 */
     serviceAuthenticator?: KnowledgeAuthenticator;
+    /** 只由可信宿主配置。临床归纳缺省关闭，服务通道的 operator 还须逐项取得证据。 */
+    resolveClinicalGrant?: ResolveClinicalGrant;
+    /** 仅安装端可提供的在岗核对，不能用签名服务令牌或项目成员资格替代。 */
+    clinicalReviewAuthority?: ClinicalReviewAuthority;
+    /** 可选二次授权，适用于个案、受控捕获与临床归纳。同步，显式 true 才准入。
+     * 宿主必须先验证连接身份，转发头必须由受信上游覆写。 */
+    authorizeLearningProject?: (request: Readonly<{
+        actorId: string;
+        kind: NonNullable<KnowledgePrincipal['kind']>;
+        orgId: string;
+        region: string;
+        pluginId: string;
+        projectId: string;
+        path: string;
+    }>) => boolean;
+    /** DVP 专用，生产缺省关闭。仅受信宿主可对独立差异登记进行核对，必须核验已交付母本、
+     * 本次输出、非空差异和分类归因，并将授权绑定以下全部字段及已签名请求原文摘要。 */
+    verifyDvpCaptureEvidence?: (request: Readonly<{
+        actorId: string;
+        kind: 'operator' | 'service';
+        orgId: string;
+        region: string;
+        pluginId: 'dm-dvp';
+        projectId: string;
+        sourceCaseId: string;
+        sourceRunId: string;
+        bodySha256: string;
+    }>) => boolean;
     /** /snapshot/resolve 的只读文件口是否可用。缺省：仅在未配置 serviceAuthenticator（开发态）时开启；
      *  企业态默认关闭——鉴权或绑定失败绝不回落到本地文件快照。 */
     allowLocalSnapshot?: boolean;
@@ -42,6 +85,18 @@ export interface KnowledgeServiceServerOptions {
      *  （`x-dsh-service-presentation` JSON + `x-dsh-purpose`），按受众/用途/有效期/委托逐个核对；
      *  未配置 = 开发态，仍只靠 serviceAuthenticator（与既有行为一致）。 */
     serviceTrust?: KnowledgeServiceTrust;
+    /** 生产服务通道必须由安装代码验证签名，覆盖原始表现、用途、HTTP 方法、路径、请求体摘要和认证主体。
+     * 不接受仅凭签名头存在的断言。验签失败、异常、异步结果均拒绝。 */
+    verifyServiceSignature?: (input: Readonly<{
+        presentation: string;
+        signature: string;
+        purpose: string;
+        path: string;
+        method: 'POST';
+        bodySha256: string;
+        actorId: string;
+        kind: NonNullable<KnowledgePrincipal['kind']>;
+    }>) => boolean;
     /** 可选验签器：生产接线可注入 identity 包的 verifyServicePresentation；缺省用本文件内
      *  shape 相同的同语义内核（知识包不依赖 identity 包）。 */
     servicePresentationVerifier?: KnowledgeServicePresentationVerifier;
@@ -121,4 +176,12 @@ export declare function verifyKnowledgeServicePresentation(input: {
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
  *  导出给 HTTP 客户端（HttpKnowledgeAccess）做凭据路由：这些路径使用服务凭据而非员工 token。 */
 export declare const SERVICE_ROUTES: ReadonlySet<string>;
+/** 仅由安装代码提供，不从 Cordis JSON、模型或调用方声明中还原。 */
+export type KnowledgeHttpSecurity = Pick<KnowledgeServiceServerOptions, 'authenticator' | 'serviceAuthenticator' | 'authorizeLearningProject' | 'resolveClinicalGrant' | 'clinicalReviewAuthority' | 'verifyDvpCaptureEvidence' | 'serviceTrust' | 'verifyServiceSignature' | 'servicePresentationVerifier' | 'serviceDecisionSink'>;
+/** 生产启动在打开数据库之前执行。既有通道令牌仍然是前置条件，不能替代身份验证。 */
+export declare function installedHttpSecurity(config: {
+    token?: string;
+    enforceReleasePolicy?: boolean;
+    releasePolicy?: unknown;
+}, installed?: KnowledgeHttpSecurity, credentialChannel?: KnowledgeAuthenticator): KnowledgeHttpSecurity;
 export declare function createKnowledgeServiceServer(options: KnowledgeServiceServerOptions): Server;

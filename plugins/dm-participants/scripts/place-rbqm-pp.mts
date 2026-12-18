@@ -13,7 +13,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 import { importParticipantsWorkbook, type ImportedParticipants } from '../src/data.js';
-import { generateCohortForLabels, labByKey, LABS, type Participant } from '../src/participant-model.js';
+import { LABS, type Participant } from '../src/participant-model.js';
 import { SINGLE_CHARTS } from '../src/participant-single.js';
 import { buildXlsx, RbqmClient, type RbqmDataset, type RbqmType } from '../../../packages/platform-viz/src/index.js';
 
@@ -30,8 +30,8 @@ const UPLOAD_BASE = process.env.RBQM_UPLOAD ?? 'http://10.111.6.155:2222';
 // 目标环境：215 = VIZ-VERIFY-2026/PROD（需生成患者登记）；
 // 206 = DYDR-524-0516/PROD（localhost:3333 登录默认环境，已有 76 名登记参与者）。
 const ENV_ID = flag('--env') ?? '215';
-// --from-registry：目标环境已有登记，按登记 label 生成演示队列并绑定（不再写 PATIENT_PROFILE）。
-const FROM_REGISTRY = ARGS.includes('--from-registry');
+// 禁止将模拟观察绑定到目标登记对象。在读取凭据或连接目标前拒绝。
+if (ARGS.includes('--from-registry')) throw new Error('REGISTRY_DEMO_DISABLED: 请使用经清洗的 canonical 工作簿');
 // --registry-only：只写患者登记（依赖已建好的 PT_PATIENTS），跳过图表/布局；
 // 解析服务停摆导致新表建不出来时，仍可把登记这一环单独收尾。
 const REGISTRY_ONLY = ARGS.includes('--registry-only');
@@ -181,33 +181,6 @@ function labsWideTable(rows: Record<string, unknown>[]): { sheet: Sheet; skipped
     out.push([patient!, week!, ...LAB_HEADERS.map((_, index) => values.get(String(index)) ?? '')]);
   }
   return { sheet: { name: 'PT_LABS_WIDE_V2', rows: out }, skipped };
-}
-
-/** 生成的演示队列 → 与 canonical 工作簿同形的源行（供同一套长表构建器消费）。 */
-function rowsFromParticipants(participants: Participant[]): Record<string, Record<string, unknown>[]> {
-  const labs: Record<string, unknown>[] = [];
-  const aes: Record<string, unknown>[] = [];
-  const visits: Record<string, unknown>[] = [];
-  const dose: Record<string, unknown>[] = [];
-  for (const participant of participants) {
-    for (const [key, points] of Object.entries(participant.lab ?? {})) {
-      for (const point of points) {
-        if (point.v === null) continue; // 未到期/缺访视的点不编造数值
-        labs.push({ participantId: participant.id, analyte: labByKey[key]?.name ?? key, week: point.wk, value: point.v });
-      }
-    }
-    // grade 必须带上：aetl 图按 GRADE 过滤（row[2] !== ''），缺 grade 会整表被滤空。
-    for (const event of participant.aes ?? []) aes.push({ participantId: participant.id, week: event.wk, grade: event.grade, term: event.term });
-    // state 必须带上（done/missed）；漏访没有 dev，不能因缺 dev 丢掉整行。
-    for (const [week, visit] of Object.entries(participant.visits ?? {})) {
-      if (visit.state === 'notdue') continue;
-      visits.push({ participantId: participant.id, week, state: visit.state, deviationDays: visit.dev ?? null });
-    }
-    for (const segment of participant.doseSegs ?? []) {
-      dose.push({ participantId: participant.id, fromWeek: segment.from, toWeek: segment.to, state: segment.state });
-    }
-  }
-  return { labs, aes, visits, dose };
 }
 
 /** 目标数据 SQL 的源表引用与列映射（后端契约，两条都容易踩）：
@@ -497,27 +470,9 @@ async function main(): Promise<void> {
     console.log('environment entered:', ENV_ID);
   }
 
-  // 数据来源二选一：
-  // ① --from-registry：目标环境已有患者登记，按其 label 生成**演示**队列（数值由模型确定性派生，
-  //    不是真实测量值），PATIENT 列直接用登记 label，保证下拉/过滤三处同源；
-  // ② 默认：导入 canonical 工作簿的真实数据，并另行生成患者登记。
-  let participants: Participant[];
-  let sourceRows: Record<string, Record<string, unknown>[]>;
-  let registryLabels: string[] | null = null;
-  if (FROM_REGISTRY) {
-    const registry = await client.getPatientRegistry();
-    registryLabels = registry.map((row) => String(row.label ?? '')).filter(Boolean);
-    if (registryLabels.length === 0) throw new Error('RBQM_REGISTRY_EMPTY: --from-registry 需要目标环境已有登记');
-    participants = generateCohortForLabels(registryLabels);
-    sourceRows = rowsFromParticipants(participants);
-    console.log(`registry-driven demo cohort: ${participants.length} participants keyed to existing registry labels (generated demo values, not measurements)`);
-  } else {
-    const imported: ImportedParticipants = await importParticipantsWorkbook(WORKBOOK);
-    console.log(`workbook imported: ${imported.participants.length} participants, warnings ${imported.warnings.length}`);
-    for (const warning of imported.warnings) console.log('  warning:', warning);
-    participants = imported.participants;
-    sourceRows = imported.sourceRows;
-  }
+  const imported: ImportedParticipants = await importParticipantsWorkbook(WORKBOOK);
+  console.log(`workbook imported: ${imported.participants.length} participants, warnings ${imported.warnings.length}`);
+  const { participants, sourceRows } = imported;
 
   // 数据集按设计稿单人图定义生成：每张图一张宽表（PATIENT + 维度列 + 各系列数值列）。
   // 后端动态图只按 Number 列拆系列、Dimension[0] 取类目，所以多系列必须宽表。
@@ -547,17 +502,10 @@ async function main(): Promise<void> {
     if (sheet.rows.length <= 1) throw new Error(`table ${sheet.name} has no usable rows`);
   }
 
-  // 患者登记源表（仅默认路径需要）：登记写入放在图表落位之后，
-  // 这样登记通道若被环境挡住，图表类型/配置/布局仍然真实落位、可单独验收。
-  let patientsSheet: Sheet | null = null;
-  let patientsTableName = 'PT_PATIENTS';
-  if (!FROM_REGISTRY) {
-    patientsSheet = patientsTable(participants).sheet;
-    console.log(`table PT_PATIENTS: ${patientsSheet.rows.length - 1} data rows`);
-    const patientsDataset = await ensureDatasetFor(client, 'PT_PATIENTS', patientsSheet.rows, patientsSheet.rows[0]!.map(String));
-    patientsTableName = patientsDataset.tableName;
-    console.log(`dataset PT_PATIENTS: id=${patientsDataset.tableId} rows=${patientsSheet.rows.length - 1} table=${patientsTableName}`);
-  }
+  const patientsSheet = patientsTable(participants).sheet;
+  const patientsDataset = await ensureDatasetFor(client, 'PT_PATIENTS', patientsSheet.rows, patientsSheet.rows[0]!.map(String));
+  const patientsTableName = patientsDataset.tableName;
+  console.log(`dataset PT_PATIENTS: id=${patientsDataset.tableId} rows=${patientsSheet.rows.length - 1} table=${patientsTableName}`);
 
   const bindings: Array<{
     key: string;
@@ -583,9 +531,7 @@ async function main(): Promise<void> {
     const type: RbqmType = await client.saveType(`VIZ-PT ${chart.key}`, 'bar', chart.option, scope);
     console.log(`type VIZ-PT ${chart.key}: row=${type.rowId} typeCode=${type.typeCode}`);
     const chartName = `${chart.section} ${chart.title}`;
-    const description = FROM_REGISTRY
-      ? 'participant profile — generated demo values keyed to registered patients (not measurements)'
-      : 'participant profile';
+    const description = 'participant profile';
     const configId = await client.saveConfig(`VIZ-PT ${chart.key}`, type.typeCode, dataset, description, scope);
     console.log(`config VIZ-PT ${chart.key}: id=${configId}`);
     layout.push({
@@ -638,7 +584,7 @@ async function main(): Promise<void> {
   const labels = registry.map((row) => String(row.label ?? '')).filter(Boolean).sort();
   const expected = participants.map((participant) => participant.id).sort();
   const missing = expected.filter((id) => !labels.includes(id));
-  const extra = FROM_REGISTRY ? [] : labels.filter((label) => !expected.includes(label));
+  const extra = labels.filter((label) => !expected.includes(label));
   if (registry.length === 0) throw new Error('RBQM_REGISTRY_EMPTY: patient dropdown would stay empty');
   if (missing.length > 0 || extra.length > 0) {
     throw new Error(`RBQM_REGISTRY_MISMATCH missing=${missing.slice(0, 5).join(',')} extra=${extra.slice(0, 5).join(',')}`);
@@ -660,7 +606,7 @@ async function main(): Promise<void> {
     JSON.stringify(
       {
         placedAt: new Date().toISOString(),
-        dataSource: FROM_REGISTRY ? 'generated demo cohort keyed to existing registry labels' : WORKBOOK,
+        dataSource: WORKBOOK,
         participants: participants.length,
         pageId: PAGE_ID,
         envId: ENV_ID,

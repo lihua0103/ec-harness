@@ -2,13 +2,14 @@
 // 绝不执行真实构建：runStep 只对临时目录里的无害命令（node -e）运行。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rebuildSteps } from './lib/rebuild/steps.mjs';
-import { runStep, directoryDigest } from './lib/rebuild/run.mjs';
+import { runStep, directoryDigest, executeSteps } from './lib/rebuild/run.mjs';
 import { buildRecord, writeRecord, readUpstreamPorcelain } from './lib/rebuild/record.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -95,6 +96,41 @@ test('runStep：成功命令退出码 0，spawn 失败得 null 而不抛异常',
   const broken = runStep({ id: 'selftest:broken', cwd: tmpdir(), command: ['definitely-not-a-real-command-xyz'], env: {}, timeoutMs: 30_000, outputs: [] });
   assert.equal(broken.exitCode, null);
   assert.ok(broken.outputTail.length > 0);
+});
+
+test('executeSteps：skipUpstream=true 时上游步不执行只记 skipped（无 command），false 时正常执行并做上游观测', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rebuild-execute-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  assert.equal(spawnSync('git', ['init', '-q', repo], { encoding: 'utf8' }).status, 0, '测试前置：临时 git 仓库初始化失败');
+  const marker = join(root, 'upstream-ran.txt');
+  // 上游步若被执行会在 repo 外写哨兵文件（repo 内留痕会污染 porcelain 观测），用它机械判定「未被调用」。
+  const upstream = {
+    id: 'upstream:build-lib',
+    cwd: repo,
+    command: [process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], "x")', marker],
+    env: {},
+    timeoutMs: 30_000,
+    outputs: [],
+  };
+  const unit = { id: 'build:packages/selftest', cwd: repo, command: [process.execPath, '-e', 'process.exit(0)'], env: {}, timeoutMs: 30_000, outputs: [] };
+  try {
+    const skipped = executeSteps([upstream, unit], { repoRoot: root, skipUpstream: true });
+    assert.equal(skipped.failed, null);
+    assert.deepEqual(skipped.results[0], { id: 'upstream:build-lib', status: 'skipped', skipReason: '指定 --skip-upstream，跳过上游构建步骤' });
+    assert.equal(existsSync(marker), false, 'skipUpstream=true 时上游步仍被执行');
+    assert.equal(skipped.results[1].status, 'ok');
+    assert.equal(skipped.results[1].exitCode, 0);
+    const executed = executeSteps([upstream, unit], { repoRoot: root, skipUpstream: false });
+    assert.equal(executed.failed, null);
+    assert.equal(existsSync(marker), true, 'skipUpstream=false 时上游步未被调用');
+    assert.equal(executed.results[0].status, 'ok');
+    assert.equal(executed.results[0].command, upstream.command.join(' '));
+    assert.equal(executed.results[0].upstreamPorcelainLines, 0);
+    assert.equal(executed.results[1].exitCode, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('buildRecord/writeRecord：汇总统计正确，落盘后可原样读回', () => {

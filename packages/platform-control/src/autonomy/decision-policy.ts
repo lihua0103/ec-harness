@@ -120,9 +120,11 @@ export function resolvePolicyRule(
 }
 
 /** 战绩驱动的档位调整入参（AUT-05 / ROL-07）：战绩、动作、租户上限、阈值与环境变更事实，
- *  tier 可选——给定时先按经验档位平移一档，再套动作区间与租户上限。 */
+ *  经验档仅能收紧或支持一次有证据的放宽，无法更改原始策略基准。 */
 export interface PolicyTrackAdjustment {
   record: RoleScenarioRecord;
+  /** 独立复核与纠正均可追溯至封存 Run 的样本数。累计完成数不能替代。 */
+  verifiedCompletions?: number;
   action: TrackAction;
   tenantCap: AutonomyLevel;
   thresholds: AutonomyThresholds;
@@ -143,20 +145,36 @@ export function resolvePolicyAdjustment(
 ): AdjustedLevel | undefined {
   const level = resolvePolicyRule(db, { scenarioId, roleId, action, ...(at === undefined ? {} : { at }) })?.level;
   if (level === undefined) return undefined;
-  const tiered = shiftAutonomyByTier(level, tierAdjustmentOf(adjustment.tier ?? null).autonomyDelta);
-  return adjustedAutonomyLevel({
-    base: tiered,
+  // 关闭、重置和上限从原始策略计算。专家档不能绕开战绩门槛，也不能叠加放宽。
+  if (adjustment.action !== action || adjustment.record.roleId !== roleId || adjustment.record.scenarioId !== scenarioId) {
+    return { level: 'A0', direction: 'TIGHTENED', basis: ['ADJUSTMENT_CONTEXT_MISMATCH'] };
+  }
+  const junior = tierAdjustmentOf(adjustment.tier ?? null).autonomyDelta < 0;
+  const result = adjustedAutonomyLevel({
+    base: level,
     action: adjustment.action,
     tenantCap: adjustment.tenantCap,
     record: adjustment.record,
     thresholds: adjustment.thresholds,
     environmentChanged: adjustment.environmentChanged,
   });
+  if (result.direction === 'RELAXED' && (adjustment.verifiedCompletions !== adjustment.record.completed
+      || !Number.isSafeInteger(adjustment.verifiedCompletions) || adjustment.record.completed < 1)) {
+    return { level: junior ? shiftAutonomyByTier(level, -1) : level,
+      direction: junior ? 'TIGHTENED' : 'UNCHANGED', basis: ['QUALITY_EVIDENCE_INCOMPLETE'] };
+  }
+  if (junior && level !== 'A0' && result.direction !== 'RESET') {
+    const lower = shiftAutonomyByTier(level, -1);
+    if (DECISION_LEVELS.indexOf(lower) < DECISION_LEVELS.indexOf(result.level)) {
+      return { level: lower, direction: 'TIGHTENED', basis: ['ROLE_TIER_JUNIOR'] };
+    }
+  }
+  return result;
 }
 
 /** 解析场景 × 角色 × 动作的档位；未命中返回 undefined，调用方按 CONSERVATIVE_LEVEL（A0）处理。
  *  给了 adjustment 时在命中档位上按战绩收紧/放宽（区间沿用 runtime 的 ACTION_RANGES）：
- *  tier 先平移一档，再由 adjustedAutonomyLevel 按被纠正率与完成数调整。只读。 */
+ *  原始档位优先，经验档和战绩不能重复加档。只读。 */
 export function resolvePolicy(
   db: PgConnection,
   scenarioId: string,

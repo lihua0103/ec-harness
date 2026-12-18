@@ -3,12 +3,10 @@
 -- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f rls-policies.sql
 --
 -- SQLite 退役后 PG 是唯一存储，行级安全是唯一的租户隔离手段（ADR-0007 D3），因此本文件覆盖知识库
--- 全部 50 张表，每张表都在 app.rls_ledger 里登记一行（启用 RLS 或写明不启用的原因）。
---  * 租户业务表（25 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
---    其中 15 张已有 org_id（v19/STG-08 起含 knowledge_events / knowledge_tags / knowledge_impact_index）；
---    7 张为 registry REASON_TENANT 但缺列，本文件补列；
---    3 张 registry 记为 REASON_COORD 但表上已有 org_id（validation/revalidation 请求），按 D3 一并启用。
---  * 全局登记 / 审计 / 内部协调表（25 张）：不建 org_id、不启用 RLS，原因入台账。
+-- 已登记表，每张表都在 app.rls_ledger 里登记一行（启用 RLS 或写明不启用的原因）。
+--  * 租户业务表（28 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
+--    已有默认值的租户列保留原有语义，写入方须显式提供正确的 org_id。
+--  * 全局登记 / 审计 / 内部协调表未启用 RLS，原因入台账。
 --    其中 writer_lease / writer_handoffs / schema_migrations 由 schema-ladder.sql 建出，
 --    是全局单写者与迁移账本表，不含租户维度，按书面豁免登记。
 --  * D11：knowledge_revisions 租户命名空间唯一键 (org_id, region, id, revision)（v21/STG-08，PG 建表时以
@@ -64,7 +62,7 @@ declare
   tenant_tables text[] := array[
     -- 已有 org_id 列
     'knowledge_revisions', 'knowledge_validation_requests', 'knowledge_validation_tasks',
-    'personal_settings', 'personal_drafts', 'learning_cases', 'learning_proposals',
+    'personal_settings', 'personal_drafts', 'learning_cases', 'learning_case_decisions', 'learning_proposals',
     'knowledge_releases', 'knowledge_release_pointers', 'knowledge_feedback',
     'knowledge_revalidation_requests', 'knowledge_asset_versions',
     -- v19/STG-08：派生对象表补租户键后并入
@@ -83,6 +81,15 @@ begin
       continue;
     end if;
     execute format('alter table public.%I add column if not exists org_id text', t);
+    -- 仅给无默认值的租户列设置后续 INSERT 的缺省表达式。ALTER COLUMN 不回填历史 NULL。
+    -- 显式输入仍受 WITH CHECK 核对；未绑定租户时默认值为 NULL，受限连接不可写入。
+    if exists (
+      select 1 from pg_catalog.pg_attribute
+      where attrelid = format('public.%I', t)::regclass and attname = 'org_id'
+        and not attisdropped and not atthasdef
+    ) then
+      execute format('alter table public.%I alter column org_id set default app.current_tenant()', t);
+    end if;
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
     execute format('drop policy if exists tenant_isolation on public.%I', t);
@@ -93,6 +100,13 @@ begin
     execute format('grant select, insert, update, delete on public.%I to ec_knowledge_writer', t);
     execute format('grant select, insert, update, delete on public.%I to ec_ops', t);
     execute format('revoke all on public.%I from ec_control_writer', t);
+    if t = 'learning_case_decisions' then
+      revoke all on public.learning_case_decisions from ec_app, public;
+      -- 普通通道只可核对本机构的处置计数，不可读取正文或修改决策。
+      grant select(org_id) on public.learning_case_decisions to ec_app;
+      revoke update, delete, truncate on public.learning_case_decisions from ec_knowledge_writer, ec_ops;
+      revoke insert on public.learning_case_decisions from ec_ops;
+    end if;
     execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, true, ''租户业务数据：org_id 行级安全'') on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t);
   end loop;
 end $$;

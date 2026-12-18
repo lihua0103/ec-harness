@@ -1,0 +1,33 @@
+{
+  "beforeRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "viz.denominator",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "NA",
+        "form": "NA",
+        "field": "COUNT",
+        "condition": "ANALYSIS_SET"
+      },
+      "action": "OBSERVATIONS"
+    }
+  ],
+  "afterRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "viz.denominator",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "NA",
+        "form": "NA",
+        "field": "COUNT",
+        "condition": "ANALYSIS_SET"
+      },
+      "action": "UNIQUE_SUBJECTS"
+    }
+  ],
+  "reasonCode": "QC"
+}

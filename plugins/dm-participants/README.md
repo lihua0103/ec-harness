@@ -13,6 +13,10 @@ Excel 工作簿接入为参与者数据集，构建 18 张图（5 个临床角�
 - `pt_viz_import_xlsx` 消费清洗后的 canonical 工作簿；`src/data.ts` 定义契约并
   逐字保留原始行（sourceRows + provenance：路径、SHA-256、导入时间、行/列计数、
   警告）。原始数据只保留不改写；工具边界只回传 schema 与聚合，不回传原始行。
+- 主表必须命名为 `participants`。仅有 `Table1` 登记信息时返回 `PARTICIPANTS_SHEET_REQUIRED`。
+  发起新导入即清空上次工作簿、构建和验收状态，失败后需重新导入。
+  落位脚本在读取凭据前拒绝 `--from-registry`。旧记录若标记为
+  `Table1→participants+enriched`，须隔离其图表和关联学习记录，按原工作簿重新核对后再使用。
 - 缺列 → `PARTICIPANT_COLUMN_MISSING` 显式报错；整域工作表缺席 → 记入
   `unknownDomains`，对应周渲染为 unknown / notdue，不生成替代数值（不编造）。
 - 设计稿对齐的合成 fixtures 仅用于设计保真验收，与真实数据通道分开
@@ -61,3 +65,12 @@ pnpm run verify     # typecheck + test + build + 规范检查
 
 浏览器 bundle 暴露 `window.PT`（mount / setScope / openParticipant / option），
 `?selftest=1` 时向 `pre#ptcheck` 写入挂载计数与逐图系列类型，供宿主自检。
+
+## 配对、验证和封存
+
+1. 在同一会话导入资料并执行 `pt_viz_build`。使用合成数据时保留 fixture 标记。
+2. 使用 `pt_viz_design_extract` 读取独立设计稿，将设计稿数组传入 `pt_viz_design_pair`。按顺序匹配 18 张图，逐图标识唯一，结果必须全部为 `match` 且无未决差异。
+3. 将上一步生成的完整 pairs 数组按 JSON 传给 `pt_viz_verify` 的 `pairsJson`。查看 `result`，仅 `pass` 可封存。缺配对或存在差异时，保留失败报告便于复核。
+4. 执行 `pt_viz_deliver`。工具核对同会话、同一次构建的配对与原始报告。缺报告、报告变更或传入的配对不同会返回 `DELIVERY_ACCEPTANCE_REQUIRED`。重新导入、构建或配对后须重新验证。
+
+封存记录证明配置与所提供的设计数据相符。独立设计稿来源、真实浏览器渲染、临床审批和业务授权分别核验。

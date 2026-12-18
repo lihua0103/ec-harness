@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-const { DeepSeekHarness, validatedSessionEvent } = await import(pathToFileURL(resolve('D:/project/company/ec-clinical-dsh/upstream/deepseek-harness-git/packages/sdk/client/lib/index.js')).href)
-
-const root = resolve('D:/project/company/ec-clinical-dsh')
+import { fileURLToPath, pathToFileURL } from 'node:url'
+const root = fileURLToPath(new URL('../', import.meta.url))
+const dsh = resolve(root, 'upstream/deepseek-harness-git')
+const { DeepSeekHarness, validatedSessionEvent } = await import(pathToFileURL(resolve(dsh, 'packages/sdk/client/lib/index.js')).href)
 const home = resolve(root, '.runtime', 'sdk-minimal-e2e-home')
 const workspace = resolve(root, '.runtime', 'sdk-minimal-e2e-workspace')
 const overlay = resolve(root, 'scripts', 'sdk-minimal-e2e.overlay.yml')
@@ -21,7 +21,7 @@ try {
   if (!process.env.ZAI_CODING_CN_API_KEY) throw new Error('TEST_PREREQUISITE_MISSING_ZAI_CODING_CN_API_KEY')
   if (!existsSync(resolve(root, 'upstream/deepseek-harness-git/apps/cli/lib/bin.js'))) throw new Error('TEST_PREREQUISITE_MISSING_DSH_BIN')
   if (!existsSync(resolve(root, 'upstream/deepseek-harness-git/packages/sdk/protocol/lib/index.js'))) throw new Error('TEST_PREREQUISITE_MISSING_PROTOCOL_BUILD')
-  report.facts.dshVersion = '0.2.3-alpha.4 (local locked source)'
+  report.facts.dshVersion = JSON.parse(readFileSync(resolve(dsh, 'package.json'), 'utf8')).version
   report.facts.profile = 'sdk-minimal + one-shot overlay'
   report.facts.credentialsConfigured = true
   harness = new DeepSeekHarness({

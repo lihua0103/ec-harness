@@ -2,13 +2,13 @@
  *
  *  约定（STG-02 B2）：每条合同一个独立测试库 ecctlx_<label>_<pid>_<n>；建库走
  *  「模板库」——先把 pg/control-schema.sql 应用到 ecctlx_tmpl_<pid>_<随机段>，再按 TEMPLATE 克隆，
- *  避免每条合同重放 978 行 DDL。建库统一走 createFixtureDatabase（建库即记账延迟删库，
+ *  避免每条合同重放 978 行 DDL。正式建库走 createFixtureDatabase（建库即记账延迟删库，
  *  入口 finally 的 dropTestDbs 只重置进程内状态，运行期零 DROP）。
- *  PG 侧尚无 PgPlatformStore：探针经 PgConnection 执行与 store 方法同语义的 SQL，
- *  并在 evidence 里写明「库侧等价、store 层未实现」。
+ *  Linux 工程独立库由专用启动器随整套临时集群回收，命名与归属边界见 pg-fixture.ts。
  */
 import { spawn } from 'node:child_process';
-import { createFixtureDatabase } from '../../../../packages/platform-control/tests/pg-fixture.ts';
+import { allocatePhysicalFixture, databaseUrl, workerFlags } from './pg-fixture.ts';
+export { databaseUrl } from './pg-fixture.ts';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,6 @@ export interface ContractResult {
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(HERE, '..', '..', '..', '..');
 export const PACKAGE_ROOT = join(REPO_ROOT, 'packages', 'platform-control');
-const TSX_CLI = join(PACKAGE_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const SCHEMA_SQL = join(PACKAGE_ROOT, 'pg', 'control-schema.sql');
 export const ADAPTER_ENTRY = resolve(HERE, '..', 'control-pg.ts');
 
@@ -35,20 +34,12 @@ export const ADAPTER_ENTRY = resolve(HERE, '..', 'control-pg.ts');
  *  前缀 ecctlx_tmpl_ 在统一入口要求的本轮隔离库族 ecctlx_ 内。 */
 const templateDatabaseName = (prefix: string): string =>
   `${prefix}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
-const TEMPLATE_DB = templateDatabaseName('ecctlx_tmpl');
-const HOST = process.env.PGHOST ?? 'localhost';
-const PORT = process.env.PGPORT ?? '5432';
-const USER = process.env.PGUSER ?? 'postgres';
-const PASSWORD = process.env.PGPASSWORD ?? '123456';
+let templateDatabase = '';
 const CALL_TIMEOUT_MS = 120_000;
-
-export const databaseUrl = (database: string): string =>
-  `postgresql://${encodeURIComponent(USER)}:${encodeURIComponent(PASSWORD)}@${HOST}:${PORT}/${encodeURIComponent(database)}`;
 
 export const SHA = (seed: string): string => seed.padEnd(64, '0').slice(0, 64);
 export const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
-export const openAdmin = (): PgConnection => new PgConnection(databaseUrl('postgres'), { callTimeoutMs: CALL_TIMEOUT_MS });
 export const openDb = (database: string): PgConnection =>
   new PgConnection(databaseUrl(database), { callTimeoutMs: CALL_TIMEOUT_MS });
 
@@ -58,14 +49,9 @@ const createdDatabases: string[] = [];
 /** 建模板库并应用 pg/control-schema.sql（进程内只做一次）。 */
 export const ensureTemplate = (): void => {
   if (templateReady) return;
-  const admin = openAdmin();
-  try {
-    admin.exec(`DROP DATABASE IF EXISTS ${TEMPLATE_DB} WITH (FORCE)`);
-  } finally {
-    admin.close();
-  }
-  createFixtureDatabase({ prefix: 'stgtmpl', name: TEMPLATE_DB });
-  const conn = openDb(TEMPLATE_DB);
+  // 随机模板名若碰撞，由夹具报错。不得在夹具身份核验前预删既有库。
+  templateDatabase = allocatePhysicalFixture('stgtmpl', templateDatabaseName('ecctlx_tmpl'));
+  const conn = openDb(templateDatabase);
   try {
     conn.exec(readFileSync(SCHEMA_SQL, 'utf8'));
   } finally {
@@ -78,9 +64,9 @@ export const ensureTemplate = (): void => {
 export const createTestDb = (label: string): string => {
   ensureTemplate();
   const name = `ecctlx_${label}_${process.pid}_${createdDatabases.length}`.toLowerCase();
-  createFixtureDatabase({ prefix: 'stgctl', name, template: TEMPLATE_DB });
-  createdDatabases.push(name);
-  return name;
+  const database = allocatePhysicalFixture('stgctl', name, templateDatabase);
+  createdDatabases.push(database);
+  return database;
 };
 
 /** 入口 finally 收尾：建库记账已由 createFixtureDatabase 在建库时完成（运行期零 DROP，
@@ -249,7 +235,7 @@ export interface PgWorkerHandle {
 
 /** 以 --pg-worker 模式启动本适配器（同 tsx + 包根），逐行收集 stdout。 */
 export const launchPgWorker = (kind: string, args: string[]): PgWorkerHandle => {
-  const child = spawn(process.execPath, [TSX_CLI, ADAPTER_ENTRY, '--pg-worker', kind, ...args], {
+  const child = spawn(process.execPath, ['--import', 'tsx', ADAPTER_ENTRY, '--pg-worker', kind, ...args, ...workerFlags()], {
     cwd: PACKAGE_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

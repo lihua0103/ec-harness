@@ -1,0 +1,33 @@
+{
+  "beforeRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "participants.produce",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "UNSCHED",
+        "form": "VISIT",
+        "field": "SEQ",
+        "condition": "HAS_TIME"
+      },
+      "action": "VISIT_ORDER"
+    }
+  ],
+  "afterRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "participants.produce",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "UNSCHED",
+        "form": "VISIT",
+        "field": "SEQ",
+        "condition": "HAS_TIME"
+      },
+      "action": "EVENT_ORDER"
+    }
+  ],
+  "reasonCode": "METADATA"
+}

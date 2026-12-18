@@ -27,6 +27,8 @@ export const citationItemKey = (citation: KnowledgeCitationInput, index: number)
 
 /** 展示项 → 视图模型输入：null 字段去掉，交给 knowledgeCitationView 如实标「未知」。 */
 const citationInputOf = (item: KnowledgeCitationDisplayItem): KnowledgeCitationInput => ({
+  ...(item.validationReceiptId ? { validationReceiptId: item.validationReceiptId } : {}),
+  ...(item.lastValidationAttempt ? { lastValidationAttempt: item.lastValidationAttempt } : {}),
   ...(item.source !== null ? { source: item.source } : {}),
   ...(item.applicability !== null ? { applicability: item.applicability } : {}),
   ...(item.counterExamples !== null ? { counterExamples: item.counterExamples } : {}),
@@ -47,6 +49,15 @@ function CitationBlock({ citation, index, locale }: {
           <span className="ec-wb-row-main"><small className="ec-wb-muted">{elementLine(element, locale)}</small></span>
         </div>
       ))}
+      {citation.validationReceiptId && <small className="ec-wb-muted">
+        {locale === 'en-US' ? 'Passing receipt' : '通过回执'} {citation.validationReceiptId}
+      </small>}
+      {citation.lastValidationAttempt && <div className="ec-wb-row">
+        <small>{locale === 'en-US' ? 'Latest check' : '最近一次验证'} {citation.lastValidationAttempt.id} · {citation.lastValidationAttempt.scope} · {
+          citation.lastValidationAttempt.passed
+            ? (locale === 'en-US' ? 'Passed' : '通过') : (locale === 'en-US' ? 'Failed' : '未通过')
+        }</small>
+      </div>}
     </div>
   )
 }

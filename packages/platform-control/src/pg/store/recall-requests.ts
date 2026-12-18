@@ -86,12 +86,12 @@ export function recallRequestInsert(conn: PgConnection, record: RecallRequestRec
 
 /** 待消费的召回请求：state='PENDING'，按 created_at、org_id、region、defect_digest 升序取前
  *  limit 条（无 next_attempt_at 列，到期即到）。没有返回空数组。只读。 */
-export function recallRequestDue(conn: PgConnection, limit: number): RecallRequestRow[] {
+export function recallRequestDue(conn: PgConnection, limit: number, orgId?: string, region?: string): RecallRequestRow[] {
   const rows = conn
     .prepare(
-      "SELECT * FROM recall_requests WHERE state='PENDING' ORDER BY created_at, org_id, region, defect_digest LIMIT ?",
+      "SELECT * FROM recall_requests WHERE state='PENDING' AND (?::text IS NULL OR org_id=?) AND (?::text IS NULL OR region=?) ORDER BY created_at, org_id, region, defect_digest LIMIT ?",
     )
-    .all(limit) as Array<Record<string, unknown>>;
+    .all(orgId ?? null, orgId ?? null, region ?? null, region ?? null, limit) as Array<Record<string, unknown>>;
   return rows.map(decodeRow);
 }
 

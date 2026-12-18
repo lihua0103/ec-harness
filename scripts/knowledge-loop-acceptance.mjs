@@ -14,6 +14,7 @@
 // 前置：EC_CLINICAL_PG_URL 与 KNOWLEDGE_PG_URL 必须由外部 PG 只读包装器注入（预套 schema 的
 // 控制库与知识库）；缺失即 KNOWLEDGE_LOOP_PG_REQUIRED，绝不回落 5432 或 SQLite。
 import os from 'node:os'
+import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
 import { createRequest, bindApi, errorText } from './lib/run-live/api.mjs'
@@ -36,13 +37,13 @@ const USAGE = [
   '    规格与证据由操作者准备，脚本不得为候选自动生成。',
   '  - 隔离环境（知识权威 4310 + 控制面 3197）完全位于系统临时目录；临时凭据只写临时文件，不打印。',
   '  - 步骤：环境 → 选应用 → 项目入工作空间（跳过 _原始 开头条目）→ R1 运行 → 差异集 manifest →',
-  '    PENDING 个案沉淀 → 证据闸验收激活 → R2 运行（发起时冻结绑定）→ 检索账命中核对。',
+  '    按来源事件开案 → 核实激活及发布凭据 → 新工作 R2 → 核实检索命中与引用。',
   '  - 预算：动作调用（不含运行状态轮询）默认 ≤60 次，时钟默认 2700000ms（45 分钟）；单步运行',
   '    轮询上限 --step-poll-ms 默认 1800000ms（30 分钟）；每步失败即停并保留现场。',
 ].join('\n')
 
 // 契约：解析参数；未知参数或缺失值抛错（入口打印用法后退出 1）。
-function parseArguments(argv) {
+export function parseArguments(argv) {
   const parsed = { project: '', plugin: 'dm-dvp', out: '', model: '', acceptanceSpec: '', maxCalls: 60, budgetMs: 2700000, stepPollMs: 1800000, keep: false, help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -55,7 +56,7 @@ function parseArguments(argv) {
       if (!value) {
         throw new Error(`${arg} 需要跟一个值`)
       }
-      parsed[arg.slice(2)] = value
+      parsed[arg === '--acceptance-spec' ? 'acceptanceSpec' : arg.slice(2)] = value
       index += 1
     } else if (arg === '--max-calls' || arg === '--budget-ms' || arg === '--step-poll-ms') {
       const value = Number(argv[index + 1])
@@ -271,7 +272,7 @@ async function main() {
   return summary.exitCode
 }
 
-main()
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()
   .then((code) => {
     // 显式退出：服务子进程已在主流程内停止（成功路径 stopEnvironment、失败路径 child.kill），
     // 这里再强制退出兜底，让 isolated-pg 包装器能看到子命令 close。

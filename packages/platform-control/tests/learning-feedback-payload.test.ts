@@ -25,7 +25,11 @@ const operator: Principal = { actorId: 'session:wp-b-feedback', kind: 'operator'
 type Probe = {
   store: {
     db: {
-      prepare(sql: string): { all(...params: unknown[]): unknown[]; get(...params: unknown[]): unknown };
+      prepare(sql: string): {
+        all(...params: unknown[]): unknown[];
+        get(...params: unknown[]): unknown;
+        run(...params: unknown[]): unknown;
+      };
     };
     runGet(runId: string): RunRecord | undefined;
     knowledgeOutboxEnqueue(kind: string, eventId: string, payload: unknown, at: string): string;
@@ -115,6 +119,14 @@ const httpFixture = async (t: any) => {
   };
   const originalRunGet = probe.store.runGet.bind(probe.store);
   probe.store.runGet = (runId) => (runId === run.runId ? run : originalRunGet(runId));
+  // R9：人工纠正入口先对 runs 行 SELECT…FOR UPDATE 加锁，桩 runGet 不落表——补插真实 runs
+  // 行（NOT NULL 列照 schema-tables），runGet 桩保留供 correctionTarget 解析知识域/项目。
+  probe.store.db.prepare(
+    'INSERT INTO runs(run_id,app_id,app_version,release_digest,plan_digest,state,revision,input_digest,input_body,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(
+    run.runId, 'wp-b', '1.0.0', 'd', 'p', 'SUCCEEDED', 1, run.inputDigest, '{}', '{}',
+    '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z',
+  );
   const correctionsOf = (): Array<Record<string, unknown>> =>
     probe.store.db.prepare('SELECT * FROM run_corrections WHERE run_id=?').all(run.runId) as Array<Record<string, unknown>>;
   return { api, captured, correctionsOf };

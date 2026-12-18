@@ -19,3 +19,6 @@ export * from './migration.js';
 export * from './knowledge-seeds.js';
 export * from './runtime-adapter.js';
 export * from './runtime-adapter-secondary.js';
+export * from './scenarios/clinical-intent.js';
+export { createClinicalReviewAuthority } from './learning/clinical-review-authority.js';
+export { EnterpriseClinicalPolicy } from './identity/enterprise-clinical-policy.js';

@@ -9,6 +9,7 @@ import type { RunSnapshot } from '@ec-clinical/platform-runtime';
 import type { ModelConfigSnapshot } from './models.js';
 import type { RunInputManifest } from '@ec-clinical/platform-knowledge/retrieval';
 import { PgConnection } from './pg/pg-connection.js';
+import { requireDeploymentOrgId } from './pg/control-session.js';
 import { controlStoreDatabaseName, resolveControlStoreTarget, type ControlStoreTarget } from './pg/control-store-target.js';
 import { currentRoundPgBaseUrl, isIsolatedTestRun } from './pg/isolated-test-target.js';
 import { PgPlatformStore } from './pg/pg-platform-store.js';
@@ -197,6 +198,10 @@ export interface RunRecord {
     projectId?: string;
     orgId?: string;
     region?: string;
+    /** 只保留权威绑定已冻结的显式场景，参与快照摘要；旧快照不补值。 */
+    scenario?: string;
+    edc?: string;
+    locale?: string;
     boundAt: string;
     records?: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
     release?: { releaseId: string; version: number; manifestDigest: string };
@@ -408,6 +413,8 @@ const decodeApprovalBody = (body: string): ReleaseApprovalRecord => {
 /** E2-4 model governance: an approval for one catalog selection, reusing the release-approval
  *  lifecycle. An approval binds to the selection id — the catalog entry itself is immutable data. */
 export interface ModelApprovalRecord {
+  /** 正式审批绑定当时的目录摘要。历史记录保留可读，缺摘要须重新审批。 */
+  catalogDigest?: string;
   approvalId: string;
   selectionId: string;
   state: ReleaseApprovalState;
@@ -457,6 +464,15 @@ export interface ReviewRecord {
   note?: string;
   /** Present on reviews requested after deliverable binding (R5); absent on legacy records. */
   deliverable?: ReviewDeliverable;
+  /** 受管项目请求时冻结范围、运行版本与纠正集合。签署岗位仅从核验过的当前主体取得。 */
+  clinical?: {
+    orgId: string;
+    region: string;
+    projectId: string;
+    runRevision: number;
+    targetDigest: string;
+    reviewerRole?: 'qc' | 'reviewer';
+  };
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -828,6 +844,8 @@ export interface PlatformStoreOptions {
   writerLease?: boolean | WriterLeaseOptions;
   /** 显式门面基址（bootstrap 传入已解析校验的控制 PG URL）；缺省按 facadeBaseUrl 环境口径解析。 */
   baseUrl?: string;
+  /** 正式单机构部署只连接既有控制库，建库与迁移由 DBA 完成。 */
+  deploymentOrgId?: string;
 }
 export const CONTROL_SCHEMA_VERSION = 11;
 
@@ -1085,15 +1103,18 @@ function ensureControlDatabase(target: ControlStoreTarget): void {
 
 export class PlatformStore extends PgPlatformStore {
   constructor(path: string, options: PlatformStoreOptions = {}) {
+    // 在解析管理库和模板库之前拒绝未绑定的生产调用，避免任何建库尝试。
+    if (process.env.NODE_ENV === 'production') requireDeploymentOrgId(options.deploymentOrgId);
     // 隔离运行内基址定向为本轮规范基址（派生/管理/模板库族都在本轮实例上解析，显式 baseUrl
     // 不参与）；其余环境保持原 facadeBaseUrl 口径逐字不变。
     const target = resolveControlStoreTarget(
       isIsolatedTestRun() ? currentRoundPgBaseUrl() : facadeBaseUrl(options.baseUrl),
       path,
     );
-    ensureControlDatabase(target);
+    if (options.deploymentOrgId === undefined) ensureControlDatabase(target);
     super({
       connectionString: target.connectionString,
+      deploymentOrgId: options.deploymentOrgId,
       ...(options.writerLease !== undefined
         ? { writerLease: options.writerLease as PgStoreOptions['writerLease'] }
         : {}),

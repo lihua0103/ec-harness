@@ -9,12 +9,29 @@ import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
 import { PlatformStore } from '../src/store.js';
 import { PlatformError } from '../src/registry.js';
+import {
+  createScenarioRegistry,
+  loadBuiltinScenarios,
+  type ScenarioRegistry,
+} from '../src/scenarios/scenario-registry.js';
 import type { Principal } from '../src/policy.js';
-import { draft } from './helpers.js';
+import { draft, withDescriptor } from './helpers.js';
 
 const operator: Principal = { actorId: 'session:formation-step', kind: 'operator' };
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
+
+const KNOWN_ROLES = [
+  'clinical.dm-programmer', 'clinical.dm', 'clinical.dm-lead', 'clinical.dbd',
+  'clinical.stats', 'clinical.medical', 'clinical.qc', 'clinical.pm',
+];
+const roleExists = (roleId: string) => KNOWN_ROLES.includes(roleId);
+
+const scenarioRegistry = (): ScenarioRegistry => {
+  const registry = createScenarioRegistry({ roleExists });
+  loadBuiltinScenarios(registry);
+  return registry;
+};
 
 class NoopExecutor implements RunExecutor {
   readonly kind = 'noop';
@@ -31,7 +48,7 @@ const planDocument = {
   schema: 'dsh.orchestration-plan/1',
   planId: 'plan-f1',
   version: 1,
-  scenarioId: 'default',
+  scenarioId: 'dvp.produce',
   predicateRegistryRevision: 'pred-1',
   steps: [
     {
@@ -59,10 +76,13 @@ const probe = (s: PlatformControlService) => s as unknown as { store: PlatformSt
 
 const setup = async (): Promise<Ctx> => {
   const root = await mkdtemp(join(tmpdir(), 'platform-formation-step-'));
-  const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor());
-  service.registerApp(draft('formation-app'), operator);
-  service.setDefaultRelease('formation-app', '1.0.0', { expectedRevision: null }, operator);
-  const work = service.createWork({ projectId: 'SYN-001', appId: 'formation-app', appVersion: '1.0.0', title: '队形步骤' }, operator);
+  const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor(), undefined, {
+    scenarios: scenarioRegistry(),
+    requireArtifacts: false,
+  });
+  service.registerApp(withDescriptor(draft('ec.dvp'), { defaultScenario: 'dvp.produce' }), operator);
+  service.setDefaultRelease('ec.dvp', '1.0.0', { expectedRevision: null }, operator);
+  const work = service.createWork({ projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: '队形步骤' }, operator);
   const store = probe(service).store;
   const now = new Date().toISOString();
   store.orchestrationPlanInsert({
@@ -70,7 +90,7 @@ const setup = async (): Promise<Ctx> => {
     planId: 'plan-f1',
     version: 1,
     parentVersion: null,
-    scenarioId: 'default',
+    scenarioId: 'dvp.produce',
     triggerObservationRef: null,
     changeReason: null,
     status: 'ACTIVE',
@@ -80,7 +100,7 @@ const setup = async (): Promise<Ctx> => {
   });
   store.formationInsert(
     {
-      formationId: 'form-1', workId: work.workId, runId: 'seed-run', scenarioId: 'default',
+      formationId: 'form-1', workId: work.workId, runId: 'seed-run', scenarioId: 'dvp.produce',
       formationKind: 'pipeline', planRevision: 1, state: 'RUNNING', createdAt: now, updatedAt: now,
       planId: 'plan-f1', planVersion: 1, maxConcurrency: 2, degradable: '{}',
       degradations: '[]', resolutions: '[]', cancelRequested: 0,

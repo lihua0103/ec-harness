@@ -27,11 +27,7 @@ const { GROUPS, groupOf, gitStatus } = require('./atomic-commit-groups.cjs');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPORT = path.join(ROOT, 'docs', 'H00-02-FREEZE-REPORT-20261204.md');
 const UPSTREAM = 'upstream/deepseek-harness-git';
-const VERSIONED = [
-  'packages/platform-control', 'packages/platform-knowledge', 'packages/platform-workbench', 'packages/platform-identity',
-  'packages/platform-runtime', 'packages/platform-viz', 'packages/platform-workbook',
-  'plugins/dm-dvp', 'plugins/dm-listing', 'plugins/dm-participants', 'plugins/dm-viz',
-];
+const { DIGEST_PACKAGES: VERSIONED } = require('./lib/rc-inputs.cjs');
 
 const MAINTAINER = {
   'G1-identity-runtime': ['控制面维护者', '身份/运行合同：绑定、退出屏障、Worker 隔离'],
@@ -71,7 +67,6 @@ function upstreamFacts() {
 
 function versions() {
   return VERSIONED
-    .filter((dir) => existsSync(path.join(ROOT, dir, 'package.json')))
     .map((dir) => {
       const manifest = JSON.parse(readFileSync(path.join(ROOT, dir, 'package.json'), 'utf8'));
       return `${path.basename(dir)} ${manifest.version}`;

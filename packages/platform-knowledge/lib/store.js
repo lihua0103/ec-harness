@@ -696,6 +696,109 @@ function toPgPlaceholders(sql) {
   return out;
 }
 
+// src/pg/store/instance-org.ts
+var AUTHORITY_STORE_SCHEMA_VERSION = "1";
+function resolveInstanceOrg(conn, configured) {
+  const invalid = () => new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
+  const production = process.env.NODE_ENV === "production";
+  if (production) {
+    const [access] = conn.query(`SELECT current_schema()='public'
+      AND to_regclass('public.store_identity') IS NOT NULL
+      AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid=to_regclass('public.knowledge_events')
+                  AND relrowsecurity AND relforcerowsecurity)
+      AND to_regclass('public.knowledge_audit_meta') IS NOT NULL
+      AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname IN (session_user,current_user)
+                      AND (rolsuper OR rolbypassrls))
+      AND pg_catalog.pg_has_role(current_user, 'ec_knowledge_writer', 'USAGE')
+      AND current_setting('row_security')='on' AS eligible`);
+    if (!access?.eligible || !configured) throw invalid();
+    const rows = conn.query("SELECT store_kind,schema_version FROM public.store_identity");
+    if (rows.length !== 1 || rows[0].store_kind !== "platform-knowledge" || Number(rows[0].schema_version) !== 21)
+      throw invalid();
+  }
+  const [state] = conn.query(`SELECT c.relrowsecurity AS secured,
+      (SELECT value FROM knowledge_audit_meta WHERE key='audit_instance_org_id') AS pinned,
+      nullif(current_setting('app.org_id', true),'') AS current_org
+    FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('knowledge_events')`);
+  if (!production && state?.secured === false && state.pinned === null && configured === void 0) return void 0;
+  if (state?.secured !== true || !configured || configured !== state.pinned || state.current_org !== null && state.current_org !== configured) throw invalid();
+  try {
+    identifier(configured);
+  } catch {
+    throw invalid();
+  }
+  const [evidence] = conn.query(`SELECT count(*) AS total,
+      bool_or(l.table_name='knowledge_events' AND c.oid=to_regclass('knowledge_events')) AS events,
+      bool_or(l.table_name='learning_case_decisions' AND c.oid=to_regclass('learning_case_decisions')) AS decisions,
+      count(*) FILTER (WHERE c.relrowsecurity AND c.relforcerowsecurity AND k.convalidated
+        AND pg_catalog.pg_get_expr(k.conbin, k.conrelid) =
+          pg_catalog.format('((org_id IS NOT NULL) AND (org_id = %L::text))', ?::text)) AS checked
+    FROM app.rls_ledger l
+    LEFT JOIN pg_catalog.pg_class c ON c.oid=to_regclass(pg_catalog.format('public.%I',l.table_name))
+    LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=c.oid AND k.conname='knowledge_instance_org_check' AND k.contype='c'
+    WHERE l.store_kind='knowledge' AND l.rls_enabled`, [configured]);
+  if (Number(evidence?.total) !== 28 || Number(evidence.checked) !== 28 || evidence.events !== true || evidence.decisions !== true) throw invalid();
+  const [identity] = conn.query(`SELECT
+      (SELECT value FROM knowledge_audit_meta WHERE key='authority_schema_version') AS version,
+      (SELECT value FROM knowledge_audit_meta WHERE key='authority_id') AS id`);
+  if (identity?.version !== AUTHORITY_STORE_SCHEMA_VERSION) throw new Error("AUTHORITY_STORE_HANDSHAKE_FAILED:SCHEMA_VERSION_MISMATCH");
+  if (typeof identity.id !== "string" || !identity.id.trim())
+    throw new Error("AUTHORITY_STORE_HANDSHAKE_FAILED:AUTHORITY_ID_UNAVAILABLE");
+  return configured;
+}
+function assertInstanceAuditContext(conn) {
+  if (conn.instanceOrgId === void 0) return;
+  const [row] = conn.query("SELECT current_setting('app.org_id', true) AS org_id");
+  if (row?.org_id !== conn.instanceOrgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
+}
+
+// src/pg/store/audit-meta.ts
+function lockAuditChain(conn) {
+  assertInstanceAuditContext(conn);
+  conn.query("SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':knowledge-audit-chain', 0))");
+}
+function versionKey(base, version) {
+  if (!Number.isSafeInteger(version) || version < 0) throw new Error("KNOWLEDGE_AUDIT_META_INVALID");
+  return base + ":v1:" + String(version).padStart(16, "0");
+}
+function latest(conn, base) {
+  const row = conn.query(
+    "SELECT key,value FROM knowledge_audit_meta WHERE key>=? AND key<=? ORDER BY key DESC LIMIT 1",
+    [versionKey(base, 0), base + ":v1:9999999999999999"]
+  )[0];
+  if (!row) return;
+  const version = Number(String(row.key).slice(-16));
+  if (row.key !== versionKey(base, version)) throw new Error("KNOWLEDGE_AUDIT_META_INVALID");
+  return { version, value: String(row.value) };
+}
+function auditHighWater(conn, base) {
+  const legacy = String(conn.query("SELECT value FROM knowledge_audit_meta WHERE key=?", [base])[0]?.value ?? "0");
+  const floor = Number(legacy);
+  const entry = latest(conn, base);
+  if (!/^\d+$/.test(legacy) || !Number.isSafeInteger(floor) || entry && entry.value !== String(entry.version)) {
+    throw new Error("KNOWLEDGE_AUDIT_META_INVALID");
+  }
+  return Math.max(floor, entry?.version ?? 0);
+}
+function appendHighWater(conn, base, next) {
+  conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES(?,?)", [versionKey(base, next), String(next)]);
+}
+function externalTailValue(conn) {
+  return latest(conn, "audit_external_tail")?.value ?? conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_external_tail'")[0]?.value;
+}
+function appendExternalTail(conn, value) {
+  const next = (latest(conn, "audit_external_tail")?.version ?? 0) + 1;
+  conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES(?,?)", [versionKey("audit_external_tail", next), value]);
+}
+function hasPrevHashIndex(conn) {
+  return conn.query(
+    `SELECT 1 FROM pg_catalog.pg_index i
+     JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+     WHERE i.indrelid=to_regclass('knowledge_events') AND i.indexrelid=to_regclass('knowledge_events_prev_hash')
+       AND i.indisunique AND i.indisvalid AND i.indnkeyatts=1 AND i.indpred IS NULL AND a.attname='prev_hash'`
+  ).length > 0;
+}
+
 // src/pg/audit-hash.ts
 import { createHash as createHash2 } from "node:crypto";
 var AUDIT_GENESIS = createHash2("sha256").update("knowledge-audit-genesis-v12").digest("hex");
@@ -728,10 +831,10 @@ function entryFingerprint(entry) {
   ]);
 }
 function readExternalTail(conn) {
-  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_external_tail'")[0];
-  if (!row) return { n: 0, last: null };
+  const value = externalTailValue(conn);
+  if (value === void 0) return { n: 0, last: null };
   try {
-    const parsed = JSON.parse(String(row.value));
+    const parsed = JSON.parse(String(value));
     if (parsed && Number.isSafeInteger(parsed.n) && parsed.n >= 0) {
       return { n: parsed.n, last: typeof parsed.last === "string" ? parsed.last : null };
     }
@@ -739,26 +842,18 @@ function readExternalTail(conn) {
   }
   return { n: Number.NaN, last: null };
 }
-function writeExternalTail(conn, n, last) {
-  conn.execute(
-    "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_external_tail',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    [JSON.stringify({ n, last })]
-  );
-}
 function peekAuditStoreId(conn, state) {
   if (state.storeId) return state.storeId;
   const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'")[0];
   return row ? String(row.value) : null;
 }
 function auditStoreId(conn, state) {
-  if (state.storeId) return state.storeId;
-  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_store_id'")[0];
-  if (row) {
-    state.storeId = String(row.value);
-    return state.storeId;
+  let id = peekAuditStoreId(conn, state);
+  if (id === null) {
+    conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?) ON CONFLICT(key) DO NOTHING", [randomUUID()]);
+    id = peekAuditStoreId(conn, state);
   }
-  const id = randomUUID();
-  conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?)", [id]);
+  if (!id) throw new Error("KNOWLEDGE_AUDIT_META_INVALID");
   state.storeId = id;
   return id;
 }
@@ -794,8 +889,7 @@ function flushExternalAnchors(conn, state) {
     state.pending = void 0;
     return;
   }
-  const rebaselining = state.rebaselining === true;
-  state.rebaselining = false;
+  const rebaselining = pending.some((entry) => entry.kind === "rebaseline");
   state.pending = void 0;
   try {
     const entries = sink.list();
@@ -812,7 +906,7 @@ function flushExternalAnchors(conn, state) {
       sink.append(entry);
       if (entry.kind === "anchor" && entry.anchor) maxAnchorId = Math.max(maxAnchorId, entry.anchor.anchorId);
     }
-    writeExternalTail(conn, entries.length + pending.length, entryFingerprint(pending[pending.length - 1]));
+    appendExternalTail(conn, JSON.stringify({ n: entries.length + pending.length, last: entryFingerprint(pending[pending.length - 1]) }));
   } catch (error) {
     throw new Error(anchorFaultCode(error));
   }
@@ -822,19 +916,17 @@ function assertAuditWritable(state) {
 }
 function insertAuditAnchor(conn, state, reason) {
   assertAuditWritable(state);
+  lockAuditChain(conn);
   const head = readAuditChainHead(conn);
   const recordedAt = (/* @__PURE__ */ new Date()).toISOString();
-  const highWater = Number(conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_anchor_max_id'")[0]?.value ?? 0);
+  const highWater = auditHighWater(conn, "audit_anchor_max_id");
   const dbMax = Number(conn.query("SELECT COALESCE(MAX(anchor_id),0) AS n FROM knowledge_audit_anchors")[0]?.n ?? 0);
   const anchorId = Math.max(highWater, dbMax) + 1;
   conn.query(
     "INSERT INTO knowledge_audit_anchors(anchor_id,head_sequence,head_hash,total,recorded_at,reason) VALUES(?,?,?,?,?,?) RETURNING anchor_id",
     [anchorId, head.headSequence, head.headHash, head.total, recordedAt, reason]
   );
-  conn.execute(
-    "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_anchor_max_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value\n           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(? AS BIGINT)",
-    [String(anchorId), String(anchorId)]
-  );
+  appendHighWater(conn, "audit_anchor_max_id", anchorId);
   const record = {
     storeId: auditStoreId(conn, state),
     anchorId,
@@ -932,12 +1024,12 @@ function auditAnchorRebaseline(conn, state, reason, ticket) {
   if (typeof reason !== "string" || !reason.trim() || reason.length > 500) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_REASON_INVALID");
   if (typeof ticket !== "string" || !ticket.trim() || ticket.length > 160) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_TICKET_REQUIRED");
   return conn.transaction(() => {
+    lockAuditChain(conn);
     const diff = externalAnchorDiff(conn, state);
     if (diff.foreignStore) throw new Error("KNOWLEDGE_AUDIT_ANCHOR_STORE_MISMATCH");
     const head = readAuditChainHead(conn);
     const superseded = [.../* @__PURE__ */ new Set([...diff.missing, ...diff.mismatched])];
     const at = (/* @__PURE__ */ new Date()).toISOString();
-    state.rebaselining = true;
     emitExternalAnchor(conn, state, {
       kind: "rebaseline",
       storeId: auditStoreId(conn, state),
@@ -950,12 +1042,8 @@ function auditAnchorRebaseline(conn, state, reason, ticket) {
     });
     const dbMax = Number(conn.query("SELECT COALESCE(MAX(anchor_id),0) AS n FROM knowledge_audit_anchors")[0]?.n ?? 0);
     const target = Math.max(dbMax, diff.maxAnchorIdInFile);
-    if (target >= 1) {
-      conn.query("SELECT setval(pg_get_serial_sequence('knowledge_audit_anchors','anchor_id'), ?, true) AS value", [target]);
-      conn.execute(
-        "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_anchor_max_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value\n           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(? AS BIGINT)",
-        [String(target), String(target)]
-      );
+    if (target > auditHighWater(conn, "audit_anchor_max_id")) {
+      appendHighWater(conn, "audit_anchor_max_id", target);
     }
     if (state.startProblem === "KNOWLEDGE_AUDIT_ANCHOR_FILE_TRUNCATED" || state.startProblem === "KNOWLEDGE_AUDIT_ANCHOR_FILE_REWRITTEN") {
       state.startProblem = void 0;
@@ -970,26 +1058,27 @@ function auditLegacyWatermark(conn) {
   const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'")[0];
   return row ? Number(row.value) : 0;
 }
-function auditHighWater(conn) {
-  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")[0];
-  return row ? Number(row.value) : 0;
-}
 function isPrevHashConflict(error) {
   const candidate = error;
   if (candidate?.code !== "23505") return false;
   return !candidate.constraint || candidate.constraint === "knowledge_events_prev_hash" || candidate.constraint === "knowledge_events_sequence" || candidate.constraint === "knowledge_events_pkey";
 }
-function event(conn, anchorState, id, revision, operation, details) {
+function event(conn, anchorState, id, revision, operation, details, namespace) {
   assertAuditWritable(anchorState);
   const encoded = canonical(details);
   for (let attempt = 0; ; attempt++) {
     try {
       conn.transaction(() => {
-        const tenantRow = conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 1", [id, revision])[0];
+        lockAuditChain(conn);
+        const tenants = namespace ? conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?", [id, revision, namespace.orgId, namespace.region]) : conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2", [id, revision]);
+        if (tenants.length > 1 || namespace && !tenants.length) throw new Error("KNOWLEDGE_NOT_FOUND");
+        const tenantRow = tenants[0];
         const orgId = tenantRow?.org_id === null || tenantRow?.org_id === void 0 ? "default" : String(tenantRow.org_id);
+        if (conn.instanceOrgId !== void 0 && conn.instanceOrgId !== orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
         const region = tenantRow?.region === null || tenantRow?.region === void 0 ? "default" : String(tenantRow.region);
-        const duplicate = conn.query("SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1", [
+        const duplicate = conn.query("SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND region=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1", [
           orgId,
+          region,
           id,
           revision,
           operation,
@@ -1003,19 +1092,14 @@ function event(conn, anchorState, id, revision, operation, details) {
           const bumped = Date.parse(String(prev.created_at));
           if (Number.isFinite(bumped)) now = new Date(bumped + 1).toISOString();
         }
-        const highWater = Number(conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")[0]?.value ?? 0);
+        const highWater = auditHighWater(conn, "audit_max_sequence");
         const maxSequence = Number(conn.query("SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events")[0]?.n ?? 0);
         const sequence = Math.max(highWater, maxSequence) + 1;
         conn.execute(
           "INSERT INTO knowledge_events(org_id,region,sequence,id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?,?,?,?)",
           [orgId, region, sequence, id, revision, operation, encoded, now, prevHash]
         );
-        conn.execute(
-          `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)
-           ON CONFLICT(key) DO UPDATE SET value=excluded.value
-           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(excluded.value AS BIGINT)`,
-          [String(sequence)]
-        );
+        appendHighWater(conn, "audit_max_sequence", sequence);
         if (sequence % AUDIT_ANCHOR_INTERVAL === 0) insertAuditAnchor(conn, anchorState, "interval");
       });
       return;
@@ -1026,6 +1110,7 @@ function event(conn, anchorState, id, revision, operation, details) {
   }
 }
 function verifyAuditChain(conn, anchorState) {
+  assertInstanceAuditContext(conn);
   const rows = conn.query("SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC");
   const watermark = auditLegacyWatermark(conn);
   const breaks = [];
@@ -1082,7 +1167,7 @@ function verifyAuditChain(conn, anchorState) {
       }
     }
   }
-  if (headSequence < auditHighWater(conn)) problems.push("TRUNCATED_BELOW_HIGH_WATER");
+  if (headSequence < auditHighWater(conn, "audit_max_sequence")) problems.push("TRUNCATED_BELOW_HIGH_WATER");
   const external = {
     configured: anchorState?.sink !== void 0,
     entries: 0,
@@ -1109,8 +1194,7 @@ function verifyAuditChain(conn, anchorState) {
       external.problems.push(code);
     }
   }
-  const uniqueState = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'")[0];
-  if (uniqueState?.value !== "ok") problems.push("PREV_HASH_UNIQUE_INDEX_UNAVAILABLE");
+  if (!hasPrevHashIndex(conn)) problems.push("PREV_HASH_UNIQUE_INDEX_UNAVAILABLE");
   return {
     chainValid: breaks.length === 0 && problems.length === 0,
     total,
@@ -1125,6 +1209,7 @@ function verifyAuditChain(conn, anchorState) {
   };
 }
 function auditExport(conn) {
+  assertInstanceAuditContext(conn);
   const rows = conn.query("SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC");
   const watermark = auditLegacyWatermark(conn);
   let runningHash = AUDIT_GENESIS;
@@ -1225,18 +1310,44 @@ function get(conn, id, revision, namespace) {
   )[0];
   return row ? decode(row) : void 0;
 }
-function listByStates(conn, states, tenant, limit = 500) {
+function listByStates(conn, states, tenant, limit = 500, page) {
   const stateList = [...new Set(states)];
   if (stateList.length === 0) return [];
-  const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "";
-  const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : "";
+  const clauses = [];
   const args = [...stateList];
-  if (tenant?.orgId !== void 0) args.push(tenant.orgId);
-  if (tenant?.region !== void 0) args.push(tenant.region);
+  if (page) {
+    const orgId = tenant?.orgId ?? "";
+    const region = tenant?.region ?? "";
+    clauses.push("AND COALESCE(r.org_id,'')=? AND COALESCE(r.region,'')=?");
+    args.push(orgId, region);
+    if (page.pluginId !== void 0) {
+      clauses.push("AND r.plugin_id=?");
+      args.push(page.pluginId);
+    }
+    if (page.projectId !== void 0) {
+      clauses.push(`AND (r.project_id=? OR r.id IN (
+        SELECT c.proposal::jsonb ->> 'knowledgeId' FROM learning_cases c
+        WHERE c.org_id=? AND c.region=? AND c.project_id=? AND c.proposal IS NOT NULL))`);
+      args.push(page.projectId, orgId, region, page.projectId);
+    }
+    if (page.after) {
+      clauses.push('AND (r.id COLLATE "C" > ? OR (r.id=? AND r.revision<?))');
+      args.push(page.after.knowledgeId, page.after.knowledgeId, page.after.revision);
+    }
+  } else {
+    if (tenant?.orgId !== void 0) {
+      clauses.push("AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
+      args.push(tenant.orgId);
+    }
+    if (tenant?.region !== void 0) {
+      clauses.push("AND (r.region=? OR r.region IS NULL OR r.region='')");
+      args.push(tenant.region);
+    }
+  }
   args.push(limit);
   return conn.query(
     `SELECT r.* FROM knowledge_revisions r WHERE r.state IN (${stateList.map(() => "?").join(",")})
-      ${orgClause} ${regionClause} ORDER BY r.id,r.revision DESC LIMIT ?`,
+      ${clauses.join(" ")} ORDER BY r.id${page ? ' COLLATE "C"' : ""},r.revision DESC LIMIT ?`,
     args
   ).map(decode);
 }
@@ -1290,27 +1401,36 @@ function insert(conn, value, expectedRevision) {
         facet,
         value2
       ]);
-  event(conn, conn.anchorState, body.knowledgeId, revision, "CANDIDATE_CAPTURED", { contentDigest: hash });
+  event(conn, conn.anchorState, body.knowledgeId, revision, "CANDIDATE_CAPTURED", { contentDigest: hash }, namespace);
   return { ...body, revision, contentDigest: hash, state: "CANDIDATE", createdAt };
 }
-function setState(conn, id, revision, state, details) {
-  const record = get(conn, id, revision);
-  if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
-  conn.execute("UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=?", [state, id, revision]);
-  event(conn, conn.anchorState, id, revision, state, details);
+function writeNamespace(conn, id, revision, namespace) {
+  if (namespace) return namespace;
+  const rows = conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2", [id, revision]);
+  if (rows.length !== 1) throw new Error("KNOWLEDGE_NOT_FOUND");
+  return { orgId: String(rows[0].org_id ?? ""), region: String(rows[0].region ?? "") };
 }
-function supersedeActive(conn, id, exceptRevision) {
-  const namespaceRow = conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=?", [id, exceptRevision])[0];
-  const orgId = namespaceRow && namespaceRow.org_id !== null && namespaceRow.org_id !== void 0 ? String(namespaceRow.org_id) : "";
-  const region = namespaceRow && namespaceRow.region !== null && namespaceRow.region !== void 0 ? String(namespaceRow.region) : "";
+function setState(conn, id, revision, state, details, namespace) {
+  const tenant = writeNamespace(conn, id, revision, namespace);
+  const record = get(conn, id, revision, tenant);
+  if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
+  const updated = conn.execute(
+    "UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? AND state=?",
+    [state, id, revision, tenant.orgId, tenant.region, record.state]
+  );
+  if (updated !== 1) throw new Error("KNOWLEDGE_REVISION_STALE");
+  event(conn, conn.anchorState, id, revision, state, details, tenant);
+}
+function supersedeActive(conn, id, exceptRevision, namespace) {
+  const { orgId, region } = writeNamespace(conn, id, exceptRevision, namespace);
   const activeRevisions = conn.query(
     "SELECT revision FROM knowledge_revisions WHERE id=? AND state='ACTIVE' AND revision<>? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? ORDER BY revision",
     [id, exceptRevision, orgId, region]
   ).map((row) => Number(row.revision));
-  for (const revision of activeRevisions) setState(conn, id, revision, "SUPERSEDED", { replacement: exceptRevision });
+  for (const revision of activeRevisions) setState(conn, id, revision, "SUPERSEDED", { replacement: exceptRevision }, { orgId, region });
   conn.execute(
-    "UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<?",
-    [(/* @__PURE__ */ new Date()).toISOString(), id, exceptRevision]
+    "UPDATE knowledge_revalidation_requests SET state='DONE', closed_at=? WHERE knowledge_id=? AND state='OPEN' AND revision<? AND org_id=? AND region=?",
+    [(/* @__PURE__ */ new Date()).toISOString(), id, exceptRevision, orgId, region]
   );
 }
 function feedbackInsert(conn, value) {
@@ -1515,18 +1635,38 @@ function releaseInsert(conn, record) {
     ]
   );
 }
-function releaseGet(conn, releaseId) {
-  const row = conn.query("SELECT * FROM knowledge_releases WHERE release_id=?", [releaseId])[0];
-  return row ? decodeRelease(row) : void 0;
+function releaseGet(conn, releaseId, includeWithdrawals = false) {
+  const sql = includeWithdrawals ? `
+    SELECT r.*, COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('knowledgeId', e.item->>'knowledgeId', 'revision', e.item->'revision') ORDER BY e.pos)
+        FROM jsonb_array_elements(r.entries::jsonb) WITH ORDINALITY AS e(item, pos)
+       WHERE EXISTS (
+         SELECT 1 FROM knowledge_release_withdrawals w
+          WHERE w.knowledge_id = e.item->>'knowledgeId' AND w.revision = (e.item->>'revision')::bigint
+       )
+    ), '[]'::jsonb)::text AS withdrawn_entries
+    FROM knowledge_releases r WHERE r.release_id=?` : "SELECT * FROM knowledge_releases WHERE release_id=?";
+  const row = conn.query(sql, [releaseId])[0];
+  if (!row) return void 0;
+  const release = decodeRelease(row);
+  if (includeWithdrawals) release.withdrawnEntries = JSON.parse(String(row.withdrawn_entries));
+  return release;
 }
 function releasesList(conn, tenant, pluginId, options = {}) {
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
-  const rows = options.state ? conn.query(
-    "SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? AND state=? ORDER BY created_at DESC,release_id LIMIT ?",
-    [tenant.orgId ?? "", tenant.region ?? "", pluginId, options.state, limit]
-  ) : conn.query(
-    "SELECT * FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? ORDER BY created_at DESC,release_id LIMIT ?",
-    [tenant.orgId ?? "", tenant.region ?? "", pluginId, limit]
+  const args = [tenant.orgId ?? "", tenant.region ?? "", pluginId];
+  let where = "org_id=? AND region=? AND plugin_id=?";
+  if (options.state) {
+    where += " AND state=?";
+    args.push(options.state);
+  }
+  if (options.after) {
+    where += " AND (created_at < ? OR (created_at = ? AND release_id > ?))";
+    args.push(options.after.createdAt, options.after.createdAt, options.after.releaseId);
+  }
+  const rows = conn.query(
+    `SELECT * FROM knowledge_releases WHERE ${where} ORDER BY created_at DESC,release_id ASC LIMIT ?`,
+    [...args, limit]
   );
   return rows.map((row) => decodeRelease(row));
 }
@@ -1703,6 +1843,19 @@ function impactIndexList(conn, options = {}) {
   ).map(decodeImpactIndex);
 }
 
+// src/read-facts/citation-facts.ts
+function validationBinding(record) {
+  return digest({
+    orgId: record.orgId ?? "",
+    region: record.region ?? "",
+    pluginId: record.pluginId ?? "",
+    projectId: record.projectId ?? "",
+    knowledgeId: record.knowledgeId,
+    revision: record.revision,
+    candidateDigest: record.contentDigest
+  });
+}
+
 // src/pg/store/citations.ts
 function decodeReceipt(row) {
   return {
@@ -1777,13 +1930,18 @@ function citationsForRun(conn, runId, tenant = {}) {
   }));
 }
 function validation(conn, id, record, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("KNOWLEDGE_VALIDATION_INVALID");
+  const evidence = { recordedAt: (/* @__PURE__ */ new Date()).toISOString(), ...body, reviewBinding: validationBinding(record) };
   conn.execute(
     "INSERT INTO knowledge_validations(id,knowledge_id,revision,candidate_digest,body) VALUES(?,?,?,?,?)",
-    [id, record.knowledgeId, record.revision, record.contentDigest, canonical(body)]
+    [id, record.knowledgeId, record.revision, record.contentDigest, canonical(evidence)]
   );
 }
 function validationsFor(conn, knowledgeId, revision) {
-  return conn.query("SELECT id, body, candidate_digest FROM knowledge_validations WHERE knowledge_id=? AND revision=?", [
+  return conn.query(`SELECT v.id, v.body, v.candidate_digest, r.applied_at
+    FROM knowledge_validations v LEFT JOIN knowledge_receipts r ON r.receipt_digest=v.id
+    AND r.knowledge_id=v.knowledge_id AND r.revision=v.revision
+    WHERE v.knowledge_id=? AND v.revision=? ORDER BY v.id`, [
     knowledgeId,
     revision
   ]).map((row) => {
@@ -1793,11 +1951,29 @@ function validationsFor(conn, knowledgeId, revision) {
     } catch {
       body = {};
     }
+    if (!body || typeof body !== "object" || Array.isArray(body)) body = {};
+    const recordedAt = body.recordedAt ?? row.applied_at ?? body.finishedAt;
+    const crossProcess = body.source === "cross-process" || row.applied_at != null;
+    const binding = typeof body.reviewBinding === "string" ? body.reviewBinding : "";
+    const consistent = (body.candidateDigest === void 0 || body.candidateDigest === row.candidate_digest) && (body.candidateId === void 0 || body.candidateId === knowledgeId) && (body.revision === void 0 || body.revision === revision) && (body.source === void 0 || body.source === "in-process" || body.source === "cross-process");
+    const expiresAt = body.expiresAt ?? body.validUntil;
     return {
+      ...recordedAt !== void 0 ? { recordedAt: String(recordedAt) } : {},
+      ...expiresAt !== void 0 ? { expiresAt: String(expiresAt) } : {},
       id: String(row.id),
       digest: String(row.candidate_digest),
-      passed: body.passed === true,
-      scope: String(body.validationScope ?? "TOOL_REGRESSION_ONLY")
+      binding: consistent ? binding : "",
+      passed: body.passed === true && consistent,
+      source: crossProcess ? "cross-process" : "in-process",
+      receiptDigest: crossProcess ? String(row.id) : digest({ id: String(row.id), body }),
+      ...typeof body.requestId === "string" ? { requestId: body.requestId } : {},
+      ...typeof body.requestDigest === "string" ? { requestDigest: body.requestDigest } : {},
+      ...typeof body.executorId === "string" ? { executorId: body.executorId } : {},
+      ...typeof body.executionEpoch === "number" ? { executionEpoch: body.executionEpoch } : {},
+      ...typeof body.revalidationRequestId === "string" ? { revalidationRequestId: body.revalidationRequestId } : {},
+      ...typeof body.permissionId === "string" ? { permissionId: body.permissionId } : {},
+      ...body.finishedAt !== void 0 ? { finishedAt: String(body.finishedAt) } : {},
+      scope: String(body.validationScope ?? "")
     };
   });
 }
@@ -1995,8 +2171,9 @@ function searchChunksLike(conn, terms, offset, limit, docPrefixes) {
 }
 
 // src/pg/store/events.ts
-function recentEvents(conn, id, offset, limit) {
-  return conn.query("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, limit, offset]).map((row) => ({
+function recentEvents(conn, id, offset, limit, namespace) {
+  const rows = namespace ? conn.query("SELECT * FROM knowledge_events WHERE id=? AND org_id=? AND region=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, namespace.orgId, namespace.region, limit, offset]) : conn.query("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, limit, offset]);
+  return rows.map((row) => ({
     sequence: Number(row.sequence),
     id: String(row.id),
     revision: Number(row.revision),
@@ -2094,23 +2271,59 @@ function learningCaseByEventKey(conn, tenant, pluginId, eventId, hypothesisKey) 
   )[0];
   return row ? decodeCase(row) : void 0;
 }
-function learningCaseByKnowledgeId(conn, knowledgeId) {
-  for (const row of conn.query("SELECT * FROM learning_cases WHERE proposal LIKE ?", [`%"knowledgeId":"${knowledgeId}"%`])) {
-    const record = decodeCase(row);
-    if (record.proposal?.knowledgeId === knowledgeId) return record;
-  }
-  return void 0;
+function learningCaseByKnowledgeId(conn, knowledgeId, tenant) {
+  const rows = conn.query(
+    "SELECT * FROM learning_cases WHERE proposal IS NOT NULL AND (proposal::jsonb ->> 'knowledgeId')=?" + (tenant ? " AND org_id=? AND region=?" : "") + " LIMIT 2",
+    tenant ? [knowledgeId, tenant.orgId, tenant.region] : [knowledgeId]
+  );
+  if (rows.length > 1) throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
+  return rows[0] ? decodeCase(rows[0]) : void 0;
 }
-function learningCaseUpdateStatus(conn, caseId, status, proposal) {
+function learningCaseUpdateStatus(conn, caseId, status, proposal, decision) {
   return conn.transaction(() => {
     const existing = learningCaseGet(conn, caseId);
     if (!existing) throw new Error("LEARNING_CASE_NOT_FOUND");
-    conn.execute("UPDATE learning_cases SET status=?, proposal=?, updated_at=? WHERE case_id=?", [
+    if (existing.status === "PROPOSED") throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
+    if (status === "PROPOSED" && (existing.status !== "PENDING" || !proposal))
+      throw new Error("LEARNING_CASE_NOT_OPEN");
+    if (decision && decision.expectedUpdatedAt !== existing.updatedAt) throw new Error("LEARNING_CASE_STALE");
+    const previous = Date.parse(existing.updatedAt);
+    const now = new Date(Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0)).toISOString();
+    const affected = conn.execute("UPDATE learning_cases SET status=?, proposal=?, updated_at=? WHERE case_id=? AND status=? AND updated_at=?", [
       status,
       proposal ? canonical(proposal) : existing.proposal ? canonical(existing.proposal) : null,
-      (/* @__PURE__ */ new Date()).toISOString(),
-      caseId
+      now,
+      caseId,
+      existing.status,
+      existing.updatedAt
     ]);
+    if (affected !== 1) throw new Error("LEARNING_CASE_STALE");
+    if (status !== "PROPOSED") {
+      if (!decision || !decision.actorId.trim() || (status === "CONFLICT" || existing.status === "CONFLICT" || status === "PENDING") && !decision.reason?.trim())
+        throw new Error("LEARNING_DISPOSITION_INVALID");
+      const code = status === "CONFLICT" ? "CONFLICT_REPORTED" : existing.status === "CONFLICT" ? "CONFLICT_RESOLVED" : status === "PENDING" ? "REOPENED" : "NOT_REUSABLE";
+      const count = conn.execute(
+        "INSERT INTO learning_case_decisions(decision_id,org_id,region,plugin_id,project_id,case_id,previous_status,next_status,expected_updated_at,decided_at,actor_id,actor_kind,source_digest,reason_code,decision_reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
+          digest([caseId, existing.updatedAt]),
+          existing.orgId,
+          existing.region,
+          existing.pluginId,
+          existing.projectId ?? null,
+          caseId,
+          existing.status,
+          status,
+          existing.updatedAt,
+          now,
+          decision.actorId,
+          decision.actorKind,
+          digest(existing.sourceEvent),
+          code,
+          decision.reason ?? null
+        ]
+      );
+      if (count !== 1) throw new Error("LEARNING_DECISION_NOT_RECORDED");
+    }
     return learningCaseGet(conn, caseId);
   });
 }
@@ -2203,9 +2416,11 @@ function revalidationOpenTargets(conn, keys) {
   return open;
 }
 function revalidationInsert(conn, value) {
+  const keys = [value.knowledgeId, value.revision, value.orgId, value.region];
+  conn.query("SELECT id FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? FOR UPDATE", keys);
   const existing = conn.query(
-    "SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-    [value.knowledgeId, value.revision]
+    "SELECT * FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+    keys
   )[0];
   if (existing) return { record: decodeRevalidation(existing), duplicate: true };
   conn.execute(
@@ -2372,13 +2587,15 @@ function projection(conn, key) {
   const row = conn.query("SELECT * FROM knowledge_projections WHERE projection_key=?", [key])[0];
   return row ? decodeProjection(row) : void 0;
 }
-function projectionsFor(conn, pluginId, limit, outcome) {
-  const rows = outcome ? conn.query(
-    "SELECT * FROM knowledge_projections WHERE plugin_id=? AND outcome=? ORDER BY created_at DESC, projection_key DESC LIMIT ?",
-    [pluginId, outcome, limit]
-  ) : conn.query(
-    "SELECT * FROM knowledge_projections WHERE plugin_id=? ORDER BY created_at DESC, projection_key DESC LIMIT ?",
-    [pluginId, limit]
+function scopeFilter(scope) {
+  return scope === void 0 ? { sql: "", params: [] } : { sql: " AND (detail::json ->> 'projectionScopeV1') = ?", params: [scope] };
+}
+function projectionsFor(conn, pluginId, limit, outcome, scope) {
+  const filter = scopeFilter(scope);
+  const rows = conn.query(
+    `SELECT * FROM knowledge_projections WHERE plugin_id=?${filter.sql}${outcome ? " AND outcome=?" : ""}
+      ORDER BY created_at DESC, projection_key DESC LIMIT ?`,
+    [pluginId, ...filter.params, ...outcome ? [outcome] : [], limit]
   );
   return rows.map(decodeProjection);
 }
@@ -2400,15 +2617,19 @@ function recordProjection(conn, value) {
     ]
   );
 }
-function claimProjection(conn, projectionKey, claimant, claimedAt) {
+function claimProjection(conn, projectionKey, claimant, claimedAt, scope) {
+  const filter = scopeFilter(scope);
+  const target = `WHERE projection_key=?${filter.sql}`;
+  const params = [projectionKey, ...filter.params];
   const won = conn.query(
-    "UPDATE knowledge_projections SET claimant=?,claimed_at=? WHERE projection_key=? AND claimant IS NULL RETURNING projection_key",
-    [claimant, claimedAt, projectionKey]
+    `UPDATE knowledge_projections SET claimant=?,claimed_at=? ${target} AND claimant IS NULL RETURNING projection_key`,
+    [claimant, claimedAt, ...params]
   );
   if (won.length === 1) return true;
-  return conn.query("SELECT 1 AS present FROM knowledge_projections WHERE projection_key=?", [projectionKey]).length === 1;
+  return conn.query(`SELECT 1 AS present FROM knowledge_projections ${target}`, params).length === 1;
 }
-function projectionMetrics(conn, pluginId) {
+function projectionMetrics(conn, pluginId, scope) {
+  const filter = scopeFilter(scope);
   const row = conn.query(
     `SELECT
        COUNT(*) AS delivered,
@@ -2416,8 +2637,8 @@ function projectionMetrics(conn, pluginId) {
        SUM(CASE WHEN claimant IS NOT NULL THEN 1 ELSE 0 END) AS claimed,
        SUM(CASE WHEN outcome='CANDIDATE' THEN 1 ELSE 0 END) AS candidate,
        SUM(CASE WHEN outcome='NO_REUSABLE_CONCLUSION' THEN 1 ELSE 0 END) AS no_reusable
-     FROM knowledge_projections WHERE plugin_id=?`,
-    [pluginId]
+     FROM knowledge_projections WHERE plugin_id=?${filter.sql}`,
+    [pluginId, ...filter.params]
   )[0];
   return {
     delivered: Number(row?.delivered ?? 0),
@@ -2460,17 +2681,33 @@ function ftsEnabled(_conn) {
 function chunksFtsEnabled(_conn) {
   return true;
 }
-function profileForRetrieval(conn, projectId) {
+function profileForRetrieval(conn, projectId, asOf) {
   identifier(projectId);
+  if (asOf !== void 0) {
+    if (!Number.isFinite(Date.parse(asOf))) throw new Error("KNOWLEDGE_BIND_STALE");
+    const historical = conn.query(`SELECT p.revision, p.document,
+      MAX(p.revision) OVER () AS latest,
+      EXISTS(SELECT 1 FROM profile_audit a WHERE a.project_id=p.project_id AND a.revision=p.revision
+        AND a.action='confirm' AND a.created_at<=?) AS confirmed
+      FROM project_profiles p WHERE p.project_id=? AND p.created_at<=?
+      ORDER BY confirmed DESC, p.revision DESC LIMIT 1`, [asOf, projectId, asOf])[0];
+    if (!historical) return void 0;
+    return {
+      profile: parseProjectProfile(JSON.parse(String(historical.document))),
+      revision: Number(historical.revision),
+      status: historical.confirmed === true ? "confirmed" : "draft",
+      ...Number(historical.latest) > Number(historical.revision) ? { pendingRevision: Number(historical.latest) } : {}
+    };
+  }
   const maxRow = conn.query("SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?", [projectId])[0];
-  const latest = maxRow ? Number(maxRow.max_revision) : 0;
-  if (latest === 0) return void 0;
+  const latest2 = maxRow ? Number(maxRow.max_revision) : 0;
+  if (latest2 === 0) return void 0;
   const confirmedRow = conn.query(
     "SELECT revision FROM project_profiles WHERE project_id=? AND status='confirmed' ORDER BY revision DESC LIMIT 1",
     [projectId]
   )[0];
   const confirmedRevision = confirmedRow ? Number(confirmedRow.revision) : 0;
-  const chosenRevision = confirmedRevision > 0 ? confirmedRevision : latest;
+  const chosenRevision = confirmedRevision > 0 ? confirmedRevision : latest2;
   const row = conn.query("SELECT document,status FROM project_profiles WHERE project_id=? AND revision=?", [
     projectId,
     chosenRevision
@@ -2487,7 +2724,7 @@ function profileForRetrieval(conn, projectId) {
     profile: parseProjectProfile(document),
     revision: chosenRevision,
     status: row.status === "confirmed" ? "confirmed" : "draft",
-    ...chosenRevision < latest ? { pendingRevision: latest } : {}
+    ...chosenRevision < latest2 ? { pendingRevision: latest2 } : {}
   };
 }
 function scoped(conn, pluginId, projectId, tenant) {
@@ -3010,14 +3247,6 @@ var USAGE_FACT_KINDS2 = /* @__PURE__ */ new Set([
 function isBlank2(value) {
   return value.trim() === "";
 }
-var scopeTableReady = /* @__PURE__ */ new WeakSet();
-function ensureScopeTable(conn) {
-  if (scopeTableReady.has(conn)) return;
-  conn.execute(
-    "CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(fact_id TEXT PRIMARY KEY, scenario_id TEXT NOT NULL DEFAULT '', edc_family TEXT NOT NULL DEFAULT '', purpose TEXT NOT NULL DEFAULT '')"
-  );
-  scopeTableReady.add(conn);
-}
 function usageFactRecord(conn, fact) {
   if (!fact || !USAGE_FACT_KINDS2.has(fact.kind)) throw new Error("USAGE_FACT_INVALID");
   if (isBlank2(fact.factId) || isBlank2(fact.runId) || isBlank2(fact.roleId)) throw new Error("USAGE_FACT_INVALID");
@@ -3038,7 +3267,7 @@ function usageFactRecord(conn, fact) {
       (/* @__PURE__ */ new Date()).toISOString()
     ]
   );
-  ensureScopeTable(conn);
+  if (changes === 0) return false;
   conn.execute(
     "INSERT INTO knowledge_usage_fact_scope(fact_id,scenario_id,edc_family,purpose) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
     [fact.factId, fact.scope?.scenarioId ?? "", fact.scope?.edcFamily ?? "", fact.scope?.purpose ?? ""]
@@ -3047,7 +3276,6 @@ function usageFactRecord(conn, fact) {
 }
 function usageFactsFor(conn, runId) {
   if (isBlank2(runId)) throw new Error("USAGE_FACT_INVALID");
-  ensureScopeTable(conn);
   const facts = [];
   for (const row of conn.query(
     "SELECT f.*, s.scenario_id AS scope_scenario_id, s.edc_family AS scope_edc_family, s.purpose AS scope_purpose FROM knowledge_usage_facts f LEFT JOIN knowledge_usage_fact_scope s ON s.fact_id = f.fact_id WHERE f.run_id=? ORDER BY f.created_at,f.fact_id",
@@ -3503,17 +3731,7 @@ function applyProfileCorrection(conn, input) {
 }
 
 // src/pg/store/revocation-watermark.ts
-function applySchema(conn) {
-  conn.execute(`CREATE TABLE IF NOT EXISTS knowledge_region_watermarks(
-    org_id TEXT NOT NULL,
-    region TEXT NOT NULL,
-    watermark BIGINT NOT NULL,
-    recorded_at TEXT NOT NULL,
-    PRIMARY KEY(org_id, region)
-  )`);
-}
 function regionRevocationState(conn, orgId, region) {
-  applySchema(conn);
   const row = conn.query(
     "SELECT COUNT(*) AS revocations, COALESCE(MAX(watermark),0) AS floor FROM knowledge_release_tombstones WHERE org_id=? AND region=?",
     [orgId, region]
@@ -3528,7 +3746,6 @@ function regionRevocationState(conn, orgId, region) {
 }
 function regionWatermarkRecord(conn, orgId, region, watermark, recordedAt) {
   if (!Number.isSafeInteger(watermark) || watermark < 0) throw new Error("KNOWLEDGE_WATERMARK_INVALID");
-  applySchema(conn);
   const raised = conn.execute(
     "INSERT INTO knowledge_region_watermarks(org_id,region,watermark,recorded_at) VALUES(?,?,?,?) ON CONFLICT(org_id,region) DO UPDATE SET watermark=excluded.watermark, recorded_at=excluded.recorded_at WHERE excluded.watermark > knowledge_region_watermarks.watermark",
     [orgId, region, watermark, recordedAt]
@@ -4070,6 +4287,13 @@ var DEAD_FLAG = -1;
 var WORKER_SOURCE = `
 const { workerData } = require('node:worker_threads');
 const { createRequire } = require('node:module');
+const flag = new Int32Array(workerData.shared);
+// \u4E3B\u7EBF\u7A0B\u963B\u585E\u5728 Atomics.wait \u65F6\u4E0D\u80FD\u5904\u7406 Worker \u7684 exit \u4E8B\u4EF6\u3002\u9A71\u52A8\u52A0\u8F7D\u5931\u8D25\u4E5F\u8981\u5524\u9192\u5B83\u3002
+process.on('exit', () => {
+  Atomics.store(flag, 0, ${DEAD_FLAG});
+  Atomics.notify(flag, 0);
+});
+let sequence = 0;
 const { Client } = createRequire(workerData.baseFile)(workerData.pgPath);
 const port = workerData.port;
 let client = null;
@@ -4113,7 +4337,11 @@ port.on('message', (message) => {
     let reply;
     try { reply = { ok: true, result: await run(message.op, message.payload ?? {}) }; }
     catch (error) { reply = { ok: false, error: serializeError(error) }; }
+    // \u5148\u5165\u961F\u518D\u901A\u77E5\u3002\u4E24\u79CD\u56DE\u5305\u90FD\u9012\u589E\u5E8F\u53F7\uFF1B31 \u4F4D\u5FAA\u73AF\uFF0C\u6C38\u4E0D\u4E0E\u6B7B\u4EA1\u6807\u8BB0 -1 \u91CD\u53E0\u3002
     port.postMessage(reply);
+    sequence = (sequence + 1) & 0x7fffffff;
+    Atomics.store(flag, 0, sequence);
+    Atomics.notify(flag, 0);
   });
 });
 port.start();
@@ -4139,7 +4367,12 @@ var PgWorkerBridge = class {
     this.worker.unref();
     this.worker.on("error", () => this.markDead());
     this.worker.on("exit", () => this.markDead());
-    this.call("connect", { connectionString });
+    try {
+      this.call("connect", { connectionString });
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
   markDead() {
     if (this.dead) return;
@@ -4150,10 +4383,10 @@ var PgWorkerBridge = class {
   call(op, payload, timeoutMs = DEFAULT_BRIDGE_TIMEOUT_MS) {
     if (this.closed) throw bridgeError("PG_BRIDGE_DEAD", "pg bridge is closed");
     if (this.dead) throw bridgeError("PG_BRIDGE_DEAD", "pg worker is no longer running");
-    const expected = Atomics.load(this.flag, 0);
     const deadline = Date.now() + timeoutMs;
     this.port.postMessage({ op, payload });
     for (; ; ) {
+      const expected = Atomics.load(this.flag, 0);
       const received = receiveMessageOnPort(this.port);
       if (received) {
         const reply = received.message;
@@ -4163,7 +4396,7 @@ var PgWorkerBridge = class {
         Object.assign(error, { constraint: info.constraint });
         throw error;
       }
-      if (this.dead || this.worker.threadId === -1) {
+      if (expected === DEAD_FLAG || this.dead || this.worker.threadId === -1) {
         this.markDead();
         throw bridgeError("PG_BRIDGE_DEAD", "pg worker crashed while waiting for a reply");
       }
@@ -4218,16 +4451,20 @@ var PgKnowledgeStore = class {
       auditRetryLimit: this.auditRetryLimit,
       anchorState: this.anchorState
     };
-    this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
-    this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
-    const index = this.query(
-      "SELECT 1 AS present FROM pg_indexes WHERE schemaname=current_schema() AND indexname='knowledge_events_prev_hash'"
-    );
-    this.execute(
-      "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_prev_hash_unique',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      [index.length > 0 ? "ok" : "duplicates"]
-    );
-    this.acquireWriterLease();
+    try {
+      const instanceOrgId = resolveInstanceOrg(this.conn, process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID);
+      Object.defineProperty(this.conn, "instanceOrgId", { value: instanceOrgId });
+      this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
+      this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
+      this.execute(
+        "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_prev_hash_unique',?) ON CONFLICT(key) DO NOTHING",
+        [hasPrevHashIndex(this.conn) ? "ok" : "duplicates"]
+      );
+      this.acquireWriterLease();
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
   /** 只读快照/控制面装配用的连接契约（与各域分批函数同一口径；不暴露主类私有 query）。 */
   getConnection() {
@@ -4255,6 +4492,7 @@ var PgKnowledgeStore = class {
   /** 事务（可重入）：外层 BEGIN，内层 SAVEPOINT——嵌套失败只回滚到保存点，外层可选择继续或整体回滚。
    *  与 KnowledgeStore.transaction / control 包 PgConnection.transaction 同语义。 */
   transaction(action) {
+    const { storeId, startProblem } = this.anchorState;
     if (this.transactionDepth > 0) {
       const savepoint = `sp_${this.transactionDepth}`;
       const anchorMark = (this.anchorState.pending ?? []).length;
@@ -4265,6 +4503,7 @@ var PgKnowledgeStore = class {
         this.db.call("releaseSavepoint", { name: savepoint });
         return result;
       } catch (error) {
+        Object.assign(this.anchorState, { storeId, startProblem });
         if (this.anchorState.pending) this.anchorState.pending.length = Math.min(this.anchorState.pending.length, anchorMark);
         try {
           this.db.call("rollbackToSavepoint", { name: savepoint });
@@ -4290,7 +4529,7 @@ var PgKnowledgeStore = class {
       }
       return result;
     } catch (error) {
-      this.anchorState.pending = void 0;
+      Object.assign(this.anchorState, { storeId, startProblem, pending: void 0 });
       try {
         this.db.call("rollback", {}, 5e3);
       } catch {
@@ -4312,10 +4551,11 @@ var PgKnowledgeStore = class {
     this.transaction(() => {
       const row = this.query("SELECT owner, epoch, released_at, expires_at FROM writer_lease WHERE lease_id = 1 FOR UPDATE")[0];
       if (row === void 0) {
-        this.execute(
-          "INSERT INTO writer_lease(lease_id, owner, epoch, acquired_at, heartbeat_at, expires_at, released_at) VALUES(1, ?, 1, ?, ?, ?, NULL)",
+        const claimed = this.execute(
+          "INSERT INTO writer_lease(lease_id, owner, epoch, acquired_at, heartbeat_at, expires_at, released_at) VALUES(1, ?, 1, ?, ?, ?, NULL) ON CONFLICT(lease_id) DO NOTHING",
           [this.leaseOwner, at, at, now + WRITER_LEASE_TTL_MS]
         );
+        if (claimed === 0) return;
         this.insertWriterHandoff(null, this.leaseOwner, 1, "acquired", at);
         this.leaseHeld = true;
         return;
@@ -4358,8 +4598,8 @@ var PgKnowledgeStore = class {
     );
   }
   /** 转发到 auditChain.event；合同说明见该文件同名函数。 */
-  event(id, revision, operation, details) {
-    return event(this.conn, this.anchorState, id, revision, operation, details);
+  event(id, revision, operation, details, namespace) {
+    return event(this.conn, this.anchorState, id, revision, operation, details, namespace);
   }
   /** 转发到 auditChain.verifyAuditChain；合同说明见该文件同名函数。 */
   verifyAuditChain() {
@@ -4393,12 +4633,12 @@ var PgKnowledgeStore = class {
     return record;
   }
   /** 转发到 coreCrud.setState；合同说明见该文件同名函数。 */
-  setState(id, revision, state, details) {
-    return setState(this.conn, id, revision, state, details);
+  setState(id, revision, state, details, namespace) {
+    return setState(this.conn, id, revision, state, details, namespace);
   }
   /** 转发到 coreCrud.supersedeActive；合同说明见该文件同名函数。 */
-  supersedeActive(id, exceptRevision) {
-    return supersedeActive(this.conn, id, exceptRevision);
+  supersedeActive(id, exceptRevision, namespace) {
+    return supersedeActive(this.conn, id, exceptRevision, namespace);
   }
   /** 转发到 coreCrud.feedbackInsert；合同说明见该文件同名函数。 */
   feedbackInsert(value) {
@@ -4445,8 +4685,8 @@ var PgKnowledgeStore = class {
     return releaseInsert(this.conn, record);
   }
   /** 转发到 release.releaseGet；合同说明见该文件同名函数。 */
-  releaseGet(releaseId) {
-    return releaseGet(this.conn, releaseId);
+  releaseGet(releaseId, includeWithdrawals = false) {
+    return releaseGet(this.conn, releaseId, includeWithdrawals);
   }
   /** 转发到 release.releasesList；合同说明见该文件同名函数。 */
   releasesList(tenant, pluginId, options = {}) {
@@ -4585,8 +4825,8 @@ var PgKnowledgeStore = class {
     return searchChunksLike(this.conn, terms, offset, limit, docPrefixes);
   }
   /** 转发到 events.recentEvents；合同说明见该文件同名函数。 */
-  recentEvents(id, offset, limit) {
-    return recentEvents(this.conn, id, offset, limit);
+  recentEvents(id, offset, limit, namespace) {
+    return recentEvents(this.conn, id, offset, limit, namespace);
   }
   /** 转发到 events.feedbackCounts；合同说明见该文件同名函数。 */
   feedbackCounts(knowledgeId, revision) {
@@ -4617,8 +4857,8 @@ var PgKnowledgeStore = class {
     return learningCaseByEventKey(this.conn, tenant, pluginId, eventId, hypothesisKey);
   }
   /** 转发到 learning.learningCaseUpdateStatus；合同说明见该文件同名函数。 */
-  learningCaseUpdateStatus(caseId, status, proposal) {
-    return learningCaseUpdateStatus(this.conn, caseId, status, proposal);
+  learningCaseUpdateStatus(caseId, status, proposal, decision) {
+    return learningCaseUpdateStatus(this.conn, caseId, status, proposal, decision);
   }
   /** 转发到 learning.learningCaseProjectStats；合同说明见该文件同名函数。 */
   learningCaseProjectStats(tenant, pluginId, status, projectId) {
@@ -4673,8 +4913,8 @@ var PgKnowledgeStore = class {
     return chunksFtsEnabled(this.conn);
   }
   /** 转发到 search.profileForRetrieval；合同说明见该文件同名函数。 */
-  profileForRetrieval(projectId) {
-    return profileForRetrieval(this.conn, projectId);
+  profileForRetrieval(projectId, asOf) {
+    return profileForRetrieval(this.conn, projectId, asOf);
   }
   /** 转发到 search.scoped；合同说明见该文件同名函数。 */
   scoped(pluginId, projectId, tenant) {
@@ -4749,20 +4989,20 @@ var PgKnowledgeStore = class {
     return projection(this.conn, key);
   }
   /** 转发到 projections.projectionsFor；合同说明见该文件同名函数。 */
-  projectionsFor(pluginId, limit, outcome) {
-    return projectionsFor(this.conn, pluginId, limit, outcome);
+  projectionsFor(pluginId, limit, outcome, scope) {
+    return projectionsFor(this.conn, pluginId, limit, outcome, scope);
   }
   /** 转发到 projections.recordProjection；合同说明见该文件同名函数。 */
   recordProjection(value) {
     return recordProjection(this.conn, value);
   }
   /** 转发到 projections.claimProjection；合同说明见该文件同名函数。 */
-  claimProjection(projectionKey, claimant, claimedAt) {
-    return claimProjection(this.conn, projectionKey, claimant, claimedAt);
+  claimProjection(projectionKey, claimant, claimedAt, scope) {
+    return claimProjection(this.conn, projectionKey, claimant, claimedAt, scope);
   }
   /** 转发到 projections.projectionMetrics；合同说明见该文件同名函数。 */
-  projectionMetrics(pluginId) {
-    return projectionMetrics(this.conn, pluginId);
+  projectionMetrics(pluginId, scope) {
+    return projectionMetrics(this.conn, pluginId, scope);
   }
   // ---------- 服务面补齐（WP-A）：SQLite 口 KnowledgeStore 其余被服务依赖的成员 ----------
   /** 转发到 usageFacts.usageFactRecord；合同说明见该文件同名函数（KNW-13）。 */
@@ -4837,16 +5077,16 @@ var PgKnowledgeStore = class {
     return auditStoreId(this.conn, this.anchorState);
   }
   /** 转发到 coreCrud.listByStates；合同说明见该文件同名函数（review 域供数）。 */
-  listByStates(states, tenant, limit = 500) {
-    return listByStates(this.conn, states, tenant, limit);
+  listByStates(states, tenant, limit = 500, page) {
+    return listByStates(this.conn, states, tenant, limit, page);
   }
   /** 转发到 coreCrud.feedbackList；合同说明见该文件同名函数（反馈台账分页）。 */
   feedbackList(knowledgeId, options = {}) {
     return feedbackList(this.conn, knowledgeId, options);
   }
   /** 转发到 learning.learningCaseByKnowledgeId；合同说明见该文件同名函数（review 旧案回看）。 */
-  learningCaseByKnowledgeId(knowledgeId) {
-    return learningCaseByKnowledgeId(this.conn, knowledgeId);
+  learningCaseByKnowledgeId(knowledgeId, tenant) {
+    return learningCaseByKnowledgeId(this.conn, knowledgeId, tenant);
   }
   /** 转发到 misc.revalidationClose；合同说明见该文件同名函数（台账关闭 CAS 语义）。 */
   revalidationClose(requestId, at) {
@@ -5112,6 +5352,7 @@ function ensurePgKnowledgeDatabase(database) {
       ensuredDatabases.add(cacheKey);
       return target;
     }
+    if (process.env.NODE_ENV === "production") throw new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
     if (mappedNames.has(database)) {
       throw new Error("KNOWLEDGE_PG_MAP_TARGET_MISSING");
     }

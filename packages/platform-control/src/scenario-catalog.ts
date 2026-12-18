@@ -5,6 +5,7 @@
 import type { PgConnection } from './pg/pg-connection.js';
 import { PlatformError } from './registry.js';
 import { FORMATION_IDS, type FormationId } from './scenarios/formations.js';
+import { selectScenario } from './scenarios/scenario-match.js';
 import { SCENARIOS_V1 } from './scenarios/scenarios.v1.js';
 
 /** 目录条目：场景 ID、名称、默认队形、匹配依据（应用 × 输入工件类型）与状态。 */
@@ -155,21 +156,16 @@ export function matchScenarioInCatalog(
   entries: readonly ScenarioCatalogEntry[],
   criteria: { appId: string; inputArtifactTypes: readonly string[]; declaredScenarioId?: string; appDefaultScenarioId?: string },
 ): ScenarioCatalogMatch {
-  const active = entries.filter((entry) => entry.status === 'active');
-  if (criteria.declaredScenarioId !== undefined) {
-    const declared = active.find((entry) => entry.scenarioId === criteria.declaredScenarioId);
-    if (declared !== undefined) return { scenario: declared, formation: declared.defaultFormation, match: 'declared' };
+  // 与 scenarioCatalogListActive 的 SQL 一致：先取最高版本再看状态，禁止复活已退役版本。
+  const latest = new Map<string, ScenarioCatalogEntry>();
+  for (const entry of [...entries].sort((a, b) => b.version - a.version)) {
+    const row = latest.get(entry.scenarioId);
+    if (!row) latest.set(entry.scenarioId, entry);
+    else if (row.version === entry.version) throw new PlatformError('SCENARIO_INVALID', '重复场景版本');
   }
-  const matched = active.find((entry) => entry.matchCriteria.apps.includes(criteria.appId)
-    && entry.matchCriteria.inputArtifacts.some((artifact) => criteria.inputArtifactTypes.includes(artifact)));
-  if (matched !== undefined) return { scenario: matched, formation: matched.defaultFormation, match: 'matched' };
-  if (criteria.appDefaultScenarioId !== undefined) {
-    const fallback = active.find((entry) => entry.scenarioId === criteria.appDefaultScenarioId);
-    if (fallback !== undefined) {
-      return { scenario: fallback, formation: fallback.defaultFormation, match: 'default', annotation: 'SCENARIO_FALLBACK_DEFAULT' };
-    }
-  }
-  return { scenario: null, formation: 'single-direct', match: 'default', annotation: 'SCENARIO_FALLBACK_APP_DEFAULT' };
+  return selectScenario([...latest.values()].filter(row => row.status === 'active').map(value => ({
+    id: value.scenarioId, apps: value.matchCriteria.apps, artifacts: value.matchCriteria.inputArtifacts, value,
+  })), criteria, entry => entry.defaultFormation);
 }
 
 /** 目录一行的内存形态（scenario_catalog 读回）。 */

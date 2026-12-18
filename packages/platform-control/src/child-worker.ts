@@ -54,6 +54,7 @@ import type {
   UserQuestionResult,
 } from './service.js';
 import type { ModelConfigSnapshot } from './models.js';
+import { workerModelSnapshot } from './model-use-policy.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import {
   assertWorkerReleaseEnvelope,
@@ -238,6 +239,8 @@ const delay = (ms: number): Promise<void> => new Promise((resolveDelay) => setTi
 
 export class ChildProcessWorkerExecutor implements RunExecutor {
   readonly kind = 'dsh-child-process';
+  readonly requiresModelSnapshot = true;
+  private readonly production = process.env.NODE_ENV === 'production';
   private readonly active = new Map<string, ActiveChild>();
   private readonly launches = new WorkerLaunchGuard();
   private readonly evidence: Map<string, boolean>;
@@ -406,6 +409,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     onStarted?: () => void;
     onActivity?: (activity: RunActivity) => void;
   }, controller: AbortController, lifecycle: { processStarted: boolean }): Promise<RunLaunch> {
+    model = workerModelSnapshot(run.model, model, this.production || process.env.NODE_ENV === 'production');
     // C2: declared-endpoint allowlist — refuse before anything runs when a patch declares a host
     // outside the deployment's egress allowlist. A declaration check at spawn, not a firewall.
     // Runs INSIDE the provable-refusal window: no target exists yet, so a refusal is terminal.
@@ -538,8 +542,8 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
         profile: this.config.profile,
         dshHome: runHome,
         ...(harnessPatches.length ? { patches: harnessPatches } : {}),
-        ...(model?.provider ?? this.config.provider ? { provider: model?.provider ?? this.config.provider } : {}),
-        ...(model?.model ?? this.config.model ? { model: model?.model ?? this.config.model } : {}),
+        ...(model ? { provider: model.provider } : this.config.provider ? { provider: this.config.provider } : {}),
+        ...(model ? { model: model.model } : this.config.model ? { model: this.config.model } : {}),
         ...(model?.options.reasoningEffort ? { reasoningEffort: model.options.reasoningEffort } : {}),
         ...(model ? (model.options.maxTokens ? { maxTokens: model.options.maxTokens } : {})
           : (this.config.maxTokens ? { maxTokens: this.config.maxTokens } : {})),

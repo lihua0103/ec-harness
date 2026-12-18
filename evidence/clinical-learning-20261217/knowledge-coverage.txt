@@ -1,0 +1,9 @@
+MANAGED packages/platform-control ec-platform-control ec-platform-control.agent@1.0.0 owner=平台控制面负责人 seeds=6 validators=0 golden=4
+MANAGED packages/platform-knowledge ec-platform-knowledge ec-platform-knowledge.agent@1.1.0 owner=平台知识服务负责人 seeds=6 validators=0 golden=4
+MANAGED packages/platform-workbench ec-platform-workbench ec-platform-workbench.agent@1.0.0 owner=工作台负责人 seeds=6 validators=0 golden=4
+MANAGED plugins/dm-dvp dm-dvp dm-dvp.agent@1.1.0 owner=dm-dvp 维护者 seeds=23 validators=1 golden=12
+MANAGED plugins/dm-listing dm-listing dm-listing.agent@1.0.0 owner=dm-listing 维护者 seeds=6 validators=2 golden=7
+MANAGED plugins/dm-participants ec-clinical-dm-participants dm-participants.agent@1.0.0 owner=dm-participants 维护者 seeds=10 validators=0 golden=6
+MANAGED plugins/dm-viz ec-clinical-dm-viz dm-viz.agent@1.0.0 owner=dm-viz 维护者 seeds=7 validators=0 golden=6
+MANAGED plugins/edc-build edc-build edc-build.agent@1.0.0 owner=edc-build 维护者 seeds=8 validators=3 golden=10
+coverage 8/8 managed plugins; 0 pending release blockers

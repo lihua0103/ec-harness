@@ -1,7 +1,7 @@
 /** 事件投影台账域（R5）：projection / projectionsFor / recordProjection / claimProjection /
  *  projectionMetrics。
  *
- *  从 store.ts 的同名方法搬移（store.ts:2234-2295），逻辑与 SQL 未改语义：列名、ORDER BY、
+ *  scope 只对底层存储核查可选，业务服务必须传入项目范围摘要。原列名、ORDER BY、
  *  指标口径一致；PG 侧差异只有 COUNT/SUM 返回字符串（Number 归一）。detail/created_at/
  *  claimed_at 保持 TEXT 原字节，读时 JSON.parse（ADR-0007 D7）。
  */
@@ -32,18 +32,23 @@ export function projection(conn: PgKnowledgeConn, key: string): ProjectionRecord
   return row ? decodeProjection(row) : undefined;
 }
 
-/** 按插件的投影台账（M2-02 智能体侧读取）。入参 pluginId 过滤插件，limit 为条数上限，
- *  outcome 可选结局过滤；返回按 created_at DESC, projection_key DESC 排序的列表。只读。 */
-export function projectionsFor(conn: PgKnowledgeConn, pluginId: string, limit: number, outcome?: ProjectionOutcome): ProjectionRecord[] {
-  const rows = outcome
-    ? conn.query(
-        'SELECT * FROM knowledge_projections WHERE plugin_id=? AND outcome=? ORDER BY created_at DESC, projection_key DESC LIMIT ?',
-        [pluginId, outcome, limit],
-      )
-    : conn.query(
-        'SELECT * FROM knowledge_projections WHERE plugin_id=? ORDER BY created_at DESC, projection_key DESC LIMIT ?',
-        [pluginId, limit],
-      );
+/** 追加同一过滤谓词，先隔离再排序、聚合或更新。detail 为 canonical JSON TEXT；
+ *  解析顶层属性，不用 LIKE 或片段匹配，缺失范围的历史行不会命中。 */
+function scopeFilter(scope: string | undefined) {
+  return scope === undefined
+    ? { sql: '', params: [] }
+    : { sql: " AND (detail::json ->> 'projectionScopeV1') = ?", params: [scope] };
+}
+
+export function projectionsFor(
+  conn: PgKnowledgeConn, pluginId: string, limit: number, outcome?: ProjectionOutcome, scope?: string,
+): ProjectionRecord[] {
+  const filter = scopeFilter(scope);
+  const rows = conn.query(
+    `SELECT * FROM knowledge_projections WHERE plugin_id=?${filter.sql}${outcome ? ' AND outcome=?' : ''}
+      ORDER BY created_at DESC, projection_key DESC LIMIT ?`,
+    [pluginId, ...filter.params, ...(outcome ? [outcome] : []), limit],
+  );
   return rows.map(decodeProjection);
 }
 
@@ -72,13 +77,18 @@ export function recordProjection(conn: PgKnowledgeConn, value: ProjectionRecord)
  *  返回 true=已认领（本次成功或此前已被认领），false=该行不存在。
  *  幂等/并发：认领判定收敛到单条 CAS UPDATE（WHERE claimant IS NULL），并发认领只有一个写者
  *  生效；重复认领返回 true 但保留原 claimant/claimed_at，不覆盖。 */
-export function claimProjection(conn: PgKnowledgeConn, projectionKey: string, claimant: string, claimedAt: string): boolean {
+export function claimProjection(
+  conn: PgKnowledgeConn, projectionKey: string, claimant: string, claimedAt: string, scope?: string,
+): boolean {
+  const filter = scopeFilter(scope);
+  const target = `WHERE projection_key=?${filter.sql}`;
+  const params = [projectionKey, ...filter.params];
   const won = conn.query(
-    'UPDATE knowledge_projections SET claimant=?,claimed_at=? WHERE projection_key=? AND claimant IS NULL RETURNING projection_key',
-    [claimant, claimedAt, projectionKey],
+    `UPDATE knowledge_projections SET claimant=?,claimed_at=? ${target} AND claimant IS NULL RETURNING projection_key`,
+    [claimant, claimedAt, ...params],
   );
   if (won.length === 1) return true;
-  return conn.query('SELECT 1 AS present FROM knowledge_projections WHERE projection_key=?', [projectionKey]).length === 1;
+  return conn.query(`SELECT 1 AS present FROM knowledge_projections ${target}`, params).length === 1;
 }
 
 /** R5 指标：按 pluginId 聚合投影台账。返回投递/待分析（PENDING_ANALYSIS 且未认领）/
@@ -86,7 +96,9 @@ export function claimProjection(conn: PgKnowledgeConn, projectionKey: string, cl
 export function projectionMetrics(
   conn: PgKnowledgeConn,
   pluginId: string,
+  scope?: string,
 ): { delivered: number; pendingAnalysis: number; claimed: number; candidate: number; noReusable: number } {
+  const filter = scopeFilter(scope);
   const row = conn.query(
     `SELECT
        COUNT(*) AS delivered,
@@ -94,8 +106,8 @@ export function projectionMetrics(
        SUM(CASE WHEN claimant IS NOT NULL THEN 1 ELSE 0 END) AS claimed,
        SUM(CASE WHEN outcome='CANDIDATE' THEN 1 ELSE 0 END) AS candidate,
        SUM(CASE WHEN outcome='NO_REUSABLE_CONCLUSION' THEN 1 ELSE 0 END) AS no_reusable
-     FROM knowledge_projections WHERE plugin_id=?`,
-    [pluginId],
+     FROM knowledge_projections WHERE plugin_id=?${filter.sql}`,
+    [pluginId, ...filter.params],
   )[0];
   return {
     delivered: Number(row?.delivered ?? 0),

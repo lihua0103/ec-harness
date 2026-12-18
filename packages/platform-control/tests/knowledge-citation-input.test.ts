@@ -6,6 +6,7 @@ import type { RunCitationFact } from '../src/api-data/knowledge-citation-input.j
 
 const fact = (overrides: Partial<RunCitationFact> = {}): RunCitationFact => ({
   runId: 'run-1',
+  snapshotDigest: 'f'.repeat(64),
   knowledgeId: 'kn-1',
   revision: 3,
   contentDigest: 'digest-1',
@@ -60,4 +61,20 @@ test('响应体逐条映射且顺序一致', () => {
 
 test('空事实清单给空 items', () => {
   assert.deepEqual(knowledgeCitationsResponse([]), { items: [] });
+});
+
+test('真实 pageSet 数组、空值和不合法的混合条目不会破坏其余引用', () => {
+  const cases = [fact({ pageSet: [' FEC ', 'EC'] }), fact({ pageSet: [] }),
+    fact({ pageSet: ['MR'], edcFamilies: ['Rave'] }), fact({pageSet: JSON.parse('[1, "x"]')})];
+  assert.deepEqual(knowledgeCitationsResponse(cases).items.map((item) => item.applicability),
+    ['页集合 FEC、EC', undefined, '页集合 MR；EDC 族 Rave', undefined]);
+});
+
+test('既往通过的范围和最近一次失败的回执分列显示', () => {
+  const lastValidationAttempt = { id: 'attempt-2', scope: 'new', passed: false };
+  const item = knowledgeCitationInputOf(fact({ validationScope: 'old', validationReceiptId: 'attempt-1', lastValidationAttempt }));
+  assert.equal(item.validationScope, 'old');
+  assert.equal(item.validationReceiptId, 'attempt-1');
+  assert.deepEqual(item.lastValidationAttempt, lastValidationAttempt);
+  assert.equal(knowledgeCitationInputOf(fact({ lastValidationAttempt })).validationScope, undefined);
 });

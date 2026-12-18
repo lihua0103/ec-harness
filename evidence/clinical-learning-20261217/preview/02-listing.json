@@ -1,0 +1,33 @@
+{
+  "beforeRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "listing.produce",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "UNSCHED",
+        "form": "AE",
+        "field": "FLAG",
+        "condition": "TERM_LIST_V2"
+      },
+      "action": "SOURCE_ONLY"
+    }
+  ],
+  "afterRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "listing.produce",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "UNSCHED",
+        "form": "AE",
+        "field": "FLAG",
+        "condition": "TERM_LIST_V2"
+      },
+      "action": "DUAL_FLAG"
+    }
+  ],
+  "reasonCode": "MEDICAL_REVIEW"
+}

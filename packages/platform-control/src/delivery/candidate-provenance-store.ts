@@ -52,9 +52,9 @@ const decodeRow = (row: Record<string, unknown>): CandidateProvenanceRow => ({
   registeredAt: String(row.registered_at),
 });
 
-/** 打开 store：构造时执行建表 DDL（重复执行无副作用），之后只读写 artifact_provenance。 */
+/** 迁移库直接读写 artifact_provenance，独立夹具保留建表入口。 */
 export function openCandidateProvenanceStore(db: PgConnection): CandidateProvenanceStore {
-  applyCandidateProvenanceSchema(db);
+  if (!db.migratedControlSchema) applyCandidateProvenanceSchema(db);
   return {
     register(runId, artifactName, record, registeredBy, registeredAt) {
       // 绑定契约与 SQLite 驱动一致：undefined 绑定抛原始 TypeError；PG 驱动会把 undefined 绑成 NULL，

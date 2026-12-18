@@ -103,6 +103,7 @@ export type SafeCaptureResult = {
     status: 'DELIVERED';
     knowledgeId: string;
     revision: number;
+    contentDigest?: string;
     duplicate: boolean;
 } | {
     status: 'NO_OUTPUT';

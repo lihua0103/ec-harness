@@ -233,3 +233,12 @@ function entryKnown() {
 function entry(table, fields) {
   return { table, ...fields };
 }
+
+test('跨平台拒绝盘符相对、UNC、设备、反斜线越界、目录及空字符路径', () => {
+  for (const bad of [String.raw`c:\absolute\forbidden.ts`, 'D:relative.ts', String.raw`\\server\share\test.ts`,
+    String.raw`\\?\C:\data\test.ts`, String.raw`..\out\file.ts`, String.raw`\rooted.ts`,
+    'scripts/../other.ts', 'scripts/storage-contract/rls', 'file:///absolute.ts', 'broken\0.ts']) {
+    const out = checkRlsRegistry([entry('t', { rls: true, negativeTests: [bad] })], ['t']);
+    assert.deepEqual(out.violations.map(v => v.rule), ['NEGATIVE_TEST_PATH_INVALID']);
+  }
+});

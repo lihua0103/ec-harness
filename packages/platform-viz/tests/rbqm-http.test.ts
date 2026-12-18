@@ -5,25 +5,36 @@ import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { RbqmClient, encryptPassword } from '../src/rbqm-http.js';
 
+// 原有合成登录样例。密文由独立 CryptoJS 4.2.0 以 UTF-8 + AES-CFB + PKCS7 生成。
+const sample = { password: 'sample-password', key: '0123456789abcdef', iv: 'abcdef0123456789' };
+const referenceCiphertext = 'fPqE5P2uDKKBMdxkj36Flg==';
+
+test('password encryption matches the fixed CryptoJS 4.2.0 login vector', () => {
+  assert.equal(encryptPassword(sample.password, sample.key, sample.iv), referenceCiphertext);
+});
+
+// 保留与独立库的实时对照。可从本地依赖或测试进程的 NODE_PATH 解析，禁止绑定开发机盘符。
+const loadReference = createRequire(import.meta.url);
 function cryptoJsAvailable(): boolean {
   try {
-    createRequire('D:/project/company/RBQM/RBQM-web-front-end/package.json')('crypto-js');
+    loadReference.resolve('crypto-js');
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND') return false;
+    throw error;
   }
 }
 
 test('password encryption matches CryptoJS AES-CFB', { skip: cryptoJsAvailable() ? false : 'crypto-js unavailable' }, () => {
-  const CryptoJS = createRequire('D:/project/company/RBQM/RBQM-web-front-end/package.json')('crypto-js');
-  const key = '0123456789abcdef';
-  const iv = 'abcdef0123456789';
-  const expected = CryptoJS.AES.encrypt(CryptoJS.enc.Utf8.parse('sample-password'), CryptoJS.enc.Utf8.parse(key), {
+  const CryptoJS = loadReference('crypto-js');
+  const { password, key, iv } = sample;
+  const expected = CryptoJS.AES.encrypt(CryptoJS.enc.Utf8.parse(password), CryptoJS.enc.Utf8.parse(key), {
     iv: CryptoJS.enc.Utf8.parse(iv),
     mode: CryptoJS.mode.CFB,
     padding: CryptoJS.pad.Pkcs7,
   }).toString();
-  assert.equal(encryptPassword('sample-password', key, iv), expected);
+  assert.equal(expected, referenceCiphertext);
+  assert.equal(encryptPassword(password, key, iv), expected);
 });
 
 interface Mock {

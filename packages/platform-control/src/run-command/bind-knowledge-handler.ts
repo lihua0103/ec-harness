@@ -60,7 +60,7 @@ export type BindApplyResult = 'APPLIED' | 'STALE' | 'RUN_NOT_FOUND' | 'RUN_NOT_Q
 /** 绑定命令处理器需要的端口；bind 与身份内核由部署方注入，时间与退避不取系统时钟。 */
 export interface BindKnowledgeHandlerPorts {
   /** 向绑定服务取一次固定绑定；调用方保证此时本方服务身份已通过内核校验。 */
-  bind(request: RunKnowledgeBindingRequest): BindAttempt;
+  bind(request: RunKnowledgeBindingRequest): BindAttempt | Promise<BindAttempt>;
   /** 本方服务认证器；未配置时返回 undefined，命令按服务不可用重试。 */
   presentation(): ServicePresentation | undefined;
   /** 身份内核的信任配置（受众、可信上游、接受的用途）。 */
@@ -196,12 +196,12 @@ function selfIdentityDenial(ports: BindKnowledgeHandlerPorts): { denial?: string
 
 /** 处置一条解码成功的命令：不可用重试、无效关闭 Run、取得绑定则写回并审计；写回结果不影响 DONE。
  *  审计带授权决策号（IDN-04），与知识侧记录同号即可对账。 */
-function settleBinding(
+async function settleBinding(
   ports: BindKnowledgeHandlerPorts,
   message: RunCommandMessage,
   payload: BindKnowledgePayload,
   authorizationDecisionId: string,
-): RunCommandOutcome {
+): Promise<RunCommandOutcome> {
   // 远端调用前的归属校验：请求声明了企业 org 时必须与命令租户一致，不符失败关闭且不发起
   // 远端绑定（以免错误范围产生跨租户绑定）。
   const scopeOrgId = payload.request.scope.orgId;
@@ -216,7 +216,7 @@ function settleBinding(
     });
     return 'DONE';
   }
-  const attempt = ports.bind(payload.request);
+  const attempt = await ports.bind(payload.request);
   if (attempt.kind === 'unavailable') return retryOutcome(ports, message, attempt.detail);
   if (attempt.kind === 'invalid') {
     // 无效结果失败关闭：拒绝码如实进失败原因（去空白后非空才用，空白回退到通用码）。

@@ -22,7 +22,9 @@
  *  overwritten unless the backup verifies first, and stale `-wal`/`-shm` beside the targets are
  *  removed before the swap so a restore cannot replay pre-backup writes.
  */
-import { backupControlStore, isPostgresTarget, verifyBackup } from './backup.js';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { sha256, backupControlStore, isPostgresTarget, verifyBackup } from './backup.js';
 import { guardedRestore } from './recovery/guarded-restore.js';
 
 const args = process.argv.slice(2);
@@ -69,35 +71,26 @@ try {
     if (!result.ok) process.exit(2);
   } else if (command === 'restore') {
     const backupDir = arg('backup') ?? fail('restore requires --backup <directory>');
-    const storePath = arg('store') ?? fail('restore requires --store <target.sqlite|postgres://...>');
-    const reason = arg('reason') ?? fail('restore requires --reason <why, e.g. incident id>');
-    const actor = arg('actor') ?? fail('restore requires --actor <who>');
+    const storePath = arg('store') ?? fail('restore requires --store <target>');
+    const actor = arg('actor') ?? fail('restore requires --actor');
+    const reason = arg('reason') ?? fail('restore requires --reason');
     assertEngine(storePath);
-    if (isPostgresTarget(storePath)) {
-      // PostgreSQL 目标没有文件可挪、也没有 `-wal`/`-shm` 可清；水位/租约/代次三层守卫走
-      // `guarded-restore-pg.ts`（目标最新事实晚于备份 → 拒绝；租约仍被持有 → 拒绝，除非
-      // `--takeover-writer-lease` 显式接管并记 owner_dead 交接；恢复后代次 +1）。
+    const digest = async () => sha256(await readFile(join(backupDir, 'manifest.json')));
+    const manifestDigest = await digest();
+    const receipt = { kind: 'guarded-restore/v1', manifestDigest };
+    try {
       const report = await guardedRestore({
-        backupDir,
-        targetStorePath: storePath,
-        reason,
-        actor,
-        ...(arg('knowledge-target') ? { targetKnowledgePath: arg('knowledge-target') as string } : {}),
-        ...(arg('artifacts') ? { targetArtifactsRoot: arg('artifacts') as string } : {}),
-        ...(flag('takeover-writer-lease') ? { takeoverWriterLease: true } : {}),
-      });
-      console.log(JSON.stringify({ ok: true, restored: storePath, engine: 'postgresql', ...report }, null, 2));
-    } else {
-      const report = await guardedRestore({
-        backupDir,
-        targetStorePath: storePath,
-        reason,
-        actor,
+        backupDir, targetStorePath: storePath, reason, actor,
         ...(arg('knowledge-target') ? { targetKnowledgePath: arg('knowledge-target') as string } : {}),
         ...(arg('artifacts') ? { targetArtifactsRoot: arg('artifacts') as string } : {}),
         ...(flag('assume-writer-stopped') ? { assumeWriterStopped: true } : {}),
+        ...(flag('takeover-writer-lease') ? { takeoverWriterLease: true } : {}),
       });
-      console.log(JSON.stringify({ ok: true, restored: storePath, ...report }, null, 2));
+      if (await digest() !== manifestDigest) throw new Error('BACKUP_MANIFEST_CHANGED');
+      console.log(JSON.stringify({ ...report, ...receipt, ok: true, engine: 'postgresql' }, null, 2));
+    } catch (error) {
+      console.log(JSON.stringify({ ...receipt, ok: false }, null, 2));
+      throw error;
     }
   } else {
     fail(

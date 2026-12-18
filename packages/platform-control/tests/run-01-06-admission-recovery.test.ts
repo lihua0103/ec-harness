@@ -80,7 +80,8 @@ const planDocument = {
   schema: 'dsh.orchestration-plan/1',
   planId: 'plan-run-01',
   version: 1,
-  scenarioId: 'default',
+  // 场景必须登记在册（selectScenario 对未登记声明失败关闭）：用内置 listing.produce。
+  scenarioId: 'listing.produce',
   predicateRegistryRevision: 'pred-1',
   steps: [
     {
@@ -100,10 +101,10 @@ const planDocument = {
 const setupFormationWork = async () => {
   const root = await mkdtemp(join(tmpdir(), 'platform-run-01-formation-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor());
-  service.registerApp(draft('formation-app'), operator);
-  service.setDefaultRelease('formation-app', '1.0.0', { expectedRevision: null }, operator);
+  service.registerApp(draft('ec.listing'), operator);
+  service.setDefaultRelease('ec.listing', '1.0.0', { expectedRevision: null }, operator);
   const work = service.createWork(
-    { projectId: 'SYN-001', appId: 'formation-app', appVersion: '1.0.0', title: '队形准入' },
+    { projectId: 'SYN-001', appId: 'ec.listing', appVersion: '1.0.0', title: '队形准入' },
     operator,
   );
   const store = (service as unknown as { store: PlatformStore }).store;
@@ -112,7 +113,7 @@ const setupFormationWork = async () => {
     planId: 'plan-run-01',
     version: 1,
     parentVersion: null,
-    scenarioId: 'default',
+    scenarioId: 'listing.produce',
     triggerObservationRef: null,
     changeReason: null,
     status: 'ACTIVE',
@@ -122,7 +123,7 @@ const setupFormationWork = async () => {
   });
   store.formationInsert(
     {
-      formationId: 'form-run-01', workId: work.workId, runId: 'seed-run', scenarioId: 'default',
+      formationId: 'form-run-01', workId: work.workId, runId: 'seed-run', scenarioId: 'listing.produce',
       formationKind: 'pipeline', planRevision: 1, state: 'RUNNING', createdAt: AT, updatedAt: AT,
       planId: 'plan-run-01', planVersion: 1, maxConcurrency: 2, degradable: '{}',
       degradations: '[]', resolutions: '[]', cancelRequested: 0,

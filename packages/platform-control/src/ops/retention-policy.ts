@@ -84,6 +84,7 @@ export interface RetentionStatement {
 }
 
 export interface RetentionStore {
+  readonly migratedControlSchema?: boolean;
   exec(sql: string): void;
   prepare(sql: string): RetentionStatement;
 }
@@ -115,7 +116,7 @@ function toPolicy(row: Record<string, unknown>): RetentionPolicy {
 
 /** 幂等写入五类默认策略：同 object_class 覆盖写，重复 seed 仍是五行。 */
 export function seedRetentionPolicies(store: RetentionStore, now: string = new Date().toISOString()): void {
-  applyRetentionPolicySchema(store);
+  if (!store.migratedControlSchema) applyRetentionPolicySchema(store);
   const statement = store.prepare(
     `INSERT INTO retention_policies(${POLICY_COLUMNS}) VALUES(?,?,?,?,?)
      ON CONFLICT(object_class) DO UPDATE SET retention_days=excluded.retention_days,
@@ -129,7 +130,7 @@ export function seedRetentionPolicies(store: RetentionStore, now: string = new D
 
 /** 读全部策略，按五类固定顺序返回；库里缺某类时不补行。 */
 export function listRetentionPolicies(store: RetentionStore): RetentionPolicy[] {
-  applyRetentionPolicySchema(store);
+  if (!store.migratedControlSchema) applyRetentionPolicySchema(store);
   const rows = store.prepare(`SELECT ${POLICY_COLUMNS} FROM retention_policies`).all();
   const byClass = new Map(rows.map((row) => [String(row.object_class), toPolicy(row)]));
   return RETENTION_OBJECT_CLASSES.flatMap((objectClass) => {
@@ -199,7 +200,7 @@ export function updateRetentionPolicy(
 ): RetentionPolicy {
   const objectClass = assertUpdate(input);
   if (Number.isNaN(Date.parse(now))) throw new PlatformError('RETENTION_NOW_INVALID', now);
-  applyRetentionPolicySchema(store);
+  if (!store.migratedControlSchema) applyRetentionPolicySchema(store);
   store.prepare(
     `INSERT INTO retention_policies(${POLICY_COLUMNS}) VALUES(?,?,?,?,?)
      ON CONFLICT(object_class) DO UPDATE SET retention_days=excluded.retention_days,

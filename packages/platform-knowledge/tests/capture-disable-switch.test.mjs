@@ -79,3 +79,15 @@ test('no flag or re-enabled: behaviour unchanged, and disabled learning does not
   service.setLearningEnabled(operator, false);
   assert.ok(service.search(context, { states: ['CANDIDATE'] }).total >= 1, '停用期间检索不受影响');
 });
+
+test('DVP witnessed run must match the authorized case before capture and on idempotent replay', (t) => {
+  const service = rig(t);
+  const context = ctx();
+  const input = payload(openCase(service, context, 'run-1'));
+  const propose = runId => service.captureSafeAbstract(context, input, operator.actorId, runId);
+  assert.throws(() => propose('run-2'), /LEARNING_CASE_NOT_FOUND/);
+  assert.equal(service.learningCaseVisible(context, input.sourceCaseId).status, 'PENDING');
+  assert.equal(propose('run-1').status, 'DELIVERED');
+  assert.throws(() => propose('run-2'), /LEARNING_CASE_NOT_FOUND/);
+  assert.equal(propose('run-1').duplicate, true);
+});

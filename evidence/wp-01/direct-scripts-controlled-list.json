@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-13T03:06:56.381Z",
-  "gitHead": "fabb29274e5265d72b5441b2dd0401c19bd2874d",
+  "generatedAt": "2026-12-17T04:53:58.632Z",
+  "gitHead": "UNKNOWN",
   "entries": [
     {
       "file": "plugins/dm-dvp/scripts/release-lib.mjs",
@@ -12,6 +12,14 @@
     },
     {
       "file": "plugins/dm-dvp/scripts/release.mjs",
+      "extension": ".mjs",
+      "hasProductionAddress": false,
+      "hasDeleteStatement": false,
+      "disposition": "controlled-pending-removal",
+      "risk": "medium"
+    },
+    {
+      "file": "plugins/dm-dvp/scripts/run-tests.mjs",
       "extension": ".mjs",
       "hasProductionAddress": false,
       "hasDeleteStatement": false,
@@ -766,6 +774,14 @@
       "file": "plugins/dm-participants/scripts/watch-rbqm-import.mts",
       "extension": ".mts",
       "hasProductionAddress": true,
+      "hasDeleteStatement": false,
+      "disposition": "controlled-pending-removal",
+      "risk": "medium"
+    },
+    {
+      "file": "plugins/edc-build/scripts/verify.mjs",
+      "extension": ".mjs",
+      "hasProductionAddress": false,
       "hasDeleteStatement": false,
       "disposition": "controlled-pending-removal",
       "risk": "medium"

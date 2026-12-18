@@ -2,9 +2,7 @@
  *
  *  与 SQLite 侧 retrieval/retrieval-call-ledger.ts 的 record/list 同语义，SQL 按 PG 方言改写：
  *  - 幂等：call_id 主键，INSERT ... ON CONFLICT DO NOTHING（SQLite 口 INSERT OR IGNORE）；
- *  - knowledge_retrieval_calls 表：SQLite 口按 applyRetrievalCallSchema 惰性建表，PG 口同样在
- *    函数内 CREATE TABLE IF NOT EXISTS（幂等），pg/knowledge-schema.sql 与 pg/schema-ladder.sql
- *    亦有同形 DDL（新库一次性建出）。
+ *  - schema-ladder.sql 在迁移时创建所需表及索引。业务账号不执行 DDL。
  */
 import type { RetrievalCallRef, RetrievalCallRow } from '../../retrieval/retrieval-call-ledger.js';
 import type { PgKnowledgeConn } from './connection.js';
@@ -13,26 +11,6 @@ const RETRIEVAL_CALL_INVALID = 'RETRIEVAL_CALL_INVALID';
 
 function isBlank(value: string): boolean {
   return value.trim() === '';
-}
-
-/** 惰性建表（幂等，与 SQLite 口 applyRetrievalCallSchema 同职责）。 */
-function applySchema(conn: PgKnowledgeConn): void {
-  conn.execute(`CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
-    call_id TEXT PRIMARY KEY,
-    run_id TEXT NOT NULL,
-    role_id TEXT NOT NULL,
-    bind_id TEXT NOT NULL DEFAULT '',
-    snapshot_digest TEXT NOT NULL,
-    query TEXT NOT NULL DEFAULT '',
-    filters TEXT NOT NULL DEFAULT '{}',
-    dictionary_version TEXT NOT NULL,
-    retrieval_version TEXT NOT NULL,
-    result_digest TEXT NOT NULL,
-    hits TEXT NOT NULL DEFAULT '[]',
-    loaded TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL
-  )`);
-  conn.execute('CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id)');
 }
 
 /** 一条检索调用事实入账（幂等：同 call_id 重复写返回 false）。 */

@@ -47,6 +47,13 @@ export interface BindExcluded {
     revision: number;
     reason: BindExclusionReason;
 }
+/** 档案正文只在中心保存。null 表示签发时无档案，缺字段仅用于兼容旧绑定。 */
+export interface BindProfileBasis {
+    revision: number;
+    status: 'draft' | 'confirmed';
+    profileDigest: string;
+    edcFamily: string | null;
+}
 /** B-01 返回结构（D05 §2.1）。 */
 export interface KnowledgeBind {
     bindId: string;
@@ -57,6 +64,7 @@ export interface KnowledgeBind {
     scope: BindScope;
     app: BindApp;
     snapshot: BindSnapshot;
+    profileBasis?: BindProfileBasis | null;
     release?: BindRelease;
     excluded: BindExcluded[];
     policy: {
@@ -100,6 +108,7 @@ export interface ReadPinnedInput {
     locale?: string;
     query?: string;
     topics?: string[];
+    scenarioFamilies?: readonly import('./safety.js').CardScenarioFamily[];
     offset?: number;
     limit?: number;
     /** KNW-22：消费身份——已登记消费许可的修订必须带身份并通过判定才返回正文（其余修订不受影响）。 */
@@ -109,7 +118,17 @@ export interface ReadPinnedInput {
  *  control 平面持有 Run 存储，经 setRunSnapshotResolver/setRunBindingResolver 注入。
  *  KT-2：`inputManifest` 是 Run 创建时冻结的输入工件清单（只含类型标签与摘要），
  *  槽位可满足性**只**按它评估；缺省 = 未声明，检索如实降级为 scenario/topics 排序。 */
-export type RunBindingResolution = {
+export interface RunBindingIdentity {
+    bindId: string;
+    bindDigest: string;
+    bindingEpoch: number;
+}
+export type RunBindingResolution = (RunBindingIdentity & {
+    snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
+    snapshotDigest: string;
+    context: KnowledgeContext;
+    inputManifest?: import('./retrieval.js').RunInputManifest;
+}) | {
     snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
     context: KnowledgeContext;
     inputManifest?: import('./retrieval.js').RunInputManifest;
@@ -121,6 +140,12 @@ export type RunBindingResolution = {
     context: KnowledgeContext;
     inputManifest?: import('./retrieval.js').RunInputManifest;
 };
+/** 只有历史无身份文件允许省略全部字段。部分身份或伪造的降级标志一律拒绝。 */
+export declare function runBindingIdentity(value: object, requireService?: boolean): RunBindingIdentity | undefined;
+/** Worker 的快照副本仅供完整性核对。服务收到双形态时，去掉副本，
+ *  只允许沿 bindId 读取中心持有的绑定并核对摘要和代次；不允许走内嵌快照分支。
+ *  已由受信中心注入的纯引用保留原契约。 */
+export declare function authoritativeRunBinding(resolved: RunBindingResolution | undefined): RunBindingResolution | undefined;
 /** bindingEpoch = 发布指针版本（无指针=0）· 100000 + 绑定序号。序号在同一服务进程内单调递增。 */
 export declare function bindingEpochFor(releaseVersion: number | undefined, seq: number): number;
 export declare function validateBindScope(scope: BindScope): void;
@@ -135,6 +160,7 @@ export interface BuildBindInput {
     scope: BindScope;
     app: BindApp;
     snapshot: BindSnapshot;
+    profileBasis?: BindProfileBasis | null;
     release?: BindRelease;
     excluded?: BindExcluded[];
     declaration?: BindDeclaration;

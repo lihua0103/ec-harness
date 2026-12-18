@@ -4,6 +4,7 @@
  *  裁决与处置规则仍在 spot-check-misjudgment.ts，本模块不复制判定、不新建表。 */
 import { randomUUID } from 'node:crypto';
 import type { PgConnection } from '../pg/pg-connection.js';
+import { appendControlAuditInTransaction } from '../pg/control-audit.js';
 import { buildDecisionPackage, type SpotCheckPolicy } from '@ec-clinical/platform-runtime';
 import type { PlatformAction, Principal, ResourceScope } from '../policy.js';
 import { decisionPackageInsert } from '../decision-package-store.js';
@@ -64,9 +65,9 @@ const auditOf = (
   now: () => string,
 ): ((actor: string, action: string, target: string, details: unknown) => void) =>
   (actor, action, target, details) => {
-    db.prepare(
-      'INSERT INTO audit_events(actor,action,target,details,created_at,correlation_id) VALUES(?,?,?,?,?,NULL)',
-    ).run(actor, action, target, canonicalJson(details), now());
+    db.transaction(() => appendControlAuditInTransaction(db, () => ({
+      actor, action, target, details: canonicalJson(details), createdAt: now(), correlationId: null,
+    })));
   };
 
 /** 按 Run 号批量读归属与状态；空列表不查库。只读。 */

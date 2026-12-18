@@ -39,7 +39,17 @@ export const DEFAULT_DECISION_SWITCHES: DecisionSwitches = {
   'plugin.shared-controlled-channel': false,
 };
 
+export interface EnterpriseHttpIdentity {
+  mode: 'enterprise';
+  audience: string;
+  idpUrl: string;
+  revocationUrl: string;
+  issuerAllowlist: readonly string[];
+}
+
 export interface Config {
+  /** 仅允许数据形式的企业鉴权发现配置，密钥、替身或预制 Principal 不得由 JSON 提供。 */
+  identity?: EnterpriseHttpIdentity;
   /** Absolute, or relative to `DSH_HOME`. Defaults to `platform/control.sqlite`. */
   storePath?: string;
   /** 控制存储 PostgreSQL 连接串（M5：控制面唯一存储）。设置时入口构造 PgPlatformStore 并注入
@@ -776,6 +786,24 @@ const validateServiceIdentity = (value: unknown): ServiceIdentityConfig => {
   };
 };
 
+function validateHttpIdentity(value: unknown): EnterpriseHttpIdentity {
+  const invalid = () => new PlatformError('PLATFORM_CONFIG_INVALID', 'identity');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
+  const fields = ['mode', 'audience', 'idpUrl', 'revocationUrl', 'issuerAllowlist'];
+  if (Object.keys(value).some(key => !fields.includes(key))) throw invalid();
+  const { mode, audience, idpUrl, revocationUrl, issuerAllowlist } = value as Record<string, unknown>;
+  const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v === v.trim();
+  const endpoint = (v: unknown): v is string => {
+    if (!text(v) || !URL.canParse(v)) return false;
+    const url = new URL(v);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.hash && !url.search;
+  };
+  if (mode !== 'enterprise' || !text(audience) || !endpoint(idpUrl) || !endpoint(revocationUrl) ||
+      !Array.isArray(issuerAllowlist) || !issuerAllowlist.length || !Array.from(issuerAllowlist).every(text) ||
+      new Set(issuerAllowlist).size !== issuerAllowlist.length) throw invalid();
+  return { mode, audience, idpUrl, revocationUrl, issuerAllowlist: [...issuerAllowlist] };
+}
+
 export function validateConfig(value: unknown): Config {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID');
@@ -786,6 +814,7 @@ export function validateConfig(value: unknown): Config {
       ![
         'storePath',
         'controlPgUrl',
+        'identity',
         'allowedApps',
         'worker',
         'requireArtifacts',
@@ -994,6 +1023,7 @@ export function validateConfig(value: unknown): Config {
   return {
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
     ...(config.storePath !== undefined ? { storePath: String(config.storePath) } : {}),
+    ...(config.identity !== undefined ? { identity: validateHttpIdentity(config.identity) } : {}),
     ...(config.controlPgUrl !== undefined ? { controlPgUrl: String(config.controlPgUrl) } : {}),
     ...(allowedApps !== undefined ? { allowedApps } : {}),
     ...(config.worker !== undefined ? { worker: validateWorker(config.worker) } : {}),

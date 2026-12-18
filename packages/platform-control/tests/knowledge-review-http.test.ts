@@ -60,7 +60,7 @@ test('H03-04 审核面路由：候选清单 200（此前 404）+ 无证据验收
   const ctx = await setup();
   try {
     const url = ctx.api.url;
-    const captured = ctx.knowledge.capture({ pluginId: 'demo' }, seed('k-ctrl-review-1'));
+    const captured = ctx.knowledge.capture({ pluginId: 'demo', orgId: 'acme', region: 'eu' }, seed('k-ctrl-review-1'));
     const list = await fetch(`${url}/api/knowledge/review/candidates`);
     assert.equal(list.status, 200, '审核面候选路由必须存在（此前 404）');
     const body = (await list.json()) as { items: Array<{ candidateId: string; revision: number; lifecycle: string }> };

@@ -1,0 +1,241 @@
+{
+  "archiveSHA256": "5d2e95479dceeb8613ae974846557d573ceaa732e9b5e16c9e30241e52430ceb",
+  "inputFiles": 3257,
+  "bytes": 64316786,
+  "classes": {
+    "docs": 387,
+    "source": 1145,
+    "tests": 901,
+    "metadata": 357,
+    "other": 385,
+    "generated": 82
+  },
+  "sections": {
+    ".agents": {
+      "docs": 2,
+      "files": 5,
+      "bytes": 41259,
+      "source": 2,
+      "tests": 1
+    },
+    ".claude": {
+      "docs": 6,
+      "files": 8,
+      "bytes": 25886,
+      "source": 1,
+      "metadata": 1
+    },
+    ".github": {
+      "metadata": 1,
+      "files": 1,
+      "bytes": 6846
+    },
+    "apps": {
+      "docs": 1,
+      "files": 14,
+      "bytes": 72030,
+      "other": 2,
+      "metadata": 2,
+      "source": 6,
+      "tests": 3
+    },
+    "bridge-e2e": {
+      "docs": 5,
+      "files": 18,
+      "bytes": 42735,
+      "source": 3,
+      "other": 6,
+      "metadata": 3,
+      "tests": 1
+    },
+    "deid-service": {
+      "docs": 1,
+      "files": 4,
+      "bytes": 45540,
+      "source": 2,
+      "other": 1
+    },
+    "deployment": {
+      "docs": 1,
+      "files": 4,
+      "bytes": 10150,
+      "source": 2,
+      "metadata": 1
+    },
+    "docs": {
+      "docs": 308,
+      "files": 457,
+      "bytes": 14876672,
+      "other": 106,
+      "metadata": 40,
+      "source": 3
+    },
+    "evidence": {
+      "docs": 27,
+      "files": 457,
+      "bytes": 13878928,
+      "metadata": 203,
+      "other": 211,
+      "source": 8,
+      "tests": 8
+    },
+    "fixtures": {
+      "metadata": 22,
+      "files": 36,
+      "bytes": 267568,
+      "docs": 7,
+      "source": 5,
+      "other": 2
+    },
+    "gui-test-screenshots": {
+      "other": 4,
+      "files": 4,
+      "bytes": 541145
+    },
+    "notes": {
+      "docs": 3,
+      "files": 3,
+      "bytes": 29718
+    },
+    "packages/platform-control": {
+      "docs": 1,
+      "files": 803,
+      "bytes": 7933574,
+      "source": 349,
+      "metadata": 5,
+      "other": 2,
+      "tests": 446
+    },
+    "packages/platform-identity": {
+      "docs": 1,
+      "files": 35,
+      "bytes": 259817,
+      "source": 15,
+      "generated": 6,
+      "metadata": 4,
+      "tests": 9
+    },
+    "packages/platform-knowledge": {
+      "docs": 1,
+      "files": 377,
+      "bytes": 12310083,
+      "source": 152,
+      "metadata": 6,
+      "generated": 47,
+      "other": 5,
+      "tests": 166
+    },
+    "packages/platform-runtime": {
+      "docs": 1,
+      "files": 126,
+      "bytes": 1586634,
+      "source": 82,
+      "generated": 5,
+      "metadata": 4,
+      "tests": 34
+    },
+    "packages/platform-viz": {
+      "docs": 1,
+      "files": 68,
+      "bytes": 1589396,
+      "other": 2,
+      "source": 22,
+      "generated": 21,
+      "metadata": 4,
+      "tests": 18
+    },
+    "packages/platform-workbench": {
+      "docs": 1,
+      "files": 161,
+      "bytes": 1989444,
+      "source": 83,
+      "metadata": 7,
+      "other": 2,
+      "tests": 68
+    },
+    "packages/platform-workbook": {
+      "docs": 1,
+      "files": 13,
+      "bytes": 124974,
+      "source": 4,
+      "generated": 3,
+      "metadata": 4,
+      "tests": 1
+    },
+    "packages/plugin-client-common": {
+      "docs": 1,
+      "files": 8,
+      "bytes": 15125,
+      "source": 2,
+      "metadata": 4,
+      "tests": 1
+    },
+    "plugins/dm-dvp": {
+      "docs": 2,
+      "files": 82,
+      "bytes": 866233,
+      "metadata": 6,
+      "source": 26,
+      "other": 11,
+      "tests": 37
+    },
+    "plugins/dm-listing": {
+      "docs": 5,
+      "files": 68,
+      "bytes": 465617,
+      "metadata": 6,
+      "source": 32,
+      "other": 1,
+      "tests": 24
+    },
+    "plugins/dm-participants": {
+      "docs": 1,
+      "files": 121,
+      "bytes": 574105,
+      "metadata": 6,
+      "source": 101,
+      "tests": 13
+    },
+    "plugins/dm-viz": {
+      "docs": 1,
+      "files": 32,
+      "bytes": 243518,
+      "metadata": 6,
+      "source": 9,
+      "tests": 16
+    },
+    "plugins/edc-build": {
+      "other": 1,
+      "files": 50,
+      "bytes": 684591,
+      "docs": 2,
+      "metadata": 6,
+      "source": 20,
+      "tests": 21
+    },
+    "prototypes": {
+      "other": 24,
+      "files": 43,
+      "bytes": 3240449,
+      "docs": 1,
+      "source": 14,
+      "metadata": 1,
+      "tests": 3
+    },
+    "root": {
+      "other": 5,
+      "files": 13,
+      "bytes": 275288,
+      "metadata": 3,
+      "docs": 5
+    },
+    "scripts": {
+      "source": 202,
+      "files": 246,
+      "bytes": 2319461,
+      "tests": 31,
+      "metadata": 12,
+      "docs": 1
+    }
+  }
+}

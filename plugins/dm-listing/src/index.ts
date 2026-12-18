@@ -26,7 +26,7 @@ import {
 } from './knowledge-seeds.js';
 import { listingMethodSuites } from './knowledge-validators.js';
 import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
-import type {} from '@ec-clinical/platform-knowledge/cordis';
+import { isClinicalConsumer, searchPluginPinned } from '@ec-clinical/platform-knowledge/cordis';
 
 export const name = 'ec-clinical-dm-listing';
 export const inject = ['tools', 'skills', 'userQuestions', 'clinicalKnowledge'];
@@ -90,29 +90,35 @@ function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
 /** Platform knowledge is installed independently; Listing does not own/close its service. */
 export function apply(ctx: Context): void {
   const knowledge = ctx.clinicalKnowledge;
-  const unregister = knowledge.registerContribution(listingKnowledgeContribution);
-  ctx.effect(() => unregister);
-  // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
-  ctx.effect(() =>
-    knowledge.registerAgentManifest(
-      JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
-    ),
-  );
-  // Activation requires an installed suite; model JSON cannot register or replace validators.
-  for (const suite of listingMethodSuites) ctx.effect(() => knowledge.registerValidator(LISTING_PLUGIN_ID, suite));
-  // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
-  // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
-  // builds its own checker. Without an installed checker importSeeds fails closed
-  // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
-  // plus ordinary tools keep working.
-  let seedState: { version: string; result: unknown } | { version: string; error: string };
-  try {
-    seedState = {
-      version: LISTING_SEED_VERSION,
-      result: knowledge.importSeeds(LISTING_PLUGIN_ID, LISTING_SEED_VERSION, listingSeeds),
-    };
-  } catch (error) {
-    seedState = { version: LISTING_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+  const consumer = isClinicalConsumer(knowledge, LISTING_PLUGIN_ID);
+  const productionCapture = process.env.NODE_ENV === 'production';
+  let seedState: { version: string; result: unknown } | { version: string; error: string } | { version: string; status: 'NOT_APPLICABLE' };
+  if (consumer) {
+    seedState = { version: LISTING_SEED_VERSION, status: 'NOT_APPLICABLE' };
+  } else {
+    const unregister = knowledge.registerContribution(listingKnowledgeContribution);
+    ctx.effect(() => unregister);
+    // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
+    ctx.effect(() =>
+      knowledge.registerAgentManifest(
+        JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
+      ),
+    );
+    // Activation requires an installed suite; model JSON cannot register or replace validators.
+    for (const suite of listingMethodSuites) ctx.effect(() => knowledge.registerValidator(LISTING_PLUGIN_ID, suite));
+    // Seeds are SafeSeed abstractions only. Approval comes from the deployment-installed
+    // clinicalKnowledgeSafetyChecker; the plugin passes no self-reported approval flag and never
+    // builds its own checker. Without an installed checker importSeeds fails closed
+    // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
+    // plus ordinary tools keep working.
+    try {
+      seedState = {
+        version: LISTING_SEED_VERSION,
+        result: knowledge.importSeeds(LISTING_PLUGIN_ID, LISTING_SEED_VERSION, listingSeeds),
+      };
+    } catch (error) {
+      seedState = { version: LISTING_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+    }
   }
   const sessions = new Map<object, ListingService>();
   const root = resolve(process.env.DSH_HOME ?? '.runtime/dsh-home', 'dm-listing-synthetic');
@@ -197,7 +203,7 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => {
+        return run(async () => {
           let headers: unknown = [];
           if (args.headersJson) {
             if (args.headersJson.length > 200000) throw new ListingError('HEADERS_TOO_LARGE');
@@ -227,10 +233,12 @@ export function apply(ctx: Context): void {
             return {
               ...base,
               retrieval: 'PINNED_SNAPSHOT',
-              ...knowledge.searchPinnedForRun(
-                { pluginId: LISTING_PLUGIN_ID, scenario: 'manual' },
+              ...await searchPluginPinned(
+                ctx,
+                { pluginId: LISTING_PLUGIN_ID },
                 runId,
                 { states: ['ACTIVE'], topics: ['manual'], limit: 100 },
+                'manual',
               ),
               notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
             };
@@ -263,7 +271,7 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => {
+        return run(async () => {
           const scenarioName: Record<MethodTopic, string | undefined> = {
             intake: undefined,
             manual: 'manual',
@@ -300,10 +308,12 @@ export function apply(ctx: Context): void {
               source: 'platform-knowledge',
               retrieval: 'PINNED_SNAPSHOT',
               seedVersion: LISTING_SEED_VERSION,
-              ...knowledge.searchPinnedForRun(
-                { pluginId: LISTING_PLUGIN_ID, scenario: scenarioName[topic] },
+              ...await searchPluginPinned(
+                ctx,
+                { pluginId: LISTING_PLUGIN_ID },
                 runId,
                 { states: ['ACTIVE'], topics, limit: 100 },
+                scenarioName[topic],
               ),
               notice: 'Run 绑定固定集合（只含 ACTIVE 已发布知识）；候选不进入 Run 检索，评审走授权通道。',
             };
@@ -440,106 +450,112 @@ export function apply(ctx: Context): void {
       },
     }),
   );
-  ctx.tools.register(
-    defineTool({
-      name: 'dm_listing_knowledge_capture',
-      description:
-        '把学习个案（PENDING）提炼的 Listing 方法沉淀为 CANDIDATE 知识（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
-        + '只接受安全抽象六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）加 schemaVersion 与 idempotencyKey：'
-        + '正文去项目化，不接受项目代号、来源、原文摘录或任何可识别信息。写入后止于 CANDIDATE，激活仍需已安装验证器覆盖全部声明，绝不因模型自述而 ACTIVE。',
-      parameters: {
-        sourceCaseId: {
-          ...string_type,
-          required: true,
-          description: '来源学习个案 ID（必须处于 PENDING；已提案个案的同键重放返回原回执，其余显式冲突）。',
-        },
-        projectId: {
-          ...string_type,
-          required: true,
-          description: '当前项目 ID（须与运行绑定一致；个案按项目掩蔽可见）。',
-        },
-        schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
-        idempotencyKey: {
-          ...string_type,
-          required: true,
-          description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。',
-        },
-        applicability: {
-          type: 'array',
-          items: { type: 'string' },
-          required: true,
-          description: '适用前提 1–16 条（每条≤512 字符），只写通用判据，不写项目事实。',
-        },
-        method: { ...string_type, required: true, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
-        validationStrategy: {
-          ...string_type,
-          required: true,
-          description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
-        },
-        limitations: {
-          type: 'array',
-          items: { type: 'string' },
-          required: true,
-          description: '不适用边界 1–16 条（每条≤512 字符）。',
-        },
-        syntheticCases: {
-          type: 'array',
-          required: true,
-          description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+  if (!consumer) {
+    ctx.tools.register(
+      defineTool({
+        name: 'dm_listing_knowledge_capture',
+        description:
+          '把学习个案（PENDING）提炼的 Listing 方法沉淀为 CANDIDATE 知识（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
+          + '只接受安全抽象六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）加 schemaVersion 与 idempotencyKey：'
+          + '正文去项目化，不接受项目代号、来源、原文摘录或任何可识别信息。写入后止于 CANDIDATE，激活仍需已安装验证器覆盖全部声明，绝不因模型自述而 ACTIVE。',
+        parameters: {
+          sourceCaseId: {
+            ...string_type,
+            required: true,
+            description: '来源学习个案 ID（必须处于 PENDING；已提案个案的同键重放返回原回执，其余显式冲突）。',
           },
+          projectId: {
+            ...string_type,
+            required: true,
+            description: '当前项目 ID（须与运行绑定一致；个案按项目掩蔽可见）。',
+          },
+          schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
+          idempotencyKey: {
+            ...string_type,
+            required: true,
+            description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。',
+          },
+          applicability: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '适用前提 1–16 条（每条≤512 字符），只写通用判据，不写项目事实。',
+          },
+          method: { ...string_type, required: true, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
+          validationStrategy: {
+            ...string_type,
+            required: true,
+            description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
+          },
+          limitations: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '不适用边界 1–16 条（每条≤512 字符）。',
+          },
+          syntheticCases: {
+            type: 'array',
+            required: true,
+            description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { input: { type: 'string' }, expected: { type: 'string' } },
+            },
+          },
+          version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
         },
-        version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
-      },
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted();
-        return run(() => knowledge.captureSafeAbstract(
-          { pluginId: LISTING_PLUGIN_ID, projectId: args.projectId },
-          safeCaptureInput(args),
-        ));
-      },
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'dm_listing_knowledge_validate',
-      description:
-        '对CANDIDATE方法运行已安装业务验证器（固定正/反/边界用例）；只有候选声明的全部claims都被该套件覆盖且测试通过，才转ACTIVE并写回执。无claims、部分覆盖或测试失败均保持CANDIDATE并记事件；不接受模型自报。',
-      parameters: {
-        knowledgeId: { ...string_type, required: true },
-        revision: { type: 'number', required: true },
-        validatorId: { ...string_type, required: true },
-      },
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted();
-        return run(() =>
-          knowledge.validate({ pluginId: LISTING_PLUGIN_ID }, args.knowledgeId, args.revision, args.validatorId),
-        );
-      },
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'dm_listing_knowledge_events',
-      description: '读取指定知识的最近学习/验证事件（捕获、种子冲突、验证失败、过期未激活等），最新在前。',
-      parameters: {
-        knowledgeId: { ...string_type, required: true },
-        limit: { type: 'number' },
-      },
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted();
-        return run(() =>
-          knowledge.events({ pluginId: LISTING_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
-        );
-      },
-    }),
-  );
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          // 原生 ToolExecution 没有企业主体与项目委托，拒绝从模型参数拼接租户。
+          if (productionCapture) return { ok: false, code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
+            detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。' };
+          return run(() => knowledge.captureSafeAbstract(
+            { pluginId: LISTING_PLUGIN_ID, projectId: args.projectId },
+            safeCaptureInput(args),
+          ));
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'dm_listing_knowledge_validate',
+        description:
+          '对CANDIDATE方法运行已安装业务验证器（固定正/反/边界用例）；只有候选声明的全部claims都被该套件覆盖且测试通过，才转ACTIVE并写回执。无claims、部分覆盖或测试失败均保持CANDIDATE并记事件；不接受模型自报。',
+        parameters: {
+          knowledgeId: { ...string_type, required: true },
+          revision: { type: 'number', required: true },
+          validatorId: { ...string_type, required: true },
+        },
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          return run(() =>
+            knowledge.validate({ pluginId: LISTING_PLUGIN_ID }, args.knowledgeId, args.revision, args.validatorId),
+          );
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'dm_listing_knowledge_events',
+        description: '读取指定知识的最近学习/验证事件（捕获、种子冲突、验证失败、过期未激活等），最新在前。',
+        parameters: {
+          knowledgeId: { ...string_type, required: true },
+          limit: { type: 'number' },
+        },
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          return run(() =>
+            knowledge.events({ pluginId: LISTING_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
+          );
+        },
+      }),
+    );
+  }
+
   ctx.tools.register(
     defineTool({
       name: 'dm_listing_status',

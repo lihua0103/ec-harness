@@ -6,6 +6,8 @@
  *  职责拆分：lib/parse-args.mjs（参数）、lib/run-adapter.mjs（启动/合成）、
  *  lib/judge.mjs（判定）、lib/report.mjs（打印与落盘）。
  */
+import { writeFileSync } from 'node:fs';
+import { allControlContractsPassed, allKnowledgeContractsPassed, checkDrillArgs, engineeringScope } from './lib/engineering.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './lib/parse-args.mjs';
@@ -18,14 +20,15 @@ const REPO_ROOT = resolve(STORAGE_CONTRACT_DIR, '..', '..');
 const DEFAULT_REFERENCE_DIR = resolve(STORAGE_CONTRACT_DIR, 'reference');
 
 async function main() {
-  const options = parseArgs(process.argv.slice(2));
+  const { args, drill } = checkDrillArgs(process.argv.slice(2), 'contract');
+  const options = parseArgs(args);
   const referenceDir = resolve(process.cwd(), options.referenceDir ?? DEFAULT_REFERENCE_DIR);
   const adapters = {};
   const summary = {};
   let anyFail = false;
 
   for (const name of options.adapters) {
-    const outcome = await runAdapter(name);
+    const outcome = await runAdapter(name, drill);
     const judged = judgeAdapter({
       domain: outcome.domain,
       contractList: await loadContractList(outcome.domain),
@@ -41,6 +44,10 @@ async function main() {
     printSummary(name, summary[name]);
     adapters[name] = judged.rows;
     if (summary[name].FAIL > 0) anyFail = true;
+    if (drill) {
+      const passes = name === 'knowledge-pg' ? allKnowledgeContractsPassed : allControlContractsPassed;
+      if (drill.adapter !== name || !outcome.executed || !passes(outcome.rows) || !passes(judged.rows)) anyFail = true;
+    }
     // 未覆盖：适配器在白名单里（本应可执行）却未真正启动，合成的 NOT_RUN 不会被判 FAIL，
     // 若不显式置红，未接线/崩溃会静默变绿。占位名不在白名单，不受影响。
     if (outcome.uncovered) {
@@ -54,7 +61,15 @@ async function main() {
     }
   }
 
-  if (options.out) {
+  if (drill) {
+    if (engineeringScope(drill.adapter).runId !== drill.runId) throw new Error('工程租约已变更');
+    const payload = {
+      schema: drill.schema, engineeringOnly: true, productionReady: false, runId: drill.runId, passed: !anyFail,
+      generatedAt: new Date().toISOString(), adapters, summary,
+    };
+    writeFileSync(resolve(options.out), JSON.stringify(payload, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    console.log('LINUX_ENGINEERING_ONLY: 仅供工程复验，不产生正式验收回执');
+  } else if (options.out) {
     const gitInfo = collectGitInfo(REPO_ROOT);
     writeResultsFile(options.out, {
       schema: 'dsh.storage-contract-results/1',

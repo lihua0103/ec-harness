@@ -110,9 +110,9 @@ test('learning case opens with semantics and dedupes by (event, hypothesis) key'
   assert.equal(opened.case.status,'PENDING');
   assert.equal(opened.case.sourceEvent.semantics?.note,'合成个案：intake 候选顺序口径');
   caseId=opened.case.caseId;
-  // 重复投递：semantics 不参与开案幂等键，同事件同假设返回原个案。
+  // 重复投递：semantics.evidence 逐项一致才幂等（R9）；仅备注不同容许重投（保留首次备注），同事件同假设返回原个案。
   const reopened=service!.learningCaseOpen(ctx,{
-    sourceEvent:{...sourceEvent,semantics:{note:'重复投递的语义段',evidence:{runId:'run-chain-1'}}},
+    sourceEvent:{...sourceEvent,semantics:{note:'重复投递的语义段',evidence:{runId:'run-chain-1',inputDigest:'a'.repeat(64)}}},
     hypothesisKey:'intake-order',
   });
   assert.equal(reopened.duplicate,true);
@@ -152,7 +152,7 @@ test('proposal goes through captureSafeAbstract with sourceCaseId and lists the 
   // 同幂等键同内容重放：返回原回执（duplicate），不产生第二个候选。
   const replay=service!.captureSafeAbstract(ctx,{
     schemaVersion:1 as const,idempotencyKey:captureIdem,abstraction:candidateAbstraction,
-    topics:INTAKE_TOPICS,sourceCaseId:caseId,
+    topics:INTAKE_TOPICS,sourceCaseId:caseId,title:'intake 候选顺序判据',
   },'user:chain-proposer');
   assert.equal(replay.status,'DELIVERED');
   assert.equal((replay as {duplicate:boolean}).duplicate,true);

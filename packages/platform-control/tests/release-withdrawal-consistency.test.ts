@@ -17,11 +17,12 @@ import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/pl
 import type { Principal } from '../src/policy.js';
 import type { DeliveryPackageRecord } from '../src/store.js';
 import { draft } from './helpers.js';
+import { reviewDirectory, reviewExecutor, reviewedManifest } from './clinical-review-fixture.js';
 
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
-const operator: Principal = { actorId: 'user:r2wd', kind: 'operator', orgId: 'acme', region: 'eu' };
+const operator: Principal = { actorId: 'user:r2wd', kind: 'operator', role: 'admin', orgId: 'acme', region: 'eu' };
 
 /** 声明知识域的合成应用（与 learning binding 测试同一夹具形状）。 */
 function knowledgeDraft(id = 'kn-app'): ReturnType<typeof draft> {
@@ -70,6 +71,7 @@ interface Ctx {
   releaseId: string;
   workId: string;
   runId: string;
+  manifest: DeliveryPackageRecord['manifest'];
 }
 
 /** BASE-02 注入点：除 releaseWithdrawalUpsert 可按需失败外全部转发真 SQLite store。 */
@@ -90,18 +92,14 @@ function flakyStore(inner: PlatformStore, failUpsert: { remaining: number }): Pl
   });
 }
 
-const packageRecord = (packageId: string, ctx: { workId: string; runId: string }): DeliveryPackageRecord => ({
+const packageRecord = (packageId: string, ctx: Pick<Ctx, 'workId' | 'runId' | 'manifest'>): DeliveryPackageRecord => ({
   packageId,
   workId: ctx.workId,
   runId: ctx.runId,
   appId: 'kn-app',
   state: 'SEALED',
   manifest: {
-    runId: ctx.runId,
-    appId: 'kn-app',
-    appVersion: '1.0.0',
-    artifacts: [],
-    review: null,
+    ...ctx.manifest,
   } as DeliveryPackageRecord['manifest'],
   packageDigest: 'd'.repeat(64),
   recipients: ['team-a'],
@@ -136,11 +134,14 @@ const setup = async (): Promise<Ctx> => {
   await activate(knowledge, 'acme.method');
   const store = new PlatformStore(join(root, 'control.sqlite'));
   const failUpsert = { remaining: 0 };
-  const service = new PlatformControlService(join(root, 'unused.sqlite'), null, undefined, {
+  const { policy, reviewer } = reviewDirectory(operator, 'SYN-001');
+  const service = new PlatformControlService(join(root, 'unused.sqlite'), reviewExecutor(root), policy, {
     requireArtifacts: false,
     store: flakyStore(store, failUpsert),
   });
   configureControlService(service, { knowledgeStorePath: knowledgePath, knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' } });
+  service.setPolicy(policy);
+  service.setKnowledgeBindingPolicy('development-double');
   service.setKnowledgeAccess(new InProcessKnowledgeAccess(knowledge));
   service.registerApp(knowledgeDraft(), operator);
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
@@ -151,7 +152,8 @@ const setup = async (): Promise<Ctx> => {
   );
   const run = service.createWorkRun(work.workId, { goal: '绑定撤回发布的 Run' }, operator);
   assert.equal(run.knowledge?.release?.releaseId, releaseId);
-  return { root, service, knowledge, store, failUpsert, releaseId, workId: work.workId, runId: run.runId };
+  const manifest = await reviewedManifest(service, run, operator, reviewer);
+  return { root, service, knowledge, store, failUpsert, releaseId, manifest, workId: work.workId, runId: run.runId };
 };
 
 const teardown = async (ctx: Ctx) => {
@@ -228,6 +230,10 @@ test('R2④：reconcile 补记水位后，绑定该发布的 SEALED 交付包送
     const sealed = packageRecord('pkg-r2wd-2', ctx);
     ctx.service.getStorePort().packageInsert(sealed);
     ctx.knowledge.withdrawRelease(operator, ctx.releaseId, '补记后阻断');
+    await assert.rejects(ctx.service.deliverVerifiedPackage(sealed.packageId, undefined, 1, operator),
+      isPlatformError('DELIVERY_RELEASE_WITHDRAWN'));
+    assert.throws(() => ctx.service.deliverDeliveryPackage(sealed.packageId, undefined, 1, operator),
+      isPlatformError('DELIVERY_RELEASE_WITHDRAWN'));
     await ctx.service.reconcileReleaseWithdrawals(operator, { plugins: ['kn-p'] });
     assert.throws(
       () => ctx.service.deliverDeliveryPackage(sealed.packageId, '补记后送出', 1, operator),
@@ -251,6 +257,11 @@ test('R2⑤：水位重试 3 次全败→对外仍成功、审计留痕，重启
       '全败时无水位',
     );
     assert.ok(auditHasPendingWatermark(ctx, ctx.releaseId), '审计必须留痕 RELEASE_WITHDRAWAL_WATERMARK_PENDING');
+    const pending = packageRecord('pkg-waiting-for-reconciliation', ctx);
+    ctx.store.packageInsert(pending);
+    assert.throws(() => ctx.service.deliverDeliveryPackage(pending.packageId, undefined, 1, operator),
+      isPlatformError('DELIVERY_RELEASE_WITHDRAWN'));
+    assert.equal(ctx.store.packageGet(pending.packageId)?.state, 'SEALED');
     // 重启：关旧实例，同一存储路径重开新服务（新 store、同一库）。内存态随进程消失，
     // 持久候选只来自审计 pending 行——重启后 reconcile 必须仍能补记。
     ctx.service.close();
@@ -261,6 +272,9 @@ test('R2⑤：水位重试 3 次全败→对外仍成功、审计留痕，重启
       store: reopened,
     });
     try {
+      assert.throws(() => service.deliverDeliveryPackage(pending.packageId, undefined, 1, operator),
+        isPlatformError('DELIVERY_RELEASE_WITHDRAWN'));
+      assert.equal(reopened.packageGet(pending.packageId)?.state, 'SEALED');
       const report = await service.reconcileReleaseWithdrawals(operator);
       assert.equal(report.reconciled, 1, '重启后新实例凭审计 pending 行补记');
       assert.equal(report.backfilled, 0);
@@ -329,15 +343,9 @@ test('R2⑦：撤回先于交付阻断送出；撤回后于交付不回滚已交
     );
     const run2 = ctx.service.createWorkRun(work2.workId, { goal: '绑定第二个发布的 Run' }, operator);
     assert.equal(run2.knowledge?.release?.releaseId, release2);
-    const blocked = packageRecord('pkg-r2-blocked', { workId: work2.workId, runId: run2.runId });
+    const manifest = await reviewedManifest(ctx.service, run2, operator, { ...operator, actorId: 'user:synthetic-independent-qc', role: 'qc' });
+    const blocked = packageRecord('pkg-r2-blocked', { workId: work2.workId, runId: run2.runId, manifest });
     ctx.service.getStorePort().packageInsert(blocked);
-    await ctx.service.knowledgeReleaseWithdraw(operator, release2, '先撤回后交付');
-    assert.throws(
-      () => ctx.service.deliverDeliveryPackage(blocked.packageId, '撤回后送出', 1, operator),
-      isPlatformError('DELIVERY_RELEASE_WITHDRAWN'),
-      '撤回先于交付时 deliver 必须被阻断',
-    );
-    assert.equal(ctx.service.getDeliveryPackage(blocked.packageId, operator).state, 'SEALED');
     // release1 先交付后撤回：已交付包保持 DELIVERED（历史事实不被撤回改写）。
     const delivered = packageRecord('pkg-r2-delivered', ctx);
     ctx.service.getStorePort().packageInsert(delivered);
@@ -345,6 +353,15 @@ test('R2⑦：撤回先于交付阻断送出；撤回后于交付不回滚已交
       ctx.service.deliverDeliveryPackage(delivered.packageId, '撤回前送出', 1, operator).state,
       'DELIVERED',
     );
+    await ctx.service.knowledgeReleaseWithdraw(operator, release2, '先撤回后交付');
+    // PG 事务桥异步化后 deliver 以 rejected Promise 表达拒绝，同步 assert.throws 会漏接：
+    // 用 async 函数包一层，同步抛错与 rejected Promise 都归到 rejects 断言（同 R2④ 写法）。
+    await assert.rejects(
+      async () => ctx.service.deliverDeliveryPackage(blocked.packageId, '撤回后送出', 1, operator),
+      isPlatformError('DELIVERY_RELEASE_WITHDRAWN'),
+      '撤回先于交付时 deliver 必须被阻断',
+    );
+    assert.equal(ctx.service.getDeliveryPackage(blocked.packageId, operator).state, 'SEALED');
     await ctx.service.knowledgeReleaseWithdraw(operator, ctx.releaseId, '后撤回');
     assert.equal(
       ctx.service.getDeliveryPackage(delivered.packageId, operator).state,

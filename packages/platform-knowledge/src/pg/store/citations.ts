@@ -4,7 +4,8 @@
  *  语义：`INSERT OR IGNORE` → `ON CONFLICT DO NOTHING`，ORDER BY 与列名不变。body/detail 保持
  *  TEXT 原字节，读时 JSON.parse（ADR-0007 D7）；BIGINT 列用 Number 归一。
  */
-import { canonical } from '../../schema.js';
+import { validationBinding, type ValidationEvidence } from '../../read-facts/citation-facts.js';
+import { canonical, digest } from '../../schema.js';
 import type { KnowledgeRecord } from '../../schema.js';
 import type { CitationRecord, ReceiptPermissionRow, ReceiptRecord, ValidationRequestRow } from '../../store.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
@@ -85,12 +86,14 @@ export function citationsForRun(
 export function validation(
   conn: PgKnowledgeConn,
   id: string,
-  record: Pick<KnowledgeRecord, 'knowledgeId' | 'revision' | 'contentDigest'>,
+  record: KnowledgeRecord,
   body: unknown,
 ): void {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('KNOWLEDGE_VALIDATION_INVALID');
+  const evidence = { recordedAt: new Date().toISOString(), ...body, reviewBinding: validationBinding(record) };
   conn.execute(
     'INSERT INTO knowledge_validations(id,knowledge_id,revision,candidate_digest,body) VALUES(?,?,?,?,?)',
-    [id, record.knowledgeId, record.revision, record.contentDigest, canonical(body)],
+    [id, record.knowledgeId, record.revision, record.contentDigest, canonical(evidence)],
   );
 }
 
@@ -99,17 +102,41 @@ export function validationsFor(
   conn: PgKnowledgeConn,
   knowledgeId: string,
   revision: number,
-): Array<{ id: string; digest: string; passed: boolean; scope: string }> {
-  return conn.query('SELECT id, body, candidate_digest FROM knowledge_validations WHERE knowledge_id=? AND revision=?', [
+): ValidationEvidence[] {
+  return conn.query(`SELECT v.id, v.body, v.candidate_digest, r.applied_at
+    FROM knowledge_validations v LEFT JOIN knowledge_receipts r ON r.receipt_digest=v.id
+    AND r.knowledge_id=v.knowledge_id AND r.revision=v.revision
+    WHERE v.knowledge_id=? AND v.revision=? ORDER BY v.id`, [
     knowledgeId, revision,
   ]).map((row) => {
     let body: Record<string, unknown> = {};
     try { body = JSON.parse(String(row.body)) as Record<string, unknown> } catch { body = {} }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
+    const recordedAt = body.recordedAt ?? row.applied_at ?? body.finishedAt;
+    const crossProcess = body.source === 'cross-process' || row.applied_at != null;
+    const binding = typeof body.reviewBinding === 'string' ? body.reviewBinding : '';
+    const consistent = (body.candidateDigest === undefined || body.candidateDigest === row.candidate_digest)
+      && (body.candidateId === undefined || body.candidateId === knowledgeId)
+      && (body.revision === undefined || body.revision === revision)
+      && (body.source === undefined || body.source === 'in-process' || body.source === 'cross-process');
+    const expiresAt = body.expiresAt ?? body.validUntil;
     return {
+      ...(recordedAt !== undefined ? { recordedAt: String(recordedAt) } : {}),
+      ...(expiresAt !== undefined ? { expiresAt: String(expiresAt) } : {}),
       id: String(row.id),
       digest: String(row.candidate_digest),
-      passed: body.passed === true,
-      scope: String(body.validationScope ?? 'TOOL_REGRESSION_ONLY'),
+      binding: consistent ? binding : '',
+      passed: body.passed === true && consistent,
+      source: crossProcess ? 'cross-process' : 'in-process',
+      receiptDigest: crossProcess ? String(row.id) : digest({ id: String(row.id), body }),
+      ...(typeof body.requestId === 'string' ? { requestId: body.requestId } : {}),
+      ...(typeof body.requestDigest === 'string' ? { requestDigest: body.requestDigest } : {}),
+      ...(typeof body.executorId === 'string' ? { executorId: body.executorId } : {}),
+      ...(typeof body.executionEpoch === 'number' ? { executionEpoch: body.executionEpoch } : {}),
+      ...(typeof body.revalidationRequestId === 'string' ? { revalidationRequestId: body.revalidationRequestId } : {}),
+      ...(typeof body.permissionId === 'string' ? { permissionId: body.permissionId } : {}),
+      ...(body.finishedAt !== undefined ? { finishedAt: String(body.finishedAt) } : {}),
+      scope: String(body.validationScope ?? ''),
     };
   });
 }

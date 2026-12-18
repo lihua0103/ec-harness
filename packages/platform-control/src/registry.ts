@@ -108,12 +108,12 @@ export type ScenarioAwareDescriptor = AppReleaseDraft['descriptor'] & {
   accountability?: AppAccountability;
 };
 
-/** 应用登记的场景侧注入：场景注册表只用到 has（defaultScenario 是否已登记），
+/** 应用登记的场景侧注入：场景注册表核验 defaultScenario 已登记，提供 get 时同时核验其适用应用，
  *  roleExists 是岗位字典查询（必备角色是否在字典内）。未注入时跳过对应校验。
  *  requireRequiredRoles 打开后（部署在启动层开启），描述符缺 requiredRoles 即拒绝登记；
  *  缺省关闭仅为兼容既有部署与合成夹具，生产装配应显式开启。 */
 export interface ApplicationRegistryOptions {
-  scenarios?: { has(id: string): boolean };
+  scenarios?: { has(id: string): boolean; get?(id: string): { apps: readonly string[] } };
   roleExists?: (roleId: string) => boolean;
   requireRequiredRoles?: boolean;
 }
@@ -205,8 +205,11 @@ function validateScenarioDescriptorFields(draft: AppReleaseDraft, options: Appli
       throw new PlatformError('APP_ACCOUNTABILITY_INCOMPLETE', key);
     }
   }
-  if (options.scenarios && descriptor.defaultScenario !== undefined && !options.scenarios.has(descriptor.defaultScenario)) {
-    throw new PlatformError('APP_SCENARIO_UNKNOWN', descriptor.defaultScenario);
+  if (options.scenarios && descriptor.defaultScenario !== undefined) {
+    const id = descriptor.defaultScenario;
+    if (!options.scenarios.has(id) || (options.scenarios.get && !options.scenarios.get(id).apps.includes(descriptor.appId))) {
+      throw new PlatformError('APP_SCENARIO_UNKNOWN', id);
+    }
   }
   // REL-01：requiredRoles 是封闭清单——缺项只在部署注入岗位字典（roleExists）且启动层显式开启
   // 强制时拒绝；未注入字典的单机/测试兼容路径按 [] 处理，不因缺项判死既有应用。有项则逐项校验形状，

@@ -100,3 +100,48 @@ test('pairs charts in order and marks match, diff and pending', () => {
   assert.equal(result.pairs[2]!.knownDiffs[0], 'RENDER_ITEM_MISSING');
   assert.equal(result.details.length, 2);
 });
+
+test('heatmaps verify every category axis, point key and series binding', () => {
+  const heat = {
+    xAxis: { type: 'category', data: ['W4', 'W8'] },
+    yAxis: [{ type: 'category', data: ['甲', '乙'] }, { type: 'category', data: ['丙', '丁'] }],
+    series: [{ type: 'heatmap', yAxisIndex: 1, data: [[0, 0, 2], [0, 1, 2], [1, 1, 12]] }],
+  };
+  assert.deepEqual(compareOptions(heat, clone(heat)), []);
+  for (const change of [
+    (c: typeof heat) => c.yAxis[1]!.data.reverse(),
+    (c: typeof heat) => c.yAxis[1]!.data.pop(),
+    (c: typeof heat) => c.series[0]!.yAxisIndex = 0,
+    (c: typeof heat) => c.series[0]!.data[1]![0] = 3,
+    (c: typeof heat) => c.yAxis[1]!.data[0] = '丁',
+  ]) {
+    const changed = clone(heat);
+    change(changed);
+    assert.ok(compareOptions(heat, changed).length > 0);
+  }
+  const ambiguous = clone(heat);
+  ambiguous.yAxis[1]!.data = ['甲', '甲'];
+  assert.ok(compareOptions(ambiguous, clone(ambiguous)).length > 0);
+  const outside = clone(heat);
+  outside.series[0]!.data[0]![0] = 5;
+  assert.ok(compareOptions(outside, clone(outside)).length > 0);
+});
+
+test('heatmaps compare resolved encode dimensions even when the sparse points lie on the diagonal', () => {
+  const chart = (options: Record<string, unknown> = {}) => ({
+    xAxis: { type: 'category', data: ['W4', 'W8'] },
+    yAxis: { type: 'category', data: ['Site A', 'Site B'] },
+    series: [{ type: 'heatmap', data: [[0, 0, 9], [1, 1, 14]], ...options }],
+  });
+  const dimensions = ['visit', { name: 'site' }, 'count'];
+  for (const encode of [{ x: 0, y: 1 }, { x: [0], y: [1], value: [2] }, { x: 'visit', y: 'site', value: 'count' }])
+    assert.deepEqual(compareOptions(chart({ encode, dimensions }), chart()), []);
+  for (const encode of [{ x: 1, y: 0 }, { x: 'site', y: 'visit' }, { x: [0, 1] },
+    { x: 1, y: 1 }, { value: 7 }, { x: 'absent' }, { longitude: 1 }, false]) {
+    assert.ok(compareOptions(chart({ encode, dimensions }), chart()).length > 0, JSON.stringify(encode));
+  }
+  const ambiguous = chart({ dimensions: ['visit', 'visit', 'count'], encode: { x: 'visit' } });
+  assert.ok(compareOptions(ambiguous, ambiguous).length > 0);
+  const mapped = chart({ encode: { x: 1, y: 0, value: 2 }, data: [[1, 0, 3], [0, 1, 7]] });
+  assert.deepEqual(compareOptions(mapped, clone(mapped)), []);
+});

@@ -110,6 +110,7 @@ const setup = async (config: Config = {}, executor?: RunExecutor): Promise<Ctx> 
   const service = new PlatformControlService(join(root, 'control.sqlite'), executor ?? null);
   // The fixture store is always the wired knowledge store; binding only reads knowledge-declaring apps.
   configureControlService(service, { ...config, knowledgeStorePath: knowledgePath, knowledgePgUrl });
+  if (!config.knowledgeServiceUrl) service.setKnowledgeBindingPolicy('development-double');
   service.registerApp(knowledgeDraft(), operator());
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator());
   return { root, knowledgePath, service, knowledge };
@@ -121,18 +122,18 @@ const teardown = async (ctx: Ctx) => {
   await rm(ctx.root, { recursive: true, force: true });
 };
 
-test('hybrid assembly: authority HTTP for interactive face while run bindings keep the read-only PG snapshot', async () => {
+test('hybrid assembly: HTTP + PG still waits for the authoritative command', async () => {
   const ctx = await setup({ knowledgeServiceUrl: 'http://127.0.0.1:4310' });
   try {
     const work = ctx.service.createWork(
       { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 't' },
       operator(),
     );
-    // knowledgeServiceUrl + 知识 PG 门面（knowledgeStorePath 派生同一权威库）→ 混合装配：
-    // Run 绑定走只读 PG 快照，而不是被 service 策略失败关闭——常驻权威服务拓扑下 Run 侧的存续路径。
     const run = ctx.service.createWorkRun(work.workId, {}, operator());
-    assert.ok(run.runId, 'hybrid assembly must keep PG snapshot bindings working');
-    assert.ok(run.knowledge !== undefined, 'PG 快照源与知识服务同库口径，绑定如实命中 ACTIVE 知识');
+    assert.equal(ctx.service.knowledgeBindingPolicyOf(), 'service');
+    assert.equal(run.knowledge, undefined);
+    assert.equal(ctx.service.runBindingPending(run.runId), true);
+    assert.equal((await ctx.service.processRunCommands(serviceActor)).retried, 1, '缺服务身份保留待办，不读 PG 替代');
   } finally {
     await teardown(ctx);
   }

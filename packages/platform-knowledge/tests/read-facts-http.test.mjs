@@ -14,7 +14,7 @@ import { canonical } from '../lib/schema.js';
 
 import { safeChecker, safeSeed, SAFE_TOPICS, SAFE_ABSTRACTIONS } from './fixtures/safe-catalogue.mjs';
 
-const writeCtx = { pluginId: 'p', orgId: 'acme' };
+const writeCtx = { pluginId: 'p', orgId: 'acme', region: 'eu' };
 const validator = { actorId: 'exec-1', kind: 'validator', orgId: 'acme', region: 'eu' };
 const CARD_ID = 'k-http-card';
 const PLAIN_ID = 'k-http-plain';
@@ -201,7 +201,10 @@ test('HttpKnowledgeAccess 三个只读方法往返：与路由同形状，档案
   const ctx = await setup();
   try {
     const access = new HttpKnowledgeAccess(`http://127.0.0.1:${ctx.port}`, { token: 'secret-token' });
-    const facts = await access.runCitationFacts(RUN_ID);
+    const subject = { actorId: 'ctl-1', kind: 'service', orgId: 'acme', region: 'eu' };
+    assert.deepEqual(await access.runCitationFacts(RUN_ID, { ...subject, orgId: 'other' }), []);
+    assert.deepEqual(await access.runCitationFacts(RUN_ID, { ...subject, region: 'other' }), []);
+    const facts = await access.runCitationFacts(RUN_ID, subject);
     assert.equal(facts.length, 2);
     assert.equal(facts.find((fact) => fact.knowledgeId === CARD_ID).locator, `knowledge:${CARD_ID}@1`);
     const coverage = await access.coverageFacts({ actorId: 'ctl-1', kind: 'service', orgId: 'acme', region: 'eu' }, { pluginIds: ['p'] });

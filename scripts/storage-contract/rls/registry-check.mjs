@@ -3,8 +3,8 @@
  *  任一情况 ok=false（调用方据此把对应合同判 ERROR）。
  *  negativeTests 以仓库根为基准的相对路径，用 existsSync 只读核对文件是否存在；
  *  绝对路径或跳出仓库根的路径一律判违例（否则「负测路径」可以指向任何磁盘文件，等于假路径）。 */
-import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** 仓库根（registry-check.mjs 位于 scripts/storage-contract/rls/ 下，向上三级）。 */
@@ -13,10 +13,17 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 /** 负测路径必须是仓库内相对路径：非空字符串、不是绝对路径、解析后不跳出仓库根。 */
 function isRepoRelativePath(value) {
   if (typeof value !== 'string' || value.trim() === '') return false;
-  if (isAbsolute(value)) return false;
+  // 同一登记表在 Linux 和 Windows 上都必须有效。盘符相对、UNC、设备路径均不能登记。
+  if (value !== value.trim() || value.includes('\0') || isAbsolute(value) ||
+      win32.parse(value).root || value.includes(':') || value.split(/[\\/]/).includes('..')) return false;
   const resolved = resolve(REPO_ROOT, value);
   const inside = relative(REPO_ROOT, resolved);
-  return inside !== '' && !inside.startsWith('..') && !isAbsolute(inside);
+  if (!inside || inside.startsWith('..') || isAbsolute(inside)) return false;
+  if (!existsSync(resolved)) return true; // 缺失归入 NEGATIVE_TEST_FILE_MISSING。
+  try {
+    const target = relative(realpathSync(REPO_ROOT), realpathSync(resolved));
+    return !!target && !target.startsWith('..') && !isAbsolute(target) && statSync(resolved).isFile();
+  } catch { return false; }
 }
 
 /**

@@ -252,10 +252,22 @@ const tighten = (input: AdjustAutonomyInput, range: LevelRange): AdjustedLevel =
 
 /** 按战绩在动作区间与租户上限内调整档位；环境变更（验证器或模型路由）一律回初始档。 */
 export function adjustedAutonomyLevel(input: AdjustAutonomyInput): AdjustedLevel {
+  const range = ACTION_RANGES[input.action];
+  if (!range || levelIndex(input.base) < 0 || levelIndex(input.tenantCap) < 0) {
+    return { level: 'A0', direction: 'TIGHTENED', basis: ['INVALID_POLICY_LIMIT'] };
+  }
+  const ceiling = Math.min(levelIndex(input.tenantCap), levelIndex(range.max));
+  if (levelIndex(input.base) > ceiling) {
+    const reason = levelIndex(input.tenantCap) <= levelIndex(range.max)
+      ? 'TENANT_CAP_REACHED' : 'ACTION_RANGE_UPPER_BOUND';
+    return {
+      level: LEVELS[ceiling], direction: input.environmentChanged ? 'RESET' : 'TIGHTENED',
+      basis: input.environmentChanged ? ['ENVIRONMENT_CHANGED', reason] : [reason],
+    };
+  }
   if (input.environmentChanged) {
     return { level: input.base, direction: 'RESET', basis: ['ENVIRONMENT_CHANGED'] };
   }
-  const range = ACTION_RANGES[input.action];
   if (!inRange(input.base, range)) {
     return { level: input.base, direction: 'UNCHANGED', basis: ['BASE_OUTSIDE_ACTION_RANGE'] };
   }

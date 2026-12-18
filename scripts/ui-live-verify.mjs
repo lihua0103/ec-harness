@@ -16,26 +16,33 @@ import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require('D:/package/Nvm/nvm/node_global/node_modules/@playwright/mcp/node_modules/playwright-core')
+const { chromium } = require(process.env.UIV_PLAYWRIGHT_CORE || 'playwright-core')
 
-const projectRoot = 'D:/project/company/ec-clinical-dsh'
+const projectRoot = fileURLToPath(new URL('../', import.meta.url))
 const upstream = path.join(projectRoot, 'upstream', 'deepseek-harness-git')
-const home = path.join(projectRoot, '.runtime', 'dsh-home')
+const home = process.env.UIV_DSH_HOME || path.join(projectRoot, '.runtime', 'dsh-home')
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 const outDir = path.join(projectRoot, '.runtime', 'ui-live-verify', stamp)
 fs.mkdirSync(outDir, { recursive: true })
 
 const args = process.argv.slice(2)
 const stage = args.includes('--stage') ? args[args.indexOf('--stage') + 1] : 'all'
-const port = 3082
+if (!['probe', 'synthetic', 'all'].includes(stage)) throw new Error('UIV_STAGE_INVALID')
+const port = Number(process.env.UIV_PORT || 3082)
+if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('UIV_PORT_INVALID')
 /** 合成工作目录：真实存在的空目录（向导要求执行主机绝对路径；工作台只记录路径不读内容）。 */
 const syntheticWorkspace = path.join(projectRoot, '.runtime', 'ui-live-verify', 'synthetic-workspace')
 try { fs.mkdirSync(syntheticWorkspace, { recursive: true }) } catch {}
 
+const redact = value => String(value)
+  .replace(/(http:\/\/127\.0\.0\.1:\d+\/)\S+/g, '$1<redacted>')
+  .replace(/[?&](token|key|secret)=[^\s&]+/gi, '&$1=<redacted>')
 const findings = []
 const record = (level, area, detail, evidence) => {
+  detail = redact(detail)
   findings.push({ level, area, detail, ...(evidence ? { evidence } : {}), at: new Date().toISOString() })
   console.log(`[${level}] ${area}: ${detail}`)
 }
@@ -54,14 +61,14 @@ server.stdout.on('data', (chunk) => {
   output += chunk.toString()
   if (launchUrl === undefined) {
     const match = output.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\S+)/)
-    if (match) launchUrl = match[1]
+    if (match) { launchUrl = match[1]; output = output.replaceAll(launchUrl, '<launch-url-redacted>') }
   }
 })
 server.stderr.on('data', (chunk) => { output += chunk.toString() })
 
 const fail = (reason) => {
   record('P0', 'startup', reason)
-  fs.writeFileSync(path.join(outDir, 'findings.json'), JSON.stringify({ findings, output }, null, 2))
+  fs.writeFileSync(path.join(outDir, 'findings.json'), JSON.stringify({ findings, output: redact(output) }, null, 2))
   try { server.kill() } catch {}
   process.exit(1)
 }
@@ -79,11 +86,12 @@ let page
 try {
   // 优先用本机已安装的 Chrome/Edge（仓库环境未下载 playwright 自带 chromium）。
   const executablePath = [
+    process.env.UIV_BROWSER_PATH,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  ].find((p) => fs.existsSync(p))
+  ].find((p) => p && fs.existsSync(p))
   browser = await chromium.launch({
-    headless: false,
+    headless: process.env.UIV_HEADLESS === '1',
     ...(executablePath ? { executablePath } : {}),
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   })
@@ -104,7 +112,7 @@ try {
     const text = document.body?.innerText ?? ''
     return {
       title: document.title,
-      href: location.href,
+      href: location.origin,
       textLength: text.length,
       // 工作台特征：侧栏 + 应用入口
       hasSidebar: !!document.querySelector('[class*="sidebar"], [data-slot*="sidebar"], aside'),
@@ -162,19 +170,13 @@ try {
     // 步骤 1：项目（合成项目名）
     const needProject = /还没有项目|项目名称/.test(step1)
     if (needProject) {
-      const filled = await page.evaluate(() => {
-        const input = document.querySelector('input[type="text"], input:not([type])')
-        if (!input) return false
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-        setter?.call(input, 'UIV-SYNTH-PROJECT')
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        return true
-      })
-      if (filled) {
-        await clickText(/^创建项目$/)
-        await page.waitForTimeout(2500)
-        record('INFO', 'ui-flow', '向导步骤1：合成项目已创建')
-      } else record('P1', 'ui-flow', '向导步骤1找不到项目名输入框', '05-wizard-step1.txt')
+      const wizard = page.locator('section[aria-labelledby="ec-wb-new"]')
+      await wizard.locator('.ec-wb-wizard .ec-wb-subform input').fill('UIV-SYNTH-PROJECT', { timeout: 5000 })
+      await wizard.getByRole('button', { name: '创建项目', exact: true }).click({ timeout: 5000 })
+      const selected = wizard.locator('select option:checked')
+      await selected.waitFor({ state: 'attached', timeout: 8000 })
+      if ((await selected.textContent())?.trim() !== 'UIV-SYNTH-PROJECT') throw new Error('SYNTHETIC_PROJECT_NOT_SELECTED')
+      record('INFO', 'ui-flow', '合成项目创建后已选中')
     }
     await clickText(/下一步/)
     await page.waitForTimeout(2500)
@@ -183,11 +185,14 @@ try {
     // 步骤 2：应用（应列出 DVP/Listing 等已注册应用）
     const step2 = await page.evaluate(() => (document.body?.innerText ?? '').slice(0, 5000))
     fs.writeFileSync(path.join(outDir, '07-wizard-step2.txt'), step2, 'utf8')
-    const appVisible = /数据核查|DVP|Listing/i.test(step2)
-    if (appVisible) record('INFO', 'ui-flow', '向导步骤2：应用入口已列出（DVP/Listing）')
-    else record('P1', 'ui-flow', '向导步骤2未列出任何应用入口（catalogue 可能未加载）', '07-wizard-step2.txt')
-    const pickedApp = await clickText(/数据核查|DVP/)
-    if (pickedApp) record('INFO', 'ui-flow', `已选择应用（${pickedApp}）`)
+    const apps = page.locator('.ec-wb-wizard select')
+    const matcher = stage === 'synthetic' ? /合成探针应用/ : /数据核查|DVP|Listing/i
+    const candidate = apps.locator('option').filter({ hasText: matcher }).first()
+    const appValue = await candidate.getAttribute('value', { timeout: 5000 })
+    if (!appValue) throw new Error('NO_MATCHING_WORKBENCH_APP')
+    await apps.selectOption(appValue)
+    if (await apps.inputValue() !== appValue) throw new Error('WORKBENCH_APP_NOT_SELECTED')
+    record('INFO', 'ui-flow', '已选择应用 ' + appValue)
     await clickText(/下一步/)
     await page.waitForTimeout(2500)
 
@@ -198,7 +203,8 @@ try {
       const filledSpace = await page.evaluate((dir) => {
         // 必须限定在向导的登记子表单内：侧栏搜索框也用 ec-wb-input 类，
         // 直接 querySelectorAll('input.ec-wb-input') 会把搜索框算进来（实测踩中）。
-        const scope = document.querySelector('details.ec-wb-subform') ?? document.querySelector('.ec-wb-wizard')
+        const scope = document.querySelector('.ec-wb-wizard details.ec-wb-subform')
+        if (scope && !scope.open) scope.querySelector('summary')?.click()
         if (!scope) return false
         const inputs = Array.from(scope.querySelectorAll('input'))
         if (inputs.length < 2) return false
@@ -216,7 +222,7 @@ try {
         await page.waitForTimeout(3000)
         const registered = await page.evaluate(() => {
           const select = document.querySelector('.ec-wb-wizard select')
-          return { hasSelect: Boolean(select), options: select ? Array.from(select.options).map((o) => o.textContent) : [] }
+          return { hasSelect: Boolean(select?.selectedOptions[0]?.textContent?.includes('UIV-SYNTH-SPACE')), options: select ? Array.from(select.options).map((o) => o.textContent) : [] }
         })
         if (registered.hasSelect) record('INFO', 'ui-flow', `向导步骤3：工作目录已登记并选中（${registered.options.join(' | ')}）`)
         else record('P1', 'ui-flow', '点击「登记目录」后未出现目录下拉（登记未生效）', '08-wizard-step3.txt')
@@ -269,7 +275,7 @@ try {
     })
     fs.writeFileSync(path.join(outDir, '11-after-create.txt'), opened2.excerpt, 'utf8')
     await page.screenshot({ path: path.join(outDir, '12-after-create.png'), fullPage: true })
-    if (opened2.hasConversation) record('INFO', 'ui-flow', '工作创建后出现对话输入区（可发起 Run）')
+    if (opened2.hasConversation && opened2.excerpt.includes('UIV 合成验证工作')) record('INFO', 'ui-flow', '工作创建后出现对话输入区（可发起 Run）')
     else record('P1', 'ui-flow', '工作创建后未出现对话输入区', '11-after-create.txt')
   }
 
@@ -291,7 +297,7 @@ try {
 
 // 转储 server 日志（脱敏：去掉启动令牌 URL 中的 token 段）
 try {
-  const redacted = output
+  const redacted = redact(output)
     .replace(/(dsh web: http:\/\/127\.0\.0\.1:\d+\/)\S+/g, '$1<token-redacted>')
     .replace(/[?&](token|key|secret)=[^\s&]+/gi, '&$1=<redacted>')
   fs.writeFileSync(path.join(outDir, '07-server.log'), redacted, 'utf8')
@@ -308,5 +314,5 @@ const p0 = findings.filter((f) => f.level === 'P0')
 const p1 = findings.filter((f) => f.level === 'P1')
 const report = { stamp, stage, outDir, findings, summary: { p0: p0.length, p1: p1.length, info: findings.length - p0.length - p1.length } }
 fs.writeFileSync(path.join(outDir, 'findings.json'), JSON.stringify(report, null, 2), 'utf8')
-console.log(`\nUI-LIVE-VERIFY ${p0.length === 0 ? 'OK' : 'DEFECTS'} P0=${p0.length} P1=${p1.length} evidence=${outDir}`)
-process.exitCode = p0.length === 0 ? 0 : 1
+console.log(`\nUI-LIVE-VERIFY ${p0.length === 0 && p1.length === 0 ? 'OK' : 'DEFECTS'} P0=${p0.length} P1=${p1.length} evidence=${outDir}`)
+process.exitCode = p0.length === 0 && p1.length === 0 ? 0 : 1

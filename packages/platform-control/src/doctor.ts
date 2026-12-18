@@ -14,6 +14,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isPostgresTarget } from './backup.js';
 import { facadePgUrlForStore } from './store.js';
+import { currentApprovals, historyEnabled } from './pg/store/approval-history.js';
 import { PgConnection } from './pg/pg-connection.js';
 import type { WorkerConfig } from './worker.js';
 import { directoryDigest } from './release-manifest.js';
@@ -131,7 +132,9 @@ const inspectStore = (pgUrl: string): { check: DoctorCheck; counts?: Record<stri
       runs: count('SELECT COUNT(*) AS count FROM runs'),
       queued: count("SELECT COUNT(*) AS count FROM runs WHERE state='QUEUED'"),
       outboxPending: count("SELECT COUNT(*) AS count FROM outbox_messages WHERE state='PENDING'"),
-      approvals: count("SELECT COUNT(*) AS count FROM release_approvals WHERE state='ACTIVE'"),
+      approvals: historyEnabled(db)
+        ? currentApprovals(db, 'release').filter(body => JSON.parse(body).state === 'ACTIVE').length
+        : count("SELECT COUNT(*) AS count FROM release_approvals WHERE state='ACTIVE'"),
     };
     return { check: { name: 'store.integrity', status: 'ok', detail: 'PostgreSQL 平台表齐全，可读写校验通过' }, counts };
   } catch (error) {

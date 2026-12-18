@@ -17,6 +17,12 @@ EDC 构建助手插件。三条业务工具（模型调用，无客户端界面�
 
 - 新建 OID ≤ 8 字符，违例 `OID_TOO_LONG` fail-closed。
 - SpreadsheetML 列位必须按 `ss:Index` 位移解析（缺 Index 取上一格 + 1，空 Cell 也占位）。
+- 参考 ALS 按 FormOID 和 FieldOID 配对。读写与对账覆盖 DraftFieldActive、IsLog、IsRequired、
+  ViewRestrictions 和 EntryRestrictions，区分空白与显式 FALSE。表单级查看、录入限制也随表单保留。
+  三个字段布尔列可留空，非空时采用 Yes/No、True/False 或 1/0，忽略大小写，原样回写。其他值拒绝出包。
+- 参考矩阵声明和网格必须一一对应，重名、缺失或歧义时拒绝出包。仅在 Rave 草稿启用 K5 且 ALL_CRF
+  有首夹时允许重建缺失的 U_CRF，记录原因并按首夹逐表落一个 X。full 禁止该重建。
+  参考网格须有有效表单行和夹列，筛除未纳入本版的表单后再次检查。U_CRF 复用 ALL_CRF 的完整表头。
 - 未安装知识安全 checker 时 importSeeds 失败关闭，不阻断装配与工具。
 
 ## 行级裁决与 Python 版 rulings
@@ -51,3 +57,11 @@ Python 版生成器的 rulings.json 含本插件不支持的 op（rebuild_checkb
 - 仅实现 Rave 适配器；其余 EDC 族一律 `EDC_ADAPTER_NOT_IMPLEMENTED`。
 - 未登记 `edc.build` 场景：应用描述符不带 `defaultScenario`，工具不创建 Run。
 - 产物是待审核的构建草稿；Fields 中 HelpText 以 `NOTE: to be configured as` 开头的字段，即需在 Rave Studio 人工配置的清单。
+
+## 受管 Run 的方法复核
+
+编译、对账与基准比对在原有结果的 `knowledge.review` 下附带只读复核材料。该步骤不会修改 ALS、重写行级裁决或向 EDC 写入。状态 PINNED 表示有适用方法，NO_MATCH 表示已完成读取但没有可展示的匹配项，UNAVAILABLE 表示无法确认绑定或访问被拒。任何状态均不回落活库。
+
+运行前先构建 platform-knowledge。部署方须为 edc-build 明确授权合适的组织、区域和项目，并通过控制面派发单 Run 的 runBindingFile。仓库旧版默认 worker 模板未提供 edc-build 范围，未配置时普通计算仍可用，复核返回 UNAVAILABLE。工具不接收模型指定的绑定、项目权限或知识快照。编译参数 project 仍只用于草稿命名。
+
+服务按当前交付文件调用受消费许可约束的 readPinned，核对快照与记录摘要。仅提供此插件可见的 ACTIVE 方法，排除缺少证据槽位、声明冲突或未明确支持目标 EDC 族的条目。单条超过 4096 个 JSON 字符时整条不返回，不截断例外条件。每次至多返回五条方法及其适用前提和限制，不带原始来源、项目标识或原始异常。检索记录不构成人工采用或独立验证证据。

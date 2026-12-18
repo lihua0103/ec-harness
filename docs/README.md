@@ -1,5 +1,7 @@
 # 架构与开发文档导航
 
+本轮 [2026-12-17 开发交付说明](../DELIVERY-20261217.md) 汇总了 [安全评估](EC-Harness_Security-Assessment_20261217.md)、[五插件经验学习设计](CLINICAL-LEARNING-IMPLEMENTATION-20261217.md)、[接口试用手册](CLINICAL-LEARNING-API-20261217.md) 和 [独立验证记录](../evidence/clinical-learning-20261217/verification.md)。范围为隔离集成验收，未批准生产发布。
+
 企业级开发规范：[DSH 插件开发规范 v1.0](DSH-PLUGIN-DEVELOPMENT-STANDARD.md)——**当前系统及所有后续开发必须遵守**，不设存量豁免，不为错误实现保留兼容层；不符合项须修正或重做并通过对应检查。规范唯一维护于该正文。
 
 ## 现行架构、需求与开发计划（2.2 开发定稿，2026-12-09）
@@ -140,3 +142,7 @@ DSH profile/SDK，默认未配置，配置后可通过 SDK client 执行并登�
 - [旧架构评审](ENTERPRISE-PLATFORM-ARCHITECTURE-REVIEW.md)：历史v0.2背景，不作当前合同。
 - [旧投影设计说明](../plugins/dm-listing/PROJECTION.md)：已撤销为当前前置，代码待迁出。
 - 旧目录 `deployment/local/`、插件 `src/protected/README.md` 的说明为迁移前历史，非当前开发前置；是否仍有代码见迁移清单，不据文档假称已归档。
+
+## 2026-12-17 临床经验学习
+
+- [五插件临床经验学习实施说明](CLINICAL-LEARNING-IMPLEMENTATION-20261217.md) 涵盖受控标注、复盘归纳、服务接口、跨项目隔离、后续任务检索及验收路径。

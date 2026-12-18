@@ -1,0 +1,33 @@
+{
+  "beforeRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "dvp.produce",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "W6",
+        "form": "LAB",
+        "field": "RESULT",
+        "condition": "SCHEDULED"
+      },
+      "action": "OPTIONAL"
+    }
+  ],
+  "afterRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "dvp.produce",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "W6",
+        "form": "LAB",
+        "field": "RESULT",
+        "condition": "SCHEDULED"
+      },
+      "action": "REQUIRED"
+    }
+  ],
+  "reasonCode": "PROTOCOL"
+}

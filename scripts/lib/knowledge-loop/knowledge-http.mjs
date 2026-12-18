@@ -54,8 +54,8 @@ export function createKnowledgeClient({ baseUrl, token, subject, kind = 'service
       return post('/learning/cases/open', { context, sourceEvent, hypothesisKey })
     },
     // ADR-0005 D3/D4 沉淀通道（dm_dvp_knowledge_capture 工具的最终落点）：capture-safe 输入形状。
-    captureSafeAbstract(context, input) {
-      return post('/learning/capture-safe', { context, input })
+    captureSafeAbstract(context, input, sourceRunId) {
+      return post('/learning/capture-safe', { context, input, ...(context.pluginId === 'dm-dvp' ? { sourceRunId } : {}) })
     },
     // H01-02 模板注册表：注册已交付母本（仅限操作者主体）与读取生效母本（对比基线核验）。
     registerTemplate({ pluginId, assetBase64, sha256, note }) {

@@ -271,6 +271,16 @@ export type CopyKey =
   | 'panel.project-profile.confidence' | 'panel.project-profile.evidence'
   | 'panel.knowledgeReview.lens.readButton' | 'panel.knowledgeReview.lens.reading'
   | 'panel.knowledgeReview.lens.recorded' | 'panel.knowledgeReview.lens.notVisible' | 'panel.knowledgeReview.lens.denied'
+  | 'panel.knowledgeReview.lens.project'
+  | 'panel.knowledgeReview.lens.role'
+  | 'panel.knowledgeReview.lens.method'
+  | 'panel.knowledgeReview.lens.digest'
+  | 'panel.knowledgeReview.lens.receipt'
+  | 'panel.knowledgeReview.lens.unavailable'
+  | 'panel.knowledgeReview.lens.accept'
+  | 'panel.knowledgeReview.lens.refresh'
+  | 'panel.knowledgeReview.lens.pending'
+  | 'panel.knowledgeReview.lens.incomplete'
   | 'panel.knowledgeReview.lens.fieldLine'
   | 'panel.knowledgeReview.lens.field.at' | 'panel.knowledgeReview.lens.field.viewerRole'
   | 'panel.knowledgeReview.lens.field.viewerSubject' | 'panel.knowledgeReview.lens.field.revision'
@@ -928,6 +938,16 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.knowledgeReview.lens.recorded': '已留据',
     'panel.knowledgeReview.lens.notVisible': '不可见',
     'panel.knowledgeReview.lens.denied': '读取被拒',
+    'panel.knowledgeReview.lens.project': '项目',
+    'panel.knowledgeReview.lens.role': '来源岗位',
+    'panel.knowledgeReview.lens.method': '去标识处理方法',
+    'panel.knowledgeReview.lens.digest': '内容摘要',
+    'panel.knowledgeReview.lens.receipt': '验证回执摘要',
+    'panel.knowledgeReview.lens.unavailable': '复核内容缺失或与当前修订不符，请刷新候选清单后重新读取。',
+    'panel.knowledgeReview.lens.accept': '确认本次临床复核',
+    'panel.knowledgeReview.lens.refresh': '刷新候选',
+    'panel.knowledgeReview.lens.pending': '请先核对项目、岗位和本次修订的处理方法。',
+    'panel.knowledgeReview.lens.incomplete': '当前修订缺少有效的技术验证回执。',
     'panel.knowledgeReview.lens.fieldLine': '{field}：{value}',
     'panel.knowledgeReview.lens.field.at': '读取时间',
     'panel.knowledgeReview.lens.field.viewerRole': '查看者角色',
@@ -1786,6 +1806,16 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.knowledgeReview.lens.recorded': 'Evidence recorded',
     'panel.knowledgeReview.lens.notVisible': 'Not visible',
     'panel.knowledgeReview.lens.denied': 'Read denied',
+    'panel.knowledgeReview.lens.project': 'Project',
+    'panel.knowledgeReview.lens.role': 'Source role',
+    'panel.knowledgeReview.lens.method': 'De-identified method',
+    'panel.knowledgeReview.lens.digest': 'Content digest',
+    'panel.knowledgeReview.lens.receipt': 'Validation receipt digest',
+    'panel.knowledgeReview.lens.unavailable': 'Review details are missing or do not match this revision. Refresh the list and read again.',
+    'panel.knowledgeReview.lens.accept': 'Confirm clinical review',
+    'panel.knowledgeReview.lens.refresh': 'Refresh candidates',
+    'panel.knowledgeReview.lens.pending': 'Check the project, source role and method for this revision before confirming.',
+    'panel.knowledgeReview.lens.incomplete': 'This revision has no valid technical validation receipt.',
     'panel.knowledgeReview.lens.fieldLine': '{field}: {value}',
     'panel.knowledgeReview.lens.field.at': 'Read at',
     'panel.knowledgeReview.lens.field.viewerRole': 'Viewer role',

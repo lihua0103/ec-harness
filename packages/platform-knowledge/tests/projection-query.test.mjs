@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KnowledgeService } from '../lib/index.js';
+import { KnowledgeService, digest } from '../lib/index.js';
 import { safeChecker } from './fixtures/safe-catalogue.mjs';
 import { withLegacyStore, seedLegacyProjection } from './fixtures/legacy-store.mjs';
 
@@ -30,8 +30,9 @@ const seed = (path, over = {}) =>
     seedLegacyProjection(store, {
       contributor: 'platform-control',
       projectionVersion: '1',
-      detail: { seeded: true },
       ...over,
+      // 仅模拟有独立归属证据、由受管存储显式绑定过的存量行。未绑定行另测。
+      detail: { ...over.detail, projectionScopeV1: digest(['projection-scope-v1', '', '', 'p', 'proj-a']) },
     }),
   );
 

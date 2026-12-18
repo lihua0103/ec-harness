@@ -83,7 +83,9 @@ export type ExperimentErrorCode =
   | 'TRAINING_HELDOUT_LEAKED'
   | 'EXPERIMENT_MODEL_SWITCHED'
   | 'EXPERIMENT_LOCK_NOT_APPLICABLE'
-  | 'EXPERIMENT_LOCK_VERSION_MISMATCH';
+  | 'EXPERIMENT_LOCK_VERSION_MISMATCH'
+  | 'EXPERIMENT_RESULT_CONFLICT'
+  | 'EXPERIMENT_RESULT_INVALID';
 
 /** 立项判定结论；details 给逐项明细（如泄漏的留出样本 ID），不抛异常。 */
 export type ExperimentVerdict =
@@ -102,16 +104,18 @@ export function validateExperiment(
   experiment: EvaluationExperiment,
   input: { trainingSampleIds: readonly string[] },
 ): ExperimentVerdict {
-  if (!(BENEFIT_LANES as readonly string[]).includes(experiment.lane)) {
+  if (!(BENEFIT_LANES as readonly string[]).includes(experiment?.lane)) {
     return { ok: false, code: 'EXPERIMENT_LANE_INVALID' };
   }
   const samples = experiment.holdout?.samples ?? [];
-  if (samples.length === 0) return { ok: false, code: 'EXPERIMENT_HOLDOUT_EMPTY' };
-  if (samples.some((sample) => sample.visibility !== 'HELDOUT')) {
+  if (!Array.isArray(samples) || samples.length === 0) return { ok: false, code: 'EXPERIMENT_HOLDOUT_EMPTY' };
+  if (samples.some((sample) => sample?.visibility !== 'HELDOUT')) {
     return { ok: false, code: 'EXPERIMENT_HOLDOUT_NOT_MARKED' };
   }
-  const holdoutIds = new Set(samples.map((sample) => sample.caseId));
-  if (samples.some((sample) => isBlank(sample.pairWith) || !holdoutIds.has(sample.pairWith))) {
+  const pairs = new Map<string, string>(samples.map(sample => [sample.caseId, sample.pairWith]));
+  if (pairs.size !== samples.length || samples.some(({ caseId, pairWith }) =>
+    isBlank(caseId) || caseId.trim() !== caseId || caseId.includes('\0') ||
+    isBlank(pairWith) || pairWith === caseId || pairs.get(pairWith) !== caseId)) {
     return { ok: false, code: 'EXPERIMENT_HOLDOUT_UNPAIRED' };
   }
   if (isBlank(experiment.scoringMaster?.masterRef) || isBlank(experiment.scoringMaster?.masterDigest)) {
@@ -127,8 +131,11 @@ export function validateExperiment(
       return { ok: false, code: 'EXPERIMENT_KNOWLEDGE_LOCK_BASE_MISMATCH' };
     }
   }
+  if (!Array.isArray(input?.trainingSampleIds) || input.trainingSampleIds.some(id => isBlank(id) || id.trim() !== id)) {
+    return { ok: false, code: 'EXPERIMENT_RESULT_INVALID' };
+  }
   const seen = new Set(input.trainingSampleIds);
-  const leaked = [...holdoutIds].filter((caseId) => seen.has(caseId)).sort();
+  const leaked = [...pairs.keys()].filter((caseId) => seen.has(caseId)).sort();
   if (leaked.length > 0) return { ok: false, code: 'TRAINING_HELDOUT_LEAKED', details: leaked };
   return { ok: true };
 }
@@ -190,7 +197,7 @@ export type LockedRecomputeVerdict =
 
 /** 按实验被锁的底座版本与知识版本复算同一实验（只读，不重跑训练）。
  *
- *  口径与升档判定一致：同一（用例, 臂）重复落库只算第一次；通过率保留 4 位小数。
+ *  口径与升档判定一致：同一（用例, 臂）相同结果只算一次，冲突则拒绝复算；通过率保留 4 位小数。
  *  非 KNOWLEDGE 实验没有「同底座仅改知识」的锁，直接报 LOCK_NOT_APPLICABLE；
  *  查询版本与锁定版本不一致报 LOCK_VERSION_MISMATCH（不允许拿别的版本冒充复算）。
  *
@@ -210,21 +217,27 @@ export function recomputeWithLockedVersions(
   if (versions.baseVersion !== lock.baseVersion || versions.knowledgeVersion !== lock.knowledgeVersion) {
     return { ok: false, code: 'EXPERIMENT_LOCK_VERSION_MISMATCH' };
   }
-  const seen = new Set<string>();
-  const picked: ExperimentResultRecord[] = [];
+  const valid = validateExperiment(experiment, { trainingSampleIds: [] });
+  if (!valid.ok) return valid;
+  if (!Array.isArray(results)) return { ok: false, code: 'EXPERIMENT_RESULT_INVALID' };
+  const holdout = new Set(experiment.holdout.samples.map(item => item.caseId));
+  const seen = new Map<string, boolean>();
   for (const result of results) {
+    if (!result || typeof result !== 'object') return { ok: false, code: 'EXPERIMENT_RESULT_INVALID' };
     if (result.experimentId !== experiment.experimentId) continue;
     if (result.baseVersion !== lock.baseVersion) continue;
     if (result.knowledgeVersion !== lock.knowledgeVersion) continue;
+    if (!holdout.has(result.caseId) || !['control','treatment'].includes(result.arm) || typeof result.passed !== 'boolean') {
+      return { ok: false, code: 'EXPERIMENT_RESULT_INVALID' };
+    }
     const key = `${result.caseId}\u0000${result.arm}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    picked.push(result);
+    if (seen.has(key) && seen.get(key) !== result.passed) return { ok: false, code: 'EXPERIMENT_RESULT_CONFLICT' };
+    seen.set(key, result.passed);
   }
-  const samples = picked.length;
+  const samples = seen.size;
   const passRate = samples === 0
     ? null
-    : Math.round((picked.filter((result) => result.passed).length / samples) * 10000) / 10000;
+    : Math.round(([...seen.values()].filter(Boolean).length / samples) * 10000) / 10000;
   return {
     ok: true,
     recompute: {

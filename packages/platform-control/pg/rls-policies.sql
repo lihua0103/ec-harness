@@ -3,9 +3,9 @@
 -- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f rls-policies.sql
 --
 -- SQLite 退役后 PG 是唯一存储，行级安全是唯一的租户隔离手段（ADR-0007 D3），因此本文件覆盖控制面
--- 全部 119 张表（2026-12-14 对齐 pg/control-schema.sql），不留「以后再说」：每张表都在 app.rls_ledger
+-- 全部 121 张登记表（2026-12-17 对齐 pg/control-schema.sql），不留「以后再说」：每张表都在 app.rls_ledger
 -- 里登记一行（启用 RLS 或写明不启用的原因）。
---  * 租户业务表（49 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
+--  * 租户业务表（51 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
 --  * 全局登记 / 审计 / 内部协调表（70 张）：按设计不分租户行，不建 org_id、不启用 RLS，原因入台账。
 --  * 租户上下文取 app.org_id；未设置时为 NULL，谓词为 NULL，任何行不可见（失败关闭）。
 --  * D2 单一写者：控制库写权限只授给 ec_control_writer 与 RLS 受限的 ec_app；知识写角色零权限。
@@ -102,6 +102,15 @@ begin
     end if;
     -- 补租户键（存量表无 org_id 时）
     execute format('alter table public.%I add column if not exists org_id text', t);
+    -- 仅给无默认值的租户列设置后续 INSERT 的缺省表达式。ALTER COLUMN 不回填历史 NULL。
+    -- 显式输入仍受 WITH CHECK 核对；未绑定租户时默认值为 NULL，受限连接不可写入。
+    if exists (
+      select 1 from pg_catalog.pg_attribute
+      where attrelid = format('public.%I', t)::regclass and attname = 'org_id'
+        and not attisdropped and not atthasdef
+    ) then
+      execute format('alter table public.%I alter column org_id set default app.current_tenant()', t);
+    end if;
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
     execute format('drop policy if exists tenant_isolation on public.%I', t);

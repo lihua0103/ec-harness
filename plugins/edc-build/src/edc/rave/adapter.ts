@@ -12,6 +12,7 @@
  *  parse∘emit∘parse 恒等：required 三态（undefined 不落 IsRequired）、draftVersion/draftDate 经 DraftName、
  *  checks.description←Infix、derivations.expression←DerivationSteps.StepFunction、customFunctions.body←SourceCode。 */
 import type { BuildSpec, DictionarySpec, DraftLogicSpec, FieldSpec, FormSpec } from '../../model/build-spec.js';
+import { assertMatrixIdentity, matrixGridPresent } from '../../model/build-spec.js';
 import { EdcBuildError } from '../../errors.js';
 import { benchmark } from '../../kernel/benchmark.js';
 import type { DimensionResult } from '../types.js';
@@ -20,6 +21,13 @@ import { emitSpreadsheetML, headerRow, parseSpreadsheetML, type SheetGrid } from
 
 const yesNo = (value: string): boolean => ['yes', 'true', '1'].includes(value.trim().toLowerCase());
 const trim = (value: string | undefined): string => (value ?? '').trim();
+
+// 与既有 IsRequired 和 yesNo 词表一致。原值会逐字写回，不把未知字面量折算成 FALSE。
+function assertBooleanCell(column: string, value: string | undefined): void {
+  if (value !== undefined && (typeof value !== 'string' || (value.trim() && !/^(?:yes|no|true|false|1|0)$/i.test(value.trim())))) {
+    throw new EdcBuildError('FIELD_ATTRIBUTE_UNSUPPORTED', `${column} 必须为已知布尔值或空白`);
+  }
+}
 
 function requireSheet(sheets: SheetGrid, name: string): string[][] {
   const grid = sheets[name];
@@ -35,7 +43,11 @@ function tableOf(grid: string[][], sheet: string): GridTable {
 
 /** 按表头名取列索引（真实 Rave 导出列序不保证、Cells 可带 ss:Index 跳列，必须按名取，不按位置猜）。 */
 function columnOf(headers: string[], sheet: string, header: string, required = true): number {
-  const index = headers.findIndex((entry) => entry.toLowerCase() === header.toLowerCase());
+  const matches = (entry: string) => entry?.toLowerCase() === header.toLowerCase();
+  const index = headers.findIndex(matches);
+  if (index >= 0 && headers.slice(index + 1).some(matches)) {
+    throw new EdcBuildError('ALS_COLUMN_DUPLICATE', `工作表 ${sheet} 的 ${header} 列重复`);
+  }
   if (index < 0 && required) {
     throw new EdcBuildError('ALS_COLUMN_MISSING', `sheet「${sheet}」缺列「${header}」（文件是 Rave 原生导出时请核对真实导出表头；列名不符即拒，不按位置猜）`);
   }
@@ -174,6 +186,8 @@ function parseTemplate(buffer: Buffer): BuildSpec {
   const fOidColumn = columnOf(formTable.headers, 'Forms', 'OID');
   const fNameColumn = columnOf(formTable.headers, 'Forms', 'DraftFormName');
   const fActiveColumn = columnOf(formTable.headers, 'Forms', 'DraftFormActive', false);
+  const fFormView = columnOf(formTable.headers, 'Forms', 'ViewRestrictions', false);
+  const fFormEntry = columnOf(formTable.headers, 'Forms', 'EntryRestrictions', false);
   const forms: FormSpec[] = [];
   const byOid = new Map<string, FormSpec>();
   for (const row of formTable.body) {
@@ -181,6 +195,9 @@ function parseTemplate(buffer: Buffer): BuildSpec {
     if (!oid) continue;
     const activeValue = fActiveColumn >= 0 ? trim(row[fActiveColumn]) : '';
     const form: FormSpec = { oid, name: trim(row[fNameColumn]) || oid, active: activeValue === '' ? true : yesNo(activeValue), fields: [] };
+    if (byOid.has(oid)) throw new EdcBuildError('ALS_FORM_DUPLICATE', 'Forms.OID 重复');
+    if (row[fFormView]) form.viewRestrictions = row[fFormView];
+    if (row[fFormEntry]) form.entryRestrictions = row[fFormEntry];
     forms.push(form);
     byOid.set(oid, form);
   }
@@ -199,17 +216,33 @@ function parseTemplate(buffer: Buffer): BuildSpec {
   const fUnitDict = col('UnitDictionaryName', false);
   const fFixedUnit = col('FixedUnit', false);
   const fRequired = col('IsRequired', false);
+  const fActive = col('DraftFieldActive', false);
+  const fLog = col('IsLog', false);
+  const fView = col('ViewRestrictions', false);
+  const fEntry = col('EntryRestrictions', false);
+  const fieldKeys = new Set<string>();
   for (const row of fieldTable.body) {
     const formOid = trim(row[fForm]);
     const oid = trim(row[fOid]);
     if (!formOid || !oid) continue;
     const form = byOid.get(formOid);
-    if (!form) continue;
+    if (!form) throw new EdcBuildError('ALS_FIELD_FORM_MISSING', 'Fields.FormOID 无对应表单');
+    const fieldKey = JSON.stringify([formOid, oid]);
+    if (fieldKeys.has(fieldKey)) throw new EdcBuildError('ALS_FIELD_DUPLICATE', '同一表单内 FieldOID 重复');
+    fieldKeys.add(fieldKey);
     const dictionary = fDict >= 0 ? trim(row[fDict]) : '';
     const unit = (fFixedUnit >= 0 ? trim(row[fFixedUnit]) : '') || (fUnitDict >= 0 ? trim(row[fUnitDict]) : '');
     const requiredValue = fRequired >= 0 ? trim(row[fRequired]) : '';
+    assertBooleanCell('IsRequired', requiredValue);
+    assertBooleanCell('DraftFieldActive', row[fActive]);
+    assertBooleanCell('IsLog', row[fLog]);
     const field: FieldSpec = {
       oid,
+      // 不将空值转成 TRUE/FALSE，也不重排或解析角色列表。
+      fieldActive: row[fActive] ?? '',
+      isLog: row[fLog] ?? '',
+      viewRestrictions: row[fView] ?? '',
+      entryRestrictions: row[fEntry] ?? '',
       variableOid: trim(row[fVariable]),
       preText: trim(row[fPre]),
       sasLabel: trim(row[fLabel]),
@@ -220,7 +253,7 @@ function parseTemplate(buffer: Buffer): BuildSpec {
       ...(dictionary ? { dictionary } : {}),
       ...(unit ? { unit } : {}),
       // 三态：列缺失或单元格为空 → undefined，不注入 required:false（parse∘emit 恒等）。
-      ...(requiredValue !== '' ? { required: yesNo(requiredValue) } : {}),
+      ...(requiredValue !== '' ? { required: yesNo(requiredValue), requiredSource: row[fRequired] } : {}),
     };
     form.fields.push(field);
   }
@@ -293,9 +326,20 @@ function parseTemplate(buffer: Buffer): BuildSpec {
     if (blankRows > 0) parseNotes.push(`Matrices: ${blankRows} blank rows ignored`);
   }
   const declaredByOid = new Map(declaredEntries.map((entry) => [normalizeOid(entry.oid), entry]));
+  const duplicateDeclarations = new Set<string>();
+  const seenDeclarations = new Set<string>();
+  for (const entry of declaredEntries) {
+    const key = normalizeOid(entry.oid);
+    if (seenDeclarations.has(key)) duplicateDeclarations.add(key);
+    seenDeclarations.add(key);
+  }
   // ③ 网格 sheet 名是归一形式（Matrix1#ALLCRF），声明是原始 oid（ALL_CRF）：按归一匹配取回声明的
   // 原始 oid 与 MatrixName，避免 parse→emit→parse 后 oid/name 漂移；找不到声明才用 sheet 名推导。
   for (const grid of grids) {
+    if (!matrixGridPresent(grid, formsOids)) {
+      grid.gridMissing = true;
+      parseNotes.push(`Grid ${grid.oid} has no usable form row or folder column`);
+    }
     const declared = declaredByOid.get(normalizeOid(grid.oid));
     if (declared) {
       grid.oid = declared.oid;
@@ -351,6 +395,8 @@ function parseTemplate(buffer: Buffer): BuildSpec {
       oid: grid.oid, name: grid.name, formOids: grid.formOids,
       ...(grid.placement ? { placement: grid.placement } : {}),
       ...(grid.gridMissing ? { gridMissing: true } : {}),
+      ...(!declaredByOid.has(normalizeOid(grid.oid)) || duplicateDeclarations.has(normalizeOid(grid.oid))
+        ? { declarationConflict: true } : {}),
       grid: { header: [...grid.grid.header], rows: grid.grid.rows.map((row) => [...row]) },
     })),
     dictionaries,
@@ -388,10 +434,19 @@ function sparseRow(values: Record<number, string>, width: number): string[] {
 }
 
 function emitTemplate(spec: BuildSpec): Buffer {
+  assertMatrixIdentity(spec.matrices);
+  const formOids = new Set(spec.forms.map(form => form.oid));
+  for (const form of spec.forms) for (const field of form.fields) {
+    assertBooleanCell('DraftFieldActive', field.fieldActive);
+    assertBooleanCell('IsLog', field.isLog);
+    assertBooleanCell('IsRequired', field.requiredSource);
+  }
   // 产出侧严格（E3）：声明与网格必须一一对应——gridMissing 矩阵（声明而无网格）禁止写盘。
-  if (spec.matrices.some((matrix) => matrix.gridMissing)) {
-    const oids = spec.matrices.filter((matrix) => matrix.gridMissing).map((matrix) => matrix.oid).join(', ');
-    throw new EdcBuildError('MATRIX_GRID_MISMATCH', `以下矩阵只有声明没有网格，禁止产出：${oids}`);
+  const invalid = spec.matrices.filter(matrix => matrix.gridMissing || (spec.logicMode === 'full' &&
+    (matrix.grid ? !matrixGridPresent(matrix, formOids)
+      : !spec.folders.length || !matrix.formOids.some(oid => formOids.has(oid)))));
+  if (invalid.length || (spec.logicMode === 'full' && !spec.matrices.length)) {
+    throw new EdcBuildError('MATRIX_GRID_MISMATCH', `矩阵缺少网格、有效表单行或夹列：${invalid.map(m => m.oid).join(', ')}`);
   }
   const sheets: SheetGrid = {};
   sheets['CRFDraft'] = [CRFDRAFT_HEADER, sparseRow({
@@ -400,19 +455,23 @@ function emitTemplate(spec: BuildSpec): Buffer {
   }, CRFDRAFT_HEADER.length)];
   sheets['Forms'] = [
     FORMS_HEADER,
-    ...spec.forms.map((form, index) => sparseRow({ 0: form.oid, 1: String(index + 1), 2: form.name, 3: form.active ? 'TRUE' : 'FALSE' }, FORMS_HEADER.length)),
+    ...spec.forms.map((form, index) => sparseRow({ 0: form.oid, 1: String(index + 1), 2: form.name, 3: form.active ? 'TRUE' : 'FALSE',
+      8: form.viewRestrictions ?? '', 9: form.entryRestrictions ?? '' }, FORMS_HEADER.length)),
   ];
   sheets['Fields'] = [
     FIELDS_HEADER,
     ...spec.forms.flatMap((form) =>
       form.fields.map((field, index) => sparseRow({
-        0: form.oid, 1: field.oid, 2: String(index + 1), 5: 'TRUE', 6: field.variableOid,
+        0: form.oid, 1: field.oid, 2: String(index + 1), 5: field.fieldActive ?? 'TRUE', 6: field.variableOid,
         7: field.dataFormat, 8: field.dictionary ?? '', 11: field.controlType,
         14: field.preText, 15: field.unit ?? '', 16: field.headerText,
         // (b) K3 待审标注存在时落 HelpText 列（parse 读回 helpText），保证标注不丢。
         17: field.helpNote ?? field.helpText,
-        21: field.sasLabel,
-        24: field.required === true ? 'TRUE' : field.required === false ? 'FALSE' : '',
+        19: field.isLog ?? '', 21: field.sasLabel,
+        41: field.viewRestrictions ?? '', 42: field.entryRestrictions ?? '',
+        // 保留参考库布尔字面量。裁决改变必填含义时，按新的布尔值写出。
+        24: field.requiredSource && yesNo(field.requiredSource) === field.required
+          ? field.requiredSource : field.required === true ? 'TRUE' : field.required === false ? 'FALSE' : '',
       }, FIELDS_HEADER.length)),
     ),
   ];

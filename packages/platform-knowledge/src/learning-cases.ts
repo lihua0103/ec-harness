@@ -48,15 +48,29 @@ export function learningCaseOpen(
   input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
 ): { case: LearningCaseRecord; duplicate: boolean } {
   validateContext(context);
-  const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent);
+  const sourceEvent = parseLearningCaseSourceEvent(input.sourceEvent, context.pluginId);
+  if (sourceEvent.semantics?.clinical && !context.projectId) throw new Error('LEARNING_CASE_SOURCE_INVALID');
   identifier(input.hypothesisKey);
   if (
     input.category !== undefined &&
     (typeof input.category !== 'string' || !input.category.trim() || input.category.length > 160)
   )
     throw new Error('LEARNING_CASE_INVALID');
+  // WP-B 旧事件容许仅备注改变的重投，仍保留首次备注。新临床事件必须逐项一致。
+  const fingerprint = (event: LearningCaseSourceEvent): string => {
+    const { semantics, ...identity } = event;
+    return digest(semantics && !semantics.clinical
+      ? { ...identity, semantics: { evidence: semantics.evidence } }
+      : event);
+  };
+  const replay = (caseId: string) => {
+    const record = learningCaseVisible(store, context, caseId);
+    if (record.category !== input.category || fingerprint(record.sourceEvent) !== fingerprint(sourceEvent))
+      throw new Error('LEARNING_CASE_EVENT_CONFLICT');
+    return { case: record, duplicate: true };
+  };
   const existing = store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
-  if (existing) return { case: learningCaseVisible(store, context, existing.caseId), duplicate: true };
+  if (existing) return replay(existing.caseId);
   const now = new Date().toISOString();
   const record: LearningCaseRecord = {
     caseId: randomUUID(),
@@ -76,7 +90,7 @@ export function learningCaseOpen(
   } catch (error) {
     // 并发打开同键个案：唯一索引兜底，返回已存在的个案（与投影台账同样的幂等语义）。
     const raced = store.learningCaseByEventKey(context, context.pluginId, sourceEvent.eventId, input.hypothesisKey);
-    if (raced) return { case: learningCaseVisible(store, context, raced.caseId), duplicate: true };
+    if (raced) return replay(raced.caseId);
     throw error;
   }
   return { case: record, duplicate: false };
@@ -107,15 +121,36 @@ export function learningCaseDispose(
   caseId: string,
   disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
   reason?: string,
+  principal?: KnowledgePrincipal,
+  expectedUpdatedAt?: string,
 ): LearningCaseRecord {
   validateContext(context);
   identifier(caseId);
   const record = learningCaseVisible(store, context, caseId);
   if (record.status === 'PROPOSED') throw new Error('LEARNING_CASE_ALREADY_PROPOSED');
   if (!['NO_REUSABLE', 'PENDING', 'CONFLICT'].includes(disposition)) throw new Error('LEARNING_DISPOSITION_INVALID');
-  if (disposition === 'CONFLICT' && (typeof reason !== 'string' || !reason.trim()))
+  if ((reason !== undefined && (typeof reason !== 'string' || !reason.trim() || reason.length > 200 || reason.includes('\0'))) ||
+      ((disposition === 'CONFLICT' || record.status === 'CONFLICT' ||
+        (disposition === 'PENDING' && record.status !== 'PENDING')) && !reason))
     throw new Error('LEARNING_DISPOSITION_INVALID');
-  return store.learningCaseUpdateStatus(caseId, disposition, record.proposal);
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== record.updatedAt) throw new Error('LEARNING_CASE_STALE');
+  if (record.status === disposition && reason === undefined) return record;
+  // 非生产的旧本机调用可从读取的初态建立 CAS；正式处置、冲突裁决和复位必须提交所见版本。
+  if ((process.env.NODE_ENV === 'production' || record.status === 'CONFLICT' || disposition === 'PENDING') &&
+      expectedUpdatedAt === undefined) throw new Error('LEARNING_CASE_VERSION_REQUIRED');
+  if (process.env.NODE_ENV === 'production' && !principal?.actorId?.trim())
+    throw new Error('LEARNING_CASE_ACTOR_REQUIRED');
+  return store.learningCaseUpdateStatus(caseId, disposition, record.proposal, {
+    expectedUpdatedAt: record.updatedAt, actorId: principal?.actorId ?? 'local:knowledge-service',
+    actorKind: principal ? principal.kind ?? 'agent' : 'service', ...(reason === undefined ? {} : { reason }),
+  });
+}
+
+// 旧案没有版本化工件定位，保留原账只供核对。需从获授权 Run 重新记录纠正后方可复用。
+export function requireVerifiedCorrection(record: LearningCaseRecord): void {
+  const { semantics } = record.sourceEvent;
+  if (semantics?.clinical && !semantics.evidence.artifactRef)
+    throw new Error('LEARNING_CASE_EVIDENCE_UNVERIFIED');
 }
 
 export type CaptureFn = (context: KnowledgeContext, draft: KnowledgeDraft) => KnowledgeRecord;
@@ -141,6 +176,7 @@ export function proposeFromCase(
   identifier(input.idempotencyKey);
   if (input.contributionConfirmed !== true) throw new Error('LEARNING_CONTRIBUTION_NOT_CONFIRMED');
   const source = learningCaseVisible(store, context, input.caseId);
+  requireVerifiedCorrection(source);
   const raw = input.draft as Record<string, unknown>;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('KNOWLEDGE_DRAFT_INVALID');
   if (raw.state !== undefined) throw new Error('LEARNING_STATE_OVERRIDE_NOT_ALLOWED');
@@ -157,7 +193,7 @@ export function proposeFromCase(
   const tenant = { orgId: context.orgId, region: context.region };
   const existing = store.learningProposalGet(tenant, input.idempotencyKey);
   if (existing) {
-    if (existing.draftDigest !== draftDigest) throw new Error('LEARNING_PROPOSAL_CONFLICT');
+    if (existing.caseId !== source.caseId || existing.draftDigest !== draftDigest) throw new Error('LEARNING_PROPOSAL_CONFLICT');
     return {
       knowledgeId: existing.knowledgeId,
       revision: existing.revision,

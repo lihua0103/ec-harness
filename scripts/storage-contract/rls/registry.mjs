@@ -4,7 +4,7 @@
  *  2026-12-12 按 PG DDL 实测回填：ADR-0007 后 PG 是唯一存储，rls 字段表示「PG 建库脚本里
  *  是否 ENABLE ROW LEVEL SECURITY」，清单以 DDL 为准、不凭记忆——
  *    control 41 张：packages/platform-control/pg/rls-policies.sql:60-74 的 tenant_tables 数组；
- *    knowledge 27 张：packages/platform-knowledge/pg/rls-policies.sql:63-77 的 tenant_tables 数组
+ *    knowledge 28 张：packages/platform-knowledge/pg/rls-policies.sql:63-77 的 tenant_tables 数组
  *    （原注释写「25 张」，KNW-03/PLT-01 后追加 work_baselines/work_baseline_bindings 两张）。
  *  负测出处：knowledge 逐表用例在 packages/platform-knowledge/tests/stg-12-rls-negative.test.ts
  *  （含直连、owner/超级用户防线、SECURITY DEFINER 函数调用三条绕过路径）；control 逐表由
@@ -249,6 +249,7 @@ export const RLS_REGISTRY = {
     rlsEntry('knowledge_revisions', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('knowledge_validations', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('learning_cases', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    rlsEntry('learning_case_decisions', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('learning_proposals', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('personal_drafts', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('personal_settings', KNOWLEDGE_RLS_NEGATIVE_TEST),

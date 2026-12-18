@@ -3,7 +3,7 @@
  *  把多出的 sourceCaseId/projectId 当未知键拒为 KNOWLEDGE_SAFE_SHAPE_INVALID——正反双向都走不通。
  *  本测试锁定：完整载荷通过形状门（到达服务层）、未知键仍被拒、sourceCaseId/projectId 必填。
  *  缺陷 g：沉淀必带差异集 manifest（缺失/空差异/attribution 不合拒绝）。
- *  缺陷 b：LEARNING_CASE_NOT_FOUND 富化（UUID 提示 + 可用 projectId 枚举）。
+ *  缺陷 b：LEARNING_CASE_NOT_FOUND 富化（UUID 提示，不得枚举或回显）。
  *  全部合成夹具：captureSafeAbstract 用桩记录入参，不触真实数据。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -298,17 +298,21 @@ test('topics/cardMeta 非法形状一律拒绝且不触达服务层（schema 层
 });
 
 // ── 缺陷 b：LEARNING_CASE_NOT_FOUND 富化 ──────────────────────────
-test('缺陷 b：个案不可见时报错带 UUID 提示与可用 projectId 枚举', async () => {
+test('缺陷 b：个案不可见时提供 UUID 指引，禁止枚举项目和回显提交值', async () => {
   const ws = diffWorkspace();
   try {
+    let enumerated = false;
     const { tools } = pluginTools({
       captureSafeAbstract: () => {
         throw new Error('LEARNING_CASE_NOT_FOUND');
       },
-      learningCaseProjects: () => [
-        { projectId: 'a5d2c33e-f7b8-4323-a7d9-a2a578f16113', total: 2, pending: 2 },
-        { projectId: '0f0f0f0f-1111-4222-8333-444444444444', total: 1, pending: 0 },
-      ],
+      learningCaseProjects: () => {
+        enumerated = true;
+        return [
+          { projectId: 'a5d2c33e-f7b8-4323-a7d9-a2a578f16113', total: 2, pending: 2 },
+          { projectId: '0f0f0f0f-1111-4222-8333-444444444444', total: 1, pending: 0 },
+        ];
+      },
     });
     const capture = tools.get('dm_dvp_knowledge_capture');
     assert.ok(capture);
@@ -318,11 +322,9 @@ test('缺陷 b：个案不可见时报错带 UUID 提示与可用 projectId 枚�
     assert.equal(result.code, 'LEARNING_CASE_NOT_FOUND', '错误码保持原语义（服务端掩蔽合同不变）');
     const detail = String(result.detail);
     assert.ok(detail.includes('UUID'), '提示 projectId 必须是平台 UUID');
-    assert.ok(detail.includes('a5d2c33e-f7b8-4323-a7d9-a2a578f16113'), '枚举出可用项目值域');
-    assert.ok(detail.includes('SHC-2020'), '回显调用方传入的错值便于对照');
-    // DVP-04 ③：错误须指引「当前可见 PENDING 个案所在项目」，不猜值。
-    assert.ok(detail.includes('PENDING 个案的项目'), '指引 PENDING 个案所在项目');
-    assert.ok(detail.includes('a5d2c33e-f7b8-4323-a7d9-a2a578f16113'), '点名有 PENDING 的项目（不猜值，只回标识）');
+    assert.equal(enumerated, false, '错误处理不得调用项目枚举通道');
+    assert.match(detail, /PENDING/);
+    assert.doesNotMatch(JSON.stringify(result), /a5d2c33e|0f0f0f0f|SHC-2020|共 [0-9]/);
   } finally {
     ws.cleanup();
   }
@@ -344,8 +346,22 @@ test('缺陷 b：枚举通道缺席或为空时错误仍可读（不掩盖原错
       learningCaseProjects: () => [],
     });
     const noneResult = await none.get('dm_dvp_knowledge_capture')!.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath }, exec);
-    assert.ok(String(noneResult.detail).includes('learning/cases/open'), '空值域时提示个案供给入口');
+    assert.match(String(noneResult.detail), /learning\/cases\/open/);
+    assert.deepEqual(noneResult, bareResult, '结果不因后台枚举通道变化');
   } finally {
     ws.cleanup();
+  }
+});
+
+test('DVP 通用候选拒绝全非 T2 和未分离的混合批次', async () => {
+  const { tools, captured } = pluginTools();
+  const capture = tools.get('dm_dvp_knowledge_capture')!;
+  for (const attribution of [{ t1: 2 }, { t3: 2 }, { pluginDefect: 2 }, { unclassified: 2 }, { templateDrift: 2 }, { t1: 1, t2: 1 }]) {
+    const ws = diffWorkspace({ attribution, pages: [{ page: 'EditChecks', baselineRows: 2, generatedRows: 2, matched: 1, differing: 2 }] });
+    try {
+      const result = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath }, exec);
+      assert.equal(result.code, 'DIFF_T2_REQUIRED');
+      assert.equal(captured.length, 0);
+    } finally { ws.cleanup(); }
   }
 });

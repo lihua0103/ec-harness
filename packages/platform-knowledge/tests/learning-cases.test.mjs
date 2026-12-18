@@ -260,7 +260,9 @@ test('无需复用（NO_REUSABLE）是有效结局；复位后才能再提案；
       }),
       /LEARNING_CASE_NOT_OPEN/,
     );
-    service.learningCaseDispose(context(), learningCase.caseId, 'PENDING');
+    const last = service.learningCaseVisible(context(), learningCase.caseId).updatedAt;
+    assert.throws(() => service.learningCaseDispose(context(), learningCase.caseId, 'PENDING'), /LEARNING_DISPOSITION_INVALID/);
+    service.learningCaseDispose(context(), learningCase.caseId, 'PENDING', '有新证据需复核', actor, last);
     // 复位后提案入口本身仍关闭：拒绝而不是落候选。
     assert.throws(
       () => service.proposeFromCase(context(), actor, {
@@ -307,6 +309,46 @@ test('learningCaseProjects 枚举项目值域：指定项目只聚合该项目�
     service.learningCaseDispose(context({ projectId: 'PROJ-C' }), proposed.caseId, 'NO_REUSABLE', '一次性');
     const after = service.learningCaseProjects(context({ projectId: 'PROJ-C' })).find((row) => row.projectId === 'PROJ-C');
     assert.deepEqual(after, { projectId: 'PROJ-C', total: 1, pending: 0 });
+  } finally {
+    close();
+  }
+});
+
+test('F08 冲突裁决与复位可从新连接还原。旧版本、无依据复位及处置账写失败均不得改变状态', () => {
+  const { path, service, close } = makeService();
+  try {
+    const initial = seedLegacyCase(path);
+    const act = (next, reason, version) => service.learningCaseDispose(context(), initial.caseId, next, reason, actor, version);
+    assert.throws(() => act('CONFLICT', ' ', initial.updatedAt), /LEARNING_DISPOSITION_INVALID/);
+    const conflict = act('CONFLICT', 'SYN_CONFLICT', initial.updatedAt);
+    assert.throws(() => act('PENDING', undefined, conflict.updatedAt), /LEARNING_DISPOSITION_INVALID/);
+    assert.throws(() => act('PENDING', 'SYN_RESOLVE'), /LEARNING_CASE_VERSION_REQUIRED/);
+    assert.throws(() => act('PENDING', 'SYN_RESOLVE', initial.updatedAt), /LEARNING_CASE_STALE/);
+    const resolved = act('NO_REUSABLE', 'SYN_RESOLVE', conflict.updatedAt);
+    const reopened = act('PENDING', 'SYN_REOPEN', resolved.updatedAt);
+    assert.ok(!JSON.stringify(reopened).includes('SYN_CONFLICT'));
+    assert.throws(() => act('CONFLICT', 'SYN_CONFLICT', initial.updatedAt), /LEARNING_CASE_STALE/);
+    const rows = withLegacyStore(path, store => store.conn.query(
+      'SELECT * FROM learning_case_decisions WHERE case_id=? ORDER BY decided_at', [initial.caseId]));
+    assert.deepEqual(rows.map(x => [x.previous_status, x.next_status, x.reason_code, x.decision_reason]), [
+      ['PENDING','CONFLICT','CONFLICT_REPORTED','SYN_CONFLICT'],
+      ['CONFLICT','NO_REUSABLE','CONFLICT_RESOLVED','SYN_RESOLVE'],
+      ['NO_REUSABLE','PENDING','REOPENED','SYN_REOPEN'],
+    ]);
+    assert.deepEqual(rows.map(x => x.expected_updated_at), [initial.updatedAt, conflict.updatedAt, resolved.updatedAt]);
+    assert.ok(rows.every(x => x.actor_id === actor.actorId && x.project_id === initial.projectId &&
+      x.org_id === initial.orgId && x.source_digest === digest(initial.sourceEvent)));
+    withLegacyStore(path, store => {
+      const execute = store.conn.execute;
+      store.conn.execute = (sql, params) => {
+        if (sql.includes('INSERT INTO learning_case_decisions')) throw new Error('SYN_STORAGE_FAILURE');
+        return execute(sql, params);
+      };
+      assert.throws(() => store.learningCaseUpdateStatus(initial.caseId, 'CONFLICT', undefined,
+        { actorId: actor.actorId, actorKind: 'operator', expectedUpdatedAt: reopened.updatedAt, reason: 'SYN_FAIL' }),
+        /SYN_STORAGE_FAILURE/);
+      assert.deepEqual(store.learningCaseGet(initial.caseId), reopened);
+    });
   } finally {
     close();
   }

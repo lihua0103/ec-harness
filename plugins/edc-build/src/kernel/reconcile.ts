@@ -35,10 +35,10 @@ export interface ReconcileResult {
   sectionDiffs: FieldDiff[];
 }
 
-const COMPARED_FIELD_KEYS = ['variableOid', 'preText', 'sasLabel', 'headerText', 'helpText', 'controlType', 'dataFormat', 'unit'] as const;
+const COMPARED_FIELD_KEYS = ['variableOid', 'preText', 'sasLabel', 'headerText', 'helpText', 'controlType', 'dataFormat', 'unit', 'fieldActive', 'isLog', 'viewRestrictions', 'entryRestrictions'] as const;
 const COMPARED_SECTIONS = [
-  'forms.fields(variableOid,preText,sasLabel,headerText,helpText,controlType,dataFormat,dictionary,unit,required)',
-  'forms.active',
+  'forms.fields(variableOid,preText,sasLabel,headerText,helpText,controlType,dataFormat,dictionary,unit,required,fieldActive,isLog,viewRestrictions,entryRestrictions)',
+  'forms.active', 'forms.viewRestrictions', 'forms.entryRestrictions',
   'dictionaries.entries(codedData,ordinal,userDataString,specify)',
   'folders(OID,name)',
   'matrices(declarations,header,per-form-X-columns)',
@@ -49,7 +49,11 @@ function fieldDiffs(expected: FieldSpec, actual: FieldSpec): FieldDiff[] {
   const diffs: FieldDiff[] = [];
   for (const key of COMPARED_FIELD_KEYS) {
     // helpText 用「有效文案」归一：helpNote（K3 待审标注）优先于 helpText，两侧同算（第八条）。
-    const valueOf = (field: FieldSpec) => (key === 'helpText' ? field.helpNote ?? field.helpText : field[key]);
+    const valueOf = (field: FieldSpec) => {
+      if (key === 'helpText') return field.helpNote ?? field.helpText;
+      if (key === 'fieldActive') return field.fieldActive ?? 'TRUE';
+      return field[key];
+    };
     const a = String(valueOf(expected) ?? '');
     const b = String(valueOf(actual) ?? '');
     if (a !== b) diffs.push({ path: `fields.${expected.oid}.${key}`, expected: a, actual: b });
@@ -57,8 +61,8 @@ function fieldDiffs(expected: FieldSpec, actual: FieldSpec): FieldDiff[] {
   const aDict = expected.dictionary ?? '';
   const bDict = actual.dictionary ?? '';
   if (aDict !== bDict) diffs.push({ path: `fields.${expected.oid}.dictionary`, expected: aDict, actual: bDict });
-  const aReq = expected.required === true ? 'Yes' : 'No';
-  const bReq = actual.required === true ? 'Yes' : 'No';
+  const aReq = expected.required === undefined ? '' : expected.required ? 'Yes' : 'No';
+  const bReq = actual.required === undefined ? '' : actual.required ? 'Yes' : 'No';
   if (aReq !== bReq) diffs.push({ path: `fields.${expected.oid}.required`, expected: aReq, actual: bReq });
   return diffs;
 }
@@ -67,6 +71,11 @@ function formDiffs(expected: FormSpec, actual: FormSpec): FieldDiff[] {
   const diffs: FieldDiff[] = [];
   if (expected.active !== actual.active) {
     diffs.push({ path: `forms.${expected.oid}.active`, expected: String(expected.active), actual: String(actual.active) });
+  }
+  for (const key of ['viewRestrictions', 'entryRestrictions'] as const) {
+    if ((expected[key] ?? '') !== (actual[key] ?? '')) {
+      diffs.push({ path: `forms.${expected.oid}.${key}`, expected: expected[key] ?? '', actual: actual[key] ?? '' });
+    }
   }
   const actualByOid = new Map(actual.fields.map((field) => [field.oid, field]));
   for (const field of expected.fields) {
@@ -136,6 +145,17 @@ function sectionDiffsOf(expected: BuildSpec, actual: BuildSpec): FieldDiff[] {
   }
   for (const [name, fingerprint] of actualDicts) {
     if (!expectedDicts.has(name)) diffs.push({ path: `dictionaries.${name}`, expected: 'absent', actual: fingerprint });
+  }
+  // 避免按 OID 建表时将重复网格覆盖成表面一致。
+  for (const [side, matrices] of [['expected', expected.matrices], ['actual', actual.matrices]] as const) {
+    const seen = new Set<string>();
+    for (const m of matrices) {
+      const key = m.oid.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (m.declarationConflict || m.gridMissing || !key || seen.has(key)) {
+        diffs.push({ path: `matrices.${m.oid}.gridIdentity`, expected: 'one declaration and grid', actual: `${side}: missing or ambiguous` });
+      }
+      seen.add(key);
+    }
   }
   // 矩阵：声明（OID/名称）、表头、每表单 X 列集合
   const matrixUnion = new Map<string, { expected?: typeof expected.matrices[number]; actual?: typeof expected.matrices[number] }>();

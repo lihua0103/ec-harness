@@ -37,7 +37,6 @@ import {
   derive,
   flagOf,
   grade,
-  enrichDemoParticipant,
   type EproState,
   type Participant,
 } from './participant-model.js';
@@ -75,7 +74,7 @@ const bool = (v: unknown): boolean => {
 const str = (v: unknown): string => String(v ?? '').trim();
 const num = (v: unknown, where: string): number => {
   const n = Number(v);
-  if (!Number.isFinite(n)) throw new VizError('PARTICIPANT_ROW_INVALID', `${where}: number expected, got ${JSON.stringify(v)}`);
+  if (!str(v) || !Number.isFinite(n)) throw new VizError('PARTICIPANT_ROW_INVALID', `${where}: number expected, got ${JSON.stringify(v)}`);
   return n;
 };
 
@@ -358,104 +357,7 @@ export async function importParticipantsWorkbook(path: string): Promise<Imported
     const sheetId = sheetIds.get(spec.name);
     if (!sheetId) {
       if (spec.required) {
-        // 兼容 Table1 格式（IGAN-301 导出）：将 Table1 映射为 participants 表
-        if (spec.name === 'participants' && sheetIds.has('Table1')) {
-          const table1Spec: SheetSpec = {
-            name: 'Table1', required: true, datasetId: 'pt-participants',
-            columns: ['PATIENT', 'SITE', 'COUNTRY', 'AGE', 'SEX', 'COMPLETED_VISITS_COUNT', 'VISITS_COUNT', 'CURRENT_VISIT', 'IS_ENTER_NEXT_VISIT', 'NEXT_VISIT', 'STATUS', 'ENROLL_DATE'],
-          };
-          try {
-            const { dataset, warnings: sheetWarnings } = await importWorkbookSheet({ path, datasetId: table1Spec.datasetId, sheetId: sheetIds.get('Table1') });
-            const header = dataset.columns.map((c: any) => c.key.toUpperCase());
-            const get = (row: any[], name: string) => row[header.indexOf(name)] ?? null;
-            const labels = dataset.rows.map((row: any[]) => String(get(row, 'PATIENT') || '').trim()).filter(Boolean);
-            // 用项目确定性生成器充实全部域数据（labs/AE/visits/epro/pills/queries/dose/eligibility）
-            const { generateCohortForLabels } = await import('./participant-model.js');
-            const participants = generateCohortForLabels(labels);
-            // 从 Excel 提取真实 weeks/status/site 并覆盖生成器的默认值（保留真实受试者身份）
-            for (let i = 0; i < participants.length; i++) {
-              const row = dataset.rows[i];
-              if (!row) continue;
-              const p = participants[i];
-              const rawStatus = String(get(row, 'STATUS') || '').toLowerCase();
-              const statusMap: Record<string, string> = {
-                'in_progress': 'active', 'active': 'active',
-                'completed': 'completed',
-                'enrolled': 'active',
-                'screening_failure': 'active',
-                'terminated': 'withdrawn', 'withdrawn': 'withdrawn',
-              };
-              p.status = (statusMap[rawStatus] || 'active') as any;
-              const currentVisit = String(get(row, 'CURRENT_VISIT') || '').replace(/W/i, '');
-              if (currentVisit) {
-                const w = parseInt(currentVisit, 10);
-                if (Number.isFinite(w)) p.weeks = w;
-              }
-              const siteName = String(get(row, 'SITE') || '').trim();
-              if (siteName) p.site = siteName;
-            }
-            const mapped = participants.map((p) => ({
-              participantId: p.id,
-              site: typeof p.site === 'number' ? String(p.site) : p.site,
-              cohort: String(p.cohort),
-              arm: p.arm,
-              weeks: String(p.weeks),
-              status: p.status,
-              consentGapDays: String(p.consentGap),
-              adherencePct: String(p.adherence),
-              procBeforeConsent: p.procBefore ? 'true' : 'false',
-              screeningDay: String(p.screen),
-              exitWeek: p.exitWk == null ? '' : String(p.exitWk),
-            }));
-            state.sourceRows['participants'] = mapped;
-            // Generate domain sheets from enriched participants (so builder renders real charts)
-            const labs: Record<string, unknown>[] = [];
-            const aes: Record<string, unknown>[] = [];
-            const visits: Record<string, unknown>[] = [];
-            const dose: Record<string, unknown>[] = [];
-            const epro: Record<string, unknown>[] = [];
-            const pills: Record<string, unknown>[] = [];
-            const queries: Record<string, unknown>[] = [];
-            const eligibility: Record<string, unknown>[] = [];
-            for (const p of participants) {
-              for (const [key, points] of Object.entries(p.lab ?? {})) {
-                for (const point of points) {
-                  if (point.v === null) continue;
-                  labs.push({ participantId: p.id, analyte: key, week: point.wk, value: point.v });
-                }
-              }
-              for (const event of p.aes ?? []) {
-                aes.push({ participantId: p.id, week: event.wk, grade: event.grade, term: event.term, serious: event.serious ? 'yes' : 'no' });
-              }
-              for (const [week, visit] of Object.entries(p.visits ?? {})) {
-                if (visit.state === 'notdue') continue;
-                visits.push({ participantId: p.id, week, state: visit.state, deviationDays: visit.dev ?? '' });
-              }
-              for (const segment of p.doseSegs ?? []) {
-                dose.push({ participantId: p.id, fromWeek: segment.from, toWeek: segment.to, state: segment.state });
-              }
-              (p.epro ?? []).forEach((state, i) => epro.push({ participantId: p.id, weekIndex: i, state }));
-              pills.push({ participantId: p.id, dispensed: p.pills.dispensed, returned: p.pills.returned, diary: p.pills.diary });
-              queries.push({ participantId: p.id, openCount: p.queries.open, oldestDays: p.queries.oldest });
-              for (const e of p.elig ?? []) {
-                eligibility.push({ participantId: p.id, criterion: e.c, status: e.s });
-              }
-            }
-            state.sourceRows['labs'] = labs;
-            state.sourceRows['aes'] = aes;
-            state.sourceRows['visits'] = visits;
-            state.sourceRows['dose'] = dose;
-            state.sourceRows['epro'] = epro;
-            state.sourceRows['pills'] = pills;
-            state.sourceRows['queries'] = queries;
-            state.sourceRows['eligibility'] = eligibility;
-            state.warnings.push(...sheetWarnings.map((w: string) => `[Table1→participants+enriched] ${w}`));
-            provenance.push({ name: 'Table1→participants+enriched', datasetId: spec.datasetId, sourcePath: path, sourceSha256: sha256, importedAt, rows: mapped.length, columns: table1Spec.columns, warnings: sheetWarnings });
-            continue;
-          } catch (e) {
-            // fallthrough to original error
-          }
-        }
+        // 登记清单不能替代经过清洗的主表。不得把登记标识交给演示队列生成器。
         throw new VizError('PARTICIPANTS_SHEET_REQUIRED', `${spec.name} sheet missing from workbook`);
       }
       state.warnings.push(`[${spec.name}] sheet absent → domain recorded as unknown (不编造)`);
@@ -484,7 +386,6 @@ export async function importParticipantsWorkbook(path: string): Promise<Imported
   }
 
   const list = readParticipants(state);
-  // Table1 format already enriched all domains above; skip per-participant enrichment.
   applyAes(state, list);
   applyVisits(state, list);
   applyLabs(state, list);

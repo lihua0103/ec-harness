@@ -3,7 +3,7 @@
  *
  *  连接串解析与控制面 bootstrap 同序（platform-control/src/bootstrap.ts resolveKnowledgePgUrl）：
  *  显式配置 → KNOWLEDGE_PG_URL → EC_CLINICAL_PG_URL；全缺 = 显式失败（AUTHORITY_STORE_PG_REQUIRED）。
- *  装配即握手：建 authority_store_meta 并写入/校验 schema_version 与 authority_id，
+ *  绑定库只读校验 knowledge_audit_meta 中的权威身份；开发库保留 authority_store_meta 握手，
  *  保证库形态与升级判定有据可查；握手失败一律 AUTHORITY_STORE_HANDSHAKE_FAILED（带原因码），失败关闭。
  *  错误沿用包内 `new Error(CODE)` 约定。 */
 import { randomUUID } from 'node:crypto';
@@ -11,7 +11,8 @@ import { KnowledgeStore } from './store.js';
 import { PgKnowledgeStore } from './pg/index.js';
 
 /** 权威库握手元数据的 schema 版本：库内 authority_store_meta.schema_version 必须等于该值，不一致即拒绝装配。 */
-export const AUTHORITY_STORE_SCHEMA_VERSION = '1';
+import { AUTHORITY_STORE_SCHEMA_VERSION } from './pg/store/instance-org.js';
+export { AUTHORITY_STORE_SCHEMA_VERSION };
 
 export interface KnowledgeAuthorityStoreOptions {
   /** PG 连接串（部署配置 knowledgePgUrl 同位）；缺省读 KNOWLEDGE_PG_URL / EC_CLINICAL_PG_URL。 */
@@ -29,6 +30,9 @@ export function resolveKnowledgePgUrl(connectionString?: string): string | undef
  *  并保证 authority_id 存在（首次随机生成后复读）。任一步失败即抛握手错误码，不吞错。 */
 function handshakeAuthorityStore(store: PgKnowledgeStore): void {
   const conn = store.getConnection();
+  // 单机构权威库由 DBA 预装握手元数据，应用只读校验，不要求 CREATE 或元表 UPDATE。
+  // PgKnowledgeStore 在获取写者租约之前已完成该校验。
+  if (conn.instanceOrgId !== undefined) return;
   conn.execute('CREATE TABLE IF NOT EXISTS authority_store_meta(key text primary key, value text)');
   const version = conn.query("SELECT value FROM authority_store_meta WHERE key = 'schema_version'");
   if (version.length === 0) {

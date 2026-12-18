@@ -267,7 +267,7 @@ interface ProjectProfileRow {
 /** 档案版本的持久化入口：只追加新版本，旧版本保持只读；不触碰控制面 store.ts。 */
 export class ProjectProfileStore {
   constructor(private readonly db: PgConnection) {
-    applyProjectProfileSchema(db);
+    if (!db.migratedControlSchema) applyProjectProfileSchema(db);
   }
 
   /** 取某项目的最新版本；没有档案返回 undefined。 */

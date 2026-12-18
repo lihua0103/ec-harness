@@ -172,7 +172,9 @@ test('runCitationFacts：引用事实带 locator 与卡元数据，验证范围�
       { knowledgeId: env.card.knowledgeId, revision: env.card.revision, contentDigest: env.card.contentDigest },
       { knowledgeId: env.plain.knowledgeId, revision: env.plain.revision, contentDigest: env.plain.contentDigest },
     ], 'plugin:p');
-    const facts = env.service.runCitationFacts('run-cite-1');
+    assert.deepEqual(env.service.runCitationFacts('run-cite-1', { orgId: 'other' }), []);
+    assert.deepEqual(env.service.runCitationFacts('run-cite-1', { ...writeCtx, region: 'other' }), []);
+    const facts = env.service.runCitationFacts('run-cite-1', writeCtx);
     assert.equal(facts.length, 2);
     const cardFact = facts.find((fact) => fact.knowledgeId === 'k-card');
     assert.equal(cardFact.locator, `knowledge:k-card@${env.card.revision}`);

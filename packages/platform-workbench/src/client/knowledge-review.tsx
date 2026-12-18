@@ -19,6 +19,8 @@ import {
   type KnowledgeReviewRow,
 } from './knowledge-states.js'
 import { KnowledgeLensReadControl } from './knowledge-lens-result.js'
+import { isClinicalReview, reviewIdentity } from './clinical-review-state.js'
+import { t, usePreferences } from './i18n.js'
 
 /** U-05 审核面新增只读字段（服务端候选视图的可选扩展；旧行缺省不渲染）。 */
 type ReviewRowExtras = {
@@ -43,7 +45,7 @@ async function exportReviewReceipts(api: WorkbenchApi, candidateId: string): Pro
 }
 
 /** 一行候选的只读展示 + 操作者验收命令（可选）+ 验证镜头读取入口（可选，KNW-10）。
- *  镜头读取只读取该候选的结构化发现与留痕证据，不展示候选正文。 */
+ *  临床候选由具名详情组件在核对修订后提供复核入口。 */
 export function KnowledgeReviewRowItem({
   row,
   onAccept,
@@ -51,10 +53,12 @@ export function KnowledgeReviewRowItem({
 }: {
   row: KnowledgeReviewRow
   /** 操作者验收命令：只发命令到后端标准事务；缺省 = 只读，不渲染命令按钮。 */
-  onAccept?: (row: KnowledgeReviewRow) => void
+  onAccept?: (row: KnowledgeReviewRow) => void | Promise<void>
   /** 工作台 API：缺省 = 不渲染验证镜头入口（纯只读行）。 */
   api?: WorkbenchApi
 }) {
+  const { locale } = usePreferences()
+  const clinical = isClinicalReview(row)
   const view = reviewRowView(row)
   const extras = row as KnowledgeReviewRow & ReviewRowExtras
   const [exportState, setExportState] = useState<'idle' | 'working' | 'error'>('idle')
@@ -64,7 +68,7 @@ export function KnowledgeReviewRowItem({
         .join('、') || '无命中'
     : null
   return (
-    <div className="ec-wb-row" data-testid="knowledge-review-row" data-lifecycle={row.lifecycle}>
+    <div className="ec-wb-row ec-wb-review-row" data-testid="knowledge-review-row" data-lifecycle={row.lifecycle}>
       <span className="ec-wb-row-main">
         <strong>{row.candidateId}</strong>
         <small className="ec-wb-muted">
@@ -72,6 +76,14 @@ export function KnowledgeReviewRowItem({
           {row.runId ? ` · 运行 ${row.runId}` : ' · 无来源 Run'}
         </small>
         <small className="ec-wb-muted">{view.validationText}</small>
+        {clinical ? (
+          <span className="ec-wb-review-facts" data-testid="clinical-review-facts">
+            <small>{t('panel.knowledgeReview.lens.project', locale)} · {row.projectId || '—'}</small>
+            <small>{t('panel.knowledgeReview.lens.role', locale)} · {row.clinicalRoleId || '—'}</small>
+            <small>{t('panel.knowledgeReview.lens.digest', locale)} · <code>{row.contentDigest || '—'}</code></small>
+            <small>{t('panel.knowledgeReview.lens.receipt', locale)} · <code>{row.validation?.receiptDigest || '—'}</code></small>
+          </span>
+        ) : null}
         {extras.sourceCaseId ? (
           <small className="ec-wb-muted" data-testid="knowledge-review-source-case">来源个案：{extras.sourceCaseId}</small>
         ) : null}
@@ -93,7 +105,7 @@ export function KnowledgeReviewRowItem({
         {view.unverified ? <small className="ec-wb-muted">未验证：候选不进快照、对业务 Run 不可见。</small> : null}
         <small className="ec-wb-muted">验证通过不自动激活；是否可消费由受众指针发布决定。</small>
       </span>
-      {onAccept ? (
+      {!clinical && onAccept ? (
         <button
           type="button"
           className="ec-wb-btn"
@@ -121,7 +133,9 @@ export function KnowledgeReviewRowItem({
         </button>
       ) : null}
       {exportState === 'error' ? <small className="ec-wb-error-text" role="alert">回执导出失败</small> : null}
-      {api ? <KnowledgeLensReadControl api={api} row={row} /> : null}
+      {api && (!clinical || row.lifecycle !== 'ACTIVE')
+        ? <KnowledgeLensReadControl key={reviewIdentity(row)} api={api} row={row} onAccept={clinical ? onAccept : undefined} />
+        : null}
     </div>
   )
 }
@@ -135,14 +149,21 @@ export function KnowledgeReviewPanel({
 }: {
   api?: WorkbenchApi
   rows?: readonly KnowledgeReviewRow[]
-  onAccept?: (row: KnowledgeReviewRow) => void
+  onAccept?: (row: KnowledgeReviewRow) => void | Promise<void>
 }) {
+  const { locale } = usePreferences()
+  const [refresh, setRefresh] = useState(0)
+  const reload = () => {
+    setFetched(null)
+    setRefresh(value => value + 1)
+  }
   const [fetched, setFetched] = useState<readonly KnowledgeReviewRow[] | null>(providedRows ?? null)
   const [error, setError] = useState('')
   useEffect(() => {
     if (providedRows !== undefined || api === undefined) return
     let live = true
     setError('')
+    setFetched(null)
     void (async () => {
       try {
         const page = await api.knowledgeReviewCandidates()
@@ -152,7 +173,7 @@ export function KnowledgeReviewPanel({
       }
     })()
     return () => { live = false }
-  }, [api, providedRows])
+  }, [api, providedRows, refresh])
 
   const rows = providedRows ?? fetched
   const diagnosis = rows !== null ? zeroHitDiagnosis(rows) : null
@@ -160,6 +181,9 @@ export function KnowledgeReviewPanel({
     <section className="ec-wb-card" aria-labelledby="ec-wb-knowledge-review" data-testid="knowledge-review">
       <div className="ec-wb-card-head">
         <h2 id="ec-wb-knowledge-review">知识审核</h2>
+        {api && providedRows === undefined ? (
+          <button type="button" className="ec-wb-btn" onClick={reload}>{t('panel.knowledgeReview.lens.refresh', locale)}</button>
+        ) : null}
         <span className="ec-wb-badge" data-tone="warn">只读评审面</span>
       </div>
       <p className="ec-wb-muted">
@@ -177,9 +201,12 @@ export function KnowledgeReviewPanel({
           {diagnosis ? <p className="ec-wb-muted" data-testid="knowledge-review-diagnosis">{diagnosis.line}</p> : null}
           {reviewCandidateRows(rows).map((row) => (
             <KnowledgeReviewRowItem
-              key={`${row.candidateId}@${row.revision}`}
+              key={reviewIdentity(row)}
               row={row}
-              {...(onAccept ? { onAccept } : {})}
+              onAccept={onAccept && (async candidate => {
+                try { await onAccept(candidate) }
+                finally { if (providedRows === undefined) reload() }
+              })}
               {...(api ? { api } : {})}
             />
           ))}

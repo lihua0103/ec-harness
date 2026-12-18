@@ -1,3 +1,4 @@
+import { executionRoleOf } from '../execution-role.js';
 /** 控制面工作台运行数据服务（E5–E9 五个端点）。
  *
  * 只依赖注入的最小读口，不持 PlatformControlService；每个端点一个短方法，带一行契约注释。
@@ -45,13 +46,10 @@ const isKnowledgeNotFound = (error: unknown): boolean => {
   return error instanceof Error && error.message === 'KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND';
 };
 
-/** 运行事实的角色维度：优先队形步骤身份（run.context.formation.roleId，由派发步骤 Run 时冻结），
- *  其次 Run 冻结的临床角色选角里最具体的一项；都没有时不猜。与 runDiagnosis 同口径。 */
+// 与人工纠正及战绩保持同一岗位归属，冲突或多岗位不推断。
 const roleIdOfRun = (run: RunRecord): string | undefined => {
-  const formation = (run.context as { formation?: { roleId?: unknown } } | undefined)?.formation;
-  if (typeof formation?.roleId === 'string') return formation.roleId;
-  const selected = run.clinicalRoleSelection?.roles?.[0]?.id;
-  return typeof selected === 'string' ? selected : undefined;
+  const role = executionRoleOf(run);
+  return role.kind === 'bound' ? role.roleId : undefined;
 };
 
 /** 该 Run 的问题项：Run 没有归属 Work（workId 为 null）时无法给出绑定对象，跳过不猜。
@@ -153,12 +151,20 @@ export class RunDataService {
   /** E8 GET /api/runs/:id/knowledge-citations：authorize run.read → getRun → runCitationFacts → 引用响应；缺成员返回空项，不抛错。 */
   async knowledgeCitations(principal: Principal, runId: string): Promise<ReturnType<typeof knowledgeCitationsResponse>> {
     this.deps.authorize(principal, 'run.read');
-    this.deps.getRun(runId, principal);
+    const run = this.deps.getRun(runId, principal);
+    for (const key of ['orgId', 'region'] as const) {
+      if (run.knowledge?.[key] !== undefined && run.knowledge[key] !== (principal[key] ?? 'default')) {
+        throw new PlatformError('KNOWLEDGE_SCOPE_ESCALATION');
+      }
+    }
     const access = this.deps.knowledgeAccess();
     let facts: RunCitationFact[] = [];
     // 同上：runCitationFacts 是原型方法，必须经实例调用，解构后调用会丢 this 抛 TypeError。
     if (access.runCitationFacts !== undefined) {
-      facts = (await access.runCitationFacts(runId)) as unknown as RunCitationFact[];
+      facts = await access.runCitationFacts(runId, this.deps.toKnowledgePrincipal(principal));
+      if (run.knowledge?.snapshotDigest) {
+        facts = facts.filter((fact) => fact.snapshotDigest === run.knowledge?.snapshotDigest);
+      }
     }
     return knowledgeCitationsResponse(facts);
   }

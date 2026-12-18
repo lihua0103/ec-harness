@@ -1,0 +1,33 @@
+{
+  "beforeRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "build.field",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "W6",
+        "form": "LAB",
+        "field": "RESULT",
+        "condition": "TEST_DONE"
+      },
+      "action": "ALWAYS_VISIBLE"
+    }
+  ],
+  "afterRows": [
+    {
+      "key": "line1",
+      "scope": {
+        "scenario": "build.field",
+        "edc": "rave",
+        "baseline": "V2",
+        "visit": "W6",
+        "form": "LAB",
+        "field": "RESULT",
+        "condition": "TEST_DONE"
+      },
+      "action": "CONDITIONAL_DISPLAY"
+    }
+  ],
+  "reasonCode": "PROTOCOL"
+}

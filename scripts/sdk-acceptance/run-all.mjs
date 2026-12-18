@@ -1,7 +1,7 @@
 /**
  * SDK 最小接入验收套件（交付级）。
  *
- * 目标：在锁定 0.2.3-alpha.4 + sdk-minimal + 一次性 overlay 上，把平台依赖的
+ * 目标：在锁定上游 + sdk-minimal + 一次性 overlay 上，把平台依赖的
  * SDK 能力逐项真实实测：接入契约、工具执行、多轮记忆、用户提问（应答/取消）、
  * 并发会话隔离、缺失/占用恢复拒绝、崩溃接管恢复、截断语义、低层订阅排空、
  * 审批通道、事件粒度取证。每个用例独立隔离 DSH_HOME 与工作区，只使用合成数据。
@@ -13,9 +13,9 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const ROOT = 'D:/project/company/ec-clinical-dsh'
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const DSH = resolve(ROOT, 'upstream/deepseek-harness-git')
 const SUITE = resolve(ROOT, 'scripts/sdk-acceptance')
 const OUT = resolve(ROOT, '.runtime/sdk-acceptance')
@@ -28,7 +28,7 @@ mkdirSync(OUT, { recursive: true })
 const report = {
   startedAt: new Date().toISOString(),
   env: {
-    dshVersion: '0.2.3-alpha.4 (local locked source)',
+    dshVersion: JSON.parse(readFileSync(resolve(DSH, 'package.json'), 'utf8')).version,
     profile: 'sdk-minimal + one-shot overlay',
     provider: 'zai-coding-cn / glm-5.3-flash',
     credentialsConfigured: Boolean(process.env.ZAI_CODING_CN_API_KEY),

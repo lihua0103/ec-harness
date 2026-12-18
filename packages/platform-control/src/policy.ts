@@ -26,6 +26,7 @@ export type PlatformAction =
   | 'run.answer'
   | 'run.read'
   | 'run.reconcile'
+  | 'run.review.request'
   | 'run.review'
   | 'work.delivery'
   | 'delivery.read'
@@ -125,8 +126,22 @@ export interface KnowledgeTenantScope {
   orgId?: string;
   region?: string;
 }
+/** 一次取用时的受信项目岗位。只从当前目录解析，不能由业务请求提交。 */
+export interface ClinicalGrant {
+  readonly subjectId: string;
+  readonly orgId: string;
+  readonly region: string;
+  readonly projectId: string;
+  readonly clinicalRoles: readonly string[];
+  readonly source: string;
+  readonly capturedAt: string;
+  readonly expiresAt: string;
+}
 export interface PlatformPolicy {
   authorize(principal: Principal, action: PlatformAction, resource?: ResourceScope): void;
+  clinicalGrant?(principal: Principal, projectId: string): ClinicalGrant;
+  /** 仅核对历史主体是否仍属项目，绝不为其发起动作或代表其签署。 */
+  clinicalMember?(subjectId: string, projectId: string): ClinicalGrant;
   /** R2 (W2): the exact set of project ids this principal may see, or null when the policy
    *  imposes no project restriction. List, search and pagination filters apply it server-side
    *  before any page is built; a policy that omits this is probed per project via authorize. */
@@ -146,6 +161,7 @@ const operatorActions = new Set<PlatformAction>([
   'run.answer',
   'run.read',
   'run.reconcile',
+  'run.review.request',
   'run.review',
   'work.delivery',
   'delivery.read',
@@ -294,6 +310,7 @@ const roleActions: Record<PlatformRole, Set<PlatformAction>> = {
   supply: new Set<PlatformAction>([...roleReadBase, 'audit.read']),
   pilot: new Set<PlatformAction>([
     ...roleReadBase,
+    'run.review.request',
     'run.create',
     'run.input',
     'run.answer',
@@ -302,6 +319,7 @@ const roleActions: Record<PlatformRole, Set<PlatformAction>> = {
   ]),
   employee: new Set<PlatformAction>([
     ...roleReadBase,
+    'run.review.request',
     'run.create',
     'run.input',
     'run.answer',

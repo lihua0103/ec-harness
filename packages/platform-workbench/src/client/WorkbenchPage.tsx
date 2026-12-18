@@ -1,3 +1,4 @@
+import { storageDescription } from '../view-models/storage-description.js'
 import { restoreFailureAction } from './host-hardening.js'
 import { clearInvalidView } from './view-state.js'
 import { RunEvents } from './run-events.js'
@@ -4774,7 +4775,7 @@ function SettingsPage({ api, data, onReload }: {
           {/* H03-04 审核面（W 泳道）：知识候选 / 回执 / 运行证据只读评审。候选存在性计数只在本
               评审面出现；普通业务 Run 视图零候选命中、零计数泄露。操作者验收只发命令（后端标准
               事务），不提供模型可自批的激活入口。 */}
-          <KnowledgeReviewPanel api={api} onAccept={(row) => void acceptReviewCandidate(row)} />
+          <KnowledgeReviewPanel api={api} onAccept={acceptReviewCandidate} />
           <ModelDefaultPanel api={api} catalog={catalog} preference={data.models?.preference} onReload={onReload} />
           <ModelRouteEditor api={api} onSaved={onReload} />
           <section className="ec-wb-card" aria-labelledby="ec-wb-model-catalog">
@@ -4828,13 +4829,13 @@ function SettingsPage({ api, data, onReload }: {
                   <dt>控制面数据库</dt>
                   <dd><span className="ec-wb-expert-only">{data.storage.controlStorePath}</span></dd>
                   <dt>备份覆盖</dt>
-                  <dd>控制面 SQLite ✓ · 已封存成果 ✓ · 知识库 ✗ · 原生会话目录 ✗</dd>
+                  <dd>{storageDescription(data.storage)}</dd>
                   <dt>恢复限制标记</dt>
                   <dd>{data.storage.recoveryRestrictionMarkers ? '已持久化' : '未持久化：恢复操作不携带限制标记，靠备份清单与摘要核对把关'}</dd>
                 </dl>
               )
               : <p className="ec-wb-muted">控制面未上报存储拓扑（旧版本接口），备份覆盖范围请以运维文档为准。</p>}
-            <p className="ec-wb-muted">备份不覆盖知识库与原生 DSH 会话目录——这两个缺口是事实，不是提醒。恢复前必须核对备份清单摘要，摘要不符的备份不得用于恢复。</p>
+            <p className="ec-wb-muted">覆盖范围仅对应所示备份。恢复前请重新核对清单摘要及恢复演练结果。</p>
           </section>
           <section className="ec-wb-card" aria-labelledby="ec-wb-quotas">
             <div className="ec-wb-card-head"><h2 id="ec-wb-quotas">预算与配额</h2></div>

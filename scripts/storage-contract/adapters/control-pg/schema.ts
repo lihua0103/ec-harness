@@ -8,7 +8,7 @@
  *    PLATFORM_STORE_IDENTITY_MISMATCH，与 SQLite assertStoreIdentity 同语义。 */
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { createFixtureDatabase } from '../../../../packages/platform-control/tests/pg-fixture.ts';
+import { allocatePhysicalFixture } from './pg-fixture.ts';
 import { join } from 'node:path';
 import {
   PACKAGE_ROOT,
@@ -51,11 +51,10 @@ const applyLadder = (conn: ReturnType<typeof openDb>): void => {
 };
 
 /** 真正空库（不克隆模板）：库名带随机段（同名碰撞概率可忽略，建库前不做任何防御性删库语句），
- *  万一撞名 CREATE 失败由 runProbe 原样报 ERROR；建库与延迟删库记账走统一入口 createFixtureDatabase。 */
+ *  万一撞名 CREATE 失败由 runProbe 原样报 ERROR；物理库名与回收由独立夹具处理。 */
 const createEmptyDb = (label: string): string => {
   const name = `ecctlx_${label}_${process.pid}_${randomBytes(4).toString('hex')}_empty`.toLowerCase();
-  createFixtureDatabase({ prefix: 'stgempty', name });
-  return name;
+  return allocatePhysicalFixture('stgempty', name);
 };
 
 /** CTL-SCH-01：空库一次建到最新，store_identity.schema_version 等于 CONTROL_SCHEMA_VERSION。 */

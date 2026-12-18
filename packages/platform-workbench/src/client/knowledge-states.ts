@@ -184,6 +184,8 @@ export interface KnowledgeReviewRow {
   /** 来源插件 / 项目；历史记录可能未携带。 */
   pluginId?: string
   projectId?: string
+  clinicalRoleId?: string
+  contentDigest?: string
   /** 运行证据：候选来源 / 验证关联的 Run。 */
   runId?: string
   /** 技术验证回执结局；缺省 = 未验证。 */
@@ -193,6 +195,8 @@ export interface KnowledgeReviewRow {
     requestId?: string
     /** 回执摘要。 */
     receiptDigest?: string
+    candidateDigest?: string
+    expiresAt?: string
   }
 }
 

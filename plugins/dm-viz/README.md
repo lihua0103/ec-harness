@@ -57,6 +57,7 @@
 | `DM_VIZ_ECHARTS` | ECharts 构建文件，仅条件测试用 |
 
 比对只覆盖语义字段：系列数量与类型、系列名、数据值（1e-6 容差）、类目轴朝向与类目值、显式配色。
+逐根核对横纵类目轴、顺序、系列绑定和热力图的二维业务键。标签缺失或重复、点越界及重复坐标均记差异。
 ECharts 默认主题色视为"设计稿未配色"，不判差异；布局细节（grid、legend 位置）不参与比对。
 
 
@@ -199,3 +200,17 @@ node node_modules/tsx/dist/cli.mjs scripts/p1-artifact.ts
 
 生成 `.runtime/dsh-home/dm-viz/p1-page.html` 与验收记录后，用任意浏览器打开，或对离线版
 （内联 ECharts）执行无头截图并统计 `<canvas>` 数量。2026-11-14 实测：12 个画布 542×323、0 空白。
+
+## 生产发布目标和失败处理
+
+部署管理员在受信服务环境中绑定一个研究环境。凭据仍从受管的 `RBQM_USER` 和 `RBQM_PASSWORD` 读取。三个工具参数必须与部署值逐字一致，调用方不能改变发布目的地。缺少任一目标值、目标不匹配或生产地址不是 HTTPS 时，工具在登录前返回 `RBQM_TARGET_DENIED`。
+
+| 部署变量 | 对应参数 | 约束 |
+|---|---|---|
+| `DM_VIZ_RBQM_API_BASE` | `apiBase` | 固定 HTTPS API 根地址，可含路径前缀 |
+| `DM_VIZ_RBQM_UPLOAD_BASE` | `uploadBase` | 固定 HTTPS 文件服务根地址 |
+| `DM_VIZ_RBQM_ENV_ID` | `envId` | 已获准的目标研究环境标识 |
+
+地址不含用户信息、查询或片段。所有请求禁止跟随重定向。非生产回环演练可用 `http://127.0.0.1` 和测试端口。管理不同研究环境时应使用各自的受控配置。
+
+只要任一图项失败，工具返回 `ok=false` 和 `RBQM_APPLY_FAILED`，并报告已应用数、失败数及逐项状态。此时 `layoutSaved=false`，未发送布局保存请求。布局保存请求自身异常时 `layoutSaved=null`，需回读远端确认。已经创建的数据集、图表类型或配置可能保留，重试前须逐项核对。

@@ -155,7 +155,10 @@ export function buildFieldDictionary(grids) {
   const byLabel = new Map();
   const byForm = new Map();
   const fieldOids = new Set();
-  const dict = { byLabel, byForm, fieldOids };
+  const byFormLabel = new Map();
+  const dict = { byLabel, byForm, byFormLabel, fieldOids };
+  // A collision stays ambiguous even if later rows repeat one of its values.
+  const putUnique = (map, key, value) => map.set(key, map.has(key) && map.get(key) !== value ? null : value);
   const fecSheet = [...grids.keys()].find((n) => pageOfSheet(n) === 'FieldEditChecks');
   if (!fecSheet) return dict;
   const grid = grids.get(fecSheet);
@@ -177,10 +180,12 @@ export function buildFieldDictionary(grids) {
     const formName = at(formNameCol);
     const preText = at(preTextCol);
     if (formOid) fieldOids.add(`${formOid}.${fieldOid}`.toLowerCase());
-    if (formOid && formName) byForm.set(formName.toLowerCase(), formOid);
+    const formKey = (formOid || formName).toLowerCase();
+    if (formOid && formName) putUnique(byForm, formName.toLowerCase(), formKey);
     if (preText) {
-      byLabel.set(preText.toLowerCase(), fieldOid);
-      if (formName) byLabel.set(`${formName}.${preText}`.toLowerCase(), formOid ? `${formOid}.${fieldOid}` : fieldOid);
+      const label = preText.toLowerCase();
+      putUnique(byLabel, label, fieldOid.toLowerCase());
+      if (formKey) putUnique(byFormLabel, keyOf([formKey, label]), fieldOid.toLowerCase());
     }
   }
   return dict;
@@ -196,22 +201,20 @@ function stripOidAnnotation(value, dict) {
 }
 
 /** 目标字段归一：交付侧中文标签/表单名 → OID；生成侧已是 OID 时统一小写。 */
-function normalizeTarget(value, dict) {
-  const raw = norm(stripOidAnnotation(value, dict));
-  if (!raw) return '';
-  const key = raw.toLowerCase();
-  if (!dict) return key.replace(/\s+/g, '');
-  if (dict.byLabel.has(key)) return String(dict.byLabel.get(key)).replace(/\s+/g, '').toLowerCase();
+function normalizeTarget(value, dict, separateForm = '') {
+  const raw = norm(stripOidAnnotation(value, dict)).toLowerCase();
+  if (!raw || !dict) return raw.replace(/\s+/g, '');
   const dot = raw.indexOf('.');
-  if (dot > 0) {
-    const form = raw.slice(0, dot).trim();
-    const field = raw.slice(dot + 1).trim();
-    const formOid = dict.byForm.get(form.toLowerCase());
-    const fieldOid = dict.byLabel.get(field.toLowerCase());
-    if (formOid && fieldOid) return `${formOid}.${fieldOid}`.replace(/\s+/g, '').toLowerCase();
-    if (fieldOid) return String(fieldOid).replace(/\s+/g, '').toLowerCase();
-  }
-  return key.replace(/\s+/g, '');
+  const inline = dot > 0 ? raw.slice(0, dot).trim() : '';
+  const field = dot > 0 ? raw.slice(dot + 1).trim() : raw;
+  const inlineForm = dict.byForm.get(inline) ?? inline;
+  if (inline && dict.byForm.get(inline) === null) return null;
+  if (inlineForm && separateForm && inlineForm !== separateForm) return null;
+  const form = inlineForm || separateForm;
+  const scoped = form ? dict.byFormLabel?.get(keyOf([form, field])) : dict.byLabel.get(field);
+  if (scoped === null) return null;
+  const target = scoped ?? field;
+  return (inlineForm && !separateForm ? inlineForm + '.' + target : target).replace(/\s+/g, '');
 }
 
 const keyOf = (values) => sha256(JSON.stringify(values));
@@ -241,25 +244,32 @@ export function extractRules(grid, page, dict) {
   const domainCol = findCol([/^crf\s*page/i, /^domain/i]);
   const queryTypeCol = findCol([/^query\s*type/i]);
   const typeCol = findCol([/^type$/i]);
+  const visitCol = findCol([/^visits?(?:\(s\))?(?:\s+applied\s+to|\s+oid)?$/i, /^访视(?:名称|编号)?$/]);
+  const requiredCol = findCol([/^(?:is\s*)?(?:required|mandatory)$/i, /^(是否)?必填(?:项)?$/]);
   const rows = [];
   for (let r = 1; r < grid.length; r++) {
     const cells = grid[r] ?? [];
     const at = (i) => (i >= 0 ? norm(cells[i]) : '');
     const id = at(headerIdx.id);
-    let target = normalizeTarget(at(page === 'FieldEditChecks' && fieldOidCol >= 0 ? fieldOidCol : headerIdx.target), dict);
+    const targetLabel = at(page === 'FieldEditChecks' && fieldOidCol >= 0 ? fieldOidCol : headerIdx.target);
     const logic = headerIdx.logic >= 0 ? String(cells[headerIdx.logic] ?? '') : '';
     const desc = at(descCol);
     const formLabel = at(formOidCol) || at(formCol);
     const form = (dict?.byForm?.get(formLabel.toLowerCase()) ?? formLabel).toLowerCase();
     const domainLabel = at(domainCol);
     const domain = (dict?.byForm?.get(domainLabel.toLowerCase()) ?? domainLabel).toLowerCase();
+    const scope = page === 'Dynamic' ? domain : form;
+    let target = normalizeTarget(targetLabel, dict, scope);
+    const ambiguous = target === null || dict?.byForm?.get((page === 'Dynamic' ? domainLabel : formLabel).toLowerCase()) === null;
+    const visit = at(visitCol).toLowerCase();
+    const required = at(requiredCol).toLowerCase();
     const queryType = at(queryTypeCol).toLowerCase();
     const type = at(typeCol).toLowerCase();
     // 字段级页按 FormOID.FieldOID 归一键；Dynamic 按 域/页名.字段 归一键（跨表单同名字段不串）。
     if (page === 'FieldEditChecks' && form && target && !target.includes('.')) target = `${form}.${target}`.toLowerCase();
     if (page === 'Dynamic' && domain && target && !target.includes('.')) target = `${domain}.${target}`.toLowerCase();
     // 空行/说明行不计（无编号且无逻辑且无描述）。
-    if (!id && !logic && !desc && !target) continue;
+    if (!id && !logic && !desc && !targetLabel) continue;
     // 语义键不带 Unique ID：交付件编号由 DBD 事后分配（含空/NA/一格里多个编号），
     // 编号不同不代表核查语义不同；按 表单/域名/字段/类型 对齐才是业务覆盖口径。
     // 结构键只记录业务身份；文本完整性参与内容对账。
@@ -275,6 +285,7 @@ export function extractRules(grid, page, dict) {
       row: r + 1,
       id,
       key: keyOf(semantic),
+      ambiguous, visit, required,
       textPresent: hasLogic || Boolean(desc),
       entityKey: keyOf(page === 'EditChecks' || page === 'Dynamic' ? semantic.slice(0, 2) : semantic),
       logicKey: hasLogic && (page === 'EditChecks' || page === 'Dynamic') ? sha256(normalizeLogic(logic)) : null,
@@ -287,9 +298,10 @@ const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 export function comparePage(page, baselineRules, generatedRules) {
   // 同一覆盖键内先对齐可机械核对的条件，多重集保留每条规则的计数。
-  const exactKey = (rule) => JSON.stringify([rule.key, rule.textPresent, rule.logicKey]);
+  const exactKey = (rule) => JSON.stringify([rule.key, rule.textPresent, rule.logicKey, rule.visit, rule.required]);
   const generatedByCondition = new Map();
   for (const [index, rule] of generatedRules.entries()) {
+    if (rule.ambiguous) continue;
     const key = exactKey(rule);
     const group = generatedByCondition.get(key) ?? [];
     group.push(index);
@@ -298,14 +310,14 @@ export function comparePage(page, baselineRules, generatedRules) {
   const used = new Set();
   const unmatchedBaseline = [];
   for (const rule of baselineRules) {
-    const counterpart = generatedByCondition.get(exactKey(rule))?.pop();
+    const counterpart = rule.ambiguous ? undefined : generatedByCondition.get(exactKey(rule))?.pop();
     if (counterpart !== undefined) used.add(counterpart);
     else unmatchedBaseline.push(rule);
   }
   const matched = used.size;
   const unmatchedGenerated = generatedRules.filter((_, index) => !used.has(index));
   const baselineKeys = new Set(baselineRules.map((rule) => rule.key));
-  const generatedKeys = new Set(generatedRules.map((rule) => rule.key));
+  const generatedKeys = new Set(generatedRules.filter(rule => !rule.ambiguous).map((rule) => rule.key));
   const covered = [...baselineKeys].filter((key) => generatedKeys.has(key)).length;
   const coverage = {
     baseline: baselineKeys.size,
@@ -316,19 +328,24 @@ export function comparePage(page, baselineRules, generatedRules) {
   };
   const otherKeys = (rules) => ({
     structural: new Set(rules.map((rule) => rule.key)),
+    visit: new Set(rules.map(rule => JSON.stringify([rule.key, rule.visit]))),
+    required: new Set(rules.map(rule => JSON.stringify([rule.key, rule.required]))),
     text: new Set(rules.map((rule) => JSON.stringify([rule.key, rule.textPresent]))),
     entities: new Set(rules.map((rule) => rule.entityKey)),
   });
   const explain = (rules, other, direction) => rules.map((rule) => ({
     row: rule.row,
     keyHash: rule.key.slice(0, 12),
-    dimension: other.structural.has(rule.key)
+    dimension: rule.ambiguous ? 'AMBIGUOUS_TARGET'
+      : other.structural.has(rule.key) && !other.visit.has(JSON.stringify([rule.key, rule.visit])) ? 'VISIT_MISMATCH'
+      : other.structural.has(rule.key) && !other.required.has(JSON.stringify([rule.key, rule.required])) ? 'REQUIRED_MISMATCH'
+      : other.structural.has(rule.key)
       ? other.text.has(JSON.stringify([rule.key, rule.textPresent])) ? 'CONDITION_OR_MULTIPLICITY' : 'REQUIRED_TEXT'
       : other.entities.has(rule.entityKey) ? 'TYPE_MISMATCH' : direction,
   }));
   const baselineMissing = explain(unmatchedBaseline, otherKeys(generatedRules), 'COVERAGE_MISSING');
   const extra = explain(unmatchedGenerated, otherKeys(baselineRules), 'COVERAGE_EXTRA');
-  const dimensions = { COVERAGE_MISSING: 0, COVERAGE_EXTRA: 0, TYPE_MISMATCH: 0, REQUIRED_TEXT: 0, CONDITION_OR_MULTIPLICITY: 0 };
+  const dimensions = { AMBIGUOUS_TARGET: 0, VISIT_MISMATCH: 0, REQUIRED_MISMATCH: 0, COVERAGE_MISSING: 0, COVERAGE_EXTRA: 0, TYPE_MISMATCH: 0, REQUIRED_TEXT: 0, CONDITION_OR_MULTIPLICITY: 0 };
   for (const { dimension } of [...baselineMissing, ...extra]) dimensions[dimension]++;
   const union = baselineRules.length + generatedRules.length - matched;
   const matchRate = union > 0 ? matched / union : null;

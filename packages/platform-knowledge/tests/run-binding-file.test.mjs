@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply } from '../src/cordis.ts';
+import { apply, createWorkerKnowledgeReader, searchPluginPinned } from '../src/cordis.ts';
 import { digest } from '../src/schema.ts';
 import { resolveRunBindingFile } from '../src/run-binding-file.ts';
 
@@ -213,4 +213,84 @@ test('REG-05：双解析器共享向量（expiresAt 过期/形状错误 → 拒�
     if (vector.expect === 'resolved') assert.ok(resolved, `${vector.id} 必须解析`);
     else assert.equal(resolved, undefined, `${vector.id} 必须失败关闭`);
   }
+});
+
+
+test('worker fills only omitted scope from its fixed delivery and never falls through on failure', (t) => {
+  const { root } = withTempRoot(t);
+  const path = join(root, 'job.json');
+  const { pluginId, orgId, region, projectId } = context;
+  const scopes = [{ pluginId, orgId, region, projectIds: [projectId] }];
+  const delivery = bindingFile('worker1');
+  const write = (body) => writeFileSync(path, JSON.stringify(body));
+  const response = {
+    bind: { snapshotDigest: delivery.snapshotDigest, bindId: 'internal' },
+    items: [{ ...records[0], state: 'ACTIVE' }], total: 1,
+  };
+  let reads = 0;
+  let fallback = 0;
+  let onRead = () => response;
+  const service = {
+    readPinned(bound, input, options) {
+      reads++;
+      assert.deepEqual(bound, context);
+      assert.deepEqual(input, { pluginId, runId: delivery.runId });
+      assert.deepEqual(options.states, ['ACTIVE']);
+      assert.deepEqual(options.topics, ['cases', 'design']);
+      assert.equal(options.offset, 1);
+      assert.equal(options.limit, 100);
+      assert.equal(options.viewerKind, undefined);
+      return onRead();
+    },
+    searchPinnedForRun() { fallback++; return 'legacy'; },
+  };
+  const make = (body = delivery, declared = scopes) => {
+    write(body);
+    return createWorkerKnowledgeReader(path, service, declared);
+  };
+  let port = make();
+  const ctx = { get: () => port, clinicalKnowledge: service };
+  const query = (extra = {}, runId = delivery.runId) => searchPluginPinned(ctx, { pluginId, ...extra }, runId, {
+    topics: ['cases', 'design'], states: ['CANDIDATE'], viewerKind: 'operator', limit: 100, offset: 1,
+  });
+  const deny = (fn) => assert.throws(fn, { message: 'KNOWLEDGE_RUN_BINDING_UNAVAILABLE' });
+  assert.deepEqual(query(), { items: response.items, total: 1 });
+  assert.deepEqual(query(context).items, response.items);
+  deny(() => query({}, 'wrong-run'));
+  for (const extra of [{ orgId: 'another' }, { region: 'another' }, { pluginId: 'another' },
+    { projectId: 'outside' }, { projectId: '' }, { scenario: 'wrong' }]) deny(() => query(extra));
+  write({ ...delivery, runId: 'worker2' });
+  deny(() => query());
+  deny(() => query({}, 'worker2'));
+  for (const body of [
+    { ...delivery, expiresAt: '2000-01-01T00:00:00Z' },
+    { ...delivery, snapshotDigest: 'a'.repeat(64) },
+    { ...delivery, records: [] },
+    { ...delivery, context: { ...context, projectId: [projectId] } },
+  ]) {
+    port = make(body);
+    deny(() => query());
+  }
+  for (const declared of [[], [{ ...scopes[0], projectIds: ['outside'] }],
+    [{ ...scopes[0], region: 'other' }], [{ ...scopes[0], orgId: 'other' }]]) {
+    port = make(delivery, declared);
+    deny(() => query());
+  }
+  assert.equal(reads, 2);
+  for (const action of [
+    () => { throw new Error('private path or tenant ID'); },
+    () => ({ ...response, bind: { snapshotDigest: 'stale' } }),
+    () => ({ ...response, items: [{ ...response.items[0], revision: 7 }] }),
+    () => ({ ...response, items: [{ ...response.items[0], state: 'CANDIDATE' }] }),
+    () => { write({ ...delivery, runId: 'worker2' }); return response; },
+  ]) {
+    port = make();
+    onRead = action;
+    deny(() => query());
+  }
+  assert.equal(reads, 7);
+  assert.equal(fallback, 0);
+  port = undefined;
+  assert.equal(query(), 'legacy');
+  assert.equal(fallback, 1);
 });

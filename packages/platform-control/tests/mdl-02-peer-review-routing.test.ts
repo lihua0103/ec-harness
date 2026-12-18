@@ -38,6 +38,14 @@ const setup = async (): Promise<Ctx> => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-mdl-02-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), recordingExecutor);
   service.registerApp(draft(), operator);
+  service.registerModelCatalog({
+    catalogId: 'deployment.default', runtimeBundleDigest: 'b'.repeat(64), defaultSelectionId: 'model-a',
+    entries: ['model-a', 'model-b'].map(selectionId => ({
+      selectionId, model: selectionId, provider: 'provider-demo', displayName: selectionId,
+      adapter: 'dsh-llm-demo', enabled: true, verification: 'provider-declared',
+    })),
+  }, operator);
+  service.setModelPreference('model-a', operator);
   service.setDefaultRelease('listing', '1.0.0', { expectedRevision: null }, operator);
   const work = service.createWork(
     { projectId: 'SYN-MDL-02', appId: 'listing', appVersion: '1.0.0', title: '复核模型路由' },
@@ -103,6 +111,9 @@ test('MDL-02: 复核派发按路由取异族模型，并把路由事实写进审
     assert.equal(details.routed, true);
     assert.equal(details.writerModelId, 'model-a');
     assert.equal(details.reviewerModelId, 'model-b');
+    const frozen = ctx.service.getRun(spec.runId, operator).model;
+    assert.equal(frozen?.selectionId, details.reviewerModelId);
+    assert.equal(frozen?.selectionSource, 'explicit');
     assert.equal(details.sameFamilyReview, false);
   } finally {
     await teardown(ctx);
@@ -168,6 +179,20 @@ test('MDL-02: 未配复核模型时退回写作族并标同族审阅；写作角
     };
     assert.equal(unresolved.routed, false);
     assert.equal(unresolved.reason, 'WRITER_MODEL_UNCONFIGURED');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('MDL-02: 复核路由在模型目录中缺失时拒绝，不回退写作者偏好，不留成功审计', async () => {
+  const ctx = await setup();
+  try {
+    ctx.service.setRoleModelRouting({ roleId: 'role.producer', modelId: 'model-a', family: 'family-a' }, operator);
+    ctx.service.setRoleModelRouting({ roleId: 'clinical.qc', modelId: 'model-missing', family: 'family-b' }, operator);
+    await assert.rejects(() => ctx.service.createPeerReviewRun(ctx.workId, {
+      sourceRunId: ctx.sourceRunId, reviewerRoleId: 'clinical.qc', writingRoleIds: ['role.producer'], visibleInputs: [],
+    }, operator), isPlatformError('MODEL_SELECTION_UNKNOWN'));
+    assert.equal(routedRows(ctx.service).length, 0);
   } finally {
     await teardown(ctx);
   }

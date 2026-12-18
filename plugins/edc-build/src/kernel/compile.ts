@@ -8,7 +8,7 @@
  *  structural（对账专用）：只编结构层（表单/字段/码表/矩阵＋裁决与 op），不涉及逻辑层、不应用规范——
  *  对账不得经过任何会丢逻辑的路径（G3）。
  *  date 契约 yyyy-mm-dd：提供但不合契约抛 DRAFT_META_INVALID；未提供则 DraftName 留空并记 notes（不造数）。 */
-import { assertNewOid, emptyDraftMeta, type BuildSpec, type FormSpec, type LogicMode, type MatrixSpec } from '../model/build-spec.js';
+import { assertMatrixIdentity, matrixGridPresent, assertNewOid, emptyDraftMeta, type BuildSpec, type FormSpec, type LogicMode, type MatrixSpec } from '../model/build-spec.js';
 import type { MatrixRow } from '../model/matrix.js';
 import { normalizeRulings, type RowRuling, type RulingKind } from '../model/rulings.js';
 import { applyRulingOps, droppedRows } from './ops.js';
@@ -156,15 +156,26 @@ export function compile(rows: readonly MatrixRow[], rulingsInput: unknown, refer
   // 一.1/一.2（参考库权威）：Folders 与矩阵网格逐行逐列照搬参考库，禁止从访视列名造任何 OID。
   // 无参考库时（纯合成路径）才从访视名合成文件夹（folderOidOf，受 K7 幂等约束）。
   if (reference) {
+    assertMatrixIdentity(reference.matrices);
+    const referenceForms = new Set(reference.forms.map(form => form.oid));
+    // 草稿只允许 K5 从有首夹的 ALL_CRF 重建 U_CRF。先判缺网格，再判访视映射。
+    const canRebuildUnique = !structural && input.logicMode === 'draft' && input.edcFamily === 'rave'
+      && (!input.conventionsOnly || input.conventionsOnly.includes('two-matrices'))
+      && reference.matrices.some(m => isAllMatrix(m) && matrixGridPresent(m, referenceForms) && m.grid?.header[1]?.trim());
+    for (const matrix of reference.matrices) {
+      if (matrixGridPresent(matrix, referenceForms)) continue;
+      if (!canRebuildUnique || matrix.oid.toUpperCase().replace(/[^A-Z0-9]/g, '') !== 'UCRF') {
+        throw new EdcBuildError('MATRIX_GRID_MISMATCH', `参考库矩阵缺少网格：${matrix.oid}`);
+      }
+      notes.push(`K5: ${matrix.oid} 缺少网格，草稿按 ALL_CRF 首夹重建`);
+    }
     spec.folders = reference.folders.map((folder) => ({ ...folder }));
     if (reference.folderRows?.length) spec.folderRows = reference.folderRows.map((row) => [...row]);
     const compiledForms = new Set(spec.forms.map((form) => form.oid));
     const grids: MatrixSpec[] = []; // 参考库网格逐份拷贝（一.2）
     for (const matrix of reference.matrices) {
-      if (!matrix.grid) {
-        notes.push(`Matrix ${matrix.oid} skipped (declared without grid in reference)`);
-        continue;
-      }
+      // 唯一获准重建的空网格交给 K5，不参与已有表单覆盖判定。
+      if (!matrix.grid || !matrixGridPresent(matrix, referenceForms)) continue;
       const kept = matrix.grid.rows.filter((row) => compiledForms.has(trimValue(row[0])));
       if (kept.length < matrix.grid.rows.length) {
         notes.push(`Grid ${matrix.oid}: ${matrix.grid.rows.length - kept.length} rows removed (forms dropped or not in build)`);
@@ -230,6 +241,15 @@ export function compile(rows: readonly MatrixRow[], rulingsInput: unknown, refer
     }
     if (marksMismatch > 0) notes.push(`Matrix 标记与参考库网格不同的表单数: ${marksMismatch}（以参考库为准）`);
     if (unmappedVisits > 0) notes.push(`unmapped visits: ${unmappedVisits}`);
+    // 过滤掉未纳入本版的表单以后再判一次，避免生成只有表头的空壳矩阵。
+    for (const grid of grids) {
+      if (!grid.grid || matrixGridPresent(grid, compiledForms)) continue;
+      if (canRebuildUnique && grid.oid.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'UCRF') {
+        notes.push(`K5: ${grid.oid} 缺少本版表单，草稿按 ALL_CRF 首夹重建`);
+        continue;
+      }
+      throw new EdcBuildError('MATRIX_GRID_MISMATCH', `矩阵没有本版表单或有效夹列：${grid.oid}`);
+    }
     spec.matrices = grids;
   } else {
     const takenFolders = new Set<string>();

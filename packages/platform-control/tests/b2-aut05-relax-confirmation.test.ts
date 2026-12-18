@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor, type RunLaunch } from '../src/service.js';
 import type { Principal } from '../src/policy.js';
 import { decisionPolicyRulePut } from '../src/autonomy/decision-policy.js';
-import { draft } from './helpers.js';
+import { TrackRecordLedger } from '../src/autonomy/track-record-ledger.js';
+import { reviewDeliverableDigest, type RunRecord } from '../src/store.js';
 
 const operator: Principal = { actorId: 'session:aut05', kind: 'operator' };
 
@@ -62,14 +63,38 @@ const setup = async () => {
   return { root, service };
 };
 
+/** 完成数只表示执行成功。正向样本需同时存在本岗成功 Run、已封存交付物、相符独立审批。 */
+function approvedSamples(service: PlatformControlService, root: string): void {
+  const store = service.getStorePort();
+  const ledger = new TrackRecordLedger(join(root, 'track-records.json'));
+  const at = '2026-01-02T00:00:00.000Z';
+  for (let index = 0; index < 20; index++) {
+    const runId = 'approved-' + index;
+    const digest = 'a'.repeat(64);
+    const file = { name: 'rules.xlsx', bytes: 5, digest };
+    store.runInsert({
+      runId, workId: null, dispatchedThrough: 0, result: null, appId: 'synthetic', appVersion: '1',
+      releaseDigest: digest, planDigest: digest, snapshot: { state: 'SUCCEEDED', revision: 1 },
+      inputDigest: digest, input: {}, createdAt: at, updatedAt: at,
+      scenario: { id: 'scn.aut05', match: 'declared', formation: 'single-direct' },
+      clinicalRoleSelection: { roles: [{ id: 'role.aut05', version: '1' }] },
+    } as unknown as RunRecord);
+    store.artifactInsert(runId, { ...file, createdAt: at, sealedPath: 'sealed/' + runId, sealedAt: at });
+    const manifest = { runId, artifacts: [file] };
+    store.reviewInsert({
+      reviewId: 'review-' + index, runId, state: 'APPROVED', requestedBy: 'user:author', reviewer: 'user:qc',
+      deliverable: { manifestDigest: reviewDeliverableDigest(manifest), manifest },
+      revision: 2, createdAt: at, updatedAt: at,
+    });
+    ledger.record({ roleId: 'role.aut05', scenarioId: 'scn.aut05', kind: 'COMPLETED', source: 'CONTROL_PLANE' },
+      'completed:' + runId);
+  }
+}
+
 test('AUT-05: 首次放宽开待确认决定包，同一对岗位×场景×动作幂等复用', async () => {
   const { root, service } = await setup();
   try {
-    for (let index = 0; index < 20; index++) {
-      service.recordTrackOutcome({
-        roleId: 'role.aut05', scenarioId: 'scn.aut05', kind: 'COMPLETED', source: 'CONTROL_PLANE',
-      });
-    }
+    approvedSamples(service, root);
     const first = service.requestAutonomyRelaxation({
       roleId: 'role.aut05', scenarioId: 'scn.aut05', action: 'other', tenantCap: 'A3', thresholds,
     }, operator);
@@ -93,11 +118,7 @@ test('AUT-05: 首次放宽开待确认决定包，同一对岗位×场景×动�
 test('AUT-05: 包裁决通过后再次申请返回 CONFIRMED 并留确认审计', async () => {
   const { root, service } = await setup();
   try {
-    for (let index = 0; index < 20; index++) {
-      service.recordTrackOutcome({
-        roleId: 'role.aut05', scenarioId: 'scn.aut05', kind: 'COMPLETED', source: 'CONTROL_PLANE',
-      });
-    }
+    approvedSamples(service, root);
     const pending = service.requestAutonomyRelaxation({
       roleId: 'role.aut05', scenarioId: 'scn.aut05', action: 'other', tenantCap: 'A3', thresholds,
     }, operator);

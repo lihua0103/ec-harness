@@ -103,7 +103,7 @@ const intentEnsuredConnections = new WeakSet<PgConnection>();
 
 /** 按需补齐租户意图列与两把唯一索引；同一连接只执行一次，重复调用零开销。 */
 export function ensureRunCommandIntentColumns(db: PgConnection): void {
-  if (intentEnsuredConnections.has(db)) return;
+  if (db.migratedControlSchema || intentEnsuredConnections.has(db)) return;
   db.exec(RUN_COMMAND_INTENT_DDL);
   intentEnsuredConnections.add(db);
 }
@@ -313,7 +313,7 @@ export type IdempotencyVerdict =
 /** PLT-13 的 UNKNOWN 审计落点（导出给 command-queue 复用同一张表与同一种写法）：幂等性不可证
  *  且发件箱行插不进来（幂等键已被既有行占用）时，审计行按 message_id 覆盖式登记。 */
 export function recordCommandUnknown(db: PgConnection, record: RunCommandRecord, reason: string): void {
-  db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
+  if (!db.migratedControlSchema) db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
   db.prepare(
     'INSERT INTO command_outbox_idempotency_unknowns(message_id, idempotency_key, reason, recorded_at) VALUES(?,?,?,?)'
     + ' ON CONFLICT (message_id) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key, reason=EXCLUDED.reason, recorded_at=EXCLUDED.recorded_at',
@@ -344,7 +344,7 @@ export function runCommandEnqueueChecked(db: PgConnection, record: RunCommandRec
 export function runCommandUnknowns(db: PgConnection, idempotencyKey: string): Array<{
   messageId: string; idempotencyKey: string; reason: string; recordedAt: string;
 }> {
-  db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
+  if (!db.migratedControlSchema) db.exec(COMMAND_OUTBOX_IDEMPOTENCY_UNKNOWNS_DDL);
   const rows = db
     .prepare('SELECT * FROM command_outbox_idempotency_unknowns WHERE idempotency_key=? ORDER BY recorded_at')
     .all(idempotencyKey);

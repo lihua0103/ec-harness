@@ -35,6 +35,14 @@ export function deferDatabaseDrop(database: string, append: typeof appendFileSyn
   }
 }
 
+/** 本地合成演练（LOCAL_SYNTHETIC_ONLY）的物理库建库动作：没有隔离器本轮标志，统一建库入口
+ *  会拒绝，由调用方注入 psql 执行器在演练管理库上建库并 deferDatabaseDrop 记账；建库语句
+ *  字面只留在本文件（no-inline-create-database 不变量的豁免供给方）。 */
+export function createDrillDatabase(exec: (db: string, sql: string) => void, adminDb: string, database: string): void {
+  exec(adminDb, `CREATE DATABASE ${database};`);
+  deferDatabaseDrop(database);
+}
+
 /** 探测结果缓存：undefined=未探测，null=可用，其余=不可用原因。按已验证连接串记忆，
  *  目标一变即失效重探（缓存不可跨目标复用）。 */
 let probedUrl: string | undefined;

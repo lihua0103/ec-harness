@@ -58,7 +58,7 @@ const teardown = async (ctx: Ctx) => {
 test('U-05 回执路由：JSON 200、CSV 附件表头、缺 candidateId 400', async () => {
   const ctx = await setup();
   try {
-    const captured = ctx.knowledge.capture({ pluginId: 'demo' }, seed('k-ctrl-u05-receipts'));
+    const captured = ctx.knowledge.capture({ pluginId: 'demo', orgId: 'acme', region: 'eu' }, seed('k-ctrl-u05-receipts'));
     const read = await fetch(`${ctx.api.url}/api/knowledge/review/receipts?candidateId=${captured.knowledgeId}`);
     assert.equal(read.status, 200);
     assert.deepEqual(await read.json(), { receipts: [], acceptedEvents: [] });

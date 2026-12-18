@@ -7,7 +7,7 @@
 // profile from the resolved plan closure instead: the bundle set is exactly the closure's
 // package bundles, deterministic across argument order, and a missing/mismatched provider fails
 // before anything is written.
-const { mkdirSync, writeFileSync, existsSync, readFileSync } = require('node:fs');
+const { mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -36,7 +36,48 @@ const BASELINE_BUNDLES = [
   '@deepseek-ai/dsh-sdk-app',
   '@ec-clinical/platform-knowledge',
 ];
-const GOVERNANCE_PATCH = [
+// Derive eligible identities from the repository's approved application catalogue, never
+// from a plugin supplied by an execution plan. A provider with no application gets no scope.
+const approved = new Map();
+for (const entry of readdirSync(path.join(root, 'plugins')).sort()) {
+  const directory = path.join(root, 'plugins', entry);
+  const appPath = path.join(directory, 'application.json');
+  if (!existsSync(appPath)) continue;
+  const app = JSON.parse(readFileSync(appPath, 'utf8'));
+  const pkg = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8'));
+  const pluginId = app.knowledgePluginId;
+  if (typeof pluginId !== 'string' || !/^[A-Za-z][A-Za-z0-9._-]*$/.test(pluginId)
+    || approved.has(pkg.name) || [...approved.values()].some(value => value.pluginId === pluginId))
+    throw new Error('Missing, invalid or duplicate application knowledge identity: ' + entry);
+  approved.set(pkg.name, { pluginId, directory, version: pkg.version });
+}
+
+function governancePatch(bundles) {
+  const grantsFile = option('--knowledge-scopes');
+  if (args.includes('--knowledge-scopes') && !grantsFile) throw new Error('--knowledge-scopes requires a JSON file');
+  const grants = grantsFile ? JSON.parse(readFileSync(path.resolve(grantsFile), 'utf8')) : undefined;
+  if (grantsFile && !Array.isArray(grants)) throw new Error('Expected a knowledge scope array');
+  const rows = [];
+  for (const name of bundles) {
+    const pluginId = approved.get(name)?.pluginId;
+    if (!pluginId) continue;
+    rows.push(`      - pluginId: ${pluginId}`);
+    if (!grants) {
+      // Local single-tenant mode. A pinned job must still match the project and scope.
+      rows.push('        allProjects: true');
+      continue;
+    }
+    const matches = grants.filter(grant => grant?.pluginId === pluginId);
+    const grant = matches[0];
+    if (matches.length !== 1 || Object.keys(grant).some(k => !['pluginId', 'orgId', 'region', 'projectIds'].includes(k))
+      || !Array.isArray(grant.projectIds) || !grant.projectIds.length
+      || [...grant.projectIds, ...['orgId', 'region'].filter(k => k in grant).map(k => grant[k])]
+        .some(id => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)))
+      throw new Error('Missing or invalid project grant for ' + pluginId);
+    for (const key of ['orgId', 'region']) if (grant[key] !== undefined) rows.push(`        ${key}: ${JSON.stringify(grant[key])}`);
+    rows.push(`        projectIds: ${JSON.stringify([...new Set(grant.projectIds)].sort())}`);
+  }
+  return [
   '# Worker governance: runtime plugin installation, native schedule auto-resume and goal tools',
   '# are disabled. The model/provider route and credentials are deployment inputs; add the llm',
   '# patch used by the worker environment here. Do not commit credentials.',
@@ -70,22 +111,18 @@ const GOVERNANCE_PATCH = [
   // 生成面边界：worker 默认不暴露复盘枚举工具（learning_cases/candidates/dispose）。
   // 复盘走操作者控制面（reviewer principal）；生成任务只保留 capture_safe 与 ACTIVE 检索。
   '    reviewTools: false',
-  '    scopes:',
-  '      - pluginId: dm-dvp',
-  '        allProjects: true',
-  '      - pluginId: dm-listing',
-  '        allProjects: true',
-  '      - pluginId: ec-clinical-dm-viz',
-  '        allProjects: true',
-  '      - pluginId: ec-clinical-dm-participants',
-  '        allProjects: true',
+  rows.length ? '    scopes:' : '    scopes: []',
+  ...rows,
   '',
-].join('\n');
+  ].join('\n');
+}
+const baselineBundles = [...BASELINE_BUNDLES, ...approved.keys()];
 
 function writeProfile({ dependencies, bundles, assembly }) {
   if (existsSync(profile)) {
     throw new Error(`Profile already exists; refusing to overwrite configuration: ${profile}. Choose a new --home.`);
   }
+  const patch = governancePatch(bundles);
   mkdirSync(profile, { recursive: true });
   const manifest = {
     name: 'dsh-profile-worker',
@@ -107,7 +144,7 @@ function writeProfile({ dependencies, bundles, assembly }) {
     path.join(profile, 'cordis.yml'),
     '# Worker profile root: composed from dsh.profile.bundles, cordis.patch.yml, and overlays.\n[]\n',
   );
-  writeFileSync(path.join(profile, 'cordis.patch.yml'), GOVERNANCE_PATCH);
+  writeFileSync(path.join(profile, 'cordis.patch.yml'), patch);
   if (assembly) {
     // Evidence for the effective assembly; the profile bytes above carry the same facts.
     writeFileSync(
@@ -127,10 +164,9 @@ function baselineProfile() {
   writeProfile({
     dependencies: {
       '@ec-clinical/platform-knowledge': link(path.join(root, 'packages', 'platform-knowledge')),
-      '@ec-clinical/dsh-dm-listing': link(path.join(root, 'plugins', 'dm-listing')),
-      '@ec-clinical/dsh-dm-dvp': link(path.join(root, 'plugins', 'dm-dvp')),
+      ...Object.fromEntries([...approved].map(([name, { directory }]) => [name, link(directory)])),
     },
-    bundles: [...BASELINE_BUNDLES, '@ec-clinical/dsh-dm-listing', '@ec-clinical/dsh-dm-dvp'],
+    bundles: baselineBundles,
   });
   console.log('Next: add the deployment model/provider patch, run pnpm install in that directory,');
   console.log('then configure platform-control worker.profile=worker, worker.dshHome=<home>,');
@@ -168,6 +204,18 @@ async function closureProfile(planPath, pluginDirs) {
   for (const plugin of assembly.plugins) {
     const directory = directories.get(plugin.packageName);
     if (!directory) throw new Error(`assembly package ${plugin.packageName} has no --plugin directory`);
+    const entry = approved.get(plugin.packageName);
+    const appPath = path.join(directory, 'application.json');
+    if (entry) {
+      const actual = JSON.parse(readFileSync(appPath, 'utf8'));
+      const patch = readFileSync(path.join(entry.directory, 'cordis.patch.yml'), 'utf8');
+      if (actual.knowledgePluginId !== entry.pluginId || plugin.pluginVersion !== entry.version
+        || plugin.pluginId !== control.pluginIdFrom({ name: plugin.packageName }, patch)
+        || plugin.artifactDigest !== control.directoryDigest(path.join(entry.directory, 'lib')))
+        throw new Error('Unapproved knowledge provider: ' + plugin.packageName);
+    } else if (existsSync(appPath) && JSON.parse(readFileSync(appPath, 'utf8')).knowledgePluginId) {
+      throw new Error('Unknown knowledge provider: ' + plugin.packageName);
+    }
     dependencies[plugin.packageName] = link(directory);
   }
   writeProfile({ dependencies, bundles: assembly.bundles, assembly: { ...assembly, planDigest: plan.planDigest } });
@@ -202,4 +250,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { BASELINE_BUNDLES, GOVERNANCE_PATCH };
+module.exports = { BASELINE_BUNDLES, get GOVERNANCE_PATCH() { return governancePatch(baselineBundles); } };

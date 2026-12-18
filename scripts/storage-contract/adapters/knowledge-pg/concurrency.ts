@@ -27,7 +27,9 @@ const DIGEST = 'd'.repeat(64);
 function workerSource(body: string, prelude = ''): string {
   return `import { PgKnowledgeStore } from '${storeModuleUrl()}';
 
-const [connectionString, startAtText, ...args] = process.argv.slice(2);
+const connectionString = process.env.EC_STORAGE_WORKER_URL;
+if (!connectionString) throw new Error('STORAGE_WORKER_CONNECTION_REQUIRED');
+const [startAtText, ...args] = process.argv.slice(2);
 const startAt = Number(startAtText);
 
 function waitGate(): Promise<void> {
@@ -99,7 +101,7 @@ const CAS_WORKER = workerSource(`    const releaseId = args[0];
 async function runWorkers(name: string, source: string, argSets: string[][], timeoutMs = 120000, signalStart = false): Promise<WorkerOutcome[]> {
   const connection = connectionString(name);
   const startAt = String(Date.now() + 1500);
-  const handles = argSets.map((args) => spawnStoreWorker(`${name}-${args.join('-')}`, source, [connection, startAt, ...args]));
+  const handles = argSets.map((args) => spawnStoreWorker(`${name}-${args.join('-')}`, source, connection, [startAt, ...args]));
   try {
     await Promise.all(handles.map((handle) => handle.ready));
     if (signalStart) {

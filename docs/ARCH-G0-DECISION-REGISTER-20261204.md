@@ -201,6 +201,101 @@
 | `RUN_KNOWLEDGE_BINDING_SCOPE_MISMATCH` | bind 命令声明的 org 越出租户（归属校验，失败关闭） | 403 |
 | `RUN_KNOWLEDGE_TENANT_CONTEXT_MISMATCH` | RLS 租户上下文已设置且与本次租户不同，拒绝绑定（防串租户） | 403 |
 | `WORKER_LAUNCH_UNCERTAIN` | worker 启动结果不明（无法证实启动/未启动），保持 UNKNOWN 保守路径 | 409 |
+| `CLINICAL_CORRECTION_INVALID` | 规则元数据或动作不合约。按插件词表修正，核对岗位、场景及必填维度。 | 内部校验，控制面转 400 |
+| `CLINICAL_DELIVERY_FORBIDDEN` | 临床投递通道、固定身份、来源或委托不符。核验专用凭据及项目范围，不改走普通通道。 | 403 |
+| `CLINICAL_DRILL_ISOLATED_PG_REQUIRED` | 临床演练环境未通过数据库隔离检查。使用受控隔离运行器或校验通过的本机合成库。 | 演练脚本 |
+| `CLINICAL_PATTERN_DUPLICATE_MISMATCH` | 同一纠正或个案标识对应不同内容。核对来源并按原始事件去重。 | 400 |
+| `CLINICAL_PATTERN_EVIDENCE_MISMATCH` | 复核人、来源或修订证据不一致。重查独立签批、来源摘要与生效修订。 | 400 |
+| `CLINICAL_PATTERN_FORBIDDEN` | 没有可核验的归纳权限或授权来源。检查独立凭据、插件白名单及逐项授权。 | 403 |
+| `CLINICAL_PATTERN_INPUT_INVALID` | 归纳请求结构、条目或数量不符。按单插件及 1 至 200 条项目个案引用重组。 | 400 |
+| `CLINICAL_PATTERN_LINEAGE_INVALID` | 方案族未知或同一项目的来源冲突。核对血缘台账，不按相似名称归并。 | 400 |
+| `CLINICAL_PATTERN_SCOPE_MISMATCH` | 个案授权引用、组织或区域超出归纳范围。核实台账并按授权范围分批。 | 403 |
+| `CLINICAL_REVIEW_SCOPE_MISMATCH` | 复盘窗口混入其他组织、区域、插件或项目。按同一授权范围重新取数。 | 内部复盘 |
+| `CONTROL_PG_ISOLATED_RUNNER_REQUIRED` | 控制面存储契约测试缺少专用隔离运行器。由正式隔离测试入口重新启动。 | 测试脚本 |
+| `CORRECTION_BINDING_MISMATCH` | 事件投递前发现原任务的插件、项目或输入摘要与事件不符。暂停重投并核查原始绑定。 | 内部队列 |
+| `CORRECTION_BINDING_REQUIRED` | 纠正缺少必需的知识、租户或项目绑定。补齐任务绑定后重新预览。 | 400 |
+| `CORRECTION_INPUT_INVALID` | 纠正或预览的字段与约定不符。删除自报岗位等额外字段并核对两版规则。 | 400 |
+| `CORRECTION_PROJECT_MISMATCH` | 知识绑定项目与业务项目不同。核对任务归属并重新绑定，不自动改写原项目。 | 400 |
+| `CORRECTION_ROLE_MISMATCH` | 岗位镜头与队形不一致或投递前岗位变化。重新核实任务的实际处理岗位。 | 400 或内部队列 |
+| `CORRECTION_ROLE_REQUIRED` | 无法确定唯一执行岗位。由受控任务明确岗位后再提交。 | 400 |
+| `CORRECTION_ROWS_TOO_LARGE` | 预览任一侧超过 500 行。按完整规则组拆批，避免割裂同一位置的行。 | 413 |
+| `CORRECTION_SCENARIO_MISMATCH` | 规则场景与来源任务已确定的场景不符。核对任务场景并更正标注。 | 400 |
+| `CORRECTION_SCOPE_ACCESS_DENIED` | 纠正操作者或任务归属未经授权。核验身份、机构、区域及项目许可。 | 403 |
+| `EVALUATION_EVIDENCE_REQUIRED` | 历史评测缺证、独立评分记录缺失、审批人与提交人相同或逐臂结果不能复算。核对独立评分台账后以当前锁定集重新评测。 | 200（判定不通过） |
+| `EVALUATION_RESULT_CONFLICT` | 同一评测用例同一试验臂重复提交不同分数或结论。核查原始执行记录后重新评测。 | 200（判定不通过） |
+| `EXPERIMENT_RESULT_CONFLICT` | 同一实验用例同一试验臂存在相反结果。移交复核，不按最后一次覆盖。 | 内部实验判定 |
+| `EXPERIMENT_RESULT_INVALID` | 训练样本标识清单或实验结果格式无效。核对清单与试验臂结果后重新计算。 | 内部实验判定 |
+| `ISOLATION_EXECUTION_FAILED` | 隔离验证异常中断。核查临时数据库和知识库构建后完整重跑，保留未完成项。 | 演练脚本 |
+| `KNOWLEDGE_AUDIT_META_INVALID` | 知识审计版本键、序号水位或库标识异常。暂停写入，由管理员核验元表、事件链及独立锚点，禁止直接重置水位。 | 503（知识服务） |
+| `KNOWLEDGE_FREE_TEXT_BLOCKED` | 生产投递中发现旧版自由文本。将事件留在死信队列，按授权复核并重新提交结构化记录，重放仍须校验。 | 内部队列 |
+| `KNOWLEDGE_IMPORT_UNAVAILABLE` | EDC Build 种子导入失败且未提供可公开的知识错误码。核查知识服务与部署的安全检查器后重试。 | 插件工具结果 |
+| `KNOWLEDGE_LEARNING_SYNC_REQUIRED` | 知识租户事务接收到异步回调或 Promise。将事务内操作改为同步并核对回滚。 | 400 |
+| `KNOWLEDGE_REQUEST_INVALID` | 生产知识请求不能按 JSON 解析。核验编码和请求结构，不在错误中返回原文。 | 400 |
+| `KNOWLEDGE_SERVICE_PRESENTATION_DENIED` | 服务声明、签名、用途或时效未通过受信校验。核验凭据、请求内容及有效期。 | 403 |
+| `LEARNING_CASE_EVENT_CONFLICT` | 事件重放与已登记的来源、范围或内容不符。核查原始归属及幂等键，不覆盖原记录。 | 409 |
+| `LEARNING_CASE_NOT_OPEN` | 个案非待分析状态或缺少有效提案。重新读取状态并核实提案。 | 400 |
+| `LEARNING_CASE_STALE` | 个案状态或更新时间已变化。重新读取待审信息后再作决定。 | 409 |
+| `LEARNING_PROJECT_FORBIDDEN` | 学习操作缺乏可信项目或插件许可。核验项目授权来源及任务用途。 | 403 |
+| `ROLE_EVALUATION_SCOPE_ACCESS_DENIED` | 评测缺少可信机构或事务与存储上下文不一致。核实主体、机构和数据库绑定后重试。 | 403 |
+| `ROLE_EVALUATION_SEEN_CASES_UNAVAILABLE` | 已见样本来源不可用或返回异常。恢复可信同步清单后重新检查留出污染。 | 503 |
+| `STAGING_SNAPSHOT_UNAVAILABLE` | 演练只读快照缺失、记录结构异常或条数不符。核对表和指针后重读，禁止按空集通过。 | 演练脚本 |
+| `STORAGE_WORKER_CONNECTION_REQUIRED` | 知识库存储测试子进程没有隔离库连接。核对父进程的连接传递并由隔离入口重启。 | 测试脚本 |
+| `APPROVAL_HISTORY_UNAVAILABLE` | 正式审批历史未安装、安装标记或历史表缺失。停止审批及派发，让数据库管理员核对安装状态和备份，禁止回读旧表放行。 | 503 |
+| `APP_APPROVAL_REVISION_STALE` | 发布审批创建重复或修订号冲突。重新读取当前审批与撤销状态后按现行修订提交。 | 409 |
+| `MODEL_APPROVAL_REVISION_STALE` | 模型审批提交版本冲突。重新读取当前目录、批准和撤回状态再行审阅。 | 409 |
+| `KNOWLEDGE_SCOPE_UNAVAILABLE` | 未配置受信机构或地区，或与本机知识库机构不符。核查部署范围及知识实例绑定。 | 控制面 400 或内部队列拒绝 |
+| `KNOWLEDGE_SCOPE_ESCALATION` | 操作者或重放来源超出部署机构与地区。停止跨范围请求并复核授权。 | 控制面 409 或内部队列拒绝 |
+| `DESIGN_JSON_INVALID` | 可视化设计 JSON 解析失败或根值不是图表数组。按设计清单重新导出。 | 插件拒绝 |
+| `PAIRS_JSON_INVALID` | 验收配对 JSON 解析失败、根值非数组或成员结构无效。重新生成实际配对清单。 | 插件拒绝 |
+| `DELIVERY_ACCEPTANCE_REQUIRED` | Participants 未通过同会话本次构建的完整配对和验收文件一致性核验。重新配对并复验后交付。 | 插件拒绝或验收失败 |
+| `RBQM_APPLY_FAILED` | 图项应用或布局写入失败。核对已落图项和远端布局，写入结果不明时先检查再重试。 | 插件失败 |
+| `RBQM_TARGET_DENIED` | 目标 API、上传地址或研究环境未绑定或不一致。核验受信部署配置后再发起访问。 | 插件拒绝 |
+| `RUN_INPUT_MANIFEST_INVALID` | 运行输入工件的清单结构、类型标记或摘要不合约。拒绝本次请求，按受信工件类型列表重新生成清单，核对摘要后再提交。 | 400 |
+| `SCENARIO_CLARIFICATION_REQUIRED` | 当前应用的输入工件同时命中多个场景。保持任务未派发，由受信调用方澄清并提供同应用的有效场景，禁止按登记顺序选取。 | 400 |
+| `LINUX_DRILL_PG_IDENTITY_REQUIRED` | 临时数据库的目录、实例、进程、租约或来源证明不一致。停止当前演练，保留输出，核查进程退出后重新启动独立工程入口。 | 演练脚本 |
+| `FIXED_ENTRY_REQUIRED` | Linux 场景工程套件的工作目录错误或收到额外参数。切回仓库根并使用固定启动器，禁止直传测试文件。 | 演练脚本 |
+| `LINUX_DRILL_SCENARIOS_REQUIRED` | 当前隔离租约不属于场景演练。保留拒绝记录并用 scenarios 模式重新申请独立租约。 | 演练脚本 |
+| `ALS_COLUMN_DUPLICATE` | ALS 列名重复。核对工作表列头和规范化名称。 | 插件拒绝 |
+| `ALS_FIELD_DUPLICATE` | 同一表单内字段重复。按表单和字段标识消除歧义。 | 插件拒绝 |
+| `ALS_FIELD_FORM_MISSING` | 字段缺少有效的表单归属。补齐父表再导入。 | 插件拒绝 |
+| `ALS_FORM_DUPLICATE` | 表单标识重复。先确认唯一的表单定义。 | 插件拒绝 |
+| `ARM_COMPARISON_INVALID_PROTOCOL` | 配对比较方案不完整或两臂证据冲突。重核冻结样本、运行及回执。 | 409 |
+| `BACKUP_MANIFEST_CHANGED` | 备份清单在核验后发生变化。中止操作并重新验证备份。 | 400 |
+| `CORRECTION_ARTIFACT_INVALID` | 更正所引工件的标识或摘要格式无效。核对提交内容。 | 400 |
+| `CORRECTION_ARTIFACT_UNRESOLVED` | 无法唯一定位本次更正的原始工件。确认项目内登记及其摘要。 | 409 |
+| `CORRECTION_SCENARIO_INVALID` | 更正与冻结场景无法对应。保留原始运行并回查场景归属。 | 400 |
+| `DELIVERY_RELEASE_BUSY` | 交付关联发布正在变动。核查状态再提交。 | 409 |
+| `DELIVERY_RELEASE_UNVERIFIED` | 交付所依赖的知识发布无有效核验证据。暂缓交付并核对撤回记录。 | 409 |
+| `DIFF_T2_REQUIRED` | 差异未完成 T2 归因。等待独立分诊后再发起候选沉淀。 | 插件拒绝 |
+| `FIELD_ATTRIBUTE_UNSUPPORTED` | 当前适配器不支持请求的字段属性。调整设计或先验证适配器。 | 插件拒绝 |
+| `IMPORT_SUPERSEDED` | 本次导入已被新一轮替代。按最新导入结果重新确认。 | 插件拒绝 |
+| `KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH` | 运行与知识绑定作用域不符。核验机构、区域和项目。 | 403 |
+| `KNOWLEDGE_CITATION_AUTHORITY_REQUIRED` | 本次引用缺少权威知识服务。查明连接和授权状态。 | 400 |
+| `KNOWLEDGE_CITATION_RECEIPT_MISMATCH` | 引用回执与原始知识版本不一致。重新取得受控回执。 | 400 |
+| `KNOWLEDGE_CITATION_UNVERIFIED` | 引用尚未得到服务确认。暂停记为已采用。 | 400 |
+| `KNOWLEDGE_CITATION_USAGE_MISMATCH` | 引用与使用事实无法一致核对。检查事务和重试记录。 | 400 |
+| `KNOWLEDGE_CONSUME_LIVE_LIBRARY_DISABLED` | 消费时禁止直接查询实时库。使用本次运行的受控快照。 | 400 |
+| `KNOWLEDGE_REVIEW_NOT_ALLOWED` | 当前身份或上下文无权复核候选。核对复核授权。 | 400 |
+| `KNOWLEDGE_VALIDATION_INVALID` | 验证回执不满足绑定条件。核验摘要、范围及有效时间。 | 400 |
+| `LEARNING_CASE_ACTOR_REQUIRED` | 学习个案缺少可归属的处理人。补齐受信身份。 | 400 |
+| `LEARNING_CASE_EVIDENCE_UNVERIFIED` | 学习个案缺少有效来源证据。复核原始事件与工件。 | 400 |
+| `LEARNING_CASE_VERSION_REQUIRED` | 学习个案变更缺少预期版本。读取当前版本后重新提交。 | 400 |
+| `LEARNING_DECISION_NOT_RECORDED` | 分诊决定未成功登记。核对事务结果，避免重复处理。 | 400 |
+| `MODEL_REVIEW_SAME_FAMILY` | 独立复核与写作模型同族。重新配置独立复核路由。 | 409 |
+| `MODEL_WRITER_ROUTE_MISMATCH` | 写作模型与实际路由不符。按受控模型配置重核。 | 400 |
+| `RECALL_TENANT_MISMATCH` | 召回租户与任务归属不符。核对调度范围并保持隔离。 | 400 |
+| `RELEASE_CURSOR_INVALID` | 发布分页游标无效。读取新的受控分页结果。 | 400 |
+| `RELEASE_CURSOR_STALLED` | 发布遍历未向前推进。停止并核查游标，禁止标记完成。 | 控制面 409，知识面 400 |
+| `RELEASE_RECONCILIATION_SCOPE_INVALID` | 发布对账范围不完整。核验组织与区域后再执行。 | 400 |
+| `TRACK_RECORD_SCOPE_INVALID` | 历史表现记录的范围不合法。重新核对角色与场景。 | 400 |
+| `TRACK_RECORD_SCOPE_REQUIRED` | 历史表现查询缺少必要范围。补齐组织、项目与角色。 | 400 |
+| `CONTROL_STORE_IDENTITY_MISMATCH` | 控制库标识或版本不符。核对部署所选数据库。 | 装配拒绝 |
+| `CONTROL_STORE_MIGRATION_REQUIRED` | 控制库尚缺迁移。由管理员完成版本化迁移后重试。 | 装配拒绝 |
+| `CONTROL_STORE_ORG_MISMATCH` | 控制库会话机构与部署机构冲突。隔离连接并检查配置。 | 装配拒绝 |
+| `CONTROL_STORE_ORG_REQUIRED` | 控制库未配置固定机构。补全受控部署配置。 | 装配拒绝 |
+| `CONTROL_STORE_RESTRICTED_WRITER_REQUIRED` | 控制库应用账号缺授权或具备管理权限。核对独立写账号。 | 装配拒绝 |
+| `CONTROL_STORE_RLS_REQUIRED` | 租户表行级策略未满足要求。由管理员重新核对迁移。 | 装配拒绝 |
+| `RUN_REVIEW_ACCESS_DENIED` | 当前身份或岗位无权完成独立业务复核。检查项目授权与有效期。 | 403 |
 
 ## 4. 签署与生效
 

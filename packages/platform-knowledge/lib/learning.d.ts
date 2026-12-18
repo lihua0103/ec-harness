@@ -1,3 +1,5 @@
+import { type ClinicalCorrection } from './learning/clinical-correction.js';
+export * from './learning/clinical-correction.js';
 import type { HygieneHits } from './hygiene.js';
 import type { KnowledgeForm } from './consumption/form-promotion.js';
 export type LearningCaseStatus = 'PENDING' | 'NO_REUSABLE' | 'PROPOSED' | 'CONFLICT';
@@ -5,11 +7,14 @@ export type LearningCaseStatus = 'PENDING' | 'NO_REUSABLE' | 'PROPOSED' | 'CONFL
  *  note ≤2000 且 trim 非空；evidence.runId 必须与来源事件顶层 runId 一致）。 */
 export interface LearningCaseEventSemantics {
     note: string;
+    /** 结构化纠正只保留受控理由码与元数据。完整备注保留在控制面。 */
+    clinical?: ClinicalCorrection;
     evidence: {
         runId: string;
         correctionId?: string;
         reviewId?: string;
         artifactDigest?: string;
+        artifactRef?: string;
         inputDigest?: string;
     };
 }
@@ -43,6 +48,12 @@ export interface LearningCaseProposal {
     /** U-05：卫生命中类别计数（ALLOW 路径也保留；不含命中原文）。 */
     hygiene?: HygieneHits;
 }
+export interface LearningDisposition {
+    expectedUpdatedAt: string;
+    actorId: string;
+    actorKind: string;
+    reason?: string;
+}
 export interface LearningCaseRecord {
     caseId: string;
     /** '' = 未声明租户（本地部署）。 */
@@ -58,7 +69,7 @@ export interface LearningCaseRecord {
     createdAt: string;
     updatedAt: string;
 }
-export declare function parseLearningCaseSourceEvent(value: unknown): LearningCaseSourceEvent;
+export declare function parseLearningCaseSourceEvent(value: unknown, pluginId?: string): LearningCaseSourceEvent;
 export interface KnowledgeReleaseEntry {
     knowledgeId: string;
     revision: number;
@@ -74,6 +85,8 @@ export interface KnowledgeReleaseRecord {
     /** 获授权受众标识（如 org:demo / region:cn-north / plugin-users:<id>）；不是“全公司可见”。 */
     audience: string;
     entries: KnowledgeReleaseEntry[];
+    /** 单读时从撤回台账投影。仅含本清单中的失效修订，不属于不可变清单或其摘要。 */
+    withdrawnEntries?: Array<Pick<KnowledgeReleaseEntry, 'knowledgeId' | 'revision'>>;
     manifestDigest: string;
     evalReportRef?: string;
     approver: string;

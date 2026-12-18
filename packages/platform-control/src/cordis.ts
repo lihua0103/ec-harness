@@ -10,16 +10,13 @@ import { AuthorizationError, LocalOperatorPolicy, type Principal } from './polic
 import { devPrincipal } from './dev-accounts.js';
 import { RunError } from '@ec-clinical/platform-runtime';
 import { resolveStorePath, validateConfig, type Config } from './config.js';
-import { registerProcessCache } from './cache-registry.js';
 import { configureControlService, openControlStore, startControlRuntime, attachInProcessKnowledgeBinder, attachInProcessCrossRegionAdmission, attachInProcessCrossRegionBarrier } from './bootstrap.js';
-import { resolveRunBindingFile } from './knowledge-binding.js';
+import { resolveRunKnowledge, resolveRunBindingFile } from './knowledge-binding.js';
 import { TrainingLedger } from './training.js';
 import { createTrainingWiring, type TrainingWiring } from './wiring/training-wiring.js';
 import { publicCatalog } from './models.js';
 import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
-import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/schema';
-import type { KnowledgeSnapshot } from '@ec-clinical/platform-knowledge/snapshot-readonly';
 import type { RunBindingResolution } from '@ec-clinical/platform-knowledge/binding';
 import type { AppState, AppReleaseDraft, WorkState } from './store.js';
 
@@ -49,7 +46,12 @@ const parseJson = (value: string, max: number, code: string): unknown => {
     throw new PlatformError(code, 'JSON 无效');
   }
 };
+// 该工具入口目前只能解析会话 ID，不能验证企业断言。正式环境在初始化和调用两处拒绝开发替身。
+const assertDevelopmentTools = (): void => {
+  if (process.env.NODE_ENV === 'production') throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED');
+};
 const operator = (exec?: ToolExecution): Principal => {
+  assertDevelopmentTools();
   const id = exec?.agent?.session?.header?.id;
   if (id === undefined || id === null) throw new PlatformError('LIVE_AGENT_REQUIRED');
   // 开发阶段默认 admin 角色账号；PLATFORM_DEV_ACCOUNT 可切到 publisher/reviewer/qa/qc/pilot 验证职责分离。
@@ -61,7 +63,30 @@ const publicRun = <T extends { input?: unknown }>(record: T): Omit<T, 'input'> =
   return rest;
 };
 
+export function controlRunResolver(
+  service: Pick<PlatformControlService, 'getRun' | 'resolveRunKnowledgeBinding'>,
+  developmentFile?: string,
+) {
+  const production = process.env.NODE_ENV === 'production';
+  // 同进程和装配控制面的 Worker 每次查当前 Run 登记。文件只能给开发态的旧快照补充本地缺失。
+  return (runId: string): RunBindingResolution | undefined => {
+    let record;
+    try {
+      record = service.getRun(runId, { actorId: 'service:knowledge-binding', kind: 'service' });
+    } catch (error) {
+      if (production || !(error instanceof PlatformError) || error.code !== 'RUN_NOT_FOUND' || !developmentFile)
+        return undefined;
+      const file = resolveRunBindingFile(developmentFile, undefined, runId);
+      return file && !('bindId' in file) ? file : undefined;
+    }
+    if (record.runId !== runId || !record.knowledge) return undefined;
+    const resolved = resolveRunKnowledge(record, id => service.resolveRunKnowledgeBinding(id));
+    return production && resolved && !('bindId' in resolved) ? undefined : resolved;
+  };
+}
+
 export function apply(ctx: Context, config: Config = {}): void {
+  assertDevelopmentTools();
   const validated = validateConfig(config);
   // H01-04：训练 OFF 臂先验授权装配。trainingLedgerPath 配置时装配 arm 只读查询；
   // 缺省不装配查询，服务层仅按 experimentPolicy 允许清单校验（未配置则 required 语义拒绝任何 OFF）。
@@ -122,7 +147,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   configureControlService(service, validated);
   // L1/L2/L3：知识服务与控制面同进程（DSH bundle）时注入进程内访问面；
   // 分进程部署时由 bootstrap 按 config.knowledgeServiceUrl 注入 HTTP 访问面。
-  const clinicalKnowledge = ctx.get('clinicalKnowledge') as KnowledgeService | undefined;
+  // 生产插件口是只读裁剪对象，不能将其作为完整中心服务注入绑定器或写入口。
+  const provider = ctx.get('clinicalKnowledge') as KnowledgeService | undefined;
+  const clinicalKnowledge = typeof provider?.setRunSnapshotResolver === 'function' ? provider : undefined;
   if (clinicalKnowledge && !validated.knowledgeServiceUrl) {
     service.setKnowledgeAccess(new InProcessKnowledgeAccess(clinicalKnowledge));
   }
@@ -144,65 +171,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   attachInProcessCrossRegionBarrier(clinicalKnowledge, {
     remoteServiceConfigured: Boolean(validated.knowledgeServiceUrl),
   });
-  // §5 run.bindLearning：服务端按 runRef 还原绑定快照——不信任客户端自带的 scope 或快照。
-  if (clinicalKnowledge) {
-    // (i) 对话路径与执行端统一经同一权威解析器还原绑定，消除双库 miss：
-    //   1) 本进程控制存储命中（web 宿主/权威控制面：getRun 成功）→ 直接还原 Run 绑定；
-    //   2) 本地未命中（worker-home 控制存储刻意分离，getRun 抛 RUN_NOT_FOUND）→ 经控制面
-    //      文件回退还原（dispatch 经 per-run patch 注入 runBindingFile，本 Run 绑定只含标识
-    //      与摘要），而不是失败关闭；
-    //   3) 文件缺失/损坏/形状不符 → undefined → KNOWLEDGE_RUN_BINDING_UNAVAILABLE（失败关闭，
-    //      绝不静默造快照）。占位 runId 在任何库都查不到 → 同样拒绝。
-    // 绑定解析以控制面存储为准；worker 本地 miss 回退控制面文件，而非直接失败。
-    const runBindingFilePath = validated.runBindingFile;
-    // H01-01：文件回退按 runId 缓存并逐字校验——A 文件 + B 请求 → undefined，
-    //  绝不跨 Run 串用；缓存不得绕过身份/scope/epoch/runId 校验。
-    const fileBindingCache = new Map<string, { at: number; value: RunBindingResolution | undefined }>();
-    // ENT-04：把该缓存的清空函数登记到进程级登记表——资产退役清缓存时按此逐项执行。
-    registerProcessCache(() => fileBindingCache.clear());
-    /** 文件回退缓存只做短时加速：绑定文件被重写/撤权后最多 30s 内必须重新读盘。 */
-    const FILE_BINDING_TTL_MS = 30_000;
-    const FILE_BINDING_CACHE_MAX = 512;
-    const resolveFromFile = (runId: string): RunBindingResolution | undefined => {
-      if (!runBindingFilePath) return undefined;
-      const cached = fileBindingCache.get(runId);
-      if (cached && Date.now() - cached.at < FILE_BINDING_TTL_MS) return cached.value;
-      const resolved = resolveRunBindingFile(runBindingFilePath, undefined, runId);
-      if (fileBindingCache.size >= FILE_BINDING_CACHE_MAX) {
-        const oldest = fileBindingCache.keys().next().value;
-        if (oldest !== undefined) fileBindingCache.delete(oldest);
-      }
-      fileBindingCache.set(runId, { at: Date.now(), value: resolved });
-      return resolved;
-    };
-    clinicalKnowledge.setRunSnapshotResolver((runId: string): RunBindingResolution | undefined => {
-      try {
-        const record = service.getRun(runId, { actorId: 'service:knowledge-binding', kind: 'service' });
-        const knowledge = record.knowledge;
-        if (!knowledge) return resolveFromFile(runId);
-        const context: KnowledgeContext = {
-          pluginId: knowledge.pluginId,
-          ...(knowledge.projectId !== undefined ? { projectId: knowledge.projectId } : {}),
-          ...(knowledge.orgId !== undefined ? { orgId: knowledge.orgId } : {}),
-          ...(knowledge.region !== undefined ? { region: knowledge.region } : {}),
-        };
-        const snapshot: KnowledgeSnapshot = {
-          context,
-          records: (knowledge.records ?? []).map((ref) => ({ ...ref })),
-          snapshotDigest: knowledge.snapshotDigest,
-        };
-        // KT-2：会话 Run 的输入工件清单随绑定关联一起交给知识服务；只由服务端还原，不接受客户端自带。
-        return {
-          snapshot,
-          context,
-          ...(record.inputManifest ? { inputManifest: record.inputManifest } : {}),
-        };
-      } catch {
-        // 本地控制存储未命中（worker-home）→ 回退控制面投递的绑定文件，而不是失败关闭。
-        return resolveFromFile(runId);
-      }
-    });
-  }
+  const resolveBinding = controlRunResolver(service, validated.runBindingFile);
+  if (clinicalKnowledge) clinicalKnowledge.setRunSnapshotResolver(resolveBinding);
   // ADR-0005 D2：把学习个案事件（只有标识与摘要）投影为知识服务的“待分析”结局——不是候选，
   // 也不改写 Run 状态。知识智能体随后按同一 eventId 的个案提炼候选（captureSafeAbstract + sourceCaseId）；
   // 重复投递由知识服务按 (eventId, contributor, projectionVersion) 去重。
@@ -226,7 +196,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     // review.commented）：run.unknown 仍投影为 run.failed（同一去重键与处置），其余 5 类原样透传，
     // 不折叠；复核决定仍投影为 qc.completed，program.revised / business.clarified 由既有入口产生。
     const sourceEvent = toLearningCaseSourceEvent(event);
-    if (knowledge) {
+    if (typeof knowledge?.captureFromProjection === 'function') {
       return knowledge.captureFromProjection(context, {
         event: sourceEvent,
         disposition: 'PENDING_ANALYSIS',
@@ -236,7 +206,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (!access) throw new PlatformError('KNOWLEDGE_CAPTURE_SINK_UNAVAILABLE',
       '未装配知识服务（同进程 clinicalKnowledge 或 knowledgeCaptureServiceUrl 均缺失），学习个案无法投递');
     return access.learningCaseOpen(
-      { actorId: 'service:platform-control', kind: 'service' },
+      {
+        actorId: 'service:platform-control', kind: 'service',
+        ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
+        ...(context.region !== undefined ? { region: context.region } : {}),
+        ...(event.semantics?.clinical ? { pluginIds: [context.pluginId] } : {}),
+      },
       context,
       { sourceEvent, hypothesisKey: 'PENDING_ANALYSIS' },
     ).then((opened) => ({ outcome: 'PENDING_ANALYSIS', caseId: opened.case.caseId, duplicate: opened.duplicate }));
@@ -702,7 +677,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         inputArtifacts: {
           type: 'array',
           items: { type: 'string' },
-          description: 'KT-2：本次输入实际包含的工件类型标签（如 als_form_visit_matrix / visit_activation_config / protocol_schedule_table）。只影响知识检索的槽位可满足性排序，不阻断读取、不扩权；缺省=未声明（检索如实降级）。',
+          description: 'KT-2：本次输入实际包含的工件类型标签（如 als_form_visit_matrix / visit_activation_config / protocol_schedule_table）。用于匹配适用场景及知识排序，不授予权限。多个场景命中时需明确指定场景，缺省表示未声明。',
         },
       },
       output,
@@ -720,7 +695,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               ...(args.scenario !== undefined ? { scenario: args.scenario } : {}),
               ...(args.riskLevel !== undefined ? { riskLevel: args.riskLevel } : {}),
               ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
-              ...(Array.isArray(args.inputArtifacts) ? { inputArtifacts: args.inputArtifacts as string[] } : {}),
+              ...(args.inputArtifacts !== undefined ? { inputArtifacts: args.inputArtifacts as string[] } : {}),
             }),
           );
         });
@@ -770,7 +745,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         '从 FAILED/CANCELLED 运行创建新的 QUEUED 运行；不复用旧 Run、旧会话或残留输出。应用发布必须仍为 ACTIVE。重试是新 Run，按 D20 语义重新判定场景准入并可带幂等键。',
       parameters: {
         runId: { ...string, required: true },
-        scenario: { ...string, description: 'D20 场景标签；缺省 default。' },
+        scenario: { ...string, description: 'D20 场景标签。缺省重验原显式声明，推断场景按冻结工件重判。' },
         riskLevel: { ...string, description: 'D20 风险等级标签；缺省 standard。' },
         idempotencyKey: { ...string, description: 'D20 幂等键；同一键重复重试按既有 Run 拒绝。' },
       },

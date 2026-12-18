@@ -274,15 +274,80 @@ function seriesOf(option: Json): Json[] {
   return Array.isArray(option.series) ? (option.series as Json[]) : [];
 }
 
-function categoryAxis(option: Json): { key: 'xAxis' | 'yAxis'; data: unknown[] } | null {
+// 每根轴由方向和下标唯一标识。getOption 会把单轴包装为数组。
+function categoryAxes(option: Json): Map<string, unknown[]> {
+  const result = new Map<string, unknown[]>();
   for (const key of ['xAxis', 'yAxis'] as const) {
     const raw = option[key];
-    const axis = Array.isArray(raw) ? (raw[0] as Json | undefined) : (raw as Json | undefined);
-    if (axis && axis.type === 'category' && Array.isArray(axis.data)) {
-      return { key, data: axis.data as unknown[] };
-    }
+    const axes = Array.isArray(raw) ? raw : [raw];
+    axes.forEach((axis, index) => {
+      if (axis?.type !== 'category' && !(axis?.type === undefined && Array.isArray(axis?.data))) return;
+      const labels = normalizeData(axis.data);
+      result.set(`${key}[${index}]`, Array.isArray(labels) ? labels : []);
+    });
   }
-  return null;
+  return result;
+}
+
+// Cartesian heatmap points use x, y and value dimensions. Resolve singleton and
+// named encodings before interpreting point coordinates. Unknown mappings cannot
+// be certified by comparing raw triples, even when every point is diagonal.
+function heatmapEncoding(series: Json): number[] | null {
+  const raw = series.encode;
+  if (raw === undefined) return [0, 1, 2];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const channels = ['x', 'y', 'value'];
+  if (Object.keys(raw).some(channel => !channels.includes(channel))) return null;
+  const names = Array.isArray(series.dimensions)
+    ? series.dimensions.map(d => typeof d === 'string' ? d : d?.name) : [];
+  const indices: number[] = [];
+  for (const [fallback, channel] of channels.entries()) {
+    const explicit = (raw as Json)[channel];
+    if (Array.isArray(explicit) && explicit.length !== 1) return null;
+    const dimension = explicit === undefined ? fallback : Array.isArray(explicit) ? explicit[0] : explicit;
+    let index: number;
+    if (typeof dimension === 'string' && dimension.trim()) {
+      index = names.indexOf(dimension);
+      if (index < 0 || index !== names.lastIndexOf(dimension)) return null;
+    } else if (typeof dimension === 'number' && Number.isSafeInteger(dimension) && dimension >= 0) {
+      index = dimension;
+    } else return null;
+    if (indices.includes(index)) return null;
+    indices.push(index);
+  }
+  return indices;
+}
+
+// 类目轴和值分别核对仍可能漏掉系列改绑或无法定位的点。将热力图索引解析到实际业务键。
+function heatmapCells(axes: Map<string, unknown[]>, series: Json, indices: number[]): unknown[] | null {
+  const coordinates: string[][] = [];
+  for (const direction of ['xAxis', 'yAxis']) {
+    const index = series[`${direction}Index`] ?? 0;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) return null;
+    const labels = axes.get(`${direction}[${index}]`);
+    if (!labels?.length || labels.some(label =>
+      !(typeof label === 'number' && Number.isFinite(label)) && !(typeof label === 'string' && label.trim()))) return null;
+    const keys = labels.map(String);
+    if (new Set(keys).size !== keys.length) return null;
+    coordinates.push(keys);
+  }
+  const points = normalizeData(series.data);
+  if (!Array.isArray(points)) return null;
+  const cells: unknown[] = [];
+  const seen = new Set<string>();
+  for (const point of points) {
+    if (!Array.isArray(point) || indices.some(index => index >= point.length || point[index] === undefined)) return null;
+    const key = coordinates.map((labels, i) => {
+      const value = point[indices[i]!];
+      if (typeof value === 'string' && labels.includes(value)) return value;
+      return Number.isInteger(value) ? labels[value] : undefined;
+    });
+    const identity = JSON.stringify(key);
+    if (key.includes(undefined) || seen.has(identity)) return null;
+    seen.add(identity);
+    cells.push([...key, point[indices[2]!]]);
+  }
+  return cells;
 }
 
 function normalizeData(data: unknown): unknown {
@@ -340,6 +405,8 @@ function deepEqualValue(a: unknown, b: unknown): boolean {
 
 export function compareOptions(design: Json, generated: Json): OptionDiff[] {
   const diffs: OptionDiff[] = [];
+  const designAxes = categoryAxes(design);
+  const generatedAxes = categoryAxes(generated);
   const designSeries = seriesOf(design);
   const generatedSeries = seriesOf(generated);
   if (designSeries.length !== generatedSeries.length) {
@@ -352,6 +419,23 @@ export function compareOptions(design: Json, generated: Json): OptionDiff[] {
     if (left.type !== right.type) diffs.push({ field: `series[${index}].type`, design: left.type, generated: right.type });
     if (left.name !== undefined && right.name !== undefined && left.name !== right.name) {
       diffs.push({ field: `series[${index}].name`, design: left.name, generated: right.name });
+    }
+    for (const binding of ['xAxisIndex', 'yAxisIndex']) {
+      if ((left[binding] ?? 0) !== (right[binding] ?? 0)) {
+        diffs.push({ field: `series[${index}].${binding}`, design: left[binding] ?? 0, generated: right[binding] ?? 0 });
+      }
+    }
+    if (left.type === 'heatmap' && right.type === 'heatmap') {
+      const encodedLeft = heatmapEncoding(left);
+      const encodedRight = heatmapEncoding(right);
+      if (!encodedLeft || !encodedRight || !deepEqualValue(encodedLeft, encodedRight)) {
+        diffs.push({ field: `series[${index}].encode`, design: encodedLeft, generated: encodedRight });
+      }
+      const a = encodedLeft && heatmapCells(designAxes, left, encodedLeft);
+      const b = encodedRight && heatmapCells(generatedAxes, right, encodedRight);
+      if (!a || !b || !deepEqualValue(a, b)) {
+        diffs.push({ field: `series[${index}].cells`, design: a, generated: b });
+      }
     }
     const leftNames = namesOf(left.data);
     const rightNames = namesOf(right.data);
@@ -372,18 +456,13 @@ export function compareOptions(design: Json, generated: Json): OptionDiff[] {
       diffs.push({ field: `series[${index}].nodes`, design: left.nodes, generated: right.nodes });
     }
   }
-  const designAxis = categoryAxis(design);
-  const generatedAxis = categoryAxis(generated);
-  if (designAxis || generatedAxis) {
-    if (!designAxis || !generatedAxis) {
-      diffs.push({ field: 'categoryAxis', design: designAxis?.key ?? null, generated: generatedAxis?.key ?? null });
-    } else {
-      if (designAxis.key !== generatedAxis.key) {
-        diffs.push({ field: 'categoryAxis', design: designAxis.key, generated: generatedAxis.key });
-      }
-      if (!deepEqualValue(designAxis.data, generatedAxis.data)) {
-        diffs.push({ field: 'categoryValues', design: designAxis.data, generated: generatedAxis.data });
-      }
+  for (const key of new Set([...designAxes.keys(), ...generatedAxes.keys()])) {
+    const a = designAxes.get(key);
+    const b = generatedAxes.get(key);
+    if (!a || !b) {
+      diffs.push({ field: 'categoryAxis', design: a ? key : null, generated: b ? key : null });
+    } else if (!deepEqualValue(a, b)) {
+      diffs.push({ field: 'categoryValues', design: { axis: key, data: a }, generated: { axis: key, data: b } });
     }
   }
   if (Array.isArray(design.color) && Array.isArray(generated.color) && !deepEqualValue(design.color, generated.color)) {

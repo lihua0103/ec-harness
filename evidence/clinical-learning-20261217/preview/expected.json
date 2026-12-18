@@ -1,0 +1,150 @@
+[
+  {
+    "file": "01-dvp.json",
+    "pluginId": "dm-dvp",
+    "roleId": "clinical.dm",
+    "expected": {
+      "readOnly": true,
+      "deltas": [
+        {
+          "key": "line1",
+          "state": "REVIEW",
+          "clinical": {
+            "scenario": "dvp.produce",
+            "edc": "rave",
+            "baseline": "V2",
+            "visit": "W6",
+            "form": "LAB",
+            "field": "RESULT",
+            "condition": "SCHEDULED",
+            "before": "OPTIONAL",
+            "after": "REQUIRED",
+            "reasonCode": "PROTOCOL"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "file": "02-listing.json",
+    "pluginId": "dm-listing",
+    "roleId": "clinical.medical",
+    "expected": {
+      "readOnly": true,
+      "deltas": [
+        {
+          "key": "line1",
+          "state": "REVIEW",
+          "clinical": {
+            "scenario": "listing.produce",
+            "edc": "rave",
+            "baseline": "V2",
+            "visit": "UNSCHED",
+            "form": "AE",
+            "field": "FLAG",
+            "condition": "TERM_LIST_V2",
+            "before": "SOURCE_ONLY",
+            "after": "DUAL_FLAG",
+            "reasonCode": "MEDICAL_REVIEW"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "file": "03-participants.json",
+    "pluginId": "ec-clinical-dm-participants",
+    "roleId": "clinical.pm",
+    "expected": {
+      "readOnly": true,
+      "deltas": [
+        {
+          "key": "line1",
+          "state": "REVIEW",
+          "clinical": {
+            "scenario": "participants.produce",
+            "edc": "rave",
+            "baseline": "V2",
+            "visit": "UNSCHED",
+            "form": "VISIT",
+            "field": "SEQ",
+            "condition": "HAS_TIME",
+            "before": "VISIT_ORDER",
+            "after": "EVENT_ORDER",
+            "reasonCode": "METADATA"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "file": "04-viz.json",
+    "pluginId": "ec-clinical-dm-viz",
+    "roleId": "clinical.stats",
+    "expected": {
+      "readOnly": true,
+      "deltas": [
+        {
+          "key": "line1",
+          "state": "REVIEW",
+          "clinical": {
+            "scenario": "viz.denominator",
+            "edc": "rave",
+            "baseline": "V2",
+            "visit": "NA",
+            "form": "NA",
+            "field": "COUNT",
+            "condition": "ANALYSIS_SET",
+            "before": "OBSERVATIONS",
+            "after": "UNIQUE_SUBJECTS",
+            "reasonCode": "QC"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "file": "05-build.json",
+    "pluginId": "edc-build",
+    "roleId": "clinical.edc-builder",
+    "expected": {
+      "readOnly": true,
+      "deltas": [
+        {
+          "key": "line1",
+          "state": "REVIEW",
+          "clinical": {
+            "scenario": "build.field",
+            "edc": "rave",
+            "baseline": "V2",
+            "visit": "W6",
+            "form": "LAB",
+            "field": "RESULT",
+            "condition": "TEST_DONE",
+            "before": "ALWAYS_VISIBLE",
+            "after": "CONDITIONAL_DISPLAY",
+            "reasonCode": "PROTOCOL"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "file": "06-visit-hold.json",
+    "pluginId": "dm-dvp",
+    "roleId": "clinical.dm",
+    "expected": {
+      "readOnly": true,
+      "deltas": [
+        {
+          "key": "line1",
+          "state": "HOLD",
+          "reason": "REMAPPED",
+          "changed": [
+            "visit"
+          ]
+        }
+      ]
+    }
+  }
+]

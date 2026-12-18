@@ -29,7 +29,7 @@ export type BindApplyOutcome = 'APPLIED' | 'SAME' | 'CONFLICT' | 'RUN_NOT_FOUND'
 
 /** createBindKnowledgeHandlerPorts 需要的部署侧依赖：取绑定、写回、关闭与审计。 */
 export interface BindKnowledgeWiringDeps {
-  bind(request: RunKnowledgeBindingRequest): BindAttempt;
+  bind(request: RunKnowledgeBindingRequest): BindAttempt | Promise<BindAttempt>;
   apply(runId: string, binding: RunKnowledgeBindingResult): BindApplyOutcome;
   failRun(runId: string, code: string, expectedRevision: number): void;
   audit(event: Record<string, unknown>): void;

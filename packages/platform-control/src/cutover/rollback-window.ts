@@ -78,7 +78,7 @@ const decodeRow = (row: unknown): RollbackWindowRecord | undefined => {
 
 /** 读当前窗口；尚未开启时返回 undefined。 */
 export function rollbackWindowOf(db: PgConnection): RollbackWindowRecord | undefined {
-  ensureRollbackWindowSchema(db);
+  if (!db.migratedControlSchema) ensureRollbackWindowSchema(db);
   return decodeRow(db.prepare('SELECT * FROM rollback_window WHERE window_id = 1').get());
 }
 
@@ -88,7 +88,7 @@ export function openRollbackWindow(db: PgConnection, now: string, days = ROLLBAC
   if (!Number.isSafeInteger(days) || days < 1) throw new PlatformError('ROLLBACK_WINDOW_DAYS_INVALID');
   const openedAt = new Date(now);
   if (Number.isNaN(openedAt.getTime())) throw new PlatformError('ROLLBACK_WINDOW_TIME_INVALID');
-  ensureRollbackWindowSchema(db);
+  if (!db.migratedControlSchema) ensureRollbackWindowSchema(db);
   const closesAt = new Date(openedAt.getTime() + days * DAY_MS).toISOString();
   db.prepare(
     `INSERT INTO rollback_window(window_id, opened_at, closes_at, closed_at, rollback_triggered, restore_drill_passed)

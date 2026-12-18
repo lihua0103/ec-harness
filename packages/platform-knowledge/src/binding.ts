@@ -10,6 +10,7 @@
  *    本模块自身仍不打开连接、不读系统时钟。
  */
 import { digest, identifier, validateContext, type KnowledgeContext } from './schema.js';
+import { verifySnapshotDigest } from './snapshot-readonly.js';
 import type { KnowledgeRef } from './evidence.js';
 
 /** 绑定声明的消费意图：consumes=应用声明消费知识；declared-none=显式声明不消费（仍可拿到空绑定）。 */
@@ -57,6 +58,14 @@ export interface BindExcluded {
   reason: BindExclusionReason;
 }
 
+/** 档案正文只在中心保存。null 表示签发时无档案，缺字段仅用于兼容旧绑定。 */
+export interface BindProfileBasis {
+  revision: number;
+  status: 'draft' | 'confirmed';
+  profileDigest: string;
+  edcFamily: string | null;
+}
+
 /** B-01 返回结构（D05 §2.1）。 */
 export interface KnowledgeBind {
   bindId: string;
@@ -67,6 +76,7 @@ export interface KnowledgeBind {
   scope: BindScope;
   app: BindApp;
   snapshot: BindSnapshot;
+  profileBasis?: BindProfileBasis | null;
   release?: BindRelease;
   excluded: BindExcluded[];
   policy: { declaration: BindDeclaration; mode: 'PINNED' | 'EMPTY_PINNED' };
@@ -107,6 +117,7 @@ export interface ReadPinnedInput {
   locale?: string;
   query?: string;
   topics?: string[];
+  scenarioFamilies?: readonly import('./safety.js').CardScenarioFamily[];
   offset?: number;
   limit?: number;
   /** KNW-22：消费身份——已登记消费许可的修订必须带身份并通过判定才返回正文（其余修订不受影响）。 */
@@ -117,7 +128,19 @@ export interface ReadPinnedInput {
  *  control 平面持有 Run 存储，经 setRunSnapshotResolver/setRunBindingResolver 注入。
  *  KT-2：`inputManifest` 是 Run 创建时冻结的输入工件清单（只含类型标签与摘要），
  *  槽位可满足性**只**按它评估；缺省 = 未声明，检索如实降级为 scenario/topics 排序。 */
+export interface RunBindingIdentity {
+  bindId: string;
+  bindDigest: string;
+  bindingEpoch: number;
+}
+
 export type RunBindingResolution =
+  | (RunBindingIdentity & {
+      snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
+      snapshotDigest: string;
+      context: KnowledgeContext;
+      inputManifest?: import('./retrieval.js').RunInputManifest;
+    })
   | {
       snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
       context: KnowledgeContext;
@@ -131,6 +154,39 @@ export type RunBindingResolution =
       context: KnowledgeContext;
       inputManifest?: import('./retrieval.js').RunInputManifest;
     };
+
+/** 只有历史无身份文件允许省略全部字段。部分身份或伪造的降级标志一律拒绝。 */
+export function runBindingIdentity(value: object, requireService = false): RunBindingIdentity | undefined {
+  const raw = value as Record<string, unknown>;
+  const mode = raw.bindingMode;
+  const present = ['bindId', 'bindDigest', 'bindingEpoch'].some(key => Object.hasOwn(raw, key));
+  if (!present && !requireService && (mode === undefined || mode === 'file' || mode === 'legacy')) return undefined;
+  const { bindId, bindDigest, bindingEpoch } = raw;
+  if ((mode !== undefined && mode !== 'service')
+      || typeof bindId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(bindId)
+      || typeof bindDigest !== 'string' || !/^[a-f0-9]{64}$/.test(bindDigest)
+      || typeof bindingEpoch !== 'number' || !Number.isSafeInteger(bindingEpoch) || bindingEpoch < 0)
+    throw new Error('KNOWLEDGE_BIND_STALE');
+  return { bindId, bindDigest, bindingEpoch };
+}
+
+/** Worker 的快照副本仅供完整性核对。服务收到双形态时，去掉副本，
+ *  只允许沿 bindId 读取中心持有的绑定并核对摘要和代次；不允许走内嵌快照分支。
+ *  已由受信中心注入的纯引用保留原契约。 */
+export function authoritativeRunBinding(resolved: RunBindingResolution | undefined): RunBindingResolution | undefined {
+  if (!resolved || !('snapshot' in resolved)) return resolved;
+  try {
+    const identity = runBindingIdentity(resolved);
+    if (!identity) return resolved;
+    if (!('snapshotDigest' in resolved) || resolved.snapshotDigest !== resolved.snapshot.snapshotDigest
+        || !verifySnapshotDigest(resolved.snapshot) || digest(resolved.context) !== digest(resolved.snapshot.context))
+      return undefined;
+    return {
+      ...identity, snapshotDigest: resolved.snapshotDigest, context: resolved.context,
+      ...(resolved.inputManifest !== undefined ? { inputManifest: resolved.inputManifest } : {}),
+    };
+  } catch { return undefined; }
+}
 
 const EPOCH_STRIDE = 100_000;
 
@@ -184,6 +240,7 @@ export interface BuildBindInput {
   scope: BindScope;
   app: BindApp;
   snapshot: BindSnapshot;
+  profileBasis?: BindProfileBasis | null;
   release?: BindRelease;
   excluded?: BindExcluded[];
   declaration?: BindDeclaration;
@@ -212,6 +269,9 @@ export function buildBind(input: BuildBindInput): KnowledgeBind {
       snapshotDigest: input.snapshot.snapshotDigest,
       total: input.snapshot.total,
     },
+    ...(input.profileBasis !== undefined
+      ? { profileBasis: input.profileBasis, issuedAt: input.issuedAt, validUntil: input.validUntil }
+      : {}),
     ...(input.release !== undefined ? { release: input.release } : {}),
     excluded,
     policy,
@@ -228,6 +288,7 @@ export function buildBind(input: BuildBindInput): KnowledgeBind {
     excluded,
     policy,
   };
+  if (input.profileBasis !== undefined) bind.profileBasis = input.profileBasis;
   if (input.release !== undefined) bind.release = input.release;
   return bind;
 }

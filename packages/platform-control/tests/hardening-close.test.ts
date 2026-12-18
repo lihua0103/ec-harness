@@ -292,6 +292,7 @@ test('B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通
   t.after(() => { service.close(); knowledge.close(); rmSync(root, { recursive: true, force: true }); });
   service.setKnowledgeAccess(fakeAccess);
   configureControlService(service, { knowledgeStorePath: knowledgePath });
+  service.setKnowledgeBindingPolicy('development-double');
   const base = draft('kn-app');
   service.registerApp({ ...base, descriptor: { ...base.descriptor, knowledgePluginId: 'kn-p' } }, operator);
   service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);

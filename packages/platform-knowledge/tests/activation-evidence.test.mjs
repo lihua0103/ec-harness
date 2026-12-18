@@ -95,7 +95,7 @@ test('acceptReviewCandidate 激活后，ACTIVE 事件详情同样带 activationE
   const { service, close } = makeService();
   try {
     const record = service.capture(ctx(), receiptSeed('k-ev-review'));
-    // 直接落一条 ACTIVATED 回执作为复核证据（保持候选 CANDIDATE，激活只发生在复核通道）。
+    // 孤立的 ACTIVATED 回执不能成为复核证据。补一份独立的当前进程内验证后才允许复核激活。
     const seeder = new KnowledgeStore(service.storePath);
     try {
       seeder.recordReceipt({
@@ -110,6 +110,11 @@ test('acceptReviewCandidate 激活后，ACTIVE 事件详情同样带 activationE
         detail: {},
         appliedAt: new Date().toISOString(),
       });
+      assert.throws(
+        () => service.acceptReviewCandidate(operator, ctx(), record.knowledgeId, record.revision),
+        /KNOWLEDGE_REVIEW_EVIDENCE_REQUIRED/,
+      );
+      seeder.validation('review-current', record, { passed: true, validationScope: 'CONTENT_CLAIMS' });
     } finally {
       seeder.close();
     }
@@ -134,7 +139,7 @@ test('project_decision 候选经复核通道激活被拒（KNOWLEDGE_NOT_TECHNIC
     const store = new KnowledgeStore(service.storePath);
     try {
       store.insert({
-        knowledgeId: 'k-ev-decision', scope: 'project', pluginId: 'demo', projectId: 'project-a',
+        knowledgeId: 'k-ev-decision', scope: 'project', ...ctx({ projectId: 'project-a' }),
         kind: 'project_decision', title: '裁定', problemSignal: '信号', cause: '原因', method: '方法',
         scenarios: [], edc: [], topics: ['decision'], preconditions: ['前置'], notApplicable: [],
         counterexamples: ['反例'], sources: ['manual'], claims: ['claim-a'],

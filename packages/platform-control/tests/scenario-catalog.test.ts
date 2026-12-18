@@ -135,10 +135,14 @@ test('unmatched run falls back to the app default formation with an annotation (
   const declared = matchScenarioInCatalog(entries, { appId: 'ec.dvp', inputArtifactTypes: [], declaredScenarioId: 'dvp.revise' });
   assert.equal(declared.match, 'declared');
   assert.equal(declared.scenario?.scenarioId, 'dvp.revise');
-  const matched = matchScenarioInCatalog(entries, { appId: 'ec.listing', inputArtifactTypes: ['listing_output'] });
+  assert.throws(() => matchScenarioInCatalog(entries, { appId: 'ec.listing', inputArtifactTypes: ['listing_output'] }),
+    { code: 'SCENARIO_CLARIFICATION_REQUIRED' });
+  const matched = matchScenarioInCatalog(entries, { appId: 'ec.listing', inputArtifactTypes: ['protocol_schedule_table'] });
   assert.equal(matched.match, 'matched');
   assert.equal(matched.scenario?.scenarioId, 'listing.produce');
-  const fallback = matchScenarioInCatalog(entries, { appId: 'ec.unknown', inputArtifactTypes: ['nope'], appDefaultScenarioId: 'participants.produce' });
+  assert.throws(() => matchScenarioInCatalog(entries, { appId: 'ec.unknown', inputArtifactTypes: ['nope'], appDefaultScenarioId: 'participants.produce' }),
+    { code: 'APP_SCENARIO_UNKNOWN' });
+  const fallback = matchScenarioInCatalog(entries, { appId: 'ec.participants', inputArtifactTypes: ['nope'], appDefaultScenarioId: 'participants.produce' });
   assert.equal(fallback.match, 'default');
   assert.equal(fallback.annotation, 'SCENARIO_FALLBACK_DEFAULT');
   assert.equal(fallback.formation, 'production-qc');

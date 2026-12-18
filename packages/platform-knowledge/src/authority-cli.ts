@@ -8,9 +8,10 @@
  *  一律拒绝启动，失败关闭优于带病运行。 */
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { createKnowledgeServiceServer, headerIdentityAuthenticator } from './http.js';
+import { createKnowledgeServiceServer, installedHttpSecurity, type KnowledgeHttpSecurity } from './http.js';
 import { createKnowledgeAuthorityStore } from './authority-store.js';
 import { KnowledgeService } from './service.js';
+import type { RunBindingResolution } from './binding.js';
 import { parseKnowledgeManifest } from './manifest.js';
 import { trustedDigestRef, validateReleasePolicyShape } from './release.js';
 import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
@@ -159,8 +160,21 @@ export interface KnowledgeAuthorityHandle {
 }
 
 /** 程序化启动（CLI 与测试共用）。解析后的 token 只存在于返回句柄的闭包里，不进日志。 */
-export async function startKnowledgeAuthority(config: KnowledgeAuthorityConfig): Promise<KnowledgeAuthorityHandle> {
+export async function startKnowledgeAuthority(
+  config: KnowledgeAuthorityConfig,
+  installed?: KnowledgeHttpSecurity & {
+    readonly topicVocabulary?: ReadonlySet<string>;
+    /** 受信安装代码按 Run 查当前有效的绑定登记，配置文件不可指定。 */
+    readonly resolveRunBinding?: (runId: string) => RunBindingResolution | undefined;
+  },
+): Promise<KnowledgeAuthorityHandle> {
   const validated = validateAuthorityConfig(config);
+  const security = installedHttpSecurity(validated, installed);
+  // 词表仅由受信启动代码安装。拷贝为服务私有快照，禁止配置 JSON 或调用方动态改写。
+  const vocabulary = installed?.topicVocabulary;
+  if (vocabulary !== undefined && (typeof vocabulary.has !== 'function' ||
+      typeof vocabulary[Symbol.iterator] !== 'function')) throw new Error('KNOWLEDGE_CONFIG_INVALID:topicVocabulary');
+  const topicVocabulary = vocabulary === undefined ? undefined : new Set(vocabulary);
   // 审计链库外锚点（REG-07）：声明了锚点文件才有独立见证，损坏即拒绝启动。
   const { FileAuditAnchorSink } = await import('./audit-anchor-file.js');
   // WP-A：显式 storePath → 按路径派生 PG 命名空间（KnowledgeStore 门面）；缺省 → 权威存储工厂（PG 连接串）。
@@ -168,10 +182,13 @@ export async function startKnowledgeAuthority(config: KnowledgeAuthorityConfig):
   const service = new KnowledgeService(createKnowledgeAuthorityStore(
     validated.storePath !== undefined ? { storePath: validated.storePath } : {},
   ), {
+    topicVocabulary,
     enforceReleasePolicy: validated.enforceReleasePolicy === true,
     ...(validated.releasePolicy !== undefined ? { releasePolicy: validated.releasePolicy as never } : {}),
     ...(validated.auditAnchorFile !== undefined ? { auditAnchorSink: new FileAuditAnchorSink(validated.auditAnchorFile) } : {}),
   });
+  const resolver = installed?.resolveRunBinding;
+  if (resolver || process.env.NODE_ENV === 'production') service.setRunBindingResolver(resolver ?? (() => undefined));
   const witness = service.auditWitnessState();
   if (witness.problem) {
     service.close();
@@ -191,10 +208,7 @@ export async function startKnowledgeAuthority(config: KnowledgeAuthorityConfig):
   if (validated.lensViewerDirectoryFile !== undefined) {
     service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
   }
-  const server = createKnowledgeServiceServer({
-    service,
-    authenticator: headerIdentityAuthenticator(validated.token !== undefined ? { token: validated.token } : {}),
-  });
+  const server = createKnowledgeServiceServer({ service, ...security });
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(validated.port, validated.host ?? '127.0.0.1', () => resolveListen());

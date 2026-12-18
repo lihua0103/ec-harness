@@ -170,7 +170,9 @@ test('matching: declared wins, then app+artifact, then app default, then honest 
   });
   assert.equal(declared.scenario?.id, 'listing.rerun-batch');
   assert.equal(declared.match, 'declared');
-  const matched = matchScenario(registry, { appId: 'ec.listing', inputArtifactTypes: ['listing_output'] });
+  assert.throws(() => matchScenario(registry, { appId: 'ec.listing', inputArtifactTypes: ['listing_output'] }),
+    errorCode('SCENARIO_CLARIFICATION_REQUIRED'));
+  const matched = matchScenario(registry, { appId: 'ec.listing', inputArtifactTypes: ['protocol_schedule_table'] });
   assert.equal(matched.scenario?.id, 'listing.produce');
   assert.equal(matched.match, 'matched');
   assert.equal(matched.formation, 'production-qc');
@@ -245,7 +247,9 @@ test('runs fall back to the app default scenario or an honest no-scenario record
       { projectId: 'SYN-001', appId: 'ec.listing', appVersion: '1.0.0', title: '按工件类型匹配' },
       operator,
     );
-    const run = service.createWorkRun(work.workId, {}, operator, { inputArtifacts: ['listing_output'] });
+    assert.throws(() => service.createWorkRun(work.workId, {}, operator, { inputArtifacts: ['listing_output'] }),
+      errorCode('SCENARIO_CLARIFICATION_REQUIRED'));
+    const run = service.createWorkRun(work.workId, {}, operator, { inputArtifacts: ['protocol_schedule_table'] });
     const fact = runScenarioOf(service.getRun(run.runId, operator));
     assert.ok(fact);
     assert.equal(fact.id, 'listing.produce');

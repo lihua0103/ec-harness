@@ -1,9 +1,14 @@
 /** L1 权威服务访问面：进程内与 HTTP 两种实现共享同一合同。
  *  控制面用它代理工作台的交互操作（偏好/草稿/学习个案/发布清单）；
  *  Run 创建时的绑定（快照/发布指针/偏好引用）走 snapshot-readonly 只读文件口，保持同步事务语义。
- *  身份合同（§5）：请求主体、租户和区域来自验证过的身份连接——HTTP 客户端把已认证的主体
- *  放进转发头（x-dsh-subject/org/region），绝不放进请求体；服务端 authenticator 从连接派生主体。 */
+ *  身份合同（§5）：主体、租户和区域来自已验证的身份连接。普通通道支持转发头，
+ *  审核通道使用操作者专属凭据和签名委托；服务端从认证器派生主体。 */
 import type { KnowledgeService } from './service.js';
+import type { ReviewCandidateOptions, ReviewCandidateView } from './review.js';
+import type { ClinicalReviewAuthority } from './learning/clinical-review.js';
+export type { ClinicalReviewAuthority } from './learning/clinical-review.js';
+import { type KnowledgeReviewDelegation } from './review-delegation.js';
+export { installKnowledgeReviewDelegation, takeKnowledgeReviewDelegation, type KnowledgeReviewDelegation } from './review-delegation.js';
 import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
 type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>;
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
@@ -15,7 +20,7 @@ import type { ValidationReceiptV2, ValidationRequestV2 } from './validation-prot
 import type { RunCitationFact } from './read-facts/citation-facts.js';
 import type { CoverageFact } from './read-facts/coverage-facts.js';
 import type { RetrievalProfile } from './profile/confirm.js';
-import type { LensReadResult } from './lens/lens-read-service.js';
+import type { ReviewLensResult } from './lens/review-detail.js';
 import type { OperatorAcceptanceInput, OperatorAcceptanceResult } from './operator-acceptance.js';
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
 export interface ReceiptOutcome {
@@ -78,6 +83,8 @@ export interface KnowledgeRunRuleUsageInput {
     }>;
 }
 export interface KnowledgeAccess {
+    /** 仅供同进程受信宿主安装；远端权威服务独立安装自己的复核授权器。 */
+    setClinicalReviewAuthority?(authority: ClinicalReviewAuthority): void;
     captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
     preferencesGetMine(principal: KnowledgePrincipal, options?: {
         pluginId?: string;
@@ -114,7 +121,7 @@ export interface KnowledgeAccess {
         limit?: number;
         caseId?: string;
     }): Promise<LearningCaseRecord[]>;
-    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
+    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string, expectedUpdatedAt?: string): Promise<LearningCaseRecord>;
     proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
         caseId: string;
         contributionConfirmed: boolean;
@@ -131,10 +138,16 @@ export interface KnowledgeAccess {
         pluginId: string;
         state?: KnowledgeReleaseRecord['state'];
         limit?: number;
+        after?: {
+            createdAt: string;
+            releaseId: string;
+        };
     }): Promise<KnowledgeReleaseRecord[]>;
     /** 单读发布（§5 release.get，租户掩蔽：跨租户与不存在均按不存在返回 undefined）。
      *  与 releasesList 复用同一内部 RPC，releaseId 互斥分流。 */
     getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
+    /** 仅供进程内同步交付调用。远程装配必须使用异步复核出口。 */
+    getReleaseSync?(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined;
     publishRelease(principal: KnowledgePrincipal, input: {
         pluginId: string;
         audience: string;
@@ -164,16 +177,12 @@ export interface KnowledgeAccess {
     }>;
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
     /** H03-04 审核面：候选只读清单（控制面审核路由专用；业务 Run 视图不可达）。 */
-    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
-        pluginId?: string;
-        projectId?: string;
-        limit?: number;
-    }): Promise<import('./review.js').ReviewCandidateView[]>;
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: ReviewCandidateOptions): Promise<ReviewCandidateView[]>;
     /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活）。 */
     acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
         candidateId: string;
         expectedRevision: number;
-    }): Promise<import('./review.js').ReviewCandidateView>;
+    }): Promise<ReviewCandidateView>;
     /** H01-02/REG-03①：DVP 母本模板注册表（控制面代理；租户来自可信主体，请求体不参与）。 */
     templateRegister(principal: KnowledgePrincipal, input: {
         pluginId: string;
@@ -226,7 +235,7 @@ export interface KnowledgeAccess {
         rules: number;
     }>;
     /** 控制面只读供数（运行知识引用/覆盖矩阵/项目档案）；可选能力——文件口部署与既有部分实现可缺省。 */
-    runCitationFacts?(runId: string): Promise<RunCitationFact[]>;
+    runCitationFacts?(runId: string, principal?: KnowledgePrincipal): Promise<RunCitationFact[]>;
     coverageFacts?(principal: KnowledgePrincipal, filter?: {
         pluginIds?: readonly string[];
     }): Promise<{
@@ -238,7 +247,8 @@ export interface KnowledgeAccess {
     readCandidate?(principal: KnowledgePrincipal, input: {
         knowledgeId: string;
         revision?: number;
-    }): Promise<LensReadResult>;
+        projectId?: string;
+    }): Promise<ReviewLensResult>;
     revalidateBinding(principal: KnowledgePrincipal, input: {
         bindId: string;
         bindDigest: string;
@@ -286,6 +296,7 @@ export interface KnowledgeAccess {
 export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
     private readonly service;
     constructor(service: KnowledgeService);
+    setClinicalReviewAuthority(authority: ClinicalReviewAuthority): void;
     captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
     preferencesGetMine(principal: KnowledgePrincipal, options?: {
         pluginId?: string;
@@ -322,7 +333,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         limit?: number;
         caseId?: string;
     }): Promise<LearningCaseRecord[]>;
-    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
+    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string, expectedUpdatedAt?: string): Promise<LearningCaseRecord>;
     proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
         caseId: string;
         contributionConfirmed: boolean;
@@ -339,7 +350,12 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         pluginId: string;
         state?: KnowledgeReleaseRecord['state'];
         limit?: number;
+        after?: {
+            createdAt: string;
+            releaseId: string;
+        };
     }): Promise<KnowledgeReleaseRecord[]>;
+    getReleaseSync(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined;
     getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
     publishRelease(principal: KnowledgePrincipal, input: {
         pluginId: string;
@@ -370,15 +386,13 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         release: KnowledgeReleaseRecord;
     }>;
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
-    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
-        pluginId?: string;
-        projectId?: string;
-        limit?: number;
-    }): Promise<import("./review.js").ReviewCandidateView[]>;
+    /** 与生产 HTTP 入口同样在同步租户事务内完成查询和验收，机构只取认证主体。 */
+    private reviewInTenant;
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: ReviewCandidateOptions): Promise<ReviewCandidateView[]>;
     acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
         candidateId: string;
         expectedRevision: number;
-    }): Promise<import("./review.js").ReviewCandidateView>;
+    }): Promise<ReviewCandidateView>;
     bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & {
         duplicate: boolean;
     }>;
@@ -497,7 +511,7 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
         rules: number;
     }>;
     /** 控制面只读供数：同进程直接转发 service 只读方法（租户按调用方主体收窄）。 */
-    runCitationFacts(runId: string): Promise<RunCitationFact[]>;
+    runCitationFacts(runId: string, principal?: KnowledgePrincipal): Promise<RunCitationFact[]>;
     coverageFacts(principal: KnowledgePrincipal, filter?: {
         pluginIds?: readonly string[];
     }): Promise<{
@@ -509,7 +523,8 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
     readCandidate(principal: KnowledgePrincipal, input: {
         knowledgeId: string;
         revision?: number;
-    }): Promise<LensReadResult>;
+        projectId?: string;
+    }): Promise<ReviewLensResult>;
     templateRegister(principal: KnowledgePrincipal, input: {
         pluginId: string;
         assetBase64: string;
@@ -550,6 +565,8 @@ export declare class InProcessKnowledgeAccess implements KnowledgeAccess {
  *  服务间路由配置专用凭据后绝不使用员工 token，且不携带主体转发头——主体来自服务器端
  *  凭据映射（credentialAuthenticator），客户端自报的 kind/actor 不被采信。 */
 export interface HttpKnowledgeAccessOptions {
+    /** 审核路由独占的委托签发器。缺省拒绝，不回退到任一静态凭据。 */
+    reviewDelegation?: KnowledgeReviewDelegation;
     /** 员工/模型通道 token（headerIdentityAuthenticator 通道）；主体仍经转发头传递。 */
     token?: string;
     /** 服务间路由凭据（/binding/*、发布写、/receipt/issue、/receipt/outcome 等）。 */
@@ -560,8 +577,7 @@ export interface HttpKnowledgeAccessOptions {
     correlationId?: () => string | undefined;
 }
 /** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
- *  主体放转发头不放请求体；服务端（headerIdentityAuthenticator）从连接派生主体与租户。
- *  服务间路由（SERVICE_ROUTES）按凭据选项路由：serviceToken/validatorToken 优先，
+ *  审核路由仅允许操作者专属委托。其余服务间路由按凭据选项路由，serviceToken/validatorToken 优先，
  *  未配置专用凭据时回落通道 token（D05 §4 显式开发态；企业态服务端按凭据映射裁决并拒绝）。 */
 export declare class HttpKnowledgeAccess implements KnowledgeAccess {
     captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
@@ -573,8 +589,8 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         rules: number;
     }>;
     /** 控制面只读供数：只读路由，不挂服务间凭据——覆盖矩阵按转发头主体的租户收窄；
-     *  引用/档案两个方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
-    runCitationFacts(runId: string): Promise<RunCitationFact[]>;
+     *  引用沿用调用主体，档案方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
+    runCitationFacts(runId: string, principal?: KnowledgePrincipal): Promise<RunCitationFact[]>;
     coverageFacts(principal: KnowledgePrincipal, filter?: {
         pluginIds?: readonly string[];
     }): Promise<{
@@ -582,12 +598,12 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         skipped: number;
     }>;
     projectProfile(projectId: string): Promise<RetrievalProfile | undefined>;
-    /** 验证镜头读取转发：POST /lens/read——operator 主体放转发头，请求体只带 knowledgeId
-     *  与可选 revision；路由闸与查看者名册由服务端裁决，非 2xx 错误码原样带出。 */
+    /** 具名复核只用绑定项目和修订的签名路由。旧验证镜头仅返回公开投影。 */
     readCandidate(principal: KnowledgePrincipal, input: {
         knowledgeId: string;
         revision?: number;
-    }): Promise<LensReadResult>;
+        projectId?: string;
+    }): Promise<ReviewLensResult>;
     /** 操作者证据验收转发：POST /acceptance/operator——operator 主体走转发头，规格与证据随请求体上行，
      *  sha256 由服务端按规范化 JSON 计算；套件随请求临时注册、验收后注销，非 2xx 错误码原样带出。 */
     operatorAcceptance(principal: KnowledgePrincipal, input: OperatorAcceptanceInput): Promise<OperatorAcceptanceResult>;
@@ -630,7 +646,7 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         limit?: number;
         caseId?: string;
     }): Promise<LearningCaseRecord[]>;
-    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string): Promise<LearningCaseRecord>;
+    learningCaseDispose(principal: KnowledgePrincipal, context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string, expectedUpdatedAt?: string): Promise<LearningCaseRecord>;
     proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
         caseId: string;
         contributionConfirmed: boolean;
@@ -647,6 +663,10 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         pluginId: string;
         state?: KnowledgeReleaseRecord['state'];
         limit?: number;
+        after?: {
+            createdAt: string;
+            releaseId: string;
+        };
     }): Promise<KnowledgeReleaseRecord[]>;
     /** 单读发布复用 /releases/list 内部 RPC（releaseId 互斥分流）；空结果按 null 传输、归还为
      *  undefined；旧服务若按列表形状应答，拒按单条采信。 */
@@ -679,15 +699,11 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         release: KnowledgeReleaseRecord;
     }>;
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): Promise<KnowledgeReleasePointer | undefined>;
-    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: {
-        pluginId?: string;
-        projectId?: string;
-        limit?: number;
-    }): Promise<import("./review.js").ReviewCandidateView[]>;
+    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: ReviewCandidateOptions): Promise<ReviewCandidateView[]>;
     acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, input: {
         candidateId: string;
         expectedRevision: number;
-    }): Promise<import("./review.js").ReviewCandidateView>;
+    }): Promise<ReviewCandidateView>;
     templateRegister(principal: KnowledgePrincipal, input: {
         pluginId: string;
         assetBase64: string;
@@ -771,4 +787,3 @@ export declare class HttpKnowledgeAccess implements KnowledgeAccess {
         dead: number;
     }>;
 }
-export {};

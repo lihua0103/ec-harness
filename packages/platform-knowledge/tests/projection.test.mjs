@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KnowledgeService } from '../lib/index.js';
+import { KnowledgeService, digest } from '../lib/index.js';
 import { safeChecker } from './fixtures/safe-catalogue.mjs';
 import { withLegacyStore, seedLegacyProjection } from './fixtures/legacy-store.mjs';
 
@@ -38,6 +38,8 @@ const seed = (path, over = {}) =>
       contributor: 'platform-control',
       projectionVersion: '1',
       ...over,
+      // 仅模拟有独立归属证据、由受管存储显式绑定过的存量行。未绑定行另测。
+      detail: { ...over.detail, projectionScopeV1: digest(['projection-scope-v1', '', '', 'p', 'proj-a']) },
     }),
   );
 
@@ -144,7 +146,7 @@ test('R5 认领与指标：outbox 投递不等于学习完成，认领/产出如
 
     // 分析主体认领待分析条目；claimant 取自已认证 principal，不接受请求体
     const pending = service.listProjections(ctx, { outcome: 'PENDING_ANALYSIS' })[0];
-    const analyst = { actorId: 'user:analyst', orgId: 'acme', region: 'eu' };
+    const analyst = { actorId: 'user:analyst' };
     const claimed = service.claimProjection(ctx, pending.projectionKey, analyst);
     assert.equal(claimed?.claimant, 'user:analyst');
     assert.ok(claimed?.claimedAt);

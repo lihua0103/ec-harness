@@ -318,14 +318,14 @@ export function reviewInsert(conn: PgConnection, record: ReviewRecord): void {
 
 /** 复核的修订号 CAS：只允许改仍为 REQUESTED 且修订号相符的记录，不符返回 false 且零写入。 */
 export function reviewUpdate(conn: PgConnection, record: ReviewRecord, expectedRevision: number): boolean {
-  return conn.transaction(() => {
-    const current = reviewGet(conn, record.reviewId);
-    if (!current || current.state !== 'REQUESTED' || current.revision !== expectedRevision) return false;
-    const result = conn
-      .prepare('UPDATE delivery_reviews SET state=?, manifest_digest=?, body=?, updated_at=? WHERE review_id=?')
-      .run(record.state, record.deliverable?.manifestDigest ?? null, canonical(record), record.updatedAt, record.reviewId);
-    return Number(result.changes) === 1;
-  });
+  // 与锁定 Run 的服务入口相互独立，直接写入者也只能更新同一张尚未决定的请求。
+  if (record.revision !== expectedRevision + 1 || record.state === 'REQUESTED') return false;
+  const result = conn.prepare(`UPDATE delivery_reviews SET state=?,body=?,updated_at=?
+    WHERE review_id=? AND run_id=? AND state='REQUESTED' AND manifest_digest IS NOT DISTINCT FROM ?
+    AND (body::jsonb->>'revision')::bigint=?`)
+    .run(record.state, canonical(record), record.updatedAt, record.reviewId, record.runId,
+      record.deliverable?.manifestDigest ?? null, expectedRevision);
+  return Number(result.changes) === 1;
 }
 
 /** 读某人对某工作的草稿；没有返回空文本第 0 修订。只读。 */

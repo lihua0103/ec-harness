@@ -3,13 +3,13 @@
  *  发起，本模块不旁路。completeness 端口在路由合同之外多带 corrupted（还原不了的损坏行数），
  *  total / ratio 口径不变。http.ts 的挂接由后续任务完成。 */
 import type { PgConnection } from '../pg/pg-connection.js';
-import type { Principal, ResourceScope } from '../policy.js';
+import { AuthorizationError, type Principal, type ResourceScope } from '../policy.js';
 import { listOperationAudit } from '../autonomy/operation-audit-query.js';
 import { auditIntegrityOf } from '../autonomy/audit-integrity.js';
 import { autonomyAuditCount, autonomyAuditList } from '../autonomy-audit-store.js';
 import { autonomyAuditCompletenessOf } from '../autonomy/audit-recorder.js';
 import {
-  handleAuditRequest,
+  handleAuditRequest, matchAuditRoute,
   type AuditRouteDeps,
   type AuditRouteResult,
   type AutonomyAuditCompletenessView,
@@ -19,6 +19,7 @@ import {
 /** 工厂依赖：库句柄、鉴权函数与时钟；鉴权签名与路由端口同口径，原样透传。 */
 export interface AuditWiringDeps {
   db: PgConnection;
+  projectReader?(principal: Principal): AuditRouteDeps['auditList'] | null;
   authorize(principal: Principal, action: 'audit.read', resource?: ResourceScope): void;
   now(): string;
 }
@@ -68,7 +69,14 @@ export function createAuditWiring(deps: AuditWiringDeps): AuditWiring {
   const routeDeps: AuditRouteDeps = ports;
   return {
     ports,
-    handle: (method, segments, query, principal) =>
-      handleAuditRequest(routeDeps, { method, segments, query, readJsonBody: async () => undefined, principal }),
+    handle: async (method, segments, query, principal) => {
+      const matched = matchAuditRoute(method, segments);
+      if (matched === null) return null;
+      // 仅请求内绑定项目范围。整库完整性与自治审计没有按项目的同义输出，不能用局部事实替代。
+      const scoped = deps.projectReader?.(principal);
+      if (scoped && matched.op !== 'audit.list') throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED');
+      return handleAuditRequest(scoped ? { ...routeDeps, auditList: scoped } : routeDeps,
+        { method, segments, query, readJsonBody: async () => undefined, principal });
+    },
   };
 }

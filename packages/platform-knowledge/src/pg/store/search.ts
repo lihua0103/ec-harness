@@ -62,8 +62,25 @@ export function chunksFtsEnabled(_conn: PgKnowledgeConn): boolean {
 }
 
 /** 检索用档案（PRJ-07）：最新 confirmed 修订优先，无 confirmed 用最新修订并如实记 draft。 */
-export function profileForRetrieval(conn: PgKnowledgeConn, projectId: string): RetrievalProfile | undefined {
+export function profileForRetrieval(conn: PgKnowledgeConn, projectId: string, asOf?: string): RetrievalProfile | undefined {
   identifier(projectId);
+  // 旧绑定没有档案摘要。按签发时间还原已存在的修订及当时的确认状态，避免重启后漂移。
+  if (asOf !== undefined) {
+    if (!Number.isFinite(Date.parse(asOf))) throw new Error('KNOWLEDGE_BIND_STALE');
+    const historical = conn.query(`SELECT p.revision, p.document,
+      MAX(p.revision) OVER () AS latest,
+      EXISTS(SELECT 1 FROM profile_audit a WHERE a.project_id=p.project_id AND a.revision=p.revision
+        AND a.action='confirm' AND a.created_at<=?) AS confirmed
+      FROM project_profiles p WHERE p.project_id=? AND p.created_at<=?
+      ORDER BY confirmed DESC, p.revision DESC LIMIT 1`, [asOf, projectId, asOf])[0];
+    if (!historical) return undefined;
+    return {
+      profile: parseProjectProfile(JSON.parse(String(historical.document))),
+      revision: Number(historical.revision),
+      status: historical.confirmed === true ? 'confirmed' : 'draft',
+      ...(Number(historical.latest) > Number(historical.revision) ? { pendingRevision: Number(historical.latest) } : {}),
+    };
+  }
   const maxRow = conn.query('SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?', [projectId])[0];
   const latest = maxRow ? Number(maxRow.max_revision) : 0;
   if (latest === 0) return undefined;

@@ -2,21 +2,161 @@
  *  M1-01：工具参数只能收窄查询；插件身份/租户/区域/允许项目来自部署装配方声明的可信范围，
  *  未声明范围的插件调用一律失败关闭（KNOWLEDGE_SCOPE_UNAVAILABLE），不回落到模型自报身份。 */
 import type { Context } from '@deepseek-ai/cordis';
-import { KnowledgeService } from './service.js';
+import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
 import { type KnowledgeScopeDeclaration } from './scope.js';
+import type { KnowledgeContext } from './schema.js';
+import { type KnowledgeHttpSecurity } from './http.js';
 import { type KnowledgeConsumeConfig } from './consume.js';
+import type { RunBindingResolution } from './binding.js';
+import { type ClinicalConsumer, type PinnedCitationAuthority } from './consume-plugin.js';
+export { createPinnedCitationAuthority, type RegisteredRunGrant } from './consume-plugin.js';
 export declare const name = "ec-platform-knowledge";
 export declare const inject: string[];
+type PluginKnowledge = Pick<KnowledgeService, 'registerContribution' | 'registerAgentManifest' | 'registerValidator' | 'importSeeds' | 'templateLatest' | 'validatorIds' | 'search' | 'searchPinnedForRun' | 'captureSafeAbstract' | 'events' | 'get' | 'validate'>;
+export declare function productionPluginKnowledge(service: KnowledgeService): PluginKnowledge;
 declare module '@deepseek-ai/cordis' {
     interface Context {
-        clinicalKnowledge: KnowledgeService;
+        clinicalKnowledge: KnowledgeService | PluginKnowledge | ClinicalConsumer;
+        clinicalPinnedCitationAuthority: PinnedCitationAuthority;
+        /** 由企业受信适配器在安装此 bundle 之前提供，不能写进模型或部署 JSON。 */
+        clinicalKnowledgeHttpSecurity: KnowledgeHttpSecurity;
+        /** Optional worker-only port. Tool parameters may check but never select the binding. */
+        clinicalWorkerKnowledge: ReturnType<typeof createWorkerKnowledgeReader>;
+        /** 由控制面或受信宿主按 Run 核对当前有效登记，只通过代码装配。 */
+        clinicalKnowledgeRunResolver: (runId: string) => RunBindingResolution | undefined;
         /** Installed code only; absence disables experience writes, not ordinary task tools. */
         clinicalKnowledgeSafetyChecker: SafetyChecker;
         /** Approved catalogue topic union; installed code only. */
         clinicalKnowledgeTopicVocabulary: ReadonlySet<string>;
     }
 }
+/**
+ * The deployment chooses one binding per worker. Keep the file fixed for its lifetime,
+ * revalidate expiry for each call and use the guarded readPinned path even for legacy
+ * embedded snapshots. A missing scope or changed job never falls back to a live search.
+ */
+export declare function createWorkerKnowledgeReader(path: string, service: Pick<KnowledgeService, 'readPinned'>, scopes: readonly KnowledgeScopeDeclaration[]): {
+    /** Only the fixed job may supply missing identity fields. Never return internal bind metadata. */
+    searchPinnedForRun(request: KnowledgeContext, runId: string, options?: SearchOptions): {
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+        escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
+        evidence: import("./evidence.ts").KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        items: (import("./schema.js").KnowledgeRecord & {
+            currencyUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+    };
+    read(pluginId: string, topics: string[]): {
+        knowledgeId: string;
+        revision: number;
+        contentDigest: string;
+        method: string;
+        preconditions: string[];
+        notApplicable: string[];
+        edcFamilies: readonly string[];
+    }[] | undefined;
+};
+export declare function isClinicalConsumer(knowledge: Context['clinicalKnowledge'], pluginId: string): knowledge is ClinicalConsumer;
+/** Unmanaged hosts retain the original strict service call. A worker failure is always terminal. */
+export declare function searchPluginPinned(ctx: Context, request: KnowledgeContext, runId: string, options: SearchOptions, legacyTopic?: string): {
+    reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+    escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
+    contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
+    evidence: import("./evidence.ts").KnowledgeEvidence;
+    matched: number;
+    ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+    inputManifest: {
+        digest: string;
+        artifacts: string[];
+    } | null;
+    missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+    conflicts: import("./retrieval.js").ConflictDisclosure[];
+    profileBasis?: {
+        revision: number;
+        status: "draft" | "confirmed";
+        pendingRevision?: number;
+    } | undefined;
+    pendingEvidence?: {
+        knowledgeId: string;
+        revision: number;
+        fields: string[];
+    }[] | undefined;
+    items: (import("./schema.js").KnowledgeRecord & {
+        currencyUnknown?: true;
+    } & {
+        sourceCount?: 0;
+        redacted?: true;
+    })[];
+    total: number;
+    offset: number;
+    nextOffset: number | null;
+    resultDigest: string;
+    searchMode: "PINNED_SNAPSHOT";
+    excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+} | Promise<{
+    reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+    escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
+    contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
+    evidence: import("./evidence.ts").KnowledgeEvidence;
+    matched: number;
+    ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+    inputManifest: {
+        digest: string;
+        artifacts: string[];
+    } | null;
+    missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+    conflicts: import("./retrieval.js").ConflictDisclosure[];
+    profileBasis?: {
+        revision: number;
+        status: "draft" | "confirmed";
+        pendingRevision?: number;
+    } | undefined;
+    pendingEvidence?: {
+        knowledgeId: string;
+        revision: number;
+        fields: string[];
+    }[] | undefined;
+    items: (import("./schema.js").KnowledgeRecord & {
+        currencyUnknown?: true;
+    } & {
+        sourceCount?: 0;
+        redacted?: true;
+    })[];
+    total: number;
+    offset: number;
+    nextOffset: number | null;
+    resultDigest: string;
+    searchMode: "PINNED_SNAPSHOT";
+    excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+}>;
 export interface KnowledgeServiceCredentialConfig {
     /** Bearer 凭据值；支持 `env:VAR` 引用环境变量（DSH-007：实际密钥只在启动解析结果中，不写配置、不进日志）。 */
     token: string;
@@ -24,6 +164,8 @@ export interface KnowledgeServiceCredentialConfig {
     actorId: string;
     /** 固定主体种类（封闭集合）；模型面 agent 不在服务间凭据的合法种类内。 */
     kind: 'operator' | 'service' | 'validator';
+    /** 结构化临床纠正投递须显式授权插件；旧通道可缺省。 */
+    pluginIds?: readonly string[];
     orgId?: string;
     region?: string;
 }

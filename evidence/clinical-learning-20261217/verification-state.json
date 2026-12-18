@@ -1,0 +1,166 @@
+{
+  "state": "BLOCKED",
+  "tasks": [
+    {
+      "id": "inspect",
+      "needs": [],
+      "executor": "searcher",
+      "role": "dsh-system-architect"
+    },
+    {
+      "id": "scope",
+      "needs": [
+        "inspect"
+      ],
+      "executor": "main",
+      "role": "dsh-product-manager"
+    },
+    {
+      "id": "design",
+      "needs": [
+        "scope"
+      ],
+      "executor": "main",
+      "role": "dsh-chief-architect"
+    },
+    {
+      "id": "cases",
+      "needs": [
+        "scope"
+      ],
+      "executor": "main",
+      "role": "dsh-test-manager"
+    },
+    {
+      "id": "build:agent",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-agent-engineer"
+    },
+    {
+      "id": "build:knowledge",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-knowledge-engineer"
+    },
+    {
+      "id": "build:plugin",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-plugin-engineer"
+    },
+    {
+      "id": "build:training",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-training-engineer"
+    },
+    {
+      "id": "build:security",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-security-architect"
+    },
+    {
+      "id": "build:api",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-backend-engineer"
+    },
+    {
+      "id": "build:data",
+      "needs": [
+        "design",
+        "cases"
+      ],
+      "executor": "coder",
+      "role": "dsh-data-architect"
+    },
+    {
+      "id": "review",
+      "needs": [
+        "build:agent",
+        "build:knowledge",
+        "build:plugin",
+        "build:training",
+        "build:security",
+        "build:api",
+        "build:data"
+      ],
+      "executor": "searcher",
+      "role": "dsh-code-reviewer"
+    },
+    {
+      "id": "standard",
+      "needs": [
+        "build:agent",
+        "build:knowledge",
+        "build:plugin",
+        "build:training",
+        "build:security",
+        "build:api",
+        "build:data"
+      ],
+      "executor": "runner",
+      "role": "dsh-dev-manager"
+    },
+    {
+      "id": "test",
+      "needs": [
+        "build:agent",
+        "build:knowledge",
+        "build:plugin",
+        "build:training",
+        "build:security",
+        "build:api",
+        "build:data"
+      ],
+      "executor": "runner",
+      "role": "dsh-test-engineer"
+    },
+    {
+      "id": "ai-eval",
+      "needs": [
+        "review",
+        "standard",
+        "test"
+      ],
+      "executor": "runner",
+      "role": "dsh-ai-evaluator"
+    },
+    {
+      "id": "accept",
+      "needs": [
+        "review",
+        "standard",
+        "test",
+        "ai-eval"
+      ],
+      "executor": "main",
+      "role": "dsh-cto"
+    }
+  ],
+  "ready": [],
+  "failed": [],
+  "blocked": [
+    "ai-eval"
+  ]
+}

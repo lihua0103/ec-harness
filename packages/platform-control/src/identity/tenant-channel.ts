@@ -223,8 +223,9 @@ interface EventRow {
 /** 身份接入的持久化入口：阻断关闭证据与成员撤权事件都落库，供准入前取证与历史回读。
  *  独立建表，不触碰控制面 store.ts。 */
 export class TenantChannelStore {
-  constructor(private readonly db: PgConnection) {
-    applyTenantChannelSchema(db);
+  constructor(private readonly db: PgConnection, options: { migrated?: boolean } = {}) {
+    // 正式环境使用迁移后的表，运行角色不需要建表权限。
+    if (!options.migrated) applyTenantChannelSchema(db);
   }
 
   /** 登记一项阻断的关闭状态；closed=1 时必须带证据（库侧 CHECK 同样约束）。 */

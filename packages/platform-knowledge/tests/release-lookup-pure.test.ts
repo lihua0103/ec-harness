@@ -111,6 +111,9 @@ test('HttpKnowledgeAccess.getRelease：复用 /releases/list 单读分流；null
     const list = await access.releasesList(MANAGER, { pluginId: 'demo' });
     assert.deepEqual(list, RELEASES);
     assert.equal(service.calls.at(-1)?.method, 'releasesList');
+    const after = { releaseId: RECORD.releaseId, createdAt: RECORD.createdAt };
+    await access.releasesList(MANAGER, { pluginId: 'demo', state: 'WITHDRAWN', limit: 100, after });
+    assert.deepEqual(service.calls.at(-1)?.input, { pluginId: 'demo', state: 'WITHDRAWN', limit: 100, after });
   } finally {
     server.close();
   }

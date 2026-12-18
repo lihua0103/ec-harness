@@ -13,6 +13,7 @@ import { PlatformError } from '../src/registry.js';
 import { RunScheduler } from '../src/scheduler.js';
 import { runScenarioOf } from '../src/scenarios/scenario-match.js';
 import { BIND_KNOWLEDGE_KIND, decodeBindCommand, encodeBindCommand } from '../src/run-command/bind-knowledge-handler.js';
+import { digest } from '@ec-clinical/platform-knowledge/schema';
 import { bindAttemptOf } from '../src/run-command/bind-attempt.js';
 import type { Principal } from '../src/policy.js';
 import { draft, withDescriptor } from './helpers.js';
@@ -81,17 +82,17 @@ interface BindCtx {
 }
 
 /** service 策略 + 本方服务身份的绑定命令夹具；binder 可选注入（可抛错的行为由用例控制）。 */
-const bindSetup = async (binder?: RunKnowledgeBinder): Promise<BindCtx> => {
+const bindSetup = async (binder?: RunKnowledgeBinder, appId = 'kn-app'): Promise<BindCtx> => {
   const root = await mkdtemp(join(tmpdir(), 'platform-run-command-wiring-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor());
   service.setKnowledgeScope({ mode: 'local' });
   service.setKnowledgeBindingPolicy('service');
   service.setServiceIdentity(identity);
   if (binder) service.setKnowledgeBinder(binder);
-  service.registerApp(knowledgeDraft(), operator);
-  service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
+  service.registerApp(knowledgeDraft(appId), operator);
+  service.setDefaultRelease(appId, '1.0.0', { expectedRevision: null }, operator);
   const work = service.createWork(
-    { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: 'w' },
+    { projectId: 'SYN-001', appId, appVersion: '1.0.0', title: 'w' },
     operator,
   );
   return { root, service, workId: work.workId };
@@ -193,10 +194,10 @@ test('队形泵：绑定未决的步骤 Run 推迟派发，只计数不派发', 
     service.setKnowledgeScope({ mode: 'local' });
     service.setKnowledgeBindingPolicy('service');
     service.setFormationEnabled(true);
-    service.registerApp(withDescriptor(knowledgeDraft(), { defaultScenario: 'dvp.produce' }), operator);
-    service.setDefaultRelease('kn-app', '1.0.0', { expectedRevision: null }, operator);
+    service.registerApp(withDescriptor(knowledgeDraft('ec.dvp'), { defaultScenario: 'dvp.produce' }), operator);
+    service.setDefaultRelease('ec.dvp', '1.0.0', { expectedRevision: null }, operator);
     const work = service.createWork(
-      { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: '队形推迟', goal: 'g' },
+      { projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: '队形推迟', goal: 'g' },
       operator,
     );
     service.startWorkFormation(work.workId, {}, operator);
@@ -389,37 +390,55 @@ const bindRequestOf = (service: PlatformControlService, runId: string) => {
   return decodeBindCommand(message).request;
 };
 
-test('绑定命令载荷：声明场景进请求与幂等键，未声明保持旧键形状且不带场景字段', async () => {
+test('未声明场景的知识应用拒绝跨应用场景，不占用新建名额且不入队错误绑定', async () => {
   const ctx = await bindSetup();
+  try {
+    const count = () => ctx.service.listRuns(undefined, 0, 100, operator).total;
+    const before = count();
+    assert.throws(() => ctx.service.createWorkRun(ctx.workId, {}, operator, { scenario: 'dvp.produce' }),
+      { code: 'SCENARIO_INVALID' });
+    assert.equal(count(), before);
+    assert.equal(ctx.service.inputBaselinesForWork(ctx.workId, 0, 10, operator).total, 0);
+    const valid = ctx.service.createWorkRun(ctx.workId, {}, operator);
+    assert.equal(bindRequestOf(ctx.service, valid.runId).scenario, undefined);
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+const runBindKey = (runId: string, key: string) => 'bind:run:' + digest({ runId, key });
+
+test('绑定命令载荷：声明场景和 Run 身份共同决定幂等键，未声明不带场景字段', async () => {
+  const ctx = await bindSetup(undefined, 'ec.dvp');
   try {
     const declared = ctx.service.createWorkRun(ctx.workId, {}, operator, { scenario: 'dvp.produce' });
     const declaredRequest = bindRequestOf(ctx.service, declared.runId);
     assert.equal(declaredRequest.scenario, 'dvp.produce', '命令入口携带权威场景');
-    assert.equal(declaredRequest.idempotencyKey, `bind:work:${ctx.workId}:dvp.produce`, '幂等键按场景区分');
-    // 未声明：请求不带 scenario 字段，幂等键保持既有形状（向后兼容）。
+    assert.equal(declaredRequest.idempotencyKey, runBindKey(declared.runId, `bind:work:${ctx.workId}:dvp.produce`), '幂等键按场景区分');
+    // 未声明：请求不带 scenario 字段，幂等键仍按 Run 隔离。
     const undeclaredWorkId = ctx.service.createWork(
-      { projectId: 'SYN-001', appId: 'kn-app', appVersion: '1.0.0', title: '无场景' },
+      { projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: '无场景' },
       operator,
     ).workId;
     const undeclared = ctx.service.createWorkRun(undeclaredWorkId, {}, operator);
     const undeclaredRequest = bindRequestOf(ctx.service, undeclared.runId);
     assert.equal(undeclaredRequest.scenario, undefined);
     assert.ok(!('scenario' in undeclaredRequest), '未声明不伪造默认场景字段');
-    assert.equal(undeclaredRequest.idempotencyKey, `bind:work:${undeclaredWorkId}`, '旧键形状不变');
+    assert.equal(undeclaredRequest.idempotencyKey, runBindKey(undeclared.runId, `bind:work:${undeclaredWorkId}`), '幂等键不猜场景');
   } finally {
     await teardown(ctx);
   }
 });
 
 test('重试绑定命令：继承原冻结场景，显式新场景换键不拿旧绑定', async () => {
-  const ctx = await bindSetup();
+  const ctx = await bindSetup(undefined, 'ec.dvp');
   try {
     const first = ctx.service.createWorkRun(ctx.workId, {}, operator, { scenario: 'dvp.produce' });
     ctx.service.fail(first.runId, first.snapshot.revision, 'MANUAL', serviceActor);
     const inherited = ctx.service.retryRun(first.runId, operator);
     const inheritedRequest = bindRequestOf(ctx.service, inherited.runId);
     assert.equal(inheritedRequest.scenario, 'dvp.produce', '重试读原 Run 冻结的同一场景字段');
-    assert.equal(inheritedRequest.idempotencyKey, `bind:retry:${first.runId}:dvp.produce`);
+    assert.equal(inheritedRequest.idempotencyKey, runBindKey(inherited.runId, `bind:retry:${first.runId}:dvp.produce`));
     assert.deepEqual(
       { id: runScenarioOf(inherited)?.id, match: runScenarioOf(inherited)?.match },
       { id: 'dvp.produce', match: 'declared' },
@@ -429,7 +448,7 @@ test('重试绑定命令：继承原冻结场景，显式新场景换键不拿�
     const switched = ctx.service.retryRun(first.runId, operator, { scenario: 'dvp.revise' });
     const switchedRequest = bindRequestOf(ctx.service, switched.runId);
     assert.equal(switchedRequest.scenario, 'dvp.revise', '显式新声明覆盖继承');
-    assert.equal(switchedRequest.idempotencyKey, `bind:retry:${first.runId}:dvp.revise`, '新场景换新键');
+    assert.equal(switchedRequest.idempotencyKey, runBindKey(switched.runId, `bind:retry:${first.runId}:dvp.revise`), '新场景换新键');
     assert.equal(
       runScenarioOf(switched)?.id,
       switchedRequest.scenario,

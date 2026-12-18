@@ -1,9 +1,14 @@
 /** L1 权威服务访问面：进程内与 HTTP 两种实现共享同一合同。
  *  控制面用它代理工作台的交互操作（偏好/草稿/学习个案/发布清单）；
  *  Run 创建时的绑定（快照/发布指针/偏好引用）走 snapshot-readonly 只读文件口，保持同步事务语义。
- *  身份合同（§5）：请求主体、租户和区域来自验证过的身份连接——HTTP 客户端把已认证的主体
- *  放进转发头（x-dsh-subject/org/region），绝不放进请求体；服务端 authenticator 从连接派生主体。 */
+ *  身份合同（§5）：主体、租户和区域来自已验证的身份连接。普通通道支持转发头，
+ *  审核通道使用操作者专属凭据和签名委托；服务端从认证器派生主体。 */
 import type { KnowledgeService } from './service.js';
+import type { ReviewCandidateOptions, ReviewCandidateView } from './review.js';
+import type { ClinicalReviewAuthority } from './learning/clinical-review.js';
+export type { ClinicalReviewAuthority } from './learning/clinical-review.js';
+import { reviewHeaders, isReviewPath, type KnowledgeReviewDelegation } from './review-delegation.js';
+export { installKnowledgeReviewDelegation, takeKnowledgeReviewDelegation, type KnowledgeReviewDelegation } from './review-delegation.js';
 import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
 type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>;
 function safeContext(principal: KnowledgePrincipal, context: SafeContext): SafeContext {
@@ -29,8 +34,9 @@ import type { RunCitationFact } from './read-facts/citation-facts.js';
 import type { CoverageFact } from './read-facts/coverage-facts.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import type { LensReadResult } from './lens/lens-read-service.js';
+import type { ReviewLensResult } from './lens/review-detail.js';
 import type { OperatorAcceptanceInput, OperatorAcceptanceResult } from './operator-acceptance.js';
-import { SERVICE_ROUTES } from './http.js';
+import { CLINICAL_OPEN_ROUTE, SERVICE_ROUTES, projectLearningCase, requireClinicalDelivery } from './http.js';
 
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
 export interface ReceiptOutcome {
@@ -70,6 +76,8 @@ export interface KnowledgeRunRuleUsageInput {
 }
 
 export interface KnowledgeAccess {
+  /** 仅供同进程受信宿主安装；远端权威服务独立安装自己的复核授权器。 */
+  setClinicalReviewAuthority?(authority: ClinicalReviewAuthority): void;
   captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult>;
   preferencesGetMine(principal: KnowledgePrincipal, options?: { pluginId?: string }): Promise<PersonalSettingRecord[]>;
   preferencesSetMine(
@@ -106,6 +114,7 @@ export interface KnowledgeAccess {
     caseId: string,
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
     reason?: string,
+    expectedUpdatedAt?: string,
   ): Promise<LearningCaseRecord>;
   proposeFromCase(
     context: KnowledgeContext,
@@ -119,11 +128,13 @@ export interface KnowledgeAccess {
   ): Promise<{ knowledgeId: string; revision: number; contentDigest: string; duplicate: boolean; caseId: string }>;
   releasesList(
     principal: KnowledgePrincipal,
-    input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
+    input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number; after?: { createdAt: string; releaseId: string } },
   ): Promise<KnowledgeReleaseRecord[]>;
   /** 单读发布（§5 release.get，租户掩蔽：跨租户与不存在均按不存在返回 undefined）。
    *  与 releasesList 复用同一内部 RPC，releaseId 互斥分流。 */
   getRelease(principal: KnowledgePrincipal, releaseId: string): Promise<KnowledgeReleaseRecord | undefined>;
+  /** 仅供进程内同步交付调用。远程装配必须使用异步复核出口。 */
+  getReleaseSync?(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined;
   publishRelease(
     principal: KnowledgePrincipal,
     input: {
@@ -148,14 +159,14 @@ export interface KnowledgeAccess {
   reviewCandidates(
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
-    options?: { pluginId?: string; projectId?: string; limit?: number },
-  ): Promise<import('./review.js').ReviewCandidateView[]>;
+    options?: ReviewCandidateOptions,
+  ): Promise<ReviewCandidateView[]>;
   /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活）。 */
   acceptReviewCandidate(
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
     input: { candidateId: string; expectedRevision: number },
-  ): Promise<import('./review.js').ReviewCandidateView>;
+  ): Promise<ReviewCandidateView>;
   /** H01-02/REG-03①：DVP 母本模板注册表（控制面代理；租户来自可信主体，请求体不参与）。 */
   templateRegister(
     principal: KnowledgePrincipal,
@@ -187,7 +198,7 @@ export interface KnowledgeAccess {
   /** KT-3：规则级采用账（对账四元组）的受控写入面——只收标识与摘要。 */
   recordRunRuleUsage?(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }>;
   /** 控制面只读供数（运行知识引用/覆盖矩阵/项目档案）；可选能力——文件口部署与既有部分实现可缺省。 */
-  runCitationFacts?(runId: string): Promise<RunCitationFact[]>;
+  runCitationFacts?(runId: string, principal?: KnowledgePrincipal): Promise<RunCitationFact[]>;
   coverageFacts?(
     principal: KnowledgePrincipal,
     filter?: { pluginIds?: readonly string[] },
@@ -196,8 +207,8 @@ export interface KnowledgeAccess {
   /** 验证镜头读取转发：控制面代理工作台的具名证据验收入口（KNW-10，operator 专用路由）。 */
   readCandidate?(
     principal: KnowledgePrincipal,
-    input: { knowledgeId: string; revision?: number },
-  ): Promise<LensReadResult>;
+    input: { knowledgeId: string; revision?: number; projectId?: string },
+  ): Promise<ReviewLensResult>;
   revalidateBinding(
     principal: KnowledgePrincipal,
     input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
@@ -235,6 +246,9 @@ export interface KnowledgeAccess {
 /** 进程内适配：DSH bundle 与知识服务同进程时使用（单一写者即本进程）。 */
 export class InProcessKnowledgeAccess implements KnowledgeAccess {
   constructor(private readonly service: KnowledgeService) {}
+  setClinicalReviewAuthority(authority: ClinicalReviewAuthority): void {
+    this.service.setClinicalReviewAuthority(authority);
+  }
   async captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult> {
     return this.service.captureSafeAbstract(safeContext(principal, context), input, principal.actorId);
   }
@@ -275,10 +289,11 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     context: KnowledgeContext,
     input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ) {
+    if (input.sourceEvent?.semantics?.clinical !== undefined) requireClinicalDelivery(principal, context, input);
     return Promise.resolve(this.service.learningCaseOpen(context, input));
   }
   learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number; caseId?: string }) {
-    return Promise.resolve(this.service.learningCases(context, options));
+    return Promise.resolve(this.service.learningCases(context, options).map(projectLearningCase));
   }
   learningCaseDispose(
     principal: KnowledgePrincipal,
@@ -286,8 +301,9 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     caseId: string,
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
     reason?: string,
+    expectedUpdatedAt?: string,
   ) {
-    return Promise.resolve(this.service.learningCaseDispose(context, caseId, disposition, reason));
+    return Promise.resolve(projectLearningCase(this.service.learningCaseDispose(context, caseId, disposition, reason, principal, expectedUpdatedAt)));
   }
   proposeFromCase(
     context: KnowledgeContext,
@@ -300,12 +316,15 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   }
   releasesList(
     principal: KnowledgePrincipal,
-    input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
+    input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number; after?: { createdAt: string; releaseId: string } },
   ) {
     return Promise.resolve(this.service.releasesList(principal, input));
   }
+  getReleaseSync(principal: KnowledgePrincipal, releaseId: string) {
+    return this.service.getRelease(principal, releaseId);
+  }
   getRelease(principal: KnowledgePrincipal, releaseId: string) {
-    return Promise.resolve(this.service.getRelease(principal, releaseId));
+    return Promise.resolve(this.getReleaseSync(principal, releaseId));
   }
   publishRelease(
     principal: KnowledgePrincipal,
@@ -331,19 +350,26 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   releasePointerInfo(principal: KnowledgePrincipal, pluginId: string) {
     return Promise.resolve(this.service.releasePointerInfo(principal, pluginId));
   }
+  /** 与生产 HTTP 入口同样在同步租户事务内完成查询和验收，机构只取认证主体。 */
+  private reviewInTenant<T>(principal: KnowledgePrincipal, operation: () => T): T {
+    if (process.env.NODE_ENV !== 'production') return operation();
+    if (principal.kind !== 'operator' || !principal.orgId) throw new Error('KNOWLEDGE_REVIEW_NOT_ALLOWED');
+    return this.service.runInLearningTenant(principal.orgId, operation);
+  }
   reviewCandidates(
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
-    options: { pluginId?: string; projectId?: string; limit?: number } = {},
+    options: ReviewCandidateOptions = {},
   ) {
-    return Promise.resolve(this.service.reviewCandidates(principal, context, options));
+    return Promise.resolve(this.reviewInTenant(principal, () => this.service.reviewCandidates(principal, context, options)));
   }
   acceptReviewCandidate(
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
     input: { candidateId: string; expectedRevision: number },
   ) {
-    return Promise.resolve(this.service.acceptReviewCandidate(principal, context, input.candidateId, input.expectedRevision));
+    return Promise.resolve(this.reviewInTenant(principal, () =>
+      this.service.acceptReviewCandidate(principal, context, input.candidateId, input.expectedRevision)));
   }
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
     return Promise.resolve(this.service.bindKnowledge(principal, input));
@@ -433,8 +459,8 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     );
   }
   /** 控制面只读供数：同进程直接转发 service 只读方法（租户按调用方主体收窄）。 */
-  runCitationFacts(runId: string): Promise<RunCitationFact[]> {
-    return Promise.resolve(this.service.runCitationFacts(runId));
+  runCitationFacts(runId: string, principal?: KnowledgePrincipal): Promise<RunCitationFact[]> {
+    return Promise.resolve(this.service.runCitationFacts(runId, principal));
   }
   coverageFacts(
     principal: KnowledgePrincipal,
@@ -448,9 +474,12 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   /** 验证镜头读取转发：同进程直接转发 service（KNW-10；查看者名册由服务端装配裁决）。 */
   readCandidate(
     principal: KnowledgePrincipal,
-    input: { knowledgeId: string; revision?: number },
-  ): Promise<LensReadResult> {
-    return Promise.resolve(this.service.readCandidate(principal, input));
+    input: { knowledgeId: string; revision?: number; projectId?: string },
+  ): Promise<ReviewLensResult> {
+    const { projectId, knowledgeId, revision } = input;
+    return Promise.resolve(this.reviewInTenant(principal, () => projectId !== undefined
+      ? this.service.readReviewCandidate(principal, { knowledgeId, revision, projectId })
+      : this.service.readCandidate(principal, { knowledgeId, revision })));
   }
   templateRegister(
     principal: KnowledgePrincipal,
@@ -483,6 +512,8 @@ interface KnowledgeCallInit {
  *  服务间路由配置专用凭据后绝不使用员工 token，且不携带主体转发头——主体来自服务器端
  *  凭据映射（credentialAuthenticator），客户端自报的 kind/actor 不被采信。 */
 export interface HttpKnowledgeAccessOptions {
+  /** 审核路由独占的委托签发器。缺省拒绝，不回退到任一静态凭据。 */
+  reviewDelegation?: KnowledgeReviewDelegation;
   /** 员工/模型通道 token（headerIdentityAuthenticator 通道）；主体仍经转发头传递。 */
   token?: string;
   /** 服务间路由凭据（/binding/*、发布写、/receipt/issue、/receipt/outcome 等）。 */
@@ -494,8 +525,7 @@ export interface HttpKnowledgeAccessOptions {
 }
 
 /** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
- *  主体放转发头不放请求体；服务端（headerIdentityAuthenticator）从连接派生主体与租户。
- *  服务间路由（SERVICE_ROUTES）按凭据选项路由：serviceToken/validatorToken 优先，
+ *  审核路由仅允许操作者专属委托。其余服务间路由按凭据选项路由，serviceToken/validatorToken 优先，
  *  未配置专用凭据时回落通道 token（D05 §4 显式开发态；企业态服务端按凭据映射裁决并拒绝）。 */
 export class HttpKnowledgeAccess implements KnowledgeAccess {
   captureSafeAbstract(principal: KnowledgePrincipal, context: SafeContext, input: SafeCaptureInput): Promise<SafeCaptureResult> {
@@ -508,11 +538,11 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     return this.call('/usage/rules', { body: input });
   }
   /** 控制面只读供数：只读路由，不挂服务间凭据——覆盖矩阵按转发头主体的租户收窄；
-   *  引用/档案两个方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
-  runCitationFacts(runId: string): Promise<RunCitationFact[]> {
+   *  引用沿用调用主体，档案方法不携带调用方主体，服务身份由本适配器固定转发（同 recordRunUsage 先例）。 */
+  runCitationFacts(runId: string, principal?: KnowledgePrincipal): Promise<RunCitationFact[]> {
     return this
       .call<{ items: RunCitationFact[] }>('/citations', {
-        principal: { actorId: 'service:platform-control', kind: 'service' },
+        principal: principal ?? { actorId: 'service:platform-control', kind: 'service' },
         body: { runId },
       })
       .then((page) => page.items);
@@ -529,12 +559,24 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       body: { projectId },
     });
   }
-  /** 验证镜头读取转发：POST /lens/read——operator 主体放转发头，请求体只带 knowledgeId
-   *  与可选 revision；路由闸与查看者名册由服务端裁决，非 2xx 错误码原样带出。 */
+  /** 具名复核只用绑定项目和修订的签名路由。旧验证镜头仅返回公开投影。 */
   readCandidate(
     principal: KnowledgePrincipal,
-    input: { knowledgeId: string; revision?: number },
-  ): Promise<LensReadResult> {
+    input: { knowledgeId: string; revision?: number; projectId?: string },
+  ): Promise<ReviewLensResult> {
+    const { projectId, knowledgeId, revision } = input;
+    if (projectId !== undefined) {
+      return this.call<ReviewLensResult>('/review/candidates/detail', {
+        principal,
+        body: {
+          context: { pluginId: 'review', projectId, orgId: principal.orgId, region: principal.region },
+          candidateId: knowledgeId, expectedRevision: revision,
+        },
+      });
+    }
+    // 镜头读取的普通通道没有按项目委托的合同，生产及已装审核签发器的客户端不得代读。
+    if (process.env.NODE_ENV === 'production' || this.credentials.reviewDelegation)
+      return Promise.reject(new Error('KNOWLEDGE_VALIDATION_FORBIDDEN'));
     return this.call<LensReadResult>('/lens/read', {
       principal,
       body: { knowledgeId: input.knowledgeId, ...(input.revision !== undefined ? { revision: input.revision } : {}) },
@@ -554,7 +596,14 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   private async call<T>(path: string, init: KnowledgeCallInit = {}): Promise<T> {
     let principal = init.principal;
     let authorization: string | undefined;
-    if (SERVICE_ROUTES.has(path)) {
+    const url = new URL(path, this.baseUrl);
+    const body = JSON.stringify(init.body ?? {});
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    const review = isReviewPath(path);
+    if (review) {
+      Object.assign(headers, await reviewHeaders(url, path, principal, body, this.credentials));
+      principal = undefined;
+    } else if (SERVICE_ROUTES.has(path)) {
       const credential =
         path === '/receipt/apply'
           ? this.credentials.validatorToken ?? this.credentials.serviceToken
@@ -570,7 +619,6 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     } else if (this.credentials.token !== undefined) {
       authorization = `Bearer ${this.credentials.token}`;
     }
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
     // SM-05 / OPS-01：把当前请求的追踪 ID 带给知识服务，服务端按同一 ID 记账/记日志。
     const correlationId = this.credentials.correlationId?.();
     if (correlationId !== undefined) headers['x-correlation-id'] = correlationId;
@@ -583,10 +631,9 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       if (principal.orgId !== undefined) headers['x-dsh-org'] = principal.orgId;
       if (principal.region !== undefined) headers['x-dsh-region'] = principal.region;
     }
-    const response = await fetch(new URL(path, this.baseUrl), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(init.body ?? {}),
+    const response = await fetch(url, {
+      method: 'POST', headers, body,
+      ...(review ? { redirect: 'error' } : {}),
     });
     const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; result?: T; error?: string };
     if (!response.ok || !payload.ok) throw new Error(payload.error ?? `KNOWLEDGE_HTTP_STATUS_${response.status}`);
@@ -635,7 +682,13 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     context: KnowledgeContext,
     input: { sourceEvent: LearningCaseSourceEvent; hypothesisKey: string; category?: string },
   ) {
-    return this.call<{ case: LearningCaseRecord; duplicate: boolean }>('/learning/cases/open', {
+    const clinical = input.sourceEvent?.semantics?.clinical !== undefined;
+    if (clinical) {
+      requireClinicalDelivery(principal, context, input);
+      // 普通通道令牌与 validator 凭据都不能代替控制面的专用服务凭据。
+      if (!this.credentials.serviceToken?.trim()) throw new Error('CLINICAL_DELIVERY_FORBIDDEN');
+    }
+    return this.call<{ case: LearningCaseRecord; duplicate: boolean }>(clinical ? CLINICAL_OPEN_ROUTE : '/learning/cases/open', {
       principal,
       body: { context, ...input },
     });
@@ -649,10 +702,11 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     caseId: string,
     disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
     reason?: string,
+    expectedUpdatedAt?: string,
   ) {
     return this.call<LearningCaseRecord>('/learning/cases/dispose', {
       principal,
-      body: { context, caseId, disposition, ...(reason !== undefined ? { reason } : {}) },
+      body: { context, caseId, disposition, expectedUpdatedAt, ...(reason !== undefined ? { reason } : {}) },
     });
   }
   proposeFromCase(
@@ -667,7 +721,7 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   }
   releasesList(
     principal: KnowledgePrincipal,
-    input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
+    input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number; after?: { createdAt: string; releaseId: string } },
   ) {
     return this.call<KnowledgeReleaseRecord[]>('/releases/list', { principal, body: input });
   }
@@ -716,11 +770,16 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   reviewCandidates(
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
-    options: { pluginId?: string; projectId?: string; limit?: number } = {},
+    options: ReviewCandidateOptions = {},
   ) {
-    return this.call<import('./review.js').ReviewCandidateView[]>('/review/candidates', {
+    const { pluginId, projectId, orgId, region } = context;
+    return this.call<ReviewCandidateView[]>('/review/candidates', {
       principal,
-      body: { context, ...options },
+      body: {
+        context: { pluginId, projectId, orgId, region },
+        pluginId: options.pluginId, projectId: options.projectId ?? projectId,
+        candidateId: options.candidateId, limit: options.limit,
+      },
     });
   }
   acceptReviewCandidate(
@@ -728,9 +787,10 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     context: KnowledgeContext,
     input: { candidateId: string; expectedRevision: number },
   ) {
-    return this.call<import('./review.js').ReviewCandidateView>('/review/candidates/accept', {
+    const { pluginId, projectId, orgId, region } = context;
+    return this.call<ReviewCandidateView>('/review/candidates/accept', {
       principal,
-      body: { context, ...input },
+      body: { context: { pluginId, projectId, orgId, region }, candidateId: input.candidateId, expectedRevision: input.expectedRevision },
     });
   }
   templateRegister(

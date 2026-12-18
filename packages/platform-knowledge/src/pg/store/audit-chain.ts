@@ -1,9 +1,6 @@
-/** 审计链：事件追加、链校验与导出。
- *
- *  从 pg-knowledge-store.ts 逐字搬移，逻辑与 SQL 未改。审计链按 ADR-0007 D7 保持 TEXT 原字节：
- *  details/created_at 不转 jsonb/timestamptz；链头追加用 `SELECT ... ORDER BY sequence DESC LIMIT 1
- *  FOR UPDATE` 锁行，空表首写与并发写靠 prev_hash 唯一索引兜底，冲突重试（架构 :657）。
- */
+/** 审计链按 ADR-0007 D7 保持 TEXT 原字节。写前持有库内事务锁，唯一约束兜底。 */
+import { appendHighWater, auditHighWater, hasPrevHashIndex, lockAuditChain } from './audit-meta.js';
+import { assertInstanceAuditContext } from './instance-org.js';
 import { canonical } from '../../schema.js';
 import { AUDIT_GENESIS, auditEventHash } from '../audit-hash.js';
 import type { PgKnowledgeConn } from './connection.js';
@@ -13,11 +10,6 @@ const AUDIT_ANCHOR_INTERVAL = 128;
 
 function auditLegacyWatermark(conn: PgKnowledgeConn): number {
   const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_legacy_watermark'")[0];
-  return row ? Number(row.value) : 0;
-}
-
-function auditHighWater(conn: PgKnowledgeConn): number {
-  const row = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")[0];
   return row ? Number(row.value) : 0;
 }
 
@@ -45,18 +37,24 @@ function isPrevHashConflict(error: unknown): boolean {
  *  唯一索引兜底并重试。KNW-OOO-01 幂等短路：同 (org,id,revision,operation,details) 已落库直接返回。
  *  v19（STG-08）：事件带租户键（取自所属修订），去重与写入都含 org_id；sequence 仍全局唯一，
  *  审计链哈希输入不变。 */
-export function event(conn: PgKnowledgeConn, anchorState: AnchorState, id: string, revision: number, operation: string, details: unknown): void {
+export function event(conn: PgKnowledgeConn, anchorState: AnchorState, id: string, revision: number, operation: string, details: unknown, namespace?: {orgId: string; region: string}): void {
   // REG-07：锚点面不可信（装配时发现不可读/损坏/不属于本库）时，本事件写入失败关闭。
   assertAuditWritable(anchorState);
   const encoded = canonical(details);
   for (let attempt = 0; ; attempt++) {
     try {
       conn.transaction(() => {
-        const tenantRow = conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 1', [id, revision])[0];
+        lockAuditChain(conn);
+        const tenants = namespace
+          ? conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?", [id, revision, namespace.orgId, namespace.region])
+          : conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2', [id, revision]);
+        if (tenants.length > 1 || (namespace && !tenants.length)) throw new Error('KNOWLEDGE_NOT_FOUND');
+        const tenantRow = tenants[0];
         const orgId = tenantRow?.org_id === null || tenantRow?.org_id === undefined ? 'default' : String(tenantRow.org_id);
+        if (conn.instanceOrgId !== undefined && conn.instanceOrgId !== orgId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
         const region = tenantRow?.region === null || tenantRow?.region === undefined ? 'default' : String(tenantRow.region);
-        const duplicate = conn.query('SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1', [
-          orgId, id, revision, operation, encoded,
+        const duplicate = conn.query('SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND region=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1', [
+          orgId, region, id, revision, operation, encoded,
         ]);
         if (duplicate.length > 0) return;
         const prev = conn.query('SELECT id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence DESC LIMIT 1 FOR UPDATE')[0];
@@ -70,19 +68,14 @@ export function event(conn: PgKnowledgeConn, anchorState: AnchorState, id: strin
         }
         // v19：与 SQLite 同一序号分配口径——取「表内最大序号」与「只增高水位」较大者 +1。
         // 并发同序号由 knowledge_events_sequence/主键唯一约束兜底并重试；删尾行后高水位挡住序号复用。
-        const highWater = Number(conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_max_sequence'")[0]?.value ?? 0);
+        const highWater = auditHighWater(conn, 'audit_max_sequence');
         const maxSequence = Number(conn.query('SELECT COALESCE(MAX(sequence),0) AS n FROM knowledge_events')[0]?.n ?? 0);
         const sequence = Math.max(highWater, maxSequence) + 1;
         conn.execute(
           'INSERT INTO knowledge_events(org_id,region,sequence,id,revision,operation,details,created_at,prev_hash) VALUES(?,?,?,?,?,?,?,?,?)',
           [orgId, region, sequence, id, revision, operation, encoded, now, prevHash],
         );
-        conn.execute(
-          `INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence',?)
-           ON CONFLICT(key) DO UPDATE SET value=excluded.value
-           WHERE CAST(knowledge_audit_meta.value AS BIGINT) < CAST(excluded.value AS BIGINT)`,
-          [String(sequence)],
-        );
+        appendHighWater(conn, 'audit_max_sequence', sequence);
         // REG-07：周期锚点走 anchors.insertAuditAnchor——库内一行 + 库外一条（写前见证），与原 store 实例口径一致。
         if (sequence % AUDIT_ANCHOR_INTERVAL === 0) insertAuditAnchor(conn, anchorState, 'interval');
       });
@@ -106,6 +99,7 @@ export function verifyAuditChain(conn: PgKnowledgeConn, anchorState?: AnchorStat
   anchor: { anchorId: number; headSequence: number; headHash: string | null; total: number } | null;
   external: { configured: boolean; entries: number; live: number; missing: number[]; mismatched: number[]; superseded: number[]; problems: string[] };
 } {
+  assertInstanceAuditContext(conn);
   const rows = conn.query('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC');
   const watermark = auditLegacyWatermark(conn);
   const breaks: Array<{ sequence: number; id: string; expectedPrevHash: string; actualPrevHash: string | null }> = [];
@@ -157,7 +151,7 @@ export function verifyAuditChain(conn: PgKnowledgeConn, anchorState?: AnchorStat
       }
     }
   }
-  if (headSequence < auditHighWater(conn)) problems.push('TRUNCATED_BELOW_HIGH_WATER');
+  if (headSequence < auditHighWater(conn, 'audit_max_sequence')) problems.push('TRUNCATED_BELOW_HIGH_WATER');
   // REG-07：库外锚点比对。库外不可读/损坏 = 锚点面不可信，一律判失败（绝不当成「没有锚点」）。
   const external: { configured: boolean; entries: number; live: number; missing: number[]; mismatched: number[]; superseded: number[]; problems: string[] } = {
     configured: anchorState?.sink !== undefined,
@@ -182,8 +176,7 @@ export function verifyAuditChain(conn: PgKnowledgeConn, anchorState?: AnchorStat
       external.problems.push(code);
     }
   }
-  const uniqueState = conn.query("SELECT value FROM knowledge_audit_meta WHERE key='audit_prev_hash_unique'")[0];
-  if (uniqueState?.value !== 'ok') problems.push('PREV_HASH_UNIQUE_INDEX_UNAVAILABLE');
+  if (!hasPrevHashIndex(conn)) problems.push('PREV_HASH_UNIQUE_INDEX_UNAVAILABLE');
   return {
     chainValid: breaks.length === 0 && problems.length === 0,
     total,
@@ -210,6 +203,7 @@ export function auditExport(conn: PgKnowledgeConn): Array<{
   ok: boolean;
   legacy: boolean;
 }> {
+  assertInstanceAuditContext(conn);
   const rows = conn.query('SELECT sequence,id,revision,operation,details,created_at,prev_hash FROM knowledge_events ORDER BY sequence ASC');
   const watermark = auditLegacyWatermark(conn);
   let runningHash = AUDIT_GENESIS;

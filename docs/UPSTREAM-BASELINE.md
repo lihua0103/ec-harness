@@ -1,8 +1,18 @@
 # DeepSeek Harness 上游基线调查
 
-日期：2026-11-08
+## 2026-12-17 现行候选基线
 
-> 本文是取得上游源码时的历史调查快照，不因本轮架构文档更新而补报运行结果。后续构建/插件测试与当前差距统一见[开发交付状态](RELEASE-READINESS.md)；当前职责见[平台1.1](ENTERPRISE-PLATFORM-ARCHITECTURE.md)与[ADR-0001](adr/ADR-0001-DEVELOPMENT-AND-KNOWLEDGE-ARCHITECTURE.md)。下文“未构建/未安装”等陈述仅限当时调查阶段，不是当前全部状态。
+[上游锁定记录](../evidence/wp-01/upstream-pin.json) 指定 `upstream/deepseek-harness-git`，Git 提交为 `bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`，DSH 为 `0.3.0-rc.1`。这是预发布版本。构建前应在该目录核验 `git rev-parse HEAD` 和 `git status --porcelain`，确认提交一致、工作树干净。根包 `@deepseek-ai/dsh-root` 声明 Node.js `^24.22.3 || >=26.13.1`、`pnpm@11.28.5`。源码包未携带该检出时，须单独取得指定提交。
+
+本轮在隔离目录按实际链接逐项核对。8 个包的 24 条宿主 peer 中，`@deepseek-ai/cordis` 对应 `4.2.0`，`@deepseek-ai/dsh-*` 对应 `0.3.0-rc.1`。5 个插件均声明 `engines.dsh = 0.3.0-rc.1`，保留各自业务版本。8 个平台包和 5 个插件分别持有 `pnpm-lock.yaml`，13 份锁均已验证可按冻结锁安装。宿主单例的运行时身份、打包后的加载行为仍需在目标装配核验。
+
+**冻结与复验。** D32 和 H04-03 使用第 3 版清单。摘要和锁检查覆盖 13 包（含 `plugin-client-common`、`edc-build`），并单独绑定工作台应用、启动和部署工具、两库 PG SQL、知识清单和上游锁定记录。保留原四包独立测试、四套夹具和回滚套件计数，全仓聚合项按运行时发现的完整集合判断。候选环境构建后，可用 `node scripts/freeze-rc-manifest.cjs --verify-digests` 只读复算摘要。该命令不重跑测试。旧版清单或缺失构建物将导致复验失败。历史清单须归档保留，新版清单应在独立候选工作区生成。
+
+**放行条件。** 上游锁定与依赖安装只证明构建输入已核对。企业上线仍需对同一候选完成完整门禁、真实宿主与授权项目验收、隔离与恢复演练，由独立 QA 和运维在现场签署。本文不提供签署或生产放行结论。
+
+## 历史调查记录
+
+以下保留自 2026-11-08 起取得和升级上游的调查记录。各节中的安装、构建、测试和回退结论仅适用于对应历史提交。职责说明见[平台架构](ENTERPRISE-PLATFORM-ARCHITECTURE.md)与[ADR-0001](adr/ADR-0001-DEVELOPMENT-AND-KNOWLEDGE-ARCHITECTURE.md)。
 
 ## 来源
 
@@ -56,14 +66,14 @@
 
 - 实际参与构建与联调的 checkout 是 `upstream/deepseek-harness-git`，`git rev-parse HEAD` = `9c2670d3bce5275e0d1610272958121af87787bb`，根 `package.json` 版本 `0.2.2-rc.5`。上文记录的 `fcc0ad46…`（rc.1）已不是当前基线。
 - `upstream/deepseek-harness` 是坏检出（只有 `.git`，`git rev-parse HEAD` 失败、残留 `shallow.lock`），**不得**作为基线或构建输入。**2026-12-12 已按用户确认删除**；删除后 `scripts/assert-clean-upstream.cjs` 与 `scripts/check-upstream-readonly.mjs` 均通过（`upstream/` 现只剩 `deepseek-harness-git`）。
-- 本仓库插件 `engines.dsh` 统一声明 `0.2.2-rc.5`，与上述 checkout 一致（当时状态；现行声明见下一节）。
-- 结论：rc.5（`9c2670d3…`）是上一版基线；现行基线见下文「2026-12-09 升级到 0.2.3-alpha.4」一节；`fcc0ad46…`（rc.1）仅保留为历史记录。
+- 本仓库插件 `engines.dsh` 统一声明 `0.2.2-rc.5`，与上述 checkout 一致（当时状态，现行声明见文首）。
+- 结论：rc.5（`9c2670d3…`）是上一版基线；其后升级记录见下文「2026-12-09 升级到 0.2.3-alpha.4」一节；`fcc0ad46…`（rc.1）仅保留为历史记录。
 
 ## 2026-12-09 升级到 0.2.3-alpha.4
 
-本节声明现行基线，并完整记录本次升级的步骤、兼容修复、验证结果与回退演练；上文 2026-11-08（rc.1）与 2026-12-05（rc.5）记录保留为历史。本节兼作 ENG-05（基线文档与实际一致）与 ENG-08（一次升级演练含回归结果与回退记录）的交付记录。
+本节记录当时基线及本次升级的步骤、兼容修复、验证结果与回退演练；上文 2026-11-08（rc.1）与 2026-12-05（rc.5）记录保留为历史。本节兼作 ENG-05（基线文档与实际一致）与 ENG-08（一次升级演练含回归结果与回退记录）的交付记录。
 
-- 现行基线：`0.2.3-alpha.4`，`git rev-parse HEAD` = `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`，有效检出仍是 `upstream/deepseek-harness-git`；升级全程上游受跟踪改动为 0（PLT-07）。
+- 历史基线：`0.2.3-alpha.4`，`git rev-parse HEAD` = `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`，有效检出仍是 `upstream/deepseek-harness-git`；升级全程上游受跟踪改动为 0（PLT-07）。
 - 升级前对照：上一版基线 rc.5 `9c2670d3bce5275e0d1610272958121af87787bb`（rc.5 上 verify-all 26/26）。
 - alpha.4 没有自己的升级指南（上游最高到 `docs/upgrade-guide/v0.2.3-alpha.3`），以下清单按本轮实际发生顺序记录。
 - Node 要求：上游根 `package.json` 声明 `engines.node` 为 `^24.22.3 || >=26.13.1`；本机 Node v24.23.0 满足。

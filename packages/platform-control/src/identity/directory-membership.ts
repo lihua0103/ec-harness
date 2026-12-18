@@ -14,12 +14,16 @@ export interface DirectoryMember {
   readonly subjectId: string;
   readonly state: 'active' | 'revoked';
   readonly effectiveAt: string;
+  readonly expiresAt?: string;
+  readonly clinicalRoles?: readonly string[];
 }
 
 /** 目录快照：source 是目录来源标识（1..64，`^[a-z0-9][a-z0-9._-]*$`），capturedAt 是抓取时刻。 */
 export interface DirectorySnapshot {
   readonly source: string;
   readonly capturedAt: string;
+  readonly orgId?: string;
+  readonly region?: string;
   readonly projects: Array<{ projectId: string; members: DirectoryMember[] }>;
 }
 
@@ -46,6 +50,11 @@ export function parseDirectorySnapshot(text: string): DirectorySnapshotParseResu
     return { ok: false, codes: ['DIRECTORY_SNAPSHOT_INVALID_JSON'] };
   }
   const snapshot = raw as Record<string, unknown>;
+  const scoped = snapshot.orgId !== undefined || snapshot.region !== undefined;
+  if (scoped && (typeof snapshot.orgId !== 'string' || typeof snapshot.region !== 'string'
+    || Object.keys(snapshot).some(key => !['source', 'capturedAt', 'orgId', 'region', 'projects'].includes(key)))) {
+    codes.push('DIRECTORY_PROJECTS_INVALID');
+  }
   const source = snapshot.source;
   if (typeof source !== 'string' || source.length < 1 || source.length > 64 || !SOURCE_PATTERN.test(source)) {
     codes.push('DIRECTORY_SOURCE_INVALID');
@@ -58,15 +67,18 @@ export function parseDirectorySnapshot(text: string): DirectorySnapshotParseResu
     codes.push('DIRECTORY_PROJECTS_INVALID');
     return { ok: false, codes };
   }
+  const seenProjects = new Set<string>();
   for (const entry of snapshot.projects) {
     if (typeof entry !== 'object' || entry === null) {
       codes.push('DIRECTORY_PROJECT_ID_INVALID');
       continue;
     }
     const project = entry as Record<string, unknown>;
-    if (typeof project.projectId !== 'string' || project.projectId.trim() === '') {
+    if (typeof project.projectId !== 'string' || project.projectId.trim() === ''
+      || seenProjects.has(project.projectId)
+      || (scoped && Object.keys(project).some(key => !['projectId', 'members'].includes(key)))) {
       codes.push('DIRECTORY_PROJECT_ID_INVALID');
-    }
+    } else seenProjects.add(project.projectId);
     if (!Array.isArray(project.members)) {
       codes.push('DIRECTORY_SUBJECT_ID_INVALID');
       continue;
@@ -78,6 +90,18 @@ export function parseDirectorySnapshot(text: string): DirectorySnapshotParseResu
         continue;
       }
       const member = rawMember as Record<string, unknown>;
+      if (scoped && Object.keys(member).some(key =>
+        !['subjectId', 'state', 'effectiveAt', 'expiresAt', 'clinicalRoles'].includes(key))) {
+        codes.push('DIRECTORY_SUBJECT_ID_INVALID');
+      }
+      if (member.clinicalRoles !== undefined && (!Array.isArray(member.clinicalRoles)
+        || member.clinicalRoles.some(role => typeof role !== 'string'))) {
+        codes.push('DIRECTORY_STATE_INVALID');
+      }
+      if (member.expiresAt !== undefined && (typeof member.expiresAt !== 'string'
+        || !Number.isFinite(Date.parse(member.expiresAt)))) {
+        codes.push('DIRECTORY_EFFECTIVE_AT_INVALID');
+      }
       if (typeof member.subjectId !== 'string' || member.subjectId.trim() === '') {
         codes.push('DIRECTORY_SUBJECT_ID_INVALID');
       }
@@ -102,12 +126,15 @@ export function parseDirectorySnapshot(text: string): DirectorySnapshotParseResu
         subjectId: member.subjectId as string,
         state: member.state as 'active' | 'revoked',
         effectiveAt: (member.effectiveAt as string | undefined) ?? (capturedAt as string),
+        ...(member.expiresAt === undefined ? {} : { expiresAt: member.expiresAt as string }),
+        ...(member.clinicalRoles === undefined ? {} : { clinicalRoles: member.clinicalRoles as string[] }),
       })),
     };
   });
   return {
     ok: true,
-    value: { source: source as string, capturedAt: capturedAt as string, projects },
+    value: { source: source as string, capturedAt: capturedAt as string, projects,
+      ...(scoped ? { orgId: snapshot.orgId as string, region: snapshot.region as string } : {}) },
   };
 }
 
@@ -119,27 +146,69 @@ export function readDirectorySnapshotFile(path: string): DirectorySnapshot {
   return parsed.value;
 }
 
-/** 从 HTTP(S) 目录源取快照。契约：只做一次 GET，超时（缺省 5000ms）或非 2xx 即抛错，
- *  不重试——重试会掩盖目录服务的真实故障；快照格式不合法抛 DIRECTORY_SNAPSHOT_INVALID。 */
+const DIRECTORY_TIMEOUT_MS = 5000;
+
+/** HTTP(S) 目录源的单次 GET。计时覆盖响应头和正文，正文阻塞时也必须释放同步锁。 */
 export async function fetchDirectorySnapshot(
   url: string,
   options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<DirectorySnapshot> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
-  let response: Response;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('directory timeout'));
+      controller.abort();
+    }, options.timeoutMs ?? DIRECTORY_TIMEOUT_MS);
+  });
+  let text: string;
   try {
-    response = await fetchImpl(url, { signal: controller.signal });
+    const read = async () => {
+      const response = await fetchImpl(url, { signal: controller.signal, redirect: 'error' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    };
+    text = await Promise.race([read(), deadline]);
   } catch (error) {
     throw new PlatformError('DIRECTORY_FETCH_FAILED', error instanceof Error ? error.message : 'fetch failed');
   } finally {
     clearTimeout(timer);
   }
-  if (!response.ok) throw new PlatformError('DIRECTORY_FETCH_FAILED', `HTTP ${response.status}`);
-  const parsed = parseDirectorySnapshot(await response.text());
+  const parsed = parseDirectorySnapshot(text);
   if (!parsed.ok) throw new PlatformError('DIRECTORY_SNAPSHOT_INVALID', parsed.codes.join(','));
   return parsed.value;
+}
+
+/** 生产授权有效期从目录采集时刻算起。轮询重复读到同一份快照不延长授权。 */
+export function createDirectorySyncGuard(intervalMs: number, now = Date.now) {
+  const maxAge = intervalMs + DIRECTORY_TIMEOUT_MS;
+  let source: string | undefined;
+  let content: string | undefined;
+  let last = -Infinity;
+  let valid = false;
+  const fresh = (at: number) => {
+    const age = now() - at;
+    return age >= 0 && age < maxAge;
+  };
+  return {
+    current: () => valid && fresh(last),
+    invalidate() { valid = false; },
+    sync(snapshot: DirectorySnapshot, apply: () => void) {
+      valid = false;
+      if (source !== undefined && source !== snapshot.source)
+        throw new PlatformError('DIRECTORY_SNAPSHOT_INVALID', 'DIRECTORY_SOURCE_INVALID');
+      const at = Date.parse(snapshot.capturedAt);
+      const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+      if (at < last || (at === last && digest !== content) || !fresh(at))
+        throw new PlatformError('DIRECTORY_SNAPSHOT_INVALID', 'DIRECTORY_CAPTURED_AT_INVALID');
+      apply();
+      source = snapshot.source;
+      content = digest;
+      last = at;
+      valid = true;
+    },
+  };
 }
 
 /** 成员现状判定：'active' / 'revoked' / 'none'（无任何已生效事件）。规则与

@@ -101,8 +101,11 @@ function authoritySummaryOf(authority: KnowledgeAuthority | undefined): { author
  *  扫描处才不会把异族计入 items/refs/pending；narrowing 为 null（本次不收窄）时声明判定放行。
  *  权威待补证不排除（条目保留），待补证字段记入返回值。纯函数——不读库、不改状态。 */
 export function narrowCandidate(candidate: ApplicabilityCandidate, context: ApplicabilityContext): ApplicabilityVerdict {
-  const profileVerdict = narrowCandidateByProfile(candidate, context.narrowing);
-  if (!profileVerdict.applicable) return profileVerdict;
+  const families = candidate.cardMeta?.appliesTo?.edcFamilies;
+  if (families === undefined) {
+    const profileVerdict = narrowCandidateByProfile(candidate, context.narrowing);
+    if (!profileVerdict.applicable) return profileVerdict;
+  }
   const authorityVerdict: AuthorityVerdict =
     context.authority !== undefined ? evaluateAuthority(candidate.authority, context.authority) : { applicable: true };
   const applicable: ApplicabilityVerdict = 'pending' in authorityVerdict
@@ -128,6 +131,18 @@ export function narrowCandidate(candidate: ApplicabilityCandidate, context: Appl
       applicable: false,
       exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: declaredVerdict.reason },
     };
+  // 旧标签只作冲突校验，不能抢先排除无标签的显式声明，也不能扩大声明范围。
+  if (families && context.narrowing) {
+    const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
+    const allowed = new Set(families.map(normalize));
+    if (candidate.edc.some((value) => normalize(value) !== '' && !allowed.has(normalize(value)) &&
+      !(allowed.has('any') && normalize(value) !== 'any'))) {
+      return {
+        applicable: false,
+        exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: 'EDC_DECLARATION_CONFLICT' },
+      };
+    }
+  }
   return applicable;
 }
 

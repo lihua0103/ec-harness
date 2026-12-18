@@ -181,3 +181,59 @@ test('duplicate runs for the same case and arm count only once, and foreign runs
   });
   assert.deepEqual(verdict, { ok: true, passRate: 1, samples: 3 });
 });
+
+const successful = () => ({
+  set: setOf(), minSamples: 2, minPassRate: 0.5,
+  runs: [run(), run({arm:'control'})],
+});
+
+test('cannot lock or promote self-pairs, duplicate identifiers, blank case IDs or empty holdouts', () => {
+  for (const set of [
+    setOf({cases:[pairedCase('case-h1','case-h1')]}),
+    setOf({cases:[...setOf().cases, pairedCase('case-h1','case-t1')]}),
+    setOf({cases:[...setOf().cases, pairedCase(' ', 'case-h1')]}),
+    setOf({holdoutCaseIds: ['case-h1','case-h1']}),
+    setOf({holdoutCaseIds: []}),
+  ]) {
+    assert.equal(validateEvaluationSet(set,{seenCaseIds:[]}).ok,false);
+    assert.equal(evaluatePromotion({...successful(),set}).ok,false);
+  }
+});
+
+test('control and non-holdout success cannot hide a failed holdout treatment', () => {
+  const runs = [run({passed:false,score:0}),run({arm:'control'}),run({caseId:'case-t1'})];
+  assert.deepEqual(evaluatePromotion({...successful(),runs}),{ok:false,code:'EVALUATION_BELOW_THRESHOLD'});
+});
+
+test('round only for display, compare the raw overall and holdout treatment fractions', () => {
+  const three = [run(),run({arm:'control'}),run({caseId:'case-t1',passed:false,score:0})];
+  assert.deepEqual(evaluatePromotion({...successful(),runs:three,minPassRate:0.6667}),
+    {ok:false,code:'EVALUATION_BELOW_THRESHOLD'});
+  const ids = ['h1','h2','h3'];
+  const set = setOf({holdoutCaseIds:ids,cases:ids.flatMap(id=>[pairedCase(id,'p'+id),pairedCase('p'+id,id)])});
+  const runs = ids.flatMap(caseId=>[run({caseId,passed:caseId!=='h3'}),run({caseId,arm:'control'})]);
+  assert.deepEqual(evaluatePromotion({...successful(),set,runs,minPassRate:0.6667}),
+    {ok:false,code:'EVALUATION_BELOW_THRESHOLD'});
+  assert.deepEqual(evaluatePromotion({...successful(),set,runs,minPassRate:2/3}),{ok:true,passRate:0.8333,samples:6});
+});
+
+test('invalid thresholds, nonfinite scores and untyped evidence fail closed', () => {
+  for (const bad of [
+    ...[NaN,Infinity,-1,1.1].map(minPassRate=>({minPassRate})),
+    ...[NaN,Infinity,0,-1,1.5,Number.MAX_SAFE_INTEGER+1].map(minSamples=>({minSamples})),
+    ...[run({score:NaN}),run({score:Infinity}),run({passed:'true' as never}),run({arm:'unknown' as never})]
+      .map(item=>({runs:[...successful().runs,item]})),
+  ]) {
+    assert.deepEqual(evaluatePromotion({...successful(),...bad}),{ok:false,code:'ROLE_EVALUATION_INPUT_INVALID'});
+  }
+});
+
+test('same-arm conflicting evidence rejects both arrival orders; newly exposed holdout blocks a locked set',()=>{
+  for (const item of [run({passed:false}),run({score:0.5})]) {
+    const rows=[...successful().runs,item];
+    for (const runs of [rows,rows.slice().reverse()]) {
+      assert.deepEqual(evaluatePromotion({...successful(),runs}),{ok:false,code:'EVALUATION_RESULT_CONFLICT'});
+    }
+  }
+  assert.deepEqual(evaluatePromotion({...successful(),seenCaseIds:['case-h1']}),{ok:false,code:'EVALUATION_SET_HOLDOUT_LEAK'});
+});

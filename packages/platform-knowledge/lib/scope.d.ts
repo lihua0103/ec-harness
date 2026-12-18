@@ -182,8 +182,8 @@ export declare class KnowledgeScopeBoundary {
      *  服务层再按 kind 收口（仅 validator 可激活）；工具面固定以 agent 主体调用并因此被拒。 */
     validate(request: ScopeRequest, knowledgeId: string, revision: number, validatorId: string, principal: KnowledgePrincipal): Promise<{
         state: import("./schema.js").State;
-        id: `${string}-${string}-${string}-${string}-${string}`;
         candidateId: string;
+        executorId: string;
         revision: number;
         candidateDigest: string;
         validatorId: string;
@@ -199,7 +199,7 @@ export declare class KnowledgeScopeBoundary {
             valid: boolean;
             entries: readonly import("./schema.js").ClaimEvidence[];
         };
-        validationScope: "TOOL_REGRESSION_ONLY" | "CONTENT_CLAIMS";
+        validationScope: "CONTENT_CLAIMS" | "TOOL_REGRESSION_ONLY";
         claims: {
             declared: string[];
             covered: string[];
@@ -212,6 +212,8 @@ export declare class KnowledgeScopeBoundary {
             error: string;
         })[];
         recordedAt: string;
+        revalidationRequestId?: string | undefined;
+        id: `${string}-${string}-${string}-${string}-${string}`;
     }>;
     createValidationRequestFor(request: ScopeRequest, knowledgeId: string, revision: number, validatorId: string, actor: string, executionEpoch?: number): ValidationRequest;
     checkSnapshotImpact(request: ScopeRequest, snapshot: {

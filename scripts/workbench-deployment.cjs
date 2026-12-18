@@ -102,10 +102,10 @@ const buildReleasePolicy = () => {
   return {
     policyVersion,
     approvedBy: policyApprovedBy,
-    // 受管部署授权自动发布通道：A4（shadow/canary 与限定受众）与 A5（默认受众晋级）双开；
-    // 组织需要收紧时用 --release-policy-approved-by 与授权位显式改签，而不是靠缺省失能。
-    allowAudienceRelease: true,
-    allowDefaultPromote: true,
+    // An installer cannot grant A4 or A5. A separately approved policy must replace
+    // this closed bootstrap policy before any managed release is permitted.
+    allowAudienceRelease: false,
+    allowDefaultPromote: false,
     maxShrinkRatio,
     ...(maxShrinkEntries !== undefined ? { maxShrinkEntries } : {}),
     ...(minObservationMs !== undefined ? { minObservationMs } : {}),
@@ -149,8 +149,7 @@ const writeKnowledgeServiceArtifacts = ({ storePath, port, tokenEnvRef, enforceW
     port: knowledgePort,
     host: '127.0.0.1',
     // 受管部署必须声明通道 token（env 间接）并强制策略门（signed releasePolicy 文件 + 摘要封印）；
-    // 回环迁移（--knowledge-only）不带 token：REG-02 的显式声明要求只约束带 token 的部署，
-    // 这里显式 enforceReleasePolicy:true + 已签策略，是比开发回环更强（而非更弱）的姿态。
+    // 已有部署的 token、租户和批准范围由就地迁移独立保留。
     ...(tokenEnvRef !== undefined ? { token: tokenEnvRef } : {}),
     ...(enforceWithPolicy ? {
       enforceReleasePolicy: true,
@@ -166,7 +165,7 @@ const writeKnowledgeServiceArtifacts = ({ storePath, port, tokenEnvRef, enforceW
 // 不重写发布制品（release-*.json / model-route.patch.yml 保持登记摘要有效）、绝不挪动既有知识库，
 // 只补齐 knowledge-service.json + release-policy.json + deployment.json 的 knowledge 键。
 // 迁移 = 显式升级到强制策略姿态：回环权威 + enforceReleasePolicy:true + 已签策略（无需凭据 env）。
-const migrateKnowledgeArtifacts = () => {
+async function migrateKnowledgeArtifacts() {
   const deploymentPath = path.join(outDir, 'deployment.json');
   if (!existsSync(deploymentPath)) {
     throw new Error(`--knowledge-only 需要既有部署（${deploymentPath} 缺失）；新部署请完整生成。`);
@@ -176,32 +175,70 @@ const migrateKnowledgeArtifacts = () => {
   if (!deployment.config || typeof deployment.config !== 'object' || Array.isArray(deployment.config)) {
     throw new Error('deployment.json 缺少 config 对象，无法就地迁移');
   }
-  // Windows 文件名不含冒号：ISO 时间的 ':' 一律替换为 '-'（与 platform-live 既有备份命名一致）。
+  const { trustedDigestRef, validateReleasePolicyShape } = await import(
+    pathToFileURL(path.join(root, 'packages/platform-knowledge/lib/release.js')).href);
+  const configPath = path.join(outDir, 'knowledge-service.json');
+  const old = existsSync(configPath) ? JSON.parse(readFileSync(configPath, 'utf8')) : {};
+  if (!old || typeof old !== 'object' || Array.isArray(old)) throw new Error('Invalid authority configuration');
+  const url = deployment.config.knowledgeServiceUrl;
+  const storePath = old.storePath ?? deployment.config.knowledgeStorePath ?? path.join(outDir, 'knowledge', 'knowledge.sqlite');
+  if (deployment.config.knowledgeStorePath && path.resolve(deployment.config.knowledgeStorePath) !== path.resolve(storePath))
+    throw new Error('Deployment and authority store paths disagree');
+  const knowledgePort = old.port ?? (url ? Number(new URL(url).port) : resolveKnowledgePort());
+  if (!Number.isSafeInteger(knowledgePort) || knowledgePort < 1 || knowledgePort > 65535 ||
+      (args.includes('--knowledge-http-port') && knowledgePort !== resolveKnowledgePort()))
+    throw new Error('Invalid or changed knowledge port');
+  if (url && (!existsSync(configPath) && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)
+      || Number(new URL(url).port) !== knowledgePort)) throw new Error('Knowledge endpoint mismatch');
+  const next = {host: '127.0.0.1', ...old, port: knowledgePort, storePath, enforceReleasePolicy: true};
+  let policy = old.releasePolicy;
+  let bootstrap;
+  if (old.releasePolicyFile !== undefined) {
+    if (policy !== undefined) throw new Error('Ambiguous policy sources');
+    const bytes = readFileSync(old.releasePolicyFile);
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    if (typeof old.releasePolicyDigest !== 'string' || trustedDigestRef(old.releasePolicyDigest) !== sha) throw new Error('Missing or invalid release policy seal');
+    policy = JSON.parse(bytes.toString('utf8'));
+  } else if (old.releasePolicyDigest !== undefined) {
+    throw new Error('Release policy seal without file');
+  }
+  if (policy === undefined) {
+    const file = path.join(outDir, 'release-policy.json');
+    if (existsSync(file) || old.enforceReleasePolicy === true) throw new Error('Unbound or missing release policy');
+    policy = buildReleasePolicy();
+    bootstrap = Buffer.from(JSON.stringify(policy, null, 2) + '\n');
+    next.releasePolicyFile = file;
+    next.releasePolicyDigest = createHash('sha256').update(bootstrap).digest('hex');
+  } else {
+    // Retain both policy bytes and approval. Even a tighter change requires its own approval.
+    validateReleasePolicyShape(policy, (field) => { throw new Error('Invalid release policy: ' + field); });
+    const supplied = {'--release-policy-approved-by':'approvedBy','--release-policy-version':'policyVersion',
+      '--release-policy-expires-at':'expiresAt','--release-policy-max-shrink-ratio':'maxShrinkRatio',
+      '--release-policy-max-shrink-entries':'maxShrinkEntries','--release-policy-min-observation-ms':'minObservationMs',
+      '--release-policy-min-canary-samples':'minCanarySamples'};
+    for (const flag of args.filter(arg => arg.startsWith('--release-policy-'))) {
+      if (!supplied[flag] || args.some((arg, index) => arg === flag && args[index + 1] !== String(policy[supplied[flag]])))
+        throw new Error('Policy changes require a separately approved policy');
+    }
+  }
   const backupPath = path.join(outDir, `deployment.backup-${new Date().toISOString().replaceAll(':', '-')}.json`);
-  writeFileSync(backupPath, previous);
-  // 保留既有知识库（就地迁移绝不挪库）：旧部署已声明的 store 原样沿用；未声明的落部署目录。
-  const storePath = typeof deployment.config.knowledgeStorePath === 'string' && deployment.config.knowledgeStorePath.trim()
-    ? deployment.config.knowledgeStorePath
-    : path.join(outDir, 'knowledge', 'knowledge.sqlite');
+  writeFileSync(backupPath, previous, {flag:'wx'});
   mkdirSync(path.dirname(storePath), { recursive: true });
-  const { knowledgePort, releasePolicyFile, releasePolicyDigest } = writeKnowledgeServiceArtifacts({
-    storePath,
-    port: resolveKnowledgePort(),
-    enforceWithPolicy: true,
-  });
-  deployment.config.knowledgeServiceUrl = `http://127.0.0.1:${knowledgePort}`;
+  if (bootstrap) writeFileSync(next.releasePolicyFile, bootstrap, {flag:'wx'});
+  if (JSON.stringify(next) !== JSON.stringify(old)) writeFileSync(configPath, JSON.stringify(next, null, 2) + '\n');
+  deployment.config.knowledgeServiceUrl = url ?? `http://${next.host}:${knowledgePort}`;
   deployment.config.knowledgeStorePath = storePath;
   writeFileSync(deploymentPath, `${JSON.stringify(deployment, null, 2)}\n`);
   console.log(`Knowledge artifacts migrated in place: ${outDir}`);
   console.log(`  deployment.json patched (backup: ${path.basename(backupPath)}); knowledge store preserved: ${storePath}`);
-  console.log(`  signed release policy: ${releasePolicyFile} (digest ${releasePolicyDigest})`);
+  console.log(bootstrap ? '  Release disabled until separate approval.' : '  Release policy and approval preserved.');
   console.log(`  start the authority: node packages/platform-knowledge/lib/authority-cli.js --config ${path.join(outDir, 'knowledge-service.json')} (port ${knowledgePort}, enforceReleasePolicy=true)`);
 };
 
 // --knowledge-only 在任何装配动作之前分叉：迁移只动知识面工件，不触碰发布制品。
 if (args.includes('--knowledge-only')) {
-  migrateKnowledgeArtifacts();
-  process.exit(0);
+  migrateKnowledgeArtifacts().catch(error => { console.error(error.message); process.exitCode = 1; });
+  return;
 }
 
 // 装配所有声明了 application.json 的插件（与 verify-applications 同一扫描口径）：
@@ -217,6 +254,8 @@ if (plugins.length === 0) {
 }
 
 async function main() {
+  if (['knowledge-service.json', 'release-policy.json'].some(name => existsSync(path.join(outDir, name))))
+    throw new Error('Existing knowledge authority detected. Use --knowledge-only or a fresh deployment directory.');
   const control = await import(
     pathToFileURL(path.join(root, 'packages', 'platform-control', 'lib', 'index.js')).href
   );
@@ -249,6 +288,14 @@ async function main() {
       pluginId: pluginIdFrom(pkg, existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : undefined),
     };
   });
+  const patch = readFileSync(profilePatchPath, 'utf8');
+  if (args.includes('--managed') && !developmentDouble && /^\s*allProjects:\s*true\s*$/m.test(patch))
+    throw new Error('Managed deployments require explicit project grants. Regenerate the worker with --knowledge-scopes.');
+  for (const { pkg, app } of pluginData) {
+    if (!profileManifest.dsh.profile.bundles.includes(pkg.name)
+        || !patch.split(/\r?\n/).some(line => line.trim() === '- pluginId: ' + app.knowledgePluginId))
+      throw new Error('Incomplete worker assembly or knowledge scope: ' + app.appId);
+  }
   const engine = upstreamEngineIdentity();
   const runtimeBundleDigest = createHash('sha256')
     .update(
@@ -390,7 +437,7 @@ async function main() {
   // 常驻知识权威服务（D05 §3）：部署级单一权威实例，控制面经认证 HTTP 访问；Run 绑定保持
   // 同一权威库的本地只读文件口（bootstrap 混合装配：knowledgeServiceUrl + knowledgeStorePath）。
   // 凭据只以 `env:VAR` secretRef 声明，值永不落盘；开发回环（127.0.0.1）无 token = 受控开发模式。
-  // 策略装配与工件写出与 --knowledge-only 迁移共用同一助手（单一来源，防两条路径漂移）。
+  // 首次生成禁用自动晋级。既有部署只允许原位保留策略或走单独审批。
   const knowledgeStorePath = path.join(outDir, 'knowledge', 'knowledge.sqlite');
   const { knowledgePort, releasePolicyFile, releasePolicyDigest } = writeKnowledgeServiceArtifacts({
     storePath: knowledgeStorePath,
@@ -445,7 +492,7 @@ async function main() {
         displayName: modelName,
         description: '部署配置的模型路由；可用性以实际运行结果为准。',
         adapter,
-        adapterVersion: '0.2.3-alpha.4',
+        adapterVersion: engine.version,
         enabled: true,
         verification: 'provider-declared',
         capabilities: { contextWindow: 1000000, modalities: ['text'] },
@@ -458,7 +505,7 @@ async function main() {
         displayName: extraModelName,
         description: '本机桥接路由（anthropic-messages）；可用性以实际运行结果为准。',
         adapter,
-        adapterVersion: '0.2.3-alpha.4',
+        adapterVersion: engine.version,
         enabled: true,
         verification: 'provider-declared',
         capabilities: { contextWindow: 200000, modalities: ['text'], toolUse: 'unknown', reasoning: 'yes' },

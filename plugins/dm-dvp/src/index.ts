@@ -29,7 +29,7 @@ import { captureHygiene, summarizeKnowledgeItems } from './knowledge-hygiene.js'
 import { buildReconciliationMatrix, type SnapshotEntry } from './reconciliation.js';
 import { materializeScenarioCard, MATERIALIZER_INPUT_INVALID, type MaterializeScenarioCardInput } from './card-materializer.js';
 import { CARD_SCENARIO_FAMILIES, type SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
-import type {} from '@ec-clinical/platform-knowledge/cordis';
+import { isClinicalConsumer, searchPluginPinned } from '@ec-clinical/platform-knowledge/cordis';
 
 export const name = 'ec-clinical-dm-dvp';
 export const inject = ['tools', 'skills', 'clinicalKnowledge'];
@@ -230,6 +230,28 @@ function validateDiffEvidence(base: string, diffManifestPath: string, expectedBa
   const attributed = Object.values(attribution).reduce((s, v) => s + v, 0);
   if (attributed !== differingTotal)
     throw new DvpError('DIFF_MANIFEST_INVALID', `attribution 合计 ${attributed} ≠ pages.differing 合计 ${differingTotal}：每条差异都要归因（口径 §三分账）`);
+  // This tool accepts one abstraction, not a selection of items. Aggregates cannot
+  // prove which items in a mixed batch are transferable. Require a T2-only batch.
+  if (attribution.t2 !== differingTotal)
+    throw new DvpError('DIFF_T2_REQUIRED', '通用候选只接受逐条确认为 T2 的差异集。混合归因需先拆分并单独复核。');
+  if (rec.rulesRef !== undefined || rec.rulesSha256 !== undefined) {
+    if (typeof rec.rulesRef !== 'string' || typeof rec.rulesSha256 !== 'string')
+      throw new DvpError('DIFF_MANIFEST_INVALID', '逐条差异证据不完整');
+    const rulesPath = resolveWithinDirectory(base, rec.rulesRef, 'DIFF_MANIFEST_OUTSIDE_DIRECTORY');
+    const rules = readFileSync(rulesPath);
+    if (createHash('sha256').update(rules).digest('hex') !== rec.rulesSha256)
+      throw new DvpError('DIFF_MANIFEST_INVALID', '逐条差异证据摘要不一致');
+    const seen = new Set<string>();
+    for (const line of rules.toString('utf8').trim().split(/\r?\n/)) {
+      const row = JSON.parse(line);
+      const page = pages.find(item => item.page === row.page);
+      if (!page || seen.has(page.page) || !Array.isArray(row.baselineMissing) || !Array.isArray(row.extra)
+        || row.baselineMissing.length + row.extra.length !== page.differing || row.matched !== page.matched)
+        throw new DvpError('DIFF_MANIFEST_INVALID', '逐条差异与分页合计不符');
+      seen.add(page.page);
+    }
+    if (seen.size !== pages.length) throw new DvpError('DIFF_MANIFEST_INVALID', '逐条差异缺页');
+  }
   return {
     roundId,
     runId,
@@ -381,6 +403,8 @@ Form OID / Field OID / Control Type / Data Format 是 Rave 风格系统功能层
 
 export function apply(ctx: Context): void {
   const knowledge = ctx.clinicalKnowledge;
+  const consumer = isClinicalConsumer(knowledge, DVP_PLUGIN_ID);
+  const productionCapture = process.env.NODE_ENV === 'production';
   // 读取留证通道是可选依赖：平台控制面在场时上报，缺席时工具照常读取（零判定）。
   const readReceipts: { sink?: ReadReceiptSink } = {};
   ctx.inject(['platformControl'], (scoped) => {
@@ -399,24 +423,28 @@ export function apply(ctx: Context): void {
       ruleUsage.sink = undefined;
     });
   });
-  const unregisterContribution = knowledge.registerContribution(dvpKnowledgeContribution);
-  ctx.effect(() => unregisterContribution);
-  const unregisterValidator = knowledge.registerValidator(DVP_PLUGIN_ID, dvpMethodSuite);
-  ctx.effect(() => unregisterValidator);
-  // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
-  ctx.effect(() =>
-    knowledge.registerAgentManifest(
-      JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
-    ),
-  );
-  // 种子只接受 SafeSeed；批准来自部署安装的 clinicalKnowledgeSafetyChecker，插件不自造 checker、
-  // 不传任何自报批准标志。无 checker 时 importSeeds 失败关闭（KNOWLEDGE_SAFETY_UNAVAILABLE），
-  // 只降级知识检索能力并如实记入 seedState，不阻断插件装配与普通工具；dm_dvp_status 上报。
-  let seedState: { version: string; result: unknown } | { version: string; error: string };
-  try {
-    seedState = { version: DVP_SEED_VERSION, result: knowledge.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds) };
-  } catch (error) {
-    seedState = { version: DVP_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+  let seedState: { version: string; result: unknown } | { version: string; error: string } | { version: string; status: 'NOT_APPLICABLE' };
+  if (consumer) {
+    seedState = { version: DVP_SEED_VERSION, status: 'NOT_APPLICABLE' };
+  } else {
+    const unregisterContribution = knowledge.registerContribution(dvpKnowledgeContribution);
+    ctx.effect(() => unregisterContribution);
+    const unregisterValidator = knowledge.registerValidator(DVP_PLUGIN_ID, dvpMethodSuite);
+    ctx.effect(() => unregisterValidator);
+    // M2-01：注册本插件的知识智能体定义（随包发布锁定版本；卸载撤销注册并保留历史）。
+    ctx.effect(() =>
+      knowledge.registerAgentManifest(
+        JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
+      ),
+    );
+    // 种子只接受 SafeSeed；批准来自部署安装的 clinicalKnowledgeSafetyChecker，插件不自造 checker、
+    // 不传任何自报批准标志。无 checker 时 importSeeds 失败关闭（KNOWLEDGE_SAFETY_UNAVAILABLE），
+    // 只降级知识检索能力并如实记入 seedState，不阻断插件装配与普通工具；dm_dvp_status 上报。
+    try {
+      seedState = { version: DVP_SEED_VERSION, result: knowledge.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds) };
+    } catch (error) {
+      seedState = { version: DVP_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
+    }
   }
   ctx.skills.register({
     name: 'dm-dvp',
@@ -495,10 +523,10 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => {
+        return run(async () => {
           const context: { pluginId: string; projectId?: string } = {
             pluginId: DVP_PLUGIN_ID,
-            ...(args.projectId ? { projectId: args.projectId } : {}),
+            ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
           };
           const resolved = resolveMethodTopic(args.topic);
           // Run 固定快照只含 ACTIVE（架构 D2 / ADR-0005 D5）：请求候选恒为空，只会误导模型以为有候选可参考。
@@ -527,7 +555,7 @@ export function apply(ctx: Context): void {
           }
           let found;
           try {
-            found = knowledge.searchPinnedForRun(context, runId, options);
+            found = await searchPluginPinned(ctx, context, runId, options);
           } catch (error) {
             // 服务端按 Run 还原固定集合：绑定缺失、上下文不一致等服务语义错误包装成结构化回执；
             // 非服务语义（基础设施）异常原样上抛，保留真实诊断。
@@ -582,7 +610,7 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => {
+        return run(async () => {
           // 每个可选 JSON 参数只解析一次：避免同一大 payload 被重复 JSON.parse（旧实现 2–4 次/参数），
           // 且解析结果带类型，直接喂给物化函数的封闭输入合同（未知键/形状不符由物化函数 fail-closed）。
           const parseOptional = <T>(value: unknown, label: string): T | undefined => {
@@ -597,7 +625,7 @@ export function apply(ctx: Context): void {
           }
           const context: { pluginId: string; projectId?: string } = {
             pluginId: DVP_PLUGIN_ID,
-            ...(args.projectId ? { projectId: args.projectId } : {}),
+            ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
           };
           type MaterializerSnapshotEntry = SnapshotEntry & { cardMeta?: { scenarioFamily: string } };
           const snapshot: MaterializerSnapshotEntry[] = [];
@@ -609,7 +637,7 @@ export function apply(ctx: Context): void {
                 items: MaterializerSnapshotEntry[];
                 nextOffset: number | null;
                 inputManifest?: { digest: string; artifacts: string[] } | null;
-              } = knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], offset, limit: 100 });
+              } = await searchPluginPinned(ctx, context, runId, { states: ['ACTIVE'], offset, limit: 100 });
               if (boundArtifacts === undefined && page.inputManifest) {
                 boundArtifacts = [...page.inputManifest.artifacts];
               }
@@ -682,10 +710,10 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => {
+        return run(async () => {
           const context: { pluginId: string; projectId?: string } = {
             pluginId: DVP_PLUGIN_ID,
-            ...(args.projectId ? { projectId: args.projectId } : {}),
+            ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
           };
           // 全量取 Run 固定快照（服务端单页上限 100，按 nextOffset 翻页；上限 2000 条防御性截断）。
           // H02-05/REG-06：受管消费必须 runId——参数层已 required，执行期再拦一道空白值。
@@ -698,7 +726,7 @@ export function apply(ctx: Context): void {
           for (;;) {
             let page: { items: Array<{ knowledgeId: string; revision: number; contentDigest: string }>; nextOffset: number | null };
             try {
-              page = knowledge.searchPinnedForRun(context, runId, { states: ['ACTIVE'], offset, limit: 100 });
+              page = await searchPluginPinned(ctx, context, runId, { states: ['ACTIVE'], offset, limit: 100 });
             } catch (error) {
               // 服务端按 Run 还原固定集合：绑定缺失、上下文不一致等服务语义错误包装成结构化回执；
               // 非服务语义（基础设施）异常原样上抛，保留真实诊断（与 dm_dvp_methods 同款）。
@@ -760,233 +788,226 @@ export function apply(ctx: Context): void {
       },
     }),
   );
-  ctx.tools.register(
-    defineTool({
-      name: 'dm_dvp_knowledge_capture',
-      description:
-        '把学习个案（PENDING）提炼的 DVP 方法沉淀为 CANDIDATE 知识（ADR-0005 D3：只能从 PENDING 个案提案）。'
-        + '必带 sourceCaseId=来源个案 ID（platform_knowledge_learning_cases 列出的 PENDING 个案）；同一幂等键重复提交幂等返回。'
-        + '必带 directory+diffManifestPath=本轮差异集 manifest（dvp-round-comparison 产出的 dvp-round-diff）：'
-        + '沉淀的唯一合法输入是对比出的差异归因——没有差异集不许沉淀（无差异时显式拒绝），差异归因合计必须等于差异总数。'
-        + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）：正文去项目化，'
-        + '禁止项目正文、本机路径、联系方式、证件号、工具输出原文与项目代号——平台卫生检查拒绝时只回报类别计数。'
-        + 'title 与 topics 均必填：title 为 1–200 字符内容化标题，topics 为非空 facet 数组，缺一即形状错。'
-        + '写入后候选止于 CANDIDATE，激活另需独立合成验证或操作者证据验收；来源个案推进到 PROPOSED。',
-      parameters: {
-        sourceCaseId: {
-          ...string_type,
-          required: true,
-          description: '来源学习个案 ID（必须处于 PENDING；已提案个案的同键重放返回原回执，其余显式冲突）。',
-        },
-        projectId: {
-          ...string_type,
-          required: true,
-          description: '平台项目 UUID（learning/cases/open 或 platform_knowledge_learning_cases 里的项目标识；不是项目名/代号）。传错会得到 LEARNING_CASE_NOT_FOUND，错误详情会列出当前可用的 projectId 值域。',
-        },
-        directory: {
-          ...string_type,
-          required: true,
-          description: '工作目录绝对路径（与写簿工具同义）；差异集 manifest 必须落在此目录内。',
-        },
-        diffManifestPath: {
-          ...string_type,
-          required: true,
-          description: '本轮差异集 manifest 路径（相对 directory）：dvp-round-comparison.mjs 产出的 dvp-round-diff JSON。缺失/形状不符/差异为 0/attribution 与差异合计不符都会显式拒绝。',
-        },
-        schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
-        idempotencyKey: {
-          ...string_type,
-          required: true,
-          description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。',
-        },
-        applicability: {
-          type: 'array',
-          items: { type: 'string' },
-          required: true,
-          description: '适用前提 1–16 条（每条≤512 字符），只写通用判据，不写项目事实。',
-        },
-        method: { ...string_type, required: true, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
-        validationStrategy: {
-          ...string_type,
-          required: true,
-          description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
-        },
-        limitations: {
-          type: 'array',
-          items: { type: 'string' },
-          required: true,
-          description: '不适用边界 1–16 条（每条≤512 字符）。',
-        },
-        syntheticCases: {
-          type: 'array',
-          required: true,
-          description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
-          items: {
+  if (!consumer) {
+    ctx.tools.register(
+      defineTool({
+        name: 'dm_dvp_knowledge_capture',
+        description:
+          '把学习个案（PENDING）提炼的 DVP 方法沉淀为 CANDIDATE 知识（ADR-0005 D3：只能从 PENDING 个案提案）。'
+          + '必带 sourceCaseId=来源个案 ID（platform_knowledge_learning_cases 列出的 PENDING 个案）；同一幂等键重复提交幂等返回。'
+          + '必带 directory+diffManifestPath=本轮差异集 manifest（dvp-round-comparison 产出的 dvp-round-diff）：'
+          + '沉淀的唯一合法输入是对比出的差异归因——没有差异集不许沉淀（无差异时显式拒绝），差异归因合计必须等于差异总数。'
+          + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）：正文去项目化，'
+          + '禁止项目正文、本机路径、联系方式、证件号、工具输出原文与项目代号——平台卫生检查拒绝时只回报类别计数。'
+          + 'title 与 topics 均必填：title 为 1–200 字符内容化标题，topics 为非空 facet 数组，缺一即形状错。'
+          + '写入后候选止于 CANDIDATE，激活另需独立合成验证或操作者证据验收；来源个案推进到 PROPOSED。',
+        parameters: {
+          sourceCaseId: {
+            ...string_type,
+            required: true,
+            description: '来源学习个案 ID（必须处于 PENDING；已提案个案的同键重放返回原回执，其余显式冲突）。',
+          },
+          projectId: {
+            ...string_type,
+            required: true,
+            description: '平台项目 UUID（learning/cases/open 或 platform_knowledge_learning_cases 里的项目标识；不是项目名/代号）。不可见或不存在时统一返回 LEARNING_CASE_NOT_FOUND，不枚举其他项目。',
+          },
+          directory: {
+            ...string_type,
+            required: true,
+            description: '工作目录绝对路径（与写簿工具同义）；差异集 manifest 必须落在此目录内。',
+          },
+          diffManifestPath: {
+            ...string_type,
+            required: true,
+            description: '本轮差异集 manifest 路径（相对 directory）：dvp-round-comparison.mjs 产出的 dvp-round-diff JSON。缺失/形状不符/差异为 0/attribution 与差异合计不符/非全 T2 批次均拒绝。',
+          },
+          schemaVersion: { type: 'number', required: true, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
+          idempotencyKey: {
+            ...string_type,
+            required: true,
+            description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。',
+          },
+          applicability: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '适用前提 1–16 条（每条≤512 字符），只写通用判据，不写项目事实。',
+          },
+          method: { ...string_type, required: true, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
+          validationStrategy: {
+            ...string_type,
+            required: true,
+            description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
+          },
+          limitations: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '不适用边界 1–16 条（每条≤512 字符）。',
+          },
+          syntheticCases: {
+            type: 'array',
+            required: true,
+            description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { input: { type: 'string' }, expected: { type: 'string' } },
+            },
+          },
+          version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
+          title: {
+            ...string_type,
+            required: true,
+            description: '必填：1–200 字符的内容化标题（去项目化）。审核面只凭标题/主题区分候选，不得留空或复用模板标题 Safe abstraction <version>。',
+          },
+          topics: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '必填 facet topics（封闭词形，去重）：只有平台已安装目录检查器核准的 (抽象, topics) 对才生效，未核准整条拒绝（KNOWLEDGE_SAFETY_REJECTED）。空数组按形状错拒绝。',
+          },
+          cardMeta: {
             type: 'object',
-            additionalProperties: false,
-            properties: { input: { type: 'string' }, expected: { type: 'string' } },
+            additionalProperties: true,
+            description: '可选判定卡元数据（封闭五键 scenarioFamily/appliesTo/evidenceSlots/triage/conflictsWith）：封闭键校验在平台服务层执行，不合规整条拒绝（KNOWLEDGE_CARD_META_INVALID）；候选激活后才可被场景/主题排序寻址。',
           },
         },
-        version: { ...string_type, required: true, description: '语义化版本 x.y.z。' },
-        title: {
-          ...string_type,
-          required: true,
-          description: '必填：1–200 字符的内容化标题（去项目化）。审核面只凭标题/主题区分候选，不得留空或复用模板标题 Safe abstraction <version>。',
-        },
-        topics: {
-          type: 'array',
-          items: { type: 'string' },
-          required: true,
-          description: '必填 facet topics（封闭词形，去重）：只有平台已安装目录检查器核准的 (抽象, topics) 对才生效，未核准整条拒绝（KNOWLEDGE_SAFETY_REJECTED）。空数组按形状错拒绝。',
-        },
-        cardMeta: {
-          type: 'object',
-          additionalProperties: true,
-          description: '可选判定卡元数据（封闭五键 scenarioFamily/appliesTo/evidenceSlots/triage/conflictsWith）：封闭键校验在平台服务层执行，不合规整条拒绝（KNOWLEDGE_CARD_META_INVALID）；候选激活后才可被场景/主题排序寻址。',
-        },
-      },
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted();
-        return run(() => {
-          // 缺陷 g：差异集校验先于一切——沉淀的唯一合法输入是对比出的差异。
-          let base: string;
-          try {
-            base = resolveWithinDirectory(args.directory, '.', 'DIRECTORY_NOT_FOUND');
-          } catch {
-            throw new DvpError('DIRECTORY_NOT_FOUND', `工作目录不存在：${args.directory}`);
-          }
-          // 基线只认平台模板注册表里的已交付母本：注册表不可读/为空时拒绝沉淀，
-          // 不允许模型用自造文件证明「对比发生过」。
-          if (typeof knowledge.templateLatest !== 'function')
-            throw new DvpError('DIFF_BASELINE_UNVERIFIABLE', '知识通道未提供模板注册表读取，无法核验对比基线=已交付 DVP；拒绝沉淀。');
-          const latestTemplate = knowledge.templateLatest({ pluginId: DVP_PLUGIN_ID });
-          if (!latestTemplate || typeof latestTemplate.sha256 !== 'string')
-            throw new DvpError('DIFF_BASELINE_UNVERIFIABLE', '模板注册表为空：先由操作者注册已交付 DVP 母本，再跑对比与沉淀。');
-          const diff = validateDiffEvidence(base, args.diffManifestPath, latestTemplate.sha256);
-          const input = safeCaptureInput(args);
-          // 卫生体检只做非敏感诊断：命中类别计数随回执返回，不打印命中值；
-          // 是否允许写入由平台服务侧裁决（ADR-0005 D3/D4：sourceCaseId 个案门 + 平台卫生检查）。
-          const abstraction = input.abstraction;
-          const hygiene = captureHygiene({
-            knowledgeId: '',
-            scope: 'plugin',
-            text: [
-              abstraction.applicability.join('\n'), abstraction.method, abstraction.validationStrategy,
-              abstraction.limitations.join('\n'),
-              abstraction.syntheticCases.map((item) => `${item.input}\n${item.expected}`).join('\n'),
-              abstraction.version,
-            ].join('\n'),
-          });
-          let result: ReturnType<typeof knowledge.captureSafeAbstract>;
-          try {
-            result = knowledge.captureSafeAbstract(
-              { pluginId: DVP_PLUGIN_ID, projectId: args.projectId },
-              { ...input, sourceCaseId: args.sourceCaseId },
-            );
-          } catch (error) {
-            // 缺陷 b：个案不可见时给可行动上下文——projectId 必须是平台 UUID，并列出可用值域
-            // （标识级披露：本项目/租户的个案项目枚举，不含个案正文）。
-            if (error instanceof Error && error.message === 'LEARNING_CASE_NOT_FOUND') {
-              let projects: Array<{ projectId: string; total: number; pending: number }> = [];
-              try {
-                if (typeof knowledge.learningCaseProjects === 'function')
-                  projects = knowledge.learningCaseProjects({ pluginId: DVP_PLUGIN_ID });
-              } catch { /* 枚举失败不掩盖原错误 */ }
-              // 当前可见 PENDING 个案所在项目 = 正确 projectId 的第一手指引（不猜值，只回标识级计数）。
-              const pendingProjects = projects.filter((p) => p.pending > 0);
-              const pendingHint = pendingProjects.length
-                ? `其中当前有 PENDING 个案的项目（应优先使用）：${pendingProjects.map((p) => p.projectId).join('、')}`
-                : '当前没有 PENDING 个案——先经 /learning/cases/open 供给本轮 PENDING 个案，再用其所属项目 UUID';
-              const enumeration = projects.length
-                ? projects.map((p) => `${p.projectId}（${p.pending} PENDING / 共 ${p.total}）`).join('； ')
-                : '（当前租户与插件下没有登记个案项目——先经 /learning/cases/open 供给个案）';
-              throw new DvpError(
-                'LEARNING_CASE_NOT_FOUND',
-                `个案不存在或对 projectId="${args.projectId}" 不可见。常见原因：projectId 传了项目名/代号——它必须是平台项目 UUID（形如 a5d2c33e-f7b8-4323-a7d9-a2a578f16113）。${pendingHint}。当前可用的项目值域：${enumeration}`,
-              );
-            }
-            throw error;
-          }
-          return {
-            ...result,
-            diffEvidence: { roundId: diff.roundId, runId: diff.runId, sha256: diff.sha256, differingTotal: diff.differingTotal, attribution: diff.attribution },
-            hygiene: { hits: hygiene.hits },
-          };
-        });
-      },
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'dm_dvp_knowledge_validate',
-      description:
-        '对 CANDIDATE 方法知识做技术自检：逐例运行插件自带的已安装验证套件（固定正/反/边界用例），只回报逐例结果、套件覆盖绑定状态与测试是否全过。'
-        + '本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
-        + '激活走操作者侧证据验收（scripts/knowledge-accept.mjs）或验证者通道。',
-      parameters: {
-        knowledgeId: { ...string_type, required: true },
-        revision: { type: 'number', required: true },
-      },
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted();
-        return run(async () => {
-          let record;
-          try {
-            record = knowledge.get({ pluginId: DVP_PLUGIN_ID }, args.knowledgeId, args.revision);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : '';
-            if (message.startsWith('KNOWLEDGE_'))
-              throw new DvpError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
-            throw error;
-          }
-          // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
-          if (record.state !== 'CANDIDATE')
-            throw new DvpError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
-          const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
-          for (const testCase of dvpMethodSuite.cases) {
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          // 原生 ToolExecution 没有企业主体与项目委托，拒绝从模型参数拼接租户。
+          if (productionCapture) return { ok: false, code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
+            detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。' };
+          return run(() => {
+            // 缺陷 g：差异集校验先于一切——沉淀的唯一合法输入是对比出的差异。
+            let base: string;
             try {
-              // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
-              const actual = await dvpMethodSuite.execute(structuredClone(record), structuredClone(testCase));
-              results.push({ id: testCase.id, group: testCase.group, passed: JSON.stringify(actual) === JSON.stringify(testCase.expected) });
+              base = resolveWithinDirectory(args.directory, '.', 'DIRECTORY_NOT_FOUND');
             } catch {
-              results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
+              throw new DvpError('DIRECTORY_NOT_FOUND', `工作目录不存在：${args.directory}`);
             }
-          }
-          const testsPassed = results.every((result) => result.passed);
-          const coverageBound =
-            dvpMethodSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
-          return {
-            ok: true,
-            knowledgeId: args.knowledgeId,
-            revision: args.revision,
-            validatorId: dvpMethodSuite.id,
-            validatorVersion: dvpMethodSuite.version,
-            results,
-            testsPassed,
-            coverageBound,
-            activation: 'NOT_ATTEMPTED',
-            note: '技术自检：只运行已安装套件用例，不激活、不写回执。激活走操作者侧证据验收（scripts/knowledge-accept.mjs）或验证者通道。',
-          };
-        });
-      },
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'dm_dvp_knowledge_events',
-      description: '读取指定 DVP 知识的最近学习/验证事件（捕获、种子冲突、验证失败、激活等），最新在前。',
-      parameters: { knowledgeId: { ...string_type, required: true }, limit: { type: 'number' } },
-      output,
-      async execute(args, exec) {
-        exec.signal.throwIfAborted();
-        return run(() =>
-          knowledge.events({ pluginId: DVP_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
-        );
-      },
-    }),
-  );
+            // 基线只认平台模板注册表里的已交付母本：注册表不可读/为空时拒绝沉淀，
+            // 不允许模型用自造文件证明「对比发生过」。
+            if (typeof knowledge.templateLatest !== 'function')
+              throw new DvpError('DIFF_BASELINE_UNVERIFIABLE', '知识通道未提供模板注册表读取，无法核验对比基线=已交付 DVP；拒绝沉淀。');
+            const latestTemplate = knowledge.templateLatest({ pluginId: DVP_PLUGIN_ID });
+            if (!latestTemplate || typeof latestTemplate.sha256 !== 'string')
+              throw new DvpError('DIFF_BASELINE_UNVERIFIABLE', '模板注册表为空：先由操作者注册已交付 DVP 母本，再跑对比与沉淀。');
+            const diff = validateDiffEvidence(base, args.diffManifestPath, latestTemplate.sha256);
+            const input = safeCaptureInput(args);
+            // 卫生体检只做非敏感诊断：命中类别计数随回执返回，不打印命中值；
+            // 是否允许写入由平台服务侧裁决（ADR-0005 D3/D4：sourceCaseId 个案门 + 平台卫生检查）。
+            const abstraction = input.abstraction;
+            const hygiene = captureHygiene({
+              knowledgeId: '',
+              scope: 'plugin',
+              text: [
+                abstraction.applicability.join('\n'), abstraction.method, abstraction.validationStrategy,
+                abstraction.limitations.join('\n'),
+                abstraction.syntheticCases.map((item) => `${item.input}\n${item.expected}`).join('\n'),
+                abstraction.version,
+              ].join('\n'),
+            });
+            let result: ReturnType<typeof knowledge.captureSafeAbstract>;
+            try {
+              result = knowledge.captureSafeAbstract(
+                { pluginId: DVP_PLUGIN_ID, projectId: args.projectId },
+                { ...input, sourceCaseId: args.sourceCaseId },
+                undefined, diff.runId,
+              );
+            } catch (error) {
+              // 不区分不存在与不可见。不回显输入，也不通过诊断旁路枚举其他项目。
+              if (error instanceof Error && error.message === 'LEARNING_CASE_NOT_FOUND') {
+                throw new DvpError(
+                  'LEARNING_CASE_NOT_FOUND',
+                  '个案不存在或不可见。请核对当前授权项目 UUID 和本轮 PENDING 个案引用。尚无个案时请通过受控 /learning/cases/open 入口申请。',
+                );
+              }
+              throw error;
+            }
+            return {
+              ...result,
+              diffEvidence: { roundId: diff.roundId, runId: diff.runId, sha256: diff.sha256, differingTotal: diff.differingTotal, attribution: diff.attribution },
+              hygiene: { hits: hygiene.hits },
+            };
+          });
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'dm_dvp_knowledge_validate',
+        description:
+          '对 CANDIDATE 方法知识做技术自检：逐例运行插件自带的已安装验证套件（固定正/反/边界用例），只回报逐例结果、套件覆盖绑定状态与测试是否全过。'
+          + '本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
+          + '激活走操作者侧证据验收（scripts/knowledge-accept.mjs）或验证者通道。',
+        parameters: {
+          knowledgeId: { ...string_type, required: true },
+          revision: { type: 'number', required: true },
+        },
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          return run(async () => {
+            let record;
+            try {
+              record = knowledge.get({ pluginId: DVP_PLUGIN_ID }, args.knowledgeId, args.revision);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : '';
+              if (message.startsWith('KNOWLEDGE_'))
+                throw new DvpError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
+              throw error;
+            }
+            // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
+            if (record.state !== 'CANDIDATE')
+              throw new DvpError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
+            const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
+            for (const testCase of dvpMethodSuite.cases) {
+              try {
+                // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
+                const actual = await dvpMethodSuite.execute(structuredClone(record), structuredClone(testCase));
+                results.push({ id: testCase.id, group: testCase.group, passed: JSON.stringify(actual) === JSON.stringify(testCase.expected) });
+              } catch {
+                results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
+              }
+            }
+            const testsPassed = results.every((result) => result.passed);
+            const coverageBound =
+              dvpMethodSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
+            return {
+              ok: true,
+              knowledgeId: args.knowledgeId,
+              revision: args.revision,
+              validatorId: dvpMethodSuite.id,
+              validatorVersion: dvpMethodSuite.version,
+              results,
+              testsPassed,
+              coverageBound,
+              activation: 'NOT_ATTEMPTED',
+              note: '技术自检：只运行已安装套件用例，不激活、不写回执。激活走操作者侧证据验收（scripts/knowledge-accept.mjs）或验证者通道。',
+            };
+          });
+        },
+      }),
+    );
+    ctx.tools.register(
+      defineTool({
+        name: 'dm_dvp_knowledge_events',
+        description: '读取指定 DVP 知识的最近学习/验证事件（捕获、种子冲突、验证失败、激活等），最新在前。',
+        parameters: { knowledgeId: { ...string_type, required: true }, limit: { type: 'number' } },
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          return run(() =>
+            knowledge.events({ pluginId: DVP_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
+          );
+        },
+      }),
+    );
+  }
+
   ctx.tools.register(
     defineTool({
       name: 'dm_dvp_status',
@@ -1004,7 +1025,7 @@ export function apply(ctx: Context): void {
           knowledge: { pluginId: DVP_PLUGIN_ID, seedVersion: seedState.version, topics: [...METHOD_TOPICS], seedState },
           templateRegistry: (() => {
             try {
-              if (typeof knowledge.templateLatest !== 'function') return { state: 'UNAVAILABLE' };
+              if (consumer || typeof knowledge.templateLatest !== 'function') return { state: 'UNAVAILABLE' };
               const latest = knowledge.templateLatest({ pluginId: DVP_PLUGIN_ID });
               return latest
                 ? {
@@ -1349,7 +1370,7 @@ export function apply(ctx: Context): void {
         return run(() => {
           // 缺陷 c：模板注册表解析（工具层注入，write 层保持无 ctx 依赖）。
           // 显式 templatePath 优先（写簿层处理）；缺省时解析注册表最新版；注册表空显式失败。
-          const registryReady = typeof knowledge.templateLatest === 'function';
+          const registryReady = !consumer && typeof knowledge.templateLatest === 'function';
           const hasExplicitTemplate = (() => {
             try {
               const parsed = JSON.parse(args.documentJson) as { template?: { templatePath?: unknown; useRegistry?: unknown } };

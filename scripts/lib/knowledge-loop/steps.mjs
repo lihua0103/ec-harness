@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, createPublicKey, verify, randomUUID } from 'node:crypto'
 import {
   TERMINAL_RUN_STATES,
   describeKeys,
@@ -214,12 +214,12 @@ export async function stepStageProjectAndWork(ctx) {
 }
 
 // 契约：发起一次运行（--model 缺省不带 modelSelectionId，交给部署目录默认解析）。
-async function launchRun(ctx, log) {
+async function launchRun(ctx, log, workId = ctx.workId) {
   const body = {
     input: { goal: WORK_GOAL },
     ...(ctx.options.model ? { modelSelectionId: ctx.options.model } : {}),
   }
-  const launch = await actionRequest(ctx.api, ctx.budget, 'POST', `/api/works/${encodeURIComponent(ctx.workId)}/runs`, body)
+  const launch = await actionRequest(ctx.api, ctx.budget, 'POST', `/api/works/${encodeURIComponent(workId)}/runs`, body)
   const runId = runIdFrom(launch.json)
   if (launch.status >= 300 || !runId) {
     throw new Error(`发起运行失败 HTTP ${launch.status}（键名：${describeKeys(launch.json)}）`)
@@ -316,6 +316,10 @@ export async function stepRunRound1(ctx) {
       ...(failureDetails ? { failureDetails } : {}),
     }, waited.ok ? '运行未成功（无可对比产物）' : '时限内未到终态')
   }
+  const initial = await actionRequest(ctx.api, ctx.budget, 'GET', `/api/runs/${encodeURIComponent(runId)}`)
+  if (initial.status !== 200 || !validDigest(initial.json?.knowledge?.snapshotDigest))
+    return makeStep('R1', 'R1 核实固定基线', 'FAIL', { runId }, 'R1 缺少可核验的知识快照')
+  ctx.run1Snapshot = initial.json.knowledge.snapshotDigest
   ctx.run1Id = runId
   return makeStep('R1', 'R1 发起运行并等终态', 'PASS', { runId, finalState, stateTransitions: waited.states.length })
 }
@@ -412,6 +416,7 @@ export async function stepDiffEvidence(ctx) {
   ctx.diffManifestPath = captureManifestPath
   ctx.diffManifestRelPath = path.relative(workspaceDir, captureManifestPath).split(path.sep).join('/')
   ctx.diffManifestSha256 = createHash('sha256').update(fs.readFileSync(captureManifestPath)).digest('hex')
+  ctx.baselineSha256 = baselineSha256
   ctx.generatedName = generatedName
   ctx.generatedSha256 = generatedSha256
   return makeStep('DIFF', '注册母本并产出差异集 manifest', 'PASS', {
@@ -497,73 +502,153 @@ function validateDiffManifestShape(manifest, { baselineSha256, generatedSha256 }
   return null
 }
 
-// 契约：CAPTURE —— 先取平台 PENDING 个案（没有则以 R1 真实事件开案），再按
-// dm_dvp_knowledge_capture 合同形状（plugins/dm-dvp/src/index.ts:763）走 capture-safe。
+const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+
+// 机械比对只产出待分类的差异。受控复核端按原始清单摘要出具独立分类回执。
+// 验收程序没有签发权限。既不能把未分类自动改成 T2，也不能用清单自报替代回执。
+async function reviewedT2(ctx, manifest) {
+  const dir = process.env.EC_CLINICAL_TRIAGE_RECEIPTS
+  const keyPath = process.env.EC_CLINICAL_TRIAGE_PUBLIC_KEY
+  if (!dir || !keyPath || !validDigest(ctx.diffManifestSha256) || !validDigest(ctx.baselineSha256) ||
+      !validDigest(ctx.generatedSha256) || validateDiffManifestShape(manifest, ctx)) return undefined
+  let total = 0
+  for (const page of manifest.pages) {
+    if (!Number.isSafeInteger(page?.differing) || page.differing < 0) return undefined
+    total += page.differing
+  }
+  const allowed = new Set(['t1', 't2', 't3', 'templateDrift', 'pluginDefect', 'unclassified'])
+  const original = Object.entries(manifest.attribution ?? {})
+  if (!Number.isSafeInteger(total) || total < 1 ||
+      original.some(([k, v]) => !allowed.has(k) || !Number.isSafeInteger(v) || v < 0 ||
+        (!['unclassified', 't2'].includes(k) && v > 0)) ||
+      original.reduce((sum, [, v]) => sum + v, 0) !== total) return undefined
+  const file = path.join(dir, ctx.diffManifestSha256 + '.json')
+  const deadline = Date.now() + Math.min(ctx.stepPollMs ?? 0, ctx.budget?.remainingMs() ?? 0)
+  while (!fs.existsSync(file) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, Math.min(500, Math.max(0, deadline - Date.now()))))
+  }
+  try {
+    const key = createPublicKey(fs.readFileSync(keyPath))
+    if (key.asymmetricKeyType !== 'ed25519') return undefined
+    const bytes = fs.readFileSync(file)
+    const signed = JSON.parse(bytes.toString('utf8'))
+    const body = Buffer.from(signed.payload, 'base64')
+    if (!verify(null, body, key, Buffer.from(signed.signature, 'base64'))) return undefined
+    const r = JSON.parse(body.toString('utf8'))
+    if (r.kind !== 'dvp-triage/v1' || r.runId !== ctx.run1Id || r.projectId !== ctx.projectId ||
+        r.manifestSha256 !== ctx.diffManifestSha256 || !r.reviewerId?.trim() ||
+        !Array.isArray(r.classifications) || r.classifications.length !== total ||
+        r.classifications.some(value => value !== 't2')) return undefined
+    return createHash('sha256').update(bytes).digest('hex')
+  } catch { return undefined }
+}
+
+// Open by the complete event key. This is idempotent at the authority, independent of
+// the pending list's order, pagination and other corrections in this run.
 export async function stepCaptureKnowledge(ctx) {
   const context = { pluginId: ctx.options.plugin, projectId: ctx.projectId }
-  const casesResp = await ctx.client.listLearningCases(context, 'PENDING')
-  if (casesResp.status >= 300) {
-    return makeStep('CAPTURE', 'PENDING 个案沉淀候选知识', 'FAIL', { projectId: ctx.projectId }, `学习个案清单失败 HTTP ${casesResp.status}`)
-  }
-  const pending = extractList(casesResp.json?.result ?? casesResp.json, 'items')
-  let caseId
-  let caseOpened = false
-  if (pending.length > 0) {
-    caseId = pending[0]?.caseId ?? null
-  } else {
-    const opened = await ctx.client.openLearningCase(context, {
-      eventId: `kl-r1-${ctx.run1Id}`,
-      contributor: 'knowledge-loop-acceptance',
-      projectionVersion: '1',
-      kind: 'run.succeeded',
-      runId: ctx.run1Id,
-    }, 'PENDING_ANALYSIS')
-    caseId = opened.json?.result?.case?.caseId ?? opened.json?.result?.caseId ?? null
-    caseOpened = true
-    if (opened.status >= 300 || !caseId) {
-      return makeStep('CAPTURE', 'PENDING 个案沉淀候选知识', 'FAIL', { projectId: ctx.projectId }, `无 PENDING 个案且开案失败 HTTP ${opened.status}（键名：${describeKeys(opened.json)}）`)
+  let triageDigest
+  if (context.pluginId === 'dm-dvp' && !ctx.diffManifestPath)
+    return makeStep('CAPTURE', '核验差异归因', 'FAIL', {}, '缺少本轮 DVP 差异清单')
+  if (ctx.diffManifestPath) {
+    const bytes = fs.readFileSync(ctx.diffManifestPath)
+    const evidence = JSON.parse(bytes.toString('utf8'))
+    if (createHash('sha256').update(bytes).digest('hex') !== ctx.diffManifestSha256 ||
+        evidence?.runId !== ctx.run1Id || evidence?.generated?.sha256 !== ctx.generatedSha256 ||
+        !evidence.pages?.some(page => page.differing > 0))
+      return makeStep('CAPTURE', '核验来源事件', 'FAIL', {}, '差异集为空、摘要或运行标识不符')
+    if (context.pluginId === 'dm-dvp') {
+      triageDigest = await reviewedT2(ctx, evidence)
+      if (!triageDigest) return makeStep('CAPTURE', '核验差异归因', 'FAIL',
+        { manifestSha256: ctx.diffManifestSha256 }, '等待独立归因或存在非 T2 差异，未创建候选')
     }
   }
+  if (!ctx.run1Id || !ctx.projectId || !context.pluginId)
+    return makeStep('CAPTURE', '核验来源事件', 'FAIL', {}, '缺少本次运行或项目标识')
+  const sourceEvent = {
+    eventId: `kl-r1-${ctx.run1Id}`,
+    contributor: 'knowledge-loop-acceptance',
+    projectionVersion: '1',
+    kind: 'run.succeeded',
+    runId: ctx.run1Id,
+  }
+  const opened = await ctx.client.openLearningCase(context, sourceEvent, 'PENDING_ANALYSIS')
+  const response = opened.json?.result ?? opened.json
+  const record = response?.case
+  const caseId = record?.caseId
+  const caseOpened = !response?.duplicate
+  if (!Number.isInteger(opened.status) || opened.status < 200 || opened.status >= 300
+      || typeof caseId !== 'string' || !caseId.trim()
+      || [response, opened.json].some(body => Object.hasOwn(body, 'caseId') && body.caseId !== caseId)
+      || record.status !== 'PENDING' || record.projectId !== ctx.projectId
+        || record.pluginId !== context.pluginId || record.hypothesisKey !== 'PENDING_ANALYSIS'
+        || Object.entries(sourceEvent).some(([key, value]) => record.sourceEvent?.[key] !== value))
+    return makeStep('CAPTURE', '核验来源事件', 'FAIL', { projectId: ctx.projectId }, '来源个案与本轮事件不符或无法开案')
   ctx.caseId = caseId
   // 沉淀输入按工具合同形状组装（schemaVersion/幂等键/安全六字段/标题/主题 + sourceCaseId）；
   // 差异集证据已在上一步产出并存盘（插件工具层在真实链路里先核验它，这里如实带路径证据）。
-  const buildInput = (topics) => ({
+  const input = {
     schemaVersion: 1,
     idempotencyKey: randomUUID(),
     sourceCaseId: caseId,
     title: CAPTURE_TITLE,
-    ...(topics ? { topics } : {}),
+    topics: CAPTURE_TOPICS,
     abstraction: CAPTURE_ABSTRACTION,
-  })
-  let capture = await ctx.client.captureSafeAbstract(context, buildInput(CAPTURE_TOPICS))
-  let result = capture.json?.result ?? capture.json
-  let topicsOmitted = false
-  if (capture.status < 300 && result?.status === 'NO_OUTPUT' && result?.code === 'KNOWLEDGE_SAFETY_REJECTED') {
-    // 隔离权威库未装配批准目录词表时，topics 必填会按 KNOWLEDGE_SAFETY_REJECTED 拒绝；
-    // 如实降级为不带 topics 重试一次，证据里记录降级原因（不让验收回路死在词表缺席上）。
-    topicsOmitted = true
-    ctx.log('capture-safe 带 topics 被拒（KNOWLEDGE_SAFETY_REJECTED），按无词表部署降级为不带 topics 重试一次')
-    capture = await ctx.client.captureSafeAbstract(context, buildInput(undefined))
-    result = capture.json?.result ?? capture.json
   }
-  if (capture.status >= 300) {
+  const capture = await ctx.client.captureSafeAbstract(context, input, ctx.run1Id)
+  const result = capture.json?.result ?? capture.json
+  if (capture.status < 200 || capture.status >= 300) {
     return makeStep('CAPTURE', 'PENDING 个案沉淀候选知识', 'FAIL', { caseId, caseOpened, projectId: ctx.projectId }, `capture-safe HTTP ${capture.status}（${JSON.stringify(capture.json)}）`)
   }
-  if (result?.status !== 'DELIVERED') {
+  if (result?.status !== 'DELIVERED' || !result.knowledgeId || !Number.isSafeInteger(result.revision)
+      || result.revision <= 0 || !validDigest(result.contentDigest)) {
     return makeStep('CAPTURE', 'PENDING 个案沉淀候选知识', 'FAIL', { caseId, caseOpened, captureStatus: result?.status ?? null, captureCode: result?.code ?? null }, 'capture-safe 未交付候选')
   }
   ctx.knowledgeId = result.knowledgeId
   ctx.knowledgeRevision = result.revision
+  ctx.knowledgeDigest = result.contentDigest
   return makeStep('CAPTURE', 'PENDING 个案沉淀候选知识', 'PASS', {
     caseId,
     caseOpened,
     knowledgeId: result.knowledgeId,
     revision: result.revision,
     duplicate: result.duplicate === true,
-    topicsOmitted,
+    contentDigest: ctx.knowledgeDigest,
     diffManifestPath: ctx.diffManifestRelPath,
+    ...(triageDigest ? { triageDigest } : {}),
     hygieneHits: result.hits ?? undefined,
   })
+}
+
+function sameCandidate(ctx, row) {
+  return row?.candidateId === ctx.knowledgeId && row.revision === ctx.knowledgeRevision &&
+    validDigest(ctx.knowledgeDigest) && row.contentDigest === ctx.knowledgeDigest &&
+    !!ctx.caseId && row.sourceCaseId === ctx.caseId && row.pluginId === ctx.options.plugin &&
+    (!row.projectId || row.projectId === ctx.projectId) && (!row.runId || row.runId === ctx.run1Id)
+}
+
+function verifyActivation(ctx, row) {
+  if (!sameCandidate(ctx, row) || row.lifecycle !== 'ACTIVE' ||
+      row.validation?.outcome !== 'PASSED' || row.validation.scope !== 'CONTENT_CLAIMS' ||
+      row.validation.candidateDigest !== ctx.knowledgeDigest || !validDigest(row.validation.receiptDigest) ||
+      !['in-process', 'cross-process'].includes(row.validation.source) ||
+      !row.validation.requestId || row.release?.state !== 'CURRENT' || row.release.stage !== 'ACTIVE' || !row.release.releaseId ||
+      !Number.isSafeInteger(row.release.pointerVersion) || row.release.pointerVersion <= 0 ||
+      !validDigest(row.release.manifestDigest)) return false
+  const now = Date.now()
+  const { recordedAt, expiresAt } = row.validation
+  if ((recordedAt !== undefined && !(Date.parse(recordedAt) <= now)) ||
+      (expiresAt !== undefined && !(Date.parse(expiresAt) > now))) return false
+  if (row.validation.source === 'cross-process' && (!Array.isArray(row.receipts) || !row.receipts.length))
+    return false
+  if (row.receipts?.length && !row.receipts.some(receipt =>
+    receipt.revision === row.revision && receipt.pluginId === row.pluginId &&
+    receipt.receiptDigest === row.validation.receiptDigest && receipt.requestId === row.validation.requestId &&
+    receipt.outcome === 'ACTIVATED')) return false
+  ctx.activatedRevision = row.revision
+  ctx.verifiedRelease = { releaseId: row.release.releaseId, version: row.release.pointerVersion,
+    manifestDigest: row.release.manifestDigest }
+  return true
 }
 
 // 契约：ACCEPT —— 先跑平台候选验证泵（有已安装套件即由平台事务激活），再走操作者验收：
@@ -572,22 +657,26 @@ export async function stepCaptureKnowledge(ctx) {
 // 不自动激活，也不得为候选自造规格或证据；证据闸在平台服务内，本脚本不自造回执）。
 export async function stepAcceptKnowledge(ctx) {
   const context = { pluginId: ctx.options.plugin, projectId: ctx.projectId }
+  delete ctx.activatedRevision
+  delete ctx.verifiedRelease
   const drain = await ctx.client.drainValidationTasks(20)
-  const drainSummary = drain.status < 300
-    ? extractList(drain.json?.result ?? drain.json, 'items').length
-    : null
+  if (drain.status < 200 || drain.status >= 300)
+    return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', {}, '验证泵不可用')
+  const drainSummary = extractList(drain.json?.result ?? drain.json, 'items').length
   const listResp = await ctx.client.listReviewCandidates(context)
-  if (listResp.status >= 300) {
+  if (listResp.status !== 200) {
     return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', { knowledgeId: ctx.knowledgeId }, `候选清单失败 HTTP ${listResp.status}（${JSON.stringify(listResp.json)}）`)
   }
   const candidates = extractList(listResp.json?.result ?? listResp.json, 'items')
-  const target = candidates.find((item) => item?.candidateId === ctx.knowledgeId)
-  if (!target) {
+  const matches = candidates.filter(item => item?.candidateId === ctx.knowledgeId)
+  const [target] = matches
+  if (matches.length !== 1 || !sameCandidate(ctx, target)) {
     return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', { knowledgeId: ctx.knowledgeId, candidateIds: candidates.map((item) => item?.candidateId ?? null) }, '候选清单里没有本轮沉淀的候选')
   }
   if (target.lifecycle === 'ACTIVE') {
-    ctx.activatedRevision = target.revision
-    return makeStep('ACCEPT', '证据闸验收激活候选', 'PASS', { candidateId: target.candidateId, revision: target.revision, lifecycle: 'ACTIVE', drainCandidates: drainSummary }, '验证泵已激活（幂等核对）')
+    if (!verifyActivation(ctx, target))
+      return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', { candidateId: target.candidateId }, '缺少本修订验证及当前发布凭据')
+    return makeStep('ACCEPT', '证据闸验收激活候选', 'PASS', { candidateId: target.candidateId, revision: target.revision, lifecycle: 'ACTIVE', drainCandidates: drainSummary, release: ctx.verifiedRelease, receiptDigest: target.validation.receiptDigest }, '验证泵已激活（幂等核对）')
   }
   if (!ctx.acceptanceSpecPath) {
     return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', {
@@ -608,7 +697,7 @@ export async function stepAcceptKnowledge(ctx) {
     evidence,
   })
   const acceptanceView = acceptance.json?.result ?? acceptance.json
-  if (acceptance.status >= 300 || acceptanceView?.outcome !== 'ACTIVATED') {
+  if (acceptance.status >= 300 || acceptanceView?.outcome !== 'ACTIVATED' || acceptanceView.candidateDigest !== ctx.knowledgeDigest) {
     return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', {
       candidateId: target.candidateId,
       revision: target.revision,
@@ -621,7 +710,7 @@ export async function stepAcceptKnowledge(ctx) {
   // 操作者验收已激活（回执与事件在权威侧落库）；accept 走幂等核对（已是 ACTIVE 原样返回）。
   const accepted = await ctx.client.acceptReviewCandidate(ctx.knowledgeId, target.revision, context)
   const view = accepted.json?.result ?? accepted.json
-  if (accepted.status >= 300 || view?.lifecycle !== 'ACTIVE') {
+  if (accepted.status >= 300 || !verifyActivation(ctx, view)) {
     return makeStep('ACCEPT', '证据闸验收激活候选', 'FAIL', {
       candidateId: target.candidateId,
       revision: target.revision,
@@ -631,20 +720,30 @@ export async function stepAcceptKnowledge(ctx) {
       drainCandidates: drainSummary,
     }, `验收未通过 HTTP ${accepted.status}（${JSON.stringify(accepted.json)}；证据闸要求已安装套件或既有回执）`)
   }
-  ctx.activatedRevision = view.revision
   return makeStep('ACCEPT', '证据闸验收激活候选', 'PASS', {
     candidateId: target.candidateId,
     revision: view.revision,
+    release: ctx.verifiedRelease,
+    receiptDigest: view.validation.receiptDigest,
     lifecycle: 'ACTIVE',
     drainCandidates: drainSummary,
     operatorAcceptance: { outcome: acceptanceView.outcome, suiteId: acceptanceView.suiteId, candidateDigest: acceptanceView.candidateDigest },
   })
 }
 
-// 契约：R2 —— 同一工作再发起运行；知识绑定在发起时由控制面冻结（development-double 本地直绑 /
-// service 策略 run.bind-knowledge 命令），终态必须 SUCCEEDED，且 Run 记录的绑定里含新激活知识。
+// R2 must consume a freshly pinned Work. R1 remains immutable.
 export async function stepRunRound2(ctx) {
-  const runId = await launchRun(ctx, ctx.log)
+  if (!ctx.verifiedRelease || !validDigest(ctx.run1Snapshot) || !ctx.workspaceId || !ctx.appId)
+    return makeStep('R2', '核实知识基线', 'FAIL', {}, '缺少首轮快照、新发布凭据或工作空间')
+  const work = await actionRequest(ctx.api, ctx.budget, 'POST', '/api/works', {
+    projectId: ctx.projectId, workspaceId: ctx.workspaceId, appId: ctx.appId,
+    appVersion: ctx.appVersion, title: WORK_TITLE + ' R2', goal: WORK_GOAL,
+  })
+  const workId = work.json?.workId ?? work.json?.id
+  if (work.status >= 300 || !workId || workId === ctx.workId)
+    return makeStep('R2', '创建新基线工作', 'FAIL', {}, '未获得独立的新工作')
+  const runId = await launchRun(ctx, ctx.log, workId)
+  if (runId === ctx.run1Id) return makeStep('R2', '创建新运行', 'FAIL', {}, '运行号重复')
   const waited = await waitRunTerminal(ctx, runId)
   const finalState = waited.last ? runStateOf(waited.last) : 'UNKNOWN'
   if (!waited.ok || finalState !== 'SUCCEEDED') {
@@ -658,30 +757,42 @@ export async function stepRunRound2(ctx) {
     }, waited.ok ? '运行未成功' : '时限内未到终态')
   }
   const runResp = await actionRequest(ctx.api, ctx.budget, 'GET', `/api/runs/${encodeURIComponent(runId)}`)
+  const original = await actionRequest(ctx.api, ctx.budget, 'GET', `/api/runs/${encodeURIComponent(ctx.run1Id)}`)
+  if (original.status !== 200 || original.json?.knowledge?.snapshotDigest !== ctx.run1Snapshot)
+    return makeStep('R2', '核实首轮快照', 'FAIL', { runId }, '首轮知识基线发生变化')
   const knowledge = runResp.json?.knowledge ?? null
+  if (runResp.status !== 200 || !validDigest(knowledge?.snapshotDigest) || knowledge.snapshotDigest === ctx.run1Snapshot ||
+      knowledge.projectId !== ctx.projectId || knowledge.pluginId !== ctx.options.plugin ||
+      Object.entries(ctx.verifiedRelease).some(([key, value]) => knowledge.release?.[key] !== value))
+    return makeStep('R2', '核实知识发布', 'FAIL', { runId }, '新工作绑定与已验收发布不一致')
   const boundRecords = Array.isArray(knowledge?.records) ? knowledge.records : []
-  const boundMatch = boundRecords.some((record) => record?.knowledgeId === ctx.knowledgeId && record?.revision === ctx.activatedRevision)
+  const boundMatch = boundRecords.some((record) => record?.knowledgeId === ctx.knowledgeId && record?.revision === ctx.activatedRevision && record.contentDigest === ctx.knowledgeDigest)
   if (!boundMatch) {
     return makeStep('R2', 'R2 同项目再发起（发起时冻结知识绑定）', 'FAIL', { runId, finalState, boundRecords: boundRecords.map((record) => ({ knowledgeId: record?.knowledgeId ?? null, revision: record?.revision ?? null })) }, 'R2 绑定记录不含新激活知识')
   }
   ctx.run2Id = runId
+  ctx.run2Snapshot = knowledge.snapshotDigest
+  ctx.work2Id = workId
   return makeStep('R2', 'R2 同项目再发起（发起时冻结知识绑定）', 'PASS', {
     runId,
     finalState,
-    snapshotDigest: knowledge?.snapshotDigest ?? null,
+    workId, originalWorkId: ctx.workId, originalSnapshot: ctx.run1Snapshot,
+    snapshotDigest: knowledge.snapshotDigest,
     boundKnowledge: { knowledgeId: ctx.knowledgeId, revision: ctx.activatedRevision },
     boundTotal: knowledge?.total ?? null,
   })
 }
 
 // 契约：RETRIEVAL —— 按知识包 PG 存储类只读子进程读 knowledge_retrieval_calls（KNW-23），
-// 判定 hits 是否含新激活 knowledgeId+revision；知识权威 /citations 的运行引用事实作旁证。
+// 判定 hits 是否含新激活 knowledgeId+revision；并要求知识权威 /citations 同一运行的精确引用事实。
 export async function stepRetrievalCheck(ctx) {
   const citationsResp = await ctx.client.runCitationFacts(ctx.run2Id)
   const citationFacts = citationsResp.status < 300
     ? extractList(citationsResp.json?.result ?? citationsResp.json, 'items')
     : []
-  const citationMatch = citationFacts.some((fact) => fact?.knowledgeId === ctx.knowledgeId && fact?.revision === ctx.activatedRevision)
+  const citationMatch = citationsResp.status === 200 && validDigest(ctx.knowledgeDigest) && validDigest(ctx.run2Snapshot) &&
+    citationFacts.some(fact => fact?.runId === ctx.run2Id && fact.snapshotDigest === ctx.run2Snapshot &&
+      fact.knowledgeId === ctx.knowledgeId && fact.revision === ctx.activatedRevision && fact.contentDigest === ctx.knowledgeDigest)
   const childPath = path.join(ctx.env.repoRoot, 'scripts', 'lib', 'knowledge-loop', 'retrieval-calls-child.mjs')
   const spawned = spawnSync(process.execPath, [childPath, ctx.run2Id], {
     cwd: ctx.env.repoRoot,
@@ -702,9 +813,9 @@ export async function stepRetrievalCheck(ctx) {
     return makeStep('RETRIEVAL', '按 R2 run_id 核对检索账命中', 'FAIL', { runId: ctx.run2Id, citationMatch, childCode: payload.code ?? null }, `子进程失败：${payload.message ?? '未知'}`)
   }
   const rows = Array.isArray(payload.rows) ? payload.rows : []
-  const hitRefs = rows.flatMap((row) => (Array.isArray(row.hits) ? row.hits : []))
-  const matched = hitRefs.some((ref) => ref?.knowledgeId === ctx.knowledgeId && ref?.revision === ctx.activatedRevision)
-  if (!matched) {
+  const hitRefs = rows.filter(row => row?.runId === ctx.run2Id).flatMap((row) => (Array.isArray(row.hits) ? row.hits : []))
+  const matched = hitRefs.some((ref) => ref?.knowledgeId === ctx.knowledgeId && ref?.revision === ctx.activatedRevision && (!ref.contentDigest || ref.contentDigest === ctx.knowledgeDigest))
+  if (!matched || !citationMatch) {
     return makeStep('RETRIEVAL', '按 R2 run_id 核对检索账命中', 'FAIL', {
       runId: ctx.run2Id,
       retrievalCalls: rows.length,
@@ -712,7 +823,7 @@ export async function stepRetrievalCheck(ctx) {
       wanted: { knowledgeId: ctx.knowledgeId, revision: ctx.activatedRevision },
       citationFacts: citationFacts.length,
       citationMatch,
-    }, '检索账 hits 未含新激活知识（运行可能未触发知识检索）')
+    }, !matched ? '检索账 hits 未含新激活知识' : '缺少同运行、同快照、同修订的引用事实')
   }
   return makeStep('RETRIEVAL', '按 R2 run_id 核对检索账命中', 'PASS', {
     runId: ctx.run2Id,

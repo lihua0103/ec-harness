@@ -276,6 +276,13 @@ test('D21-REV-02: a revocation source that cannot answer is a denial (no silent 
     assert.equal(dispatchCode, 'PLATFORM_PROJECT_ACCESS_DENIED');
     assert.equal(runAfter.snapshot.state, 'QUEUED');
     assert.equal(probe.attempts(run.runId).length, 0);
+    // The audit listing also resolves project visibility through the directory: while it cannot
+    // answer, the read is a refusal (D09), never a local fallback; once restored, the recorded
+    // denial stays visible through the run→work→project association.
+    const auditCode = await settle(() => service.audit(0, 100, operator));
+    timeline.push(`audit → ${auditCode}`);
+    assert.equal(auditCode, 'IDENTITY_DIRECTORY_UNAVAILABLE');
+    state.offline = false;
     const deniedAudit = service
       .audit(0, 100, operator)
       .items.find((entry) => entry.action === 'RUN_DISPATCH_AUTHORIZATION_DENIED' && entry.target === run.runId);
@@ -287,6 +294,7 @@ test('D21-REV-02: a revocation source that cannot answer is a denial (no silent 
       'work.list → IDENTITY_DIRECTORY_UNAVAILABLE',
       'dispatch → PLATFORM_PROJECT_ACCESS_DENIED',
       'run stays QUEUED',
+      'audit → IDENTITY_DIRECTORY_UNAVAILABLE',
     ]);
   } finally {
     await teardown(ctx);

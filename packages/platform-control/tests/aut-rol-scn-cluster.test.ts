@@ -85,7 +85,7 @@ test('AUT-05: track record relaxes one level inside the action range and tighten
     adoptions: 0, opportunities: 0, ...overrides,
   });
   assert.equal(resolvePolicy(db, 'scn', 'role', 'other', undefined, {
-    record: record(), action: 'other', tenantCap: 'A3', thresholds, environmentChanged: false,
+    record: record(), verifiedCompletions: 20, action: 'other', tenantCap: 'A3', thresholds, environmentChanged: false,
   }), 'A3', 'clean record relaxes A2 to A3 for other actions');
   assert.equal(resolvePolicy(db, 'scn', 'role', 'release', undefined, {
     record: record({ corrected: 5 }), action: 'release', tenantCap: 'A3', thresholds, environmentChanged: false,

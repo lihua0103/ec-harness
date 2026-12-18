@@ -98,7 +98,7 @@ export function planAssetImpact(
 
 /** 登记一条处置动作（同资产同清单项覆盖写，保留最后一次结果）。 */
 export function recordAssetImpactAction(db: PgConnection, action: AssetImpactAction): void {
-  applyAssetImpactSchema(db);
+  if (!db.migratedControlSchema) applyAssetImpactSchema(db);
   identifier(action.assetId);
   db.prepare(
     `INSERT INTO asset_impact_actions(asset_id, impact_ref, kind, target_id, disposition, status, detail, actor, created_at)
@@ -112,7 +112,7 @@ export function recordAssetImpactAction(db: PgConnection, action: AssetImpactAct
 
 /** 读某资产的全部处置动作（按清单原文排序）。 */
 export function assetImpactActionsOf(db: PgConnection, assetId: string): AssetImpactAction[] {
-  applyAssetImpactSchema(db);
+  if (!db.migratedControlSchema) applyAssetImpactSchema(db);
   return (db.prepare('SELECT * FROM asset_impact_actions WHERE asset_id=? ORDER BY impact_ref').all(assetId) as Array<Record<string, unknown>>)
     .map((row) => ({
       assetId: String(row.asset_id),

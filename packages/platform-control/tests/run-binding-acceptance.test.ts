@@ -157,7 +157,11 @@ test('验收3：占位 runId（任何库都查不到、无投递文件）→ 显
 test('验收4：真实 run + 空库 → 解析器返回空快照（EMPTY_PINNED，records 为空）', async () => {
   const root = await mkdtemp(join(tmpdir(), 'bind-accept-empty-'));
   const previousHome = process.env.DSH_HOME;
+  const previousDevDouble = process.env.DSH_DEVELOPMENT_DOUBLE;
   process.env.DSH_HOME = root;
+  // ADR-R18：本地只读快照替身必须显式声明（DSH_DEVELOPMENT_DOUBLE=1），否则策略为 service、
+  // 绑定按 COMMAND 意图异步入队，创建即返回的 Run 还没有 knowledge。本用例钉 development-double 口。
+  process.env.DSH_DEVELOPMENT_DOUBLE = '1';
   try {
     await mkdir(join(root, 'platform'), { recursive: true });
     // 知识声明应用 + 空知识库（development-double 文件口）：Run 绑定 EMPTY_PINNED，records 为空。
@@ -190,6 +194,8 @@ test('验收4：真实 run + 空库 → 解析器返回空快照（EMPTY_PINNED�
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
+    if (previousDevDouble === undefined) delete process.env.DSH_DEVELOPMENT_DOUBLE;
+    else process.env.DSH_DEVELOPMENT_DOUBLE = previousDevDouble;
     void rm(root, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }).catch(() => undefined);
   }
 });
@@ -229,7 +235,7 @@ test('验收2b：dispatch 投递集成——patch target 为知识 bundle，文�
   assert.equal(resolved!.snapshot.records.length, 2);
 });
 
-test('REG-05：文件回退缓存按 runId 隔离并受 TTL 约束（热 A 请求 B 不串用；撤回/过期后重读失败关闭）', async (t) => {
+test('REG-05：开发旧快照按 runId 隔离，撤回或过期下一次读取立即拒绝', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'bind-cache-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = root;
@@ -258,8 +264,8 @@ test('REG-05：文件回退缓存按 runId 隔离并受 TTL 约束（热 A 请�
     const fiber = ctx.plugin(ControlBundle, { runBindingFile: bindingPath });
     await fiber;
     assert.ok(resolver);
-    assert.ok(resolver!('run-A'), 'A 首次解析命中并写入缓存');
-    // 缓存内命中：文件被撤回（改为过期）但 TTL 未到，仍返回已缓存值（短时加速，最多 30s）。
+    assert.ok(resolver!('run-A'), 'A 首次解析命中');
+    // 文件改为过期后下一次调用即拒绝。
     await writeFile(bindingPath, JSON.stringify({
       runId: 'run-A',
       context: { pluginId: 'dm-dvp', projectId: 'P-1' },
@@ -267,15 +273,15 @@ test('REG-05：文件回退缓存按 runId 隔离并受 TTL 约束（热 A 请�
       records: [],
       expiresAt: '2000-01-01T00:00:00.000Z',
     }));
-    assert.ok(resolver!('run-A'), 'TTL 内的缓存命中路径被真实执行');
-    // 热缓存 A 后请求 B：B 未缓存 → 读盘（文件是 A）→ 失败关闭，绝不跨界串用。
-    assert.equal(resolver!('run-B'), undefined, '缓存不得绕过 runId 校验');
-    // 推进时钟超过 30s TTL：重新读盘，过期绑定失败关闭（撤回/到期在一个 TTL 内传播）。
+    assert.equal(resolver!('run-A'), undefined, '过期绑定必须立即拒绝');
+    // 请求 B 不得使用 A 的文件。
+    assert.equal(resolver!('run-B'), undefined, '不得绕过 runId 校验');
+    // 推进时钟，仍然不得使用过期文件。
     const realNow = Date.now;
     const clock = Date as unknown as { now: () => number };
     clock.now = () => realNow() + 31_000;
     try {
-      assert.equal(resolver!('run-A'), undefined, 'TTL 后必须重读并拒绝过期绑定');
+      assert.equal(resolver!('run-A'), undefined, '延迟调用仍须拒绝过期绑定');
     } finally {
       clock.now = realNow;
     }

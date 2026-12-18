@@ -34,9 +34,9 @@ test('storage facts state the real store path and name what backup does not cove
     // The real PG storage location label (derived from the same store path), not a relative promise that shifts with the CWD.
     assert.equal(facts.controlStorePath, pgLocationLabel(facadePgUrlForStore(storePath)));
     assert.deepEqual(facts.backupCoverage, {
-      controlStore: true,
-      sealedArtifacts: true,
-      knowledgeStore: true,
+      controlStore: null,
+      sealedArtifacts: null,
+      knowledgeStore: null,
       nativeSessionHomes: false,
     });
     assert.equal(facts.recoveryRestrictionMarkers, false);

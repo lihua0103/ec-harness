@@ -2,6 +2,7 @@
  *  从 KnowledgeService 抽出的内聚簇：发布/撤回/回滚/列举/指针/单读。
  *  仅依赖 KnowledgeStore 与调用方主体，不触碰 capture 等核心写入路径；类方法委托到此处，行为不变。 */
 import { randomUUID } from 'node:crypto';
+import { hasClinicalReview, reviewSource } from './learning/clinical-review.js';
 import type { ImpactIndexScope, KnowledgeStore } from './store.js';
 import type { KnowledgeContext } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
@@ -198,6 +199,8 @@ export function publishRelease(
     if (record.scope !== 'plugin' || record.pluginId !== input.pluginId) throw new Error('RELEASE_ENTRY_PLUGIN_MISMATCH');
     if ((record.orgId ?? '') !== (principal.orgId ?? '') || (record.region ?? '') !== (principal.region ?? ''))
       throw new Error('RELEASE_ENTRY_TENANT_MISMATCH');
+    const origin = reviewSource(store, record);
+    if (origin.clinical && !hasClinicalReview(store, record, origin.source)) throw new Error('RELEASE_ENTRY_NOT_ACTIVE');
     // KNW-18：形态随清单记录；请求形态高于记录派生形态时必须经软件发布 + 变更引用，模型一律拒绝。
     const recordedForm = formOfRecord(record);
     let form: KnowledgeForm = recordedForm;
@@ -282,6 +285,7 @@ function recordWithdrawalImpact(
   store: KnowledgeStore,
   principal: KnowledgePrincipal,
   release: KnowledgeReleaseRecord,
+  byEntry: Map<string, Set<string>>,
 ): void {
   const context: KnowledgeContext = {
     pluginId: release.pluginId,
@@ -299,17 +303,12 @@ function recordWithdrawalImpact(
     autoRecallThreshold: undefined,
   };
   const createdAt = new Date().toISOString();
-  const tenant = { orgId: principal.orgId, region: principal.region };
   store.transaction(() => {
     for (const entry of release.entries) {
       const record = store.get(entry.knowledgeId, entry.revision);
       // 每个受影响知识的影响清单按「仍 CURRENT 且引用同一 knowledge@revision」逐条计算，
       // 不能把清单级的并集平摊给所有条目。
-      const affectedReleaseIds = store
-        .releasesList(tenant, release.pluginId, { state: 'CURRENT' })
-        .filter((other) => other.releaseId !== release.releaseId
-          && other.entries.some((item) => item.knowledgeId === entry.knowledgeId && item.revision === entry.revision))
-        .map((other) => other.releaseId);
+      const affectedReleaseIds = [...(byEntry.get(`${entry.knowledgeId}@${entry.revision}`) ?? [])];
       const scope: ImpactIndexScope = {
         audiences: [release.audience],
         regions: [release.region],
@@ -359,14 +358,33 @@ export function withdrawRelease(
   if (!release || release.orgId !== (principal.orgId ?? '') || release.region !== (principal.region ?? ''))
     throw new Error('RELEASE_NOT_FOUND');
   if (release.state !== 'CURRENT') throw new Error('RELEASE_ALREADY_WITHDRAWN');
-  store.releaseWithdraw(releaseId, release.entries, reason, parsedCode);
-  const withdrawnKeys = new Set(release.entries.map((entry) => `${entry.knowledgeId}@${entry.revision}`));
-  const affectedReleases = store
-    .releasesList({ orgId: principal.orgId, region: principal.region }, release.pluginId, { state: 'CURRENT' })
-    .filter((other) => other.releaseId !== releaseId && other.entries.some((entry) => withdrawnKeys.has(`${entry.knowledgeId}@${entry.revision}`)))
-    .map((other) => other.releaseId);
-  recordWithdrawalImpact(store, principal, release);
-  return { releaseId, entries: release.entries, affectedReleases, code: parsedCode };
+  // 撤回、受影响索引、复核任务同一事务。按键集分页遍历一次，按条目聚合并复用同一份结果。
+  return store.transaction(() => {
+    store.releaseWithdraw(releaseId, release.entries, reason, parsedCode);
+    const tenant = { orgId: principal.orgId, region: principal.region };
+    const byEntry = new Map(release.entries.map(e => [`${e.knowledgeId}@${e.revision}`, new Set<string>()]));
+    const affected = new Set<string>();
+    let after: { createdAt: string; releaseId: string } | undefined;
+    const limit = 200;
+    for (;;) {
+      const page = store.releasesList(tenant, release.pluginId, { state: 'CURRENT', limit, after });
+      for (const other of page) {
+        if (other.releaseId === releaseId) continue;
+        for (const entry of other.entries) {
+          const matches = byEntry.get(`${entry.knowledgeId}@${entry.revision}`);
+          if (!matches) continue;
+          matches.add(other.releaseId);
+          affected.add(other.releaseId);
+        }
+      }
+      if (page.length < limit) break;
+      const last = page[page.length - 1]!;
+      if (last.releaseId === after?.releaseId) throw new Error('RELEASE_CURSOR_STALLED');
+      after = { createdAt: last.createdAt, releaseId: last.releaseId };
+    }
+    recordWithdrawalImpact(store, principal, release, byEntry);
+    return { releaseId, entries: release.entries, affectedReleases: [...affected], code: parsedCode };
+  });
 }
 
 /** 回滚：只切换到仍获准（CURRENT）的清单；撤回条目不因回滚复活（台账继续生效）。 */
@@ -403,11 +421,15 @@ export function rollbackRelease(
 export function releasesList(
   store: KnowledgeStore,
   principal: KnowledgePrincipal,
-  input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number },
+  input: { pluginId: string; state?: KnowledgeReleaseRecord['state']; limit?: number; after?: { createdAt: string; releaseId: string } },
 ): KnowledgeReleaseRecord[] {
   identifier(input.pluginId);
   if (input.state !== undefined && !['CURRENT', 'WITHDRAWN'].includes(input.state)) throw new Error('RELEASE_STATE_INVALID');
+  if (input.after !== undefined && (typeof input.after?.createdAt !== 'string'
+    || !input.after.createdAt || input.after.createdAt.length > 64 || typeof input.after.releaseId !== 'string'
+    || !input.after.releaseId || input.after.releaseId.length > 256)) throw new Error('RELEASE_CURSOR_INVALID');
   return store.releasesList({ orgId: principal.orgId, region: principal.region }, input.pluginId, {
+    ...(input.after !== undefined ? { after: input.after } : {}),
     ...(input.state !== undefined ? { state: input.state } : {}),
     ...(input.limit !== undefined ? { limit: input.limit } : {}),
   });
@@ -429,7 +451,11 @@ export function getRelease(
   releaseId: string,
 ): KnowledgeReleaseRecord | undefined {
   identifier(principal.actorId);
-  const release = store.releaseGet(releaseId);
+  const release = store.releaseGet(releaseId, true);
   if (!release || release.orgId !== (principal.orgId ?? '') || release.region !== (principal.region ?? '')) return undefined;
-  return release;
+  // 支持只提供逐条台账读取的注入端。清单仍可为 CURRENT，条目撤回不改写其历史状态。
+  const withdrawnEntries = release.withdrawnEntries ?? release.entries
+    .filter(entry => store.releaseWithdrawal(entry.knowledgeId, entry.revision))
+    .map(({ knowledgeId, revision }) => ({ knowledgeId, revision }));
+  return { ...release, withdrawnEntries };
 }

@@ -16,7 +16,7 @@ import {
   resolveKnowledgeStoreTarget,
 } from '@ec-clinical/platform-knowledge/pg';
 import type { PgKnowledgeConn } from '@ec-clinical/platform-knowledge/pg';
-import { HttpKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import { HttpKnowledgeAccess, type HttpKnowledgeAccessOptions } from '@ec-clinical/platform-knowledge/access';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
 import { dirname, join, resolve } from 'node:path';
@@ -25,6 +25,7 @@ import { PlatformError } from './registry.js';
 import { currentCorrelation, logger } from './observability.js';
 import { regionReplicaAdmit } from './enterprise/region-topology.js';
 import { PgConnection } from './pg/pg-connection.js';
+import { requireDeploymentOrgId } from './pg/control-session.js';
 import { PgPlatformStore, pgWriterLeaseEnabled } from './pg/pg-platform-store.js';
 import { createPgWriteLedger } from './integration/pg-write-ledger.js';
 import { createOutboundThrottle } from './integration/outbound-throttle.js';
@@ -33,7 +34,10 @@ import { DshProfileExecutor } from './worker.js';
 import { RunScheduler } from './scheduler.js';
 import { createRoutingSource } from './autonomy/routing-source.js';
 import { createSpotCheckService } from './autonomy/spot-check-service.js';
-import type { RunKnowledgeBinder, PlatformControlService, PlatformStoreLike } from './service.js';
+import { buildBind, scopeToContext, type KnowledgeBind } from '@ec-clinical/platform-knowledge/binding';
+import { verifySnapshotDigest } from '@ec-clinical/platform-knowledge/snapshot-readonly';
+import { digest } from '@ec-clinical/platform-knowledge/schema';
+import type { RunKnowledgeBinder, RunKnowledgeBindingResult, RunKnowledgeBindingRequest, PlatformControlService, PlatformStoreLike } from './service.js';
 import { RunRepository } from './runs.js';
 import type { StartupFenceRun } from './recovery/startup-fence.js';
 import { reconcileSupersededAfterRestore } from './recovery/superseded-reconcile.js';
@@ -71,14 +75,18 @@ export function openControlStore(
       '必须配置控制存储 PG 连接（config.controlPgUrl 或 EC_CLINICAL_PG_URL）；SQLite 回落已删除。',
     );
   }
-  // PG 侧尚未实现服务的全部公共面，按接缝类型注入（见 pg-store-injection 合同测试）。
+  // 正式进程独占固定机构的受限连接。只读取受信部署，绝不通过请求、目录快照或首条业务记录认领。
+  const production = process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production';
+  const deploymentOrgId = production
+    ? requireDeploymentOrgId(config.knowledgeScope?.mode === 'enterprise' ? config.knowledgeScope.orgId : undefined)
+    : undefined;
   // PLT-02/NFR-03：部署路径默认开启写者租约（显式 false / 环境变量 off 才关闭）。
   return {
-    // 控制存储统一走 PlatformStore 门面（path → 派生库 + 模板克隆 + schema 就位），与
-    // PlatformStore(path) 的其他调用方同名同库（唯一口径）；写者租约按部署开关注入。
+    // 沿用门面派生数据库名和显式映射。正式环境不连管理库、不建库、不申请建表权限。
     store: new PlatformStore(resolveStorePath(config), {
       // 已解析校验的控制 PG URL 作为显式基址传入：连接与 PG 门禁同一来源，不再依赖环境缺省。
       baseUrl: url,
+      deploymentOrgId,
       writerLease: pgWriterLeaseEnabled(),
     }) as unknown as PlatformStoreLike,
     artifactRoot,
@@ -141,63 +149,69 @@ function knowledgeBindingOf(
   };
 }
 
-/** D14: adapt the D11 in-process binding service to the control plane's synchronous creation-time
- *  binder. Exported so an in-process deployment entrance wires it in one line; the HTTP access
- *  plane cannot satisfy this seam (no synchronous network), and the control plane refuses rather
- *  than falling back to the local file source. */
+const principalOf = (request: { actorId: string; scope: KnowledgeTenantScope }): KnowledgePrincipal => ({
+  actorId: request.actorId,
+  ...(request.scope.orgId !== undefined ? { orgId: request.scope.orgId } : {}),
+  ...(request.scope.region !== undefined ? { region: request.scope.region } : {}),
+});
+
+const bindingInput = (request: RunKnowledgeBindingRequest) => ({
+  pluginId: request.pluginId, projectId: request.projectId,
+  ...(request.scenario !== undefined ? { scenario: request.scenario } : {}),
+  appId: request.appId, appVersion: request.appVersion,
+  releaseDigest: request.releaseDigest, idempotencyKey: request.idempotencyKey,
+});
+
+/** 同进程和 HTTP 命令共用回执校验与投影，禁止在请求与回执之间补猜场景。 */
+function bindingResult(bind: KnowledgeBind): RunKnowledgeBindingResult {
+  if (bind.snapshot.total !== bind.snapshot.records.length || !verifySnapshotDigest(bind.snapshot)
+      || digest(scopeToContext(bind.scope)) !== digest(bind.snapshot.context)
+      || buildBind({ ...bind, declaration: bind.policy.declaration }).bindDigest !== bind.bindDigest) {
+    throw new PlatformError('RUN_KNOWLEDGE_BINDING_INVALID', '绑定或快照内容不符');
+  }
+  return {
+    bindId: bind.bindId,
+    bindDigest: bind.bindDigest,
+    bindingEpoch: bind.bindingEpoch,
+    snapshotDigest: bind.snapshot.snapshotDigest,
+    total: bind.snapshot.total,
+    issuedAt: bind.issuedAt,
+    validUntil: bind.validUntil,
+    pluginId: bind.scope.pluginId,
+    projectId: bind.scope.projectId,
+    appId: bind.app.appId,
+    appVersion: bind.app.appVersion,
+    releaseDigest: bind.app.releaseDigest,
+    scope: { ...bind.scope },
+    records: bind.snapshot.records.map((record) => ({
+      knowledgeId: record.knowledgeId,
+      revision: record.revision,
+      contentDigest: record.contentDigest,
+    })),
+    excluded: bind.excluded.map((item) => ({
+      knowledgeId: item.knowledgeId,
+      revision: item.revision,
+      reason: item.reason,
+    })),
+    declaration: bind.policy.declaration,
+    ...(bind.release !== undefined
+      ? {
+          release: {
+            releaseId: bind.release.releaseId,
+            version: bind.release.version,
+            manifestDigest: bind.release.manifestDigest,
+          },
+          audience: bind.release.audience,
+        }
+      : {}),
+  };
+}
+
+/** 同进程知识权威服务端口，由绑定命令在写回事务外调用。 */
 export function knowledgeServiceBinder(knowledge: KnowledgeService): RunKnowledgeBinder {
-  const principalOf = (request: { actorId: string; scope: { orgId?: string; region?: string } }): KnowledgePrincipal => ({
-    actorId: request.actorId,
-    ...(request.scope.orgId !== undefined ? { orgId: request.scope.orgId } : {}),
-    ...(request.scope.region !== undefined ? { region: request.scope.region } : {}),
-  });
   return {
     bind(request) {
-      const bind = knowledge.bindKnowledge(principalOf(request), {
-        pluginId: request.pluginId,
-        projectId: request.projectId,
-        ...(request.scenario !== undefined ? { scenario: request.scenario } : {}),
-        appId: request.appId,
-        appVersion: request.appVersion,
-        releaseDigest: request.releaseDigest,
-        idempotencyKey: request.idempotencyKey,
-      });
-      return {
-        bindId: bind.bindId,
-        bindDigest: bind.bindDigest,
-        bindingEpoch: bind.bindingEpoch,
-        snapshotDigest: bind.snapshot.snapshotDigest,
-        total: bind.snapshot.total,
-        issuedAt: bind.issuedAt,
-        validUntil: bind.validUntil,
-        pluginId: bind.scope.pluginId,
-        projectId: bind.scope.projectId,
-        appId: bind.app.appId,
-        appVersion: bind.app.appVersion,
-        releaseDigest: bind.app.releaseDigest,
-        scope: { ...bind.scope },
-        records: bind.snapshot.records.map((record) => ({
-          knowledgeId: record.knowledgeId,
-          revision: record.revision,
-          contentDigest: record.contentDigest,
-        })),
-        excluded: bind.excluded.map((item) => ({
-          knowledgeId: item.knowledgeId,
-          revision: item.revision,
-          reason: item.reason,
-        })),
-        declaration: bind.policy.declaration,
-        ...(bind.release !== undefined
-          ? {
-              release: {
-                releaseId: bind.release.releaseId,
-                version: bind.release.version,
-                manifestDigest: bind.release.manifestDigest,
-              },
-              audience: bind.release.audience,
-            }
-          : {}),
-      };
+      return bindingResult(knowledge.bindKnowledge(principalOf(request), bindingInput(request)));
     },
     revalidate(binding, request) {
       return knowledge.revalidateBinding(principalOf(request), {
@@ -209,11 +223,7 @@ export function knowledgeServiceBinder(knowledge: KnowledgeService): RunKnowledg
   };
 }
 
-/** KT-0e：同进程权威知识服务 → **同步**绑定器装配（Run 绑定 bindingMode='service'）。
- *  远程 `knowledgeServiceUrl` 是异步 HTTP 通道，不能满足 Run 创建点的同步绑定：显式配置远程时
- *  不装配（保持 `RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE` 失败关闭），且绝不退回文件口
- *  （文件替身只由显式 `knowledgeStorePath` 的 development-double 选择）。部署已显式选择
- *  development-double 时不覆盖其选择。返回 true 表示本次完成装配。 */
+/** 远程服务由命令异步访问，显式开发替身仅用于隔离回放，二者均不再装配同进程绑定。 */
 export function attachInProcessKnowledgeBinder(
   service: PlatformControlService,
   knowledge: KnowledgeService | undefined,
@@ -436,11 +446,15 @@ const RUN_QUEUE_TARGET = 'control:run-outbox';
 
 /** Register the deployment-scoped executor, tenant scope and knowledge snapshot source on a
  *  freshly constructed service. Both entry points call this instead of duplicating the wiring. */
-export function configureControlService(service: PlatformControlService, config: Config): void {
+export function configureControlService(
+  service: PlatformControlService, config: Config,
+  installed: Pick<HttpKnowledgeAccessOptions, 'reviewDelegation'> = {},
+): void {
   // Validate before mutating the service, including callers that bypass deployment/Cordis parsing.
   config = validateConfig(config);
-  // KA11：知识库已 PG 唯一，配置了知识库 PG 连接即走 PG 版只读快照源；SQLite 文件口（含其
-  // 旁车归属锁）已删除，knowledgeStorePath 不再是知识库来源。
+  // PG 地址只标识存储位置。仅非生产的显式开发替身可选择本地快照。
+  const developmentSnapshot = !config.knowledgeServiceUrl && process.env.NODE_ENV !== 'production'
+    && process.env.DSH_DEVELOPMENT_DOUBLE === '1';
   const knowledgePgUrl = resolveKnowledgePgUrl(config);
   // 队形执行（首批、显式入口、默认关闭）：开关只随部署配置装配一次。
   service.setFormationEnabled(config.formation?.enabled === true);
@@ -482,39 +496,30 @@ export function configureControlService(service: PlatformControlService, config:
   if (config.knowledgeServiceUrl) {
     // DSH-006/007：员工通道与服务间路由分凭据。配置了专用凭据后，服务路由（绑定/发布写/回执）
     // 只用对应凭据且不携带主体转发头；未配置时回落通道 token（D05 §4 显式开发态）。
-    service.setKnowledgeAccess(
-      new HttpKnowledgeAccess(config.knowledgeServiceUrl, {
-        ...(config.knowledgeServiceToken !== undefined ? { token: config.knowledgeServiceToken } : {}),
-        ...(config.knowledgeServiceRouteToken !== undefined ? { serviceToken: config.knowledgeServiceRouteToken } : {}),
-        ...(config.knowledgeServiceValidatorToken !== undefined
-          ? { validatorToken: config.knowledgeServiceValidatorToken }
-          : {}),
-        // SM-05 / OPS-01：按当前请求的追踪 ID 出站，知识服务在同一 ID 下记账。
-        correlationId: () => currentCorrelation()?.correlationId,
-      }),
-    );
-    // 混合装配（常驻权威服务 + 本地只读快照源）：交互面（偏好/话题/发布/审核代理）走认证 HTTP，
-    // Run 创建绑定保持只读快照源——PG 连接读同一权威库（bindKnowledgeSnapshotPg），同步事务
-    // 语义不受 HTTP 异步面限制，且 KA11（控制面只读）不变。仅声明服务 URL 而无 PG 连接时
-    // 保持 service 策略失败关闭（HTTP 无法满足同步绑定，D14），绝不静默退回文件口。
-    if (knowledgePgUrl !== undefined) {
-      service.setKnowledgeBindingPolicy('development-double');
-    } else {
-      // D14：服务模式禁止回落到文件口。异步 HTTP 访问面不能满足同步创建点的绑定，所以部署必须
-      // 注入同步绑定器（knowledgeServiceBinder / InProcessKnowledgeAccess 同进程装配）；否则知识
-      // 应用在创建时以 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 明确拒绝。
-      service.setKnowledgeBindingPolicy('service');
-    }
-  } else if (knowledgePgUrl !== undefined) {
-    // 显式声明知识库 PG 连接 = 显式选择只读快照源。
-    service.setKnowledgeBindingPolicy('development-double');
+    const remote = new HttpKnowledgeAccess(config.knowledgeServiceUrl, {
+      // 审核签发器只交给权威服务，学习投递专用地址不持有此能力。
+      reviewDelegation: installed.reviewDelegation,
+      ...(config.knowledgeServiceToken !== undefined ? { token: config.knowledgeServiceToken } : {}),
+      ...(config.knowledgeServiceRouteToken !== undefined ? { serviceToken: config.knowledgeServiceRouteToken } : {}),
+      ...(config.knowledgeServiceValidatorToken !== undefined ? { validatorToken: config.knowledgeServiceValidatorToken } : {}),
+      correlationId: () => currentCorrelation()?.correlationId,
+    });
+    service.setKnowledgeAccess(remote);
+    service.setKnowledgeBinder(null);
+    service.setKnowledgeCommandBinder(async request => {
+      if (process.env.NODE_ENV === 'production' && !config.knowledgeServiceRouteToken) {
+        throw new PlatformError('RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE', '未配置绑定服务凭据');
+      }
+      return bindingResult(await remote.bindKnowledge(principalOf(request), bindingInput(request)));
+    });
+    service.setKnowledgeBindingPolicy('service');
   } else {
-    // 既无服务也无知识库 PG 连接：知识应用拒绝创建，不静默无绑定（D14）。
-    service.setKnowledgeBindingPolicy('unconfigured');
+    service.setKnowledgeCommandBinder(null);
+    service.setKnowledgeBindingPolicy(developmentSnapshot && knowledgePgUrl ? 'development-double'
+      : knowledgePgUrl ? 'service' : 'unconfigured');
   }
-  // 绑定命令的本方服务身份：service 策略下 run.bind-knowledge 命令经身份内核校验后才触碰绑定
-  // 服务；未配置（或 delegation 缺失）时命令按服务不可用重试，不触碰绑定服务。
-  if (config.serviceIdentity) service.setServiceIdentity(config.serviceIdentity);
+  // 缺身份时命令保留为待重试，不准从本地快照补写。
+  service.setServiceIdentity(config.serviceIdentity);
   // ADR-0005 D2/T04：学习个案投递面（分进程部署）。只装配投递访问面，不改变 Run 知识绑定
   // 策略——绑定仍由上面 knowledgeServiceUrl/knowledgeStorePath 分支裁决。capture sink 在无
   // 进程内 knowledge bundle 的部署经此访问面把个案开到权威服务（KA11：控制面仍不直接写库）。
@@ -667,7 +672,12 @@ export function configureControlService(service: PlatformControlService, config:
   if (captureAccess) {
     service.setKnowledgeCaptureSink(({ event, context }) => {
       return captureAccess.learningCaseOpen(
-        { actorId: 'service:platform-control', kind: 'service' },
+        {
+          actorId: 'service:platform-control', kind: 'service',
+          ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
+          ...(context.region !== undefined ? { region: context.region } : {}),
+          ...(event.semantics?.clinical ? { pluginIds: [context.pluginId] } : {}),
+        },
         context,
         {
           sourceEvent: toLearningCaseSourceEvent(event),
@@ -695,19 +705,20 @@ export function configureControlService(service: PlatformControlService, config:
       });
     });
   }
-  // KA11：知识快照源按配置装配。KNOWLEDGE_PG_URL（或显式 knowledgePgUrl）是基础集群 URL，
-  // 按知识包同一派生规则定位知识门面库后连只读快照（与知识服务同一权威库，唯一口径）。
-  // 门面库缺席（知识服务未在本进程/部署里建过）时不装配源，由绑定策略（同进程 service / HTTP）或
-  // unconfigured 失败关闭裁决，避免隐式读取一个可能不存在或非权威的库。
-  if (knowledgePgUrl !== undefined) {
-    const facadeUrl = resolveKnowledgeFacadeUrl(config, knowledgePgUrl);
-    if (facadeUrl !== undefined) {
-      const store = new PgKnowledgeStore({ connectionString: facadeUrl });
-      knowledgePgStores.push(store);
-      service.setKnowledgeSnapshotSource((app, projectId, scope, options) =>
-        bindKnowledgeSnapshotPg(store.getConnection(), app, projectId, scope, options),
-      );
-    }
+  // 生产和远程模式不直连 PG。非生产测试可在构造后显式选替身，直到首次读取才开连接。
+  service.setKnowledgeSnapshotSource(null);
+  if (!config.knowledgeServiceUrl && process.env.NODE_ENV !== 'production' && knowledgePgUrl) {
+    let store: PgKnowledgeStore | undefined;
+    service.setKnowledgeSnapshotSource((app, projectId, scope, options) => {
+      if (service.knowledgeBindingPolicyOf() !== 'development-double') return undefined;
+      if (!store) {
+        const facadeUrl = resolveKnowledgeFacadeUrl(config, knowledgePgUrl);
+        if (!facadeUrl) throw new PlatformError('RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE');
+        store = new PgKnowledgeStore({ connectionString: facadeUrl });
+        knowledgePgStores.push(store);
+      }
+      return bindKnowledgeSnapshotPg(store.getConnection(), app, projectId, scope, options);
+    });
   }
   // WP-13：决定包路由来源。两个过渡目录文件都未配置时路由为空，内核按 NO_QUALIFIED_ROUTE
   // 如实拒绝开包；文件读不到或不合 schema 时由加载器原样抛出（部署错误不静默降级）。

@@ -215,3 +215,18 @@ test('生成面默认不暴露复盘工具：reviewTools 未开启时个案/候�
   assert.ok(generation.tools.get('platform_knowledge_search'));
   assert.ok(generation.tools.get('platform_knowledge_status'));
 });
+
+test('复盘投影仅返回声明范围内的单项目，缺少项目、未获授权均拒绝', async (t) => {
+  const { tools, service } = harness(t);
+  openPendingCase(service, 'visible-projection');
+  service.captureFromProjection({ ...context, projectId: 'other' }, {
+    event: { eventId: 'hidden-projection', contributor: 'platform-control', projectionVersion: '1',
+      kind: 'run.failed', runId: 'hidden' },
+  });
+  const tool = 'platform_knowledge_projections';
+  assert.ok(tools.get(tool).parameters.required.includes('projectId'));
+  const result = await call(tools, tool, scope);
+  assert.deepEqual(result.projections.map(row => row.eventId), ['visible-projection']);
+  await assert.rejects(call(tools, tool, { pluginId: context.pluginId }), { code: 'INVALID_ARGS' });
+  assert.equal((await call(tools, tool, { ...scope, projectId: 'other' })).error, 'KNOWLEDGE_PROJECT_OUT_OF_SCOPE');
+});

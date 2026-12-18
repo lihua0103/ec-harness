@@ -10,6 +10,8 @@ export interface PgWriterLeaseOptions {
 export interface PgStoreOptions {
   /** 显式连接串；缺省时按环境变量解析。 */
   connectionString?: string;
+  /** 仅可信部署装配传入。启用固定机构的受限写者会话，拒绝未迁移的库。 */
+  deploymentOrgId?: string;
   /** 单写者租约（PLT-02/NFR-03）：部署路径（bootstrap）默认开启，raw 构造器显式传入才开启；
    *  显式 false 关闭。SQLite 侧仍保持 opt-in（文件锁兜底）。 */
   writerLease?: boolean | PgWriterLeaseOptions;

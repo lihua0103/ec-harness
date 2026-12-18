@@ -5,6 +5,8 @@
  *  错误消息一律不许出现在事件体里；不符即拒绝（`KNOWLEDGE_CASE_PAYLOAD_INVALID`），不另存备用。
  *  控制面服务在入队前调用，store 在落库前再查一次（纵深防御）；泵投递时仍逐条复核。 */
 
+import { parseClinicalCorrection, type ClinicalCorrection } from '@ec-clinical/platform-knowledge/learning';
+
 export type KnowledgeCaseKind =
   | 'run.failed' | 'run.unknown' | 'qc.completed'
   | 'decision.approved' | 'revision.manual_edited' | 'review.commented' | 'run.succeeded';
@@ -13,11 +15,14 @@ export type KnowledgeCaseKind =
  *  evidence 是不可变证据引用（身份与摘要，仍走 id/摘要形态）。终态 run 事件不带本段。 */
 export interface KnowledgeCaseEventSemantics {
   note: string;
+  /** 仅人工纠正。此时 note 固定为 reasonCode，真实备注留在控制面。 */
+  clinical?: ClinicalCorrection;
   evidence: {
     runId: string;
     correctionId?: string;
     reviewId?: string;
     artifactDigest?: string;
+    artifactRef?: string;
     inputDigest?: string;
   };
 }
@@ -62,7 +67,7 @@ const boundedIdentifier = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
 
 /** WP-B：semantics.evidence 的可选引用键（全部仍是 id/摘要形态）。 */
-const EVIDENCE_KEYS = ['correctionId', 'reviewId', 'artifactDigest', 'inputDigest'] as const;
+const EVIDENCE_KEYS = ['correctionId', 'reviewId', 'artifactDigest', 'artifactRef', 'inputDigest'] as const;
 
 /** WP-B：semantics 段校验界——合法返回 undefined，不符返回具体错误码
  *  （note 界 → KNOWLEDGE_CASE_NOTE_INVALID；evidence 引用界/与顶层 runId 不一致 → KNOWLEDGE_CASE_EVIDENCE_INVALID；
@@ -70,13 +75,15 @@ const EVIDENCE_KEYS = ['correctionId', 'reviewId', 'artifactDigest', 'inputDiges
 function semanticsViolation(semantics: unknown, topRunId: string): string | undefined {
   if (!semantics || typeof semantics !== 'object' || Array.isArray(semantics)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
   const value = semantics as Record<string, unknown>;
-  if (Object.keys(value).some((key) => key !== 'note' && key !== 'evidence')) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+  if (Object.keys(value).some((key) => key !== 'note' && key !== 'evidence' && key !== 'clinical')) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
   if (typeof value.note !== 'string' || value.note.length > 2000 || value.note.trim() === '') {
     return KNOWLEDGE_CASE_NOTE_INVALID;
   }
   const evidence = value.evidence;
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return KNOWLEDGE_CASE_EVIDENCE_INVALID;
   const record = evidence as Record<string, unknown>;
+  if (record.artifactRef !== undefined && (value.clinical === undefined || !record.artifactDigest ||
+      typeof record.artifactRef !== 'string' || !/^[a-f0-9]{64}$/.test(record.artifactRef))) return KNOWLEDGE_CASE_EVIDENCE_INVALID;
   if (Object.keys(record).some((key) => key !== 'runId' && !EVIDENCE_KEYS.includes(key as typeof EVIDENCE_KEYS[number]))) {
     return KNOWLEDGE_CASE_PAYLOAD_INVALID;
   }
@@ -102,7 +109,24 @@ function payloadViolation(raw: unknown): string | undefined {
   if (value.contributor !== 'platform-control' || value.projectionVersion !== 'l01-case/1') return KNOWLEDGE_CASE_PAYLOAD_INVALID;
   if (typeof value.kind !== 'string' || !KINDS.has(value.kind)) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
   if (value.payloadVersion !== undefined && value.payloadVersion !== 2) return KNOWLEDGE_CASE_PAYLOAD_INVALID;
-  if (value.semantics !== undefined) return semanticsViolation(value.semantics, String(value.runId));
+  if (value.semantics !== undefined) {
+    const invalid = semanticsViolation(value.semantics, value.runId);
+    if (invalid) return invalid;
+    const { clinical, evidence, note } = value.semantics as KnowledgeCaseEventSemantics;
+    if (clinical !== undefined) {
+      if (value.payloadVersion !== 2 || value.kind !== 'revision.manual_edited' || !value.projectId ||
+          !evidence.correctionId || evidence.reviewId !== undefined ||
+          value.eventId !== `revision:${value.runId}:correction:${evidence.correctionId}` ||
+          evidence.inputDigest !== value.inputDigest || evidence.artifactDigest !== value.artifactDigest) {
+        return KNOWLEDGE_CASE_EVIDENCE_INVALID;
+      }
+      try {
+        if (parseClinicalCorrection(clinical, value.pluginId).reasonCode !== note) return KNOWLEDGE_CASE_NOTE_INVALID;
+      } catch {
+        return KNOWLEDGE_CASE_PAYLOAD_INVALID;
+      }
+    }
+  }
   return undefined;
 }
 

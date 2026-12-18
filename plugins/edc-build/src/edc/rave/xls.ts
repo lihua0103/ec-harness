@@ -18,7 +18,7 @@ export const RAVE_STANDARD_SHEETS: readonly string[] = [
 
 export type SheetGrid = Record<string, string[][]>;
 
-const XML_PARSER = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, parseAttributeValue: false, processEntities: true });
+const XML_PARSER = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, trimValues: false, parseAttributeValue: false, processEntities: true });
 
 function asArray<T>(value: T | T[] | undefined): T[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -48,6 +48,9 @@ export function parseSpreadsheetML(buffer: Buffer): SheetGrid {
   for (const worksheet of asArray((workbook as Record<string, unknown>)['Worksheet'] as Record<string, unknown> | Record<string, unknown>[])) {
     const name = String((worksheet as Record<string, unknown>)['@Name'] ?? '');
     if (!name) throw new EdcBuildError('ALS_SHEET_NAME_MISSING', 'Worksheet 缺少 ss:Name');
+    if (Object.hasOwn(sheets, name)) {
+      throw new EdcBuildError(/^Matrix\d+#/.test(name) ? 'MATRIX_GRID_MISMATCH' : 'ALS_SHEET_DUPLICATE', `重复工作表：${name}`);
+    }
     const table = (worksheet as Record<string, unknown>)['Table'] as Record<string, unknown> | undefined;
     const rows: string[][] = [];
     for (const row of asArray(table?.['Row'] as Record<string, unknown> | Record<string, unknown>[])) {

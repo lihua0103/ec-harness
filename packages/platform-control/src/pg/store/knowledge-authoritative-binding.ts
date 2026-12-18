@@ -62,13 +62,15 @@ const decode = (row: Record<string, unknown>): KnowledgeBindingRecord => ({
 const copy = (record: KnowledgeBindingRecord): KnowledgeBindingRecord => ({ ...record });
 
 /** 权威登记台账（PG 持久化）：registerBinding / resolveBindingForRun / supersedeBinding。
- *  构造时执行既有 DDL（CREATE TABLE IF NOT EXISTS + 部分唯一索引），已有表原样复用。 */
+ *  控制库由迁移提供表与部分唯一索引，独立夹具沿用建表入口。 */
 export class PgAuthoritativeBindingRegistry {
   private readonly conn: PgConnection;
   constructor(conn: PgConnection) {
     this.conn = conn;
-    this.conn.exec(KNOWLEDGE_BINDINGS_DDL);
-    this.conn.exec(KNOWLEDGE_BINDINGS_ACTIVE_RUN_INDEX);
+    if (!conn.migratedControlSchema) {
+      this.conn.exec(KNOWLEDGE_BINDINGS_DDL);
+      this.conn.exec(KNOWLEDGE_BINDINGS_ACTIVE_RUN_INDEX);
+    }
   }
 
   /** 登记绑定（固定 active）。重复 bindId、同 runId 双 active、字段非法一律拒绝，零写入。 */

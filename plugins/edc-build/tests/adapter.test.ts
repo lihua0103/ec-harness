@@ -111,3 +111,110 @@ test('E2: declaration without grid yields gridMissing + parseNote (no throw); em
   assert.deepEqual(spec.parseNotes, ['Matrix U_CRF declared without grid']);
   await assert.rejects(raveAdapter.emit(spec), /MATRIX_GRID_MISMATCH/);
 });
+
+test('Fields retains explicit blanks, inactive status, logging and restrictions and detects each changed raw attribute', async () => {
+  const sheets = lenientSheets([['All_CRF', 'ALLCRF']], [['AE', 'X']]);
+  const keys = ['DraftFieldActive', 'IsLog', 'ViewRestrictions', 'EntryRestrictions', 'IsRequired'];
+  const values = ['FALSE', 'TRUE', 'DM,QC', 'DBD', ''];
+  sheets.Fields[0].push(...keys);
+  sheets.Fields[1].push(...values);
+  const expected = await raveAdapter.parseTemplate(emitSpreadsheetML(sheets));
+  const { parseSpreadsheetML } = await import('../src/edc/rave/xls.ts');
+  const { reconcile } = await import('../src/kernel/reconcile.ts');
+  const output = parseSpreadsheetML(await raveAdapter.emit(expected));
+  for (const [i, key] of keys.entries()) {
+    const column = output.Fields[0].indexOf(key);
+    assert.ok(column >= 0);
+    assert.equal(output.Fields[1][column] ?? '', values[i]);
+    const altered = structuredClone(output);
+    altered.Fields[1][column] = i === 4 ? 'FALSE' : '';
+    const actual = await raveAdapter.parseTemplate(emitSpreadsheetML(altered));
+    assert.equal(reconcile(expected, actual).mismatch, 1, key);
+  }
+});
+
+test('compile rejects absent and duplicate matrix grids, except explicit draft U_CRF reconstruction', async () => {
+  for (const oid of ['U_CRF', 'EXTRA']) {
+    const sheets = lenientSheets([['All_CRF', 'ALLCRF'], [oid, oid]], [['AE', 'X']]);
+    const spec = await raveAdapter.parseTemplate(emitSpreadsheetML(sheets));
+    const run = (logicMode: 'full' | 'draft') => compile([row(2, 'Adverse Event', 'AE')], [], spec,
+      { project: 'DEMO', logicMode, edcFamily: 'rave' });
+    assert.throws(() => run('full'), /MATRIX_GRID_MISMATCH/);
+    if (oid === 'U_CRF') {
+      assert.deepEqual(run('draft').matrices.find(m => m.oid === oid)?.grid?.rows, [['AE', 'X']]);
+    } else assert.throws(() => run('draft'), /MATRIX_GRID_MISMATCH/);
+  }
+  const duplicate = lenientSheets([['All_CRF', 'ALLCRF']], [['AE', 'X']]);
+  const spec = await raveAdapter.parseTemplate(emitSpreadsheetML({ ...duplicate, 'Matrix2#ALL_CRF': duplicate['Matrix1#ALLCRF'] }));
+  await assert.rejects(raveAdapter.emit(spec), /MATRIX_GRID_MISMATCH/);
+});
+
+test('Rave preserves source literals and rejects ambiguous field headers and declarations', async () => {
+  const sheets = lenientSheets([['All_CRF', 'ALLCRF']], [['AE', 'X']]);
+  sheets.Fields[0].push('DraftFieldActive', 'ViewRestrictions', 'IsRequired');
+  sheets.Fields[1].push('', ' QC & DM ', '1');
+  const { parseSpreadsheetML } = await import('../src/edc/rave/xls.ts');
+  const source = await raveAdapter.parseTemplate(emitSpreadsheetML(sheets));
+  const output = parseSpreadsheetML(await raveAdapter.emit(source));
+  const value = (key: string) => output.Fields[1][output.Fields[0].indexOf(key)];
+  assert.equal(value('IsRequired'), '1');
+  assert.equal(value('ViewRestrictions'), ' QC & DM ');
+  assert.equal(value('DraftFieldActive'), '');
+  sheets.Matrices.push(['Alias', 'ALL_CRF']);
+  const duplicate = await raveAdapter.parseTemplate(emitSpreadsheetML(sheets));
+  await assert.rejects(raveAdapter.emit(duplicate), /MATRIX_GRID_MISMATCH/);
+  sheets.Fields[0].push('ViewRestrictions');
+  await assert.rejects(raveAdapter.parseTemplate(emitSpreadsheetML(sheets)), /ALS_COLUMN_DUPLICATE/);
+});
+
+test('F21: header-only and missing-folder grids are incomplete, even if a sheet exists', async () => {
+  for (const oid of ['U_CRF', 'EXTRA']) {
+    for (const rows of [[['Matrix: Extra', 'SUBJ']], [['Matrix: Extra'], ['AE']], [['Matrix: Extra', 'SUBJ'], ['GHOST', 'X']]]) {
+      const sheets = lenientSheets([['All_CRF', 'ALLCRF'], [oid, oid]], [['AE', 'X']]);
+      sheets['Matrix2#' + oid] = rows;
+      const spec = await raveAdapter.parseTemplate(emitSpreadsheetML(sheets));
+      const run = (logicMode: 'full' | 'draft') => compile([row(2, 'Adverse Event', 'AE')], [], spec,
+        { project: 'DEMO', logicMode, edcFamily: 'rave' });
+      assert.throws(() => run('full'), /MATRIX_GRID_MISMATCH/);
+      await assert.rejects(raveAdapter.emit(spec), /MATRIX_GRID_MISMATCH/);
+      if (oid === 'U_CRF') {
+        const rebuilt = run('draft');
+        const unique = rebuilt.matrices.find(m => m.oid === oid);
+        assert.deepEqual(unique?.grid?.header, ['Matrix: ALL_CRF', 'SUBJ']);
+        assert.deepEqual(unique?.grid?.rows, [['AE', 'X']]);
+        assert.ok(rebuilt.notes?.some(note => note.includes('K5')));
+      } else assert.throws(() => run('draft'), /MATRIX_GRID_MISMATCH/);
+    }
+  }
+});
+
+test('F21: a grid cannot lose all its forms after filtering the reference', async () => {
+  const sheets = lenientSheets([['All_CRF', 'ALLCRF'], ['Extra', 'EXTRA']], [['AE', 'X']]);
+  sheets.Forms.push(['VS', 'Vital Signs', 'TRUE']);
+  sheets['Matrix2#EXTRA'] = [['Matrix: Extra', 'SUBJ'], ['VS', 'X']];
+  const spec = await raveAdapter.parseTemplate(emitSpreadsheetML(sheets));
+  assert.throws(() => compile([row(2, 'Adverse Event', 'AE')], [], spec,
+    { project: 'DEMO', logicMode: 'full', edcFamily: 'rave' }), /MATRIX_GRID_MISMATCH/);
+});
+
+test('F20: only the supported non-empty booleans cross both Rave boundaries', async () => {
+  for (const name of ['DraftFieldActive', 'IsLog', 'IsRequired']) {
+    for (const value of ['', '0', '1', 'Yes', 'NO', 'TRUE', 'false', 'unknown']) {
+      const sheets = lenientSheets([['All_CRF', 'ALLCRF']], [['AE', 'X']]);
+      sheets.Fields[0].push(name);
+      sheets.Fields[1].push(value);
+      const input = emitSpreadsheetML(sheets);
+      if (value === 'unknown') {
+        await assert.rejects(raveAdapter.parseTemplate(input), /FIELD_ATTRIBUTE_UNSUPPORTED/);
+        continue;
+      }
+      const spec = await raveAdapter.parseTemplate(input);
+      const { parseSpreadsheetML } = await import('../src/edc/rave/xls.ts');
+      const output = parseSpreadsheetML(await raveAdapter.emit(spec));
+      assert.equal(output.Fields[1][output.Fields[0].indexOf(name)] ?? '', value);
+      const field = spec.forms[0].fields[0];
+      field[name === 'IsLog' ? 'isLog' : name === 'IsRequired' ? 'requiredSource' : 'fieldActive'] = 'unknown';
+      await assert.rejects(raveAdapter.emit(spec), /FIELD_ATTRIBUTE_UNSUPPORTED/);
+    }
+  }
+});

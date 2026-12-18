@@ -243,7 +243,7 @@ export function createApprovedAbstractionChecker(
   };
 }
 export type SafeCaptureResult =
-  | { status: 'DELIVERED'; knowledgeId: string; revision: number; duplicate: boolean }
+  | { status: 'DELIVERED'; knowledgeId: string; revision: number; contentDigest?: string; duplicate: boolean }
   | { status: 'NO_OUTPUT'; code: 'KNOWLEDGE_SAFETY_REJECTED' | 'KNOWLEDGE_SAFE_SHAPE_INVALID' | 'KNOWLEDGE_SOURCE_CASE_REQUIRED' | 'HYGIENE_REJECTED' | 'LEARNING_DISABLED'; hits?: HygieneHits }
   | { status: 'UNAVAILABLE'; code: 'KNOWLEDGE_SAFETY_UNAVAILABLE' }
   | { status: 'RETRY'; code: 'KNOWLEDGE_CAPTURE_RETRY' };

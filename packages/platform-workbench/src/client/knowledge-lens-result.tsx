@@ -7,10 +7,10 @@
  *  - 成功但 evidence.allowed=false：显示「不可见」与 evidence.code 对应文案；未知码原样显示。
  *  - 请求失败：显示「读取被拒」、错误码对应文案与原始 code。
  *
- *  任何状态都不展示候选正文：finding 与 evidence 是控制面回流的全部分（知识包镜头内核
- *  本就不回流 restrictedDetail 与 ownerSubject），本组件不做任何推断与补写。
+ *  获授权且修订一致的临床候选可单独显示去标识方法。详情仅驻留于当前组件。
  */
 import { useState } from 'react'
+import { canSubmitClinicalReview, clinicalMethod, isClinicalReview, readReviewRevision } from './clinical-review-state.js'
 import { PlatformApiError, type KnowledgeLensReadResult, type WorkbenchApi } from '../api.js'
 import type { KnowledgeReviewRow } from './knowledge-states.js'
 import { t, usePreferences, type CopyKey, type Locale } from './i18n.js'
@@ -92,44 +92,69 @@ export function KnowledgeLensResult({
   return null
 }
 
-/** 行内「验证镜头读取」入口：点击后按候选标识读取（读取中按钮禁用），结果与失败码如实
- *  显示。标识固定用 `row.candidateId`——知识包审核面投影里 candidateId 就是知识记录的
- *  knowledgeId（platform-knowledge review.ts viewOf），不在前端另行推断修订号，读取由
- *  服务端按当前修订解析。 */
-export function KnowledgeLensReadControl({ api, row }: { api: WorkbenchApi; row: KnowledgeReviewRow }) {
+/** 复核只发送当前清单的标识和修订。每次重新读取、提交或卸载均清除上次方法。 */
+export function KnowledgeLensReadControl({ api, row, onAccept }: {
+  api: WorkbenchApi
+  row: KnowledgeReviewRow
+  onAccept?: (row: KnowledgeReviewRow) => void | Promise<void>
+}) {
   const { locale } = usePreferences()
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<KnowledgeLensReadResult | null>(null)
+  const [readout, setReadout] = useState<{ api: WorkbenchApi; result: KnowledgeLensReadResult } | null>(null)
   const [errorCode, setErrorCode] = useState('')
-  const read = () => {
+  const [incomplete, setIncomplete] = useState(false)
+  const result = readout?.api === api ? readout.result : undefined
+  const method = clinicalMethod(row, result)
+  const clinical = isClinicalReview(row)
+  const perform = async (submit: boolean) => {
     if (busy) return
     setBusy(true)
-    setResult(null)
+    setReadout(null)
     setErrorCode('')
-    void (async () => {
-      try {
-        const lens = await api.knowledgeLensRead(row.candidateId)
-        setResult(lens)
-      } catch (reason) {
-        // 非控制面错误（传输层等）没有 code：按消息原样显示，绝不伪装成成功。
-        setErrorCode(reason instanceof PlatformApiError ? reason.code : reason instanceof Error ? reason.message : 'PLATFORM_OPERATION_FAILED')
-      } finally {
-        setBusy(false)
+    setIncomplete(false)
+    try {
+      if (submit) {
+        if (onAccept && canSubmitClinicalReview(row, result)) await onAccept(row)
+        else setIncomplete(true)
+      } else {
+        const lens = await readReviewRevision(api, row)
+        if (lens?.evidence) setReadout({ api, result: lens })
+        else setIncomplete(true)
       }
-    })()
+    } catch (reason) {
+      setErrorCode(reason instanceof PlatformApiError ? reason.code : 'PLATFORM_OPERATION_FAILED')
+    } finally {
+      setBusy(false)
+    }
   }
   return (
-    <span className="ec-wb-lens">
+    <div className="ec-wb-lens">
       <button
         type="button"
         className="ec-wb-btn"
         data-testid="knowledge-lens-read"
         disabled={busy}
-        onClick={read}
+        onClick={() => void perform(false)}
       >
         {busy ? t('panel.knowledgeReview.lens.reading', locale) : t('panel.knowledgeReview.lens.readButton', locale)}
       </button>
-      <KnowledgeLensResult result={result ?? undefined} errorCode={errorCode || undefined} />
-    </span>
+      {clinical && !busy && !result && !errorCode && !incomplete
+        ? <small className="ec-wb-muted">{t('panel.knowledgeReview.lens.pending', locale)}</small> : null}
+      {incomplete ? <small role="alert">{t('panel.knowledgeReview.lens.unavailable', locale)}</small> : null}
+      <KnowledgeLensResult result={result} errorCode={errorCode || undefined} />
+      {method ? (
+        <section className="ec-wb-review-detail" data-testid="clinical-review-detail">
+          <strong>{t('panel.knowledgeReview.lens.method', locale)}</strong>
+          <p>{method}</p>
+          {onAccept && canSubmitClinicalReview(row, result) ? (
+            <button type="button" className="ec-wb-btn" data-testid="knowledge-review-accept"
+              disabled={busy} onClick={() => void perform(true)}>
+              {t('panel.knowledgeReview.lens.accept', locale)}
+            </button>
+          ) : row.lifecycle !== 'ACTIVE' && !canSubmitClinicalReview(row, result)
+            ? <small role="status">{t('panel.knowledgeReview.lens.incomplete', locale)}</small> : null}
+        </section>
+      ) : null}
+    </div>
   )
 }

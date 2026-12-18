@@ -75,6 +75,8 @@ import {
   type PgKnowledgeStoreOptions,
 } from './pg-store-options.js';
 import type { PgKnowledgeConn, PgRow } from './store/connection.js';
+import { resolveInstanceOrg } from './store/instance-org.js';
+import { hasPrevHashIndex } from './store/audit-meta.js';
 import * as auditChain from './store/audit-chain.js';
 import * as coreCrud from './store/core-crud.js';
 import * as validation from './store/validation.js';
@@ -130,6 +132,13 @@ const DEAD_FLAG = -1;
 const WORKER_SOURCE = `
 const { workerData } = require('node:worker_threads');
 const { createRequire } = require('node:module');
+const flag = new Int32Array(workerData.shared);
+// 主线程阻塞在 Atomics.wait 时不能处理 Worker 的 exit 事件。驱动加载失败也要唤醒它。
+process.on('exit', () => {
+  Atomics.store(flag, 0, ${DEAD_FLAG});
+  Atomics.notify(flag, 0);
+});
+let sequence = 0;
 const { Client } = createRequire(workerData.baseFile)(workerData.pgPath);
 const port = workerData.port;
 let client = null;
@@ -173,7 +182,11 @@ port.on('message', (message) => {
     let reply;
     try { reply = { ok: true, result: await run(message.op, message.payload ?? {}) }; }
     catch (error) { reply = { ok: false, error: serializeError(error) }; }
+    // 先入队再通知。两种回包都递增序号；31 位循环，永不与死亡标记 -1 重叠。
     port.postMessage(reply);
+    sequence = (sequence + 1) & 0x7fffffff;
+    Atomics.store(flag, 0, sequence);
+    Atomics.notify(flag, 0);
   });
 });
 port.start();
@@ -207,7 +220,12 @@ export class PgWorkerBridge {
     this.worker.unref();
     this.worker.on('error', () => this.markDead());
     this.worker.on('exit', () => this.markDead());
-    this.call('connect', { connectionString });
+    try {
+      this.call('connect', { connectionString });
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   private markDead(): void {
@@ -220,10 +238,11 @@ export class PgWorkerBridge {
   call(op: string, payload: unknown, timeoutMs = DEFAULT_BRIDGE_TIMEOUT_MS): unknown {
     if (this.closed) throw bridgeError('PG_BRIDGE_DEAD', 'pg bridge is closed');
     if (this.dead) throw bridgeError('PG_BRIDGE_DEAD', 'pg worker is no longer running');
-    const expected = Atomics.load(this.flag, 0);
     const deadline = Date.now() + timeoutMs;
     this.port.postMessage({ op, payload });
     for (;;) {
+      // 先读序号再取队列。若取空后才收到回复，wait 会被唤醒或立即返回 not-equal。
+      const expected = Atomics.load(this.flag, 0);
       const received = receiveMessageOnPort(this.port);
       if (received) {
         const reply = received.message as BridgeReply;
@@ -233,7 +252,7 @@ export class PgWorkerBridge {
         Object.assign(error, { constraint: info.constraint });
         throw error;
       }
-      if (this.dead || this.worker.threadId === -1) {
+      if (expected === DEAD_FLAG || this.dead || this.worker.threadId === -1) {
         this.markDead();
         throw bridgeError('PG_BRIDGE_DEAD', 'pg worker crashed while waiting for a reply');
       }
@@ -284,8 +303,7 @@ export class PgKnowledgeStore {
     const connectionString = resolvePgConnectionString(options);
     this.connectionString = connectionString;
     const pgPath = resolvePgModulePath(options.pgModulePath);
-    // 并发写者各自 FOR UPDATE 锁链头，后到者撞 prev_hash 唯一索引后立即重试（无退避、无 sleep）。
-    // 默认 5 在 4 写者 × 25 事件实测下被烧光（链长 94/100），提到 50 后 4×25 全成功、链长 100。
+    // 事务咨询锁串行化链头分配，保留唯一约束冲突重试。
     this.auditRetryLimit = options.auditRetryLimit ?? 50;
     this.bridgeTimeoutMs = options.bridgeTimeoutMs ?? DEFAULT_BRIDGE_TIMEOUT_MS;
     this.db = new PgWorkerBridge(pgPath, connectionString);
@@ -297,18 +315,22 @@ export class PgKnowledgeStore {
       auditRetryLimit: this.auditRetryLimit,
       anchorState: this.anchorState,
     };
-    // 审计链元数据基线：空库水位线 0、高水位 0；prev_hash 唯一索引状态按实际索引记。
-    this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
-    this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
-    const index = this.query(
-      "SELECT 1 AS present FROM pg_indexes WHERE schemaname=current_schema() AND indexname='knowledge_events_prev_hash'",
-    );
-    this.execute(
-      "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_prev_hash_unique',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      [index.length > 0 ? 'ok' : 'duplicates'],
-    );
-    // 写者租约（KNW-WR-02）：writer_lease 由 schema-ladder.sql 建出，只应用 knowledge-schema 的库跳过。
-    this.acquireWriterLease();
+    try {
+      const instanceOrgId = resolveInstanceOrg(this.conn, process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID);
+      Object.defineProperty(this.conn, 'instanceOrgId', { value: instanceOrgId });
+      // 审计链元数据基线：空库水位线 0、高水位 0；prev_hash 唯一索引状态按实际索引记。
+      this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
+      this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
+      this.execute(
+        "INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_prev_hash_unique',?) ON CONFLICT(key) DO NOTHING",
+        [hasPrevHashIndex(this.conn) ? 'ok' : 'duplicates'],
+      );
+      // 写者租约（KNW-WR-02）：writer_lease 由 schema-ladder.sql 建出，只应用 knowledge-schema 的库跳过。
+      this.acquireWriterLease();
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   /** 只读快照/控制面装配用的连接契约（与各域分批函数同一口径；不暴露主类私有 query）。 */
@@ -339,6 +361,7 @@ export class PgKnowledgeStore {
   /** 事务（可重入）：外层 BEGIN，内层 SAVEPOINT——嵌套失败只回滚到保存点，外层可选择继续或整体回滚。
    *  与 KnowledgeStore.transaction / control 包 PgConnection.transaction 同语义。 */
   transaction<T>(action: () => T): T {
+    const { storeId, startProblem } = this.anchorState;
     if (this.transactionDepth > 0) {
       const savepoint = `sp_${this.transactionDepth}`;
       const anchorMark = (this.anchorState.pending ?? []).length;
@@ -349,6 +372,7 @@ export class PgKnowledgeStore {
         this.db.call('releaseSavepoint', { name: savepoint });
         return result;
       } catch (error) {
+        Object.assign(this.anchorState, { storeId, startProblem });
         // 保存点回滚：嵌套作用域内排队的库外锚点一并作废——它们指向的链头没有落库。
         if (this.anchorState.pending) this.anchorState.pending.length = Math.min(this.anchorState.pending.length, anchorMark);
         try {
@@ -379,7 +403,7 @@ export class PgKnowledgeStore {
       }
       return result;
     } catch (error) {
-      this.anchorState.pending = undefined;
+      Object.assign(this.anchorState, { storeId, startProblem, pending: undefined });
       try {
         this.db.call('rollback', {}, 5000);
       } catch {
@@ -402,10 +426,11 @@ export class PgKnowledgeStore {
     this.transaction(() => {
       const row = this.query('SELECT owner, epoch, released_at, expires_at FROM writer_lease WHERE lease_id = 1 FOR UPDATE')[0];
       if (row === undefined) {
-        this.execute(
-          'INSERT INTO writer_lease(lease_id, owner, epoch, acquired_at, heartbeat_at, expires_at, released_at) VALUES(1, ?, 1, ?, ?, ?, NULL)',
+        const claimed = this.execute(
+          'INSERT INTO writer_lease(lease_id, owner, epoch, acquired_at, heartbeat_at, expires_at, released_at) VALUES(1, ?, 1, ?, ?, ?, NULL) ON CONFLICT(lease_id) DO NOTHING',
           [this.leaseOwner, at, at, now + WRITER_LEASE_TTL_MS],
         );
+        if (claimed === 0) return; // 并发首开，已有实例持有租约。
         this.insertWriterHandoff(null, this.leaseOwner, 1, 'acquired', at);
         this.leaseHeld = true;
         return;
@@ -451,8 +476,8 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 auditChain.event；合同说明见该文件同名函数。 */
-  event(id: string, revision: number, operation: string, details: unknown): void {
-    return auditChain.event(this.conn, this.anchorState, id, revision, operation, details);
+  event(id: string, revision: number, operation: string, details: unknown, namespace?: { orgId: string; region: string }): void {
+    return auditChain.event(this.conn, this.anchorState, id, revision, operation, details, namespace);
   }
 
   /** 转发到 auditChain.verifyAuditChain；合同说明见该文件同名函数。 */
@@ -522,13 +547,13 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 coreCrud.setState；合同说明见该文件同名函数。 */
-  setState(id: string, revision: number, state: State, details: unknown): void {
-    return coreCrud.setState(this.conn, id, revision, state, details);
+  setState(id: string, revision: number, state: State, details: unknown, namespace?: { orgId: string; region: string }): void {
+    return coreCrud.setState(this.conn, id, revision, state, details, namespace);
   }
 
   /** 转发到 coreCrud.supersedeActive；合同说明见该文件同名函数。 */
-  supersedeActive(id: string, exceptRevision: number): void {
-    return coreCrud.supersedeActive(this.conn, id, exceptRevision);
+  supersedeActive(id: string, exceptRevision: number, namespace?: { orgId: string; region: string }): void {
+    return coreCrud.supersedeActive(this.conn, id, exceptRevision, namespace);
   }
 
   /** 转发到 coreCrud.feedbackInsert；合同说明见该文件同名函数。 */
@@ -587,15 +612,15 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 release.releaseGet；合同说明见该文件同名函数。 */
-  releaseGet(releaseId: string): KnowledgeReleaseRecord | undefined {
-    return release.releaseGet(this.conn, releaseId);
+  releaseGet(releaseId: string, includeWithdrawals = false): KnowledgeReleaseRecord | undefined {
+    return release.releaseGet(this.conn, releaseId, includeWithdrawals);
   }
 
   /** 转发到 release.releasesList；合同说明见该文件同名函数。 */
   releasesList(
     tenant: { orgId?: string; region?: string },
     pluginId: string,
-    options: { state?: KnowledgeReleaseRecord['state']; limit?: number } = {},
+    options: { state?: KnowledgeReleaseRecord['state']; limit?: number; after?: { createdAt: string; releaseId: string } } = {},
   ): KnowledgeReleaseRecord[] {
     return release.releasesList(this.conn, tenant, pluginId, options);
   }
@@ -750,7 +775,7 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 citations.validationsFor；合同说明见该文件同名函数。 */
-  validationsFor(knowledgeId: string, revision: number): Array<{ id: string; digest: string; passed: boolean; scope: string }> {
+  validationsFor(knowledgeId: string, revision: number): ReturnType<typeof citations.validationsFor> {
     return citations.validationsFor(this.conn, knowledgeId, revision);
   }
 
@@ -803,8 +828,9 @@ export class PgKnowledgeStore {
     id: string,
     offset: number,
     limit: number,
+    namespace?: { orgId: string; region: string },
   ): Array<{ sequence: number; id: string; revision: number; operation: string; details: unknown; createdAt: string }> {
-    return events.recentEvents(this.conn, id, offset, limit);
+    return events.recentEvents(this.conn, id, offset, limit, namespace);
   }
 
   /** 转发到 events.feedbackCounts；合同说明见该文件同名函数。 */
@@ -848,8 +874,9 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 learning.learningCaseUpdateStatus；合同说明见该文件同名函数。 */
-  learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal): LearningCaseRecord {
-    return learning.learningCaseUpdateStatus(this.conn, caseId, status, proposal);
+  learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal,
+      decision?: import('../learning.js').LearningDisposition): LearningCaseRecord {
+    return learning.learningCaseUpdateStatus(this.conn, caseId, status, proposal, decision);
   }
 
   /** 转发到 learning.learningCaseProjectStats；合同说明见该文件同名函数。 */
@@ -933,8 +960,8 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 search.profileForRetrieval；合同说明见该文件同名函数。 */
-  profileForRetrieval(projectId: string): RetrievalProfile | undefined {
-    return search.profileForRetrieval(this.conn, projectId);
+  profileForRetrieval(projectId: string, asOf?: string): RetrievalProfile | undefined {
+    return search.profileForRetrieval(this.conn, projectId, asOf);
   }
 
   /** 转发到 search.scoped；合同说明见该文件同名函数。 */
@@ -1045,8 +1072,8 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 projections.projectionsFor；合同说明见该文件同名函数。 */
-  projectionsFor(pluginId: string, limit: number, outcome?: ProjectionOutcome): ProjectionRecord[] {
-    return projections.projectionsFor(this.conn, pluginId, limit, outcome);
+  projectionsFor(pluginId: string, limit: number, outcome?: ProjectionOutcome, scope?: string): ProjectionRecord[] {
+    return projections.projectionsFor(this.conn, pluginId, limit, outcome, scope);
   }
 
   /** 转发到 projections.recordProjection；合同说明见该文件同名函数。 */
@@ -1055,15 +1082,16 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 projections.claimProjection；合同说明见该文件同名函数。 */
-  claimProjection(projectionKey: string, claimant: string, claimedAt: string): boolean {
-    return projections.claimProjection(this.conn, projectionKey, claimant, claimedAt);
+  claimProjection(projectionKey: string, claimant: string, claimedAt: string, scope?: string): boolean {
+    return projections.claimProjection(this.conn, projectionKey, claimant, claimedAt, scope);
   }
 
   /** 转发到 projections.projectionMetrics；合同说明见该文件同名函数。 */
   projectionMetrics(
     pluginId: string,
+    scope?: string,
   ): { delivered: number; pendingAnalysis: number; claimed: number; candidate: number; noReusable: number } {
-    return projections.projectionMetrics(this.conn, pluginId);
+    return projections.projectionMetrics(this.conn, pluginId, scope);
   }
 
   // ---------- 服务面补齐（WP-A）：SQLite 口 KnowledgeStore 其余被服务依赖的成员 ----------
@@ -1166,8 +1194,10 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 coreCrud.listByStates；合同说明见该文件同名函数（review 域供数）。 */
-  listByStates(states: readonly State[], tenant?: { orgId?: string; region?: string }, limit = 500): KnowledgeRecord[] {
-    return coreCrud.listByStates(this.conn, states, tenant, limit);
+  listByStates(
+    states: readonly State[], tenant?: { orgId?: string; region?: string }, limit = 500, page?: coreCrud.ReviewPage,
+  ): KnowledgeRecord[] {
+    return coreCrud.listByStates(this.conn, states, tenant, limit, page);
   }
 
   /** 转发到 coreCrud.feedbackList；合同说明见该文件同名函数（反馈台账分页）。 */
@@ -1176,8 +1206,8 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 learning.learningCaseByKnowledgeId；合同说明见该文件同名函数（review 旧案回看）。 */
-  learningCaseByKnowledgeId(knowledgeId: string): LearningCaseRecord | undefined {
-    return learning.learningCaseByKnowledgeId(this.conn, knowledgeId);
+  learningCaseByKnowledgeId(knowledgeId: string, tenant?: { orgId: string; region: string }): LearningCaseRecord | undefined {
+    return learning.learningCaseByKnowledgeId(this.conn, knowledgeId, tenant);
   }
 
   /** 转发到 misc.revalidationClose；合同说明见该文件同名函数（台账关闭 CAS 语义）。 */

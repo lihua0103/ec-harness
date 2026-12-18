@@ -1,6 +1,6 @@
 // STG-12：启用行级安全的租户业务表「跨租户读写被拒」负测（真实 PostgreSQL，统一建库入口 createFixtureDatabase 建 ecpknw_ 族临时库）。
 // 覆盖 pg/rls-policies.sql tenant_tables 的全部表（25 张原有 + KNW-03/PLT-01 追加的 work_baselines /
-// work_baseline_bindings，共 27 张）：以租户 A 写入一行后切到租户 B，断言 SELECT 不可见、
+// work_baseline_bindings 和处置账，共 28 张）：以租户 A 写入一行后切到租户 B，断言 SELECT 不可见、
 // UPDATE / DELETE 影响 0 行；再切回 A 断言该行仍在。
 // 另有三条绕过路径负测：①直连（整会话以受限角色身份，不经事务内 set local role）、
 // ②表 owner / 超级用户直连的防线（FORCE RLS + 服务角色无 BYPASSRLS/SUPERUSER，目录断言逐表核对）、
@@ -262,4 +262,19 @@ test('绕过③函数调用：SECURITY DEFINER 函数（属主为受限角色）
   assert.deepEqual(leaking, [], `SECURITY DEFINER 属主为超级用户/BYPASSRLS 会绕过 RLS：${leaking.join(',')}`);
   // 负测后租户 A 的行仍在，写函数没有真的写进去。
   assert.equal(directScalar('A', `select count(*) from public.knowledge_revisions where id = 'definer-row'`), '0');
+});
+
+test('learning_case_decisions 同租户只追加、跨租户不可见、普通通道不可读正文', t => {
+  if (UNAVAILABLE) return t.skip(UNAVAILABLE);
+  runAs('A', `insert into learning_cases(case_id,org_id,region,plugin_id,event_id,source_event,hypothesis_key,status,created_at,updated_at)
+     values('case-decision','A','r','p1','e-decision','{}','h','CONFLICT',${TS},${TS})`);
+  runAs('A', `insert into learning_case_decisions(decision_id,org_id,region,plugin_id,case_id,previous_status,next_status,
+    expected_updated_at,decided_at,actor_id,actor_kind,source_digest,reason_code,decision_reason)
+    values('decision1','A','r','p1','case-decision','PENDING','CONFLICT',${TS},${TS},'reviewer','operator',
+    'synthetic','CONFLICT_REPORTED','synthetic reason')`);
+  assert.equal(countAs('A', 'learning_case_decisions'), '1');
+  assert.equal(countAs('B', 'learning_case_decisions'), '0');
+  for (const statement of ['delete from learning_case_decisions', "update learning_case_decisions set actor_id='x'"])
+    assert.equal(psqlTry(`begin; select app.set_tenant('A'); set local role ec_knowledge_writer; ${statement}; commit;`).sqlState, '42501');
+  assert.equal(psqlTry("begin; select app.set_tenant('A'); set local role ec_app; select decision_reason from learning_case_decisions; commit;").sqlState, '42501');
 });
