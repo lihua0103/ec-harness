@@ -76,6 +76,8 @@ when_to_use: 普通对话提出研发需求、故障投诉或接续已定研发�
 - 产物链：`clinical-product-lead` 出用户旅程与可核对 AC → `clinical-architect` 与 `clinical-qa` 并行按同一 AC 挑战（缺漏、不可测、风险）→ `clinical-developer` 回报可行性 → 按域加入 `clinical-knowledge-engineer` / `clinical-reviewer-dmdbd` / `clinical-reviewer-medstat`，临床正确性必审且本人签署。
 - 争议处理：主控用 SendMessage 把争议与具体证据交回原岗逐条答辩，写回同一产物交原提问人复核；无争议也须做真实反例检查，不强造分歧。
 - 实现与审查：开发接手并自检（真实 diff + 命令/退出码）→ `clinical-dev-director` 独立逐行审真实 diff 与调用链，出 PASS / CHANGES REQUESTED / BLOCKED，未覆盖项不通过、不得以测试替代 → 同版 PASS 后才由 `clinical-qa` 与 `clinical-product-lead` 独立复核 → 任何变更使既有复核失效并返工重审。
+- 临床 Agent 研发校验（仅临床产品 Agent 的行为、工具、检索与记忆、提示、编排或模型策略变更适用，普通开发不变）：主控按 `~/.zcode/clinical-team/README.md` 专业岗位表派真实角色，交付前独立核对内容指纹、真实身份与证据映射、专业复核及 S1/S2 闭环；校验命令 `node .agents/skills/dsh-delivery/scripts/clinical-check.mjs`，stdin 严格传合法 JSON：`{"run":"R1","revision":1,"events":[{"id":"ac","revision":1,"actor":"A1","status":"PASS","evidence":101}]}`，`actor`=A 正整数，`evidence`=全历史唯一 E 正整数。
+- 校验 id 顺序：ac产品→(arch架构,cases测试)→answer原产品→(archCheck原架构,caseCheck原测试)→feasible开发→build同开发→review独立clinical-dev-director→(eval原测试,product原产品)，括号内可交换；一岗一人不跨岗；revision 从 1 逐次 +1、每版从 ac 重新开始，任一环节变化即整版失效并保留历史；完成事件仅 PASS/FAIL/BLOCKED，失败版本不可续过；仅 `READY_FOR_HUMAN_REVIEW`（exit 0）表示结构齐全，不能验真、不代签、不自行派工，专业岗证据仍人工核验。
 - 短台账示例（主控派单【已知事实】必带 issueId+revision、AC、上游证据、未决与原人、收件人须答问题）：
 
   ```text

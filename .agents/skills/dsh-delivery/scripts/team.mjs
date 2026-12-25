@@ -40,7 +40,7 @@ function validateInput(input) {
 }
 
 /** 单个事件形状校验；START 不带 evidence，其余必须带受控证据编号。 */
-function validateEventShape(event) {
+export function validateEventShape(event) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) fail('事件必须是对象');
   for (const key of Object.keys(event)) if (!EVENT_KEYS.includes(key)) fail('事件包含未受控字段');
   if (typeof event.id !== 'string' || !event.id) fail('事件 id 非法');
@@ -86,7 +86,7 @@ function createState() {
   return { actorTypes: new Map(), busy: new Map(), implemented: new Map(), evidence: new Set(), inFlightCount: 0 };
 }
 
-function depsPass(nodes, node) {
+export function depsPass(nodes, node) {
   return node.needs.every((id) => nodes.get(id).status === 'PASS');
 }
 
